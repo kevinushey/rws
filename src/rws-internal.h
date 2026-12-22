@@ -273,7 +273,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(predict_blocks) \
   X(column_blocks) \
   X(record_blocks) \
-  X(grouped) \
   X(linear) \
   X(radix) \
   X(derived) \
@@ -682,7 +681,6 @@ typedef struct rws_compression_policy {
   bool try_shared_dictionaries;
   bool try_qr;
   bool try_masks;
-  bool try_group;
   bool try_group_lookup;
   bool try_linear;
   bool try_radix;
@@ -1283,7 +1281,6 @@ void rws_qr_fma(const double* x, const double* y, const double* z, double* out, 
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
-void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot);

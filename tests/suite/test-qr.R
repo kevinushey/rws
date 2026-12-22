@@ -711,7 +711,7 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
   expect_true(has_replay(bytes))
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "column"]
-  remainder <- at[bytes[at] == as.raw(8)]
+  remainder <- at[bytes[at] == as.raw(6)]
   expect_identical(bytes[remainder + 1L], as.raw(2))
   expect_true(same_bits(rws_unserialize(bytes), after))
 

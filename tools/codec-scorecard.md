@@ -93,9 +93,9 @@ its name to the first command. To repeat only some modes, add
 ## Measurements before stable grouping became opt-in
 
 The tables below use the defaults at the time of the measurement,
-including stable grouping in compact mode. The current scorecard skips
-that opt-in trial. A separate five-round comparison on the same build
-and 29 workspaces reproduced the 792,840 bytes saved by grouping.
+including stable grouping in compact mode. Grouping has since been
+[dropped from the format](columns.md#stable-grouping). A separate
+five-round comparison on the same build and 29 workspaces reproduced the 792,840 bytes saved by grouping.
 Disabling it made files 0.50% larger, cut save time by 18.35% and raised
 load time by 1.61%, all relative to the previous compact defaults.
 [Linear prediction](columns.md#costs-and-limits) stays enabled.

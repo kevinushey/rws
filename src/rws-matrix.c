@@ -405,13 +405,6 @@ static inline void gather_width(uint8_t* out, const uint8_t* source, const uint3
     memcpy(out + i * width, source + (size_t) index[i] * width, width);
 }
 
-static inline void scatter_width(uint8_t* out, const uint8_t* source, const uint32_t* index,
-                                 size_t n, unsigned width)
-{
-  for (size_t i = 0; i < n; i++)
-    memcpy(out + (size_t) index[i] * width, source + i * width, width);
-}
-
 static inline void stride_width(uint8_t* out, size_t out_step, const uint8_t* source,
                                 size_t source_step, size_t n, unsigned width)
 {
@@ -428,17 +421,6 @@ void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size
     gather_width(out, source, index, n, 4);
   else
     gather_width(out, source, index, n, width);
-}
-
-/* out[index[i]] = source[i], for elements of 'width' bytes. */
-void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width)
-{
-  if (width == 8)
-    scatter_width(out, source, index, n, 8);
-  else if (width == 4)
-    scatter_width(out, source, index, n, 4);
-  else
-    scatter_width(out, source, index, n, width);
 }
 
 /* n elements of 'width' bytes, at steps of the given number of bytes. */

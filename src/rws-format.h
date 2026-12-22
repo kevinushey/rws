@@ -56,8 +56,8 @@
  * FLOAT32 stores exact floats and one exceptional double pattern.
  * A method byte, the pattern and an optional stride precede Zstandard
  * frames of byte planes. See rws-filter.c.
- * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
- * linear residuals, mixed-radix values or derived columns. Method 13
+ * COLUMNS4 and COLUMNS8 carry a separate header and frame for linear
+ * residuals, mixed-radix values or derived columns. Method 11
  * replaces the frame with the two exception blocks of DOMINANT, using
  * the corresponding elements of an earlier numeric key as defaults. See
  * rws-columns.c and rws-derived.c.
@@ -376,11 +376,11 @@ enum {
 #define RWS_FLOAT32_STRIDE 2
 #define RWS_ORDERED_FIRST 4
 #define RWS_DECIMAL_PREDICTION 6
-#define RWS_DERIVED_FIRST 6
-#define RWS_SUMS_FIRST 9
-#define RWS_RECYCLED_FIRST 11
-#define RWS_RATIO_FIRST 12
-#define RWS_CHANGES_FIRST 13
+#define RWS_DERIVED_FIRST 4
+#define RWS_SUMS_FIRST 7
+#define RWS_RECYCLED_FIRST 9
+#define RWS_RATIO_FIRST 10
+#define RWS_CHANGES_FIRST 11
 
 /*
  * Vector lengths

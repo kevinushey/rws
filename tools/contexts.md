@@ -17,7 +17,7 @@ as well.
 ## Why
 
 A column is written from its own values, or from one or two earlier
-columns where an exact rule connects them: grouping, linear prediction,
+columns where an exact rule connects them: linear prediction,
 derived columns. A column that another column only makes likely gets
 nothing from that. A unit that follows from the test nine times in ten,
 or a flag that follows from the visit but for one row in twenty, costs

@@ -552,7 +552,7 @@ test_that("matrix rows preserve sharing and advance ordinary histories just once
   # Only the complete matrix should move the earlier key to slot two.
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "column"]
-  remainder <- at[bytes[at] == as.raw(8)]
+  remainder <- at[bytes[at] == as.raw(6)]
   expect_identical(bytes[remainder + 1L], as.raw(2))
 
   y <- rws_unserialize(bytes)

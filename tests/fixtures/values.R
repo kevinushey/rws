@@ -60,19 +60,6 @@ fixture_lookup <- function() {
   list(oldest, key, labels, labels, times)
 }
 
-fixture_groups <- function() {
-  a <- fixture_keys()
-  k <- a %% 23L + 1L
-  list(k, (1:23 * 2^-32)[k], a, 2L * a)
-}
-
-# Integers written as they are in the groups of the key before them
-# (#517). fixture_groups() groups only doubles that way.
-fixture_integer_groups <- function() {
-  k <- fixture_keys() %% 100L + 1L
-  list(k, (fixture_keys(100L) %% 50L)[k])
-}
-
 fixture_radix <- function() {
   clock <- function(m) m %/% 60L * 100L + m %% 60L
   start <- (fixture_keys() %% 128L) * 128L

@@ -32,7 +32,7 @@ test_that("a cleaned copy stores scattered replacements across blocks", {
 change_headers <- function(bytes) {
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "column"]
-  at[bytes[at] == as.raw(13)]
+  at[bytes[at] == as.raw(11)]
 }
 
 test_that("compact needs 38 matches in the sample to try scattered changes", {

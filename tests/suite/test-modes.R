@@ -345,29 +345,7 @@ test_that("sampled prediction can reject a useful full trial", {
   check(list(a, values), "lookup")
 })
 
-test_that("stable grouping is opt-in for balanced and compact writes", {
-  scope_envvars(compression_switches)
-  set.seed(134)
-  key <- sample.int(3000L, 65536L, TRUE)
-  # Disagreements among sampled rows leave sorting useful even when
-  # single-key lookup declines the column.
-  x <- list(key, replace(runif(3000L)[key], seq(1L, length(key), 128L), pi))
-  for (mode in c("none", "fast", "balanced", "compact")) {
-    original <- rws_serialize(x, mode)
-    Sys.setenv(RWS_GROUP = 0)
-    expect_identical(rws_serialize(x, mode), original)
-    Sys.setenv(RWS_GROUP = 1)
-    grouped <- rws_serialize(x, mode)
-    Sys.unsetenv("RWS_GROUP")
-    if (mode %in% c("balanced", "compact"))
-      expect_lt(length(grouped), length(original))
-    else
-      expect_identical(grouped, original)
-    expect_identical(rws_unserialize(grouped), x)
-  }
-})
-
-test_that("compact enables the other size optimizations by default", {
+test_that("compact enables every size optimization by default", {
   scope_envvars(compression_switches)
   set.seed(134)
   counts <- sample.int(511L, 65536L, TRUE)
@@ -423,8 +401,7 @@ test_that("compact enables the other size optimizations by default", {
     RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
     RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
   )
-  defaults <- setdiff(compression_switches, "RWS_GROUP")
-  expect_setequal(names(cases), defaults)
+  expect_setequal(names(cases), compression_switches)
   if (!packs_decimals())
     cases$RWS_SCALES <- NULL
   if (!replays_qr() || !own_blas())
@@ -449,7 +426,7 @@ test_that("compact enables the other size optimizations by default", {
   # Explicit fast mode must stay fast even when experiments are enabled.
   fast <- rws_serialize(cases, "fast")
   compact <- rws_serialize(cases, "compact")
-  set_compression_switches("1", defaults)
+  set_compression_switches("1")
   expect_true(identical(rws_serialize(cases, "fast"), fast))
   expect_true(identical(rws_serialize(cases, "compact"), compact))
   expect_true(identical(rws_serialize(cases, "balanced"), rws_serialize(cases, TRUE)))

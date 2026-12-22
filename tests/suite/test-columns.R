@@ -5,7 +5,7 @@ column_headers <- function(bytes) {
 
 check_column <- function(x, option, stat, methods = NULL) {
   if (is.null(methods))
-    methods <- switch(stat, grouped = 0:1, linear = 2L, radix = 3:5)
+    methods <- switch(stat, linear = 0L, radix = 1:3)
   compare <- function(mode) {
     set_compression_switches("0", option)
     before <- rws_serialize(x, mode)
@@ -29,51 +29,13 @@ check_column <- function(x, option, stat, methods = NULL) {
   set_compression_switches("0", option)
   blocks <- written_blocks(bytes)
   expect_gt(stats[[stat]], 0)
-  expect_identical(sum(stats[c("grouped", "linear", "radix")]), stats[["column_blocks"]])
+  expect_identical(sum(stats[c("linear", "radix")]), stats[["column_blocks"]])
   expect_identical(sum(blocks$written[blocks$filter == "column"]), stats[["column_bytes"]])
   expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
   bytes
 }
 
-test_that("two earlier columns group numeric data and dictionary indices", {
-  scope_compression_test()
-  set.seed(117)
-  n <- 131075L
-  a <- sample.int(15L, n, TRUE)
-  b <- sample.int(20L, n, TRUE)
-  key <- a + 15L * (b - 1L)
-  z <- runif(300L)[key]
-  z[c(10, 15, 123, 32768, 65537, n)] <- c(pi, NA_real_, -0, NaN, Inf, -Inf)
-  text <- sprintf("item%d", key)
-  bytes <- check_column(list(a, b, text), "RWS_GROUP", "grouped")
-  at <- column_headers(bytes)
-  expect_true(any(as.integer(bytes[at + 2L]) != 0L))
-  # A dictionary enters the history one block at a time. Further
-  # columns must see its original indices, even if they were grouped.
-  bytes <- check_column(list(letters[a], letters[b], z), "RWS_GROUP", "grouped", 0L)
-  blocks <- written_blocks(bytes)
-  at <- blocks$payload[blocks$method == 0xf0]
-  expect_true(any(bytes[at] == as.raw(0)))
-  check_column(list(a, b, as.integer((key * 109L) %% 301L)), "RWS_GROUP", "grouped")
-
-  Sys.setenv(RWS_GROUP = 1, RWS_PREDICT = 1, RWS_ALIGN = 1, RWS_DEDUP_PAYLOADS = 1)
-  attr(z, "key") <- a
-  x <- list(a, b, text, a[], z, z, z[])
-  path <- tempfile()
-  on.exit(unlink(path), add = TRUE)
-  rws_save(path, envir = list2env(list(x = x, z = z)), compress = TRUE)
-  Sys.unsetenv(c("RWS_GROUP", "RWS_PREDICT", "RWS_ALIGN", "RWS_DEDUP_PAYLOADS"))
-  out <- new.env()
-  rws_load(path, envir = out)
-  expect_true(identical(out$x, x, num.eq = FALSE, single.NA = FALSE))
-  expect_true(same_object(out$x[[1]], attr(out$z, "key")))
-  expect_true(same_object(out$x[[5]], out$z))
-  expect_true(same_object(out$x[[5]], out$x[[6]]))
-  expect_false(same_object(out$x[[5]], out$x[[7]]))
-  expect_false(same_object(out$x[[1]], out$x[[4]]))
-})
-
-test_that("dictionary indices can use linear and radix prediction without grouping", {
+test_that("dictionary indices can use linear and radix prediction", {
   scope_compression_test()
   set.seed(127)
   # First occurrences give the same ids as the integer key. After
@@ -87,9 +49,9 @@ test_that("dictionary indices can use linear and radix prediction without groupi
   clock <- function(m) m %/% 60L * 100L + m %% 60L
   m <- sample(0:900, n, TRUE)
   x <- list(clock(m + key), clock(m), labels)
-  bytes <- check_column(x, "RWS_RADIX", "radix", 5L)
+  bytes <- check_column(x, "RWS_RADIX", "radix", 3L)
   at <- column_headers(bytes)
-  at <- at[bytes[at] == as.raw(5)]
+  at <- at[bytes[at] == as.raw(3)]
   expect_identical(bytes[at + 1L], as.raw(c(2, 3)))
   expect_identical(bytes[at + 2L], as.raw(c(1, 2)))
 })
@@ -111,21 +73,6 @@ test_that("ordinary and context-coded dictionaries leave the same key for predic
     expect_identical(bytes[column_headers(bytes) + 1L], as.raw(c(1, 1)))
     expect_identical(rws_unserialize(bytes), x)
   }
-})
-
-test_that("grouped decimal differences consume exceptions in sorted order", {
-  scope_compression_test()
-  skip_if_not(packs_decimals())
-  set.seed(121)
-  key <- sample.int(32768L)
-  key[2:6] <- c(233L, 111L, 115L, 45L, 1001L)
-  y <- key / 100
-  y[2:6] <- c(NA_real_, -0, NaN, pi, Inf)
-  bytes <- check_column(list(key, y), "RWS_GROUP", "grouped", 1L)
-  at <- column_headers(bytes)
-  expect_length(at, 1L)
-  expect_identical(bytes[at + 0:3], as.raw(c(1, 1, 0, 2)))
-  expect_identical(readBin(bytes[at + 12:15], integer(), 1L), 5L)
 })
 
 test_that("linear selection handles large offsets and ignores slopes that round to zero", {
@@ -180,7 +127,7 @@ test_that("linear selection accepts the lowest signed slope and ranks usable key
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$size == 2^18 & blocks$filter == "column"]
   expect_length(at, 1L)
-  expect_identical(bytes[at + 0:2], as.raw(c(2, 2, 0)))
+  expect_identical(bytes[at + 0:2], as.raw(c(0, 2, 0)))
 })
 
 test_that("a reserved double residual discards an otherwise winning linear trial", {
@@ -215,7 +162,7 @@ test_that("an unsampled collision leaves the next linear key available", {
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$size == 2^18 & blocks$filter == "column"]
   expect_length(at, 1L)
-  expect_identical(bytes[at + 0:2], as.raw(c(2, 2, 0)))
+  expect_identical(bytes[at + 0:2], as.raw(c(0, 2, 0)))
 })
 
 test_that("the exception limit admits exactly one eighth of a double block", {
@@ -261,7 +208,7 @@ test_that("column trials compete with the earlier numeric predictor on the same 
   expect_lt(length(linear), length(predicted))
   expect_true(identical(both, linear))
   expect_identical(target(both), "column")
-  expect_identical(both[column_headers(both)], as.raw(2))
+  expect_identical(both[column_headers(both)], as.raw(0))
   expect_identical(stats[["predict_blocks"]], 0)
   expect_identical(stats[["linear"]], 1)
   expect_identical(sum(stats[1:6]), as.numeric(length(both)))
@@ -271,14 +218,14 @@ test_that("column trials compete with the earlier numeric predictor on the same 
 test_that("later column trials preserve the smaller frame and its diagnostics", {
   scope_compression_test()
   set.seed(125)
-  switches <- c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX")
+  switches <- c("RWS_LINEAR", "RWS_RADIX")
   compare <- function(x, winner, method) {
     separate <- lapply(switches, function(option) {
       Sys.unsetenv(switches)
       do.call(Sys.setenv, as.list(setNames("1", option)))
       rws_serialize(x, TRUE)
     })
-    do.call(Sys.setenv, as.list(setNames(rep("1", 3), switches)))
+    do.call(Sys.setenv, as.list(setNames(rep("1", 2), switches)))
     bytes <- rws_serialize(x, TRUE)
     stats <- .Call(rws:::r_rws_diagnostics, x)
     expect_serialized_as_written(x, TRUE)
@@ -286,19 +233,16 @@ test_that("later column trials preserve the smaller frame and its diagnostics", 
     expect_lt(length(bytes), min(lengths(separate[-winner])))
     expect_true(identical(bytes, separate[[winner]]))
     expect_identical(bytes[column_headers(bytes)], as.raw(method))
-    expect_identical(unname(stats[c("grouped", "linear", "radix")]), as.numeric(1:3 == winner))
+    expect_identical(unname(stats[c("linear", "radix")]), as.numeric(1:2 == winner))
     expect_identical(sum(stats[1:6]), as.numeric(length(bytes)))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-    separate
   }
   key <- sample.int(4096L, 32768L, TRUE)
-  trials <- compare(list(key, as.double(2L * key)), 2L, 2L)
-  # The later grouped trial is itself a winner in isolation.
-  expect_length(column_headers(trials[[1]]), 1L)
+  compare(list(key, as.double(2L * key)), 1L, 0L)
   i <- sample.int(1440L, 32768L, TRUE) - 1L
   j <- sample.int(1440L, 32768L, TRUE) - 1L
   clock <- function(m) m %/% 60L * 100L + m %% 60L
-  compare(list(clock(i), clock(j), as.double(i - j)), 3L, 5L)
+  compare(list(clock(i), clock(j), as.double(i - j)), 2L, 3L)
 })
 
 test_that("linear residuals preserve decimal exceptions and negative slopes", {
@@ -328,13 +272,13 @@ test_that("mixed-radix transforms preserve large values, missing rows and differ
   x <- rep_len(c(codes, 2400L), 65536L)
   # After zero, NA gives the all-ones residual reserved only for doubles.
   x[2:4] <- c(NA_integer_, 2147483647L, 0L)
-  check_column(x, "RWS_RADIX", "radix", 4L)
+  check_column(x, "RWS_RADIX", "radix", 2L)
   shuffled <- sample(0:127, 65536L, TRUE) * 128L
   direct <- shuffled %/% 60L * 100L + shuffled %% 60L
-  check_column(direct, "RWS_RADIX", "radix", 3L)
+  check_column(direct, "RWS_RADIX", "radix", 1L)
   i <- sample.int(1440L, 65536L, TRUE)
   j <- sample.int(1440L, 65536L, TRUE)
-  check_column(list(codes[i], codes[j], as.double(i - j)), "RWS_RADIX", "radix", 5L)
+  check_column(list(codes[i], codes[j], as.double(i - j)), "RWS_RADIX", "radix", 3L)
 
   # An intervening integer column is ineligible if even its final
   # code cannot be recoded. Missing clock keys still contribute zero.
@@ -344,9 +288,9 @@ test_that("mixed-radix transforms preserve large values, missing rows and differ
   delay <- as.double(i - j)
   delay[1:2] <- c(1L - j[1], i[2] - 1L)
   bad_key <- replace(b, c(32768L, 65536L), -1L)
-  bytes <- check_column(list(a, bad_key, b, delay), "RWS_RADIX", "radix", 5L)
+  bytes <- check_column(list(a, bad_key, b, delay), "RWS_RADIX", "radix", 3L)
   at <- column_headers(bytes)
-  at <- at[bytes[at] == as.raw(5)]
+  at <- at[bytes[at] == as.raw(3)]
   expect_identical(bytes[at + 1L], as.raw(c(3, 3)))
   expect_identical(bytes[at + 2L], as.raw(c(1, 1)))
 
@@ -438,7 +382,7 @@ test_that("column history is bounded and only emitted trials change the format",
   plain <- rws_serialize(noise, TRUE)
   Sys.setenv(RWS_LINEAR = 1)
   expect_true(identical(rws_serialize(lost, TRUE), base))
-  Sys.setenv(RWS_GROUP = 1, RWS_RADIX = 1)
+  Sys.setenv(RWS_RADIX = 1)
   expect_true(identical(rws_serialize(x, compress = FALSE), old))
   expect_true(identical(rws_serialize(noise, TRUE), plain))
 })
@@ -483,58 +427,14 @@ test_that("column blocks have independent decoding examples and validate their h
     with_digest(c(header, prefix, tag, varints(length(payload)), payload, as.raw(c(1, 0, 31))))
   }
 
-  # Stable signed order by (a, b) visits the fourth, second, third
-  # and first positions in each quartet, in four runs.
   a <- rep(c(1L, -1L, 1L, -1L), 256)
   b <- rep(c(3L, 3L, 1L, 1L), 256)
   keys <- c(2, 1)
-  frame <- zstd_frame(c(as.raw(1:16), raw(48)))
-  bytes <- block(0, keys, list(a, b), frame = frame)
-  expected <- c(13L, 5L, 9L, 1L) + rep(0:3, each = 4)
-  expect_identical(rws_unserialize(bytes), list(a, b, expected))
-
-  # Skip two constant low bytes before the first radix pass. Ties
-  # in the primary key must still keep the secondary key's order.
-  wide <- b * 65536L
-  bytes <- block(0, keys, list(a, wide), frame = frame)
-  expect_identical(rws_unserialize(bytes), list(a, wide, expected))
-
-  # Sixteen rows fit sixteen buckets, including the one for NA when
-  # present. Compare with R's stable order on both sides of the cutoff.
-  limit <- .Machine$integer.max
-  for (values in list(
-    c(7L, -8L),
-    c(8L, -8L),
-    c(NA_integer_, 7L, -7L),
-    c(NA_integer_, 7L, -8L),
-    c(limit, NA_integer_),
-    c(NA_integer_, -limit, -limit + 1L),
-    c(-limit, NA_integer_, limit),
-    NA_integer_
-  )) {
-    key <- rep(values, length.out = 1024L)
-    bytes <- block(0, c(1, 0), list(key), frame = frame)
-    expected <- integer(16)
-    expected[order(key[1:16], na.last = FALSE)] <- 1:16
-    expect_identical(rws_unserialize(bytes), list(key, expected))
-  }
-
-  # Only the final, partial batch widens the range beyond the 257
-  # available buckets. The radix fallback must preserve all the ties.
-  n <- 257L
-  key <- rep(c(3L, 0L, 2L, 1L), 256L)
-  key[n] <- 257L
-  planes <- t(matrix(writeBin(seq_len(n), raw()), 4L))
-  frame <- zstd_frame(as.raw(planes))
-  bytes <- block(0, c(1, 0), list(key), n = n, frame = frame)
-  expected <- integer(n)
-  expected[order(key[seq_len(n)])] <- seq_len(n)
-  expect_identical(rws_unserialize(bytes), list(key, expected))
 
   # Truncate twice toward zero, first when scaling keys by 1024 and
   # then when halving them. Only the lower range boundary is included.
   x <- rep(c(3.75 / 1024, -3.75 / 1024, -2097152, 2097152), 256)
-  bytes <- block(2, c(1, 0), list(x), slope = 32768L)
+  bytes <- block(0, c(1, 0), list(x), slope = 32768L)
   expected <- rep(c(1L, -1L, -1073741824L, 0L), 4)
   expect_identical(rws_unserialize(bytes), list(x, expected))
 
@@ -543,7 +443,7 @@ test_that("column blocks have independent decoding examples and validate their h
   x <- rep(c(0.25, -1.5), 512)
   planes <- rep(c(as.raw(255), raw(15)), 4)
   frame <- zstd_frame(c(planes, writeBin(-0, raw())))
-  bytes <- block(2, c(1, 0), list(x), TRUE, 2, slope = 6400L, exceptions = 1L, frame = frame)
+  bytes <- block(0, c(1, 0), list(x), TRUE, 2, slope = 6400L, exceptions = 1L, frame = frame)
   if (packs_decimals())
     expect_true(identical(rws_unserialize(bytes), list(x, replace(x[1:16], 1, -0)), num.eq = FALSE))
   else
@@ -553,33 +453,33 @@ test_that("column blocks have independent decoding examples and validate their h
   # writer's handling of missing values.
   first <- rep(c(NA_integer_, 1359L, NA_integer_, 1400L), 256)
   second <- rep(c(1400L, NA_integer_, NA_integer_, 1359L), 256)
-  bytes <- block(5, keys, list(first, second))
+  bytes <- block(3, keys, list(first, second))
   expected <- rep(c(-840L, 839L, 0L, 1L), 4)
   expect_identical(rws_unserialize(bytes), list(first, second, expected))
 
-  expect_identical(rws_unserialize(block(3)), integer(16))
-  expect_error(rws_unserialize(block(6)), "invalid column transform")
-  expect_error(rws_unserialize(block(0)), "invalid column keys")
-  expect_error(rws_unserialize(block(1, c(11, 0), list(a))), "invalid column keys")
-  expect_error(rws_unserialize(block(1, c(1, 1), list(a))), "invalid column keys")
-  expect_error(rws_unserialize(block(1, keys, list(a, integer(1025)))), "unavailable column key")
-  expect_error(rws_unserialize(block(1, keys, list(a, b), start = 1009L)), "unavailable column key")
-  expect_error(rws_unserialize(block(1, keys, list(a, b), start = 524273L)), "invalid column offset")
-  expect_error(rws_unserialize(block(2, c(1, 0), list(a))), "invalid column transform")
-  expect_error(rws_unserialize(block(3, start = 1L)), "invalid mixed-radix block")
-  expect_error(rws_unserialize(block(4, real = TRUE)), "invalid mixed-radix block")
-  expect_error(rws_unserialize(block(5, c(1, 0), list(b))), "invalid column keys")
-  expect_error(rws_unserialize(block(5, keys, list(a, b))), "invalid mixed-radix key")
-  expect_error(rws_unserialize(block(5, keys, list(as.double(a), b))), "unavailable column key")
-  expect_error(rws_unserialize(block(3, frame = raw())), "short column header")
-  expect_error(rws_unserialize(block(3, frame = raw(6))), "invalid column frame")
+  expect_identical(rws_unserialize(block(1)), integer(16))
+  expect_error(rws_unserialize(block(4)), "invalid column transform")
+  expect_error(rws_unserialize(block(0, slope = 1L)), "invalid column keys")
+  expect_error(rws_unserialize(block(0, c(11, 0), list(a), slope = 1L)), "invalid column keys")
+  expect_error(rws_unserialize(block(0, c(1, 1), list(a), slope = 1L)), "invalid column keys")
+  expect_error(rws_unserialize(block(3, keys, list(a, integer(1025)))), "unavailable column key")
+  expect_error(rws_unserialize(block(3, keys, list(a, b), start = 1009L)), "unavailable column key")
+  expect_error(rws_unserialize(block(3, keys, list(a, b), start = 524273L)), "invalid column offset")
+  expect_error(rws_unserialize(block(0, c(1, 0), list(a))), "invalid column transform")
+  expect_error(rws_unserialize(block(1, start = 1L)), "invalid mixed-radix block")
+  expect_error(rws_unserialize(block(2, real = TRUE)), "invalid mixed-radix block")
+  expect_error(rws_unserialize(block(3, c(1, 0), list(b))), "invalid column keys")
+  expect_error(rws_unserialize(block(3, keys, list(a, b))), "invalid mixed-radix key")
+  expect_error(rws_unserialize(block(3, keys, list(as.double(a), b))), "unavailable column key")
+  expect_error(rws_unserialize(block(1, frame = raw())), "short column header")
+  expect_error(rws_unserialize(block(1, frame = raw(6))), "invalid column frame")
   frame <- zstd_frame(c(as.raw(1), raw(63)))
-  expect_error(rws_unserialize(block(3, frame = frame)), "mixed-radix value out of range")
-  too_many <- block(1, keys, list(a, b), TRUE, exceptions = 3L)
+  expect_error(rws_unserialize(block(1, frame = frame)), "mixed-radix value out of range")
+  too_many <- block(0, c(1, 0), list(a), TRUE, slope = 1L, exceptions = 3L)
   expect_error(rws_unserialize(too_many), "invalid column transform")
   frame <- zstd_frame(rep(as.raw(255), 64))
-  expect_error(rws_unserialize(block(1, keys, list(a, b), TRUE, frame = frame)), "missing column exception")
+  expect_error(rws_unserialize(block(0, c(1, 0), list(a), TRUE, slope = 1L, frame = frame)), "missing column exception")
   frame <- zstd_frame(raw(72))
-  bytes <- block(1, keys, list(a, b), TRUE, exceptions = 1L, frame = frame)
+  bytes <- block(0, c(1, 0), list(a), TRUE, slope = 1L, exceptions = 1L, frame = frame)
   expect_error(rws_unserialize(bytes), "unused column exception")
 })

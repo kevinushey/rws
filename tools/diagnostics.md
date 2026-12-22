@@ -93,6 +93,6 @@ Blocks of [float32 values](float32.md) count toward `float32_blocks`
 and `float32_bytes`.
 
 The [column methods](columns.md) report `column_blocks` and
-`column_bytes` in total. The counts `grouped`, `linear`, `radix` and
-`derived` identify which methods won. The first three include dictionary
+`column_bytes` in total. The counts `linear`, `radix` and
+`derived` identify which methods won. The first two include dictionary
 index blocks. The linear count includes slopes from adjacent differences.

@@ -340,22 +340,6 @@ include very few repeat registrations. If the repeats agree on the
 model, that can be enough to try the lookup on the whole block.
 The rows stay in their original order.
 
-**Stable grouping** (`RWS_GROUP`) puts rows with the same
-key together, preserving their order within each group.
-
-```
-City          Oslo   Rome   Oslo   Rome   Oslo
-Temperature      3     24      4     25      3
-
-By city       Oslo   Oslo   Oslo   Rome   Rome
-Temperature      3      4      3     24     25
-```
-
-The temperatures now have just one large jump. The reader already
-has the original cities, so it can repeat the sort and put the
-temperatures back without a saved list of row numbers. Sorting costs
-time, so this trial is opt-in with `RWS_GROUP=1`.
-
 ### Recognize a calculation
 
 **Linear prediction** (`RWS_LINEAR`) uses

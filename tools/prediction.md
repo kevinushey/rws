@@ -123,7 +123,7 @@ every flight of a plane. With thousands of planes, fewer than a quarter
 of the sampled rows may repeat a registration. Compact mode tries one
 extra lookup on numeric blocks and ordinary string dictionary indices.
 This works in the original row order, with the same lookup method and
-feature bit 22. The [stable grouping](columns.md) trial remains separate.
+feature bit 22.
 
 For a block of at least 4,096 values, sample 1,024 evenly spaced rows.
 Consider earlier keys of the same length. All sampled repeats of a key

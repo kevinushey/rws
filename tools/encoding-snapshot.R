@@ -40,7 +40,6 @@ labels <- c(
   runs = "10,000 measurements repeated 5 to 20 times each",
   masked = "10 double vectors sharing NAs",
   masked_logical = "10 logical vectors sharing NAs",
-  grouped = "departure minute by flight",
   linear = "width close to length",
   clock = "HHMM times and delays",
   derived = "Fahrenheit from Celsius",
