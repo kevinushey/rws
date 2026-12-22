@@ -192,8 +192,9 @@ reader has them in.
 
 ## What the writer tries
 
-The trial runs on a column of a data frame, after the matrix trials,
-with 1,024 to 2,097,152 rows and at least two distinct values. A
+The trial runs on a column of a data frame that is not a matrix, before
+those of the one-column dictionary and of missing masks, with 1,024 to
+2,097,152 rows and at least two distinct values. A
 logical, integer or double column can have no more distinct values than
 a quarter of its rows. A character column takes the trial when it takes
 a local dictionary, which holds up to 4,096 labels and at most one for

@@ -110,7 +110,7 @@ window large enough for the prefix plus the current block and uses
 blocks back in a stream of random letters then took 2,599 bytes
 instead of 156,240. A repeat nine blocks back stayed independent.
 
-On this branch, one million ordered identifiers took 219,300 bytes
+With the final writer, one million ordered identifiers took 219,300 bytes
 and 319 ms to save, against 518,770 bytes and 114 ms with prefixes
 disabled. Shuffled identifiers stayed at 3,565,534 bytes and writes
 rose from 142 to 445 ms. A million uniform doubles took 4,137,555
@@ -119,7 +119,7 @@ bytes and about 28 ms either way.
 The history itself costs at most 2 MiB per reader or writer. The
 writer also needs space for Zstandard's match tables. Median peak
 resident sizes in MiB across three fresh R processes, including the
-R session and objects, with prefixes disabled and enabled on this branch.
+R session and objects, with prefixes disabled and enabled.
 
 | Object | In-memory serialization | File write | File read |
 | --- | ---: | ---: | ---: |

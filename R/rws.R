@@ -221,6 +221,9 @@
 #' already includes this history. In both modes, derived columns
 #' and selections can use another 72 MiB, or up to 152 MiB when
 #' loading a file that refers beyond the first 24 MiB of a vector.
+#' Coding a column from those before it takes up to another 48 MiB, for
+#' copies of the columns, in compact mode and when reading a file that
+#' uses it.
 #' A save copies this extra history only for columns written before it runs
 #' other code, such as a method registered with
 #' [rws_register_wrapper()] or R's own serialization of a compiled

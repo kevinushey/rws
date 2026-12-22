@@ -2421,8 +2421,7 @@ static RWS_NOINLINE SEXP read_bare_object(rws_reader* r, uint8_t tag)
  * an R before 4.4.0, and a list whose elements are still being read, as
  * are those of one that holds an environment that holds the wrapper,
  * would be copied without what is still to come. The writer wraps a twin
- * of such a list instead (see write_wrapper_data()), but earlier writers
- * did not.
+ * of such a list instead: see write_wrapper_data().
  */
 static SEXP wrap_data(rws_reader* r, SEXP data)
 {
@@ -2494,8 +2493,7 @@ static RWS_NOINLINE SEXP read_wrapper(rws_reader* r, uint8_t tag)
  * as well, and is refused where a reference to the object would be. That
  * is R's own object when the one read earlier is the vector inside. When
  * it was the wrapper, the writer gives it the data only if its attributes
- * are plain values, which cannot lead back: see write_held(). Earlier
- * writers gave it the data whatever they were.
+ * are plain values, which cannot lead back: see write_held().
  *
  * R_tryWrap() wraps what a wrapper wraps instead, so around an object read
  * as one, the vector holds less than it is refused for. The writer gives

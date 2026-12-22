@@ -84,6 +84,28 @@ signals failures as R errors. See the
 [public header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
 
+### Retry a failed save
+
+A save writes a new file and then moves it over the old one. A warning
+raised after that, for example about a promise, can become an R error
+even though the new file is in place. `rws_save_ex()` and
+`rws_write_ex()` report which side of that step an error came from.
+
+```c
+int committed = 0;
+rws_save_ex(R_GlobalEnv, "workspace.rws", &options, RWS_PACKAGE_WRAPPERS_ONLY, &committed);
+```
+
+`committed` is set to 1 as soon as the new file is in place. If the call
+fails, retry only while `committed` is still 0. Since the error jumps out
+of the function that made the call, keep `committed` where the code that
+catches the error can read it.
+
+`RWS_PACKAGE_WRAPPERS_ONLY` rejects an object whose wrapper was
+registered outside a package, which another session could not find.
+Pass 0 to allow it, as `rws_save()` and `rws_write()` do. Pass `NULL`
+in place of `&committed` if you don't need the report.
+
 ### Load R at run time
 
 The library itself includes none of R's headers and links against

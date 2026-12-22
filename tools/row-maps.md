@@ -45,8 +45,10 @@ Subsequent references carry just a marker, slot and mode. This can
 miss a saving spread across several small columns. Matching a column
 leaves its attributes, object ID and references intact. Each mapped
 payload decodes into a fresh vector and advances none of the literal
-histories. When derived columns are on, it enters a history of its own
-that only [derived blocks](columns.md) use.
+histories except that of [column contexts](contexts.md#the-history-of-keys).
+When derived columns are on, it also enters a history of its own that
+[derived blocks](columns.md) and
+[coded differences](contexts.md#steps-and-differences) use.
 
 ## Order of a workspace
 
@@ -65,22 +67,21 @@ sorts the names it returns, so they still come back in the order
 
 ## History and memory
 
-The trial reuses the [derived column history](columns.md). From the
-first eligible data frame, or the first matrix of up to 24 MiB that
-could be the source of a [matrix selection](matrix-selections.md), the writer can
-keep up to 32 snapshots totalling 48 MiB. Derived predictors still see
-only the first 16 keys within 24 MiB. Each literal counts at most
-24 MiB, though it can keep up to 64 MiB of itself in a file that sets
-bit 31. The reader keeps the extended history from the start of the
-file when bit 35, 36 or 41 is set. Keys are numbered newest first, so
-any extra older keys on read cannot change the slot of a referenced
-column. The columns written
-through a map take up to another 24 MiB outside these limits: on write
-whenever derived columns are on, and on read when a derived block uses
-one of them. The writer copies only the keys that a callback finds in
-either history, before the callback runs. The reader copies none until
-it gives something it has read to other code, and all of them from then
-on: see [columns.md](columns.md).
+The trial reuses the [derived column history](columns.md). From the first
+eligible data frame, or the first matrix of up to 24 MiB that could be the
+source of a [matrix selection](matrix-selections.md), the writer can keep up
+to 32 snapshots totalling 48 MiB. Derived predictors still see only the
+first 16 keys within 24 MiB. Each literal counts at most 24 MiB, though it
+can keep up to 64 MiB of itself in a file that sets bit 31. The reader keeps
+the extended history from the start of the file when bit 35, 36 or 41 is
+set. Keys are numbered newest first, so any extra older keys on read cannot
+change the slot of a referenced column. The columns written through a map
+take up to another 24 MiB outside these limits: on write whenever derived
+columns are on, and on read when a derived block or a coded difference uses
+one of them, which sets bit 30. The writer copies only the keys that a
+callback finds in either history, before the callback runs. The reader
+copies none until it gives something it has read to other code, and all of
+them from then on: see [columns.md](columns.md).
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the
 lookup table. Both sides need at most 2 MiB for the current row numbers
@@ -98,24 +99,24 @@ the first source, that column becomes a literal and evicts the next
 source, and so on until every column of the selection is a literal
 ([#377](https://github.com/kevinushey/rws/issues/377)).
 
-So before a column of the selection that is not mapped evicts one of
-the selection's sources, the writer puts a pin marker and a mask of
-the sources' slots in place of that column's length. Until the
-selection ends, eviction takes the oldest key without a pin, or the
-oldest key if every key has one. A source no longer counts once its
-own column is written, nor when that column was edited after the
-selection or will be a reference to something written before it: an
-object, a wrapper's data, an earlier column of the same table, one
-that wraps the same data, or a payload. The writer decides that only with a pin at stake, from what
-the table has written so far, so a payload that a later literal pushes
-out of the history leaves a needed source without a pin, and a column
-whose literal costs less than its map pins its source for nothing. The
-other sources keep their pins either way. The writer adds no pin where
-no source would be evicted, so other streams keep their bytes. A
-reader with extra older keys evicts those first, then the same keys as
-the writer. Only the selection's own columns add a pin. A literal in a
-nested list or an attribute adds none, but while pins are active it
-evicts around them like any other key.
+So before a column of the selection that is not mapped evicts one of the
+selection's sources, the writer puts a pin marker and a mask of the sources'
+slots in place of that column's length. Until the selection ends, eviction
+takes the oldest key without a pin, or the oldest key if every key has one.
+A source no longer counts once its own column is written, nor when that
+column was edited after the selection or will be a reference to something
+written before it: an object, a wrapper's data, an earlier column of the
+same table, one that wraps the same data, or a payload. Nor does it count
+when the column will be written through a registered wrapper. The writer
+decides that only with a pin at stake, from what the table has written so
+far, so a payload that a later literal pushes out of the history leaves a
+needed source without a pin, and a column whose literal costs less than its
+map pins its source for nothing. The other sources keep their pins either
+way. The writer adds no pin where no source would be evicted, so other
+streams keep their bytes. A reader with extra older keys evicts those first,
+then the same keys as the writer. Only the selection's own columns add a
+pin. A literal in a nested list or an attribute adds none, but while pins
+are active it evicts around them like any other key.
 
 Every case under Measurements below wrote the same bytes with pins as
 without. Two other cases lost every column of the selection without

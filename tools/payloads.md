@@ -149,15 +149,16 @@ columns. A direct reference avoids trying those filters on the second
 copy. The cost of keeping more history shows up on unrelated columns,
 where hashing and copying save no bytes.
 
-When these were measured, compact mode's budget was 64 MiB, which
-feature bit 7 selected, and its search copied every candidate.
+When these were measured, compact mode's budget was 64 MiB, which a
+feature bit selected, and its search copied every candidate.
 [#431](https://github.com/kevinushey/rws/issues/431) gave it the 16 MiB
 of balanced mode. On the seven workspaces of `tools/workspaces.R` the
 compact files grew by 114 bytes in total, all in one workspace. A save
 of the flight analysis raised the peak memory of its process by 217 MB
 rather than 299 MB, and a load of the flight models by 425 MB rather
 than 498 MB. An equal pair of 24 MB vectors, like the large pair above,
-is now out of reach of a reference in either mode. Compact mode still
-writes doubles and integers once through derived columns, at 0.04% more
-than the reference took and twice its time. It writes logical, raw and
-complex vectors of that size twice.
+is now out of reach of a reference in either mode. Both modes write
+doubles and integers of that size once through derived columns, at 0.04%
+more than the reference took. In compact mode that took twice the time
+of the reference. They write logical, raw and complex vectors of that
+size twice.

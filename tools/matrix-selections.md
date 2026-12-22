@@ -62,8 +62,9 @@ whole, the counts, and every bit or line number, and copies the lines
 into a new vector.
 
 The result is a literal to the histories of payloads, of numeric
-prediction and of columns, derived columns and row maps, as a matrix
-written through a [row dictionary](matrix-rows.md) is. A later copy or
+prediction, of columns, derived columns and row maps, and of
+[column contexts](contexts.md#the-history-of-keys), as a matrix written
+through a [row dictionary](matrix-rows.md) is. A later copy or
 [transpose](matrix-transpose.md) of it is a reference to it, and it can
 be the source of another selection. Like that matrix, it takes no slot
 in the history of [missing masks](missing-masks.md).
@@ -97,7 +98,7 @@ after it.
 
 The writer's search takes scratch space for a hash of each line of the
 source and of the matrix, a lookup table and the line numbers: at most
-18 MiB, for a source of 524,288 lines. The reader needs the line
+14 MiB, for a source of 524,288 lines. The reader needs the line
 numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
 
 ## What it does not find
