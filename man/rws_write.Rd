@@ -54,10 +54,16 @@ hand, for example with \code{terra::unwrap()}. Both warn with the name of the
 variable once the file or the variables are in place. \code{\link[=rws_write]{rws_write()}},
 \code{\link[=rws_read]{rws_read()}} and the functions for raw vectors stop with an error.
 
-A function, a promise or another environment can need an environment
-that could not be unwrapped. It gets an empty one instead, which has what
-\code{wrap} made of the original as \code{.rws_wrapped}. An active binding whose
-function could not be unwrapped becomes an ordinary variable.
+An object is also loaded as what \code{wrap} made of it if that holds another
+one that could not be unwrapped, since \code{unwrap} expects the original.
+
+What \code{wrap} made of an object cannot stand in for it where R needs the
+object itself: as the environment of a function or a promise, the parent
+of another environment, the function of an active binding, the formal
+arguments of a function, or something that compiled code refers to. If
+such an object cannot be unwrapped, \code{rws_load()} stops with an error that
+names the variable and the class, and assigns nothing. Install or repair
+the package and load the file again.
 }
 
 \section{Replacing files}{

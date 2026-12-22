@@ -392,142 +392,127 @@ test_that("a wrap method that fails can have loaded a package that others need",
   expect_identical(target$b, "found")
 })
 
-test_that("an environment that cannot be unwrapped leaves what is evaluated in it", {
-  wrap <- function(x) list(k = get("k", x))
+test_that("an object that holds one that cannot be unwrapped is left wrapped too", {
+  calls <- 0L
+  outer <- function(value) {
+    calls <<- calls + 1L
+    item(value$inside[[1L]], "rws_outer")
+  }
+  wrappers <- c(
+    declare(function(x) list(packed = x[[1L]]), function(value) stop("not now"))$.rws_wrappers,
+    declare(function(x) list(inside = x[[1L]]), outer, "rws_outer")$.rws_wrappers
+  )
+  local_namespace("rwsalpha", list(.rws_wrappers = wrappers))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+
+  # 'a' is read first, so that 'held' has a reference to it
+  inner <- item(1)
+  cases <- list(
+    list(held = item(inner, "rws_outer")),
+    list(a = inner, held = item(inner, "rws_outer"))
+  )
+  for (case in cases) {
+    rws_save(file, list2env(case))
+    target <- new.env()
+    result <- catch_warnings(rws_load(file, target))
+    expect_identical(calls, 0L)
+    expect_identical(target$held, list(inside = list(packed = 1)))
+    expect_match(result$warnings[[length(result$warnings)]], "class 'rws_outer' in 'held'.*holds another object")
+  }
+
+  # one without it is unwrapped as ever
+  rws_save(file, list2env(list(a = inner, held = item(2, "rws_outer"))))
+  target <- new.env()
+  catch_warnings(rws_load(file, target))
+  expect_identical(target$held, item(2, "rws_outer"))
+})
+
+test_that("a workspace is not loaded if R needs an object that cannot be unwrapped", {
   broken <- TRUE
+  packed <- global_fn(function() stop("called"))
+  wrap <- function(x) {
+    if (is.environment(x))
+      new.env(parent = emptyenv())
+    else if (is.pairlist(x))
+      pairlist(x = 1)
+    else
+      packed
+  }
   unwrap <- function(value) {
     if (broken)
       stop("not now")
-    structure(list2env(value, parent = globalenv()), class = "rws_item")
+    if (is.pairlist(value))
+      return(structure(value, class = "rws_item"))
+    if (is.function(value))
+      return(structure(global_fn(function() "active"), class = "rws_item"))
+    structure(list2env(list(k = 1), parent = globalenv()), class = "rws_item")
   }
   local_namespace("rwsalpha", declare(wrap, unwrap))
 
+  # what it is wrapped as is of the type that R needs, each time
   e <- structure(list2env(list(k = 1), parent = globalenv()), class = "rws_item")
   fun <- eval(quote(function() k), e)
   promises <- new.env(parent = emptyenv())
   delayedAssign("delayed", k, e, promises)
-  delayedAssign("forced", k, e, promises)
-  force(promises$forced)
-  # an unnamed cell has the frame written with its promises as they are
   frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
   delayedAssign("delayed", k, e, frame)
-  delayedAssign("forced", k, e, frame)
-  force(frame$forced)
+  active <- structure(global_fn(function() "active"), class = "rws_item")
+  bound <- new.env(parent = emptyenv())
+  makeActiveBinding("act", active, bound)
+  cells <- evalq(environment(), pairlist(1, x = 2), baseenv())
+  makeActiveBinding("act", active, cells)
+  formals <- structure(pairlist(x = 1), class = "rws_item")
 
-  workspace <- list2env(list(
-    a = 1,
-    child = new.env(parent = e),
-    frame = frame,
-    fun = fun,
-    promises = promises,
-    z = e
-  ))
-  delayedAssign("own", k, e, workspace)
-  files <- c(tempfile(), tempfile())
-  on.exit(unlink(files), add = TRUE)
-
-  for (mode in c("none", "balanced")) {
-    broken <- TRUE
-    rws_save(files[[1L]], workspace, mode, force = FALSE)
-    target <- new.env()
-    result <- catch_warnings(rws_load(files[[1L]], target))
-    expect_identical(length(result$warnings), 1L)
-    expect_match(result$warnings, "'child', so it was loaded still wrapped: not now")
-    expect_identical(target$a, 1)
-    expect_identical(target$z, list(k = 1))
-
-    # one takes its place for them all, with what is left of it
-    stand_in <- environment(target$fun)
-    expect_identical(as.list(stand_in, all.names = TRUE), list(.rws_wrapped = list(k = 1)))
-    expect_identical(parent.env(stand_in), globalenv())
-    expect_identical(parent.env(target$child), stand_in)
-    stand_in$k <- 5
-    expect_identical(target$promises$delayed, 5)
-    expect_identical(target$promises$forced, 1)
-    expect_identical(target$frame$delayed, 5)
-    expect_identical(target$frame$forced, 1)
-    expect_identical(target$own, 5)
-    expect_identical(target$fun(), 5)
-
-    # it is an environment like any other from then on
-    expect_silent(rws_save(files[[2L]], target))
-    again <- new.env()
-    expect_silent(rws_load(files[[2L]], again))
-    expect_identical(environment(again$fun)$.rws_wrapped, list(k = 1))
-
-    broken <- FALSE
-    target <- new.env()
-    expect_silent(rws_load(files[[1L]], target))
-    expect_identical(target$fun(), 1)
-    expect_identical(environment(target$fun), target$z)
-  }
-
-  broken <- TRUE
-  expect_error(rws_unserialize(rws_serialize(fun)), "not now")
-})
-
-test_that("environments that cannot be unwrapped stay apart, whatever they were wrapped as", {
-  shared <- new.env(parent = emptyenv())
-  shared$k <- 0
-  for (packed in list(NULL, shared)) {
-    ns <- local_namespace("rwsalpha", declare(function(x) packed, function(value) stop("not now")))
-    make <- function() {
-      e <- structure(new.env(parent = globalenv()), class = "rws_item")
-      eval(quote(function() k), e)
-    }
-    one <- make()
-    two <- make()
-    file <- tempfile()
-    on.exit(unlink(file), add = TRUE)
-    rws_save(file, list2env(list(one = one, two = two, three = one)))
-
-    target <- new.env()
-    result <- catch_warnings(rws_load(file, target))
-    expect_identical(length(result$warnings), 2L)
-    first <- environment(target$one)
-    second <- environment(target$two)
-    expect_identical(environment(target$three), first)
-    expect_false(identical(first, second))
-    for (e in list(first, second)) {
-      expect_identical(ls(e, all.names = TRUE), ".rws_wrapped")
-      expect_identical(typeof(e$.rws_wrapped), typeof(packed))
-    }
-    assign("k", 1, first)
-    assign("k", 2, second)
-    expect_identical(c(target$one(), target$two(), target$three()), c(1, 2, 1))
-    drop_namespace("rwsalpha")
-  }
-})
-
-test_that("the function of an active binding that cannot be unwrapped is bound as a value", {
-  # not one to call, though it could be
-  packed <- global_fn(function() stop("called too"))
-  local_namespace("rwsalpha", declare(function(x) packed, function(value) stop("not now")))
-  active <- structure(global_fn(function() stop("called")), class = "rws_item")
-
-  inner <- new.env(parent = emptyenv())
-  frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
-  workspace <- list2env(list(a = 1, frame = frame, inner = inner))
-  for (e in list(inner, frame, workspace)) {
-    makeActiveBinding("act", active, e)
-    lockBinding("act", e)
-  }
-
+  cases <- list(
+    list(a = 1, needs = fun, role = "an environment"),
+    list(a = 1, needs = new.env(parent = e), role = "an environment"),
+    list(a = 1, needs = promises, role = "an environment"),
+    list(a = 1, needs = frame, role = "an environment"),
+    list(a = 1, needs = list(1, fun), role = "an environment"),
+    # after a variable that has it as a value
+    list(a = e, needs = fun, role = "an environment"),
+    list(a = 1, needs = compiler::compile(as.call(list(fun))), role = "what compiled code refers to"),
+    list(a = 1, needs = bound, role = "the function of an active binding"),
+    list(a = 1, needs = cells, role = "the function of an active binding"),
+    list(a = 1, needs = eval(call("function", formals, quote(x))), role = "the formals of a function")
+  )
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  rws_save(file, workspace)
+  check <- function(workspace, role) {
+    broken <<- TRUE
+    suppressWarnings(rws_save(file, workspace, force = FALSE))
+    target <- list2env(list(old = 1))
+    message <- paste0("cannot load 'needs', which needs an object of class 'rws_item' as ", role, ".*: not now")
+    expect_error(rws_load(file, target), message)
+    expect_identical(ls(target), "old")
+
+    broken <<- FALSE
+    expect_silent(rws_load(file, target))
+    expect_identical(ls(target), sort(c("old", ls(workspace))))
+  }
+  for (case in cases)
+    check(list2env(case[c("a", "needs")]), case$role)
+
+  # as variables of the workspace itself
+  workspace <- list2env(list(a = 1))
+  delayedAssign("needs", k, e, workspace)
+  check(workspace, "an environment")
+  workspace <- list2env(list(a = 1))
+  makeActiveBinding("needs", active, workspace)
+  check(workspace, "the function of an active binding")
+
+  # where any value does, it is a value
+  broken <- TRUE
+  rws_save(file, list2env(list(a = 1, z = e, f = active)))
   target <- new.env()
   result <- catch_warnings(rws_load(file, target))
-  expect_match(result$warnings, "'act', so it was loaded still wrapped: not now")
-  expect_identical(target$a, 1)
-  for (e in list(target$inner, target$frame, target)) {
-    expect_false(bindingIsActive("act", e))
-    expect_true(bindingIsLocked("act", e))
-    expect_identical(e$act, packed)
-  }
+  expect_identical(length(result$warnings), 2L)
+  expect_identical(target$f, packed)
+  expect_identical(typeof(target$z), "environment")
 })
 
-test_that("only what could not be unwrapped can take the place of an environment", {
+test_that("a damaged file is told from an object that could not be unwrapped", {
   # NULL is what the closure below has for its environment as well
   local_namespace("rwsalpha", declare(function(x) NULL, function(value) stop("not now")))
   file <- tempfile()

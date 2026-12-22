@@ -206,7 +206,10 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
  *
  * If an object cannot be unwrapped, for example because its package is not
  * installed, the binding has what the wrapper made of it, with a warning
- * once the bindings are assigned. rws_read() signals an error instead.
+ * once the bindings are assigned. rws_read() signals an error instead, and
+ * so does this where R needs the object itself, as the environment of a
+ * function for one: see "When a wrapper fails" in
+ * vignettes/implementation.Rmd.
  */
 RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 

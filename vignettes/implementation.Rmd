@@ -226,9 +226,7 @@ place of what the destination has, and only then makes them all in the
 destination and inserts the shadowed cells. A damaged value, trailing
 data or a locked binding that cannot be replaced leaves the
 destination as it was. Wrapper methods run during the read and see the
-destination as it was before the load. If one fails, the object's
-representation takes its place and the read goes on. The warning waits
-until the assignments are done.
+destination as it was before the load.
 
 Past the checks, the assignments can stop partway only for want of
 memory, or in R 3.6. R 3.6 has no `R_removeVarFromFrame()`, so to make
@@ -282,6 +280,51 @@ the environment contains the function itself? For a shared closure,
 a marker after these three items tells the reader whether the
 recursive visit already created the closure. If so, the marker
 supplies its ID and the two paths lead to the same function.
+
+### When a wrapper fails
+
+A wrapper is package code, and it can fail. The package may not be
+installed where the file is read, or an object's external pointer may
+already be dead when it is saved. For a single object there is nothing
+else to return, so `rws_write()` and `rws_read()` signal the error. A
+workspace has other variables, and losing all of them to one object is
+a poor trade. RStudio, for one, saves the workspace of every suspended
+session this way.
+
+So `rws_save()` writes an object whose `wrap` method fails as it is,
+and `rws_load()` leaves an object whose `unwrap` method fails as what
+`wrap` made of it. Each warns once the file or the variables are in
+place. An object whose representation holds one that failed is left
+wrapped too, because its `unwrap` method expects the original.
+
+This only works where any value will do: in a variable, a list or an
+attribute. R needs the object itself in a few places: the environment
+of a function or a promise, the parent of an environment, the function
+of an active binding, the formals of a function, and what compiled
+code refers to. If an object that could not be unwrapped is needed
+there, `rws_load()` stops with an error that names the variable and
+the class, and assigns nothing.
+
+An earlier version put something in the object's place instead: an
+empty environment that held the representation, or an ordinary
+variable for the active binding. We took that out, for two reasons.
+
+- The result was a workspace that loaded with a warning and then
+  behaved differently. A function whose environment was replaced
+  would run and fail to find its variables, or find other ones.
+- Every such place needed its own handling, and each had to agree with
+  the others: all references to one object had to get the same
+  stand-in, also through R's own serialization of compiled code and
+  when the file was loaded a second time over the first result. Each
+  review found another place.
+
+The cost is that such a workspace does not load at all until the
+package is installed or repaired, as before rws had this recovery.
+That takes a package that wraps a classed environment or function
+which other objects in the workspace use as their environment or as
+an active binding. The objects that wrappers exist for today, such as
+terra's, hold their data behind an external pointer and are not
+affected.
 
 ## Relying on R's internals
 

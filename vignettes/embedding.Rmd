@@ -43,7 +43,10 @@ An object without a wrapper is saved as R would save it, so an external
 pointer comes back as a null pointer. If a wrapper fails, `rws_save()`
 and `rws_load()` keep the rest of the workspace and warn about that
 object. The warning comes last, so with `options(warn = 2)` it can become
-an error after the file or the variables are in place.
+an error after the file or the variables are in place. A load still fails,
+and assigns nothing, if an object that cannot be unwrapped is one that R
+needs as an environment or a function. See
+[When a wrapper fails](https://kevinushey.github.io/rws/articles/implementation.html#when-a-wrapper-fails).
 
 Only read data you trust. Restoring a wrapped object can load a package
 and run its reconstruction method. Test the result in a fresh session,

@@ -643,7 +643,7 @@ SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed);
  * of its own. The caller warns of each once the file or the variables are
  * in place, since options(warn = 2) makes errors of warnings.
  *
- * Returns the new cell, whose tag is the caller's to use.
+ * Returns the note that it made: the variable, the class and the message.
  */
 SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition);
 
@@ -1412,7 +1412,7 @@ typedef struct rws_reach {
 /* An object that could not be unwrapped; see read_required(). */
 typedef struct rws_unrestored {
   R_xlen_t id;
-  SEXP failure; /* its cell of wrapper_failures; for the tag see read_environment() */
+  SEXP failure; /* its note in wrapper_failures */
 } rws_unrestored;
 
 typedef struct rws_reader {
@@ -1464,6 +1464,7 @@ typedef struct rws_reader {
   size_t n_unrestored;
   size_t unrestored_capacity;
   R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM read */
+  size_t unrestored_seen;  /* how often one was read or referred to */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

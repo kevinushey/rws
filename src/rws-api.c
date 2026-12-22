@@ -142,7 +142,7 @@ SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP cond
   SETCDR(last, cell);
   SETCAR(failures, cell);
   UNPROTECT(3);
-  return cell;
+  return failure;
 }
 
 /*
