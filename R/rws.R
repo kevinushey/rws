@@ -71,6 +71,14 @@
 #' for other classes. Reading a wrapped object can load a package and
 #' run its method. Only read files and raw vectors you trust.
 #'
+#' One object that a wrapper fails for does not cost a workspace the rest.
+#' If its `wrap` method fails, `rws_save()` saves the object as it is. If
+#' its `unwrap` method fails or its package is not installed, `rws_load()`
+#' loads what `wrap` made of the object, which can still be unwrapped by
+#' hand, for example with `terra::unwrap()`. Both warn with the name of the
+#' variable once the file or the variables are in place. [rws_write()],
+#' [rws_read()] and the functions for raw vectors stop with an error.
+#'
 #' @section What is not kept:
 #' Compiled code is written by R's own serialization. A vector inside it is
 #' not shared with the rest of the file, and one that it has in it in many
@@ -109,8 +117,9 @@
 #' `rws_load()` reads the whole file before it assigns anything to
 #' `envir`, and then checks that it can assign every binding. If reading
 #' or a check fails, `envir` is left as it was. Reading can still load
-#' packages and run the methods of registered wrappers, and what they do
-#' is not undone. Those methods see `envir` as it was before the load.
+#' packages and run the methods of wrappers, and what they do is not undone.
+#' A wrapper that fails is not an error here: see Class-specific
+#' serialization. Those methods see `envir` as it was before the load.
 #' Past the checks, two things can still stop the assignments partway,
 #' leaving the bindings assigned before the error: running out of
 #' memory, and, in R 3.6, R code run by the `rm()` call that removes a

@@ -1,0 +1,5 @@
+Package: rwsdeclared
+Title: Wrapper Declaration Test
+Version: 0.0.1
+Description: Declares a wrapper without depending on rws.
+License: MIT

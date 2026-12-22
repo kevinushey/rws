@@ -22,7 +22,7 @@ and unpack it on read, even inside a list or workspace. This works
 regardless of which package you load first. Reading a packed object
 loads terra if needed.
 
-Other packages can register their own methods with `rws_register_wrapper()`.
+Other packages can declare their own methods, without depending on rws.
 Reading a wrapped object can load the package and run its reconstruction
 method, so only read files and raw vectors you trust.
 
@@ -159,31 +159,33 @@ if (capabilities("profmem")) {
 If the plots already have names in a workspace, `rws_save()`
 preserves sharing across those names too.
 
-## Registering methods in your package
+## Declaring methods in your package
 
 Suppose your package defines a `squared` class that caches the square
 of each value. You can save space by storing the values alone and
-recomputing the squares when the object is read. Add rws to `Imports`
-in your package's `DESCRIPTION` and register the pair when your
-namespace loads.
+recomputing the squares when the object is read. Define a list named
+`.rws_wrappers` in your package, with a pair of functions for the class.
 
 ```{r package-wrapper, eval=FALSE}
 squared <- function(x) {
   structure(list(x = x, square = x^2), class = "squared")
 }
 
-.onLoad <- function(libname, pkgname) {
-  rws::rws_register_wrapper("squared", wrap = function(obj) obj$x, unwrap = squared)
-}
-
-.onUnload <- function(libpath) {
-  rws::rws_unregister_wrapper("squared")
-}
+.rws_wrappers <- list(
+  squared = list(wrap = function(obj) obj$x, unwrap = squared)
+)
 ```
 
+You don't need to export the list or add rws to your `DESCRIPTION`.
+rws finds it in the namespaces that are loaded, and so do applications
+that save workspaces with rws as a C library, even where the rws package
+isn't installed. R evaluates the list when your package is built. If
+`squared()` is in a file that R reads later, write
+`unwrap = function(x) squared(x)` instead.
+
 The file records the class and your package's name alongside the saved
-values. Reading the file in a fresh session loads your namespace, which
-registers the methods again. The installed version of your package needs
+values. Reading the file in a fresh session loads your namespace to find
+the methods. The installed version of your package needs
 to understand the representation you saved. If you expect that format
 to change, include a version number in the value returned by `wrap`.
 
@@ -191,8 +193,10 @@ Treat the values passed to both methods as read-only. Other objects
 may still refer to the same environments or external pointers while
 the workspace is being saved or restored.
 
-See `?rws_register_wrapper` for how rws chooses a method when an object
-has several classes.
+You can also register a pair with `rws_register_wrapper()`, for a class
+in your own session or to replace what a package declares. See its help
+page for how rws chooses a method, including when an object has several
+classes.
 
 ## Checking another package
 

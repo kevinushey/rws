@@ -1616,6 +1616,51 @@ static int package_wrappers_fail(SEXP env)
   return failed;
 }
 
+/* A program needs neither the rws R package nor code of its own for the
+   wrappers that rws has for terra, and those that a package declares. The
+   namespaces here stand in for terra and such a package. */
+static int packageless_wrappers_fail(void)
+{
+  SEXP saved = PROTECT(new_workspace());
+  evaluate(
+    "register <- function(name, values) {"
+    "  ns <- list2env(values, parent = baseenv());"
+    "  info <- new.env(parent = baseenv());"
+    "  info$spec <- c(name = name, version = '1.0');"
+    "  ns$.__NAMESPACE__. <- info;"
+    "  .Internal(registerNamespace(name, ns))"
+    "};"
+    "wrap <- function(x) unclass(x)[[1L]];"
+    "register('terra', list(wrap = wrap, unwrap = function(x) c('terra', x)));"
+    "pair <- list(wrap = wrap, unwrap = function(x) c('declared', x));"
+    "register('rwsembed', list(.rws_wrappers = list(rws_declared = pair)));"
+    "rm(register, wrap, pair);"
+    "raster <- structure(list('a'), class = 'SpatRaster');"
+    "nested <- list(raster, structure(list('b'), class = 'rws_declared'))",
+    saved
+  );
+
+  SEXP file = PROTECT(evaluate("tempfile()", R_BaseEnv));
+  file_call call = { saved, CHAR(STRING_ELT(file, 0)), -1 };
+  save_with_package_wrappers(&call);
+  SEXP loaded = PROTECT(new_workspace());
+  rws_load(call.path, loaded);
+  remove(call.path);
+
+  SEXP right = evaluate(
+    "!'rws' %in% loadedNamespaces() &&"
+    "  identical(raster, c('terra', 'a')) &&"
+    "  identical(nested, list(c('terra', 'a'), c('declared', 'b')))",
+    loaded
+  );
+  int failed = call.committed != 1 || Rf_asLogical(right) != TRUE;
+  evaluate(".Internal(unregisterNamespace('terra')); .Internal(unregisterNamespace('rwsembed'))", loaded);
+  UNPROTECT(3);
+  if (failed)
+    printf("FAILED: wrappers without the rws R package\n");
+  return failed;
+}
+
 static int nested_write_fails(void)
 {
   /* The standalone tests also run without the R package installed. */
@@ -1859,7 +1904,9 @@ static void run(void* data)
     R_BaseEnv
   );
   rws_options compressed = { 1 };
-  *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
+  /* the one without the R package is before those that load it */
+  *failed = !refused || wrong_r || null_path_fails() || packageless_wrappers_fail()
+    || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
     || force_fails() || commit_status_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)

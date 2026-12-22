@@ -97,8 +97,9 @@ test_that("searching compiled constants stops at the C stack limit", {
 
   # The global environment at the end of the constant makes the writer
   # write the expression if the search finishes. A wrapper at the front
-  # stops it before it could overflow while writing the list instead.
-  rws_register_wrapper("rws_search", function(x) stop("finished the search"), identity)
+  # stops it before it could overflow while writing the list instead. An
+  # error there would not: the object would be saved as it is.
+  rws_register_wrapper("rws_search", function(x) invokeRestart("finished"), identity)
   on.exit(rws_unregister_wrapper("rws_search"))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
@@ -108,10 +109,13 @@ test_that("searching compiled constants stops at the C stack limit", {
     assign("f", f, globalenv())
     on.exit(rm(f, envir = globalenv()))
     # A stack overflow can bypass the calling handlers in expect_error().
-    tryCatch(rws_save(file, globalenv()), error = conditionMessage)
+    tryCatch(
+      withRestarts(rws_save(file, globalenv()), finished = function() "finished the search"),
+      error = conditionMessage
+    )
   }
 
-  expect_match(save(list()), "finished the search")
+  expect_identical(save(list()), "finished the search")
   x <- NULL
   for (i in seq_len(depth))
     x <- list(x)
@@ -320,11 +324,11 @@ test_that("a locked replacement is decoded before unlocking and locked again imm
   workspace$c <- workspace$b
   workspace$c$second <- TRUE
   lockBinding("b", workspace)
-  fail <- FALSE
+  abandon <- FALSE
   unwrap <- function(x) {
     expect_true(bindingIsLocked("b", x$root))
-    if (fail)
-      stop("unwrap failed")
+    if (abandon)
+      invokeRestart("abandoned")
     if (isTRUE(x$second))
       x$root$b
     else
@@ -336,14 +340,16 @@ test_that("a locked replacement is decoded before unlocking and locked again imm
 
   target <- list2env(list(a = 10, b = 20))
   lockBinding("b", target)
-  fail <- TRUE
-  expect_error(rws_load(file, target), "unwrap failed")
+  # an error would only leave the object wrapped, but an interrupt or a
+  # restart ends the load
+  abandon <- TRUE
+  expect_identical(withRestarts(rws_load(file, target), abandoned = function() "abandoned"), "abandoned")
   expect_identical(target$a, 10)
   expect_identical(target$b, 20)
   expect_true(bindingIsLocked("b", target))
 
   # The methods see the destination as it was before the load.
-  fail <- FALSE
+  abandon <- FALSE
   rws_load(file, target)
   expect_identical(target$a, 1)
   expect_identical(target$b, 10)

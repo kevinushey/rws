@@ -112,6 +112,14 @@ restored as null pointers.
 See \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} for details and how to supply methods
 for other classes. Reading a wrapped object can load a package and
 run its method. Only read files and raw vectors you trust.
+
+One object that a wrapper fails for does not cost a workspace the rest.
+If its \code{wrap} method fails, \code{rws_save()} saves the object as it is. If
+its \code{unwrap} method fails or its package is not installed, \code{rws_load()}
+loads what \code{wrap} made of the object, which can still be unwrapped by
+hand, for example with \code{terra::unwrap()}. Both warn with the name of the
+variable once the file or the variables are in place. \code{\link[=rws_write]{rws_write()}},
+\code{\link[=rws_read]{rws_read()}} and the functions for raw vectors stop with an error.
 }
 
 \section{What is not kept}{
@@ -155,8 +163,9 @@ size if larger, shared across all hashed environments in the stream.
 \code{rws_load()} reads the whole file before it assigns anything to
 \code{envir}, and then checks that it can assign every binding. If reading
 or a check fails, \code{envir} is left as it was. Reading can still load
-packages and run the methods of registered wrappers, and what they do
-is not undone. Those methods see \code{envir} as it was before the load.
+packages and run the methods of wrappers, and what they do is not undone.
+A wrapper that fails is not an error here: see Class-specific
+serialization. Those methods see \code{envir} as it was before the load.
 Past the checks, two things can still stop the assignments partway,
 leaving the bindings assigned before the error: running out of
 memory, and, in R 3.6, R code run by the \code{rm()} call that removes a

@@ -2419,6 +2419,8 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
 
     share_promise(sym, source, &binding);
+    if (env == w->root_env)
+      w->variable = CHAR(PRINTNAME(sym));
 
     /* What the binding holds is written after its name, and a forced
        value after its code. R code that a callback runs in between can
@@ -3629,44 +3631,28 @@ static bool always_shared(uint8_t kind)
 
 /* ---- class-specific representations ---- */
 
-/* A program using the library without the R package has no registrations. */
-static void init_wrappers(rws_writer* w)
+/* Called before the first item, and again after each wrap method, which can
+   load a package whose objects are in what it returns. The wrappers that
+   the writer has already keep their indices, and are used to the end even
+   if they have been replaced since. */
+static void find_wrappers(rws_writer* w)
 {
-  SEXP ns = rws_r.registered_namespace("rws");
-  if (ns == R_NilValue)
-    return;
-
-  SEXP sym = Rf_install("wrapper_registry");
-  if (!rws_has_binding(sym, ns))
-    return;
-
-  SEXP registry = PROTECT(Rf_eval(sym, ns));
-  SEXP methods = PROTECT(Rf_eval(Rf_install("methods"), registry));
-  if (XLENGTH(methods) != 0) {
-    rws_writer_keep(w, registry);
-    rws_writer_keep(w, methods);
-    w->wrapper_registry = registry;
-    w->wrapper_source = methods;
-    w->wrappers = methods;
-  }
-  UNPROTECT(2);
-}
-
-/* A callback can load another package. Only a change to the registry
-   needs an R call to extend the writer's list. */
-static void refresh_wrappers(rws_writer* w)
-{
-  SEXP current = Rf_eval(Rf_install("methods"), w->wrapper_registry);
-  if (current == w->wrapper_source)
-    return;
-
-  rws_writer_keep(w, current);
-  w->wrapper_source = current;
-  SEXP call = PROTECT(Rf_lang2(Rf_install("extend"), w->wrappers));
-  SEXP methods = PROTECT(Rf_eval(call, w->wrapper_registry));
-  if (methods != w->wrappers) {
-    rws_writer_keep(w, methods);
-    w->wrappers = methods;
+  SEXP registered = PROTECT(rws_registered_wrappers());
+  SEXP namespaces = PROTECT(rws_loaded_namespaces());
+  bool current = w->wrappers != NULL && registered == w->wrapper_registered &&
+    R_compute_identical(namespaces, w->wrapper_namespaces, 0);
+  if (!current) {
+    SEXP previous = w->wrappers != NULL ? w->wrappers : R_NilValue;
+    SEXP wrappers = PROTECT(rws_collect_wrappers(previous, registered, namespaces));
+    if (wrappers != R_NilValue) {
+      rws_writer_keep(w, registered);
+      rws_writer_keep(w, namespaces);
+      rws_writer_keep(w, wrappers);
+      w->wrapper_registered = registered;
+      w->wrapper_namespaces = namespaces;
+      w->wrappers = wrappers;
+    }
+    UNPROTECT(1);
   }
   UNPROTECT(2);
 }
@@ -3706,6 +3692,61 @@ static R_xlen_t wrapper_index(rws_writer* w, SEXP x)
   return class_index(w, inspect_attribute(w, x, R_ClassSymbol));
 }
 
+typedef struct wrap_call {
+  rws_writer* w;
+  SEXP x;
+  R_xlen_t index;
+} wrap_call;
+
+static SEXP call_wrap(void* data)
+{
+  wrap_call* call = data;
+  rws_writer* w = call->w;
+  SEXP wrapper = VECTOR_ELT(w->wrappers, call->index);
+  SEXP method = VECTOR_ELT(wrapper, RWS_WRAPPER_WRAP);
+  const char* class = CHAR(STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), call->index));
+
+  /* of a package's declaration, which nothing has checked */
+  if (!Rf_isFunction(method) || !Rf_isFunction(VECTOR_ELT(wrapper, RWS_WRAPPER_UNWRAP))) {
+    const char* package = CHAR(STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0));
+    Rf_error("rws: the wrapper for class '%s' from package '%s' lacks a 'wrap' or 'unwrap' function", class, package);
+  }
+
+  SEXP value = PROTECT(rws_call_method(method, call->x));
+  find_wrappers(w);
+  if (maybe_wrapped(w, value) && wrapper_index(w, value) == call->index)
+    Rf_error("rws: wrapper for class '%s' returned an object with the same wrapper", class);
+  UNPROTECT(1);
+  return value;
+}
+
+/* What the wrapper makes of an object, or NULL if it fails and the object
+   is to be written as it is: see rws_note_failure(). */
+static SEXP wrap_object(rws_writer* w, SEXP x, R_xlen_t index)
+{
+  wrap_call call = { w, x, index };
+  if (w->wrapper_failures == NULL)
+    return call_wrap(&call);
+
+  bool failed;
+  SEXP value = rws_try(call_wrap, &call, &failed);
+  if (!failed)
+    return value;
+
+  /* The write starts again without what this one holds for compression,
+     and the method is called again: see write_items_or_retry(). */
+  PROTECT(value);
+  if (w->policy.mode != RWS_NONE && Rf_inherits(value, "rws_memory_error")) {
+    SEXP stop = PROTECT(Rf_lang2(Rf_install("stop"), value));
+    Rf_eval(stop, R_BaseEnv);
+  }
+
+  SEXP class = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
+  rws_note_failure(w->wrapper_failures, w->variable, class, value);
+  UNPROTECT(1);
+  return NULL;
+}
+
 /* A custom object has an id only after its representation is complete.
    Reserve its address in the meantime to catch a cycle. Keep these ids
    out of 'table': a vector rebuilt by a method cannot be counted on to
@@ -3728,33 +3769,33 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   }
 
   SEXP name = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
-  bool inserted;
-  uint32_t* id = rws_table_insert(&w->custom, x, &inserted);
-  if (!inserted) {
-    if (*id == UINT32_MAX)
+  uint32_t id;
+  if (rws_table_get(&w->custom, x, &id)) {
+    if (id == UINT32_MAX)
       Rf_error("rws: wrapper for class '%s' refers back to the object being wrapped", CHAR(name));
 
     rws_put_u8(w, RWS_REF);
-    rws_put_varint(w, *id);
+    rws_put_varint(w, id);
     return true;
   }
-  *id = UINT32_MAX;
   rws_writer_track(w, x);
 
-  SEXP methods = VECTOR_ELT(w->wrappers, index);
-  SEXP package = VECTOR_ELT(methods, 0);
+  SEXP package = VECTOR_ELT(VECTOR_ELT(w->wrappers, index), RWS_WRAPPER_PACKAGE);
   if (w->package_wrappers_only && CHAR(STRING_ELT(package, 0))[0] == '\0')
     Rf_error("rws: wrapper for class '%s' was registered outside a package", CHAR(name));
 
   rws_writer_before_callback(w);
-  SEXP value = PROTECT(rws_call_method(VECTOR_ELT(methods, 1), x));
-  refresh_wrappers(w);
-  if (maybe_wrapped(w, value) && wrapper_index(w, value) == index)
-    Rf_error("rws: wrapper for class '%s' returned an object with the same wrapper", CHAR(name));
+  SEXP value = wrap_object(w, x, index);
+  if (value == NULL)
+    return false;
 
   /* The writer can borrow data from the representation until commit. */
+  PROTECT(value);
   rws_writer_keep(w, value);
   UNPROTECT(1);
+
+  bool inserted;
+  *rws_table_insert(&w->custom, x, &inserted) = UINT32_MAX;
 
   w->flags |= RWS_HEADER_CUSTOM;
   rws_put_u8(w, RWS_CUSTOM | RWS_FLAG_SHARED);
@@ -3826,6 +3867,9 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   if (maybe_wrapped(w, x) && kind != RWS_NAMESPACE && kind != RWS_PACKAGE_ENV) {
     if (write_custom(w, x))
       return true;
+
+    /* A method that failed can still have changed how R stores 'x'. */
+    kind = classify(w, x, type);
   }
 
   /* R writes a wrapper that knows nothing about the vector inside it, if
@@ -4055,7 +4099,7 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
 
 void rws_write_header(rws_writer* w, uint8_t content)
 {
-  init_wrappers(w);
+  find_wrappers(w);
   bool compress = w->policy.mode != RWS_NONE;
 
   char encoding[RWS_ENCODING_MAX + 1];

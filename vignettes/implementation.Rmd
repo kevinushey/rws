@@ -226,7 +226,9 @@ place of what the destination has, and only then makes them all in the
 destination and inserts the shadowed cells. A damaged value, trailing
 data or a locked binding that cannot be replaced leaves the
 destination as it was. Wrapper methods run during the read and see the
-destination as it was before the load.
+destination as it was before the load. If one fails, the object's
+representation takes its place and the read goes on. The warning waits
+until the assignments are done.
 
 Past the checks, the assignments can stop partway only for want of
 memory, or in R 3.6. R 3.6 has no `R_removeVarFromFrame()`, so to make

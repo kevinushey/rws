@@ -1,3 +1,6 @@
+# The registrations of rws_register_wrapper(). The C library finds them
+# here, whichever copy of it is saving: this package's, or that of a
+# program that embeds R. See src/rws-wrappers.c for where else it looks.
 wrapper_registry <- new.env(parent = emptyenv())
 wrapper_registry$registered <- list()
 
@@ -7,9 +10,9 @@ wrapper_index <- function(class) {
   match(class, names(wrapper_registry$registered))
 }
 
-# A wrap method can load a package whose objects are in its result.
-# Add the new classes to the writer's snapshot, keeping the methods and
-# indices it already uses even if a registration has been replaced.
+# Programs that embed rws 0.3.0 or earlier find every wrapper through
+# 'methods' and extend() here, and find_unwrap() below. Theirs are the
+# wrappers that this version finds, with those that packages declare.
 wrapper_registry$extend <- function(previous) {
   current <- wrapper_registry$methods
   added <- !names(current) %in% names(previous)
@@ -19,12 +22,19 @@ wrapper_registry$extend <- function(previous) {
     previous
 }
 
+.onLoad <- function(libname, pkgname) {
+  # not when the package is installed, which would save the value
+  makeActiveBinding("methods", function() .Call(r_rws_wrappers), wrapper_registry)
+}
+
 #' Register a pair of serialization methods for a class
 #'
-#' A package can register methods in `.onLoad()` to save just what it needs
-#' to reconstruct an object. For instance, a package that keeps data behind
-#' an external pointer can write the data and create a new pointer on read.
-#' Remove the registration in `.onUnload()`.
+#' Supply methods that save just what is needed to reconstruct an object.
+#' For instance, a package that keeps data behind an external pointer can
+#' write the data and create a new pointer on read. A package can declare
+#' its methods without depending on rws: see Declaring wrappers in a
+#' package. Register them to add methods for a class in your session, or to
+#' replace those that a package declares.
 #'
 #' @param class A single non-empty class name. The first registered name
 #'   in the object's explicit `class` attribute wins.
@@ -62,8 +72,34 @@ wrapper_registry$extend <- function(previous) {
 #' the methods. On read, rws loads that namespace if necessary and looks
 #' up the matching registration. Methods registered outside a package
 #' need to be registered again before reading in another session.
-#' Missing methods are an error. Registering a wrapper has no effect on
+#' Missing methods are an error, except in [rws_load()], which warns and
+#' loads the representation. Registering a wrapper has no effect on
 #' objects written without one.
+#'
+#' @section Declaring wrappers in a package:
+#' A package can define a list named `.rws_wrappers` in its namespace, with
+#' an element for each class that is a list of the functions `wrap` and
+#' `unwrap`. These take the same arguments as the ones registered here.
+#'
+#' ```r
+#' .rws_wrappers <- list(
+#'   squared = list(
+#'     wrap = function(obj) obj$x,
+#'     unwrap = function(x) squared(x)
+#'   )
+#' )
+#' ```
+#'
+#' There is nothing to export or to call, and the package does not need rws
+#' in its `DESCRIPTION`. rws looks for the list in each loaded namespace
+#' when it writes, and in the package that the file names when it reads.
+#' This also works in programs that use rws as a C library, such as
+#' RStudio, whether or not the rws package is installed. Anything other
+#' than a named list is ignored, so check that an object of the class
+#' survives `rws_unserialize(rws_serialize(x))`.
+#'
+#' Declare wrappers only for classes that your package defines. If two
+#' loaded packages declare the same class, either can be used.
 #'
 #' @section Built-in wrappers:
 #' rws uses terra's `wrap()` and `unwrap()` methods for
@@ -76,9 +112,11 @@ wrapper_registry$extend <- function(previous) {
 #' `terra::units(x)` and `attr(x, "provenance")`.
 #'
 #' Defaults become available when the corresponding namespace loads.
-#' An explicit registration for the same class takes precedence when
-#' writing. Removing it with `rws_unregister_wrapper()` restores the
-#' default. Files written with a default always use that default on read.
+#' When writing, a registration takes precedence over a declaration for the
+#' same class, and either of them over a default. Removing a registration
+#' with `rws_unregister_wrapper()` brings back what it replaced. An object
+#' is always read with a wrapper from the same package as the one that
+#' wrote it.
 #'
 #' @return Both functions return `NULL` invisibly.
 #' @seealso [rws_write()], [rws_save()]
@@ -101,13 +139,12 @@ rws_register_wrapper <- function(class, wrap, unwrap) {
   owner <- topenv(parent.frame())
   package <- if (isNamespace(owner)) unname(getNamespaceName(owner)) else ""
 
-  if (identical(package, "rws") && !is.null(default_wrapper_package(class)))
+  if (identical(package, "rws") && .Call(r_rws_provides_wrapper, class))
     stop("the rws registration for class '", class, "' is reserved for its default wrapper")
 
   entry <- list(list(package = package, wrap = wrap, unwrap = unwrap))
   names(entry) <- class
   wrapper_registry$registered <- c(wrapper_registry$registered, entry)
-  update_wrappers()
   invisible(NULL)
 }
 
@@ -118,7 +155,6 @@ rws_unregister_wrapper <- function(class) {
   index <- wrapper_index(class)
   if (!is.na(index))
     wrapper_registry$registered[[index]] <- NULL
-  update_wrappers()
   invisible(NULL)
 }
 
@@ -133,19 +169,10 @@ check_wrapper_class <- function(class) {
 # Called only for items written by a wrapper. A class of the same name
 # registered by a different package can have quite a different format.
 find_unwrap <- function(class, package) {
-  # A file written with a default still needs that default when a caller
-  # has since supplied a different wrapper for the same class.
-  if (identical(package, "rws")) {
-    name <- default_wrapper_package(class)
-    if (!is.null(name)) {
-      if (!isNamespaceLoaded(name))
-        loadNamespace(name)
-      return(default_wrappers[[name]]$unwrap)
-    }
-  }
-
-  if (nzchar(package) && !isNamespaceLoaded(package))
-    loadNamespace(package)
+  # loads the package, which can register its wrappers when it is loaded
+  unwrap <- .Call(r_rws_package_unwrap, class, package)
+  if (!is.null(unwrap))
+    return(unwrap)
 
   methods <- wrapper_registry$registered[[wrapper_index(class)]]
   if (is.null(methods) || !identical(methods$package, package)) {

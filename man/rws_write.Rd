@@ -45,6 +45,14 @@ restored as null pointers.
 See \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} for details and how to supply methods
 for other classes. Reading a wrapped object can load a package and
 run its method. Only read files and raw vectors you trust.
+
+One object that a wrapper fails for does not cost a workspace the rest.
+If its \code{wrap} method fails, \code{rws_save()} saves the object as it is. If
+its \code{unwrap} method fails or its package is not installed, \code{rws_load()}
+loads what \code{wrap} made of the object, which can still be unwrapped by
+hand, for example with \code{terra::unwrap()}. Both warn with the name of the
+variable once the file or the variables are in place. \code{\link[=rws_write]{rws_write()}},
+\code{\link[=rws_read]{rws_read()}} and the functions for raw vectors stop with an error.
 }
 
 \section{Replacing files}{

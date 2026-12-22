@@ -19,6 +19,7 @@ typedef struct write_call {
   unsigned flags;
   uint8_t content;
   SEXP failures; /* see force_promises(), or NULL to leave promises alone */
+  SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
   bool retry;   /* without compression, if there is no memory for it */
   bool retried;
   SEXP result;
@@ -30,6 +31,11 @@ static SEXP write_items(void* data)
   rws_writer* w = &call->writer;
 
   w->package_wrappers_only = (call->flags & RWS_PACKAGE_WRAPPERS_ONLY) != 0;
+  if (call->wrapper_failures != NULL) {
+    /* those of a write that ran out of memory are noted again */
+    SETCDR(call->wrapper_failures, R_NilValue);
+    w->wrapper_failures = call->wrapper_failures;
+  }
   rws_write_header(w, call->content);
   if (call->content == RWS_CONTENT_WORKSPACE) {
     w->root_env = call->target;
@@ -58,6 +64,29 @@ static SEXP catch_error(SEXP (*fn)(void*), void* data, const char* class)
   SEXP result = R_tryCatch(fn, data, classes, return_condition, NULL, NULL, NULL);
   UNPROTECT(1);
   return result;
+}
+
+typedef struct try_call {
+  SEXP (*fn)(void*);
+  void* data;
+  bool done;
+} try_call;
+
+/* 'fn' can return a condition that is no error of its own */
+static SEXP run_try(void* data)
+{
+  try_call* call = data;
+  SEXP value = call->fn(call->data);
+  call->done = true;
+  return value;
+}
+
+SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed)
+{
+  try_call call = { fn, data, false };
+  SEXP value = catch_error(run_try, &call, "error");
+  *failed = !call.done;
+  return value;
 }
 
 /* The handler changes the call that an error made under it reports, so
@@ -94,6 +123,23 @@ static SEXP condition_message(void* data)
   SEXP message = Rf_eval(call, R_BaseEnv);
   UNPROTECT(1);
   return message;
+}
+
+/* Each is a character vector of the variable, the class and the message. */
+void rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition)
+{
+  SEXP failure = PROTECT(Rf_allocVector(STRSXP, 3));
+  SET_STRING_ELT(failure, 0, STRING_ELT(PROTECT(Rf_mkString(variable != NULL ? variable : "")), 0));
+  SET_STRING_ELT(failure, 1, class);
+  SEXP message = PROTECT(catch_error(condition_message, condition, "error"));
+  bool any = TYPEOF(message) == STRSXP && XLENGTH(message) > 0;
+  SET_STRING_ELT(failure, 2, any ? STRING_ELT(message, 0) : NA_STRING);
+
+  SEXP last = failures;
+  while (CDR(last) != R_NilValue)
+    last = CDR(last);
+  SETCDR(last, Rf_cons(failure, R_NilValue));
+  UNPROTECT(3);
 }
 
 /*
@@ -209,17 +255,40 @@ SEXP rws_write_to(
   return run_write(&call, compression);
 }
 
+/* Translating a bytes string would turn a warning about a completed save
+   or load into an error. */
+static const char* message_text(SEXP message)
+{
+  bool usable = message != NA_STRING && Rf_getCharCE(message) != CE_BYTES;
+  return usable ? Rf_translateChar(message) : "the error has no message";
+}
+
 static void warn_unevaluated(SEXP sym, SEXP message)
 {
-  /* Translating a bytes string would turn a warning about a completed
-     save into an error. */
-  bool usable = TYPEOF(message) == STRSXP && XLENGTH(message) > 0 &&
-    STRING_ELT(message, 0) != NA_STRING && Rf_getCharCE(STRING_ELT(message, 0)) != CE_BYTES;
+  bool any = TYPEOF(message) == STRSXP && XLENGTH(message) > 0;
   Rf_warning(
     "rws: cannot evaluate '%s', so it was saved unevaluated: %s",
     CHAR(PRINTNAME(sym)),
-    usable ? Rf_translateChar(STRING_ELT(message, 0)) : "the error has no message"
+    message_text(any ? STRING_ELT(message, 0) : NA_STRING)
   );
+}
+
+/* A variable's object can be the one that failed, or hold it. */
+static void warn_failures(SEXP failures, bool saved)
+{
+  for (SEXP cell = CDR(failures); cell != R_NilValue; cell = CDR(cell)) {
+    SEXP failure = CAR(cell);
+    const char* variable = CHAR(STRING_ELT(failure, 0));
+    const char* class = CHAR(STRING_ELT(failure, 1));
+    const char* message = message_text(STRING_ELT(failure, 2));
+    Rf_warning(
+      saved ? "rws: cannot wrap an object of class '%s' in '%s', so it was saved as it is: %s"
+            : "rws: cannot unwrap an object of class '%s' in '%s', so it was loaded still wrapped: %s",
+      class,
+      variable,
+      message
+    );
+  }
 }
 
 void rws_save_to(
@@ -235,6 +304,7 @@ void rws_save_to(
   rws_require_init();
   check_env(env);
   SEXP failures = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+  SEXP wrapper_failures = PROTECT(Rf_cons(R_NilValue, R_NilValue));
 
   write_call call;
   memset(&call, 0, sizeof(call));
@@ -244,6 +314,7 @@ void rws_save_to(
   call.flags = flags;
   call.content = RWS_CONTENT_WORKSPACE;
   call.failures = force ? failures : NULL;
+  call.wrapper_failures = wrapper_failures;
   call.retry = retry;
   run_write(&call, compression);
 
@@ -251,7 +322,8 @@ void rws_save_to(
      errors of warnings */
   for (SEXP cell = CDR(failures); cell != R_NilValue; cell = CDR(cell))
     warn_unevaluated(TAG(cell), CAR(cell));
-  UNPROTECT(1);
+  warn_failures(wrapper_failures, true);
+  UNPROTECT(2);
 }
 
 typedef struct read_call {
@@ -317,7 +389,16 @@ static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
   call.size = size;
   call.result = R_NilValue;
 
+  SEXP failures = PROTECT(env != NULL ? Rf_cons(R_NilValue, R_NilValue) : R_NilValue);
+  call.reader.wrapper_failures = env != NULL ? failures : NULL;
   R_UnwindProtect(read_body, &call, read_cleanup, &call, NULL);
+
+  if (env != NULL) {
+    PROTECT(call.result);
+    warn_failures(failures, false);
+    UNPROTECT(1);
+  }
+  UNPROTECT(1);
   return call.result;
 }
 

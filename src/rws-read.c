@@ -2644,23 +2644,46 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
 
 /* ---- class-specific representations ---- */
 
-static void init_wrappers(rws_reader* r)
-{
-  SEXP package = PROTECT(Rf_mkString("rws"));
-  SEXP call = PROTECT(Rf_lang2(Rf_install("getNamespace"), package));
-  SEXP ns = PROTECT(Rf_eval(call, R_BaseEnv));
-  SEXP sym = Rf_install("find_unwrap");
-  if (!rws_has_binding(sym, ns))
-    Rf_error("rws: reading wrapped objects requires a newer version of the rws package");
+typedef struct unwrap_call {
+  SEXP class;
+  SEXP package;
+  SEXP method;
+  SEXP value;
+} unwrap_call;
 
-  r->find_unwrap = Rf_eval(sym, ns);
-  keep(r, r->find_unwrap);
-  UNPROTECT(3);
+static SEXP find_unwrap(void* data)
+{
+  unwrap_call* call = data;
+  return rws_find_unwrap(call->class, call->package);
+}
+
+static SEXP call_unwrap(void* data)
+{
+  unwrap_call* call = data;
+  return rws_call_method(call->method, call->value);
+}
+
+/* What 'fn' returns, or NULL if it fails and the object is to be read as
+   what its wrapper made of it: see rws_note_failure(). */
+static SEXP try_unwrap(rws_reader* r, SEXP (*fn)(void*), unwrap_call* call)
+{
+  if (r->wrapper_failures == NULL)
+    return fn(call);
+
+  bool failed;
+  SEXP value = rws_try(fn, call, &failed);
+  if (!failed)
+    return value;
+
+  PROTECT(value);
+  rws_note_failure(r->wrapper_failures, r->variable, call->class, value);
+  UNPROTECT(1);
+  return NULL;
 }
 
 static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
 {
-  if (r->find_unwrap == NULL || tag != (RWS_CUSTOM | RWS_FLAG_SHARED))
+  if (!r->custom || tag != (RWS_CUSTOM | RWS_FLAG_SHARED))
     rws_corrupt("invalid wrapped object");
 
   SEXP name = read_string(r);
@@ -2670,18 +2693,23 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
 
   /* Resolve the method before reading its representation, which may
      itself need the package. Only the registered method is called. */
-  SEXP cls = PROTECT(Rf_ScalarString(name));
-  SEXP pkg = PROTECT(Rf_ScalarString(package));
-  SEXP call = PROTECT(Rf_lang3(r->find_unwrap, cls, pkg));
-  SEXP method = Rf_eval(call, R_BaseEnv);
-  keep(r, method);
-  UNPROTECT(3);
+  unwrap_call call = { name, package, R_NilValue, R_NilValue };
+  SEXP method = try_unwrap(r, find_unwrap, &call);
+  call.method = method != NULL ? method : R_NilValue;
+  keep(r, call.method);
 
   /* what the method returns can hold any part of its argument */
   size_t reach = r->reach.n_pending;
   SEXP value = PROTECT(read_item(r));
-  before_handover(r);
-  SEXP x = PROTECT(rws_call_method(method, value));
+  SEXP x = NULL;
+  if (method != NULL) {
+    before_handover(r);
+    call.value = value;
+    x = try_unwrap(r, call_unwrap, &call);
+  }
+  if (x == NULL)
+    x = value;
+  PROTECT(x);
   register_object(r, x);
   settle_reach(r, r->objects.count - 1, reach);
   UNPROTECT(2);
@@ -2902,8 +2930,7 @@ uint8_t rws_read_header(rws_reader* r)
     set_translation(r);
   }
 
-  if (flags & RWS_HEADER_CUSTOM)
-    init_wrappers(r);
+  r->custom = (flags & RWS_HEADER_CUSTOM) != 0;
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 

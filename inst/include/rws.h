@@ -20,10 +20,13 @@
  * with a checksum of its bytes. Memory is checked before it is decoded,
  * and a file at the end, before rws_load() installs any binding.
  *
- * Before saving objects that need serialization wrappers, load the rws
- * R namespace and register the wrappers in the running R session. For
- * the built-in wrappers for terra, load both the rws and terra namespaces.
- * Without a wrapper, external pointers come back as null pointers.
+ * Objects that R cannot serialize, such as those that keep their data
+ * behind an external pointer, need a wrapper. The library has some for
+ * terra, and finds those that loaded packages declare: see "Objects from R
+ * packages" in vignettes/embedding.Rmd. Neither needs the rws R package or
+ * anything of the program. Only wrappers registered with
+ * rws_register_wrapper() need the R package loaded. Without a wrapper,
+ * external pointers come back as null pointers.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
@@ -185,6 +188,9 @@ static inline void rws_init(void)
  * compiled code or private ALTREP state, its namespace check can call an
  * active binding named '.__NAMESPACE__.' or an active 'spec' binding in
  * the environment it names.
+ *
+ * If a wrapper fails for an object, the object is saved as it is, with a
+ * warning once the file is in place. rws_write() signals an error instead.
  */
 RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options);
 
@@ -197,6 +203,10 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
  * running out of memory, or in R 3.6 R code run by the rm() that removes a
  * binding to make way for one of the other kind, can still stop the load
  * with some bindings assigned.
+ *
+ * If an object cannot be unwrapped, for example because its package is not
+ * installed, the binding has what the wrapper made of it, with a warning
+ * once the bindings are assigned. rws_read() signals an error instead.
  */
 RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 

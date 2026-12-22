@@ -24,10 +24,12 @@ It returns the complete object, including its class and attributes.}
 Both functions return \code{NULL} invisibly.
 }
 \description{
-A package can register methods in \code{.onLoad()} to save just what it needs
-to reconstruct an object. For instance, a package that keeps data behind
-an external pointer can write the data and create a new pointer on read.
-Remove the registration in \code{.onUnload()}.
+Supply methods that save just what is needed to reconstruct an object.
+For instance, a package that keeps data behind an external pointer can
+write the data and create a new pointer on read. A package can declare
+its methods without depending on rws: see Declaring wrappers in a
+package. Register them to add methods for a class in your session, or to
+replace those that a package declares.
 }
 \details{
 rws checks each object it writes, including list elements, attributes
@@ -57,9 +59,36 @@ rws saves the class name and the name of the package that registered
 the methods. On read, rws loads that namespace if necessary and looks
 up the matching registration. Methods registered outside a package
 need to be registered again before reading in another session.
-Missing methods are an error. Registering a wrapper has no effect on
+Missing methods are an error, except in \code{\link[=rws_load]{rws_load()}}, which warns and
+loads the representation. Registering a wrapper has no effect on
 objects written without one.
 }
+\section{Declaring wrappers in a package}{
+
+A package can define a list named \code{.rws_wrappers} in its namespace, with
+an element for each class that is a list of the functions \code{wrap} and
+\code{unwrap}. These take the same arguments as the ones registered here.
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{.rws_wrappers <- list(
+  squared = list(
+    wrap = function(obj) obj$x,
+    unwrap = function(x) squared(x)
+  )
+)
+}\if{html}{\out{</div>}}
+
+There is nothing to export or to call, and the package does not need rws
+in its \code{DESCRIPTION}. rws looks for the list in each loaded namespace
+when it writes, and in the package that the file names when it reads.
+This also works in programs that use rws as a C library, such as
+RStudio, whether or not the rws package is installed. Anything other
+than a named list is ignored, so check that an object of the class
+survives \code{rws_unserialize(rws_serialize(x))}.
+
+Declare wrappers only for classes that your package defines. If two
+loaded packages declare the same class, either can be used.
+}
+
 \section{Built-in wrappers}{
 
 rws uses terra's \code{wrap()} and \code{unwrap()} methods for
@@ -72,9 +101,11 @@ you need alongside the raster, for example in a list with
 \code{terra::units(x)} and \code{attr(x, "provenance")}.
 
 Defaults become available when the corresponding namespace loads.
-An explicit registration for the same class takes precedence when
-writing. Removing it with \code{rws_unregister_wrapper()} restores the
-default. Files written with a default always use that default on read.
+When writing, a registration takes precedence over a declaration for the
+same class, and either of them over a default. Removing a registration
+with \code{rws_unregister_wrapper()} brings back what it replaced. An object
+is always read with a wrapper from the same package as the one that
+wrote it.
 }
 
 \examples{
