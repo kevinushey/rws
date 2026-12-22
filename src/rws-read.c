@@ -1471,7 +1471,8 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
  * variable, an element or an attribute. It does not where R needs the
  * object itself: as the environment of a function or of a promise, the
  * parent of an environment, the function of an active binding, the formals
- * of a function, or what compiled code refers to. Read those with this,
+ * of a function, or what R's own serialization of compiled code or of an
+ * ALTREP vector refers to. Read those with this,
  * which stops the load there, with 'role' in the error.
  *
  * Do not put something else in its place. An empty environment for the
@@ -2665,9 +2666,11 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
   in.hooks = Rf_allocVector(VECSXP, n);
   keep(r, in.hooks);
   /* R takes each for the environment or other reference object that it
-     wrote the name of, and does not check */
+     wrote the name of, and does not check. An attribute of an ALTREP
+     vector comes this way too, where any value would do, but the file does
+     not tell the two apart: see native_subject() in rws-write.c. */
   for (R_xlen_t i = 0; i < n; i++)
-    SET_VECTOR_ELT(in.hooks, i, read_required(r, "what compiled code refers to"));
+    SET_VECTOR_ELT(in.hooks, i, read_required(r, "a part of compiled code or of an ALTREP vector"));
 
   SEXP x;
   if (read_postorder_marker(r, RWS_FLAG_SHARED, &x)) {

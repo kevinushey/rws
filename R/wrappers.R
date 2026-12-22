@@ -120,7 +120,9 @@ wrapper_registry$extend <- function(previous) {
 #' for a class, its declaration is used. Removing a registration
 #' with `rws_unregister_wrapper()` brings back what it replaced. An object
 #' is always read with a wrapper from the same package as the one that
-#' wrote it.
+#' wrote it: its declaration, or else its registration. If the declaration
+#' cannot be evaluated, the object cannot be read, since it may be what the
+#' object was written with.
 #'
 #' @return Both functions return `NULL` invisibly.
 #' @seealso [rws_write()], [rws_save()]

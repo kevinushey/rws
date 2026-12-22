@@ -300,8 +300,11 @@ wrapped too, because its `unwrap` method expects the original.
 This only works where any value will do: in a variable, a list or an
 attribute. R needs the object itself in a few places: the environment
 of a function or a promise, the parent of an environment, the function
-of an active binding, the formals of a function, and what compiled
-code refers to. If an object that could not be unwrapped is needed
+of an active binding, the formals of a function, and what R's own
+serialization of compiled code or of an ALTREP vector refers to. That
+last one includes the attributes of an ALTREP vector, where any value
+would do: the file does not tell them from the rest. If an object that
+could not be unwrapped is needed
 there, `rws_load()` stops with an error that names the variable and
 the class, and assigns nothing.
 

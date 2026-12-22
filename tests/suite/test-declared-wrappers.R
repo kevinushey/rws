@@ -237,28 +237,38 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   makeActiveBinding(".rws_wrappers", global_fn(fail), ns)
   check()
 
-  # what the package registered is as good
-  register <- quote(register("rws_item", function(x) "registered", identity))
+  # What the package registered is as good to write with. Nothing of the
+  # package's is read with until the declaration can be evaluated: the object
+  # may have been written with that.
+  register <- quote(register("rws_item", function(x) "registered", function(value) paste(value, "by the other")))
   eval(register, list(register = rws_register_wrapper), ns)
   on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
-  expect_identical(roundtrip(x), "registered")
-  rws_unregister_wrapper("rws_item")
+  registered <- rws_serialize(x)
+  expect_error(rws_unserialize(registered), "lazy-load database is corrupt")
 
-  # evaluated once for each search, so that one which fails every second
-  # time cannot hide the registration and then declare nothing
+  # evaluated once for each search, when writing and when reading
   count <- 0L
+  fails <- 0L
   flaky <- function() {
     count <<- count + 1L
-    if (count %% 2L == 0L)
+    if (count == fails)
       stop("not this time")
-    declare(function(x) "declared", identity)$.rws_wrappers
+    declare(function(x) "declared", function(value) paste(value, "by its own"))$.rws_wrappers
   }
   rm(".rws_wrappers", envir = ns)
   makeActiveBinding(".rws_wrappers", flaky, ns)
-  eval(register, list(register = rws_register_wrapper), ns)
   first <- rws_serialize(x)
   expect_identical(count, 1L)
-  expect_identical(rws_unserialize(first), "declared")
+  fails <- 2L
+  expect_error(rws_unserialize(first), "not this time")
+  expect_identical(count, 2L)
+  expect_identical(rws_unserialize(first), "declared by its own")
+  expect_identical(count, 3L)
+
+  # a class that it does not declare is read with what it registered
+  rm(".rws_wrappers", envir = ns)
+  ns$.rws_wrappers <- declare(function(x) "found", identity, "rws_other")$.rws_wrappers
+  expect_identical(rws_unserialize(registered), "registered by the other")
   rws_unregister_wrapper("rws_item")
 
   # one that can is evaluated, and only once
@@ -480,6 +490,9 @@ test_that("a workspace is not loaded if R needs an object that cannot be unwrapp
   cells <- evalq(environment(), pairlist(1, x = 2), baseenv())
   makeActiveBinding("act", active, cells)
   formals <- structure(pairlist(x = 1), class = "rws_item")
+  # structure() would make an ordinary vector of it
+  deferred <- as.character(1:10)
+  attr(deferred, "note") <- e
 
   cases <- list(
     list(a = 1, needs = fun, role = "an environment"),
@@ -489,7 +502,9 @@ test_that("a workspace is not loaded if R needs an object that cannot be unwrapp
     list(a = 1, needs = list(1, fun), role = "an environment"),
     # after a variable that has it as a value
     list(a = e, needs = fun, role = "an environment"),
-    list(a = 1, needs = compiler::compile(as.call(list(fun))), role = "what compiled code refers to"),
+    list(a = 1, needs = compiler::compile(as.call(list(fun))), role = "a part of compiled code or of an ALTREP vector"),
+    # an attribute of one is written as compiled code is
+    list(a = 1, needs = deferred, role = "a part of compiled code or of an ALTREP vector"),
     list(a = 1, needs = bound, role = "the function of an active binding"),
     list(a = 1, needs = cells, role = "the function of an active binding"),
     list(a = 1, needs = eval(call("function", formals, quote(x))), role = "the formals of a function")

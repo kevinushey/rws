@@ -362,16 +362,17 @@ SEXP rws_find_unwrap(SEXP class, SEXP package)
   /* loading a package is also when it registers its wrappers */
   const char* from = CHAR(package);
   SEXP ns = PROTECT(*from != '\0' ? load_namespace(Rf_translateChar(package)) : R_NilValue);
-  SEXP declared = PROTECT(ns != R_NilValue ? declared_in(ns) : R_NilValue);
+
+  /* Once, and with its own error if it cannot be evaluated. Do not go on
+     to what the package registered then, as the writer does: the file does
+     not say which of the two the object was written with, and the other
+     one's method would make something else of it without a word. */
+  SEXP declared = PROTECT(ns != R_NilValue ? value_in(ns, ".rws_wrappers") : R_NilValue);
   SEXP unwrap = function_in(entry_for(declared, class), "unwrap");
   if (unwrap == R_NilValue)
     unwrap = registered_unwrap(class, package);
 
   if (unwrap == R_NilValue) {
-    /* again, for the error if that is why there is none */
-    if (ns != R_NilValue)
-      value_in(ns, ".rws_wrappers");
-
     Rf_error(
       "rws: no wrapper registered for class '%s'%s%s%s",
       CHAR(class),

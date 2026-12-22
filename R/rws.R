@@ -85,7 +85,8 @@
 #' What `wrap` made of an object cannot stand in for it where R needs the
 #' object itself: as the environment of a function or a promise, the parent
 #' of another environment, the function of an active binding, the formal
-#' arguments of a function, or something that compiled code refers to. If
+#' arguments of a function, or something that compiled code or an ALTREP
+#' vector, attributes included, refers to. If
 #' such an object cannot be unwrapped, `rws_load()` stops with an error that
 #' names the variable and the class, and assigns nothing. Install or repair
 #' the package and load the file again.
