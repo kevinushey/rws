@@ -94,3 +94,13 @@ if(CMAKE_NM AND NOT BUILD_SHARED_LIBS AND NOT MSVC)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/check-symbols.cmake"
   )
 endif()
+
+# The version is written in four files; see check-versions.cmake.
+add_test(
+  NAME rws-versions
+  COMMAND
+    "${CMAKE_COMMAND}"
+    "-DSOURCE=${rws_SOURCE_DIR}"
+    "-DVERSION=${rws_VERSION}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-versions.cmake"
+)

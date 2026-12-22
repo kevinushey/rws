@@ -26,6 +26,12 @@
  *
  * Counts and IDs outside vector payloads are LEB128 varints.
  *
+ * An element of a logical or integer payload is a 32-bit two's complement
+ * integer, least significant byte first, and the least such integer is NA.
+ * That width is the format's, whatever the width of R's integers: a
+ * reader for an R with wider ones widens what it reads, and a vector with
+ * a value outside this range needs an item kind of its own.
+ *
  * With RWS_HEADER_BLOCKS, everything between the header and the digest is
  * a sequence of blocks, which decode to the content and RWS_END:
  *

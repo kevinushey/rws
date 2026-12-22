@@ -70,12 +70,12 @@ extern "C" {
 #endif
 
 #define RWS_VERSION_MAJOR 0
-#define RWS_VERSION_MINOR 2
+#define RWS_VERSION_MINOR 3
 #define RWS_VERSION_PATCH 0
 
-/* On-disk format read and written by this library. It is provisional
-   until the first CRAN release: a later build may not read files that
-   this one writes. */
+/* On-disk format read and written by this library. It is stable from
+   rws 0.3.0 on: a release reads the files that earlier releases wrote,
+   back to 0.3.0. */
 #define RWS_FORMAT_VERSION 1
 
 /*
