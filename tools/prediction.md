@@ -32,7 +32,7 @@ Each block competes with the existing encodings, including byte alignment
 if enabled. The writer compares the winning block with any smaller
 subdivision. Methods 0–3 set bit 22 in the feature bitmap.
 `RWS_PREDICT=0` excludes these four methods. Ordered doubles use a
-separate switch and set bit 23. Decimal prediction sets bit 52.
+separate switch and set bit 23. Decimal prediction sets bit 29.
 Readers reject unknown required
 features before restoring bindings.
 
@@ -123,7 +123,7 @@ every flight of a plane. With thousands of planes, fewer than a quarter
 of the sampled rows may repeat a registration. Compact mode tries one
 extra lookup on numeric blocks and ordinary string dictionary indices.
 This works in the original row order, with the same lookup method and
-feature bit 22. The [stable grouping](columns.md) trial remains separate.
+feature bit 22.
 
 For a block of at least 4,096 values, sample 1,024 evenly spaced rows.
 Consider earlier keys of the same length. All sampled repeats of a key
@@ -157,7 +157,7 @@ doubles remain available to the other trials and to later columns.
 Method 6 uses the adjacent predictor's 16-byte header with three zero
 key bytes and the decimal exponent (1 through 9) in place of the stride.
 The reader divides each restored integer by that power of ten. The
-same exact division check as for decimal packing applies. Bit 52 permits
+same exact division check as for decimal packing applies. Bit 29 permits
 the method without activating the reader's key history.
 Set `RWS_DECIMAL_PREDICTION=0` to skip this trial.
 

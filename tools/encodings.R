@@ -186,14 +186,6 @@ inputs$masked_logical <- replicate(
   simplify = FALSE
 )
 
-set.seed(12)
-flight <- sample.int(2000L, n, replace = TRUE)
-usual <- sample(300:1300, 2000, replace = TRUE)
-inputs$grouped <- data.frame(
-  flight = flight,
-  minute = usual[flight] + sample(-5:5, n, replace = TRUE)
-)
-
 set.seed(13)
 length_mm <- sample(3000:9000, n, replace = TRUE)
 inputs$linear <- data.frame(
@@ -496,14 +488,6 @@ cases <- list(
   case("numeric runs", "compact", "runs", "RWS_RLE"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
-  case("stable grouping", "compact", "grouped", "RWS_GROUP", extra = c(RWS_GROUP = "1")),
-  case(
-    "stable grouping",
-    "compact",
-    "grouped",
-    "RWS_GROUP",
-    extra = c(RWS_GROUP = "1", RWS_CONTEXTS = "0")
-  ),
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),

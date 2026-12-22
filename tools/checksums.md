@@ -26,8 +26,8 @@ The digest is XXH64 with seed zero, from the copy of xxHash that the
 bundled Zstandard already contains, stored little-endian. It covers
 every stored byte before it, in two parts:
 
-1. everything after the feature bitmap, as it is stored: the encoding
-   name, the blocks or uncompressed content and the end marker;
+1. everything after the feature bitmap, as it is stored: the versions of
+   rws and R, the encoding name, the blocks or uncompressed content and the end marker;
 2. the bytes from the magic through the bitmap, including the content
    type, version and bitmap length (`11 + bitmap length` bytes, at most
    266).

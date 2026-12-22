@@ -678,8 +678,7 @@ derived columns removes scattered changes and context differences,
 disabling contexts removes steps and differences, and disabling float32
 removes its strides. Savings for overlapping trials cannot be added.
 Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
-The report marks opt-in encodings as off, including stable grouping
-in both balanced and compact modes. The outlier plan and subdivision
+The report marks opt-in encodings as off. The outlier plan and subdivision
 have no switch. The
 [encodings article](../vignettes/encodings.Rmd) says which mode tries
 what, and what each encoding saves on input built for it.

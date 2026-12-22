@@ -117,19 +117,20 @@ test_that("dictionary lookup respects history eviction and the row limit", {
 })
 
 test_that("a marginal dictionary win does not activate prediction history", {
-  # Stable grouping comes within 4 KiB of the lookup on this dictionary.
-  scope_envvars(compression_switches, RWS_GROUP = 1)
-  set.seed(761)
-  key <- sample.int(4000L, 131072L, TRUE)
-  label <- sprintf("k%04d", key)
-  word <- sprintf("s%03d", sample.int(300L, 4000L, TRUE)[key])
-  x <- list(label, word)
-  Sys.setenv(RWS_GROUP_LOOKUP = 0)
-  before <- rws_serialize(x, "compact")
-  Sys.unsetenv("RWS_GROUP_LOOKUP")
-  bytes <- rws_serialize(x, "compact")
-  expect_false(has_feature(bytes, "predict"))
-  expect_true(identical(bytes, before))
+  scope_envvars(compression_switches)
+  # Lookup saves 3,910 bytes with three words, just short of 4 KiB.
+  for (words in 3:4) {
+    set.seed(761)
+    key <- sample.int(4000L, 32768L, TRUE)
+    word <- sprintf("s%03d", sample.int(words, 4000L, TRUE)[key])
+    x <- list(sprintf("k%04d", key), word)
+    Sys.setenv(RWS_GROUP_LOOKUP = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_GROUP_LOOKUP")
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(has_feature(bytes, "predict"), words == 4L)
+    expect_identical(identical(bytes, before), words == 3L)
+  }
 })
 
 test_that("group lookup needs a full history and skips sorted and unrelated values", {
@@ -201,15 +202,11 @@ test_that("a group lookup win on blocks leaves room for better column contexts",
   expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
   expect_identical(compare(labels, contexts = TRUE), 0L)
 
-  # With fewer rows, contexts still win by default. If stable grouping
-  # lowers the block cost enough to skip contexts, lookup beats grouping.
+  # The same goes for fewer rows.
   set.seed(494)
   id <- sample.int(8000L, 65536L, TRUE)
   value <- sample.int(3000L, 8000L, TRUE)[id]
   expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
-  Sys.setenv(RWS_GROUP = 1)
-  expect_lt(compare(data.frame(id, value)), 0L)
-  Sys.unsetenv("RWS_GROUP")
 
   # A plain list has no column contexts at all.
   key <- id %% 4000L + 1L

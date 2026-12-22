@@ -23,8 +23,6 @@
 "numeric runs","RWS_RLE","compact","compact","","runs",85939,76545,6.708,7.121,0.155,0.112,"10,000 measurements repeated 5 to 20 times each","0cb1faf"
 "missing masks","RWS_MISSING_MASKS","compact","compact","","masked",6393309,5724943,25.08,43.405,6.15,2.956,"10 double vectors sharing NAs","0cb1faf"
 "missing masks","RWS_MISSING_MASKS","compact","compact","","masked_logical",193508,109628,14.438,35.342,0.325,0.817,"10 logical vectors sharing NAs","0cb1faf"
-"stable grouping","RWS_GROUP","compact","compact","RWS_GROUP=1","grouped",391929,399702,24.425,25.75,6.605,0.587,"departure minute by flight","0cb1faf"
-"stable grouping","RWS_GROUP","compact","compact","RWS_GROUP=1 RWS_CONTEXTS=0","grouped",525164,399702,7.272,8.681,0.082,0.596,"departure minute by flight","0cb1faf"
 "linear prediction","RWS_LINEAR","compact","compact","","linear",477406,454438,24.468,20.486,5.536,0.407,"width close to length","0cb1faf"
 "mixed radix","RWS_RADIX","compact","compact","","clock",182438,180747,37.697,43.662,0.79,0.774,"HHMM times and delays","0cb1faf"
 "derived columns","RWS_DERIVED","compact","compact","","derived",212753,210434,25.175,30.257,8.313,7.475,"Fahrenheit from Celsius","0cb1faf"

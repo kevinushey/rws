@@ -149,7 +149,8 @@ static size_t first_block(const uint8_t* data, size_t size)
   if (!(flags & RWS_HEADER_BLOCKS))
     return 0;
 
-  if (flags & RWS_HEADER_ENCODING)
+  pos += 1 + (size_t) data[pos]; /* the versions of the writer */
+  if ((flags & RWS_HEADER_ENCODING) && pos < size)
     pos += 1 + (size_t) data[pos];
   return pos < size ? pos : 0;
 }

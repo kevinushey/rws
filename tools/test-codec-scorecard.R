@@ -6,7 +6,7 @@ local({
   on.exit(unlink(path))
   stopifnot(inherits(try(read_codecs("tools", path), silent = TRUE), "try-error"))
   previous <- codecs
-  previous$compact[previous$switch == "RWS_GROUP"] <- TRUE
+  previous$balanced[previous$switch == "RWS_PALETTE"] <- TRUE
   write.csv(previous, path, row.names = FALSE)
   stopifnot(inherits(try(read_codecs("tools", path), silent = TRUE), "try-error"))
 })
@@ -17,7 +17,7 @@ stopifnot(
   setequal(codecs$switch[codecs$fast], c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE")),
   all(codecs$balanced[codecs$fast]),
   !codecs$balanced[codecs$switch == "RWS_PALETTE"],
-  identical(codecs$switch[!codecs$compact], "RWS_GROUP")
+  all(codecs$compact)
 )
 
 row <- function(name, size, saved, save = 100, load = 100) {

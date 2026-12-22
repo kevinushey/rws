@@ -21,12 +21,6 @@ static bool try_method(rws_compression mode, const char* name)
   return search_method(mode, name, RWS_SKIP) == RWS_FULL;
 }
 
-static bool opt_in(const char* name)
-{
-  const char* value = getenv(name);
-  return value != NULL && strcmp(value, "1") == 0;
-}
-
 /* Some searches allow only an opt-out in the modes that try them. */
 static bool enabled(const char* name)
 {
@@ -78,9 +72,6 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
   policy.try_decimal_prediction = mode != RWS_FAST && enabled("RWS_DECIMAL_PREDICTION");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
-  /* Sorting by earlier columns cost 18% of compact write time for
-     0.5% of the bytes on the benchmark workspaces. See tools/columns.md. */
-  policy.try_group = mode != RWS_FAST && opt_in("RWS_GROUP");
   policy.try_group_lookup = policy.try_predict == RWS_FULL && try_method(mode, "RWS_GROUP_LOOKUP");
   policy.try_linear = try_method(mode, "RWS_LINEAR");
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;

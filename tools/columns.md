@@ -1,48 +1,36 @@
-# Grouping and predicting column values
+# Predicting column values
 
 Compact mode tries linear prediction, mixed radix and derived columns by
 default, along with [alignment and numeric prediction](prediction.md).
-Balanced mode already tries derived columns. Set `RWS_GROUP=1` to try
-stable grouping in either mode. Group lookup (`RWS_GROUP_LOOKUP`) is an
-independent prediction method and stays on in compact mode.
+Balanced mode already tries derived columns. Group lookup
+(`RWS_GROUP_LOOKUP`) is an independent prediction method and stays on
+in compact mode.
 
-Set a switch to `0` to disable that method. This example adds grouping,
-linear prediction and mixed radix to balanced mode.
+Set a switch to `0` to disable that method. This example adds linear
+prediction and mixed radix to balanced mode.
 
 ```r
-Sys.setenv(RWS_GROUP = "1", RWS_LINEAR = "1", RWS_RADIX = "1")
+Sys.setenv(RWS_LINEAR = "1", RWS_RADIX = "1")
 rws::rws_save("workspace.rws", compress = TRUE)
-Sys.unsetenv(c("RWS_GROUP", "RWS_LINEAR", "RWS_RADIX"))
+Sys.unsetenv(c("RWS_LINEAR", "RWS_RADIX"))
 ```
 
 Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
-Grouping, linear and mixed-radix blocks set bit 24 in the feature
-bitmap, and one that follows a [payload reference](payloads.md) to at
-least 1,024 integers or doubles sets bit 29 as well. Derived blocks set
-bit 25. Sums and differences set bit 26 as well, and quotients bit 27.
+Linear and mixed-radix blocks set bit 24 in the feature
+bitmap. Derived blocks set bit 25. Sums and differences set bit 26 as well, and quotients bit 27.
 A derived block that names a column of a row map sets bit 30,
 an array that carries recycled tables sets bit 32, and a block that
 takes a key past its first 24 MiB sets bit 31.
 Readers check the required features before restoring bindings and need
 no switches.
 
-For a format 1 reader that supports only the first three methods, set
+For a format 1 reader that supports only the first two methods, set
 `RWS_DERIVED=0` when writing. The file still uses format 1 and requires
 support for any other features it uses.
 
 ## What the writer tries
 
-* **Stable grouping** (`RWS_GROUP`) sorts values by one or two earlier
-  columns with the same number of rows. Rows with equal keys keep their
-  relative order. The writer samples up to 512 values and ranks orders by
-  the widths of successive differences. It tries the best single key and
-  a pair if the sample improves on the single key. It skips orders that
-  do not improve on the original sample. It compresses the grouped bytes
-  and, when possible, the differences between grouped values. The reader
-  repeats the sort and puts each value back in its original position.
-  The permutation takes no space in the file. For example, grouping
-  destination codes by carrier and flight number can expose long runs.
 * **Linear prediction** (`RWS_LINEAR`) samples earlier columns, picks the
   strongest correlation with a usable slope, and tries the next fit if
   a double residual would use the reserved exception code. The slope
@@ -132,7 +120,7 @@ support for any other features it uses.
 
 Column names and classes play no part in the search. A block holds at most
 65,536 integers or dictionary indices, or 32,768 doubles. Each block has
-its own ordering and arithmetic state. For the first three methods, the
+its own arithmetic state. For the first two methods, the
 writer verifies decimal doubles by converting back and comparing all
 eight bytes. Exceptional patterns
 travel verbatim with the residuals. If more than one eighth of the block
@@ -140,41 +128,23 @@ needs exceptions, the writer drops the arithmetic trial.
 
 ## Costs and limits
 
-On the 29 [benchmark workspaces](workspaces.R), skipping stable grouping
-in compact mode cut total save time from 20.28 to 16.56 seconds and added
-792,840 bytes (0.50%) and 27 ms of load time. The largest increase was
-5.11% on `diamonds`. Skipping linear prediction as well would have made
-that file 15.95% larger. See the [scorecard](codec-scorecard.md) for the
-build and measurements.
-
-The first three methods share up to 20 MiB of keys per writer or reader
-and 512 KiB of sorting space. This is in addition to the separate history
+The first two methods share up to 20 MiB of keys per writer or reader.
+This is in addition to the separate history
 used by `RWS_PREDICT` when enabled. The history keeps the first 524,288
 rows of the last ten keys of at least 1,024 rows.
 These are literal integer vectors and doubles, and ordinary string
 dictionary indices.
-All three can compress ordinary dictionary indices. A dictionary enters
+Both can compress ordinary dictionary indices. A dictionary enters
 the history after its first block and becomes available
 once all retained rows are filled. An integer or double vector written
 as a reference to an
 [equal or transposed payload](payloads.md#a-reference-as-a-column-key)
-is a key too, and takes one of the ten slots as a literal does. A block
-after it requires bit 29, which either kind of reference can require. The
-stored keys follow the original row order.
+is a key too, and takes one of the ten slots as a literal does.
 
 Integer and dictionary keys retain their signed 32-bit values. Doubles in
 [-2097152, 2097152) are multiplied by 1024 and truncated toward zero.
 Other doubles contribute zero. Loss of key precision affects how well
-prediction works. The residuals and stable tie order preserve the values.
-
-For a grouped block, the writer and reader use counting sort when the
-number of buckets is at most the number of rows. Each integer from the
-smallest to the largest nonmissing key gets a bucket, with one more at
-the front for missing keys if present. The counts reuse the radix sort's
-scratch space. Wider ranges use radix sort. Both sorts place row numbers
-in their original order on the first pass, preserving ties. For two keys,
-this choice applies to the secondary key, sorted first. A stable radix
-sort by the primary key then preserves that order within each group.
+prediction works. The residuals preserve the values.
 
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
@@ -271,9 +241,19 @@ workspace saved or loaded measurably slower. growth_panel's GDP per person
 is out of reach: 28 numeric columns of the Penn World Table come between
 it and the GDP it divides.
 
-Grouping in particular costs time on both write and read. Compare file
-sizes and timings on representative workspaces before using these switches.
+Compare file sizes and timings on representative workspaces before using
+these switches.
 See [compression diagnostics](diagnostics.md) for counts of winning trials.
+
+## Stable grouping
+
+Before format 1 was frozen, `RWS_GROUP=1` sorted a block by one or two
+earlier columns, and a reader repeated the sort to put the values back.
+No mode tried it by default: on the 29 [benchmark workspaces](workspaces.R)
+it took compact saves from 16.56 to 20.28 seconds in total for 792,840
+bytes (0.50%), at most 5.11% on `diamonds` (see the
+[scorecard](codec-scorecard.md)). Every reader would have had to keep the
+sorts for files that almost nobody writes, so the format went without it.
 
 ## Scattered changes
 
@@ -297,7 +277,7 @@ The gaps and replacement values use the same two blocks as a dominant
 value. The writer counts both headers and the outer header when comparing
 this trial with the others.
 
-Column method 13 stores the key number, a 16-bit change count and a
+Column method 11 stores the key number, a 16-bit change count and a
 32-bit starting row ahead of the two blocks. The reader checks the key,
 its width and the range it covers. It copies the earlier bytes and
 applies the replacements to the copy. Even a key that was itself stored
@@ -314,7 +294,7 @@ over saving `x` alone in compact mode. For each row start with
 `sample.int(length(x), count)` and replace those positions in a copy
 `y` with `NA_real_` or `rnorm(count)`. Save `list(original = x, cleaned = y)`.
 The first two columns of sizes turn off derived blocks, the first also
-turning off prediction, grouping, linear prediction and mixed radix.
+turning off prediction, stable grouping, linear prediction and mixed radix.
 The third turns off only scattered changes, leaving the writer free to
 use XOR corrections. The last uses all trials.
 

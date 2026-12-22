@@ -273,7 +273,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(predict_blocks) \
   X(column_blocks) \
   X(record_blocks) \
-  X(grouped) \
   X(linear) \
   X(radix) \
   X(derived) \
@@ -574,8 +573,7 @@ void rws_remember_literal(
   bool in_data_table,
   SEXP vector
 );
-bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
-bool rws_reference_is_key(const rws_histories* histories, uint8_t kind, size_t size);
+void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
 void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n);
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
@@ -651,7 +649,6 @@ typedef struct rws_prefix {
   uint8_t* bytes;
   size_t size;
   size_t next;
-  size_t unbroken; /* writer only: how much of 'size' follows the last block with a filter */
 } rws_prefix;
 
 const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
@@ -682,7 +679,6 @@ typedef struct rws_compression_policy {
   bool try_shared_dictionaries;
   bool try_qr;
   bool try_masks;
-  bool try_group;
   bool try_group_lookup;
   bool try_linear;
   bool try_radix;
@@ -886,7 +882,6 @@ typedef struct rws_writer {
   uint8_t initial_flags;
   uint8_t flags;
   rws_features versions;
-  bool referenced_columns; /* a payload reference has entered the column history */
 
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
@@ -1283,7 +1278,6 @@ void rws_qr_fma(const double* x, const double* y, const double* z, double* out, 
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
-void rws_scatter(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
 void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot);
@@ -1416,7 +1410,6 @@ typedef struct rws_reader {
   bool dictionaries; /* RWS_STR_DICT is allowed */
   rws_features block_versions;
   bool chunks;       /* zero-size marker for a chunked dictionary */
-  bool unannounced_key; /* a payload reference would be a column key, without bit 29 */
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */

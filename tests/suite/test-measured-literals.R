@@ -79,9 +79,9 @@ test_that("measured blocks do to the text around them what blocks made again do"
   packed <- matrix(as.numeric(sample.int(3000L, 65536L, TRUE)), ncol = 2L)
   split <- c(as.numeric(sample.int(20000L, 16384L, TRUE)), random_doubles(16384L))
   expect_identical(replayed_size(between(packed), "compact"), 2^19)
-  expect_true(has_feature(rws_serialize(between(packed), "compact"), "prefix_runs"))
+  expect_true(passes_filter(rws_serialize(between(packed), "compact")))
   expect_identical(replayed_size(between(split), "compact"), 2^18)
-  expect_false(has_feature(rws_serialize(between(split), "compact"), "prefix_runs"))
+  expect_false(passes_filter(rws_serialize(between(split), "compact")))
 })
 
 test_that("measured blocks keep their predictors, constants and features", {

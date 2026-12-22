@@ -62,7 +62,6 @@ pub const RWS_COMPRESS_BALANCED: c_int = 1;
 /// Fast compression, including a sampled search for repeated data.
 pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression tries additional encodings to reduce file size.
-/// Stable grouping requires `RWS_GROUP=1` in both balanced and compact modes.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
 
 /// Reject a wrapper registered outside a package before calling the method.

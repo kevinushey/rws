@@ -418,8 +418,7 @@ static bool payload_reference(
   /* While the bytes are still those just compared: writing the reference
      can flush a block, and R code that handles an interrupt there can
      change them. */
-  if (rws_remember_reference(&w->histories, kind, data, size))
-    w->referenced_columns = true;
+  rws_remember_reference(&w->histories, kind, data, size);
   rws_remember_context(&w->histories, kind, data, size / payload_width(kind));
 
   write_payload_reference(w, (unsigned) slot, size, transposed);
@@ -1205,7 +1204,7 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   bool prefix = w->policy.try_prefix;
   uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + (prefix ? RWS_PREFIX_SIZE : 0));
   uint32_t* references = (uint32_t*) room;
-  rws_prefix window = { room + count * sizeof(uint32_t), 0, 0, 0 };
+  rws_prefix window = { room + count * sizeof(uint32_t), 0, 0 };
   uint32_t next = w->n_strings;
   for (size_t j = 0; j < count; j++) {
     SEXP label = labels[j];
@@ -4070,6 +4069,18 @@ void rws_write_header(rws_writer* w, uint8_t content)
   uint8_t bytes[RWS_HEADER_SIZE];
   rws_encode_header(bytes, w);
   rws_put_bytes(w, bytes, sizeof(bytes));
+
+  const uint8_t writer[1 + RWS_WRITER_BYTES] = {
+    RWS_WRITER_BYTES,
+    RWS_VERSION_MAJOR,
+    RWS_VERSION_MINOR,
+    RWS_VERSION_PATCH,
+    (uint8_t) (rws_r.version >> 16),
+    (uint8_t) (rws_r.version >> 8),
+    (uint8_t) rws_r.version
+  };
+  rws_put_bytes(w, writer, sizeof(writer));
+
   if (encoding_size > 0) {
     rws_put_u8(w, (uint8_t) encoding_size);
     rws_put_bytes(w, encoding, encoding_size);

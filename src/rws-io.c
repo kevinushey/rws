@@ -93,8 +93,6 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
       rws_no_memory("rws: cannot allocate text prefix");
   }
   size_t at = prefix->size ? prefix->next : 0;
-  if (prefix->size == 0)
-    prefix->unbroken = 0;
   size_t first = RWS_PREFIX_SIZE - at;
   if (first > n)
     first = n;
@@ -105,9 +103,6 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
   prefix->size += n;
   if (prefix->size > RWS_PREFIX_SIZE)
     prefix->size = RWS_PREFIX_SIZE;
-  prefix->unbroken += n;
-  if (prefix->unbroken > RWS_PREFIX_SIZE)
-    prefix->unbroken = RWS_PREFIX_SIZE;
 }
 
 /* A reader may retain a long raw vector without ever needing a prefix.
@@ -822,7 +817,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.predict = w->policy.try_predict != RWS_SKIP;
   w->histories.lookup.stats = w->stats;
   w->histories.lookup.sampled = w->policy.try_predict == RWS_SAMPLE;
-  w->histories.transform = w->policy.try_group || w->policy.try_linear || w->policy.try_radix;
+  w->histories.transform = w->policy.try_linear || w->policy.try_radix;
   w->histories.derive = w->policy.try_derived;
   w->histories.context_keys = w->policy.try_contexts;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;

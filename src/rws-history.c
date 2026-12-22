@@ -157,31 +157,22 @@ void rws_remember_literal(
  * the next key of the column history, which holds the last few columns:
  * the bytes it repeats are often long gone from there, and the columns
  * after the vector as likely to follow from it as those after a literal
- * are (#432). Returns whether it is one, for a writer to announce.
+ * are (#432).
  *
  * The other histories stay as they are. As a key of the derived history
  * too, which row maps share, the vector made two of the workspaces of
  * tools/workspaces.R larger and none smaller, and as a key of the
  * prediction history it changed none: see tools/payloads.md.
  */
-bool rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size)
+void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size)
 {
-  if (!rws_reference_is_key(histories, kind, size))
-    return false;
+  if (!histories->transform || (kind != RWS_INT && kind != RWS_REAL))
+    return;
 
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
-  rws_cache_column(&histories->columns, data, rows, 0, rows, width);
-  return true;
-}
-
-/* Whether rws_remember_reference() would make the vector a key. */
-bool rws_reference_is_key(const rws_histories* histories, uint8_t kind, size_t size)
-{
-  if (!histories->transform || (kind != RWS_INT && kind != RWS_REAL))
-    return false;
-
-  return size / (kind == RWS_INT ? 4 : 8) >= RWS_KEY_MIN_ROWS;
+  if (rows >= RWS_KEY_MIN_ROWS)
+    rws_cache_column(&histories->columns, data, rows, 0, rows, width);
 }
 
 void rws_snapshot_payloads(rws_histories* histories)

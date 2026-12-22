@@ -36,7 +36,6 @@ typedef struct block_search {
   rws_packing alternative;
   bool have_alternative;
   bool grid_patches;
-  bool bridges; /* a prefix frame reaches past the last filtered block */
 } block_search;
 
 static size_t best_size(const block_search* search)
@@ -1351,14 +1350,12 @@ static size_t compress_aligned(
  * prefix is taken from: see rws_read_block_data(). A reader takes a block
  * without a filter for text, or ends its run at a short one, so the
  * writer's run ends there. A block with a filter is outside the run, which
- * goes on after it (#432). A reader without RWS_VERSION_PREFIX_RUNS ends
- * its run there too, and from here on has less than the writer.
+ * goes on after it (#432).
  */
 static void pass_prefix_run(rws_writer* w, bool unfiltered)
 {
   if (unfiltered)
     w->prefix.size = 0;
-  w->prefix.unbroken = 0;
 }
 
 /* Keep the smaller of an inner stream and its Zstandard frame,
@@ -1635,7 +1632,6 @@ static rws_encoding try_text_encodings(
     if (w->prefix.size) {
       /* A width-one block has no packed candidate in the first buffer. */
       uint32_t length = (uint32_t) w->prefix.size;
-      search->bridges = length > w->prefix.unbroken;
       size_t size = rws_zstd_prefix(
         space->encoder,
         data,
@@ -1989,11 +1985,6 @@ static rws_features needed_versions(const block_search* search)
   if ((version & RWS_VERSION_DERIVED) &&
       rws_derived_reaches_past(&w->histories, best->data, search->n / search->width))
     needed |= RWS_VERSION_LONG_KEYS;
-  if (best->codec == RWS_CODEC_PREFIX && search->bridges)
-    needed |= RWS_VERSION_PREFIX_RUNS;
-  /* its keys are numbered from the newest, a referenced column included */
-  if ((version & RWS_VERSION_COLUMNS) && w->referenced_columns)
-    needed |= RWS_VERSION_REFERENCE_COLUMNS;
   return needed;
 }
 

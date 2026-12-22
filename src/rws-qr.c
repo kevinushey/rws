@@ -37,7 +37,8 @@
  *     otherwise the n doubles of that column of the model matrix, a
  *     varint count of corrections and, for each, the varint distance in
  *     rows from the one before it (from row p for the first) and the 8
- *     bytes of the element.
+ *     bytes of the element
+ *   the XXH64 of the bytes of the whole matrix, with seed 0
  *
  * The doubles are payloads for the numeric block codecs, each starting a
  * block. A column of the model matrix has every row, though the first p
@@ -56,6 +57,11 @@
  * fuses the multiply and the add on arm64 and rounds each on x86-64. The
  * flag says which the writer found to fit, and every reader has both.
  * Corrections cover whatever else a BLAS computes differently.
+ *
+ * The digest that ends a stream says that a reader has the bytes that were
+ * written, and not that its arithmetic gave the matrix that they stand for.
+ * The hash of the matrix does: a reader whose loops passed exact_loops()
+ * and still round otherwise somewhere refuses it.
  */
 
 #define RWS_QR_RAW 0
@@ -973,6 +979,15 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     rws_reader_poll(r);
   }
   UNPROTECT(3);
+
+  uint64_t expected;
+  rws_get_bytes(r, &expected, sizeof(expected));
+  if (rws_hash_bytes(data, n * sizeof(double)) != expected) {
+    Rf_error(
+      "rws: a QR matrix was not restored as it was saved: "
+      "the input is corrupt or cannot be read exactly on this platform"
+    );
+  }
 }
 
 /* ---- writer ---- */
@@ -2257,7 +2272,7 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool ex
   for (bool again = true; again;) {
     again = false;
     replayed = 0;
-    size = 2 + 3 * RWS_VARINT_MAX + columns;
+    size = 2 + 3 * RWS_VARINT_MAX + columns + sizeof(uint64_t);
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int32_t));
@@ -2540,4 +2555,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     }
   }
   w->prediction = matrix;
+
+  uint64_t hash = rws_hash_bytes(qr, n * sizeof(double));
+  rws_put_bytes(w, &hash, sizeof(hash));
 }

@@ -269,13 +269,9 @@ It can take much longer to write and use more memory when writing
 and reading.
 }
 
-Set \code{RWS_GROUP=1} to try stable grouping by earlier columns in
-balanced or compact mode. Readers handle grouped data automatically.
-
 The extra searches can cost time even when they save no space.
 With the balanced defaults, numeric prediction can use up to 4 MiB
-of column history when writing and 20 MiB when reading. Writing with
-\code{RWS_GROUP=1} or reading grouped data can use up to another 20 MiB.
+of column history when writing and 20 MiB when reading.
 In compact mode, the limit of 40 MiB for writing or reading
 already includes this history. In both modes, derived columns
 and selections can use another 72 MiB, or up to 152 MiB when

@@ -711,7 +711,7 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
   expect_true(has_replay(bytes))
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "column"]
-  remainder <- at[bytes[at] == as.raw(8)]
+  remainder <- at[bytes[at] == as.raw(6)]
   expect_identical(bytes[remainder + 1L], as.raw(2))
   expect_true(same_bits(rws_unserialize(bytes), after))
 
@@ -723,11 +723,12 @@ test_that("a replayed matrix is shared, referenced and remembered as any other",
 
 # A stream of one double vector, written as a replayed matrix of five rows
 # and two columns in one block that is stored as it is. Both columns have
-# -1 on the diagonal, so that the last step of each multiplies by 1.
+# -1 on the diagonal, so that the last step of each multiplies by 1. The
+# hash at its end is that of 'result'.
 qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar = 1 + 2^-52,
                       scales = NULL, first = c(9, 9, 1 + 2^-52, 2, 4), second = c(9, 9, 2^-53, 0.5, -1),
                       first_corrections = as.raw(0), second_corrections = as.raw(0), tag = 13, feature = TRUE,
-                      dictionaries = FALSE, shape = varints(c(rows, columns))) {
+                      dictionaries = FALSE, shape = varints(c(rows, columns)), result = numeric()) {
   header <- file_header(rws_serialize(1L, TRUE))
   header <- set_features(header, "qr", value = feature)
   if (dictionaries)
@@ -739,10 +740,15 @@ qr_stream <- function(flags = 0, kinds = c(1, 1), rows = 5, columns = 2, scalar 
     doubles(c(-1, 0.5, 7, -1)), if (kinds[2L] == 1) doubles(scalar), scales,
     if (kinds[1L] == 1) c(doubles(first), first_corrections) else doubles(first[3:5]),
     if (kinds[2L] == 1) c(doubles(second), second_corrections) else doubles(second[3:5]),
-    as.raw(31)
+    .Call(rws:::r_rws_qr_hash, result), as.raw(31)
   )
 
   with_digest(c(header, varints(length(data)), as.raw(0), data))
+}
+
+# Reads the stream of these arguments, which has the hash of 'result'.
+expect_replayed <- function(result, ...) {
+  expect_true(same_bits(rws_unserialize(qr_stream(..., result = result)), result))
 }
 
 test_that("a reader runs the steps of a column as the stream says they were rounded", {
@@ -754,39 +760,74 @@ test_that("a reader runs the steps of a column as the stream says they were roun
   rest <- c(0.5, -1) + (1 + e) * lower[2:3]
 
   # the product of the first row is rounded before it is added, or is not
-  expect_identical(rws_unserialize(qr_stream(0)), c(-1, 0.5, lower, 7, -1, apart, rest))
-  expect_identical(rws_unserialize(qr_stream(1)), c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest))
+  expect_replayed(c(-1, 0.5, lower, 7, -1, apart, rest), 0)
+  expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest), 1)
 
   # a column that is written as it is
-  expect_identical(rws_unserialize(qr_stream(kinds = c(0, 1))), c(-1, 0.5, lower, 7, -1, apart, rest))
-  expect_identical(rws_unserialize(qr_stream(kinds = c(1, 0))), c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1))
-  expect_identical(rws_unserialize(qr_stream(kinds = c(0, 0))), c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1))
+  expect_replayed(c(-1, 0.5, lower, 7, -1, apart, rest), kinds = c(0, 1))
+  expect_replayed(c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1), kinds = c(1, 0))
+  expect_replayed(c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1), kinds = c(0, 0))
 
   # a correction is in place before the next column is computed from it
   doubles <- function(x) writeBin(as.double(x), raw())
-  corrected <- qr_stream(first_corrections = c(as.raw(c(1, 1)), doubles(2.25)))
-  expect_identical(
-    rws_unserialize(corrected),
-    c(-1, 0.5, 1 + e, 2.25, 4, 7, -1, apart, 0.5 + (1 + e) * 2.25, rest[2L])
+  expect_replayed(
+    c(-1, 0.5, 1 + e, 2.25, 4, 7, -1, apart, 0.5 + (1 + e) * 2.25, rest[2L]),
+    first_corrections = c(as.raw(c(1, 1)), doubles(2.25))
   )
-  both <- qr_stream(second_corrections = c(as.raw(c(2, 0)), doubles(-0.0), as.raw(2), doubles(NA_real_)))
-  expect_true(same_bits(rws_unserialize(both), c(-1, 0.5, lower, 7, -1, -0.0, rest[1L], NA_real_)))
+  expect_replayed(
+    c(-1, 0.5, lower, 7, -1, -0.0, rest[1L], NA_real_),
+    second_corrections = c(as.raw(c(2, 0)), doubles(-0.0), as.raw(2), doubles(NA_real_))
+  )
 
   # each row is multiplied by its scale before the steps
   scale <- c(2, 0.5, 3)
   scaled <- c(-1, 0.5, lower * scale, 7, -1, c(e / 2, 0.5, -1) * scale + (1 + e) * (lower * scale))
-  expect_identical(rws_unserialize(qr_stream(2, scales = c(as.raw(3), doubles(scale)))), scaled)
+  expect_replayed(scaled, 2, scales = c(as.raw(3), doubles(scale)))
   # raw columns have no scale
-  expect_identical(
-    rws_unserialize(qr_stream(2, kinds = c(0, 0), scales = c(as.raw(3), doubles(scale)))),
-    c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1)
+  expect_replayed(
+    c(-1, 0.5, lower, 7, -1, e / 2, 0.5, -1),
+    2,
+    kinds = c(0, 0),
+    scales = c(as.raw(3), doubles(scale))
   )
+})
+
+test_that("a matrix that the steps do not restore is refused", {
+  skip_if_not(replays_qr())
+  e <- 2^-52
+  result <- c(-1, 0.5, 1 + e, 2, 4, 7, -1, 1 + 2 * e, 2.5 + 2 * e, 3 + 4 * e)
+  expect_replayed(result, 0)
+
+  # A reader whose steps round otherwise differs in one bit of one element.
+  # The digest of the stream is right all the same.
+  expect_error(rws_unserialize(qr_stream(1, result = result)), "not restored as it was saved")
+  expect_error(rws_unserialize(qr_stream(0, result = replace(result, 1L, 1))), "not restored as it was saved")
+  signed <- qr_stream(0, second = c(9, 9, 2^-53, -(1 + e) * 2, -1), result = replace(result, 9L, -0.0))
+  expect_error(rws_unserialize(signed), "not restored as it was saved")
+
+  # the same of a file, whose digest comes only after it
+  file <- tempfile()
+  on.exit(unlink(file))
+  writeBin(qr_stream(1, result = result), file)
+  expect_error(rws_read(file), "not restored as it was saved")
+
+  # a matrix that R computed, by the byte that ends its hash
+  set.seed(42)
+  x <- qr(cbind(1, sample.int(5L, 2000L, TRUE), sample.int(9L, 2000L, TRUE)))$qr
+  attributes(x) <- NULL
+  bytes <- rws_serialize(matrix(x, 2000L), "balanced")
+  if (has_feature(bytes, "qr")) {
+    at <- grepRaw(.Call(rws:::r_rws_qr_hash, x), bytes, fixed = TRUE)
+    expect_length(at, 1L)
+    bytes[at] <- xor(bytes[at], as.raw(1))
+    expect_error(rws_unserialize(redigest(bytes)), "not restored as it was saved")
+  }
 })
 
 # A stream of a matrix whose last column is replayed from the ones before,
 # which are written as they are: 'lower' is those below the first rows, and
-# 'start' what the last column is there before its steps.
-qr_stream_last <- function(flags, lower, scalars, start) {
+# 'start' what the last column is there before its steps and 'end' after.
+qr_stream_last <- function(flags, lower, scalars, start, end) {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "qr", value = TRUE)
   doubles <- function(x) writeBin(as.double(x), raw())
   p <- ncol(lower) + 1L
@@ -794,7 +835,8 @@ qr_stream_last <- function(flags, lower, scalars, start) {
     as.raw(13), as.raw(c(245, rep(255, 8), 1)), varints(c(p + nrow(lower), p)),
     as.raw(c(flags, rep(0, p - 1L), 1)),
     doubles(diag(-1, p)), doubles(scalars), doubles(lower),
-    doubles(c(rep(9, p), start)), as.raw(0), as.raw(31)
+    doubles(c(rep(9, p), start)), as.raw(0),
+    .Call(rws:::r_rws_qr_hash, as.vector(rbind(diag(-1, p), cbind(lower, end)))), as.raw(31)
   )
   with_digest(c(header, varints(length(data)), as.raw(0), data))
 }
@@ -811,10 +853,12 @@ test_that("a reader that takes four steps at a time rounds each as the stream sa
 
   check <- function() {
     for (fused in 0:1) {
-      out <- rws_unserialize(qr_stream_last(fused, alone, rep(1 + e, 6L), rep(e / 2, 39L)))
-      expect_identical(matrix(out, 46L)[-(1:7), 7L], rep(1 + (2 + fused) * e, 39L))
-      out <- rws_unserialize(qr_stream_last(fused, order, rep(1, 6L), rep(0, 39L)))
-      expect_identical(matrix(out, 46L)[-(1:7), 7L], rep(1, 39L))
+      end <- rep(1 + (2 + fused) * e, 39L)
+      out <- rws_unserialize(qr_stream_last(fused, alone, rep(1 + e, 6L), rep(e / 2, 39L), end))
+      expect_identical(matrix(out, 46L)[-(1:7), 7L], end)
+      end <- rep(1, 39L)
+      out <- rws_unserialize(qr_stream_last(fused, order, rep(1, 6L), rep(0, 39L), end))
+      expect_identical(matrix(out, 46L)[-(1:7), 7L], end)
     }
   }
   check()
@@ -872,11 +916,16 @@ test_that("the shape, flags, columns and corrections of a replayed matrix are ch
     expect_error(rws_unserialize(qr_stream(2, rows = 2050, scales = scales)), "invalid QR matrix scales")
   }
 
-  # what is left of the stream is not enough for the columns
-  short <- qr_stream()
-  short <- short[seq_len(length(short) - digest_size - 9L)]
-  short[length(file_header(short)) + 1L] <- as.raw(as.integer(short[length(file_header(short)) + 1L]) - 9L)
-  expect_error(rws_unserialize(with_digest(short)))
+  # A stream that ends before the hash of the matrix, after part of the hash,
+  # and inside the last column, with that column's count of corrections and
+  # its last element gone.
+  whole <- without_digest(qr_stream())
+  at <- length(file_header(whole)) + 1L
+  for (missing in c(9L, 5L, 18L)) {
+    short <- whole[seq_len(length(whole) - missing)]
+    short[at] <- as.raw(as.integer(short[at]) - missing)
+    expect_error(rws_unserialize(with_digest(short)), "unexpected end")
+  }
 })
 
 # 'n' doubles of random signs and mantissas, times powers of two from
@@ -954,8 +1003,8 @@ test_that("a processor without FMA instructions writes and reads every replay", 
   e <- 2^-52
   lower <- c(1 + e, 2, 4)
   rest <- c(0.5, -1) + (1 + e) * lower[2:3]
-  expect_identical(rws_unserialize(qr_stream(0)), c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest))
-  expect_identical(rws_unserialize(qr_stream(1)), c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest))
+  expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest), 0)
+  expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest), 1)
 
   bytes <- rws_serialize(x, "compact")
   expect_true(has_replay(bytes))
@@ -984,7 +1033,7 @@ test_that("a machine whose fused steps round twice replays only steps that round
   expect_false(replays_qr())
 
   # A stream says which way its steps round, and only that loop is needed.
-  expect_identical(rws_unserialize(qr_stream(0)), c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest))
+  expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest), 0)
   expect_error(rws_unserialize(qr_stream(1)), "cannot be read exactly")
 
   # The writer never replays fused steps here: a reader whose fma() is

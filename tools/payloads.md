@@ -57,21 +57,16 @@ often left the shorter histories that the columns after it are predicted
 from, though. The [column history](columns.md#costs-and-limits) holds ten
 keys, and a table that repeats a column of an earlier one usually comes
 more than ten columns later. The columns that follow the repeat then have
-nothing to be grouped by, where they would have had the column itself if
+nothing to be predicted from, where they would have had the column itself if
 it had been written out
 ([#432](https://github.com/kevinushey/rws/issues/432)).
 
 So an integer or double vector of at least 1,024 elements that is written
 as a reference, transposed or not, becomes the newest key of the column
-history, as a literal does. A reader has to do the same, or it numbers the
-keys differently: a file sets feature bit 29 when a grouping, linear or
-mixed-radix block follows such a reference. Every writer before the bit
-left references out, so a reader refuses such a block in a file without it
-([#556](https://github.com/kevinushey/rws/issues/556)). The key is
-taken from the vector before the reference is written, while its bytes are
+history, as a literal does. A reader does the same. The key is taken from the vector before the reference is written, while its bytes are
 still those that were compared. The keys of
 [columns coded from their contexts](contexts.md#the-history-of-keys) take
-references as well, by their own rules and without bit 29.
+references as well, by their own rules.
 
 The key histories of [numeric prediction](prediction.md) and of
 [derived columns](columns.md) are left as they were. Each was tried, at
@@ -94,8 +89,8 @@ workspaces larger and none smaller. Which of their later columns lost by
 it was not traced. Before the change the flight models were 6,607 bytes
 smaller with the search switched off than with it on, and now they are
 2,633 bytes larger. No save or load of the three took longer than two
-copies of one build differ by, and balanced mode, which groups by no
-column unless `RWS_GROUP`, `RWS_LINEAR` or `RWS_RADIX` is set, wrote the
+copies of one build differ by, and balanced mode, which predicts from
+no key of the column history unless `RWS_LINEAR` or `RWS_RADIX` is set, wrote the
 same bytes for all 28.
 
 ## Compatibility

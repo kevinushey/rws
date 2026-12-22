@@ -884,10 +884,7 @@ static void read_atomic_data(
       rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
     else
       memcpy(data, shape->as.source->data, size);
-    if (r->block_versions & RWS_VERSION_REFERENCE_COLUMNS)
-      rws_remember_reference(&r->histories, kind, data, size);
-    else if (rws_reference_is_key(&r->histories, kind, size))
-      r->unannounced_key = true;
+    rws_remember_reference(&r->histories, kind, data, size);
     r->unpolled += size;
     rws_reader_poll(r);
     return;
@@ -2887,6 +2884,12 @@ uint8_t rws_read_header(rws_reader* r)
     r->histories.lenders = Rf_allocVector(VECSXP, RWS_LENDERS);
     SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
   }
+
+  uint8_t writer[UINT8_MAX];
+  size_t writer_size = rws_get_u8(r);
+  if (writer_size < RWS_WRITER_BYTES)
+    rws_corrupt("invalid writer version");
+  rws_get_bytes(r, writer, writer_size);
 
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);

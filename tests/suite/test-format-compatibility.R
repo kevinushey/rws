@@ -36,8 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(unname(feature_bits), 0:52)
-  expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
+  expect_identical(sort(unname(feature_bits)), 0:50)
+  expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
 # The first byte of each prediction, column or float32 payload selects a
@@ -61,7 +61,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
-  expect_setequal(columns, 0:13)    # Column transforms 0..5 and derived columns 6..13
+  expect_setequal(columns, 0:11)    # Column transforms 0..3 and derived columns 4..11
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -223,20 +223,6 @@ test_that("adjacent columns preserve missing values and changes across the signe
 })
 check_fixture("columns", fixture_columns())
 check_fixture("radix", fixture_radix())
-check_fixture("groups", fixture_groups())
-
-test_that("integers grouped as they are come back in the order of their rows", {
-  # A block of four-byte columns whose payload begins with method 0, raw
-  # grouping, then key 1 and no second key.
-  file <- fixture_path("integer-groups")
-  bytes <- readBin(file, "raw", file.size(file))
-  blocks <- written_blocks(bytes)
-  at <- blocks$payload[blocks$method == 0xe0L]
-  expect_identical(bytes[at + 0:2], as.raw(c(0, 1, 0)))
-
-  for (out in read_fixture("integer-groups"))
-    expect_identical(out, fixture_integer_groups())
-})
 
 test_that("lookup uses the oldest slot and shifts keys between dictionary blocks", {
   file <- fixture_path("lookup")
@@ -283,7 +269,6 @@ test_that("a prefix reaches back past a block with a filter", {
   file <- fixture_path("prefix-runs")
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "prefix"))
-  expect_true(has_feature(bytes, "prefix_runs"))
 
   # The text, the integers and the text again, which names the first.
   blocks <- written_blocks(bytes)
@@ -302,30 +287,24 @@ test_that("a payload reference is the key of the column after it", {
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "payloads"))
   expect_true(has_feature(bytes, "columns"))
-  expect_true(has_feature(bytes, "reference_columns"))
 
   # One linear block, from the newest key.
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "column"]
-  expect_identical(bytes[c(at, at + 1L)], as.raw(c(2, 1)))
+  expect_identical(bytes[c(at, at + 1L)], as.raw(c(0, 1)))
 
   expected <- fixture_reference_columns()
   for (out in read_fixture("reference-columns")) {
     expect_identical(out, expected)
     expect_false(same_object(out[[1L]], out[[12L]]))
   }
-
-  # Without the bit, the last column would be read from another key (#556).
-  unmarked <- set_features(bytes, "reference_columns", value = FALSE)
-  expect_error(rws_unserialize(redigest(unmarked)), "unannounced referenced column")
 })
 
-test_that("a payload reference is the newest key of the context history, without bit 29", {
+test_that("a payload reference is the newest key of the context history", {
   file <- fixture_path("reference-contexts")
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "payloads"))
   expect_true(has_feature(bytes, "contexts"))
-  expect_false(has_feature(bytes, "reference_columns"))
 
   # The table's key, an integer that refers to payload slot 0, and then
   # its value, an integer coded from 4,096 rows of 120 values, a model
@@ -393,7 +372,7 @@ test_that("quotients divide the older key by the newer and the newer by the olde
   bytes <- readBin(file, "raw", file.size(file))
   blocks <- written_blocks(bytes)
   at <- blocks$payload[blocks$filter == "column"]
-  expect_identical(bytes[at], as.raw(c(12, 12)))
+  expect_identical(bytes[at], as.raw(c(10, 10)))
   expect_identical(bytes[at + 1L], as.raw(c(2, 1)))
   expect_identical(bytes[at + 2L], as.raw(c(1, 2)))
 })

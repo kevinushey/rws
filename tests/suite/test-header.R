@@ -14,9 +14,9 @@ test_that("the final block can add an extension after a dictionary set a flag", 
   expect_identical(written_bytes(x, "balanced"), bytes)
   expect_identical(rws_unserialize(bytes), x)
 
-  # Rewriting the feature bitmap must leave the encoding name untouched.
-  encoding <- function(bytes) file_header(bytes)[-seq_len(bitmap_end(bytes))]
-  expect_identical(encoding(bytes), encoding(rws_serialize(NULL, "balanced")))
+  # Rewriting the feature bitmap must leave the rest of the header untouched.
+  rest <- function(bytes) file_header(bytes)[-seq_len(bitmap_end(bytes))]
+  expect_identical(rest(bytes), rest(rws_serialize(NULL, "balanced")))
 })
 
 test_that("invalid header requirements fail before restoring bindings", {
@@ -43,7 +43,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(9, charToRaw("W"), "unknown content type")
   check(c(9, 11, flags_byte + 6L), c(0x57, 7, 0x80), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
-  check(c(9, flags_byte, bitmap_end(saved) + 1L), c(0, 2, 0), "unknown content type")
+  check(c(9, flags_byte, writer_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
   check(10, 99, "format version 99, but rws reads only version 1")
 
@@ -60,7 +60,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("payload references require compression", "payloads")
   require_features("chunked dictionaries require dictionaries", "blocks", "chunks")
   require_features("string dictionaries require compression", "dictionaries")
-  require_features("prefix runs require text prefixes", "blocks", "prefix_runs")
   require_features("float32 strides require float32 blocks", "blocks", "float32_strides")
   require_features("one-column row dictionaries require row dictionaries", "blocks", "matrix_column")
   require_features("shared dictionaries require one-column row dictionaries", "blocks", "matrix_rows", "shared_dictionaries")
@@ -77,18 +76,12 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features(mapped, "blocks", "mapped_keys", "derived")
   require_features(mapped, "blocks", "mapped_keys", "row_maps")
 
-  referenced <- "referenced columns require column transforms and payload references"
-  require_features(referenced, "blocks", "reference_columns")
-  require_features(referenced, "blocks", "reference_columns", "columns")
-  require_features(referenced, "blocks", "reference_columns", "payloads")
-  require_features(referenced, "blocks", "reference_columns", "transpose")
-
   large <- "large coded dictionaries require coded columns and dictionaries"
   require_features(large, "blocks", "large_contexts", "dictionaries")
   require_features(large, "blocks", "large_contexts", "contexts")
 })
 
-# Replace just the length-prefixed bitmap. The encoding name and body
+# Replace just the length-prefixed bitmap. The versions of the writer
 # begin immediately after it, even when the bitmap exceeds a machine word.
 # The digest covers the bitmap, so the stream gets a new one.
 with_bitmap <- function(bytes, bits) {
@@ -116,8 +109,42 @@ test_that("the header separates the version from a variable-length feature bitma
 
   # An empty bitmap requests no features, including no encoding name.
   bytes <- rws_serialize(42L, "none")
-  empty <- redigest(c(bytes[1:10], as.raw(0), bytes[-seq_along(file_header(bytes))]))
+  writer <- bytes[(bitmap_end(bytes) + 1L):writer_end(bytes)]
+  empty <- redigest(c(bytes[1:10], as.raw(0), writer, bytes[-seq_along(file_header(bytes))]))
   expect_identical(rws_unserialize(empty), 42L)
+})
+
+test_that("the header names the versions of rws and R that wrote it", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  version <- function(x) as.raw(unlist(x)[1:3])
+  versions <- c(version(packageVersion("rws")), version(getRversion()))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    bytes <- rws_serialize(42L, mode)
+    end <- bitmap_end(bytes)
+    expect_identical(bytes[end + 1:7], c(as.raw(6), versions))
+    expect_identical(writer_end(bytes), end + 7L)
+    expect_match(written_encoding(bytes), "^([[:alnum:]].*)?$")
+
+    # A reader goes by none of it, and skips what a later writer adds.
+    replaced <- function(versions) {
+      redigest(c(bytes[seq_len(end)], as.raw(length(versions)), versions, bytes[-seq_len(end + 7L)]))
+    }
+    for (writer in list(raw(6), rep(as.raw(255), 6), c(versions, as.raw(1)), c(versions, raw(249)))) {
+      other <- replaced(writer)
+      expect_identical(rws_unserialize(other), 42L)
+      writeBin(other, file)
+      expect_identical(rws_read(file), 42L)
+    }
+    for (short in list(raw(), versions[1:5]))
+      expect_error(rws_unserialize(replaced(short)), "invalid writer version")
+  }
+
+  # a stream that ends among the versions, with the digest of what it has
+  short <- with_digest(bytes[seq_len(end + 4L)])
+  writeBin(short, file)
+  expect_error(rws_unserialize(short), "unexpected end of input")
+  expect_error(rws_read(file), "unexpected end of input")
 })
 
 test_that("unknown and truncated bitmaps stop before the first workspace binding", {

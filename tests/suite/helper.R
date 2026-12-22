@@ -202,15 +202,15 @@ feature_bits <- c(
   blocks = 0L, encoding = 1L, dictionaries = 2L, custom = 3L,
   chunks = 4L, payloads = 5L, shadowed = 6L, frame_cells = 7L,
   promise_state = 8L,
-  prefix = 9L, prefix_runs = 10L, records = 11L, string_planes = 12L, hex = 13L, string_deltas = 14L,
+  prefix = 9L, adjacent = 10L, records = 11L, string_planes = 12L, hex = 13L, string_deltas = 14L,
   grid = 15L, patches = 16L, palette = 17L, delta = 18L, float32 = 19L,
   float32_strides = 20L, scales = 21L, predict = 22L, ordered = 23L,
   columns = 24L, derived = 25L, sums = 26L, ratios = 27L,
-  shared_dictionaries = 28L, reference_columns = 29L, mapped_keys = 30L, long_keys = 31L,
+  shared_dictionaries = 28L, decimal_prediction = 29L, mapped_keys = 30L, long_keys = 31L,
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
-  column_order = 49L, timestamps = 50L, adjacent = 51L, decimal_prediction = 52L
+  column_order = 49L, timestamps = 50L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -255,8 +255,15 @@ redigest <- function(bytes) {
   with_digest(without_digest(bytes))
 }
 
+# The versions of rws and R that wrote a stream follow its bitmap, after
+# their length.
+writer_end <- function(bytes) {
+  end <- bitmap_end(bytes)
+  end + 1L + as.integer(bytes[end + 1L])
+}
+
 file_header <- function(bytes) {
-  size <- bitmap_end(bytes)
+  size <- writer_end(bytes)
   if (has_feature(bytes, "encoding"))
     size <- size + 1L + as.integer(bytes[size + 1L])
 
@@ -373,7 +380,7 @@ set_latin1_locale <- function() {
 # The name of the native encoding in the header of what rws wrote, and ""
 # where the header has none.
 written_encoding <- function(bytes) {
-  rawToChar(file_header(bytes)[-seq_len(bitmap_end(bytes) + 1L)])
+  rawToChar(file_header(bytes)[-seq_len(writer_end(bytes) + 1L)])
 }
 
 # The name that R's own serialization puts in its header: two bytes for the
@@ -745,6 +752,23 @@ varint_at <- function(bytes, at) {
 # element, the number of its special elements, the power of ten that its
 # elements are divided by, and its base. See the layout of a block in
 # src/rws-format.h.
+# Whether the prefix of a block of text reaches back past a block with a
+# filter: it is longer than the text since the last one.
+passes_filter <- function(bytes) {
+  blocks <- written_blocks(bytes)
+  since <- 0
+  for (i in seq_len(nrow(blocks))) {
+    if (blocks$filter[i] != "none") {
+      since <- 0
+      next
+    }
+    if (blocks$method[i] == 3L && readBin(bytes[blocks$payload[i] + 0:3], integer(), 1L) > since)
+      return(TRUE)
+    since <- if (blocks$size[i] >= 4096) since + blocks$size[i] else 0
+  }
+  FALSE
+}
+
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",

@@ -12,6 +12,10 @@
  *   header   8 magic bytes, 1 content byte, version byte
  *   features 1 byte giving the length in bytes of the required feature
  *            bitmap, then the bitmap, least significant byte first
+ *   writer   1 byte for its length, then the version of rws that wrote the
+ *            file and that of its R, each as major, minor and patch in a
+ *            byte each. It is there to be looked at, and a reader skips
+ *            it, with whatever a later writer puts after the six bytes.
  *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
  *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
@@ -56,8 +60,8 @@
  * FLOAT32 stores exact floats and one exceptional double pattern.
  * A method byte, the pattern and an optional stride precede Zstandard
  * frames of byte planes. See rws-filter.c.
- * COLUMNS4 and COLUMNS8 carry a separate header and frame for grouping,
- * linear residuals, mixed-radix values or derived columns. Method 13
+ * COLUMNS4 and COLUMNS8 carry a separate header and frame for linear
+ * residuals, mixed-radix values or derived columns. Method 11
  * replaces the frame with the two exception blocks of DOMINANT, using
  * the corresponding elements of an earlier numeric key as defaults. See
  * rws-columns.c and rws-derived.c.
@@ -74,11 +78,10 @@
  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
  * a frame using that many bytes from the end of the preceding unfiltered
  * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
- * bytes. A shorter unfiltered block ends their run. So does a block with
- * a filter, unless the file sets RWS_VERSION_PREFIX_RUNS: the run then
- * goes on after it, without it. The prefix length counts towards the
- * stored size when comparing encodings. A block decodes to at most
- * RWS_BLOCK_SIZE bytes.
+ * bytes. A shorter unfiltered block ends their run. A block with a
+ * filter does not: the run goes on after it, without it. The prefix
+ * length counts towards the stored size when comparing encodings. A
+ * block decodes to at most RWS_BLOCK_SIZE bytes.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -174,9 +177,10 @@ typedef struct rws_header {
 /* Like frame cells, nonzero promise states can occur without blocks. */
 #define RWS_VERSION_PROMISE_STATE RWS_FEATURE(8)
 
-/* Block codecs and string references */
+/* Block codecs and string references. ADJACENT permits differences
+   between adjacent short integer columns in record blocks. */
 #define RWS_VERSION_PREFIX RWS_FEATURE(9)
-#define RWS_VERSION_PREFIX_RUNS RWS_FEATURE(10)
+#define RWS_VERSION_ADJACENT RWS_FEATURE(10)
 #define RWS_VERSION_RECORDS RWS_FEATURE(11)
 #define RWS_VERSION_STRING_PLANES RWS_FEATURE(12)
 #define RWS_VERSION_HEX RWS_FEATURE(13)
@@ -192,7 +196,7 @@ typedef struct rws_header {
 #define RWS_VERSION_SCALES RWS_FEATURE(21)
 #define RWS_VERSION_PREDICT RWS_FEATURE(22)
 #define RWS_VERSION_ORDERED RWS_FEATURE(23)
-#define RWS_VERSION_DECIMAL_PREDICTION RWS_FEATURE(52)
+#define RWS_VERSION_DECIMAL_PREDICTION RWS_FEATURE(29)
 
 /* Column transforms. COLUMNS and DERIVED share filter tags. The first
    byte of the payload selects the method and history. */
@@ -203,11 +207,9 @@ typedef struct rws_header {
 
 /* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
    Payload references, including transposes, are keys of the column
-   history. REFERENCE_COLUMNS is required by a column block after one:
-   writers before it left them out.
+   history.
    MAPPED_KEYS extends the derived history with columns from row maps. */
 #define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(28)
-#define RWS_VERSION_REFERENCE_COLUMNS RWS_FEATURE(29)
 #define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(30)
 #define RWS_VERSION_LONG_KEYS RWS_FEATURE(31)
 
@@ -243,18 +245,15 @@ typedef struct rws_header {
 #define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
 /* Character vectors of wall-clock timestamps at whole seconds. */
 #define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
-/* Differences between adjacent short integer columns in record blocks. */
-#define RWS_VERSION_ADJACENT RWS_FEATURE(51)
 
 #define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PREFIX | RWS_VERSION_PREFIX_RUNS | RWS_VERSION_RECORDS | RWS_VERSION_ADJACENT | \
+  RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
   RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
   RWS_VERSION_GRID | RWS_VERSION_PATCHES | RWS_VERSION_PALETTE | RWS_VERSION_DELTA | \
   RWS_VERSION_FLOAT32 | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SCALES | \
   RWS_VERSION_PREDICT | RWS_VERSION_ORDERED | RWS_VERSION_DECIMAL_PREDICTION | \
   RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_SUMS | RWS_VERSION_RATIOS | \
-  RWS_VERSION_SHARED_DICTIONARIES | RWS_VERSION_REFERENCE_COLUMNS | \
-  RWS_VERSION_MAPPED_KEYS | RWS_VERSION_LONG_KEYS | \
+  RWS_VERSION_SHARED_DICTIONARIES | RWS_VERSION_MAPPED_KEYS | RWS_VERSION_LONG_KEYS | \
   RWS_VERSION_RECYCLED | RWS_VERSION_TRANSPOSE | RWS_VERSION_MISSING_MASKS | \
   RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS | \
   RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
@@ -274,6 +273,9 @@ typedef struct rws_header {
 # error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
 #endif
 #define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
+
+/* The bytes of the versions of rws and R that follow the bitmap. */
+#define RWS_WRITER_BYTES 6
 
 /*
  * Block methods
@@ -376,11 +378,11 @@ enum {
 #define RWS_FLOAT32_STRIDE 2
 #define RWS_ORDERED_FIRST 4
 #define RWS_DECIMAL_PREDICTION 6
-#define RWS_DERIVED_FIRST 6
-#define RWS_SUMS_FIRST 9
-#define RWS_RECYCLED_FIRST 11
-#define RWS_RATIO_FIRST 12
-#define RWS_CHANGES_FIRST 13
+#define RWS_DERIVED_FIRST 4
+#define RWS_SUMS_FIRST 7
+#define RWS_RECYCLED_FIRST 9
+#define RWS_RATIO_FIRST 10
+#define RWS_CHANGES_FIRST 11
 
 /*
  * Vector lengths
@@ -615,9 +617,8 @@ enum {
 #define RWS_MAX_EXPANSION (RWS_BLOCK_SIZE / 4)
 
 /* Keep the suffix of a run of unfiltered blocks of at least this size:
-   a shorter one ends the run, and a block with a filter does unless the
-   file sets RWS_VERSION_PREFIX_RUNS. A prefix reference names at least
-   this many bytes as well. */
+   a shorter one ends the run. A prefix reference names at least this many
+   bytes as well. */
 #define RWS_PREFIX_MIN_SIZE ((size_t) 4096)
 #define RWS_PREFIX_SIZE (8 * RWS_BLOCK_SIZE)
 
@@ -708,9 +709,8 @@ enum {
    vectors and dictionary indices of RWS_CONTEXT_MIN_ROWS to
    RWS_CONTEXT_MAX_ROWS elements, four bytes each, evicted oldest first
    until both limits hold. A payload reference, transposed or not, is
-   one of them whether or not RWS_VERSION_REFERENCE_COLUMNS is set. A
-   coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
-   contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
+   one of them. A coded vector has as many rows, and no more than
+   RWS_CONTEXT_LEVELS contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
    one more is one that has not been seen. A vector whose model makes
    more than RWS_CONTEXTS_PER_BYTE for each of its coded bytes is
    invalid (#557). A context that codes nothing, as each of a key of
