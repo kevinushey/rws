@@ -1,0 +1,133 @@
+# A literal whose blocks were all measured for a layout that then lost is
+# written as those blocks: see rws_measured. The bytes must be those of a
+# writer that makes every block again.
+
+# How many bytes of the vectors of 'x' are written as measured blocks, once
+# the bytes are checked against those of a writer that measures and forgets.
+# At most 'limit' bytes of blocks are kept for a vector, or as many as ever
+# if it is 0.
+replayed_size <- function(x, compress, limit = 0) {
+  replayed <- .Call(rws:::r_rws_replayed, x, compress, limit)
+  again <- .Call(rws:::r_rws_replayed, x, compress, 1)
+  expect_identical(again[[2L]], 0)
+  # not expect_identical(), which would print megabytes of bytes that differ
+  expect_true(identical(replayed[[1L]], again[[1L]]))
+  # and the next look for an interrupt is due where it would have been
+  expect_identical(replayed[[3L]], again[[3L]])
+  expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
+  expect_identical(rws_unserialize(replayed[[1L]]), x)
+  replayed[[2L]]
+}
+
+test_that("columns that lose a context trial are written as their measured blocks", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 100000L
+  x <- data.frame(
+    group = sample.int(50L, n, TRUE),
+    integer = sample.int(2000L, n, TRUE),
+    double = as.numeric(sample.int(3000L, n, TRUE))
+  )
+  expect_identical(replayed_size(x, "compact"), 16 * n)
+  expect_identical(replayed_size(x, "fast"), 0)
+  expect_identical(replayed_size(x, "balanced"), 0)
+
+  # Doubles of 12 bits and integers of 11 take more than the limit partway
+  # through, and the integers of 6 bits after them do not.
+  x <- x[c("double", "integer", "group")]
+  expect_identical(replayed_size(x, "compact"), 16 * n)
+  expect_identical(replayed_size(x, "compact", limit = 1e5), 4 * n)
+})
+
+test_that("writing measured blocks looks for an interrupt", {
+  # Far less than the bytes between two looks, so that only the search for
+  # keys asks for one, and only while the blocks are measured.
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 20000L
+  x <- data.frame(group = sample.int(50L, n, TRUE), integer = sample.int(2000L, n, TRUE))
+  expect_identical(replayed_size(x, "compact"), 8 * n)
+
+  taken <- 0
+  result <- withCallingHandlers(
+    .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
+    interrupt = function(condition) {
+      taken <<- taken + 1
+      invokeRestart("resume")
+    }
+  )
+  expect_identical(taken, 1)
+  expect_false(result[[2L]])
+  expect_true(identical(result[[1L]], rws_serialize(x, "compact")))
+
+  # 24 MiB, where a look is due after every 16
+  x <- matrix(sample(0:1, 6 * 2^20, TRUE), ncol = 32L)
+  expect_identical(replayed_size(x, "balanced"), 24 * 2^20)
+})
+
+test_that("measured blocks do to the text around them what blocks made again do", {
+  scope_envvars(compression_switches)
+  set.seed(9)
+  hex <- function(n) paste(sprintf("%02x", as.integer(random_raw(n))), collapse = "")
+  a <- hex(30000)
+  b <- hex(30000)
+  between <- function(x) list(a, substr(b, 1, 12000), x, substr(b, 1, 14000), paste0(b, b))
+
+  # Text after blocks with filters can refer to the text before them, but
+  # not past a block without one, here among the halves of a split block:
+  # see pass_prefix_run().
+  packed <- matrix(as.numeric(sample.int(3000L, 65536L, TRUE)), ncol = 2L)
+  split <- c(as.numeric(sample.int(20000L, 16384L, TRUE)), random_doubles(16384L))
+  expect_identical(replayed_size(between(packed), "compact"), 2^19)
+  expect_true(has_feature(rws_serialize(between(packed), "compact"), "prefix_runs"))
+  expect_identical(replayed_size(between(split), "compact"), 2^18)
+  expect_false(has_feature(rws_serialize(between(split), "compact"), "prefix_runs"))
+})
+
+test_that("measured blocks keep their predictors, constants and features", {
+  scope_envvars(compression_switches)
+  set.seed(2)
+  n <- 100000L
+  a <- round(rnorm(n), 2)
+  b <- round(rnorm(n), 2)
+  # the sum is derived from the others, which are not measured in full, and
+  # its last block is short
+  expect_identical(replayed_size(data.frame(a = a, b = b), "compact"), 0)
+  expect_identical(replayed_size(data.frame(a = a, b = b, sum = a + b), "compact"), 8 * n)
+
+  constant <- data.frame(
+    group = sample.int(50L, n, TRUE),
+    x = c(rep(7L, 65536L), sample.int(3000L, n - 65536L, TRUE))
+  )
+  expect_identical(replayed_size(constant, "compact"), 8 * n)
+
+  m <- matrix(rnorm(40000), 4000)
+  terms <- cbind(1, a, b)[1:5000, ]
+  for (mode in c("balanced", "compact")) {
+    # the matrix that qr() leaves is written from the terms instead
+    expect_identical(replayed_size(list(m, scale(m)), mode), 0)
+    expect_identical(replayed_size(list(terms, qr(terms)), mode), 8 * length(terms))
+  }
+})
+
+test_that("measured blocks borrow what they leave as it is", {
+  scope_envvars(compression_switches)
+  set.seed(91)
+  # repeats for a dictionary to be tried. Half of the one block packs, and a split leaves the other half alone
+  x <- c(as.numeric(sample.int(20000L, 16384L, TRUE)), random_doubles(16384L))
+  for (mode in c("balanced", "compact")) {
+    expect_identical(replayed_size(x, mode), 2^18)
+    expect_identical(borrowed_size(x, mode), 2^17)
+  }
+
+  # a file takes the same bytes, without borrowing
+  expect_serialized_as_written(x, compress = TRUE)
+
+  # The second of these two blocks is left alone as a whole. The limit has
+  # room for the first as it is written, and not for a copy of the second.
+  x <- cbind(as.numeric(sample.int(3000L, 32768L, TRUE)), random_doubles(32768L))
+  for (mode in c("balanced", "compact")) {
+    expect_identical(replayed_size(x, mode, limit = 2^17), 2^19)
+    expect_identical(borrowed_size(x, mode), 2^18)
+  }
+})

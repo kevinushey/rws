@@ -526,7 +526,14 @@ static rws_layout plan_literal(
 static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
 {
   literal_plan plan;
-  switch (plan_literal(w, v, column, selects, &plan)) {
+  rws_measure_literal(w, v->data, v->size);
+  rws_layout layout = plan_literal(w, v, column, selects, &plan);
+
+  /* blocks that will not be written need not take memory meanwhile */
+  if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
+    rws_forget_measured(w);
+
+  switch (layout) {
   case RWS_LAYOUT_SELECTION:
     rws_write_selection(w, &plan.selection, v->n, v->width);
     break;
@@ -555,6 +562,7 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
   case RWS_LAYOUT_ROW_MAP:
     Rf_error("rws: internal error: unexpected reference in a literal");
   }
+  rws_forget_measured(w);
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */

@@ -1409,6 +1409,9 @@ test_that("a long compressed write can be interrupted", {
   # A write looks for an interrupt only in what R notes of one, as Ctrl-C
   # does from outside of R. R for Windows has no way to send itself one.
   skip_if(.Platform$OS.type == "windows")
+  # each attempt would wait a minute for an interrupt that never comes
+  skip_if(!takes_sigint(), "this process ignores SIGINT, as one started with '&' does")
+
   workspace <- long_workspace()
   directory <- tempfile()
   dir.create(directory)

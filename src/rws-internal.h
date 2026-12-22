@@ -815,6 +815,29 @@ typedef struct rws_filling {
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
 } rws_filling;
 
+/* The blocks of the literal being laid out as rws_payload_cost() last made
+   them all, for the literal layout to write rather than make again. Blocks
+   left as they are stay in the vector, in 'spans'. */
+typedef struct rws_measured {
+  const void* data; /* the literal, or NULL outside of write_literal() */
+  size_t n;
+  unsigned width;
+  bool recording;
+  bool complete;
+  bool polled;               /* whether making the blocks asked to look for an interrupt */
+  bool unfiltered;           /* whether any block has no filter */
+  rws_features versions;     /* what the blocks need of a reader */
+  rws_prediction prediction; /* what the blocks were made with */
+  uint8_t* bytes;
+  size_t size;
+  size_t capacity;
+  rws_borrowed* spans;
+  size_t n_spans;
+  size_t span_capacity;
+  size_t replayed; /* for tests: the bytes of vectors written this way */
+  size_t limit;    /* for tests: how many bytes to keep, or 0 for as many as ever */
+} rws_measured;
+
 /* An object that the writer is in the middle of, or has read and is about
    to write; see hold_in_progress(). */
 typedef struct rws_in_progress {
@@ -829,6 +852,7 @@ typedef struct rws_writer {
      rws_set_policy(). */
   rws_compression_policy index_policy;
   rws_block_workspace workspace;
+  rws_measured measured;
   rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
@@ -990,6 +1014,8 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n);
 void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
 void rws_note_record(rws_writer* w, size_t n, unsigned kind);
 void rws_compress_buffer(rws_writer* w, unsigned width);
+void rws_measure_literal(rws_writer* w, const void* data, size_t n);
+void rws_forget_measured(rws_writer* w);
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */

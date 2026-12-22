@@ -1209,6 +1209,7 @@ static size_t subdivision(
 /* The smallest step bounds the number of holes for borrowed spans. */
 typedef struct split_blocks {
   uint8_t* children;
+  size_t size; /* of the children, without the spans */
   size_t count;
   bool unfiltered; /* whether any child has no filter */
   rws_borrowed spans[RWS_BLOCK_SIZE / MIN_SPLIT_STEP];
@@ -1240,6 +1241,7 @@ static size_t stage_split(
     best->data = space->split + length;
   }
   split->count = 0;
+  split->size = 0;
   split->unfiltered = false;
   split->children = space->split + limit;
   rws_diagnostics staged;
@@ -1275,14 +1277,16 @@ static size_t stage_split(
       account_block(w, stats, data, &child, bytes + child.size);
       account_plan(stats, &packing, packed, child.filter);
     }
-    memcpy(split->children + used, prefix, bytes);
+    memcpy(split->children + split->size, prefix, bytes);
     if (child.filter == RWS_FILTER_NONE)
       split->unfiltered = true;
-    if (stable && child.data == from && rws_writer_borrows(w, size)) {
-      rws_borrowed span = { used + bytes, from, size };
+    split->size += bytes;
+    if (stable && child.data == from) {
+      rws_borrowed span = { split->size, from, size };
       split->spans[split->count++] = span;
     } else {
-      memcpy(split->children + used + bytes, child.data, child.size);
+      memcpy(split->children + split->size, child.data, child.size);
+      split->size += child.size;
     }
     used += bytes + child.size;
   }
@@ -1291,16 +1295,26 @@ static size_t stage_split(
   return used;
 }
 
-static void emit_split(rws_writer* w, const split_blocks* split, size_t size)
-{
+/* Write bytes that have the spans of a vector left out of them. Only a
+   stable vector can lend the spans to the result. */
+static void write_spans(
+  rws_writer* w,
+  const uint8_t* bytes,
+  size_t size,
+  const rws_borrowed* spans,
+  size_t count
+) {
   size_t start = 0;
-  for (size_t i = 0; i < split->count; i++) {
-    const rws_borrowed* span = &split->spans[i];
-    rws_writer_write(w, split->children + start, span->offset - start);
-    rws_writer_borrow(w, span->data, span->n);
-    start = span->offset + span->n;
+  for (size_t i = 0; i < count; i++) {
+    const rws_borrowed* span = &spans[i];
+    rws_writer_write(w, bytes + start, span->offset - start);
+    if (rws_writer_borrows(w, span->n))
+      rws_writer_borrow(w, span->data, span->n);
+    else
+      rws_writer_write(w, span->data, span->n);
+    start = span->offset;
   }
-  rws_writer_write(w, split->children + start, size - start);
+  rws_writer_write(w, bytes + start, size - start);
 }
 
 /* Try one KiB of byte-aligned codes before committing to a second
@@ -1965,6 +1979,24 @@ static void try_sparse_filters(block_search* search, bool runs)
   }
 }
 
+/* What the chosen block needs of a reader. */
+static rws_features needed_versions(const block_search* search)
+{
+  const rws_writer* w = search->writer;
+  const rws_encoding* best = &search->best;
+  rws_features version = rws_block_version(best, search->plan);
+  rws_features needed = version;
+  if ((version & RWS_VERSION_DERIVED) &&
+      rws_derived_reaches_past(&w->histories, best->data, search->n / search->width))
+    needed |= RWS_VERSION_LONG_KEYS;
+  if (best->codec == RWS_CODEC_PREFIX && search->bridges)
+    needed |= RWS_VERSION_PREFIX_RUNS;
+  /* its keys are numbered from the newest, a referenced column included */
+  if ((version & RWS_VERSION_COLUMNS) && w->referenced_columns)
+    needed |= RWS_VERSION_REFERENCE_COLUMNS;
+  return needed;
+}
+
 static void emit_block(const block_search* search, bool stable, bool passes, bool split)
 {
   rws_writer* w = search->writer;
@@ -1974,15 +2006,7 @@ static void emit_block(const block_search* search, bool stable, bool passes, boo
   size_t n = search->n;
   const rws_encoding* best = &search->best;
   size_t length = search->length;
-  rws_features version = rws_block_version(best, search->plan);
-  w->versions |= version;
-  if ((version & RWS_VERSION_DERIVED) && rws_derived_reaches_past(&w->histories, best->data, n / search->width))
-    w->versions |= RWS_VERSION_LONG_KEYS;
-  if (best->codec == RWS_CODEC_PREFIX && search->bridges)
-    w->versions |= RWS_VERSION_PREFIX_RUNS;
-  /* its keys are numbered from the newest, a referenced column included */
-  if ((version & RWS_VERSION_COLUMNS) && w->referenced_columns)
-    w->versions |= RWS_VERSION_REFERENCE_COLUMNS;
+  w->versions |= needed_versions(search);
   if (passes)
     pass_prefix_run(w, best->filter == RWS_FILTER_NONE);
   if (stats != NULL) {
@@ -2003,6 +2027,172 @@ static void emit_block(const block_search* search, bool stable, bool passes, boo
     memcpy(start, search->header, length);
     rws_writer_write(w, start, length + best->size);
   }
+}
+
+/* ---- measured blocks ---- */
+
+/* The most memory that measured blocks take, both a power of two times
+   RWS_BLOCK_SIZE: a literal that takes more is made again when it is
+   written. A writer keeps no more than the second between vectors. */
+#define MAX_MEASURED (64 * 1024 * 1024)
+#define KEEP_MEASURED (4 * 1024 * 1024)
+
+/* From here until rws_forget_measured(), measuring the whole of 'data',
+   which has to be stable, keeps its blocks for rws_compress_payload(). */
+void rws_measure_literal(rws_writer* w, const void* data, size_t n)
+{
+  rws_measured* m = &w->measured;
+  m->complete = false;
+  /* counters are of the blocks as they are made */
+  m->data = w->stats == NULL ? data : NULL;
+  m->n = n;
+}
+
+void rws_forget_measured(rws_writer* w)
+{
+  rws_measured* m = &w->measured;
+  m->data = NULL;
+  m->complete = false;
+  if (m->capacity > KEEP_MEASURED) {
+    free(m->bytes);
+    m->bytes = NULL;
+    m->capacity = 0;
+  }
+}
+
+static bool start_recording(rws_writer* w, const void* data, size_t n, unsigned width)
+{
+  rws_measured* m = &w->measured;
+  if (m->data == NULL || m->data != data || m->n != n || !rws_is_element_width(width))
+    return false;
+
+  m->width = width;
+  m->recording = true;
+  m->complete = false;
+  m->unfiltered = false;
+  m->versions = 0;
+  m->prediction = w->prediction;
+  m->size = 0;
+  m->n_spans = 0;
+  return true;
+}
+
+/* The record only saves time. Without the memory for it, the literal is
+   made again. */
+static void record_bytes(rws_measured* m, const void* data, size_t n)
+{
+  size_t limit = m->limit ? m->limit : MAX_MEASURED;
+  if (!m->recording || n > limit - m->size) {
+    m->recording = false;
+    return;
+  }
+
+  if (n > m->capacity - m->size) {
+    size_t capacity = m->capacity == 0 ? RWS_BLOCK_SIZE : m->capacity;
+    while (n > capacity - m->size)
+      capacity *= 2;
+    uint8_t* bytes = realloc(m->bytes, capacity);
+    if (bytes == NULL) {
+      m->recording = false;
+      return;
+    }
+    m->bytes = bytes;
+    m->capacity = capacity;
+  }
+  memcpy(m->bytes + m->size, data, n);
+  m->size += n;
+}
+
+/* The next 'n' bytes are those of the vector. */
+static void record_span(rws_measured* m, const void* data, size_t n)
+{
+  if (!m->recording)
+    return;
+
+  if (m->n_spans == m->span_capacity) {
+    size_t capacity = m->span_capacity == 0 ? 16 : 2 * m->span_capacity;
+    rws_borrowed* spans = realloc(m->spans, capacity * sizeof(*spans));
+    if (spans == NULL) {
+      m->recording = false;
+      return;
+    }
+    m->spans = spans;
+    m->span_capacity = capacity;
+  }
+  m->spans[m->n_spans++] = (rws_borrowed) { m->size, data, n };
+}
+
+/* What emit_block() would write. */
+static void record_block(const block_search* search)
+{
+  rws_measured* m = &search->writer->measured;
+  const rws_encoding* best = &search->best;
+  m->versions |= needed_versions(search);
+  m->unfiltered |= best->filter == RWS_FILTER_NONE;
+  record_bytes(m, search->header, search->length);
+  if (best->data == search->data)
+    record_span(m, best->data, best->size);
+  else
+    record_bytes(m, best->data, best->size);
+}
+
+static void record_split(rws_measured* m, const split_blocks* split)
+{
+  size_t start = 0;
+  for (size_t i = 0; i < split->count; i++) {
+    const rws_borrowed* span = &split->spans[i];
+    record_bytes(m, split->children + start, span->offset - start);
+    record_span(m, span->data, span->n);
+    start = span->offset;
+  }
+  record_bytes(m, split->children + start, split->size - start);
+  m->unfiltered |= split->unfiltered;
+}
+
+/* Whether two literals have the same predictors to choose from. What the
+   samples saved and the tables cost has no part in making a block. */
+static bool same_prediction(const rws_prediction* a, const rws_prediction* b)
+{
+  return a->key_rows == b->key_rows &&
+         a->group_rows == b->group_rows &&
+         a->column_rows == b->column_rows &&
+         a->derived_rows == b->derived_rows &&
+         a->lookup_tried == b->lookup_tried &&
+         memcmp(a->lookup, b->lookup, sizeof(a->lookup)) == 0 &&
+         a->float32.count == b->float32.count &&
+         memcmp(a->float32.strides, b->float32.strides, a->float32.count * sizeof(a->float32.strides[0])) == 0 &&
+         a->recycled.subtract == b->recycled.subtract &&
+         a->recycled.divide == b->recycled.divide &&
+         a->recycled.step == b->recycled.step &&
+         a->recycled.entries == b->recycled.entries &&
+         a->recycled.key == b->recycled.key;
+}
+
+/* Write the blocks that measuring the literal made. Returns false if there
+   are none, or if they are not those that would be made now. */
+static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned width)
+{
+  rws_measured* m = &w->measured;
+  if (!m->complete || m->data != data || m->n != n || m->width != width ||
+      !same_prediction(&m->prediction, &w->prediction))
+    return false;
+
+  /* Look for an interrupt where making the blocks again would. R code
+     that handles one here can change the vector: see
+     rws_writer_before_callback() */
+  if (m->polled)
+    rws_writer_poll(w);
+  for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE)
+    rws_writer_progress(w, n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE);
+  if (!m->complete)
+    return false;
+
+  m->complete = false;
+  m->replayed += n;
+  w->versions |= m->versions;
+  pass_prefix_run(w, m->unfiltered);
+  write_spans(w, m->bytes, m->size, m->spans, m->n_spans);
+  return true;
 }
 
 /*
@@ -2043,6 +2233,7 @@ static size_t process_block(
   rws_block_workspace* space = &w->workspace;
   bool emit = target != MEASURE_PAYLOAD;
   bool stable = target == EMIT_STABLE;
+  bool recording = !emit && w->measured.recording;
   rws_diagnostics* stats = emit ? w->stats : NULL;
   if (emit)
     rws_writer_progress(w, n);
@@ -2067,6 +2258,8 @@ static size_t process_block(
     }
     if (emit)
       rws_writer_write(w, header, bytes);
+    else if (recording)
+      record_bytes(&w->measured, header, bytes);
     if (passes)
       pass_prefix_run(w, constant.filter == RWS_FILTER_NONE);
 
@@ -2180,12 +2373,14 @@ static size_t process_block(
   size_t step = w->policy.mode == RWS_FAST ? 0 : subdivision(w, data, n, width, split_plan, ordinary);
   if (step != 0) {
     split_blocks split;
-    size_t bytes = stage_split(w, data, n, width, step, &search.best, search.length, stable, stats, &split);
+    size_t bytes = stage_split(w, data, n, width, step, &search.best, search.length, stable || recording, stats, &split);
     if (bytes) {
       if (trial != NULL)
         memset(trial, 0, sizeof(*trial));
       if (emit)
-        emit_split(w, &split, bytes);
+        write_spans(w, split.children, split.size, split.spans, split.count);
+      else if (recording)
+        record_split(&w->measured, &split);
       if (passes)
         pass_prefix_run(w, split.unfiltered);
       return bytes;
@@ -2201,6 +2396,8 @@ static size_t process_block(
       if (ordinary < before_group)
         savings->group_lookup = true;
     }
+    if (recording)
+      record_block(&search);
     return best_size(&search);
   }
   emit_block(&search, stable, passes, step != 0);
@@ -2253,6 +2450,8 @@ static size_t process_payload(
 
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
 {
+  if (stable && replay_measured(w, data, n, width))
+    return;
   process_payload(w, data, n, width, stable ? EMIT_STABLE : EMIT_BLOCK, SIZE_MAX);
 }
 
@@ -2316,7 +2515,14 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
 {
   rws_prediction saved = w->prediction;
   bool pending = w->poll_pending;
+  bool recording = start_recording(w, data, n, width);
+  w->poll_pending = false;
   size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
+  if (recording) {
+    w->measured.polled = w->poll_pending;
+    w->measured.complete = w->measured.recording && bytes <= limit;
+    w->measured.recording = false;
+  }
   w->poll_pending = pending;
   w->prediction = saved;
   return bytes + saved.recycled.cost;

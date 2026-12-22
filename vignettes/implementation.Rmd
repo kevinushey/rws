@@ -786,10 +786,15 @@ writer uses the dictionary only if it saves space after counting the
 four bytes for the prefix length. The reader keeps this history only
 for streams that use it.
 
-A matrix can have several possible layouts. The writer measures their
+A vector can have several possible layouts. The writer measures their
 sizes one block at a time and writes the chosen layout once. Measuring
 leaves the stream's version flags, text prefix, block totals and
-interrupt count alone. For a proposed split of one block, the writer
+interrupt count alone. Often every rival loses to the ordinary blocks,
+which were compressed in full to measure them. The writer keeps those
+blocks, up to 64 MiB for one vector, and writes them instead of
+compressing the vector again. Blocks that are stored unchanged stay in
+the vector until then. A callback into R discards what was kept, since
+it can change the vector. For a proposed split of one block, the writer
 keeps the original candidate and stops once the smaller blocks would
 cost at least as much. It can still borrow unchanged parts of the input.
 
