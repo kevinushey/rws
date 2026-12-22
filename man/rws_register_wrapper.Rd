@@ -70,9 +70,12 @@ an element for each class that is a list of the functions \code{wrap} and
 \code{unwrap}. These take the same arguments as the ones registered here.
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{.rws_wrappers <- list(
-  squared = list(
-    wrap = function(obj) obj$x,
-    unwrap = function(x) squared(x)
+  # the class of the objects
+  my_class = list(
+    # from an object to plain data
+    wrap = function(object) unclass(object),
+    # and back
+    unwrap = function(data) structure(data, class = "my_class")
   )
 )
 }\if{html}{\out{</div>}}
@@ -92,15 +95,15 @@ loaded packages declare the same class, either can be used.
 The example above is all that a wrapper needs to be. rws does not try to
 cope with wrappers that go beyond it.
 \itemize{
-\item \code{.rws_wrappers} is a plain named list with one element per class, and
-not an active binding.
-\item \code{wrap} and \code{unwrap} are plain functions of one argument, and do not
-change it.
-\item \code{unwrap(wrap(x))} can replace \code{x} in a new session.
-\item \code{wrap} returns something R can serialize that does not contain \code{x} and
-does not have the same class.
-\item A package that also registers the pair registers the same two
-functions.
+\item \code{.rws_wrappers} is a plain named list, with one element for each class.
+\item \code{wrap} and \code{unwrap} are plain functions of one argument, which they do
+not modify.
+\item \code{wrap} returns plain data, such as a list or a vector, and not another
+object of the class.
+\item \code{unwrap(wrap(x))} gives back an object equivalent to \code{x}, also in a
+new R session.
+\item If your package also calls \code{rws_register_wrapper()} for the class, it
+passes the same \code{wrap} and \code{unwrap} as in the list.
 }
 }
 

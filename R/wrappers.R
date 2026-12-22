@@ -83,9 +83,12 @@ wrapper_registry$extend <- function(previous) {
 #'
 #' ```r
 #' .rws_wrappers <- list(
-#'   squared = list(
-#'     wrap = function(obj) obj$x,
-#'     unwrap = function(x) squared(x)
+#'   # the class of the objects
+#'   my_class = list(
+#'     # from an object to plain data
+#'     wrap = function(object) unclass(object),
+#'     # and back
+#'     unwrap = function(data) structure(data, class = "my_class")
 #'   )
 #' )
 #' ```
@@ -103,15 +106,15 @@ wrapper_registry$extend <- function(previous) {
 #' The example above is all that a wrapper needs to be. rws does not try to
 #' cope with wrappers that go beyond it.
 #'
-#' * `.rws_wrappers` is a plain named list with one element per class, and
-#'   not an active binding.
-#' * `wrap` and `unwrap` are plain functions of one argument, and do not
-#'   change it.
-#' * `unwrap(wrap(x))` can replace `x` in a new session.
-#' * `wrap` returns something R can serialize that does not contain `x` and
-#'   does not have the same class.
-#' * A package that also registers the pair registers the same two
-#'   functions.
+#' * `.rws_wrappers` is a plain named list, with one element for each class.
+#' * `wrap` and `unwrap` are plain functions of one argument, which they do
+#'   not modify.
+#' * `wrap` returns plain data, such as a list or a vector, and not another
+#'   object of the class.
+#' * `unwrap(wrap(x))` gives back an object equivalent to `x`, also in a
+#'   new R session.
+#' * If your package also calls `rws_register_wrapper()` for the class, it
+#'   passes the same `wrap` and `unwrap` as in the list.
 #'
 #' @section Built-in wrappers:
 #' rws uses terra's `wrap()` and `unwrap()` methods for
