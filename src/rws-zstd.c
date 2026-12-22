@@ -24,7 +24,10 @@
  * fast match finders keep the index of a candidate in range with
  * ZSTD_selectIdx() where 1.6.0 chose between two addresses with
  * ZSTD_selectAddr(), which only x86-64 compiled without a branch: GCC 16 on
- * AArch64 made it one, and level 1 took about 5% longer to write.
+ * AArch64 made it one, and level 1 took about 5% longer to write. What that
+ * branch lacks, and is to be added again, is ZSTD_ALLOW_POINTER_OVERFLOW_ATTR
+ * on ZSTD_match4Found_cmov() and ZSTD_match4Found_branch(): they now add to
+ * 'base', which can have wrapped around, where their callers did.
  *
  * R's headers are kept out of this file. It has no use for them, and older
  * versions define short names such as 'length' as macros.

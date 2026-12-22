@@ -99,8 +99,9 @@ void ZSTD_fillHashTable(ZSTD_MatchState_t* ms,
 
 typedef int (*ZSTD_match4Found) (const BYTE* currentPtr, const BYTE* base, U32 matchIdx, U32 idxLowLimit);
 
-static int
-ZSTD_match4Found_cmov(const BYTE* currentPtr, const BYTE* base, U32 matchIdx, U32 idxLowLimit)
+static
+ZSTD_ALLOW_POINTER_OVERFLOW_ATTR
+int ZSTD_match4Found_cmov(const BYTE* currentPtr, const BYTE* base, U32 matchIdx, U32 idxLowLimit)
 {
     /* currentIdx >= lowLimit is a (somewhat) unpredictable branch.
      * However expression below compiles into conditional move.
@@ -119,8 +120,9 @@ ZSTD_match4Found_cmov(const BYTE* currentPtr, const BYTE* base, U32 matchIdx, U3
     return matchIdx >= idxLowLimit;
 }
 
-static int
-ZSTD_match4Found_branch(const BYTE* currentPtr, const BYTE* base, U32 matchIdx, U32 idxLowLimit)
+static
+ZSTD_ALLOW_POINTER_OVERFLOW_ATTR
+int ZSTD_match4Found_branch(const BYTE* currentPtr, const BYTE* base, U32 matchIdx, U32 idxLowLimit)
 {
     /* using a branch instead of a cmov,
      * because it's faster in scenarios where matchIdx >= idxLowLimit is generally true,
