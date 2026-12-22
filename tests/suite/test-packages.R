@@ -831,16 +831,6 @@ test_that("terra objects in a workspace are packed and restored automatically", 
   }
 })
 
-# Keep the other packages and hooks of the test process out of these tests.
-in_fresh_session <- function(code, file = tempfile(), libs = .libPaths()) {
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(script))
-  setup <- c("args <- commandArgs(TRUE)", ".libPaths(args[-1])", "file <- args[[1]]")
-  writeLines(c(setup, deparse(substitute(code))), script)
-  args <- c("--vanilla", shQuote(c(script, file, libs)))
-  expect_identical(system2(file.path(R.home("bin"), "Rscript"), args), 0L)
-}
-
 test_that("reading a package's representation loads its wrapper in a fresh session", {
   lib <- tempfile()
   dir.create(lib)

@@ -105,13 +105,16 @@ you need alongside the raster, for example in a list with
 
 Defaults become available when the corresponding namespace loads.
 When writing, a registration takes precedence over a declaration for the
-same class, and either of them over a default. If one package does both
-for a class, its declaration is used. Removing a registration
+same class, and either of them over a default. Removing a registration
 with \code{rws_unregister_wrapper()} brings back what it replaced. An object
 is always read with a wrapper from the same package as the one that
-wrote it: its declaration, or else its registration. If the declaration
-cannot be evaluated, the object cannot be read, since it may be what the
-object was written with.
+wrote it: its registration, or else its declaration.
+
+A package can do both for a class, for example to work with versions of
+rws that know no declarations. The two must then be the same pair of
+methods. A file records the package and not which of the two wrote an
+object, and which one rws finds depends on whether the rws package is
+loaded.
 }
 
 \examples{
