@@ -3734,6 +3734,9 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
 
   SEXP methods = VECTOR_ELT(w->wrappers, index);
   SEXP package = VECTOR_ELT(methods, 0);
+  if (w->package_wrappers_only && CHAR(STRING_ELT(package, 0))[0] == '\0')
+    Rf_error("rws: wrapper for class '%s' was registered outside a package", CHAR(name));
+
   rws_writer_before_callback(w);
   SEXP value = PROTECT(rws_call_method(VECTOR_ELT(methods, 1), x));
   refresh_wrappers(w);

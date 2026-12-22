@@ -48,7 +48,7 @@ static bool as_force(SEXP force)
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force)
 {
-  rws_save_to(env, as_path(path), as_compression(compress), true, as_force(force));
+  rws_save_to(env, as_path(path), as_compression(compress), true, as_force(force), 0, NULL);
   return R_NilValue;
 }
 
@@ -59,7 +59,7 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  return rws_write_to(object, as_path(path), as_compression(compress), true);
+  return rws_write_to(object, as_path(path), as_compression(compress), true, 0, NULL);
 }
 
 static SEXP r_rws_read(SEXP path)
@@ -69,7 +69,7 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
-  return rws_write_to(object, NULL, as_compression(compress), false);
+  return rws_write_to(object, NULL, as_compression(compress), false, 0, NULL);
 }
 
 static SEXP r_rws_unserialize(SEXP bytes)

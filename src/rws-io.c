@@ -890,7 +890,7 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n)
   put(w, data, n, 1, false);
 }
 
-void rws_writer_commit_file(rws_writer* w)
+void rws_writer_commit_file(rws_writer* w, int* committed)
 {
   rws_writer_flush(w, 1);
 
@@ -951,6 +951,10 @@ void rws_writer_commit_file(rws_writer* w)
   if (!replace_file(w))
     Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
 #endif
+
+  /* A directory sync warning can become an error after replacement. */
+  if (committed != NULL)
+    *committed = 1;
 
   /* the temporary file is gone, so rws_writer_close() must not remove it */
   free(w->temp_path);

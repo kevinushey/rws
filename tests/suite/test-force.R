@@ -187,7 +187,10 @@ test_that("an error without a usable message does not end the save", {
   condition <- function(message, class = NULL) {
     structure(class = c(class, "error", "condition"), list(message = message, call = NULL))
   }
+  bytes <- rawToChar(as.raw(255))
+  Encoding(bytes) <- "bytes"
   conditions <- list(
+    simpleError(bytes),
     condition(1),
     condition(character()),
     condition(NA_character_),

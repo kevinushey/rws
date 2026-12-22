@@ -599,11 +599,26 @@ typedef enum rws_search {
 /* Write one object, to memory if 'path' is NULL. With 'retry', a compressed
    write to a file that C cannot allocate memory for is made again without
    compression, with a warning. */
-SEXP rws_write_to(SEXP object, const char* path, rws_compression compression, bool retry);
+SEXP rws_write_to(
+  SEXP object,
+  const char* path,
+  rws_compression compression,
+  bool retry,
+  unsigned flags,
+  int* committed
+);
 
 /* Write the bindings of 'env', to a file. With 'force', the promises among
    them are evaluated first, with a warning for each that fails. */
-void rws_save_to(SEXP env, const char* path, rws_compression compression, bool retry, bool force);
+void rws_save_to(
+  SEXP env,
+  const char* path,
+  rws_compression compression,
+  bool retry,
+  bool force,
+  unsigned flags,
+  int* committed
+);
 
 /* Data that a writer to memory has left where it is. It belongs after the
    first 'offset' bytes of what the writer holds itself: its buffer, or the
@@ -871,6 +886,7 @@ typedef struct rws_writer {
   SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
   SEXP wrapper_source;   /* the last method list seen there */
   SEXP wrappers;         /* methods for this write, or NULL */
+  bool package_wrappers_only; /* require a package to load on read */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
@@ -1002,7 +1018,7 @@ void* rws_writer_scratch(rws_writer* w, size_t n);
  */
 void* rws_writer_plan(rws_writer* w, size_t n);
 
-void rws_writer_commit_file(rws_writer* w);
+void rws_writer_commit_file(rws_writer* w, int* committed);
 SEXP rws_writer_commit_memory(rws_writer* w);
 void rws_writer_close(rws_writer* w);
 

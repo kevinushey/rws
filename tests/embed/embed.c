@@ -50,10 +50,18 @@ static SEXP evaluate(const char* code, SEXP env)
   return result;
 }
 
+static SEXP note_error(SEXP condition, void* data);
+static SEXP note_message(SEXP condition, void* data);
+
+typedef struct file_call {
+  SEXP env;
+  const char* path;
+  int committed;
+} file_call;
+
 #ifdef RWS_TEST_WRAP_FSYNC
 static SEXP new_workspace(void);
-static SEXP note_error(SEXP condition, void* data);
-static int fail_next_sync;
+static int fail_sync_call;
 static int sync_calls;
 static const char* sync_path;
 static dev_t old_device;
@@ -87,8 +95,7 @@ int __wrap_fsync(int fd)
       sync_order_ok = 0;
     }
   }
-  if (fail_next_sync) {
-    fail_next_sync = 0;
+  if (sync_calls == fail_sync_call) {
     errno = EIO;
     return -1;
   }
@@ -97,55 +104,58 @@ int __wrap_fsync(int fd)
 
 static SEXP write_with_sync_failure(void* data)
 {
-  SEXP env = data;
-  SEXP path = Rf_eval(Rf_install("path"), env);
-  SEXP value = Rf_eval(Rf_install("value"), env);
-  rws_options compressed = { 1 };
-  rws_write(value, CHAR(STRING_ELT(path, 0)),
-            Rf_asLogical(Rf_eval(Rf_install("compressed"), env)) ? &compressed : NULL);
+  file_call* call = data;
+  SEXP value = Rf_eval(Rf_install("value"), call->env);
+  rws_options compressed = { RWS_COMPRESS_BALANCED };
+  int compress = Rf_asLogical(Rf_eval(Rf_install("compressed"), call->env));
+  rws_write_ex(value, call->path, compress ? &compressed : NULL, 0, &call->committed);
   return R_NilValue;
 }
 
 static int sync_failure_fails(void)
 {
   SEXP env = PROTECT(new_workspace());
-  evaluate("path <- tempfile(); value <- 'after'; compressed <- FALSE", env);
+  evaluate("path <- tempfile(); value <- 'after'; old <- options(warn = 2)", env);
   SEXP path = Rf_eval(Rf_install("path"), env);
   SEXP old_value = PROTECT(Rf_mkString("before"));
-  rws_write(old_value, CHAR(STRING_ELT(path, 0)), NULL);
+  SEXP new_value = Rf_eval(Rf_install("value"), env);
+  file_call call = { env, CHAR(STRING_ELT(path, 0)), -1 };
 
   int failed = 0;
   for (int mode = 0; mode < 2; mode++) {
     Rf_defineVar(Rf_install("compressed"), Rf_ScalarLogical(mode), env);
-    int caught = 0;
-    sync_calls = 0;
-    fail_next_sync = 1;
-    R_tryCatchError(write_with_sync_failure, env, note_error, &caught);
-    SEXP old = PROTECT(rws_read(CHAR(STRING_ELT(path, 0))));
-    if (!caught || sync_calls != 1 || !R_compute_identical(old, old_value, 0))
-      failed = 1;
-    UNPROTECT(1);
 
-    struct stat previous;
-    if (stat(CHAR(STRING_ELT(path, 0)), &previous) != 0)
-      Rf_error("cannot stat the saved file");
-    old_device = previous.st_dev;
-    old_inode = previous.st_ino;
-    sync_calls = 0;
-    sync_stage = 0;
-    sync_order_ok = 1;
-    sync_path = CHAR(STRING_ELT(path, 0));
-    rws_options compressed = { 1 };
-    rws_write(Rf_eval(Rf_install("value"), env), sync_path, mode ? &compressed : NULL);
-    sync_path = NULL;
-    if (sync_calls != 2 || sync_stage != 2 || !sync_order_ok)
-      failed = 1;
-    SEXP written = PROTECT(rws_read(CHAR(STRING_ELT(path, 0))));
-    if (!R_compute_identical(written, Rf_eval(Rf_install("value"), env), 0))
-      failed = 1;
-    UNPROTECT(1);
-    rws_write(old_value, CHAR(STRING_ELT(path, 0)), NULL);
+    /* A file sync error leaves the old file in place. A directory sync
+       error comes after replacement, even when the warning is fatal. */
+    for (int failure = 0; failure <= 2; failure++) {
+      rws_write(old_value, call.path, NULL);
+      struct stat previous;
+      if (stat(call.path, &previous) != 0)
+        Rf_error("cannot stat the saved file");
+      old_device = previous.st_dev;
+      old_inode = previous.st_ino;
+      sync_calls = 0;
+      sync_stage = 0;
+      sync_order_ok = 1;
+      sync_path = call.path;
+      fail_sync_call = failure;
+      call.committed = -1;
+      int caught = 0;
+      R_tryCatchError(write_with_sync_failure, &call, note_error, &caught);
+      fail_sync_call = 0;
+      sync_path = NULL;
+
+      int replaced = failure != 1;
+      int calls = replaced ? 2 : 1;
+      SEXP written = PROTECT(rws_read(call.path));
+      if (caught != (failure != 0) || call.committed != replaced ||
+          sync_calls != calls || sync_stage != calls || !sync_order_ok ||
+          !R_compute_identical(written, replaced ? new_value : old_value, 0))
+        failed = 1;
+      UNPROTECT(1);
+    }
   }
+  evaluate("options(old)", env);
   SEXP no_temps = PROTECT(evaluate(
     "length(list.files(dirname(path), pattern = paste0('^', basename(path), '[.]'))) == 0L",
     env
@@ -383,6 +393,49 @@ static int unknown_mode_fails(void)
       failed = 1;
     }
   }
+  return failed;
+}
+
+static SEXP save_with_status(void* data)
+{
+  file_call* call = data;
+  rws_options options = { RWS_COMPRESS_NONE, 1 };
+  rws_save_ex(call->env, call->path, &options, 0, &call->committed);
+  return R_NilValue;
+}
+
+/* An error on either side of replacement must leave the caller able to
+   distinguish a failed save from a completed one. */
+static int commit_status_fails(void)
+{
+  SEXP file = PROTECT(evaluate("tempfile()", R_BaseEnv));
+  SEXP env = PROTECT(new_workspace());
+  file_call call = { env, CHAR(STRING_ELT(file, 0)), -1 };
+  int caught = 0;
+
+  evaluate("old <- options(warn = 2); delayedAssign('x', stop('pending'))", env);
+  R_tryCatchError(save_with_status, &call, note_error, &caught);
+  evaluate("options(old)", env);
+  int failed = !caught || call.committed != 1;
+  if (!failed) {
+    SEXP loaded = PROTECT(new_workspace());
+    rws_load(call.path, loaded);
+    failed = !Rf_asLogical(evaluate("exists('x', inherits = FALSE)", loaded));
+    UNPROTECT(1);
+  }
+
+  call.env = R_NilValue;
+  caught = 0;
+  R_tryCatchError(save_with_status, &call, note_error, &caught);
+  if (!caught || call.committed != 0)
+    failed = 1;
+  rws_write_ex(R_NilValue, call.path, NULL, 0, &call.committed);
+  if (call.committed != 1)
+    failed = 1;
+  if (failed)
+    printf("FAILED: incorrect status after writing a file\n");
+  remove(call.path);
+  UNPROTECT(2);
   return failed;
 }
 
@@ -1084,8 +1137,6 @@ static int poll_kinds_fail(void)
 }
 
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
-static SEXP note_error(SEXP condition, void* data);
-
 static void round_down_at_look(void)
 {
   event_called = 1;
@@ -1504,6 +1555,67 @@ static SEXP outer_write(void* data)
   return R_NilValue;
 }
 
+static SEXP write_with_package_wrappers(void* data)
+{
+  file_call* call = data;
+  SEXP value = Rf_eval(Rf_install("value"), call->env);
+  rws_write_ex(value, call->path, NULL, RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  return R_NilValue;
+}
+
+static SEXP save_with_package_wrappers(void* data)
+{
+  file_call* call = data;
+  rws_save_ex(call->env, call->path, NULL, RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  return R_NilValue;
+}
+
+/* The session-only registration for rws_nested matters only when used.
+   A package method that discards the class makes it clear that the writer
+   used the method rather than saving the object as it was. */
+static int package_wrappers_fail(SEXP env)
+{
+  SEXP saved = PROTECT(new_workspace());
+  SEXP file = Rf_eval(Rf_install("path"), env);
+  file_call call = { saved, CHAR(STRING_ELT(file, 0)), -1 };
+  evaluate(
+    "evalq(rws_register_wrapper('rws_owned', unclass, identity), asNamespace('rws'));"
+    "value <- structure(42, class = 'rws_owned')",
+    saved
+  );
+
+  write_with_package_wrappers(&call);
+  SEXP restored = PROTECT(rws_read(call.path));
+  SEXP expected = PROTECT(Rf_ScalarReal(42));
+  int failed = call.committed != 1 || !R_compute_identical(restored, expected, 0);
+
+  call.committed = -1;
+  save_with_package_wrappers(&call);
+  SEXP loaded = PROTECT(new_workspace());
+  rws_load(call.path, loaded);
+  SEXP value = Rf_eval(Rf_install("value"), loaded);
+  if (call.committed != 1 || !R_compute_identical(value, expected, 0))
+    failed = 1;
+  evaluate("rws::rws_unregister_wrapper('rws_owned'); unlink(path)", env);
+
+  /* Both entry points must reject the matching wrapper before it can
+     write the inner file. An unrelated error must not pass the test. */
+  evaluate("value <- list(structure(1, class = 'rws_nested'))", saved);
+  SEXP (*writers[])(void*) = { write_with_package_wrappers, save_with_package_wrappers };
+  for (int i = 0; i < 2; i++) {
+    char message[256] = "";
+    call.committed = -1;
+    R_tryCatchError(writers[i], &call, note_message, message);
+    if (strcmp(message, "rws: wrapper for class 'rws_nested' was registered outside a package") ||
+        call.committed != 0 || Rf_asLogical(evaluate("file.exists(path)", env)))
+      failed = 1;
+  }
+  UNPROTECT(4);
+  if (failed)
+    printf("FAILED: selection of package wrappers for a portable write\n");
+  return failed;
+}
+
 static int nested_write_fails(void)
 {
   /* The standalone tests also run without the R package installed. */
@@ -1523,6 +1635,9 @@ static int nested_write_fails(void)
     "rws::rws_register_wrapper('rws_nested', wrap, identity)",
     env
   );
+  int failed = package_wrappers_fail(env);
+
+  /* An ordinary write can still use the session-only registration. */
   int caught = 0;
   R_tryCatchError(outer_write, env, note_error, &caught);
   int intact = Rf_asLogical(evaluate(
@@ -1534,7 +1649,7 @@ static int nested_write_fails(void)
   UNPROTECT(1);
   if (!caught || intact != TRUE)
     printf("FAILED: a nested write did not survive an outer failure\n");
-  return !caught || intact != TRUE;
+  return failed || !caught || intact != TRUE;
 }
 
 /* ---- an R without some of its internals ---- */
@@ -1746,7 +1861,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || force_fails() || metadata_fails()
+    || force_fails() || commit_status_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif
