@@ -105,11 +105,11 @@ before \code{rws_load()} assigns any bindings. The checksum detects
 accidental damage, such as an interrupted copy, not deliberate changes.
 
 Files and raw vectors written by rws 0.3.0 or a later release, in
-any compression mode, will be readable by all subsequent releases.
-This covers restored values and documented sharing and binding
-behavior on supported platforms. It excludes development builds,
-and a build older than 0.3.0 wrote a format that this one may not
-read. Objects that rely on R's own
+any compression mode, will be readable by every release after the
+one that wrote them. This covers restored values and documented
+sharing and binding behavior on supported platforms. It excludes
+development builds, and a build older than 0.3.0 wrote a format
+that this one may not read. Objects that rely on R's own
 serialization, packages or registered wrappers still require
 compatible versions of those dependencies.
 

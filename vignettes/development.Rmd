@@ -172,10 +172,10 @@ measures, with the repetition count set by its `iterations` parameter.
 ## Check format compatibility
 
 Format 1 is stable from rws 0.3.0 on. That release sets the
-compatibility boundary: every subsequent release must read files and
-raw vectors written by it or by a later release, preserving the
-documented sharing and binding behavior. The format version and the
-package version are independent.
+compatibility boundary: every release must read files and raw vectors
+written by earlier releases, back to 0.3.0, preserving the documented
+sharing and binding behavior. The format version and the package
+version are independent.
 
 The suite reads format 1 files in `tests/fixtures/v1/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The

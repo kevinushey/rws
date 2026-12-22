@@ -74,8 +74,8 @@ extern "C" {
 #define RWS_VERSION_PATCH 0
 
 /* On-disk format read and written by this library. It is stable from
-   rws 0.3.0 on: a later release reads the files that this release or a
-   later one writes. */
+   rws 0.3.0 on: a release reads the files that earlier releases wrote,
+   back to 0.3.0. */
 #define RWS_FORMAT_VERSION 1
 
 /*

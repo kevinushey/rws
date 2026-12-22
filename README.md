@@ -80,8 +80,8 @@ smaller files or `compress = FALSE` to turn compression off.
 
 ## Format stability
 
-The file format is stable from rws 0.3.0 on: every later release will
-read files saved by that release or a later one. Builds older than
+The file format is stable from rws 0.3.0 on: every release will read
+files saved by earlier releases, back to 0.3.0. Builds older than
 0.3.0 wrote formats that this one may not read.
 
 
