@@ -171,30 +171,26 @@ measures, with the repetition count set by its `iterations` parameter.
 
 ## Check format compatibility
 
-Format 1 is provisional until the first CRAN release of rws. That
-release sets the compatibility boundary: every subsequent release must
-read files and raw vectors written by earlier releases, preserving the
-documented sharing and binding behavior. At that release, record its
-version here and in the user documentation, and run the fixture suite
-against the release build. Until then the format may still change, but
-only on purpose; the fixtures catch accidental changes. The format
-version and the package version are independent.
+Format 1 is stable from rws 0.3.0 on. That release sets the
+compatibility boundary: every subsequent release must read files and
+raw vectors written by it or by a later release, preserving the
+documented sharing and binding behavior. The format version and the
+package version are independent.
 
 The suite reads format 1 files in `tests/fixtures/v1/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The
 manifest records each file's writer commit and checksum. `eb306ae`
 wrote all of them with R 4.6.1, `aarch64-apple-darwin23` and
 `en_US.UTF-8`, after the last changes to the header and the feature
-bits. Until the first release writes them again, they are the output
+bits. Until the build of 0.3.0 writes them again, they are the output
 of a development build, which the release guarantee does not cover.
 
-Until that release, the whole set may be written again by one writer,
-and the release build writes it once more. A new set must pass the
-suite as the old one did. Where a writer no longer makes an encoding
-that a test checks, switch off the encoding that displaces it in
-`tools/write-format-fixtures.R`, or change the example in
-`tests/fixtures/values.R`, rather than keep the older file. After the
-release, never write a checked-in file again: it is what a release
+The build of 0.3.0 writes the whole set once more. The new set must
+pass the suite as the old one did. Where a writer no longer makes an
+encoding that a test checks, switch off the encoding that displaces it
+in `tools/write-format-fixtures.R`, or change the example in
+`tests/fixtures/values.R`, rather than keep the older file. After
+that, never write a checked-in file again: it is what a release
 wrote.
 
 After installing the package under test, run the compatibility and

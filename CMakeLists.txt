@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.15)
 
-project(rws VERSION 0.2.0 LANGUAGES C)
+project(rws VERSION 0.3.0 LANGUAGES C)
 
 # A parent project that locates R its own way can define the R::R target
 # before adding this directory, and rws will use that instead.

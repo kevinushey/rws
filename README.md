@@ -80,10 +80,9 @@ smaller files or `compress = FALSE` to turn compression off.
 
 ## Format stability
 
-The file format may change before the first CRAN release, and a later
-build may not be able to read what you save now. Until then, keep a
-separate copy of data you can't recreate. From the first CRAN release
-on, every release will read files saved by earlier releases.
+The file format is stable from rws 0.3.0 on: every later release will
+read files saved by that release or a later one. Builds older than
+0.3.0 wrote formats that this one may not read.
 
 
 ## Benchmark
