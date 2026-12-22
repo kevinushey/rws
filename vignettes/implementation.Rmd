@@ -62,11 +62,9 @@ reader does not act on them, and skips any bytes after the six, so a
 later release can record more without a new format version. The native
 encoding name, when present, comes next.
 
-The reader accepts only version 1. Before the provisional codes were
-renumbered, the content bytes were `W` and `O`. The change of case lets
-each reader reject the other layout at the header, even when it knows
-every bit in the bitmap. The reader treats omitted high bytes as zero
-and rejects any unknown set bit before restoring bindings.
+The reader accepts only version 1. It treats omitted high bytes of the
+bitmap as zero and rejects any unknown set bit before restoring
+bindings.
 
 The checksum is an XXH64 digest, which Zstandard already bundles. It
 covers what follows the bitmap first and the header up to the end of
@@ -99,8 +97,7 @@ IDs in order, starting at zero, so the first occurrence needs only
 the flag. A later occurrence carries the ID explicitly.
 
 An attribute list ends with a NULL tag (`00`). Its high bits can
-record two details even if the list is empty. Older readers still
-recognize the NULL kind in the low five bits.
+record two details even if the list is empty.
 
 - Before R 4.6, R's serializer kept a bit indicating that a vector
   had room to grow. On those versions rws records it with bit `20`.
@@ -181,7 +178,7 @@ was saved or a previous evaluation was interrupted. In either case
 rws writes the promise as an object, with that state in its flags.
 Trying to force it after loading gives R's usual error in the first
 case and a warning before restarting in the second. Feature bit 8
-lets older readers stop before restoring any workspace bindings.
+announces these flags.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
 has two bindings for `x`. Removing the first reveals the second.
@@ -198,8 +195,7 @@ before it is read. A binding can therefore refer back to the
 environment, and a truncated frame makes no more cells than its input
 holds. Removing a binding can leave dimensions on an earlier cell that
 no longer match the length of the frame. The reader keeps those
-dimensions just as it would on a standalone pairlist. Ordinary frames
-keep their existing encoding.
+dimensions just as it would on a standalone pairlist.
 
 Hashed environments still need their hash chains. A workspace must
 restore named variables into an existing environment. In these cases
@@ -210,9 +206,7 @@ attributes on the binding list itself. Save the environment as an
 object to keep the whole frame.
 
 Feature bit 7 announces direct frame cells. Feature bit 6 announces
-shadowed bindings in a block of named variables. Either lets older
-readers stop before restoring any workspace bindings. Old files that
-lost a hidden value cannot recover it.
+shadowed bindings in a block of named variables.
 
 `rws_load()` leaves the destination alone until it has read the end
 marker. Each visible binding is kept as what it is made of: its value,
@@ -323,9 +317,8 @@ More have stand-ins. Without `R_tryWrap`, the reader copies the
 data of an ALTREP wrapper instead of sharing it, as it does for a
 list before R 4.4.0, which has the first wrappers for lists. So the
 writer puts a wrapper reached from inside the list it wraps around a
-twin of the list. Earlier writers wrapped the list itself, which the
-reader then refuses, as its copy would miss the elements not yet
-read. Without `utf8locale`, rws
+twin of the list. A copy of the list itself would miss the elements
+not yet read. Without `utf8locale`, rws
 asks R for the name of the native encoding. Without
 `R_interrupts_pending` and `R_interrupts_suspended`, and `UserBreak`
 on Windows, the writer looks for an interrupt as R's own loops do,
@@ -606,8 +599,7 @@ next.
 When the dictionary fits, a second pass writes the indices one block
 at a time, using the same compression as for integers. This extra pass
 can cost time on save. The reader looks up each index directly in the
-dictionary. A flag in the file header tells older readers to stop
-before restoring any bindings if the file uses a dictionary.
+dictionary. Feature bit 2 announces dictionaries.
 
 ### Storing differences between string IDs
 

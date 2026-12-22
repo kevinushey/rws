@@ -192,12 +192,14 @@ reader has them in.
 
 ## What the writer tries
 
-The trial runs on a column of a data frame, after the matrix trials,
-with 1,024 to 2,097,152 rows and at least two distinct values. A
-logical, integer or double column can have no more distinct values than
-a quarter of its rows. A character column takes the trial when it takes
-a local dictionary, which holds up to 4,096 labels and at most one for
-every two elements, and when it has more labels but no more than a
+The trial runs on a column of a data frame of at least two columns, with
+1,024 to 2,097,152 rows and at least two distinct values. It comes before
+those of the one-column dictionary and of missing masks. An integer or
+double matrix of at least two rows and two columns has layouts of its own
+and skips it. A logical, integer or double column can have no more distinct
+values than a quarter of its rows. A character column takes the trial when
+it takes a local dictionary, which holds up to 4,096 labels and at most one
+for every two elements, and when it has more labels but no more than a
 quarter of its rows; see [More labels](#more-labels).
 
 1. It takes a sample of 16,384 rows in eight runs spread over the

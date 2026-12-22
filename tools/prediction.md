@@ -36,11 +36,6 @@ separate switch and set bit 23. Decimal prediction sets bit 29.
 Readers reject unknown required
 features before restoring bindings.
 
-For a format 1 reader that predates all three, use
-`Sys.setenv(RWS_PREDICT = 0, RWS_ORDERED = 0, RWS_DECIMAL_PREDICTION = 0)`.
-The file still uses
-format 1 and the reader must support its other required features.
-
 * **Adjacent values.** Store differences from the previous nonmissing
   value in the block. A common divisor can reduce the differences further.
 * **Common stride.** Divide values by their greatest common divisor before

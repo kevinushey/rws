@@ -18,7 +18,8 @@ column. Four large windows can still miss a sparse region between them.
   with many shared bytes. In any one sample, 24 repeats or matches at
   eight distinct hash slots are enough to try a frame. When the best
   encoding so far saves at most one byte per double, two matching slots
-  suffice.
+  suffice. A block whose sample suggests runs of equal values tries the
+  frame as well.
 * **One shuffled frame.** Keep the trial when separate frames together
   take less than 8 KiB or save at most one byte per double. Otherwise
   look for a four-byte match at any of 16 positions across any pair of

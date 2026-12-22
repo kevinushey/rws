@@ -1,4 +1,6 @@
-# Run in a checkout against the temporary #280 benchmark build.
+# Run in a checkout of the revision that README.md pins, against the
+# temporary #280 benchmark build. It takes compression_test() from that
+# revision's helper.R, not scope_compression_test().
 library(rws)
 source("tests/suite/helper.R")
 set.seed(280)
@@ -125,8 +127,8 @@ set.seed(283)
 sparse <- as.double(runif(1024L) < .05)
 check(sparse[-1024L], win = FALSE)
 check(sparse, "pack")
-local({
-  scope_compression_test(RWS_DELTA = 1, RWS_ENTROPY_WINNER = 1)
+compression_test({
+  Sys.setenv(RWS_DELTA = 1, RWS_ENTROPY_WINNER = 1)
   walk <- cumsum(sample(c(1L, 1L, 1L, 2L, 7L), 1025L, TRUE))
   check(walk[-1025L], win = FALSE)
   check(walk, "delta")
@@ -146,5 +148,6 @@ local({
     stopifnot(length(at) == 1L, as.integer(base[at + 16L]) == width)
     check(walk, "delta", win = width == 24L, wide = TRUE)
   }
+  Sys.unsetenv("RWS_ENTROPY_WINNER")
 })
 cat("entropy checks passed\n")

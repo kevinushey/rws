@@ -7,7 +7,8 @@ or `RWS_MISSING_MASKS=1` to enable it in balanced mode. Fast mode skips it.
 
 ## Stream layout
 
-The first column uses its ordinary encoding. Both sides recover a bitmap
+The first column uses its ordinary encoding or its
+[contexts](contexts.md). Both sides recover a bitmap
 from that literal. The first row is bit zero of the first byte. A set bit
 means the original pattern was `0x80000000` for an integer or logical, or
 `0x7ff00000000007a2` for a double. Other NaNs, including quieted NAs, stay

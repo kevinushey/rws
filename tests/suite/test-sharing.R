@@ -1462,18 +1462,6 @@ test_that("payload slots number eligible literals up to 16 MiB in stream order",
   around <- function(n) with_digest(c(header, block(as.raw(c(17, 3))), literal(values[[1]]), filler(n), ref(0)))
   expect_identical(rws_unserialize(around(2^24 - 16384))[[3]], values[[1]])
   expect_error(rws_unserialize(around(2^24 - 16383)), "invalid payload reference")
-
-  # Before #431, bits 7 and 28 together selected a 64 MiB history.
-  # Slot one names the first small vector. A 16 MiB history would skip
-  # the large literal and silently return the second small vector.
-  old <- c(header[1:8], charToRaw("O"), as.raw(c(1, 8, 0xa1, 0, 0, 0x10)), raw(4))
-  bytes <- with_digest(c(
-    old, block(as.raw(c(17, 4))), filler(2^24 + 1),
-    literal(values[[1]]), literal(values[[2]]), ref(1)
-  ))
-  expect_error(rws_unserialize(bytes), "unknown content type")
-  writeBin(bytes, file)
-  expect_error(rws_read(file), "unknown content type")
 })
 
 test_that("frame cells and payload references after a large literal can occur together", {

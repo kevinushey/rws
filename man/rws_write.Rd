@@ -92,8 +92,8 @@ file is then left untouched.
 
 The file format is provisional until the first CRAN release of rws.
 This build reads and writes only format 1, even with compression off.
-It rejects other format versions and files or raw vectors written
-before the format codes were renumbered, even if their version is 1.
+It rejects other format versions, and does not support files or raw
+vectors from earlier development builds, even if their version is 1.
 The reader checks the header before restoring any workspace bindings.
 Until the first CRAN release, a later build may not read files and raw
 vectors written by this one.
@@ -165,6 +165,10 @@ function. A load copies it only from where it first gives
 something it has read to other code, such as an unwrap method or R's own
 unserialization of an object that refers to others, as a compiled
 function can.
+
+Compact mode can also code a column of a data frame from the columns
+before it. For that it copies recent vectors as it writes them, up to
+another 48 MiB. Reading a file that uses this takes as much.
 
 All three compressed modes can store the data of two independent
 vectors once if their types and bytes match. The vectors remain

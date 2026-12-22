@@ -54,7 +54,7 @@ reading. There are eight bits in a byte.
 For 65,536 readings, the 65,535 steps alone would take 24,576 bytes
 (24 KiB) at three bits apiece, rounding up to a whole byte.
 Here's how close rws came in one example.
-We used R 4.6.1 and rws revision `6d298f3` with the bundled Zstandard
+We used R 4.6.1 and rws revision `f1c4e58` with the bundled Zstandard
 compressor. You can reproduce the comparison with this code.
 
 ```r
@@ -73,10 +73,10 @@ vapply(c("none", "fast", "balanced", "compact"), size, integer(1))
 
 | Mode | Bytes for the whole object | How rws stored the readings |
 |:-----|---------------------------:|:----------------------------|
-| None | 262,181 | Original integers |
-| Fast | 66,759 | Shuffled bytes and Zstandard |
-| Balanced | 24,643 | Packed integer differences |
-| Compact | 24,313 | Prediction from the preceding reading |
+| None | 262,188 | Original integers |
+| Fast | 66,766 | Shuffled bytes and Zstandard |
+| Balanced | 24,650 | Packed integer differences |
+| Compact | 24,320 | Prediction from the preceding reading |
 
 Two methods found the same pattern. Balanced mode packed the steps
 into three bits each. Compact mode used the previous reading to
