@@ -118,7 +118,7 @@ test_that("an interrupted promise warns once when evaluation restarts", {
   for (mode in c("none", "fast", "balanced", "compact")) {
     bytes <- rws_serialize(e, compress = mode)
     expect_true(has_feature(bytes, "promise_state"))
-    rws_save(file, e, compress = mode)
+    rws_save(file, e, compress = mode, force = FALSE)
     target <- new.env(parent = baseenv())
     rws_load(file, target)
     for (out in list(rws_unserialize(bytes), target)) {

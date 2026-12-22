@@ -2551,9 +2551,7 @@ static SEXP tables_first(SEXP env, SEXP names)
   return ordered;
 }
 
-/* In the order of their names, which is the order load() and rws_load()
-   return them in, except that tables_first() moves long tables ahead. */
-void rws_write_workspace(rws_writer* w, SEXP env)
+SEXP rws_workspace_names(SEXP env)
 {
   /* A workspace restores named variables into an existing environment.
      A hashed one has no frame. Under an R without FRAME, R_lsInternal3()
@@ -2563,7 +2561,14 @@ void rws_write_workspace(rws_writer* w, SEXP env)
       if (TAG(cell) == R_NilValue)
         Rf_error("rws: cannot save an unnamed binding as a workspace variable");
 
-  SEXP names = PROTECT(R_lsInternal3(env, TRUE, TRUE));
+  return R_lsInternal3(env, TRUE, TRUE);
+}
+
+/* In the order of their names, which is the order load() and rws_load()
+   return them in, except that tables_first() moves long tables ahead. */
+void rws_write_workspace(rws_writer* w, SEXP env)
+{
+  SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(env, names));
   write_bindings(w, env, names, false);
   UNPROTECT(2);

@@ -452,7 +452,7 @@ write_files <- function(label, lib, dir) {
   ws <- make_workspace(objects)
   stem <- file.path(dir, sprintf("%s__workspace", label))
   for (mode in modes)
-    rws_save(sprintf("%s__%s.rwsw", stem, mode), envir = ws, compress = mode)
+    rws_save(sprintf("%s__%s.rwsw", stem, mode), envir = ws, compress = mode, force = FALSE)
 }
 
 read_one_file <- function(dir, file, writer, name) {

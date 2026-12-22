@@ -38,9 +38,18 @@ static rws_compression as_compression(SEXP compress)
   Rf_error("'compress' must be TRUE or FALSE or one of 'none', 'fast', 'balanced', 'compact'");
 }
 
-static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress)
+static bool as_force(SEXP force)
 {
-  return rws_write_to(env, as_path(path), RWS_CONTENT_WORKSPACE, as_compression(compress), true);
+  if (TYPEOF(force) != LGLSXP || XLENGTH(force) != 1 || LOGICAL(force)[0] == NA_LOGICAL)
+    Rf_error("'force' must be TRUE or FALSE");
+
+  return LOGICAL(force)[0] != 0;
+}
+
+static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force)
+{
+  rws_save_to(env, as_path(path), as_compression(compress), true, as_force(force));
+  return R_NilValue;
 }
 
 static SEXP r_rws_load(SEXP path, SEXP env)
@@ -50,7 +59,7 @@ static SEXP r_rws_load(SEXP path, SEXP env)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
 {
-  return rws_write_to(object, as_path(path), RWS_CONTENT_OBJECT, as_compression(compress), true);
+  return rws_write_to(object, as_path(path), as_compression(compress), true);
 }
 
 static SEXP r_rws_read(SEXP path)
@@ -60,7 +69,7 @@ static SEXP r_rws_read(SEXP path)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress)
 {
-  return rws_write_to(object, NULL, RWS_CONTENT_OBJECT, as_compression(compress), false);
+  return rws_write_to(object, NULL, as_compression(compress), false);
 }
 
 static SEXP r_rws_unserialize(SEXP bytes)
@@ -910,7 +919,7 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
 }
 
 static const R_CallMethodDef call_methods[] = {
-  { "r_rws_save", (DL_FUNC) &r_rws_save, 3 },
+  { "r_rws_save", (DL_FUNC) &r_rws_save, 4 },
   { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
   { "r_rws_write", (DL_FUNC) &r_rws_write, 3 },
   { "r_rws_read", (DL_FUNC) &r_rws_read, 1 },

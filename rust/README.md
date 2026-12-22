@@ -60,7 +60,7 @@ unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_vo
 /// Call on R's thread under an R error handler. The library must be the
 /// running instance of R and `env` must be a protected environment in it.
 pub unsafe fn save_workspace(r: &Library, env: SEXP, path: &CStr) {
-    let options = rws_options { compress: RWS_COMPRESS_BALANCED };
+    let options = rws_options { compress: RWS_COMPRESS_BALANCED, force: 1 };
     unsafe {
         rws_init_with(lookup, (r as *const Library).cast_mut().cast());
         rws_save(env, path.as_ptr(), &options);
@@ -73,6 +73,10 @@ you use rws. Pass a null options pointer for uncompressed output, or
 set `compress` to `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST`,
 `RWS_COMPRESS_BALANCED` or `RWS_COMPRESS_COMPACT`, the modes of the R
 functions. `rws_load` detects compression automatically.
+
+With `force` set to 1, `rws_save` evaluates the promises bound in `env`
+first, as the R function does by default. Set it to 0 to save them
+unevaluated.
 
 ## Calling from Rust
 

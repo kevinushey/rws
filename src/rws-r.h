@@ -212,6 +212,7 @@ struct R_inpstream_st {
                                                                                   \
   /* strings and symbols */                                                       \
   X(const char*, R_CHAR, (SEXP))                                                  \
+  X(const char*, Rf_translateChar, (SEXP))                                        \
   X(cetype_t, Rf_getCharCE, (SEXP))                                               \
   X(SEXP, Rf_mkCharLenCE, (const char*, int, cetype_t))                           \
   X(SEXP, Rf_install, (const char*))                                              \
@@ -402,6 +403,7 @@ struct R_inpstream_st {
 # define Rf_mkString rws_r.r_Rf_mkString
 
 # define R_CHAR rws_r.r_R_CHAR
+# define Rf_translateChar rws_r.r_Rf_translateChar
 # define Rf_getCharCE rws_r.r_Rf_getCharCE
 # define Rf_mkCharLenCE rws_r.r_Rf_mkCharLenCE
 # define Rf_install rws_r.r_Rf_install

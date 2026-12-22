@@ -386,6 +386,37 @@ static int unknown_mode_fails(void)
   return failed;
 }
 
+/* A promise is evaluated before it is saved where the options say so, and only there. */
+static int force_fails(void)
+{
+  const rws_options plain = { RWS_COMPRESS_NONE };
+  const rws_options force = { RWS_COMPRESS_NONE, 1 };
+  const rws_options* const options[] = { NULL, &plain, &force };
+
+  SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  const char* path = CHAR(STRING_ELT(file, 0));
+  SEXP saved = PROTECT(new_workspace());
+  evaluate("evaluated <- FALSE; delayedAssign('x', { evaluated <- TRUE; 42 })", saved);
+
+  int failed = 0;
+  for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
+    rws_save(saved, path, options[i]);
+    SEXP loaded = PROTECT(new_workspace());
+    rws_load(path, loaded);
+
+    int evaluated = Rf_asLogical(Rf_eval(Rf_install("evaluated"), loaded));
+    if (evaluated != (options[i] == &force) || Rf_asReal(evaluate("x", loaded)) != 42) {
+      printf("FAILED: a promise was not saved as options %d say\n", (int) i);
+      failed = 1;
+    }
+    UNPROTECT(1);
+  }
+
+  remove(path);
+  UNPROTECT(2);
+  return failed;
+}
+
 /* Both searches find adjacent copies. Only the full search looks
    past a vector that matches the sample but differs elsewhere. */
 static int compression_fails(void)
@@ -1715,7 +1746,7 @@ static void run(void* data)
   rws_options compressed = { 1 };
   *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || metadata_fails()
+    || force_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif

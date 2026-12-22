@@ -128,7 +128,7 @@ mod unix {
         let global = *r.global_env;
         let eval = |code: &'static CStr| (r.parse_eval)(code.as_ptr(), global);
         let holds = |code: &'static CStr| (r.as_logical)(eval(code)) == 1;
-        let compressed = rws_options { compress: RWS_COMPRESS_BALANCED };
+        let compressed = rws_options { compress: RWS_COMPRESS_BALANCED, ..Default::default() };
 
         // The objects are bound in the global environment, which keeps
         // them from the garbage collector. R_ParseEvalString() takes one
@@ -153,6 +153,23 @@ mod unix {
         rws_load(call.path, loaded);
         if !holds(c"identical(mget(ls(saved), saved), mget(ls(loaded), loaded))") {
             return Some("a workspace is not as it was after rws_save() and rws_load()");
+        }
+
+        eval(
+            c"{
+                count <- 0
+                pending <- new.env()
+                delayedAssign('x', count <<- count + 1, globalenv(), pending)
+              }",
+        );
+        let pending = eval(c"pending");
+        rws_save(pending, call.path, &compressed);
+        if !holds(c"count == 0") {
+            return Some("rws_save() evaluated a promise without being asked to");
+        }
+        rws_save(pending, call.path, &rws_options { force: 1, ..compressed });
+        if !holds(c"count == 1") {
+            return Some("rws_save() did not evaluate a promise with 'force' set");
         }
 
         rws_write(object, call.path, std::ptr::null());
@@ -193,7 +210,7 @@ mod unix {
             (RWS_COMPRESS_COMPACT, [0x21, 0x21, 0x21]),
         ];
         for (compress, expected) in modes {
-            let options = rws_options { compress };
+            let options = rws_options { compress, ..Default::default() };
             for (i, (list, flags)) in lists.iter().zip(expected).enumerate() {
                 if i == 2 {
                     eval(c"Sys.setenv(RWS_DEDUP_PAYLOADS = '1')");

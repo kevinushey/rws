@@ -73,6 +73,10 @@ pub struct rws_options {
     /// One of the `RWS_COMPRESS_` values; any other is an R error.
     /// Reading needs no option.
     pub compress: c_int,
+    /// For [`rws_save`] only. Unless zero, evaluate each promise bound in
+    /// `env` before saving it. One that fails is saved unevaluated, with an
+    /// R warning that names it. The R function does this by default.
+    pub force: c_int,
 }
 
 /// Returns the address of R's entry point or variable of the given name,
@@ -91,6 +95,7 @@ extern "C-unwind" {
     pub fn rws_init_from(address: *const c_void);
 
     /// Save every binding of the environment `env` to the file at `path`.
+    /// Promises are saved unevaluated unless [`rws_options::force`] is set.
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a

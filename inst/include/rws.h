@@ -101,6 +101,17 @@ typedef struct rws_options {
    * support the encodings that a mode selects.
    */
   int compress;
+
+  /*
+   * For rws_save() only. Unless zero, evaluate each promise bound in 'env'
+   * before saving it, as R's save() does. Promises that nested
+   * environments, closures and '...' hold are left alone. A promise can
+   * run any R code, which can change 'env'; what it leaves there is saved,
+   * without evaluating promises that it adds under new names. One that
+   * fails is saved unevaluated, with an R warning that names it once the
+   * file is in place. R's rws_save() does this by default.
+   */
+  int force;
 } rws_options;
 
 /*
@@ -168,10 +179,11 @@ static inline void rws_init(void)
  * of rws_save() lists. References to 'env' itself are stored symbolically,
  * and resolve to whichever environment the file is later loaded into.
  *
- * rws saves promises without forcing them and active bindings without
- * calling them. When R serializes compiled code or private ALTREP state,
- * its namespace check can call an active binding named '.__NAMESPACE__.'
- * or an active 'spec' binding in the environment it names.
+ * rws saves active bindings without calling them, and promises without
+ * forcing them unless 'force' is set in the options. When R serializes
+ * compiled code or private ALTREP state, its namespace check can call an
+ * active binding named '.__NAMESPACE__.' or an active 'spec' binding in
+ * the environment it names.
  */
 RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options);
 
