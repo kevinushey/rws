@@ -512,21 +512,27 @@ __attribute__((optimize("fp-contract=off")))
 static void axpy_separate(double* restrict y, const double* restrict x, double t, size_t n)
 {
   double product[256];
-  size_t start = 0;
+  for (size_t start = 0; start < n; start += 256) {
+    size_t count = n - start < 256 ? n - start : 256;
+    const double* from = x + start;
+    double* to = y + start;
 
-  /* whole blocks, whose count GCC knows: see LANES */
-  for (; start + 256 <= n; start += 256) {
-    for (size_t i = 0; i < 256; i++)
-      product[i] = t * x[start + i];
-    for (size_t i = 0; i < 256; i++)
-      y[start + i] += product[i];
+    size_t i = 0;
+    for (; i + LANES <= count; i += LANES) {
+      for (size_t j = 0; j < LANES; j++)
+        product[i + j] = t * from[i + j];
+    }
+    for (; i < count; i++)
+      product[i] = t * from[i];
+
+    i = 0;
+    for (; i + LANES <= count; i += LANES) {
+      for (size_t j = 0; j < LANES; j++)
+        to[i + j] += product[i + j];
+    }
+    for (; i < count; i++)
+      to[i] += product[i];
   }
-
-  size_t count = n - start;
-  for (size_t i = 0; i < count; i++)
-    product[i] = t * x[start + i];
-  for (size_t i = 0; i < count; i++)
-    y[start + i] += product[i];
 }
 
 /* As above, but with products that are not kept in memory, so a compiler
