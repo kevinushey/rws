@@ -199,7 +199,10 @@ SEXP rws_write_to(SEXP object, const char* path, rws_compression compression, bo
 
 static void warn_unevaluated(SEXP sym, SEXP message)
 {
-  bool usable = TYPEOF(message) == STRSXP && XLENGTH(message) > 0 && STRING_ELT(message, 0) != NA_STRING;
+  /* Translating a bytes string would turn a warning about a completed
+     save into an error. */
+  bool usable = TYPEOF(message) == STRSXP && XLENGTH(message) > 0 &&
+    STRING_ELT(message, 0) != NA_STRING && Rf_getCharCE(STRING_ELT(message, 0)) != CE_BYTES;
   Rf_warning(
     "rws: cannot evaluate '%s', so it was saved unevaluated: %s",
     CHAR(PRINTNAME(sym)),
