@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -299,27 +299,25 @@ try <a href="https://kevinushey.github.io/rws/articles/encodings.html#strings-an
 <h2 id="sharing-compressed-files">Sharing compressed files<a class="anchor" aria-label="anchor" href="#sharing-compressed-files"></a>
 </h2>
 <p>Upgrade readers before writers. A newer writer can use an encoding
-that an older reader lacks. Until the first CRAN release, keep a
-separate copy of the original data and test representative files with
-the new reader before replacing a working one.</p>
+that an older reader lacks.</p>
 <p>This build reads and writes only format 1, even with
 <code>compress = FALSE</code>. Files and raw vectors from earlier
 development builds are not supported, even if they report version 1. The
 reader checks the format version and required features before reading
 any values. Other errors can occur later, but <code><a href="../reference/rws_save.html">rws_load()</a></code>
 assigns nothing until it has read the whole file.</p>
-<p>The format is provisional until the first CRAN release. A later build
-may be unable to read files or raw vectors written now. Starting with
-the first CRAN release, every subsequent release will be able to read
-files and raw vectors from earlier releases, in any compression mode. A
-writer may choose a different encoding for the same object. The
-guarantee covers restored values and documented sharing and binding
-behavior. It excludes development builds and assumes a supported
-platform and compatible R, packages and wrapper methods.</p>
-<p>Some compressed numeric vectors require IEEE 754 double-precision
-arithmetic with rounding to nearest. Use <code>compress = FALSE</code>
-to exchange files with a build that evaluates expressions in extended
-precision. Compile rws without fast-math in all cases. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building
+<p>The format is stable from rws 0.3.0 on. Every release will be able to
+read files and raw vectors written by earlier releases, back to 0.3.0,
+in any compression mode. A writer may choose a different encoding for
+the same object. The guarantee covers restored values and documented
+sharing and binding behavior. It excludes development builds, among them
+every build older than 0.3.0, and assumes a supported platform and
+compatible R, packages and wrapper methods.</p>
+<p>rws runs only on little-endian platforms. Some compressed numeric
+vectors require IEEE 754 double-precision arithmetic with rounding to
+nearest. Use <code>compress = FALSE</code> to exchange files with a
+build that evaluates expressions in extended precision. Compile rws
+without fast-math in all cases. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building
 and testing rws</a> for compiler options.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

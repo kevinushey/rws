@@ -98,13 +98,11 @@ untouched.
 
 ## Format compatibility
 
-The file format is provisional until the first CRAN release of rws. This
-build reads and writes only format 1, even with compression off. It
-rejects other format versions, and does not support files or raw vectors
-from earlier development builds, even if their version is 1. The reader
-checks the header before restoring any workspace bindings. Until the
-first CRAN release, a later build may not read files and raw vectors
-written by this one.
+The file format is stable from rws 0.3.0 on. This build reads and writes
+only format 1, even with compression off. It rejects other format
+versions, and does not support files or raw vectors from earlier
+development builds, even if their version is 1. The reader checks the
+header before restoring any workspace bindings.
 
 A file or raw vector must contain exactly one stream. Each stream ends
 with a 64-bit checksum (XXH64) of all of its bytes. Readers reject
@@ -115,12 +113,19 @@ decoded. A file is hashed as it is read and checked at the end, before
 assigns any bindings. The checksum detects accidental damage, such as an
 interrupted copy, not deliberate changes.
 
-Starting with the first CRAN release, files and raw vectors written by a
-release in any compression mode will be readable by all subsequent
-releases. This covers restored values and documented sharing and binding
-behavior on supported platforms. It excludes development builds. Objects
-that rely on R's own serialization, packages or registered wrappers
-still require compatible versions of those dependencies.
+Files and raw vectors written by rws 0.3.0 or a later release, in any
+compression mode, will be readable by every release after the one that
+wrote them. This covers restored values and documented sharing and
+binding behavior on supported platforms. It excludes development builds,
+and a build older than 0.3.0 wrote a format that this one may not read.
+Objects that rely on R's own serialization, packages or registered
+wrappers still require compatible versions of those dependencies.
+
+rws runs only on little-endian platforms. Some compressed numeric
+vectors require IEEE 754 double-precision arithmetic with rounding to
+nearest: a build that evaluates expressions in extended precision does
+not write them and cannot read them. Use `compress = FALSE` to exchange
+files with such a build.
 
 An older reader can reject a newer format or an unknown required
 feature. Writers may change compression choices and produce different

@@ -253,9 +253,7 @@ It keeps the smaller result.
 ## Sharing compressed files
 
 Upgrade readers before writers. A newer writer can use an encoding that
-an older reader lacks. Until the first CRAN release, keep a separate
-copy of the original data and test representative files with the new
-reader before replacing a working one.
+an older reader lacks.
 
 This build reads and writes only format 1, even with `compress = FALSE`.
 Files and raw vectors from earlier development builds are not supported,
@@ -265,18 +263,18 @@ later, but
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 assigns nothing until it has read the whole file.
 
-The format is provisional until the first CRAN release. A later build
-may be unable to read files or raw vectors written now. Starting with
-the first CRAN release, every subsequent release will be able to read
-files and raw vectors from earlier releases, in any compression mode. A
-writer may choose a different encoding for the same object. The
-guarantee covers restored values and documented sharing and binding
-behavior. It excludes development builds and assumes a supported
-platform and compatible R, packages and wrapper methods.
+The format is stable from rws 0.3.0 on. Every release will be able to
+read files and raw vectors written by earlier releases, back to 0.3.0,
+in any compression mode. A writer may choose a different encoding for
+the same object. The guarantee covers restored values and documented
+sharing and binding behavior. It excludes development builds, among them
+every build older than 0.3.0, and assumes a supported platform and
+compatible R, packages and wrapper methods.
 
-Some compressed numeric vectors require IEEE 754 double-precision
-arithmetic with rounding to nearest. Use `compress = FALSE` to exchange
-files with a build that evaluates expressions in extended precision.
-Compile rws without fast-math in all cases. See [Building and testing
+rws runs only on little-endian platforms. Some compressed numeric
+vectors require IEEE 754 double-precision arithmetic with rounding to
+nearest. Use `compress = FALSE` to exchange files with a build that
+evaluates expressions in extended precision. Compile rws without
+fast-math in all cases. See [Building and testing
 rws](https://kevinushey.github.io/rws/articles/development.html) for
 compiler options.

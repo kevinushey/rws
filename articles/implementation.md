@@ -83,7 +83,7 @@ the left column are hexadecimal.
 tail(shared, 11)
 ```
 
-    ##  [1] 01 01 1f 19 46 6f 1f 2c b6 53 16
+    ##  [1] 01 01 1f 1b 53 26 05 09 54 58 55
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -91,6 +91,13 @@ object that gets an ID. For example, `8c` combines the integer tag
 (`0c`) and the shared flag (`80`). Both writer and reader assign IDs in
 order, starting at zero, so the first occurrence needs only the flag. A
 later occurrence carries the ID explicitly.
+
+Each element of an integer or logical vector takes four bytes: a 32-bit
+two’s complement integer, with the smallest value standing for `NA`. The
+format sets that width, not R. If R’s integers ever grow wider, a reader
+widens these as it restores them, and a vector with a value outside the
+32-bit range needs [an item kind of its
+own](https://kevinushey.github.io/rws/articles/development.html#adding-an-item-kind).
 
 An attribute list ends with a NULL tag (`00`). Its high bits can record
 two details even if the list is empty.

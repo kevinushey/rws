@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">rws</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.2.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -161,7 +161,7 @@ The bytes in the left column are hexadecimal.</p>
 </table>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">tail</a></span><span class="op">(</span><span class="va">shared</span>, <span class="fl">11</span><span class="op">)</span></span></code></pre></div>
-<pre><code><span><span class="co">##  [1] 01 01 1f 19 46 6f 1f 2c b6 53 16</span></span></code></pre>
+<pre><code><span><span class="co">##  [1] 01 01 1f 1b 53 26 05 09 54 58 55</span></span></code></pre>
 <p>The first byte of an item is its <em>tag</em>. The low five bits
 identify the kind of item. The other three indicate attributes, an S4
 object and an object that gets an ID. For example, <code>8c</code>
@@ -169,6 +169,12 @@ combines the integer tag (<code>0c</code>) and the shared flag
 (<code>80</code>). Both writer and reader assign IDs in order, starting
 at zero, so the first occurrence needs only the flag. A later occurrence
 carries the ID explicitly.</p>
+<p>Each element of an integer or logical vector takes four bytes: a
+32-bit two’s complement integer, with the smallest value standing for
+<code>NA</code>. The format sets that width, not R. If R’s integers ever
+grow wider, a reader widens these as it restores them, and a vector with
+a value outside the 32-bit range needs <a href="https://kevinushey.github.io/rws/articles/development.html#adding-an-item-kind">an
+item kind of its own</a>.</p>
 <p>An attribute list ends with a NULL tag (<code>00</code>). Its high
 bits can record two details even if the list is empty.</p>
 <ul>
