@@ -48,8 +48,10 @@ more examples.
 
 If your program links against R, call `rws_init()` before the first call
 to any other rws function. Here we save the global environment with
-balanced compression and load it into another environment. The return
-value is a character vector of the names loaded into `target`.
+balanced compression, evaluating its promises first as
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+does in R, and load it into another environment. The return value is a
+character vector of the names loaded into `target`.
 
 ``` c
 #include <rws.h>
@@ -60,13 +62,15 @@ SEXP save_and_load(SEXP target)
 
   rws_options options = { 0 };
   options.compress = RWS_COMPRESS_BALANCED;
+  options.force = 1;
   rws_save(R_GlobalEnv, "workspace.rws", &options);
   return rws_load("workspace.rws", target);
 }
 ```
 
-Pass `NULL` in place of `&options` for uncompressed output. The other
-values of `compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
+Pass `NULL` in place of `&options` for uncompressed output with promises
+left unevaluated, the values a zeroed structure holds. The other values
+of `compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
 `RWS_COMPRESS_COMPACT`, the modes of `compress` in
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md).
 The library signals failures as R errors. See the [public

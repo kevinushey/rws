@@ -7,7 +7,12 @@ bindings of the same names and leaving other names alone.
 ## Usage
 
 ``` r
-rws_save(file = "workspace.rws", envir = globalenv(), compress = TRUE)
+rws_save(
+  file = "workspace.rws",
+  envir = globalenv(),
+  compress = TRUE,
+  force = TRUE
+)
 
 rws_load(file = "workspace.rws", envir = globalenv())
 ```
@@ -32,6 +37,11 @@ rws_load(file = "workspace.rws", envir = globalenv())
   One of `"none"` (`FALSE`), `"fast"`, `"balanced"` (`TRUE`) or
   `"compact"`. See Compression for the trade-offs.
 
+- force:
+
+  Whether to evaluate the promises bound in `envir` before saving them.
+  See Promises and active bindings.
+
 ## Value
 
 `rws_save()` returns `NULL`, invisibly. `rws_load()` returns the names
@@ -55,8 +65,32 @@ exceptions below.
 
 ## Promises and active bindings
 
-rws saves promises without forcing them and records the functions of
-active bindings without calling them.
+Like [`save()`](https://rdrr.io/r/base/save.html), `rws_save()`
+evaluates promises before saving them. For example,
+`data(x, package = "pkg")` leaves a promise to read `x` from the
+installed package. If only the promise were saved, using `x` after
+loading could fail once the package is updated or removed. The values
+can make the file larger.
+
+This applies to promises bound in `envir` itself, including unevaluated
+arguments if `envir` is the environment of a call. Promises in nested
+environments, function closures and `...` are saved unevaluated.
+[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+and
+[`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+never evaluate promises.
+
+All of this happens before writing starts. A promise can run any code,
+so the file holds `envir` as the promises leave it. Promises that they
+add under new names are saved unevaluated. If one fails, `rws_save()`
+saves it unevaluated and warns with its name once the file is in place,
+whereas [`save()`](https://rdrr.io/r/base/save.html) stops. An interrupt
+ends the save and leaves an existing file untouched.
+
+With `force = FALSE`, promises are saved unevaluated. Those that refer
+to `envir` are evaluated in the environment they are loaded into.
+
+rws records the functions of active bindings without calling them.
 
 When R serializes compiled code or the private state of an ALTREP
 object, it checks whether each environment it encounters is a namespace

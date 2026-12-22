@@ -107,9 +107,10 @@ objects from other packages</a> for more examples.</p>
 </h2>
 <p>If your program links against R, call <code>rws_init()</code> before
 the first call to any other rws function. Here we save the global
-environment with balanced compression and load it into another
-environment. The return value is a character vector of the names loaded
-into <code>target</code>.</p>
+environment with balanced compression, evaluating its promises first as
+<code><a href="../reference/rws_save.html">rws_save()</a></code> does in R, and load it into another environment.
+The return value is a character vector of the names loaded into
+<code>target</code>.</p>
 <div class="sourceCode" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
 <span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a></span>
 <span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>SEXP save_and_load<span class="op">(</span>SEXP target<span class="op">)</span></span>
@@ -118,11 +119,13 @@ into <code>target</code>.</p>
 <span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a></span>
 <span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>  rws_options options <span class="op">=</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">};</span></span>
 <span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>  options<span class="op">.</span>compress <span class="op">=</span> RWS_COMPRESS_BALANCED<span class="op">;</span></span>
-<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>  rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span>
-<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
-<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>  options<span class="op">.</span>force <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>  rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Pass <code>NULL</code> in place of <code>&amp;options</code> for
-uncompressed output. The other values of <code>compress</code> are
+uncompressed output with promises left unevaluated, the values a zeroed
+structure holds. The other values of <code>compress</code> are
 <code>RWS_COMPRESS_NONE</code>, <code>RWS_COMPRESS_FAST</code> and
 <code>RWS_COMPRESS_COMPACT</code>, the modes of <code>compress</code> in
 <code><a href="../reference/rws_save.html">rws_save()</a></code>. The library signals failures as R errors. See
