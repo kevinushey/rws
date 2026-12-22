@@ -4,9 +4,11 @@
 
 # How many bytes of the vectors of 'x' are written as measured blocks, once
 # the bytes are checked against those of a writer that measures and forgets.
-replayed_size <- function(x, compress) {
-  replayed <- .Call(rws:::r_rws_replayed, x, compress, FALSE)
-  again <- .Call(rws:::r_rws_replayed, x, compress, TRUE)
+# At most 'limit' bytes of blocks are kept for a vector, or as many as ever
+# if it is 0.
+replayed_size <- function(x, compress, limit = 0) {
+  replayed <- .Call(rws:::r_rws_replayed, x, compress, limit)
+  again <- .Call(rws:::r_rws_replayed, x, compress, 1)
   expect_identical(again[[2L]], 0)
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(replayed[[1L]], again[[1L]]))
@@ -26,7 +28,35 @@ test_that("columns that lose a context trial are written as their measured block
   )
   expect_identical(replayed_size(x, "compact"), 16 * n)
   expect_identical(replayed_size(x, "fast"), 0)
-  replayed_size(x, "balanced")
+  expect_identical(replayed_size(x, "balanced"), 0)
+
+  # Doubles of 12 bits and integers of 11 take more than the limit partway
+  # through, and the integers of 6 bits after them do not.
+  x <- x[c("double", "integer", "group")]
+  expect_identical(replayed_size(x, "compact"), 16 * n)
+  expect_identical(replayed_size(x, "compact", limit = 1e5), 4 * n)
+})
+
+test_that("writing measured blocks looks for an interrupt", {
+  # Far less than the bytes between two looks, so that only the search for
+  # keys asks for one, and only while the blocks are measured.
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 20000L
+  x <- data.frame(group = sample.int(50L, n, TRUE), integer = sample.int(2000L, n, TRUE))
+  expect_identical(replayed_size(x, "compact"), 8 * n)
+
+  taken <- 0
+  result <- withCallingHandlers(
+    .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
+    interrupt = function(condition) {
+      taken <<- taken + 1
+      invokeRestart("resume")
+    }
+  )
+  expect_identical(taken, 1)
+  expect_false(result[[2L]])
+  expect_true(identical(result[[1L]], rws_serialize(x, "compact")))
 })
 
 test_that("measured blocks keep their predictors, constants and features", {
@@ -35,20 +65,23 @@ test_that("measured blocks keep their predictors, constants and features", {
   n <- 100000L
   a <- round(rnorm(n), 2)
   b <- round(rnorm(n), 2)
-  # the sum is derived from the others, and the last block of each is short
-  expect_gt(replayed_size(data.frame(a = a, b = b, sum = a + b), "compact"), 0)
+  # the sum is derived from the others, which are not measured in full, and
+  # its last block is short
+  expect_identical(replayed_size(data.frame(a = a, b = b), "compact"), 0)
+  expect_identical(replayed_size(data.frame(a = a, b = b, sum = a + b), "compact"), 8 * n)
 
   constant <- data.frame(
     group = sample.int(50L, n, TRUE),
     x = c(rep(7L, 65536L), sample.int(3000L, n - 65536L, TRUE))
   )
-  expect_gt(replayed_size(constant, "compact"), 0)
+  expect_identical(replayed_size(constant, "compact"), 8 * n)
 
   m <- matrix(rnorm(40000), 4000)
   terms <- cbind(1, a, b)[1:5000, ]
   for (mode in c("balanced", "compact")) {
-    replayed_size(list(m, scale(m)), mode)
-    replayed_size(list(terms, qr(terms)), mode)
+    # the matrix that qr() leaves is written from the terms instead
+    expect_identical(replayed_size(list(m, scale(m)), mode), 0)
+    expect_identical(replayed_size(list(terms, qr(terms)), mode), 8 * length(terms))
   }
 })
 
@@ -63,8 +96,5 @@ test_that("measured blocks borrow what they leave as it is", {
   }
 
   # a file takes the same bytes, without borrowing
-  path <- tempfile()
-  on.exit(unlink(path))
-  rws_write(x, path)
-  expect_true(identical(readBin(path, "raw", file.size(path)), rws_serialize(x)))
+  expect_serialized_as_written(x, compress = TRUE)
 })

@@ -834,7 +834,7 @@ typedef struct rws_measured {
   size_t n_spans;
   size_t span_capacity;
   size_t replayed; /* for tests: the bytes of vectors written this way */
-  bool disabled;   /* for tests: make every block again */
+  size_t limit;    /* for tests: how many bytes to keep, or 0 for as many as ever */
 } rws_measured;
 
 /* An object that the writer is in the middle of, or has read and is about

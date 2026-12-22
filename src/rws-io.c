@@ -730,6 +730,7 @@ void rws_writer_before_callback(rws_writer* w)
   pin_strings(w);
 
   /* measured blocks are of the vector as it is now */
+  w->measured.recording = false;
   w->measured.complete = false;
 
   if (w->histories.borrow) {

@@ -524,14 +524,16 @@ static void replay_cleanup(void* data, Rboolean jump)
 }
 
 /* What rws_serialize() makes of an object, and how many bytes of its
-   vectors it wrote as the blocks that measuring them had made. With
-   'again', it makes every block again instead. */
-static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP again)
+   vectors it wrote as the blocks that measuring them had made. It keeps
+   at most 'limit' bytes of blocks for a vector, or as many as
+   rws_serialize() does if that is 0. A header takes more than one byte,
+   so with a limit of 1 it makes every block again. */
+static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
 {
   replay_call call;
   memset(&call, 0, sizeof(call));
   call.object = object;
-  call.writer.measured.disabled = Rf_asLogical(again) == TRUE;
+  call.writer.measured.limit = (size_t) Rf_asReal(limit);
   rws_set_policy(&call.writer, as_compression(compress));
   return R_UnwindProtect(replay_body, &call, replay_cleanup, &call, NULL);
 }

@@ -2044,7 +2044,7 @@ void rws_measure_literal(rws_writer* w, const void* data, size_t n)
   rws_measured* m = &w->measured;
   m->complete = false;
   /* counters are of the blocks as they are made */
-  m->data = w->stats == NULL && !m->disabled ? data : NULL;
+  m->data = w->stats == NULL ? data : NULL;
   m->n = n;
 }
 
@@ -2077,9 +2077,12 @@ static bool start_recording(rws_writer* w, const void* data, size_t n, unsigned 
   return true;
 }
 
+/* The record only saves time. Without the memory for it, the literal is
+   made again. */
 static void record_bytes(rws_measured* m, const void* data, size_t n)
 {
-  if (!m->recording || n > MAX_MEASURED - m->size) {
+  size_t limit = m->limit ? m->limit : MAX_MEASURED;
+  if (!m->recording || n > limit - m->size) {
     m->recording = false;
     return;
   }
@@ -2089,8 +2092,10 @@ static void record_bytes(rws_measured* m, const void* data, size_t n)
     while (n > capacity - m->size)
       capacity *= 2;
     uint8_t* bytes = realloc(m->bytes, capacity);
-    if (bytes == NULL)
-      rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) capacity);
+    if (bytes == NULL) {
+      m->recording = false;
+      return;
+    }
     m->bytes = bytes;
     m->capacity = capacity;
   }
@@ -2101,11 +2106,16 @@ static void record_bytes(rws_measured* m, const void* data, size_t n)
 /* The next 'n' bytes are those of the vector. */
 static void record_span(rws_measured* m, const void* data, size_t n)
 {
+  if (!m->recording)
+    return;
+
   if (m->n_spans == m->span_capacity) {
     size_t capacity = m->span_capacity == 0 ? 16 : 2 * m->span_capacity;
     rws_borrowed* spans = realloc(m->spans, capacity * sizeof(*spans));
-    if (spans == NULL)
-      rws_no_memory("rws: cannot allocate memory");
+    if (spans == NULL) {
+      m->recording = false;
+      return;
+    }
     m->spans = spans;
     m->span_capacity = capacity;
   }
@@ -2167,9 +2177,10 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
       !same_prediction(&m->prediction, &w->prediction))
     return false;
 
-  /* R code that handles an interrupt here can change the vector: see
-     rws_writer_before_callback() */
-  rws_writer_progress(w, n);
+  /* Making the blocks can take long, and rws_payload_cost() discarded
+     the requests to look for an interrupt meanwhile. R code that handles
+     one here can change the vector: see rws_writer_before_callback() */
+  rws_writer_poll(w);
   if (!m->complete)
     return false;
 
