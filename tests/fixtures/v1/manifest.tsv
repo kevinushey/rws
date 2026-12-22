@@ -1,50 +1,50 @@
 file	writer	compress	md5	coverage
-objects.rws	eb306ae	none	a7556e13b3cebf53297a2fdef4d804ab	Sharing, cycles, native R serialization, encoding marks
-workspace.rws	eb306ae	balanced	da1109b5fd2b24623c04ca4426b3fd16	Root references, promises, active and locked bindings
-attributes.rws	eb306ae	none	618f0fce261a076970c7ad961d8cf165	Attribute order, shared dimnames, independent object bit
-filters.rws	eb306ae	compact	c2b9f0b5e6c6a7dcc6dac0840c8d0999	Patches, palettes and deltas at both widths
-bindings.rws	eb306ae	fast	8f98ae36c70630695774afc33b355506	Shadowed bindings, frame cells, interrupted promise
-wrapper.rws	eb306ae	none	a3bad59f03827b4712d912e416064a51	Shared custom representation
-payload-window.rws	eb306ae	compact	d45e85c29ef5ce2ad26348ca784994b8	Slot 16, a literal over 1 MiB and separate copies
-payloads.rws	eb306ae	balanced	3624ff7722821e4a34a7574df216ba82	Balanced payload window, separate copies and matrix row dictionary
-records.rws	eb306ae	balanced	efb18e9ad808a93b071d627aaa42bace	Record blocks
-columns.rws	eb306ae	compact	c4590615611e85e1a1c7f3736cfc8bea	Prediction from the difference of two keys, and linear columns
-row-maps.rws	eb306ae	compact	242eee23a6c23495b35fe3d5c3d2b590	Row bitmap and permutation, shared column references
-decimals.rws	eb306ae	compact	d1d2331595bcc778844d825ef1e655ac	Grid packing and per-element scales
-ordered.rws	eb306ae	compact	531ceb42502fc634f7622fd9cb05f921	First and second differences of ordered doubles
-text.rws	eb306ae	compact	bdcc9d114fe90195624fceb072e9f05d	Ordinary and chunked dictionaries, text prefixes
-hex.rws	eb306ae	balanced	4d8918e27db8e248939df9e481233e60	Hex and UUID keys, uppercase, references and missing strings
-strings.rws	eb306ae	balanced	935d683e1d72a138eada47d0de6cd18b	String planes and differences between string IDs
-wide.rws	eb306ae	compact	1e6081c49785b8b07f0d599f561ff278	Wide matrix rows
-masks.rws	eb306ae	compact	76fe47cae32ac231de674e87ab1112a2	Shared integer and double missing positions, aliases and payload reuse
-transpose.rws	eb306ae	balanced	8215c044814132999d4f558443873855	Transposed integer matrix, distinct attributes and shared references
-derived.rws	eb306ae	compact	13a1fa4aa6a588ac8c71149e31fbcd7b	Remainders, quotients and affine predictions with signed zero, NA and NaN
-lookup.rws	eb306ae	compact	b6a5d87720bf9e8e5a6003776d663b1f	Oldest prediction key, shifts between dictionary blocks, aliases and stride
-radix.rws	eb306ae	compact	32280f3ea94e3699d9ff8a554652482b	Mixed-radix values, deltas and differences between clock times
-float32.rws	eb306ae	compact	d35872386adc6c438a21c8af124fb6e8	Differences and keys of float32 values, with NA, NaN, signed zero, a subnormal and infinities
-vector-dictionary.rws	eb306ae	balanced	4511861a0d98c5002318cb39bacbb83c	One-column row dictionaries of 4,096 rows at both widths with signed zero, NA and NaN
-float32-strides.rws	eb306ae	compact	b5285c6b68d6c774203cd654faae3fe4	Differences a stride back in a float32 array with time first, one element a stride after NA
-sums.rws	eb306ae	compact	4bef9b7882798d4e3d9fda6d28b2c6fa	Sums and differences of two derived keys at both widths, with NA, NaN, signed zero and an infinity
-mapped-keys.rws	eb306ae	compact	9c7c3b9799deb4697993840aaead19ef	A remainder, a difference and a sum predicted from the columns of a row selection, with a missing term
-row-pins.rws	eb306ae	compact	1cba738977a0f87a4a13eca62b4592a2	Sources of a selection pinned against its first new column in a full row-map history
-list-wrapper.rws	eb306ae	none	f284a5bc1bb3884223b33a607e7eb44f	A wrapper with metadata reached from inside the list it wraps, around a twin of the list
-prefix-runs.rws	eb306ae	compact	9d98c9a44b9bd2bc10d385ef784b60e1	Text after a block of packed integers, with a prefix taken from the text before the block
-reference-columns.rws	eb306ae	compact	91fb096ba0883ad1c7ffdd4d0ce752ee	A column predicted from a payload reference to a key that ten columns had taken out of the column history
-recycled.rws	eb306ae	compact	4c3c5ca1112199ab24edd676233414a2	An array less a table over two dimensions and over a table along its last, and the result of scale() for an integer matrix, with NA, NaN, signed zero and an infinity
-matrix-selections.rws	eb306ae	compact	d5934bd4d96bebf27c587bc6abeff8d0	Integer and double matrices that are rows or columns of an earlier matrix, in order, sampled and reversed
-long-keys.rws	eb306ae	compact	eb59ce858b3be42d9953659ef5945810	A double vector derived from a key over 24 MiB, past its first 24 MiB, and two columns selected from a matrix over 24 MiB
-wide-rows.rws	eb306ae	compact	d9d6e99e81a81b562c50c19edb72bb00	Wide matrix of more than 16 rows: 32 running totals with an NA
-qr.rws	eb306ae	compact	134bf6a3305887f55b01abeb4d654f5e	Replayed QR matrices: steps rounded once and twice, a column written as it is, a correction, and row scales with and without a dictionary
-quotients.rws	eb306ae	compact	38f2f2d78fed82b352519df0c11e68f4	Quotients of two keys either way round: integer keys with NA, a zero divisor and zero over zero, then doubles with signed zero, NaN and an infinity
-contexts.rws	eb306ae	compact	f4d0fa8988e367f648a09f170fcbb692	Columns coded from their contexts: integers from earlier columns and the row before, a logical with NA, doubles with NA, NaN and signed zero, a factor, and dictionary indices of strings in two encodings
-large-contexts.rws	eb306ae	compact	bb9d81f19cf014726a356b9371382f17	A string column of more labels than a local dictionary holds, coded from the column before it, with NA and a word in two encodings
-context-steps.rws	eb306ae	compact	00f82a06db83e09230fcb778a9aa8ec8	Columns coded from their steps and differences: times as doubles from their steps and an end from its start, integers from an integer key with NA and from their steps, and an end from a start written through a row map
-dominant.rws	eb306ae	compact	4dcdd2d446682e6a52c4e16f50db0f8c	Dominant integers and doubles with separate gaps and values
-changes.rws	eb306ae	balanced	088c3257f0c3277916eef7d0801af9f7	Scattered changes to earlier integers and doubles with repeated NA, signed zero and NaN
-runs.rws	eb306ae	compact	099e47aff5840e5568e90ed111097bf5	Fixed and variable run lengths of integers and doubles with signed zero, NA and NaN
-shared-dictionaries.rws	eb306ae	balanced	d0513a33163156dfb9b2c8b95f6e4d36	One-column dictionary references with and without an extension, signed zero, NA and NaN
-reference-contexts.rws	eb306ae	compact	0ae626dc5c2dd4b86e746559dc87ef5f	A column coded from the context of a payload reference to a key that 24 vectors had taken out of the context history
-column-order.rws	eb306ae	compact	17ff88357b3c02117a07686b9cf80571	A schedule and delay before the actual value they predict, with the column order restored on read
-timestamps.rws	eb306ae	compact	6cc74f04e4b4a517a6cbe17fad859875	Fixed-width timestamps in integer seconds
-adjacent.rws	eb306ae	compact	f3838a69d51f5ea9d5e4617a8fe293b9	Adjacent integer columns with corrections, missing counts and differences beyond the signed range
-decimal-prediction.rws	eb306ae	balanced	fc8af77b33e81975bcfc54f03d2da717	Adjacent prices at scale two with repeated missing values
+objects.rws	99b72ef	none	1f22ed03bff40ca654109a7ff84435b2	Sharing, cycles, native R serialization, encoding marks
+workspace.rws	99b72ef	balanced	ff9e539ba00f9c0ae4e86f5b15258937	Root references, promises, active and locked bindings
+attributes.rws	99b72ef	none	a274a47c69197675967bbf14ab3d2b2b	Attribute order, shared dimnames, independent object bit
+filters.rws	99b72ef	compact	43f1b19740b8aeff1d8f85a15c2bddbd	Patches, palettes and deltas at both widths
+bindings.rws	99b72ef	fast	8e5539d9995800232ae036db99854f95	Shadowed bindings, frame cells, interrupted promise
+wrapper.rws	99b72ef	none	fa66c4a323b35958be4a066018128f0a	Shared custom representation
+payload-window.rws	99b72ef	compact	d19bb7cd0ea212bebf4722affc573900	Slot 16, a literal over 1 MiB and separate copies
+payloads.rws	99b72ef	balanced	02487db8229fbc8a1e2d019cb618d800	Balanced payload window, separate copies and matrix row dictionary
+records.rws	99b72ef	balanced	4bca3fc84557dfde26bb83b94fe90055	Record blocks
+columns.rws	99b72ef	compact	646c0e78801890660e9c864226aa7f9a	Prediction from the difference of two keys, and linear columns
+row-maps.rws	99b72ef	compact	ed3b645711b82a083031270ff9b83fcc	Row bitmap and permutation, shared column references
+decimals.rws	99b72ef	compact	30fb4a157fb72b9a3ba5bc6fc2c315d9	Grid packing and per-element scales
+ordered.rws	99b72ef	compact	bdea1fa9260dae17eb436f58da55673b	First and second differences of ordered doubles
+text.rws	99b72ef	compact	161e500e0fc10d681847cac5e54c65b2	Ordinary and chunked dictionaries, text prefixes
+hex.rws	99b72ef	balanced	df5e0b5a3c232bafe5c627a4713dffea	Hex and UUID keys, uppercase, references and missing strings
+strings.rws	99b72ef	balanced	0e0c786ccd916d51d42f266b2e955201	String planes and differences between string IDs
+wide.rws	99b72ef	compact	69e22bb4ca19a6d2f46b3599e104d874	Wide matrix rows
+masks.rws	99b72ef	compact	c0b052dc9a6a9f79c7ce2c5706c765ab	Shared integer and double missing positions, aliases and payload reuse
+transpose.rws	99b72ef	balanced	9026f5520add88fdb4c2167dd530f8ba	Transposed integer matrix, distinct attributes and shared references
+derived.rws	99b72ef	compact	eadd6be16ed1167a806cf23e1d7c1021	Remainders, quotients and affine predictions with signed zero, NA and NaN
+lookup.rws	99b72ef	compact	9f18bf7ff8a6834518b7696560c7c72d	Oldest prediction key, shifts between dictionary blocks, aliases and stride
+radix.rws	99b72ef	compact	9feb014baf6d7271f865372026d99e5e	Mixed-radix values, deltas and differences between clock times
+float32.rws	99b72ef	compact	4d55116a04062be25fd8a5d775a06a59	Differences and keys of float32 values, with NA, NaN, signed zero, a subnormal and infinities
+vector-dictionary.rws	99b72ef	balanced	f97283055893da878ccb274891a7ade6	One-column row dictionaries of 4,096 rows at both widths with signed zero, NA and NaN
+float32-strides.rws	99b72ef	compact	543915d8400c3e7af8c7dc8b60850149	Differences a stride back in a float32 array with time first, one element a stride after NA
+sums.rws	99b72ef	compact	d69598b442cc8a590fefd11674007c41	Sums and differences of two derived keys at both widths, with NA, NaN, signed zero and an infinity
+mapped-keys.rws	99b72ef	compact	c048bcecf7818527c883fa19fa1fd456	A remainder, a difference and a sum predicted from the columns of a row selection, with a missing term
+row-pins.rws	99b72ef	compact	3ce4deb1a854870edf2e41cc5cebf208	Sources of a selection pinned against its first new column in a full row-map history
+list-wrapper.rws	99b72ef	none	4c92f7bd2723bab0b7d830386f878789	A wrapper with metadata reached from inside the list it wraps, around a twin of the list
+prefix-runs.rws	99b72ef	compact	3a2248ec16e04a188fdaf21563770732	Text after a block of packed integers, with a prefix taken from the text before the block
+reference-columns.rws	99b72ef	compact	fafc1f02e62ff9166040aadc3c32ed27	A column predicted from a payload reference to a key that ten columns had taken out of the column history
+recycled.rws	99b72ef	compact	11e3f96fbd86f81c50eb8eb0068f3547	An array less a table over two dimensions and over a table along its last, and the result of scale() for an integer matrix, with NA, NaN, signed zero and an infinity
+matrix-selections.rws	99b72ef	compact	adc87fd809926bdd0cfc03de34fd37d8	Integer and double matrices that are rows or columns of an earlier matrix, in order, sampled and reversed
+long-keys.rws	99b72ef	compact	2e4a94c92812a3ae58366192a6077690	A double vector derived from a key over 24 MiB, past its first 24 MiB, and two columns selected from a matrix over 24 MiB
+wide-rows.rws	99b72ef	compact	2501901edff6aabf8fecaaf8bf4bd75f	Wide matrix of more than 16 rows: 32 running totals with an NA
+qr.rws	99b72ef	compact	9e5a3d3f10e1ee912e34f4e727743cc2	Replayed QR matrices: steps rounded once and twice, a column written as it is, a correction, and row scales with and without a dictionary
+quotients.rws	99b72ef	compact	14773458570b6d3b96be5c6ee10cbb33	Quotients of two keys either way round: integer keys with NA, a zero divisor and zero over zero, then doubles with signed zero, NaN and an infinity
+contexts.rws	99b72ef	compact	8e34fb0a8602a48d1a60a7f73f171801	Columns coded from their contexts: integers from earlier columns and the row before, a logical with NA, doubles with NA, NaN and signed zero, a factor, and dictionary indices of strings in two encodings
+large-contexts.rws	99b72ef	compact	ca4eb44672a7e424b754b5da4a54ec00	A string column of more labels than a local dictionary holds, coded from the column before it, with NA and a word in two encodings
+context-steps.rws	99b72ef	compact	ac8aae1d5adf7fd79a643d4ec6577cc2	Columns coded from their steps and differences: times as doubles from their steps and an end from its start, integers from an integer key with NA and from their steps, and an end from a start written through a row map
+dominant.rws	99b72ef	compact	38c8d052a8bc3a143e5ba221c611f3ba	Dominant integers and doubles with separate gaps and values
+changes.rws	99b72ef	balanced	8edde8d1866f51cfb88a9ef63a1e2e43	Scattered changes to earlier integers and doubles with repeated NA, signed zero and NaN
+runs.rws	99b72ef	compact	dd8d21587e5daf56c693052f1758482b	Fixed and variable run lengths of integers and doubles with signed zero, NA and NaN
+shared-dictionaries.rws	99b72ef	balanced	726738ccfd6d2cce4c5ce45f80ac7f98	One-column dictionary references with and without an extension, signed zero, NA and NaN
+reference-contexts.rws	99b72ef	compact	aee38625b5956c0a4ebac03211f49eea	A column coded from the context of a payload reference to a key that 24 vectors had taken out of the context history
+column-order.rws	99b72ef	compact	02acb65d24fa1a893614dd31d94505d1	A schedule and delay before the actual value they predict, with the column order restored on read
+timestamps.rws	99b72ef	compact	c65528c9284c3fa487138121a2a2cd88	Fixed-width timestamps in integer seconds
+adjacent.rws	99b72ef	compact	b6da02b8a3a9c416b8c501beea3483eb	Adjacent integer columns with corrections, missing counts and differences beyond the signed range
+decimal-prediction.rws	99b72ef	balanced	94cb120cbdbc5dba3b84811de10ba17b	Adjacent prices at scale two with repeated missing values

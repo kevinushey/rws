@@ -3,9 +3,9 @@
 #
 #   R_LIBS=/path/to/library Rscript --vanilla tools/write-format-fixtures.R /path/to/output
 #
-# Tests only read the checked-in files. "Check format compatibility" in
-# vignettes/development.Rmd says when the whole set is written again and
-# when a case is only added.
+# Tests only read the checked-in files, which rws 0.3.0 wrote and which
+# are never written again. "Check format compatibility" in
+# vignettes/development.Rmd says how a case is added beside them.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
 library(rws)
