@@ -48,7 +48,7 @@
 "equal payloads","RWS_DEDUP_PAYLOADS","balanced","balanced","","copies",1394387,1393748,3.711,1.503,1.294,0.76,"`list(x, x + 0)`","0cb1faf"
 "equal payloads","RWS_DEDUP_PAYLOADS","balanced","balanced","RWS_DERIVED=0","copies",2787435,1393748,2.982,1.515,1.352,0.751,"`list(x, x + 0)`","0cb1faf"
 "transposed matrices","RWS_TRANSPOSE","balanced","balanced","","transpose",2824350,1412181,1.914,1.022,0.864,0.603,"`list(m, t(m))`","0cb1faf"
-"matrix row dictionary","RWS_MATRIX_ROWS","balanced","balanced","RWS_QR=0","qr",430420,37182,14.614,12.152,2.639,0.218,"QR matrix of a model with two factors","0cb1faf"
+"matrix row dictionary","RWS_MATRIX_ROWS","balanced","balanced","","qr",430420,37182,14.614,12.152,2.639,0.218,"QR matrix of a model with two factors","0cb1faf"
 "one-column row dictionary","RWS_MATRIX_ROWS","balanced","balanced","","fitted",342552,177197,2.038,2.089,0.544,0.127,"fitted values for 3,000 doses","0cb1faf"
 "shared numeric dictionaries","RWS_SHARED_DICTIONARIES","compact","compact","","prices",692846,591550,12.388,11.484,0.696,0.567,"three samples from one price list","0cb1faf"
 "wide matrices","RWS_MATRIX_ROWS","compact","compact","","wide",176798,25209,2.986,6.319,0.209,0.13,"four rows of 50,000 integers","0cb1faf"
