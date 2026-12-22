@@ -2252,32 +2252,52 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool ex
   if (replayed == 0)
     return SIZE_MAX;
 
-  /* What the rest comes to. The first p rows and the scalars do not pack,
-     and the scales are measured as blocks, which a dictionary of them can
-     only come under. */
-  memset(&w->prediction, 0, sizeof(w->prediction));
-
-  /* A replay saves no more than its columns take as ordinary blocks: the
-     others cost at least what they do in the matrix. An intercept alone,
-     whose column is constant, saves nothing. */
+  /* the first p rows and the scalars do not pack */
   size += columns * columns * 8;
-  size_t ordinary = 0;
-  for (size_t k = 0; k < columns && ordinary <= size; k++) {
-    if (plan->kinds[k] == RWS_QR_REPLAYED)
-      ordinary += rws_matrix_cost(w, (const uint8_t*) (work->lower + k * rows), below * 8, 8);
-  }
-  if (ordinary <= size)
-    return SIZE_MAX;
-
   for (size_t k = 0; k < columns; k++) {
     if (plan->kinds[k] == RWS_QR_REPLAYED)
       size += k * 8;
-    else
-      size += rws_matrix_cost(w, (const uint8_t*) (work->lower + k * rows), below * 8, 8);
   }
   if (plan->scaled)
-    size += RWS_VARINT_MAX + rws_matrix_cost(w, (const uint8_t*) (plan->scale + columns), below * 8, 8);
+    size += RWS_VARINT_MAX;
   return size;
+}
+
+/* The most that unreplayed_size() adds for a column, as far as is known:
+   a guess that is too low costs time, and not the answer. */
+static size_t most_unreplayed(size_t below)
+{
+  return below * 8 + below / 8 + 1024;
+}
+
+/*
+ * 'size' and what a replay writes as it is: the columns it does not replay
+ * and the scales, which are measured as blocks, as a dictionary of them
+ * can only come under. Returns SIZE_MAX once that is 'limit' or more.
+ */
+static size_t unreplayed_size(rws_writer* w, const qr_plan* plan, const double* qr, size_t size, size_t limit)
+{
+  size_t rows = plan->rows, columns = plan->columns, below = rows - columns;
+  rws_prediction matrix = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+
+  for (size_t k = 0; k <= columns && size < limit; k++) {
+    const double* data = plan->scale + columns;
+    if (k < columns)
+      data = qr + k * rows + columns;
+    if (k < columns ? plan->kinds[k] == RWS_QR_REPLAYED : !plan->scaled)
+      continue;
+
+    size_t left = limit == SIZE_MAX ? SIZE_MAX : limit - size - 1;
+    size_t cost = rws_payload_cost(w, (const uint8_t*) data, below * 8, 8, left);
+    if (cost > left)
+      size = limit;
+    else
+      size += cost;
+  }
+
+  w->prediction = matrix;
+  return size < limit ? size : SIZE_MAX;
 }
 
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost)
@@ -2311,12 +2331,31 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   rws_prediction matrix = w->prediction;
   qr_work work;
   work_at(&work, w, &matrix, qr, rows, columns, true);
-  size_t size = plan_qr(w, plan, &work, exact);
+  size_t known = plan_qr(w, plan, &work, exact);
   w->prediction = matrix;
-  if (size == SIZE_MAX)
+  if (known == SIZE_MAX)
     return SIZE_MAX;
 
-  size_t literal = rws_payload_cost(w, (const uint8_t*) qr, n * 8, 8, size);
+  /* The ordinary blocks are measured before the columns that the replay
+     leaves as they are, so that measuring those stops once the replay has
+     lost. In a fit with only its intercept replayed they were most of the
+     trial, and came to four times the ordinary blocks. Those are measured
+     as far as the most that the replay can come to. */
+  size_t unreplayed = plan->scaled;
+  for (size_t k = 0; k < columns; k++)
+    unreplayed += plan->kinds[k] != RWS_QR_REPLAYED;
+  size_t most = known + unreplayed * most_unreplayed(rows - columns);
+  size_t literal = rws_payload_cost(w, (const uint8_t*) qr, n * 8, 8, most);
+
+  size_t size = unreplayed_size(w, plan, qr, known, literal <= most ? literal : SIZE_MAX);
+  if (size == SIZE_MAX) {
+    *cost = literal;
+    return SIZE_MAX;
+  }
+
+  /* only if the replay came to more than the most it was taken to */
+  if (literal > most && size > most)
+    literal = rws_payload_cost(w, (const uint8_t*) qr, n * 8, 8, size);
   if (literal <= size) {
     *cost = literal;
     return SIZE_MAX;

@@ -469,6 +469,36 @@ test_that("a fit of which only the intercept can be replayed is written as befor
   }
 })
 
+test_that("a replay that pays is written whatever its columns take by themselves", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  # A column of two values packs into a bit an element by itself, as the
+  # column of the model matrix behind it does, but not in a block that it
+  # shares with a column that does not pack.
+  n <- 3000L
+  key <- fixture_keys(n)
+  m <- fixture_householder(cbind((key %% 7L < 3L) + 0, sqrt(key %% 2053L + 1)))
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_replay(m, mode)
+    expect_true(replayed_as(bytes$with, n, c(1, 0)))
+    expect_lt(length(bytes$with), length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+  }
+
+  # The first rows of the 113 columns that are not replayed take more
+  # than the 15 that are do as they are.
+  skip_if_not(own_blas())
+  set.seed(587)
+  n <- 1280L
+  key <- fixture_keys(n)
+  counts <- vapply(1:14, function(i) as.double(key %% (i + 2L)), numeric(n))
+  m <- qr(cbind(1, counts, matrix(rnorm(n * 113L), n)))$qr
+  bytes <- with_and_without_replay(m)
+  expect_true(has_replay(bytes$with))
+  expect_lt(length(bytes$with), length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), m))
+})
+
 test_that("a column that is no decimal is taken from a vector written before the matrix", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
