@@ -22,10 +22,10 @@ automatically.
 
 | Mode | When to use it |
 | --------------- | ----------------------------------------- |
-| `"none"` or `FALSE` | Leave compression off for quick saves and loads. |
-| `"fast"` | Save frequently and keep files small. Reuse decisions on similar blocks and look for repeated vectors and transposed matrices. |
-| `"balanced"` or `TRUE` (default) | Also look for derived columns, shared rows, matrix selections, small integer differences and common scales in doubles. |
-| `"compact"` | Search more thoroughly for repeated data and patterns across columns when file size matters most. Writes can take longer, reads of tables can too, and both can use more memory. |
+| `"none"` or `FALSE` | You want the quickest saves and loads. rws leaves compression off. |
+| `"fast"` | You save frequently and still want small files. rws reuses decisions on similar blocks and looks for repeated vectors and transposed matrices. |
+| `"balanced"` or `TRUE` (default) | You want a balance of time and size. rws also looks for derived columns, shared rows, matrix selections, small integer differences and common scales in doubles. |
+| `"compact"` | File size matters most. rws searches more thoroughly for repeated data and patterns across columns. Writes can take longer, reads of tables can too, and both can use more memory. |
 
 [How rws compresses data](https://kevinushey.github.io/rws/articles/codecs.html)
 explains each encoding with small examples.
@@ -56,16 +56,17 @@ It compares the cost of storing just the remaining values and a reference
 to those positions with the cost of storing each full column.
 
 In tables of coded records, such as lab results, surveys and event
-logs, a column is often likely but not certain given the columns before
-it: a unit usually follows from the test, a flag from the visit.
-Compact mode can code such a column from those columns and the row
-before, which made the clinical trial tables of our benchmark less
-than half their size. The reader then decodes those columns a row at a
-time, which made loading them take about twice as long. It can also code the
-times of an event log from their steps, and the end of a visit from its
-start, which made the synthetic health records of our benchmark 12%
-smaller. Compact mode can also write related columns closer together
-or put a predictor first, restoring their original positions on read.
+logs, the columns before a column often make its value likely without
+making it certain: a unit usually follows from the test, a flag from
+the visit. Compact mode can code such a column from those columns and
+the row before, which made the clinical trial tables of our benchmark
+less than half their size. The reader then decodes those columns a row
+at a time, which made loading them take about twice as long. Compact
+mode can also code the times of an event log from their steps, and the
+end of a visit from its start, which made the synthetic health records
+of our benchmark 12% smaller. It can write related columns closer
+together or put a predictor first, restoring their original positions
+on read.
 Set `RWS_COLUMN_ORDER=0` to skip reordering, `RWS_CONTEXT_STEPS=0` to
 skip steps and differences, or `RWS_CONTEXTS=0` to skip all three.
 
@@ -112,7 +113,7 @@ Without compression, both vectors take the same space. In fast mode
 the hourly values take less space because they all fit in three bits.
 The meter readings span a much wider range. Balanced mode can store
 the differences between successive readings, which puts us right
-back in the range of 0 to 5. We can read the original totals directly.
+back in the range of 0 to 5. Reading gives back the original totals.
 
 ```{r restore}
 bytes <- rws_serialize(reading, compress = TRUE)

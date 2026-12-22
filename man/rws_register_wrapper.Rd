@@ -37,11 +37,11 @@ starts again without it, and then calls \code{wrap} again. Only one
 explicit pair can be registered per class. Unregister the old pair
 before replacing it.
 
-rws writes the result of \code{wrap} as an ordinary item. It can contain
-other objects with wrappers, but it must not lead back to the original
-object or itself select the same wrapper. Objects written entirely by
-R's own serializer, such as constants inside bytecode, bypass these
-methods.
+rws writes the result of \code{wrap} as an ordinary item. The result can
+contain other objects with wrappers, but it must not lead back to the
+original object or select the same wrapper itself. Objects written
+entirely by R's own serializer, such as constants inside bytecode,
+bypass these methods.
 
 Treat each method's input as read-only. A \code{wrap} method must leave
 all objects being saved unchanged, even those it can reach through
