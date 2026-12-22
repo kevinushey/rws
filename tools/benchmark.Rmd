@@ -278,7 +278,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         load = quote(rws::rws_load(path, envir = envir))
       ),
       balanced = list(
-        label = "rws_save()",
+        label = 'rws_save(compress = "balanced")',
         file = "balanced.rws",
         save = quote(rws::rws_save(path, envir = envir, compress = "balanced")),
         load = quote(rws::rws_load(path, envir = envir))

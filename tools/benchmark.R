@@ -92,7 +92,7 @@ local({
       )
     },
     measure('rws_save(compress = "fast")', rws_save, rws_load, compress = "fast"),
-    measure("rws_save()", rws_save, rws_load),
+    measure('rws_save(compress = "balanced")', rws_save, rws_load, compress = "balanced"),
     measure('rws_save(compress = "compact")', rws_save, rws_load, compress = "compact")
   )
   print(results, row.names = FALSE)
