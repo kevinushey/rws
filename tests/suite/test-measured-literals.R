@@ -97,4 +97,12 @@ test_that("measured blocks borrow what they leave as it is", {
 
   # a file takes the same bytes, without borrowing
   expect_serialized_as_written(x, compress = TRUE)
+
+  # The second of these two blocks is left alone as a whole. The limit has
+  # room for the first as it is written, and not for a copy of the second.
+  x <- cbind(as.numeric(sample.int(3000L, 32768L, TRUE)), random_doubles(32768L))
+  for (mode in c("balanced", "compact")) {
+    expect_identical(replayed_size(x, mode, limit = 2^17), 2^19)
+    expect_identical(borrowed_size(x, mode), 2^18)
+  }
 })

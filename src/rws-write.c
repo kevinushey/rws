@@ -527,7 +527,13 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
 {
   literal_plan plan;
   rws_measure_literal(w, v->data, v->size);
-  switch (plan_literal(w, v, column, selects, &plan)) {
+  rws_layout layout = plan_literal(w, v, column, selects, &plan);
+
+  /* blocks that will not be written need not take memory meanwhile */
+  if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
+    rws_forget_measured(w);
+
+  switch (layout) {
   case RWS_LAYOUT_SELECTION:
     rws_write_selection(w, &plan.selection, v->n, v->width);
     break;

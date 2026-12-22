@@ -2177,10 +2177,12 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
       !same_prediction(&m->prediction, &w->prediction))
     return false;
 
-  /* Making the blocks can take long, and rws_payload_cost() discarded
-     the requests to look for an interrupt meanwhile. R code that handles
-     one here can change the vector: see rws_writer_before_callback() */
-  rws_writer_poll(w);
+  /* Look for an interrupt where making the blocks again would. R code
+     that handles one here can change the vector: see
+     rws_writer_before_callback() */
+  if (m->polled)
+    rws_writer_poll(w);
+  rws_writer_progress(w, n);
   if (!m->complete)
     return false;
 
@@ -2513,8 +2515,10 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   rws_prediction saved = w->prediction;
   bool pending = w->poll_pending;
   bool recording = start_recording(w, data, n, width);
+  w->poll_pending = false;
   size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
   if (recording) {
+    w->measured.polled = w->poll_pending;
     w->measured.complete = w->measured.recording && bytes <= limit;
     w->measured.recording = false;
   }

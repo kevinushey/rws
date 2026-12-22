@@ -824,6 +824,7 @@ typedef struct rws_measured {
   unsigned width;
   bool recording;
   bool complete;
+  bool polled;               /* whether making the blocks asked to look for an interrupt */
   bool unfiltered;           /* whether any block has no filter */
   rws_features versions;     /* what the blocks need of a reader */
   rws_prediction prediction; /* what the blocks were made with */
