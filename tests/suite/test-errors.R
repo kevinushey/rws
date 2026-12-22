@@ -1291,6 +1291,39 @@ test_that("a file is written without compression when memory for compressing run
   }
 })
 
+test_that("a save that starts again warns only of the wrappers that failed in the end", {
+  file <- tempfile()
+  on.exit({
+    rws_unregister_wrapper("rws_short")
+    rws_unregister_wrapper("rws_once")
+    unlink(file)
+  })
+  failed <- FALSE
+  wrap <- function(x) {
+    if (!failed) {
+      failed <<- TRUE
+      stop("only the first time")
+    }
+    "wrapped"
+  }
+  rws_register_wrapper("rws_once", wrap, function(value) paste(value, "and back"))
+  register_short(1)
+
+  # 'a' is written first, so its failure is noted before 'b' runs out of memory
+  workspace <- list2env(list(
+    a = structure(list(), class = "rws_once"),
+    b = structure(list(), class = "rws_short")
+  ))
+  result <- with_warnings(rws_save(file, workspace, "balanced"))
+  expect_true(failed)
+  expect_identical(length(result$warnings), 1L)
+  expect_match(result$warnings, "without compression")
+
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(as.list(target, sorted = TRUE), list(a = "wrapped and back", b = 1))
+})
+
 test_that("a write that runs out of memory without compression leaves the file alone", {
   dir <- tempfile()
   dir.create(dir)
