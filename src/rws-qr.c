@@ -2256,13 +2256,25 @@ static size_t plan_qr(rws_writer* w, qr_plan* plan, qr_work* work, const bool ex
      and the scales are measured as blocks, which a dictionary of them can
      only come under. */
   memset(&w->prediction, 0, sizeof(w->prediction));
+
+  /* A replay saves no more than its columns take as ordinary blocks: the
+     others cost at least what they do in the matrix. An intercept alone,
+     whose column is constant, saves nothing. */
+  size += columns * columns * 8;
+  size_t ordinary = 0;
+  for (size_t k = 0; k < columns && ordinary <= size; k++) {
+    if (plan->kinds[k] == RWS_QR_REPLAYED)
+      ordinary += rws_matrix_cost(w, (const uint8_t*) (work->lower + k * rows), below * 8, 8);
+  }
+  if (ordinary <= size)
+    return SIZE_MAX;
+
   for (size_t k = 0; k < columns; k++) {
     if (plan->kinds[k] == RWS_QR_REPLAYED)
       size += k * 8;
     else
       size += rws_matrix_cost(w, (const uint8_t*) (work->lower + k * rows), below * 8, 8);
   }
-  size += columns * columns * 8;
   if (plan->scaled)
     size += RWS_VARINT_MAX + rws_matrix_cost(w, (const uint8_t*) (plan->scale + columns), below * 8, 8);
   return size;

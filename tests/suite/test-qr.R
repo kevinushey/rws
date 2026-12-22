@@ -444,6 +444,31 @@ test_that("a matrix that is not the QR matrix of a model matrix is written as be
   expect_identical(whole$with, whole$without)
 })
 
+test_that("a fit of which only the intercept can be replayed is written as before", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # The fit of the diamonds workspace: a logarithm, and the polynomial
+  # contrasts of a factor. The intercept's column of the QR matrix is
+  # constant, so a replay of it saves nothing.
+  n <- 20000L
+  key <- fixture_keys(n)
+  cut <- contr.poly(5L)[key %% 5L + 1L, ]
+  m <- fixture_householder(cbind(1, log(key %% 997L + 2), cut))
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_replay(m, mode)
+    expect_identical(bytes$with, bytes$without)
+  }
+
+  # with one decimal column as well, a replay pays
+  m <- fixture_householder(cbind(1, log(key %% 997L + 2), (key %% 9001L) / 100))
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_replay(m, mode)
+    expect_true(replayed_as(bytes$with, n, c(1, 0, 1)))
+    expect_lt(length(bytes$with), length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+  }
+})
+
 test_that("a column that is no decimal is taken from a vector written before the matrix", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
