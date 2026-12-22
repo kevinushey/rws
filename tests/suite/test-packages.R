@@ -393,6 +393,30 @@ test_that("R's unserialization cannot change the key of a later derived column",
   expect_false(x[100L] == -1)
 })
 
+test_that("R's unserialization cannot change the key of a later predicted column", {
+  scope_compression_test()
+  set.seed(537)
+  x <- as.double(sample.int(10L, 4096L, TRUE))
+  y <- runif(10L)[x]
+
+  # as above
+  state <- new.env(parent = emptyenv())
+  state$value <- x
+  changing <- changing_state(state)
+
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(list(x, changing, y), TRUE)
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "predict"]
+  expect_length(at, 1L)
+  expect_identical(bytes[at + 0:3], as.raw(c(3, 1, 0, 0)))
+
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1]][100L], -1)
+  expect_identical(out[[1]][-100L], x[-100L])
+  expect_true(identical(out[[3]], y, num.eq = FALSE, single.NA = FALSE))
+})
+
 test_that("an unwrap method cannot change a column read through a row map that is a later key", {
   skip_if_not_installed("data.table")
   scope_compression_test()

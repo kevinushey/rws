@@ -408,13 +408,15 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
-   A sampled writer can borrow numeric bytes until the next callback.
-   Dictionary indices and the decoder always use owned keys. */
+   A sampled writer can borrow numeric bytes until the next callback, and
+   a reader until it gives something it has read to other code: see
+   rws_histories. Dictionary indices always use owned keys. */
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
-  const uint8_t* source;
+  const uint8_t* source; /* the bytes 'values' are still to be made from, or NULL */
   unsigned width;
+  unsigned lender; /* reader only: as in rws_source */
 } rws_keys;
 
 typedef struct rws_key_history {
@@ -423,9 +425,6 @@ typedef struct rws_key_history {
   bool sampled; /* writer only; readers retain the full history */
 } rws_key_history;
 
-void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, unsigned width, bool borrow);
-void rws_remember_indices(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count);
-void rws_snapshot_keys(rws_key_history* history);
 void rws_forget_keys(rws_key_history* history);
 rws_keys* rws_oldest_key(rws_key_history* history);
 
@@ -500,11 +499,14 @@ typedef struct rws_column_dictionary {
    only a callback can change or release a vector.
 
    A reader copies payloads. It leaves the keys of derived columns and of
-   row maps in the vectors it has made, and holds each vector in 'lenders'
-   while a key points into it: not everything a reader makes stays alive
-   to the end. Nothing else can change such a vector before the reader
-   gives something it has read to other code: see before_handover() in
-   rws-read.c. */
+   row maps in the vectors it has made, and those of the prediction
+   history until a block is predicted from one, which few are. It holds
+   each vector in 'lenders' while a key points into it: not everything a
+   reader makes stays alive to the end. Nothing else can change such a
+   vector before the reader gives something it has read to other code: see
+   before_handover() in rws-read.c. */
+#define RWS_LENDERS (RWS_ROW_KEYS + RWS_MAPPED_KEYS + RWS_KEY_COLUMNS)
+
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
@@ -538,6 +540,19 @@ const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, 
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_snapshot_derived(rws_histories* histories);
+void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector);
+void rws_release_lender(rws_histories* histories, unsigned* lender);
+
+void rws_remember_keys(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  unsigned width,
+  bool borrow,
+  SEXP vector
+);
+void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count);
+void rws_snapshot_keys(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
 /* Dictionary indices advance the histories one block at a time. */

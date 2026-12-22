@@ -61,6 +61,33 @@ static void remember_payload(
   }
 }
 
+/* A reader's key keeps the vector it points into alive. Each history has
+   no more keys than its array holds, and the list a place for each. */
+void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector)
+{
+  SEXP lenders = histories->lenders;
+  R_xlen_t slot = 0;
+  while (slot < XLENGTH(lenders) && VECTOR_ELT(lenders, slot) != R_NilValue)
+    slot++;
+  if (slot == XLENGTH(lenders))
+    Rf_error("rws: internal error: more borrowed keys than a reader holds vectors for");
+
+  SET_VECTOR_ELT(lenders, slot, vector);
+  *lender = (unsigned) slot + 1;
+}
+
+/* The reference goes with the place: R counts the references to a
+   vector, and one left behind would have the vector copied when it is
+   first changed. */
+void rws_release_lender(rws_histories* histories, unsigned* lender)
+{
+  if (!*lender)
+    return;
+
+  SET_VECTOR_ELT(histories->lenders, *lender - 1, R_NilValue);
+  *lender = 0;
+}
+
 /* An ordinary dictionary publishes one piece after each block. A coded
    dictionary supplies the whole index at once, but must shift the same
    slots on its first piece. See also index_cost() in rws-contexts.c. */
@@ -75,7 +102,7 @@ void rws_remember_dictionary_indices(
   while (count) {
     size_t take = count < RWS_INDEX_PIECE ? count : RWS_INDEX_PIECE;
     if (histories->predict)
-      rws_remember_indices(&histories->lookup, data, rows, start, take);
+      rws_remember_indices(histories, data, rows, start, take);
     if (histories->transform)
       rws_cache_column(&histories->columns, data, rows, start, take, sizeof(uint32_t));
     rws_remember_context_indices(histories, data, rows, start, take);
@@ -117,7 +144,7 @@ void rws_remember_literal(
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
   if (histories->predict)
-    rws_remember_keys(&histories->lookup, data, rows, width, !in_data_table);
+    rws_remember_keys(histories, data, rows, width, !in_data_table, vector);
   if (histories->transform)
     rws_cache_column(&histories->columns, data, rows, 0, rows, width);
   if (histories->derive || histories->row_maps)

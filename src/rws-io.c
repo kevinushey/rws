@@ -731,7 +731,7 @@ void rws_writer_before_callback(rws_writer* w)
 
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);
-    rws_snapshot_keys(&w->histories.lookup);
+    rws_snapshot_keys(&w->histories);
     rws_snapshot_derived(&w->histories);
   }
 

@@ -1762,6 +1762,20 @@ test_that("the reader holds a vector for as long as a key points into it", {
   expect_true(has_feature(bytes, "mapped_keys"))
   expect_identical(read_holds(bytes), 64)
 
+  # The prediction history has places of its own, for 20 keys. The values
+  # are predicted from the integers before them, whose key is converted
+  # and needs no vector.
+  key <- sample.int(10L, 8192L, TRUE)
+  values <- runif(10L)[key]
+  columns <- list(wide, first, second, fit$residuals, fit$fitted.values, key, values)
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(columns, "compact")
+  Sys.setenv(RWS_PREDICT = 0)
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(has_feature(bytes, "predict"))
+  expect_identical(read_holds(bytes), 83)
+  expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
+
   # At the end it lets go of them all, so that a vector is given back
   # with the one reference that the result has to it.
   bytes <- rws_serialize(list(x + 0, x * 1.8 + 32), "compact")

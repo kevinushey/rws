@@ -28,33 +28,6 @@ void rws_free_derived(rws_derived* cache)
   free(cache);
 }
 
-/* A reader's key keeps the vector it points into alive. Each history has
-   no more keys than its array holds, and the list a place for each. */
-static void hold(rws_histories* histories, source* key, SEXP vector)
-{
-  SEXP lenders = histories->lenders;
-  R_xlen_t slot = 0;
-  while (slot < XLENGTH(lenders) && VECTOR_ELT(lenders, slot) != R_NilValue)
-    slot++;
-  if (slot == XLENGTH(lenders))
-    Rf_error("rws: internal error: more borrowed keys than a reader holds vectors for");
-
-  SET_VECTOR_ELT(lenders, slot, vector);
-  key->lender = (unsigned) slot + 1;
-}
-
-/* The reference goes with the place: R counts the references to a
-   vector, and one left behind would have the vector copied when it is
-   first changed. */
-static void let_go(rws_histories* histories, source* key)
-{
-  if (!key->lender)
-    return;
-
-  SET_VECTOR_ELT(histories->lenders, key->lender - 1, R_NilValue);
-  key->lender = 0;
-}
-
 /* A writer gives up the part of a long key past what the key counts,
    rather than copy it, and refers to no more of it from then on: before
    a callback it copies what it would if keys kept only that much. A
@@ -73,7 +46,7 @@ static void own(rws_histories* histories, source* key)
   memcpy(key->copy, key->data, key->bytes);
   key->data = key->copy;
   histories->copied += key->bytes;
-  let_go(histories, key);
+  rws_release_lender(histories, &key->lender);
 }
 
 /* Put a key in front of the others, once its caller has made room. */
@@ -97,7 +70,7 @@ static void push(
   (*kept)++;
   *used += charge;
   if (histories->lenders)
-    hold(histories, &keys[0], vector);
+    rws_hold_lender(histories, &keys[0].lender, vector);
   else if (!histories->borrow)
     own(histories, &keys[0]);
 }
@@ -180,7 +153,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       j = h->kept - 1;
     h->used -= h->keys[j].charge;
     free(h->keys[j].copy);
-    let_go(histories, &h->keys[j]);
+    rws_release_lender(histories, &h->keys[j].lender);
     memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
 
@@ -208,7 +181,7 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
     source* oldest = &h->mapped[--h->mapped_kept];
     h->mapped_used -= oldest->charge;
     free(oldest->copy);
-    let_go(histories, oldest);
+    rws_release_lender(histories, &oldest->lender);
   }
 
   push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, bytes, width, vector);

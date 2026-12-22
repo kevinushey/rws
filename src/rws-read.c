@@ -2557,6 +2557,7 @@ static void before_handover(rws_reader* r)
     return;
 
   rws_snapshot_derived(&r->histories);
+  rws_snapshot_keys(&r->histories);
   r->histories.lenders = NULL;
 }
 
@@ -2880,9 +2881,10 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;
 
-  /* a place for each key of the two histories of rws_derived */
-  if (r->histories.derive || r->histories.row_maps) {
-    r->histories.lenders = Rf_allocVector(VECSXP, RWS_ROW_KEYS + RWS_MAPPED_KEYS);
+  /* a place for each key of the two histories of rws_derived and of the
+     prediction history */
+  if (r->histories.derive || r->histories.row_maps || r->histories.predict) {
+    r->histories.lenders = Rf_allocVector(VECSXP, RWS_LENDERS);
     SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
   }
 

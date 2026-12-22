@@ -62,10 +62,12 @@ static bool useful_key(const uint8_t* data, size_t count)
 
 /* A skipped column still advances the history. Reuse the oldest buffer
    without retaining its row count or a pointer into the original vector. */
-static rws_keys* next_key(rws_key_history* history)
+static rws_keys* next_key(rws_histories* histories)
 {
+  rws_key_history* history = &histories->lookup;
   unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
   rws_keys* keys = history->keys;
+  rws_release_lender(histories, &keys[slots - 1].lender);
   uint16_t* values = keys[slots - 1].values;
   memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
   keys[0] = (rws_keys) { .values = values };
@@ -119,13 +121,13 @@ static inline uint16_t sample_key(const rws_keys* key, size_t i)
   return key->width == 4 ? integer_key(key->source, i) : double_key(key->source, i);
 }
 
-static void materialize_keys(rws_key_history* history, rws_keys* key)
+static void materialize_keys(rws_histories* histories, rws_keys* key)
 {
   if (!key->source)
     return;
 
   size_t limit = key->rows < RWS_KEY_ROWS ? key->rows : RWS_KEY_ROWS;
-  reserve_keys(history, key, limit);
+  reserve_keys(&histories->lookup, key, limit);
   if (key->width == 4) {
     for (size_t i = 0; i < limit; i++)
       key->values[i] = integer_key(key->source, i);
@@ -134,40 +136,58 @@ static void materialize_keys(rws_key_history* history, rws_keys* key)
       key->values[i] = double_key(key->source, i);
   }
   key->source = NULL;
+  rws_release_lender(histories, &key->lender);
 }
 
-void rws_snapshot_keys(rws_key_history* history)
+void rws_snapshot_keys(rws_histories* histories)
 {
-  if (!history->sampled)
+  /* a writer with the full history converts each key as it writes it */
+  rws_key_history* history = &histories->lookup;
+  if (!history->sampled && !histories->lenders)
     return;
-  for (unsigned i = 0; i < SAMPLE_KEYS; i++)
-    materialize_keys(history, &history->keys[i]);
+
+  unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
+  for (unsigned i = 0; i < slots; i++)
+    materialize_keys(histories, &history->keys[i]);
 }
 
-void rws_remember_keys(rws_key_history* history, const void* data, size_t rows, unsigned width, bool borrow)
-{
+void rws_remember_keys(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  unsigned width,
+  bool borrow,
+  SEXP vector
+) {
   if (rows < RWS_KEY_MIN_ROWS)
     return;
 
-  rws_keys* key = next_key(history);
+  rws_key_history* history = &histories->lookup;
+  rws_keys* key = next_key(histories);
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   if (history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit))))
     return;
   key->rows = rows;
   key->source = data;
   key->width = width;
-  if (!history->sampled || !borrow)
-    materialize_keys(history, key);
+
+  /* Few of a reader's keys predict a block, and resolve() converts
+     those. The others stay in the vectors that were read. */
+  if (histories->lenders)
+    rws_hold_lender(histories, &key->lender, vector);
+  else if (!history->sampled || !borrow)
+    materialize_keys(histories, key);
 }
 
 /* Dictionary ids arrive in a reusable block buffer. Copy each piece
    before the buffer changes or R converts any labels. */
-void rws_remember_indices(rws_key_history* history, const void* data, size_t rows, size_t start, size_t count)
+void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count)
 {
   if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
 
-  rws_keys* key = start == 0 ? next_key(history) : history->keys;
+  rws_key_history* history = &histories->lookup;
+  rws_keys* key = start == 0 ? next_key(histories) : history->keys;
   if (history->sampled && rows < SAMPLE_ROWS)
     return;
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
@@ -361,7 +381,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
 }
 
 /* Resolve all indices and bounds before using any column. */
-static void resolve(rws_key_history* history, const prediction* p, size_t count, const uint16_t** keys)
+static void resolve(rws_histories* histories, const prediction* p, size_t count, const uint16_t** keys)
 {
   size_t start = p->parameter;
   if (start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
@@ -376,11 +396,11 @@ static void resolve(rws_key_history* history, const prediction* p, size_t count,
     }
     if (id > RWS_KEY_COLUMNS)
       rws_corrupt("invalid prediction key");
-    rws_keys* column = &history->keys[id - 1];
+    rws_keys* column = &histories->lookup.keys[id - 1];
     if (column->rows < start + count || (rows && column->rows != rows))
       rws_corrupt("unavailable prediction key");
     rows = column->rows;
-    materialize_keys(history, column);
+    materialize_keys(histories, column);
     keys[j] = column->values + start;
   }
 }
@@ -521,7 +541,7 @@ static size_t encode_lookup(
   prediction p = { LOOKUP, { 0 }, (uint32_t) w->prediction.start, 0 };
   memcpy(p.keys, indices, 3);
   const uint16_t* keys[3];
-  resolve(&w->histories.lookup, &p, n / width, keys);
+  resolve(&w->histories, &p, n / width, keys);
   uint8_t* codes = (uint8_t*) w->workspace.codes;
   lookup(keys, data, n / width, width, (uint32_t*) w->workspace.wholes, codes, false);
   rws_shuffle(codes, (uint8_t*) w->workspace.wholes, n, width);
@@ -751,7 +771,7 @@ size_t rws_encode_prediction(
 
     if (trial.difference && pair[0]) {
       diff.special = p.special;
-      resolve(&w->histories.lookup, &diff, count, keys);
+      resolve(&w->histories, &diff, count, keys);
       if (arithmetic(&diff, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
     }
@@ -939,7 +959,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     if (!p.keys[0] || p.keys[0] <= p.keys[1] || (p.keys[2] && p.keys[1] <= p.keys[2]) ||
         (p.method == DIFFERENCE && (!p.keys[1] || p.keys[2])))
       rws_corrupt("invalid prediction keys");
-    resolve(&r->histories.lookup, &p, count, keys);
+    resolve(&r->histories, &p, count, keys);
   } else {
     rws_corrupt("unknown prediction method");
   }
