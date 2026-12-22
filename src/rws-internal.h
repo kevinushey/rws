@@ -1742,7 +1742,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
-bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* block, size_t count);
+bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);

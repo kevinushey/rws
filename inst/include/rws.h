@@ -40,12 +40,12 @@
 #ifndef RWS_R_H
 
 /*
- * R's headers are C that Microsoft's compiler does not take, in two
- * places: Rcomplex is a union with a C99 complex number in it (R 4.3 and
- * later), and Rboolean an enumeration with a type given for it (R 4.5 and
- * later). Each has an older form that R still offers, and that is laid
- * out the same: a structure of two doubles, and an enumeration that is an
- * int for having none given. A C++ compiler takes R's headers as they are.
+ * Microsoft's C compiler rejects R's headers in two places: Rcomplex is a
+ * union with a C99 complex number in it (R 4.3 and later), and Rboolean is
+ * an enumeration with an explicit underlying type (R 4.5 and later). R
+ * still offers an older form of each with the same layout: a structure of
+ * two doubles, and an enumeration without an explicit type, which is an
+ * int. A C++ compiler accepts R's headers as they are.
  *
  * This works only if no header of R's is included before this one.
  */
@@ -111,9 +111,9 @@ typedef struct rws_options {
    * Single-object writes ignore this field. Promises that nested
    * environments, closures and '...' hold are left alone. A promise can
    * run any R code, which can change 'env'; what it leaves there is saved,
-   * without evaluating promises that it adds under new names. One that
-   * fails is saved unevaluated, with an R warning that names it once the
-   * file is in place. R's rws_save() does this by default.
+   * without evaluating promises that it adds under new names. A promise
+   * that fails is saved unevaluated, with an R warning that names it once
+   * the file is in place. R's rws_save() does this by default.
    */
   int force;
 } rws_options;
@@ -137,17 +137,16 @@ typedef void* (*rws_lookup_fn)(const char* name, void* data);
  * to look names up with: around dlsym() or GetProcAddress(), 'lookup' is
  * one line. 'lookup' is not called after this returns.
  *
- * The library is not built for one version of R: one build works with
- * every version of R that it supports, R 3.6 and later, and this is
- * where it adapts to the one it finds. The error for a
- * version of R that lacks something the library needs names what is
- * missing, and leaves the other functions here failing with an error of
- * their own. Of R's internals, only those that every object can need
- * under the running R are needed here, and those that rws stands in for
- * an API function of a newer R with. From R 4.6 on, that leaves none. An
- * R without one of the others makes only the objects that need it fail,
- * with an error that names it: see "Relying on R's internals" in
- * vignettes/implementation.Rmd.
+ * One build of the library works with every version of R that it
+ * supports, R 3.6 and later, and this is where it adapts to the one it
+ * finds. If the running R lacks something the library needs, the error
+ * names what is missing, and the other functions here then fail with an
+ * error of their own. Initialization needs two groups of R's internals:
+ * those that every object can need under the running R, and those that
+ * rws uses in place of an API function of a newer R. From R 4.6 on, it
+ * needs none. An R without one of the other internals makes only the
+ * objects that need it fail, with an error that names it: see "Relying
+ * on R's internals" in vignettes/implementation.Rmd.
  *
  * A function here that is called before the library is initialized also
  * fails with an R error, as long as R is initialized and a search of the
@@ -199,10 +198,10 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
  * vector naming the bindings that were created. The whole stream is read,
  * and every binding checked, before any is assigned: if reading or a check
  * fails, 'env' is left as it was. What R code run while reading does, such
- * as loading a package or a wrapper method, is not undone. Past the checks,
- * running out of memory, or in R 3.6 R code run by the rm() that removes a
- * binding to make way for one of the other kind, can still stop the load
- * with some bindings assigned.
+ * as loading a package or a wrapper method, is not undone. After the
+ * checks, two things can still stop the load with some bindings assigned:
+ * running out of memory, and in R 3.6, R code run by the rm() that removes
+ * a binding to make way for one of the other kind.
  *
  * If an object cannot be unwrapped, for example because its package is not
  * installed, the binding has what the wrapper made of it, with a warning

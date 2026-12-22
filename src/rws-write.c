@@ -714,12 +714,12 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
     if (count == 0 || count > RWS_CHUNK_LABELS)
       continue;
     size_t high = count - (count == table->count);
-    unsigned bits = 0;
+    unsigned width = 0;
     while (high != 0) {
       high >>= 1;
-      bits++;
+      width++;
     }
-    size_t cost = 32 + rws_packed_size(n, bits);
+    size_t cost = 32 + rws_packed_size(n, width);
     if (savings[j] > cost + best) {
       best = savings[j] - cost;
       threshold = 1u << j;

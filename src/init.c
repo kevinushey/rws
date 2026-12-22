@@ -193,7 +193,7 @@ static SEXP r_rws_digest(SEXP bytes)
     Rf_error("'bytes' must be a raw vector");
 
   size_t size = (size_t) XLENGTH(bytes);
-  size_t header_size = size > RWS_LENGTH_OFFSET ? RWS_BITMAP_OFFSET + RAW(bytes)[RWS_LENGTH_OFFSET] : size;
+  size_t header_size = size > RWS_LENGTH_OFFSET ? (size_t) RWS_BITMAP_OFFSET + RAW(bytes)[RWS_LENGTH_OFFSET] : size;
   if (header_size > size)
     header_size = size;
 

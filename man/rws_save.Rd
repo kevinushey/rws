@@ -17,11 +17,11 @@ rws_load(file = "workspace.rws", envir = globalenv())
 \arguments{
 \item{file}{The path of the file to write or read.}
 
-\item{envir}{The environment to save or load into. Both default to
-\code{globalenv()}. Inside a function, pass \code{envir = environment()} to
-save or load the current call's bindings. This is where base R's
-\code{\link[=load]{load()}} puts them by default. To avoid replacing existing
-variables, load into a new environment.}
+\item{envir}{The environment to save or load into, \code{globalenv()} by
+default. Inside a function, pass \code{envir = environment()} to save or
+load the current call's bindings, which is where base R's \code{\link[=load]{load()}}
+puts them by default. To avoid replacing existing variables, load
+into a new environment.}
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}
@@ -44,9 +44,9 @@ To inspect a workspace separately, load it into a new environment.
 References to the saved environment, such as the enclosing environments
 of functions defined in it, then refer to the new environment.
 
-Objects that are reachable in more than one way -- a vector bound to two
-names, a column common to two data frames, a function body used by many
-closures -- are written once, and are shared again after loading.
+An object that is reachable in more than one way is written once and is
+shared again after loading: a vector bound to two names, a column common
+to two data frames, a function body used by many closures.
 As with \code{\link[=serialize]{serialize()}} and \code{\link[=unserialize]{unserialize()}}, rws keeps compiled code,
 attribute order and the layout of environments, with the exceptions below.
 }
@@ -55,28 +55,27 @@ attribute order and the layout of environments, with the exceptions below.
 Like \code{\link[=save]{save()}}, \code{rws_save()} evaluates promises before saving them.
 For example, \code{data(x, package = "pkg")} leaves a promise to read \code{x}
 from the installed package. If only the promise were saved, using \code{x}
-after loading could fail once the package is updated or removed. The
-values can make the file larger.
+after loading could fail once the package is updated or removed.
+Saving the values can make the file larger.
 
 This applies to promises bound in \code{envir} itself, including unevaluated
 arguments if \code{envir} is the environment of a call. Promises in nested
 environments, function closures and \code{...} are saved unevaluated.
 \code{\link[=rws_write]{rws_write()}} and \code{\link[=rws_serialize]{rws_serialize()}} never evaluate promises.
 
-All of this happens before writing starts. A promise can run any code,
-so the file holds \code{envir} as the promises leave it. Promises that they
-add under new names are saved unevaluated. If one fails, \code{rws_save()}
-saves it unevaluated and warns with its name once the file is in place,
-whereas \code{\link[=save]{save()}} stops. An interrupt ends the save and leaves an
-existing file untouched.
+Evaluation happens before writing starts. A promise can run any code,
+so the file holds \code{envir} as the promises leave it, and a promise that
+they add under a new name is saved unevaluated. If a promise fails,
+\code{rws_save()} saves it unevaluated and warns with its name once the file
+is in place, whereas \code{\link[=save]{save()}} stops. An interrupt ends the save and
+leaves an existing file untouched.
 
 With \code{force = FALSE}, promises are saved unevaluated. Those that refer
 to \code{envir} are evaluated in the environment they are loaded into.
 
-rws records the functions of active bindings without calling them.
-
-When R serializes compiled code or the private state of an ALTREP
-object, it checks whether each environment it encounters is a
+rws records the function of an active binding without calling it, with
+one exception. When R serializes compiled code or the private state of
+an ALTREP object, it checks whether each environment it encounters is a
 namespace before calling the rws serialization hook. This check can
 call an active binding named \code{.__NAMESPACE__.} or an active \code{spec}
 binding in the environment that \code{.__NAMESPACE__.} refers to.
@@ -84,20 +83,20 @@ binding in the environment that \code{.__NAMESPACE__.} refers to.
 
 \section{Locked bindings}{
 
-Locked bindings stay locked.
-To allow a second load, \code{rws_load()} can replace a locked binding in
-an unlocked environment if the saved binding is also locked and both
-bindings are active or both are ordinary. This includes a lock set by
+Locked bindings stay locked. So that a file can be loaded a second
+time, \code{rws_load()} can replace a locked binding in an unlocked
+environment if the saved binding is also locked and the two are of the
+same kind, both active or both ordinary. This includes a lock set by
 the caller. The replacement is locked again immediately. An unlocked
 binding in the file cannot replace a locked binding in \code{envir}.
 }
 
 \section{Binding cells and duplicate names}{
 
-As an object, a plain evaluation frame keeps its binding cells,
-including unnamed cells and attributes on the cells. As the source
-of a workspace, \code{envir} supplies named bindings only. A cell without
-a name causes an error and cell attributes are omitted.
+Saved as an object, a plain evaluation frame keeps its binding cells,
+including unnamed cells and attributes on the cells. Saved as a
+workspace, \code{envir} supplies named bindings only: a cell without a name
+is an error, and cell attributes are omitted.
 If a name to load is already bound more than once in \code{envir},
 \code{rws_load()} stops without assigning anything.
 }
@@ -136,38 +135,40 @@ the package and load the file again.
 
 \section{What is not kept}{
 
-Compiled code is written by R's own serialization. A vector inside it is
-not shared with the rest of the file, and one that it has in it in many
-places is written for each of them, as \code{\link[=serialize]{serialize()}} writes it.
+R's own serialization writes compiled code. A vector inside the code is
+not shared with the rest of the file, and a vector that occurs in the
+code several times is written each time, as \code{\link[=serialize]{serialize()}} writes it.
 
-A pairlist with dimensions or a time span must be read at its full
+A pairlist with dimensions or a \code{tsp} attribute must be read at its full
 length so R can check those attributes. If its tail is also saved
-separately, the two copies of the tail need not be shared after loading.
+separately, the two need not share that tail after loading.
 
 A list and a copy of it with other attributes share their elements, in R
-and in a file. Where one of the two is reached from inside the other, an
-element that nothing else refers to can be written for each of them, and
-the two lists that are read then have equal elements that they do not
-share. When the list holds an environment that holds the copy, that is so
-for the elements before the environment only; when the copy holds an
-environment that holds the list, for all of them. Environments and
-elements that something else refers to as well stay shared.
+and in a file. The exception is a cycle, where one of the two is reached
+from inside the other. An element that nothing else refers to can then
+be written once for each list, and the two lists come back with equal
+elements that they do not share. If the list holds an environment that
+holds the copy, this affects only the elements before the environment.
+If the copy holds an environment that holds the list, it affects all of
+them. Environments stay shared, and so do elements that something else
+refers to as well.
 
-R's serialization also writes the global environment, and any other
-that R knows by name, by that name.
-Where \code{envir} is such an environment and compiled code has a function of
-\code{envir} in it, rather than the name of one, the code would refer to the
-environment of that name wherever it is loaded. If it is the body of a
-function or the code of a promise, the expression it was compiled from
-is written in its place, and R compiles that again when it is used.
-Compiled code that is a value, such as the result of
-\code{compiler::compile()}, stays compiled and keeps referring to the
-environment of that name.
+R's serialization writes the global environment, and any other that R
+knows by name, as that name. Suppose \code{envir} is such an environment and
+compiled code contains a function whose environment is \code{envir}, rather
+than the name of a function. Written that way, the code would refer to
+the environment of that name wherever it is loaded, not to the
+environment it is loaded into. For the body of a function or the code
+of a promise, rws therefore writes the expression that the code was
+compiled from, and R compiles it again when it is used. Compiled code
+that is a value, such as the result of \code{compiler::compile()}, stays
+compiled and keeps referring to the environment of that name.
 
-An environment whose hash table has a single chain, or is larger than
-its share of a per-stream allowance, is given a table sized for its
-bindings. The allowance is at least a million chains, or the file's
-size if larger, shared across all hashed environments in the stream.
+The reader gives an environment a hash table sized for its bindings if
+the saved table has a single chain or is larger than its share of a
+per-stream allowance. The allowance is at least a million chains, or
+the file's size if larger, shared across all hashed environments in
+the stream.
 }
 
 \section{If loading fails}{
@@ -175,15 +176,16 @@ size if larger, shared across all hashed environments in the stream.
 \code{rws_load()} reads the whole file before it assigns anything to
 \code{envir}, and then checks that it can assign every binding. If reading
 or a check fails, \code{envir} is left as it was. Reading can still load
-packages and run the methods of wrappers, and what they do is not undone.
-Those methods see \code{envir} as it was before the load. One that fails
-seldom makes the load fail: see Class-specific serialization.
-Past the checks, two things can still stop the assignments partway,
-leaving the bindings assigned before the error: running out of
-memory, and, in R 3.6, R code run by the \code{rm()} call that removes a
-binding to make way for one of the other kind (active or ordinary),
-if it changes \code{envir} so that a later binding can no longer be
-assigned.
+packages and run the methods of wrappers, and what they do is not
+undone. Those methods see \code{envir} as it was before the load. One that
+fails seldom makes the load fail: see Class-specific serialization.
+
+After the checks, two things can still stop the assignments partway
+and leave the bindings assigned before the error. One is running out
+of memory. The other is specific to R 3.6, where rws calls \code{rm()} to
+remove a binding that one of the other kind (active or ordinary) is to
+replace. R code run by that call can change \code{envir} so that a later
+binding can no longer be assigned.
 }
 
 \section{Replacing files}{
@@ -193,13 +195,15 @@ destination directory and rename it into place. The directory must
 be writable and, on POSIX, readable for the durability sync. If the file
 has other hard links, those names still refer to the old file.
 A save that fails or is interrupted before replacement leaves the
-existing file untouched. While it writes, a compressed save looks for
-an interrupt, such as Ctrl-C, without running R's event handlers, and
-an uncompressed save does not look. So an interrupt that a front end
-notes only through those handlers, as Rgui does for its Stop button, a
-limit set with \code{\link[=setTimeLimit]{setTimeLimit()}}, and an interrupt during an
-uncompressed save usually take effect only once the new file is in
-place.
+existing file untouched.
+
+While it writes, a compressed save checks for an interrupt, such as
+Ctrl-C, without running R's event handlers. An uncompressed save does
+not check. Three kinds of interrupt therefore usually take effect only
+once the new file is in place: one that a front end records only
+through those handlers, as Rgui does for its Stop button; a limit set
+with \code{\link[=setTimeLimit]{setTimeLimit()}}; and any interrupt during an uncompressed save.
+
 On POSIX, rws syncs the temporary file before replacement, then syncs
 the directory. If that last sync fails, it warns that the new file is
 in place but its survival after a crash is uncertain.
@@ -217,23 +221,34 @@ Compression needs some memory of its own. If rws fails to allocate
 it, \code{rws_save()} and \code{rws_write()} start again without compression,
 with the same file as their destination, and warn once the file is in
 place. Methods registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} can then run
-twice. Zstandard can also lack memory for a block, which is then
-stored as it is, without a warning.
+twice. \code{rws_serialize()} does not start again. Zstandard can also lack
+memory for a block, which is then stored as it is, without a warning.
 
 An error from R's own allocations, such as reaching \code{\link[=mem.maxVSize]{mem.maxVSize()}},
-ends the save, and \code{rws_serialize()} does not start again. All modes
-need memory for each distinct string and shared object, so a
-workspace with millions of them can still fail to save. The existing
-file is then left untouched.
+ends the save. All modes need memory for each distinct string and
+shared object, so a workspace with millions of them can still fail to
+save. The existing file is then left untouched.
 }
 
 \section{Format compatibility}{
 
-The file format is stable from rws 0.3.0 on.
-This build reads and writes only format 1, even with compression off.
-It rejects other format versions, and does not support files or raw
-vectors from earlier development builds, even if their version is 1.
-The reader checks the header before restoring any workspace bindings.
+The file format is stable from rws 0.3.0 on. Files and raw vectors
+written by rws 0.3.0 or a later release, in any compression mode, will
+be readable by every release after the one that wrote them. This
+covers restored values and documented sharing and binding behavior on
+supported platforms. Objects that rely on R's own serialization,
+packages or registered wrappers still require compatible versions of
+those dependencies.
+
+The guarantee excludes development builds. A build older than 0.3.0
+wrote a format that this one may not read: files and raw vectors from
+those builds are not supported, even if their version is 1.
+
+This build reads and writes only format 1, even with compression off,
+and rejects other format versions. The reader checks the header before
+restoring any workspace bindings. An older reader can reject a newer
+format or an unknown required feature. Writers may change compression
+choices and produce different bytes for the same object.
 
 A file or raw vector must contain exactly one stream. Each stream ends
 with a 64-bit checksum (XXH64) of all of its bytes. Readers reject
@@ -243,24 +258,11 @@ it is decoded. A file is hashed as it is read and checked at the end,
 before \code{rws_load()} assigns any bindings. The checksum detects
 accidental damage, such as an interrupted copy, not deliberate changes.
 
-Files and raw vectors written by rws 0.3.0 or a later release, in
-any compression mode, will be readable by every release after the
-one that wrote them. This covers restored values and documented
-sharing and binding behavior on supported platforms. It excludes
-development builds, and a build older than 0.3.0 wrote a format
-that this one may not read. Objects that rely on R's own
-serialization, packages or registered wrappers still require
-compatible versions of those dependencies.
-
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding
 to nearest: a build that evaluates expressions in extended precision
 does not write them and cannot read them. Use \code{compress = FALSE} to
 exchange files with such a build.
-
-An older reader can reject a newer format or an unknown required
-feature. Writers may change compression choices and produce different
-bytes for the same object.
 }
 
 \section{Compression}{
@@ -273,20 +275,20 @@ size of a file or raw vector.
 reuses successful choices on similar blocks and samples vectors
 to find repeated data and transposed matrices. It skips extra
 passes to handle outliers or split blocks.
-\item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside outliers or
-splitting a block into smaller ranges can save space. It samples
-numeric blocks to decide when to try storing differences between
-successive integers or aligning packed values to whole bytes.
+\item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside
+outliers or splitting a block into smaller ranges can save space. It
+samples numeric blocks to decide when to try storing differences
+between successive integers or aligning packed values to whole bytes.
 It looks for doubles produced by multiplying integers by a common
-factor or dividing by a small integer, and for doubles that are all
-single-precision floats, as read from netCDF files and rasters,
-which it can store as 32-bit floats. For an array of such floats, it
-samples whether a later dimension changes less than the first, and
-stores the differences along it if so. It also tries grouping short
-numeric vectors in lists of records. It looks for columns derived
-from earlier columns, rows shared by data frames and selections
-of rows or columns from an earlier matrix. On long columns it
-samples values to decide when to try predictions from nearby
+factor or dividing by a small integer. It also looks for doubles that
+are all single-precision floats, as read from netCDF files and
+rasters, which it can store as 32-bit floats. For an array of such
+floats, it samples whether a later dimension changes less than the
+first, and stores the differences along it if so. It tries grouping
+short numeric vectors in lists of records. It looks for columns
+derived from earlier columns, rows shared by data frames and
+selections of rows or columns from an earlier matrix. On long columns
+it samples values to decide when to try predictions from nearby
 values or earlier columns.
 \item \code{"compact"} compares encodings on each numeric block and tries
 additional methods, including linear prediction from earlier columns,
@@ -295,24 +297,10 @@ It can take much longer to write and use more memory when writing
 and reading.
 }
 
-The extra searches can cost time even when they save no space.
-With the balanced defaults, numeric prediction can use up to 4 MiB
-of column history when writing and 20 MiB when reading.
-In compact mode, the limit of 40 MiB for writing or reading
-already includes this history. In both modes, derived columns
-and selections can use another 72 MiB, or up to 152 MiB when
-loading a file that refers beyond the first 24 MiB of a vector.
-A save copies this extra history only for columns written before it runs
-other code, such as a method registered with
-\code{\link[=rws_register_wrapper]{rws_register_wrapper()}} or R's own serialization of a compiled
-function. A load copies it only from where it first gives
-something it has read to other code, such as an unwrap method or R's own
-unserialization of an object that refers to others, as a compiled
-function can.
-
-Compact mode can also code a column of a data frame from the columns
-before it. For that it copies recent vectors as it writes them, up to
-another 48 MiB. Reading a file that uses this takes as much.
+The extra searches can cost time even when they save no space. Savings
+depend on the data. The modes use Zstandard level 1. For eligible text
+and metadata, \code{"compact"} can also try level 6 with or without a text
+prefix. It keeps the smaller result.
 
 All three compressed modes can store the data of two independent
 vectors once if their types and bytes match. The vectors remain
@@ -322,22 +310,39 @@ skip the contents of a \code{data.table}, whose columns can change by
 reference. Repeated references to the same object still share it.
 
 For tall integer and double matrices, balanced and compact modes can
-store sorted rows and an index that restores the original order. This can save
-space in fitted models. Comparing the two layouts takes extra time
-even when the ordinary layout wins. Balanced mode skips sorting if
+store sorted rows and an index that restores the original order. This
+can save space in fitted models. Comparing the two layouts takes extra
+time even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value.
-For the QR matrix of a linear model, they can instead store the
-predictors it was computed from and repeat the computation when reading.
-Finding out how can take several times as long as the computation did.
+For the QR matrix of a linear model, both modes can instead store the
+predictors it was computed from and repeat the computation when
+reading. Finding the steps of the computation can take several times as
+long as the computation did.
 
-Savings depend on the data. The modes use Zstandard level 1.
-For eligible text and metadata, \code{"compact"} can also try level 6
-with or without a text prefix. It keeps the smaller result.
+Some searches keep a history of earlier columns, which takes memory.
+With the balanced defaults, numeric prediction can use up to 4 MiB of
+column history when writing and 20 MiB when reading.
+In compact mode, the limit of 40 MiB for writing or reading
+already includes this history. In both modes, derived columns
+and selections can use another 72 MiB, or up to 152 MiB when
+loading a file that refers beyond the first 24 MiB of a vector.
+rws copies this extra history only when other code could change the
+vectors it refers to. A save copies it only for columns written before
+it runs other code, such as a method registered with
+\code{\link[=rws_register_wrapper]{rws_register_wrapper()}} or R's own serialization of a compiled
+function. A load copies it only from where it first gives something it
+has read to other code, such as an unwrap method or R's own
+unserialization of an object that refers to others, as a compiled
+function can.
+
+Compact mode can also code a column of a data frame from the columns
+before it. For that it copies recent vectors as it writes them, up to
+another 48 MiB. Reading a file that uses this takes as much.
 
 Readers detect compression automatically. Using \code{"none"} avoids
 features such as packed ratios and matrix row dictionaries. Repeated
 names, unnamed cells, attributes on binding cells and interrupted
-promises can still require features of a newer reader.
+promises can still require features that an older reader lacks.
 }
 
 \examples{

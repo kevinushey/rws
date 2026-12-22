@@ -16,10 +16,16 @@ endif()
 if(_rws_is_top_level AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
   add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
-  # gcc's optimizer guesses at these, each version differently, and is wrong
-  # about found[] in src/rws-contexts.c.
+  # Neither -Wall nor -Wextra has these, which look for mistakes and not style.
+  add_compile_options(-Wshadow)
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-Wlogical-op -Wduplicated-cond)
+
+    # gcc's optimizer guesses at these, each version differently, and is wrong
+    # about found[] in src/rws-contexts.c.
     add_compile_options(-Wno-error=maybe-uninitialized)
+  else()
+    add_compile_options(-Wshorten-64-to-32)
   endif()
 endif()
 

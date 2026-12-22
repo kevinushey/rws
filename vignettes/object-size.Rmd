@@ -46,9 +46,9 @@ identical(coef(models$inline), coef(models$helper))
 
 To see the difference, compare what `object.size()` reports with
 the number of bytes rws writes. We'll leave compression off so we
-can account for the bytes directly. For a large object, you can
-use `rws_write(..., compress = FALSE)` and `file.size()` to make the same measurement
-without holding all the serialized bytes in memory.
+can account for the bytes directly. For a large object, you can make
+the same measurement with `rws_write(..., compress = FALSE)` and
+`file.size()`, without holding all the serialized bytes in memory.
 
 ```{r sizes}
 bytes <- function(x) length(rws_serialize(x, compress = FALSE))
@@ -99,8 +99,8 @@ put us back where we started.
 
 When saving a single object, rws records the global environment by
 name. A reference to it will lead to the global environment of the
-session that reads the file. Calling `rws_save()` on the global
-environment explicitly saves its contents.
+session that reads the file. To save the contents of the global
+environment, call `rws_save()` on it.
 
 ## Check the smaller fit
 
