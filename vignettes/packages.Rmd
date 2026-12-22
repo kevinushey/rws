@@ -193,12 +193,10 @@ Treat the values passed to both methods as read-only. Other objects
 may still refer to the same environments or external pointers while
 the workspace is being saved or restored.
 
-rws supports wrappers that keep to a few rules, and doesn't try to cope
-with ones that don't. The list is an ordinary variable, not an active
-binding. Your package has one pair of methods for a class, wherever it
-gives them. `unwrap(wrap(x))` returns an object that can replace `x` in a
-new session. The help page of `rws_register_wrapper()` has the full
-list under "What rws expects of a wrapper".
+Keep to that shape: a plain list of plain functions, where
+`unwrap(wrap(x))` can replace `x` in a new session. rws doesn't try to
+cope with anything more elaborate. The help page of
+`rws_register_wrapper()` lists the requirements.
 
 You can also register a pair with `rws_register_wrapper()`, for a class
 in your own session or to replace what a package declares. See its help
