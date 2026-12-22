@@ -1203,6 +1203,8 @@ typedef struct qr_work {
   double* trial;        /* n_sample: a replayed column */
   double* best;         /* columns: scalars */
   double* delta;        /* columns */
+  double* last_t;       /* columns: the scalars of the round before */
+  double* next_t;       /* columns */
   least_squares squares;
   bool factored;        /* whether 'squares' has the sample: see find_scalars() */
 
@@ -1257,6 +1259,8 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->trial = carve(base, &used, sample, sizeof(double));
   work->best = carve(base, &used, columns, sizeof(double));
   work->delta = carve(base, &used, columns, sizeof(double));
+  work->last_t = carve(base, &used, columns, sizeof(double));
+  work->next_t = carve(base, &used, columns, sizeof(double));
   work->kept[0] = carve(base, &used, columns, sizeof(double));
   work->kept[1] = carve(base, &used, columns, sizeof(double));
   work->top = carve(base, &used, columns, sizeof(double));
@@ -1773,7 +1777,16 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
 
     solve(&work->squares, k, work->b, work->delta);
     for (size_t l = 0; l < k; l++)
-      t[l] -= work->delta[l];
+      work->next_t[l] = t[l] - work->delta[l];
+
+    /* A round depends on nothing but its scalars, so once they are those
+       of this round or the one before, every later round repeats one that
+       has been counted. */
+    size_t size = k * sizeof(double);
+    if (memcmp(work->next_t, t, size) == 0 || (round > 0 && memcmp(work->next_t, work->last_t, size) == 0))
+      break;
+    memcpy(work->last_t, t, size);
+    memcpy(t, work->next_t, size);
   }
   memcpy(t, work->best, k * sizeof(double));
   if (fewest == 0 || k == 0)
