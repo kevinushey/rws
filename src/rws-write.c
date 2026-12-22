@@ -3744,6 +3744,9 @@ static SEXP wrap_object(rws_writer* w, SEXP x, R_xlen_t index)
   SEXP class = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
   rws_note_failure(w->wrapper_failures, w->variable, class, value);
   UNPROTECT(1);
+
+  /* it can have loaded a package before it failed */
+  find_wrappers(w);
   return NULL;
 }
 

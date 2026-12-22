@@ -81,11 +81,12 @@ static void discard(const char* text, int length, int stream)
 #define CONS_LIMIT_ERROR "cons memory limit"
 
 /*
- * The reader asks the rws package for the method of each wrapped object
- * (init_wrappers() in src/rws-read.c). The package is not installed here,
- * where its namespace would load a second copy of rws's C code, so without
- * this stand-in the reader rejects any stream with wrapped objects before
- * reading it. Its methods return what a wrapped object holds.
+ * The reader asks the rws package for the method of a wrapped object that
+ * no package declares one for (rws_find_unwrap() in src/rws-wrappers.c).
+ * The package is not installed here, where its namespace would load a
+ * second copy of rws's C code, so without this stand-in the reader rejects
+ * any stream with wrapped objects before reading it. Its methods return
+ * what a wrapped object holds.
  */
 #define STAND_IN_NAMESPACE \
   "local({" \

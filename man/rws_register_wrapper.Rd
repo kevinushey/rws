@@ -82,8 +82,9 @@ in its \code{DESCRIPTION}. rws looks for the list in each loaded namespace
 when it writes, and in the package that the file names when it reads.
 This also works in programs that use rws as a C library, such as
 RStudio, whether or not the rws package is installed. Anything other
-than a named list is ignored, so check that an object of the class
-survives \code{rws_unserialize(rws_serialize(x))}.
+than a named list is ignored, and so is a list that cannot be evaluated,
+so check that an object of the class survives
+\code{rws_unserialize(rws_serialize(x))}.
 
 Declare wrappers only for classes that your package defines. If two
 loaded packages declare the same class, either can be used.
@@ -93,7 +94,9 @@ loaded packages declare the same class, either can be used.
 
 rws uses terra's \code{wrap()} and \code{unwrap()} methods for
 \code{SpatRaster}, \code{SpatVector}, \code{SpatExtent}, \code{SpatRasterDataset} and
-\code{SpatRasterCollection} where available. A packed raster can still
+\code{SpatRasterCollection}. None of them keeps its data without one, so if
+the installed version of terra has no method for a class, that counts
+as a wrapper that fails. A packed raster can still
 depend on its source files. Depending on the version of terra,
 packing a \code{SpatRaster} can drop the units of all layers if any layer
 has no unit. It can also omit custom R attributes. Save any that
@@ -102,7 +105,8 @@ you need alongside the raster, for example in a list with
 
 Defaults become available when the corresponding namespace loads.
 When writing, a registration takes precedence over a declaration for the
-same class, and either of them over a default. Removing a registration
+same class, and either of them over a default. If one package does both
+for a class, its declaration is used. Removing a registration
 with \code{rws_unregister_wrapper()} brings back what it replaced. An object
 is always read with a wrapper from the same package as the one that
 wrote it.

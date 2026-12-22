@@ -120,6 +120,10 @@ loads what \code{wrap} made of the object, which can still be unwrapped by
 hand, for example with \code{terra::unwrap()}. Both warn with the name of the
 variable once the file or the variables are in place. \code{\link[=rws_write]{rws_write()}},
 \code{\link[=rws_read]{rws_read()}} and the functions for raw vectors stop with an error.
+
+A function, a promise or another environment can need an environment
+that could not be unwrapped. It gets an empty one instead, which has what
+\code{wrap} made of the original as \code{.rws_wrapped}.
 }
 
 \section{What is not kept}{
@@ -164,8 +168,8 @@ size if larger, shared across all hashed environments in the stream.
 \code{envir}, and then checks that it can assign every binding. If reading
 or a check fails, \code{envir} is left as it was. Reading can still load
 packages and run the methods of wrappers, and what they do is not undone.
-A wrapper that fails is not an error here: see Class-specific
-serialization. Those methods see \code{envir} as it was before the load.
+Those methods see \code{envir} as it was before the load. One that fails does
+not make the load fail: see Class-specific serialization.
 Past the checks, two things can still stop the assignments partway,
 leaving the bindings assigned before the error: running out of
 memory, and, in R 3.6, R code run by the \code{rm()} call that removes a

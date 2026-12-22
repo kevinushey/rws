@@ -53,6 +53,10 @@ loads what \code{wrap} made of the object, which can still be unwrapped by
 hand, for example with \code{terra::unwrap()}. Both warn with the name of the
 variable once the file or the variables are in place. \code{\link[=rws_write]{rws_write()}},
 \code{\link[=rws_read]{rws_read()}} and the functions for raw vectors stop with an error.
+
+A function, a promise or another environment can need an environment
+that could not be unwrapped. It gets an empty one instead, which has what
+\code{wrap} made of the original as \code{.rws_wrapped}.
 }
 
 \section{Replacing files}{

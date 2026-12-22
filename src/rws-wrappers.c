@@ -5,7 +5,8 @@
  * that can be serialized of an object that cannot, and 'unwrap' makes the
  * object of it again. The writer takes the first that there is of
  *
- *  - those registered with rws_register_wrapper(), in the R package;
+ *  - those registered with rws_register_wrapper(), in the R package,
+ *    unless by a package that also declares one for the class;
  *  - those that a loaded package declares in its namespace, in a list
  *    named '.rws_wrappers';
  *  - those below, for packages that have such functions and declare none.
@@ -15,7 +16,9 @@
  *
  * The file names the class and the package that the wrapper is from, which
  * is rws for those below. The reader looks there and nowhere else, since
- * what another package makes of the same class can be quite different.
+ * what another package makes of the same class can be quite different. Nor
+ * can the file say which of two wrappers of one package it was, so there
+ * the declared one is always used.
  */
 
 static const struct {
@@ -53,6 +56,38 @@ static SEXP value_in(SEXP env, const char* name)
   return rws_has_binding(sym, env) ? Rf_eval(sym, env) : R_NilValue;
 }
 
+typedef struct lookup {
+  SEXP sym;
+  SEXP env;
+} lookup;
+
+static SEXP evaluate(void* data)
+{
+  lookup* call = data;
+  return Rf_eval(call->sym, call->env);
+}
+
+/* The same for the writer, which looks at every loaded package whatever it
+   writes. A lazily loaded value fails if the package was installed again
+   since, for one, and that must not keep other objects from being saved. */
+static SEXP value_or_null(SEXP env, const char* name)
+{
+  SEXP sym = Rf_install(name);
+  if (!rws_has_binding(sym, env))
+    return R_NilValue;
+
+  /* a handler costs more than the rest of the search */
+  rws_binding binding;
+  rws_get_binding(sym, env, &binding);
+  if (binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED)
+    return Rf_eval(sym, env);
+
+  lookup call = { sym, env };
+  bool failed;
+  SEXP value = rws_try(evaluate, &call, &failed);
+  return failed ? R_NilValue : value;
+}
+
 /* The function called 'name' in a list of them, or R_NilValue. */
 static SEXP function_in(SEXP list, const char* name)
 {
@@ -70,21 +105,31 @@ static SEXP function_in(SEXP list, const char* name)
   return R_NilValue;
 }
 
-/* The wrappers that a package declares, or R_NilValue. An error here would
-   keep every workspace from being saved while the package is loaded, so
-   anything but a named list is taken for no declaration. */
-static SEXP declared_in(SEXP ns)
-{
-  SEXP declared = value_in(ns, ".rws_wrappers");
-  bool usable = TYPEOF(declared) == VECSXP &&
-    TYPEOF(Rf_getAttrib(declared, R_NamesSymbol)) == STRSXP;
-  return usable ? declared : R_NilValue;
-}
-
 /* Names are compared as R compares strings, whatever their encodings. */
 static bool same_string(SEXP x, SEXP y)
 {
   return R_compute_identical(x, y, 0);
+}
+
+/* What 'declared', the value of a package's '.rws_wrappers', has for
+   'class', or R_NilValue. Anything but a named list declares nothing. */
+static SEXP declared_for(SEXP declared, SEXP class)
+{
+  if (TYPEOF(declared) != VECSXP)
+    return R_NilValue;
+
+  SEXP names = PROTECT(Rf_getAttrib(declared, R_NamesSymbol));
+  SEXP methods = R_NilValue;
+  if (TYPEOF(names) == STRSXP) {
+    for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
+      if (same_string(STRING_ELT(names, i), class)) {
+        methods = VECTOR_ELT(declared, i);
+        break;
+      }
+    }
+  }
+  UNPROTECT(1);
+  return methods;
 }
 
 /* ---- for the writer ---- */
@@ -153,15 +198,36 @@ static void add_wrapper(wrapper_list* list, SEXP class, SEXP wrapper)
   list->count++;
 }
 
-static void add_wrappers(wrapper_list* list, SEXP wrappers)
+/* Whether the package that registered 'wrapper' also declares one. */
+static bool declares_too(SEXP wrapper, SEXP class)
+{
+  SEXP package = STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0);
+  if (CHAR(package)[0] == '\0')
+    return false;
+
+  SEXP ns = rws_r.registered_namespace(Rf_translateChar(package));
+  if (ns == R_NilValue)
+    return false;
+
+  SEXP declared = PROTECT(value_or_null(ns, ".rws_wrappers"));
+  bool found = declared_for(declared, class) != R_NilValue;
+  UNPROTECT(1);
+  return found;
+}
+
+/* Those of an earlier search of this write, or of the registry. */
+static void add_wrappers(wrapper_list* list, SEXP wrappers, bool registered)
 {
   if (TYPEOF(wrappers) != VECSXP || XLENGTH(wrappers) == 0)
     return;
 
   SEXP names = PROTECT(Rf_getAttrib(wrappers, R_NamesSymbol));
-  for (R_xlen_t i = 0; i < XLENGTH(wrappers); i++)
-    if (!has_wrapper(list, STRING_ELT(names, i)))
-      add_wrapper(list, STRING_ELT(names, i), VECTOR_ELT(wrappers, i));
+  for (R_xlen_t i = 0; i < XLENGTH(wrappers); i++) {
+    SEXP class = STRING_ELT(names, i);
+    SEXP wrapper = VECTOR_ELT(wrappers, i);
+    if (!has_wrapper(list, class) && !(registered && declares_too(wrapper, class)))
+      add_wrapper(list, class, wrapper);
+  }
   UNPROTECT(1);
 }
 
@@ -178,23 +244,24 @@ static SEXP new_wrapper(SEXP package, SEXP wrap, SEXP unwrap)
 
 static void add_declared(wrapper_list* list, SEXP package, SEXP ns)
 {
-  SEXP declared = PROTECT(declared_in(ns));
-  if (declared != R_NilValue) {
-    SEXP names = PROTECT(Rf_getAttrib(declared, R_NamesSymbol));
+  SEXP declared = PROTECT(value_or_null(ns, ".rws_wrappers"));
+  SEXP names = PROTECT(TYPEOF(declared) == VECSXP ? Rf_getAttrib(declared, R_NamesSymbol) : R_NilValue);
+  if (TYPEOF(names) == STRSXP) {
     for (R_xlen_t i = 0; i < XLENGTH(declared); i++) {
-      if (has_wrapper(list, STRING_ELT(names, i)))
+      /* a file with no name for the class could not be read */
+      SEXP class = STRING_ELT(names, i);
+      if (class == NA_STRING || CHAR(class)[0] == '\0' || has_wrapper(list, class))
         continue;
 
       /* one without its functions fails when an object needs it */
       SEXP methods = VECTOR_ELT(declared, i);
       SEXP wrapper = new_wrapper(package, function_in(methods, "wrap"), function_in(methods, "unwrap"));
       PROTECT(wrapper);
-      add_wrapper(list, STRING_ELT(names, i), wrapper);
+      add_wrapper(list, class, wrapper);
       UNPROTECT(1);
     }
-    UNPROTECT(1);
   }
-  UNPROTECT(1);
+  UNPROTECT(2);
 }
 
 static void add_provided(wrapper_list* list)
@@ -207,8 +274,8 @@ static void add_provided(wrapper_list* list)
     SEXP class = PROTECT(Rf_mkCharLenCE(provided[i].class, (int) strlen(provided[i].class), CE_NATIVE));
     if (!has_wrapper(list, class)) {
       SEXP package = PROTECT(Rf_mkCharLenCE("rws", 3, CE_NATIVE));
-      SEXP wrap = PROTECT(value_in(ns, "wrap"));
-      SEXP unwrap = PROTECT(value_in(ns, "unwrap"));
+      SEXP wrap = PROTECT(value_or_null(ns, "wrap"));
+      SEXP unwrap = PROTECT(value_or_null(ns, "unwrap"));
       SEXP wrapper = PROTECT(new_wrapper(package, wrap, unwrap));
       add_wrapper(list, class, wrapper);
       UNPROTECT(4);
@@ -223,8 +290,8 @@ SEXP rws_collect_wrappers(SEXP previous, SEXP registered, SEXP namespaces)
   R_ProtectWithIndex(list.names, &list.names_index);
   R_ProtectWithIndex(list.wrappers, &list.wrappers_index);
 
-  add_wrappers(&list, previous);
-  add_wrappers(&list, registered);
+  add_wrappers(&list, previous, false);
+  add_wrappers(&list, registered, true);
   for (R_xlen_t i = 0; i < XLENGTH(namespaces); i++) {
     SEXP name = STRING_ELT(namespaces, i);
     SEXP ns = rws_r.registered_namespace(Rf_translateChar(name));
@@ -274,18 +341,8 @@ SEXP rws_package_unwrap(SEXP class, SEXP package)
     return R_NilValue;
 
   SEXP ns = PROTECT(load_namespace(Rf_translateChar(package)));
-  SEXP declared = PROTECT(declared_in(ns));
-  SEXP unwrap = R_NilValue;
-  if (declared != R_NilValue) {
-    SEXP names = PROTECT(Rf_getAttrib(declared, R_NamesSymbol));
-    for (R_xlen_t i = 0; i < XLENGTH(declared); i++) {
-      if (same_string(STRING_ELT(names, i), class)) {
-        unwrap = function_in(VECTOR_ELT(declared, i), "unwrap");
-        break;
-      }
-    }
-    UNPROTECT(1);
-  }
+  SEXP declared = PROTECT(value_in(ns, ".rws_wrappers"));
+  SEXP unwrap = function_in(declared_for(declared, class), "unwrap");
   UNPROTECT(2);
   return unwrap;
 }

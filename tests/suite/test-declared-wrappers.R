@@ -39,6 +39,8 @@ test_that("a package that knows nothing of rws can declare its wrappers", {
   dir.create(lib)
   file <- tempfile()
   on.exit(unlink(c(lib, file), recursive = TRUE))
+  # R CMD check sets it to a file that R 3.6 looks for in the wrong directory
+  scope_envvars("R_TESTS")
   args <- c("CMD", "INSTALL", "--no-byte-compile", "-l", shQuote(lib), "fixtures/rwsdeclared")
   expect_identical(system2(file.path(R.home("bin"), "R"), args), 0L)
 
@@ -101,6 +103,48 @@ test_that("a wrapper that is registered comes before one that is declared", {
   expect_identical(roundtrip(item(1)), "declared")
 })
 
+test_that("a package that also registers its wrapper is read as it was written", {
+  # as one can that is to work with versions of rws that knew no declarations
+  ns <- local_namespace("rwsalpha", declare(function(x) "declared", function(x) paste(x, "here")))
+  register <- quote(register("rws_item", function(x) "registered", identity))
+  eval(register, list(register = rws_register_wrapper), ns)
+  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
+  expect_identical(rws:::wrapper_registry$registered$rws_item$package, "rwsalpha")
+
+  bytes <- rws_serialize(item(1))
+  expect_identical(rws_unserialize(bytes), "declared here")
+  rws_unregister_wrapper("rws_item")
+  expect_identical(rws_unserialize(bytes), "declared here")
+
+  # a class that it does not declare
+  register[[2L]] <- "rws_other"
+  eval(register, list(register = rws_register_wrapper), ns)
+  on.exit(rws_unregister_wrapper("rws_other"), add = TRUE)
+  expect_identical(roundtrip(item(1, "rws_other")), "registered")
+})
+
+test_that("a class that terra has no method for is one whose wrapper fails", {
+  skip_if("terra" %in% loadedNamespaces(), "terra is loaded")
+
+  # terra before 1.8-5 has none for SpatExtent, which plain serialization
+  # would restore without its data
+  wrap <- function(x) if (inherits(x, "SpatRaster")) unclass(x) else stop("no method")
+  local_namespace("terra", list(wrap = wrap, unwrap = function(x) list("unwrap", x)))
+  expect_error(rws_serialize(item(1, "SpatExtent")), "no method")
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  result <- catch_warnings(rws_save(file, list2env(list(
+    extent = item(1, "SpatExtent"),
+    raster = item(1, "SpatRaster")
+  ))))
+  expect_match(result$warnings, "class 'SpatExtent' in 'extent', so it was saved as it is: no method")
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$extent, item(1, "SpatExtent"))
+  expect_identical(target$raster, list("unwrap", list(1)))
+})
+
 test_that("a package that declares wrappers for terra's classes replaces those of rws", {
   skip_if("terra" %in% loadedNamespaces(), "terra is loaded")
 
@@ -158,6 +202,53 @@ test_that("anything but a named list of functions is not a declaration", {
   }
 })
 
+test_that("a declaration without the name of a class is passed over", {
+  pair <- list(wrap = function(x) "wrapped", unwrap = identity)
+  wrappers <- setNames(list(pair, pair, pair), c("", "rws_item", NA))
+  local_namespace("rwsalpha", list(.rws_wrappers = wrappers))
+
+  # the reader takes neither for the class of a wrapped object
+  for (class in c("", NA)) {
+    x <- item(1, class)
+    expect_identical(roundtrip(x), x)
+  }
+  expect_identical(roundtrip(item(1)), "wrapped")
+})
+
+test_that("a declaration that cannot be evaluated costs only its own objects", {
+  fail <- function() stop("lazy-load database is corrupt")
+  ns <- local_namespace("rwsalpha", list(fail = fail))
+  local_namespace("rwsbeta", declare(function(x) "found", identity, "rws_other"))
+  x <- item(1)
+  bytes <- rws_serialize(x)
+  ns$.rws_wrappers <- declare(function(x) "wrapped", identity)$.rws_wrappers
+  wrapped <- rws_serialize(x)
+
+  check <- function() {
+    expect_identical(rws_serialize(x), bytes)
+    expect_identical(roundtrip(item(1, "rws_other")), "found")
+    # what needs it says why it cannot be read
+    expect_error(rws_unserialize(wrapped), "lazy-load database is corrupt")
+  }
+  rm(".rws_wrappers", envir = ns)
+  delayedAssign(".rws_wrappers", fail(), ns, ns)
+  check()
+  rm(".rws_wrappers", envir = ns)
+  makeActiveBinding(".rws_wrappers", global_fn(fail), ns)
+  check()
+
+  # one that can is evaluated, and only once
+  count <- 0L
+  rm(".rws_wrappers", envir = ns)
+  delayedAssign(".rws_wrappers", {
+    count <- count + 1L
+    declare(function(x) "wrapped", identity)$.rws_wrappers
+  }, environment(), ns)
+  expect_identical(roundtrip(x), "wrapped")
+  expect_identical(roundtrip(x), "wrapped")
+  expect_identical(count, 1L)
+})
+
 test_that("a file whose package declares the wrapper no longer cannot be read", {
   ns <- local_namespace("rwsalpha", declare(unclass, identity))
   bytes <- rws_serialize(item(1))
@@ -168,8 +259,15 @@ test_that("a file whose package declares the wrapper no longer cannot be read", 
 })
 
 test_that("an object that cannot be wrapped does not cost a workspace the rest", {
-  wrap <- function(x) if (is.null(x[[1L]])) stop("dead pointer") else x[[1L]]
-  local_namespace("rwsalpha", declare(wrap, function(value) item(value)))
+  dead <- 0L
+  wrap <- function(x) {
+    if (is.null(x[[1L]])) {
+      dead <<- dead + 1L
+      stop("dead pointer")
+    }
+    x[[1L]]
+  }
+  local_namespace("rwsalpha", declare(wrap, function(value) item(value * 10)))
   workspace <- list2env(list(a = 1, dead = item(NULL), good = item(2), nested = list(item(NULL), 3)))
 
   file <- tempfile()
@@ -185,12 +283,21 @@ test_that("an object that cannot be wrapped does not cost a workspace the rest",
     )
     target <- new.env()
     expect_silent(rws_load(file, target))
-    expect_identical(mget(ls(workspace), target), mget(ls(workspace), workspace))
+    expect_identical(target$a, 1)
+    expect_identical(target$dead, workspace$dead)
+    expect_identical(target$nested, workspace$nested)
+    # comes after one that failed
+    expect_identical(target$good, item(20))
   }
 
-  # once it is in place, and with the wrapper called once for an object
-  # that is reached again
+  # once for an object that is reached again
   workspace$again <- workspace$dead
+  dead <- 0L
+  result <- catch_warnings(rws_save(file, workspace))
+  expect_identical(dead, 2L)
+  expect_identical(sub(".* in '(.*)', so .*", "\\1", result$warnings), c("again", "nested"))
+
+  # the file is in place before a warning can become an error
   old <- options(warn = 2)
   on.exit(options(old), add = TRUE)
   unlink(file)
@@ -245,6 +352,149 @@ test_that("an object that cannot be unwrapped does not cost a workspace the rest
   check("no wrapper registered")
   drop_namespace("rwsalpha")
   check("rwsalpha")
+})
+
+test_that("a wrap method that fails can have loaded a package that others need", {
+  on.exit(drop_namespace("rwsbeta"))
+  wrap <- function(x) {
+    local_namespace("rwsbeta", declare(function(x) "found", identity, "rws_other"), globalenv())
+    stop("but not this")
+  }
+  local_namespace("rwsalpha", declare(wrap, identity))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+
+  # one inside of what it fails for, and one after it
+  first <- structure(list(item(1, "rws_other")), class = "rws_item")
+  result <- catch_warnings(rws_save(file, list2env(list(a = first, b = item(1, "rws_other")))))
+  expect_match(result$warnings, "in 'a', so it was saved as it is: but not this")
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$a, structure(list("found"), class = "rws_item"))
+  expect_identical(target$b, "found")
+})
+
+test_that("an environment that cannot be unwrapped leaves what is evaluated in it", {
+  wrap <- function(x) list(k = get("k", x))
+  broken <- TRUE
+  unwrap <- function(value) {
+    if (broken)
+      stop("not now")
+    structure(list2env(value, parent = globalenv()), class = "rws_item")
+  }
+  local_namespace("rwsalpha", declare(wrap, unwrap))
+
+  e <- structure(list2env(list(k = 1), parent = globalenv()), class = "rws_item")
+  fun <- eval(quote(function() k), e)
+  promises <- new.env(parent = emptyenv())
+  delayedAssign("delayed", k, e, promises)
+  delayedAssign("forced", k, e, promises)
+  force(promises$forced)
+  # an unnamed cell has the frame written with its promises as they are
+  frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
+  delayedAssign("delayed", k, e, frame)
+  delayedAssign("forced", k, e, frame)
+  force(frame$forced)
+
+  workspace <- list2env(list(
+    a = 1,
+    child = new.env(parent = e),
+    frame = frame,
+    fun = fun,
+    promises = promises,
+    z = e
+  ))
+  delayedAssign("own", k, e, workspace)
+  files <- c(tempfile(), tempfile())
+  on.exit(unlink(files), add = TRUE)
+
+  for (mode in c("none", "balanced")) {
+    broken <- TRUE
+    rws_save(files[[1L]], workspace, mode, force = FALSE)
+    target <- new.env()
+    result <- catch_warnings(rws_load(files[[1L]], target))
+    expect_identical(length(result$warnings), 1L)
+    expect_match(result$warnings, "'child', so it was loaded still wrapped: not now")
+    expect_identical(target$a, 1)
+    expect_identical(target$z, list(k = 1))
+
+    # one takes its place for them all, with what is left of it
+    stand_in <- environment(target$fun)
+    expect_identical(as.list(stand_in, all.names = TRUE), list(.rws_wrapped = list(k = 1)))
+    expect_identical(parent.env(stand_in), globalenv())
+    expect_identical(parent.env(target$child), stand_in)
+    stand_in$k <- 5
+    expect_identical(target$promises$delayed, 5)
+    expect_identical(target$promises$forced, 1)
+    expect_identical(target$frame$delayed, 5)
+    expect_identical(target$frame$forced, 1)
+    expect_identical(target$own, 5)
+    expect_identical(target$fun(), 5)
+
+    # it is an environment like any other from then on
+    expect_silent(rws_save(files[[2L]], target))
+    again <- new.env()
+    expect_silent(rws_load(files[[2L]], again))
+    expect_identical(environment(again$fun)$.rws_wrapped, list(k = 1))
+
+    broken <- FALSE
+    target <- new.env()
+    expect_silent(rws_load(files[[1L]], target))
+    expect_identical(target$fun(), 1)
+    expect_identical(environment(target$fun), target$z)
+  }
+
+  broken <- TRUE
+  expect_error(rws_unserialize(rws_serialize(fun)), "not now")
+})
+
+test_that("the function of an active binding that cannot be unwrapped is bound as a value", {
+  wrap <- function(x) list("packed")
+  local_namespace("rwsalpha", declare(wrap, function(value) stop("not now")))
+  active <- structure(global_fn(function() stop("called")), class = "rws_item")
+
+  inner <- new.env(parent = emptyenv())
+  frame <- evalq(environment(), pairlist(1, x = 2), baseenv())
+  workspace <- list2env(list(a = 1, frame = frame, inner = inner))
+  for (e in list(inner, frame, workspace)) {
+    makeActiveBinding("act", active, e)
+    lockBinding("act", e)
+  }
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, workspace)
+  target <- new.env()
+  result <- catch_warnings(rws_load(file, target))
+  expect_match(result$warnings, "'act', so it was loaded still wrapped: not now")
+  expect_identical(target$a, 1)
+  for (e in list(target$inner, target$frame, target)) {
+    expect_false(bindingIsActive("act", e))
+    expect_true(bindingIsLocked("act", e))
+    expect_identical(e$act, list("packed"))
+  }
+})
+
+test_that("only what could not be unwrapped can take the place of an environment", {
+  local_namespace("rwsalpha", declare(function(x) list("packed"), function(value) stop("not now")))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, list2env(list(a = item(1), f = as.function(alist(NULL), globalenv()))), "none")
+  bytes <- readBin(file, "raw", file.size(file))
+
+  # a closure without flags, formals or body, in the global environment,
+  # whether or not it has an id
+  closure <- as.raw(c(0x94, 0x00, 0x00, 0x00, 0x03))
+  bits <- as.raw(c(0x80, 0x00, 0x00, 0x00, 0x00))
+  starts <- seq_len(length(bytes) - 4L)
+  at <- Filter(function(i) identical(bytes[i + 0:4] | bits, closure), starts)
+  expect_identical(length(at), 1L)
+  bytes[at + 4L] <- as.raw(0x00)
+  writeBin(redigest(bytes), file)
+
+  target <- new.env()
+  expect_error(rws_load(file, target), "invalid closure environment")
+  expect_identical(ls(target), character())
 })
 
 test_that("what an object was wrapped as is saved again as any other", {

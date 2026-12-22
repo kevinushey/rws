@@ -33,6 +33,7 @@ static SEXP write_items(void* data)
   w->package_wrappers_only = (call->flags & RWS_PACKAGE_WRAPPERS_ONLY) != 0;
   if (call->wrapper_failures != NULL) {
     /* those of a write that ran out of memory are noted again */
+    SETCAR(call->wrapper_failures, R_NilValue);
     SETCDR(call->wrapper_failures, R_NilValue);
     w->wrapper_failures = call->wrapper_failures;
   }
@@ -125,8 +126,9 @@ static SEXP condition_message(void* data)
   return message;
 }
 
-/* Each is a character vector of the variable, the class and the message. */
-void rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition)
+/* Each is a character vector of the variable, the class and the message.
+   The first cell has the last one as its value, as there can be many. */
+SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition)
 {
   SEXP failure = PROTECT(Rf_allocVector(STRSXP, 3));
   SET_STRING_ELT(failure, 0, STRING_ELT(PROTECT(Rf_mkString(variable != NULL ? variable : "")), 0));
@@ -135,11 +137,12 @@ void rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP cond
   bool any = TYPEOF(message) == STRSXP && XLENGTH(message) > 0;
   SET_STRING_ELT(failure, 2, any ? STRING_ELT(message, 0) : NA_STRING);
 
-  SEXP last = failures;
-  while (CDR(last) != R_NilValue)
-    last = CDR(last);
-  SETCDR(last, Rf_cons(failure, R_NilValue));
+  SEXP last = CAR(failures) != R_NilValue ? CAR(failures) : failures;
+  SEXP cell = Rf_cons(failure, R_NilValue);
+  SETCDR(last, cell);
+  SETCAR(failures, cell);
   UNPROTECT(3);
+  return cell;
 }
 
 /*

@@ -644,8 +644,10 @@ SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed);
  * its wrapper made of it, and added to 'failures', a pairlist after a cell
  * of its own. The caller warns of each once the file or the variables are
  * in place, since options(warn = 2) makes errors of warnings.
+ *
+ * Returns the new cell, whose tag is the caller's to use.
  */
-void rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition);
+SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition);
 
 /* Write one object, to memory if 'path' is NULL. With 'retry', a compressed
    write to a file that C cannot allocate memory for is made again without
