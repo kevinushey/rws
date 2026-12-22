@@ -304,7 +304,7 @@ jobs:
       - name: Build and test the embedding program
         run: |
           build="$RUNNER_TEMP/rws-sanitized"
-          cmake -S . -B "$build" -DCMAKE_C_COMPILER=clang "-DCMAKE_C_FLAGS=$SANITIZER_FLAGS"
+          cmake -S . -B "$build" -DCMAKE_C_COMPILER=clang -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "-DCMAKE_C_FLAGS=$SANITIZER_FLAGS"
           cmake --build "$build" --parallel 4
           RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library" ctest --test-dir "$build" --output-on-failure -R '^rws-embed$'
 
@@ -404,14 +404,14 @@ jobs:
         run: |
           oldest=$(ls -d /opt/R/3.6*/lib/R)
           homes=$(printf '%s\n' /opt/R/*/lib/R | paste -sd ';')
-          cmake -S . -B "$RUNNER_TEMP/rws-build" -DCMAKE_BUILD_TYPE=Release "-DR_HOME=$oldest" "-DRWS_TEST_R_HOMES=$homes"
+          cmake -S . -B "$RUNNER_TEMP/rws-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "-DR_HOME=$oldest" "-DRWS_TEST_R_HOMES=$homes"
           cmake --build "$RUNNER_TEMP/rws-build" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/rws-build" --output-on-failure --parallel 4
 
       - name: Build the shared library against the newest version and test it under each
         run: |
           homes=$(printf '%s\n' /opt/R/*/lib/R | paste -sd ';')
-          cmake -S . -B "$RUNNER_TEMP/rws-shared" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
+          cmake -S . -B "$RUNNER_TEMP/rws-shared" -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DBUILD_SHARED_LIBS=ON -DR_HOME=/opt/R/devel/lib/R "-DRWS_TEST_R_HOMES=$homes"
           cmake --build "$RUNNER_TEMP/rws-shared" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure --parallel 4
 
