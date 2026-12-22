@@ -1,18 +1,8 @@
-# The registrations of rws_register_wrapper(). The C library finds them
-# here, whichever copy of it is saving: this package's, or that of a
-# program that embeds R. See src/rws-wrappers.c for where else it looks.
+# Programs embedding rws 0.3.0 or earlier look up these three names in
+# the R package. Give them a view of the same wrappers the C library
+# finds today, without keeping a second copy of the declarations.
 wrapper_registry <- new.env(parent = emptyenv())
-wrapper_registry$registered <- list()
 
-# Indexing by name with [[ can translate distinct classes to the same
-# native spelling, e.g. "\u00e9" and "<U+00E9>" in the C locale.
-wrapper_index <- function(class) {
-  match(class, names(wrapper_registry$registered))
-}
-
-# Programs that embed rws 0.3.0 or earlier find every wrapper through
-# 'methods' and extend() here, and find_unwrap() below. Theirs are the
-# wrappers that this version finds, with those that packages declare.
 wrapper_registry$extend <- function(previous) {
   current <- wrapper_registry$methods
   added <- !names(current) %in% names(previous)
@@ -27,57 +17,67 @@ wrapper_registry$extend <- function(previous) {
   makeActiveBinding("methods", function() .Call(r_rws_wrappers), wrapper_registry)
 }
 
-#' Register or declare a serialization wrapper for a class
+find_unwrap <- function(class, package) {
+  .Call(r_rws_find_unwrap, class, package)
+}
+
+#' Serialization wrappers for R objects
 #'
 #' A wrapper is a pair of functions. `wrap` converts an object to data
 #' that rws can save. `unwrap` rebuilds the object from the saved data.
 #' For example, a wrapper can save the data behind an external pointer
 #' and create a new pointer in the session that reads the file.
 #'
-#' Use `rws_register_wrapper()` to add or override a wrapper in your
-#' session. If you maintain the package that defines the class, you can
-#' declare the wrapper in your package without depending on rws.
-#'
-#' @param class A single non-empty class name.
-#' @param wrap A function of one argument, the object to write. It returns
-#'   the representation to save, which can be any serializable R value,
-#'   including `NULL`.
-#' @param unwrap A function of one argument, the representation read back.
-#'   It returns the complete object, including its class and attributes.
-#'
-#' @details
-#' Only one wrapper can be registered per class. To replace a registration,
-#' call `rws_unregister_wrapper()` first. Removing a registration makes any
-#' package declaration or built-in wrapper for that class available again.
-#' If the class has no registration, `rws_unregister_wrapper()` does nothing.
-#'
-#' If you register a wrapper outside a package, register it again before
-#' reading the data in another session. Registering a wrapper has no effect
-#' on objects saved without one.
+#' Packages declare wrappers in a private list named `.rws`. Users can
+#' supply wrappers for a session with `options(rws = ...)`. Both lists
+#' have a `wrappers` entry named by class. Each class has two functions
+#' named `wrap` and `unwrap`. Other entries in the outer list are reserved
+#' for future use.
 #'
 #' @section Declaring wrappers in a package:
-#' Define `.rws_wrappers` in an R source file in your package. Use a
-#' plain named list with one entry per class. Each entry is a list of
-#' two functions named `wrap` and `unwrap`. For example, if a `squared`
-#' object caches the squares of its values, save just the values and
-#' recompute the squares on read.
+#' Define `.rws` in an R source file in your package. For example, if a
+#' `squared` object caches the squares of its values, save just the values
+#' and recompute the squares on read.
 #'
 #' ```r
 #' squared <- function(x) {
 #'   structure(list(x = x, square = x^2), class = "squared")
 #' }
 #'
-#' .rws_wrappers <- list(
-#'   squared = list(wrap = function(obj) obj$x, unwrap = squared)
+#' .rws <- list(
+#'   wrappers = list(
+#'     squared = list(wrap = function(obj) obj$x, unwrap = squared)
+#'   )
 #' )
 #' ```
 #'
-#' You don't need to export the list, call `rws_register_wrapper()` or
-#' add rws to `DESCRIPTION`. Programs that embed the rws C library can
-#' use the declaration even if the rws R package isn't installed.
+#' Use a plain list. There is no need to export it, call a function in
+#' `.onLoad()` or add rws to `DESCRIPTION`. Programs that embed the rws
+#' C library can use both kinds of wrappers without the rws R package.
 #'
 #' Declare wrappers only for classes your package defines. If two loaded
 #' packages declare the same class, rws may use either declaration.
+#'
+#' @section Setting a wrapper for your session:
+#' Use the same list as the value of the `rws` option. For example,
+#' with the constructor above you can set a wrapper at the console.
+#'
+#' ```r
+#' old <- options(rws = list(
+#'   wrappers = list(
+#'     squared = list(wrap = function(obj) obj$x, unwrap = squared)
+#'   )
+#' ))
+#' ```
+#'
+#' This replaces the whole option. Call `options(old)` to restore it.
+#' The example below shows how to add a wrapper while preserving other
+#' settings. To remove just that wrapper, set
+#' `config$wrappers$squared <- NULL` and call `options(rws = config)` again.
+#'
+#' To read an object saved with a session wrapper in another R session,
+#' set the option there first. A wrapper has no effect on objects saved
+#' without one.
 #'
 #' @section What rws expects of a wrapper:
 #' * Define `wrap` and `unwrap` as functions of one argument. Treat their
@@ -87,28 +87,25 @@ wrapper_registry$extend <- function(previous) {
 #'   modify an object being saved, even through another reference.
 #'   For example, updating a `data.table` by reference can change a
 #'   column that rws has already written.
-#' * Return serializable data from `wrap`, such as a vector or a list.
-#'   The result can contain other wrapped objects. It must neither refer
-#'   back to the original object nor select the same wrapper itself.
-#' * Make sure `unwrap(wrap(x))` gives an object equivalent to `x`, even
-#'   when `unwrap` runs in a fresh R session.
-#' * If your package both declares and registers a wrapper for a class,
-#'   use the same pair of functions in both places. The file records the
-#'   class and package names, so the reader cannot tell which pair wrote it.
+#' * Return serializable data from `wrap`, such as a vector, a list or
+#'   `NULL`. The result can contain other wrapped objects. It must neither
+#'   refer back to the original object nor select the same wrapper itself.
+#' * Have `unwrap` rebuild the complete object from the value returned by
+#'   `wrap`. Make sure `unwrap(wrap(x))` gives an object equivalent to
+#'   `x`, including its class and attributes, even in a fresh R session.
 #'
 #' @section How rws chooses a wrapper:
 #' When writing, rws checks the names in the object's explicit `class`
 #' attribute in order. It uses the first class with a wrapper. For each
-#' class, rws looks first for a registration, then for a declaration in
-#' a loaded namespace, then for a built-in wrapper. For example, with
-#' `class(x) <- c("child", "parent")`, a declaration for `"child"` takes
-#' precedence over a registration for `"parent"`.
+#' class it checks the `rws` option, then the declarations in loaded
+#' namespaces, then the built-in wrappers. For example, with
+#' `class(x) <- c("child", "parent")`, a package wrapper for `"child"`
+#' takes precedence over a session wrapper for `"parent"`.
 #'
-#' When reading an object saved with a package's wrapper, rws loads
-#' that namespace if needed and looks for the package's registration,
-#' then its declaration. A registration from another package or the
-#' global environment cannot override it. Objects saved with a built-in
-#' wrapper always use that wrapper on read.
+#' When reading, rws uses only the source recorded in the file. For a
+#' package wrapper, it loads that namespace if needed and looks in
+#' `.rws$wrappers`. For a session wrapper, it looks in the `rws` option.
+#' Objects saved with a built-in wrapper always use that wrapper on read.
 #'
 #' rws checks list elements, attributes and workspace bindings. Multiple
 #' references to one object share one call to each method. If a save
@@ -133,55 +130,15 @@ wrapper_registry$extend <- function(previous) {
 #' Save any that you need alongside the raster, for example in a list
 #' with `terra::units(x)` and `attr(x, "provenance")`.
 #'
-#' @return Both functions return `NULL` invisibly.
+#' @name rws_wrappers
 #' @seealso [rws_write()], [rws_save()]
 #' @examples
-#' # Save the value and rebuild a derived field on read.
 #' squared <- function(x) structure(list(x = x, square = x^2), class = "squared")
-#' rws_register_wrapper("squared", wrap = function(obj) obj$x, unwrap = squared)
+#' config <- getOption("rws", list())
+#' config$wrappers$squared <- list(wrap = function(obj) obj$x, unwrap = squared)
+#' old <- options(rws = config)
+#'
 #' x <- squared(1:10)
 #' identical(rws_unserialize(rws_serialize(x)), x)
-#' rws_unregister_wrapper("squared")
-#' @export
-rws_register_wrapper <- function(class, wrap, unwrap) {
-  class <- check_wrapper_class(class)
-  if (!is.function(wrap) || !is.function(unwrap))
-    stop("'wrap' and 'unwrap' must be functions")
-
-  if (!is.na(wrapper_index(class)))
-    stop("a wrapper is already registered for class '", class, "'")
-
-  owner <- topenv(parent.frame())
-  package <- if (isNamespace(owner)) unname(getNamespaceName(owner)) else ""
-
-  if (identical(package, "rws") && .Call(r_rws_provides_wrapper, class))
-    stop("the rws registration for class '", class, "' is reserved for its default wrapper")
-
-  entry <- list(list(package = package, wrap = wrap, unwrap = unwrap))
-  names(entry) <- class
-  wrapper_registry$registered <- c(wrapper_registry$registered, entry)
-  invisible(NULL)
-}
-
-#' @rdname rws_register_wrapper
-#' @export
-rws_unregister_wrapper <- function(class) {
-  class <- check_wrapper_class(class)
-  index <- wrapper_index(class)
-  if (!is.na(index))
-    wrapper_registry$registered[[index]] <- NULL
-  invisible(NULL)
-}
-
-check_wrapper_class <- function(class) {
-  if (!is.character(class) || length(class) != 1L || is.na(class) || !nzchar(class))
-    stop("'class' must be a single non-empty string")
-
-  # Keep match() and names<- from calling methods on a classed string.
-  .subset2(class, 1L)
-}
-
-# For programs that embed rws 0.3.0 or earlier: see 'methods' above.
-find_unwrap <- function(class, package) {
-  .Call(r_rws_find_unwrap, class, package)
-}
+#' options(old)
+NULL

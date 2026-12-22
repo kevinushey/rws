@@ -64,8 +64,7 @@
 #' A wrapper has two methods. `wrap` converts an object to data that
 #' rws can save. `unwrap` rebuilds the object on read. Without a wrapper,
 #' external pointers come back as null pointers. Packages can declare
-#' wrappers for their classes. See [rws_register_wrapper()] to supply
-#' your own.
+#' wrappers for their classes. See [rws_wrappers] to supply your own.
 #'
 #' rws automatically wraps terra rasters, vectors, extents, raster
 #' datasets and collections when the terra namespace is loaded. Save
@@ -99,10 +98,10 @@
 #' Some parts of a workspace require the original object. These include
 #' the environment of a function or promise, the parent of an environment,
 #' the function of an active binding, a function's formal arguments and
-#' objects referenced by R's serialization of compiled code or an ALTREP
-#' vector (including its attributes). If rws cannot unwrap such an object,
-#' `rws_load()` stops before assigning any bindings. The error names the
-#' variable and class. Restore the missing wrapper and load the file again.
+#' references that R's own serializer writes for compiled code and some
+#' ALTREP vectors. If rws cannot unwrap such an object, `rws_load()`
+#' stops before assigning any bindings. The error names the variable
+#' and class. Restore the missing wrapper and load the file again.
 #'
 #' @section What is not kept:
 #' R's own serialization writes compiled code. A vector inside the code is
@@ -287,12 +286,11 @@
 #' loading a file that refers beyond the first 24 MiB of a vector.
 #' rws copies this extra history only when other code could change the
 #' vectors it refers to. A save copies it only for columns written before
-#' it runs other code, such as a method registered with
-#' [rws_register_wrapper()] or R's own serialization of a compiled
-#' function. A load copies it only from where it first gives something it
-#' has read to other code, such as an unwrap method or R's own
-#' unserialization of an object that refers to others, as a compiled
-#' function can.
+#' it runs other code, such as a [wrapper][rws_wrappers] or R's own
+#' serialization of a compiled function. A load copies it only from
+#' where it first gives something it has read to other code, such as
+#' an unwrap method or R's own unserialization of an object that refers
+#' to others, as a compiled function can.
 #'
 #' Compact mode can also code a column of a data frame from the columns
 #' before it. For that it copies recent vectors as it writes them, up to

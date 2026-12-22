@@ -35,18 +35,17 @@ next session. When the terra namespace is loaded, the C library calls
 `terra::wrap()` to pack the raster before saving it. On read, the
 library loads terra if needed and calls `terra::unwrap()`.
 
-The C and Rust interfaces find the same wrappers in the embedded
+The C and Rust interfaces find wrappers directly in the embedded
 R session. For a given class, the library checks these sources in order.
 
-1. A wrapper registered with `rws_register_wrapper()`. This requires
-   the rws R namespace to stay loaded. If you register a wrapper
-   outside a package, register it again before reading in a new session.
-2. A declaration in a loaded package's `.rws_wrappers` list.
-3. A built-in wrapper for terra.
+1. The session's `getOption("rws")$wrappers`.
+2. Each loaded package's `.rws$wrappers`.
+3. The built-in wrappers for terra.
 
-Package declarations and built-in wrappers work even if the rws R
-package isn't installed. If the file names a package, the reader
-looks there for the wrapper, loading the namespace if needed.
+All three work without the rws R package. On read, the library uses
+only the source recorded in the file. For a package wrapper it loads
+the namespace if needed. For a session wrapper, set the same option
+before reading in a new session.
 
 If `wrap` fails, `rws_save()` writes the object without its wrapper.
 If `unwrap` is missing or fails, `rws_load()` usually leaves the
@@ -112,9 +111,10 @@ fails, retry only while `committed` is still 0. Since the error jumps out
 of the function that made the call, keep `committed` where the code that
 catches the error can read it.
 
-`RWS_PACKAGE_WRAPPERS_ONLY` rejects an object whose wrapper was
-registered outside a package, which another session could not find.
-Pass 0 to allow it, as `rws_save()` and `rws_write()` do. Pass `NULL`
+`RWS_PACKAGE_WRAPPERS_ONLY` rejects a wrapper supplied by the `rws`
+option before calling it. This avoids writing files that require
+the same option in another session. Pass 0 to allow session wrappers,
+as `rws_save()` and `rws_write()` do. Pass `NULL`
 in place of `&committed` if you don't need the report.
 
 ### Load R at run time

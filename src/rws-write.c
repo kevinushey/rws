@@ -1747,11 +1747,11 @@ SEXP rws_row_column(rws_writer* w, SEXP x)
 
 static R_xlen_t class_index(rws_writer* w, SEXP classes);
 
-/* Whether a registered wrapper writes 'x', which then registers none of
+/* Whether a class wrapper writes 'x', which then registers none of
    its data: see write_custom(). Nothing here may run package code, so a
    class vector that is ALTREP is not looked at, and 'unknown' is the
    answer for it. */
-static bool registered(rws_writer* w, SEXP x, bool unknown)
+static bool has_class_wrapper(rws_writer* w, SEXP x, bool unknown)
 {
   /* The class decides, with or without the object bit: see maybe_wrapped(). */
   if (w->wrappers == NULL)
@@ -1764,7 +1764,7 @@ static bool registered(rws_writer* w, SEXP x, bool unknown)
 }
 
 /* Whether the row column items[i] of a table will be written as a
-   reference, or through a registered wrapper: to an object or a wrapper's
+   reference, or through a class wrapper: to an object or a wrapper's
    data written before, to an earlier column of the table or one that
    shares its data, or to a payload, including that of the 'n' elements of
    'width' bytes being written as a literal. That literal can be ALTREP
@@ -1785,12 +1785,12 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
       (rws_table_get(&w->table, elements, &id) || rws_table_get(&w->data_written, elements, &id)))
     return true;
   /* Where the class cannot be looked at, keep the pin. */
-  if (registered(w, x, false))
+  if (has_class_wrapper(w, x, false))
     return true;
   for (size_t k = 0; k < i; k++) {
     if (items[k] == x)
       return true;
-    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !registered(w, items[k], true))
+    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !has_class_wrapper(w, items[k], true))
       return true;
   }
 
@@ -1899,7 +1899,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
     R_xlen_t rows = XLENGTH(x);
     if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
       return false;
-    if (rws_has_attributes(x) && (registered(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
+    if (rws_has_attributes(x) && (has_class_wrapper(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
   }
   return true;
@@ -2042,7 +2042,7 @@ static bool shared_cell(rws_writer* w, SEXP cell)
 /*
  * Only the first cell of a run can get an id or use its wrapper. End
  * the run before a shared cell or a possible wrapper. An earlier cell
- * can register the wrapper after we have counted the run.
+ * can add the wrapper after we have counted the run.
  */
 static SEXP write_cells(rws_writer* w, SEXP x, uint8_t tag)
 {
@@ -2791,7 +2791,7 @@ static bool plain_wrapper(SEXP x)
 }
 
 /* An ordinary object can be reached again before it has an id, for
-   instance through the parent of an environment. A registration made
+   instance through the parent of an environment. A wrapper added
    along the way must not change how that object is written. */
 typedef struct rws_pending {
   SEXP object;
@@ -2871,7 +2871,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   }
 
   if (hidden && !bare) {
-    /* A registration mid-write can match an object already written in
+    /* A wrapper added mid-write can match an object already written in
        full. Keep that id, or the id of an earlier attribute-free twin. */
     if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
       rws_put_u8(w, RWS_REF);
@@ -3637,18 +3637,18 @@ static bool always_shared(uint8_t kind)
    if they have been replaced since. */
 static void find_wrappers(rws_writer* w)
 {
-  SEXP registered = PROTECT(rws_registered_wrappers());
+  SEXP user = PROTECT(rws_user_wrappers());
   SEXP namespaces = PROTECT(rws_loaded_namespaces());
-  bool current = w->wrappers != NULL && registered == w->wrapper_registered &&
+  bool current = w->wrappers != NULL && user == w->wrapper_user &&
     R_compute_identical(namespaces, w->wrapper_namespaces, 0);
   if (!current) {
     SEXP previous = w->wrappers != NULL ? w->wrappers : R_NilValue;
-    SEXP wrappers = PROTECT(rws_collect_wrappers(previous, registered, namespaces));
+    SEXP wrappers = PROTECT(rws_collect_wrappers(previous, user, namespaces));
     if (wrappers != R_NilValue) {
-      rws_writer_keep(w, registered);
+      rws_writer_keep(w, user);
       rws_writer_keep(w, namespaces);
       rws_writer_keep(w, wrappers);
-      w->wrapper_registered = registered;
+      w->wrapper_user = user;
       w->wrapper_namespaces = namespaces;
       w->wrappers = wrappers;
     }
@@ -3706,9 +3706,10 @@ static SEXP call_wrap(void* data)
   SEXP method = VECTOR_ELT(wrapper, RWS_WRAPPER_WRAP);
   const char* class = CHAR(STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), call->index));
 
-  /* of a package's declaration */
   if (method == R_NilValue || VECTOR_ELT(wrapper, RWS_WRAPPER_UNWRAP) == R_NilValue) {
     const char* package = CHAR(STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0));
+    if (package[0] == '\0')
+      Rf_error("rws: the wrapper for class '%s' in the 'rws' option lacks a 'wrap' or 'unwrap' function", class);
     Rf_error("rws: the wrapper for class '%s' from package '%s' lacks a 'wrap' or 'unwrap' function", class, package);
   }
 
@@ -3761,7 +3762,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   if (index < 0)
     return false;
 
-  /* A method registered during this write can match an object that
+  /* A method added during this write can match an object that
      already has an ordinary representation. Keep its original id. */
   if (write_ref(w, x))
     return true;
@@ -3785,7 +3786,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
 
   SEXP package = VECTOR_ELT(VECTOR_ELT(w->wrappers, index), RWS_WRAPPER_PACKAGE);
   if (w->package_wrappers_only && CHAR(STRING_ELT(package, 0))[0] == '\0')
-    Rf_error("rws: wrapper for class '%s' was registered outside a package", CHAR(name));
+    Rf_error("rws: wrapper for class '%s' comes from the 'rws' option", CHAR(name));
 
   rws_writer_before_callback(w);
   SEXP value = wrap_object(w, x, index);

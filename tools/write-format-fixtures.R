@@ -78,7 +78,8 @@ try(ws$lazy, silent = TRUE)
 ws$ready <- TRUE
 rws_save(path("bindings"), ws, "fast", force = FALSE)
 
-rws_register_wrapper(fixture_wrapper_class, function(x) x$value, identity)
+pair <- list(wrap = function(x) x$value, unwrap = identity)
+options(rws = list(wrappers = setNames(list(pair), fixture_wrapper_class)))
 wrapped <- structure(list(value = 7L), class = fixture_wrapper_class)
 rws_write(list(wrapped, wrapped), path("wrapper"), "none")
 

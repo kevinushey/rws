@@ -22,6 +22,9 @@ shown <- function(expr) {
 test_that <- function(desc, code) {
   state$test <- desc
   variables <- rws_variables()
+  # Each test can change its session wrappers without affecting the next.
+  old <- options(rws = NULL)
+  on.exit(options(old))
 
   # a function, so that on.exit() in a test runs when that test ends
   body <- as.function(list(substitute(code)), envir = parent.frame())

@@ -378,21 +378,15 @@ void rws_unpack(
 #define RWS_WRAPPER_WRAP 1
 #define RWS_WRAPPER_UNWRAP 2
 
-/* The two that say whether there can be wrappers that were not there
-   before: those registered in the R package, and the loaded namespaces. */
-SEXP rws_registered_wrappers(void);
+/* A wrap method can set options or load a namespace. */
+SEXP rws_user_wrappers(void);
 SEXP rws_loaded_namespaces(void);
 
-/* The wrappers in 'previous', which keep their places, and then those in
-   'registered' and of the packages in 'namespaces' for other classes: a
-   list named by class, or R_NilValue if there are none. */
-SEXP rws_collect_wrappers(SEXP previous, SEXP registered, SEXP namespaces);
+/* Keep 'previous' in order, then add wrappers for new classes from the
+   option, the loaded namespaces and the built-ins. */
+SEXP rws_collect_wrappers(SEXP previous, SEXP user, SEXP namespaces);
 
-/* Whether rws has a wrapper of its own for the class. */
-bool rws_provides_wrapper(SEXP class);
-
-/* The function that makes an object of what the wrapper of 'package' made
-   of it. Loads the package if necessary, and fails if there is none. */
+/* Look up unwrap in the source recorded in the file. */
 SEXP rws_find_unwrap(SEXP class, SEXP package);
 
 /* A method takes one value. A call or a symbol is data too. */
@@ -956,7 +950,7 @@ typedef struct rws_writer {
   SEXP kept;
 
   SEXP wrappers;            /* by class, for this write, or NULL if there are none */
-  SEXP wrapper_registered;  /* what 'wrappers' was last collected from */
+  SEXP wrapper_user;        /* what 'wrappers' was last collected from */
   SEXP wrapper_namespaces;
   SEXP wrapper_failures;    /* see rws_note_failure(), or NULL to signal errors */
   const char* variable;     /* the one of a workspace being written, for a message */

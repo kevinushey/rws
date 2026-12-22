@@ -84,18 +84,13 @@ static SEXP r_rws_unserialize(SEXP bytes)
 
 static SEXP r_rws_wrappers(void)
 {
-  SEXP registered = PROTECT(rws_registered_wrappers());
+  SEXP user = PROTECT(rws_user_wrappers());
   SEXP namespaces = PROTECT(rws_loaded_namespaces());
-  SEXP wrappers = rws_collect_wrappers(R_NilValue, registered, namespaces);
+  SEXP wrappers = rws_collect_wrappers(R_NilValue, user, namespaces);
   UNPROTECT(2);
 
   /* rws 0.3.0 asks for the length, which NULL has none of in C */
   return wrappers != R_NilValue ? wrappers : Rf_allocVector(VECSXP, 0);
-}
-
-static SEXP r_rws_provides_wrapper(SEXP class)
-{
-  return Rf_ScalarLogical(rws_provides_wrapper(STRING_ELT(class, 0)));
 }
 
 static SEXP r_rws_find_unwrap(SEXP class, SEXP package)
@@ -1035,7 +1030,6 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 2 },
   { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 1 },
   { "r_rws_wrappers", (DL_FUNC) &r_rws_wrappers, 0 },
-  { "r_rws_provides_wrapper", (DL_FUNC) &r_rws_provides_wrapper, 1 },
   { "r_rws_find_unwrap", (DL_FUNC) &r_rws_find_unwrap, 2 },
   { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
   { "r_rws_maybe_shared", (DL_FUNC) &r_rws_maybe_shared, 1 },

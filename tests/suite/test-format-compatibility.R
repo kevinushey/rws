@@ -154,8 +154,7 @@ test_that("keeps shadowed bindings, frame cells and promise state", {
 
 test_that("wrapper reconstructs one object for both references", {
   unwrap <- function(x) list(value = x, square = x^2)
-  rws_register_wrapper(fixture_wrapper_class, identity, unwrap)
-  on.exit(rws_unregister_wrapper(fixture_wrapper_class))
+  set_wrapper(fixture_wrapper_class, identity, unwrap)
   for (out in read_fixture("wrapper")) {
     expect_identical(out[[1L]], list(value = 7L, square = 49))
     expect_true(same_object(out[[1L]], out[[2L]]))

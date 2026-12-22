@@ -80,31 +80,17 @@ static void discard(const char* text, int length, int stream)
 #define CONS_LIMIT "4e6"
 #define CONS_LIMIT_ERROR "cons memory limit"
 
-/*
- * The reader looks in the rws package for the method of a wrapped object
- * that no package declares one for (rws_find_unwrap() in
- * src/rws-wrappers.c). The package is not installed here, where its
- * namespace would load a second copy of rws's C code, so this stands in
- * for it, with a method for the class of the wrapped objects in the
- * fixtures that returns what one holds. A stream with any other class is
- * rejected before the object is read.
- */
-#define STAND_IN_NAMESPACE \
-  "local({" \
-  "  ns <- new.env(parent = baseenv());" \
-  "  ns$wrapper_registry <- new.env(parent = emptyenv());" \
-  "  method <- list(package = '', wrap = identity, unwrap = identity);" \
-  "  ns$wrapper_registry$registered <- list(v1_square = method);" \
-  "  .Internal(registerNamespace('rws', ns))" \
-  "})"
-
 static void setup(void* unused)
 {
   (void) unused;
   rws_init();
   R_ParseEvalString("options(warn = -1)", R_GlobalEnv);
   R_ParseEvalString("invisible(mem.maxNSize(" CONS_LIMIT "))", R_GlobalEnv);
-  R_ParseEvalString(STAND_IN_NAMESPACE, R_GlobalEnv);
+  /* The format 1 fixtures use a session wrapper for v1_square. */
+  R_ParseEvalString(
+    "options(rws = list(wrappers = list(v1_square = list(wrap = identity, unwrap = identity))))",
+    R_GlobalEnv
+  );
 }
 
 int LLVMFuzzerInitialize(int* argc, char*** argv)

@@ -1165,8 +1165,7 @@ test_that("serializing does not leave large vectors looking shared", {
 
 test_that("objects held across a callback are not left looking shared", {
   skip_if(getRversion() < "4.0.0")
-  rws_register_wrapper("rws_marker", unclass, identity)
-  on.exit(rws_unregister_wrapper("rws_marker"))
+  set_wrapper("rws_marker", unclass, identity)
 
   # The environment always has an id, and the list has one as the object
   # asked for. The writer holds both across the callback for the marker.
@@ -1185,15 +1184,11 @@ test_that("objects held across a callback are not left looking shared", {
 test_that("the writer lowers every count it raised, whether or not the write fails", {
   skip_if(getRversion() < "4.0.0")
   calls <- 0
-  rws_register_wrapper("rws_marker", function(x) {
+  set_wrapper("rws_marker", function(x) {
     calls <<- calls + 1
     unclass(x)
   }, identity)
-  rws_register_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
-  on.exit({
-    rws_unregister_wrapper("rws_marker")
-    rws_unregister_wrapper("rws_failing")
-  })
+  set_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
 
   # Thousands of environments with ids between two callbacks take more than
   # one of the vectors that the writer holds them in.
@@ -1252,8 +1247,7 @@ test_that("writing an object again writes the same bytes", {
 
 test_that("the writer lowers the counts of what it keeps, whether or not the write fails", {
   skip_if(getRversion() < "4.0.0")
-  rws_register_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
-  on.exit(rws_unregister_wrapper("rws_failing"))
+  set_wrapper("rws_failing", function(x) stop("the callback failed"), identity)
 
   # A value in frame cells is kept before it is written, so it looks shared
   # in every write, and the same each time.
@@ -1654,8 +1648,7 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   size <- 8 * 65536
 
   trigger <- structure(1L, class = "rws_read_handover")
-  rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
-  on.exit(rws_unregister_wrapper("rws_read_handover"), add = TRUE)
+  set_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
 
   copies <- function(value) {
     bytes <- rws_serialize(value, "compact")
@@ -1711,8 +1704,7 @@ test_that("the reader holds a vector for as long as a key points into it", {
   x <- rnorm(65536L)
   y <- x * 1.8 + 32
   trigger <- structure(1L, class = "rws_read_handover")
-  rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
-  on.exit(rws_unregister_wrapper("rws_read_handover"), add = TRUE)
+  set_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
 
   holds <- function(value) read_holds(rws_serialize(value, "compact"))
   expect_identical(holds(list(x, y)), 2)
@@ -1841,8 +1833,7 @@ test_that("data.table contents neither supply nor consume payload references", {
   }
 
   # A wrapper's representation is still part of the table.
-  rws_register_wrapper("subclass", function(x) list(x$a, x$b), identity)
-  on.exit(rws_unregister_wrapper("subclass"), add = TRUE)
+  set_wrapper("subclass", function(x) list(x$a, x$b), identity)
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(table, mode)
     expect_false(has_feature(bytes, "payloads"))
@@ -1903,12 +1894,11 @@ test_that("expanding deferred strings in a callback leaves their borrowed number
   ref <- serialize(x, NULL)
   expect_identical(borrowed_size(x, TRUE), 8192)
 
-  rws_register_wrapper("rws_expand", function(value) {
+  set_wrapper("rws_expand", function(value) {
     .Call(rws:::r_rws_force_strings, x)
     gc()
     integer(2048L)
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_expand"))
 
   bytes <- rws_serialize(list(x, structure(1, class = "rws_expand")))
   expect_null(altrep_data1(x))

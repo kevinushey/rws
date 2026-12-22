@@ -107,7 +107,7 @@ A source no longer counts once its own column is written, nor when that
 column was edited after the selection or will be a reference to something
 written before it: an object, a wrapper's data, an earlier column of the
 same table, one that wraps the same data, or a payload. Nor does it count
-when the column will be written through a registered wrapper. The writer
+when the column will be written through a class wrapper. The writer
 decides that only with a pin at stake, from what the table has written so
 far, so a payload that a later literal pushes out of the history leaves a
 needed source without a pin, and a column whose literal costs less than its

@@ -10,9 +10,9 @@
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
 //! - External pointers come back as null pointers unless a wrapper rebuilds
-//!   them. The library finds wrappers declared by loaded packages and has
-//!   built-in wrappers for terra when its namespace is loaded. Only explicit
-//!   registrations with `rws_register_wrapper()` require the rws R package.
+//!   them. For each class the library checks the `rws` option, then the
+//!   `.rws` declarations in loaded packages, then the built-in wrappers
+//!   for terra. All three work without the rws R package.
 //!   Reading a wrapped object can load a package and run its code.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
@@ -66,7 +66,7 @@ pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression tries additional encodings to reduce file size.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
 
-/// Reject a wrapper registered outside a package before calling the method.
+/// Reject a wrapper from the `rws` option before calling its method.
 pub const RWS_PACKAGE_WRAPPERS_ONLY: c_uint = 1;
 
 /// How to write. A function that takes options accepts a null pointer for

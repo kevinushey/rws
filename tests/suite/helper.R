@@ -67,6 +67,20 @@ hex_keys <- function(n) {
   ifelse(sample(c(TRUE, FALSE), n, replace = TRUE), id, uuid)
 }
 
+# Set one session wrapper, or remove it when only the class is given.
+# Match names as R strings, even when the native locale can't encode them.
+set_wrapper <- function(class, wrap, unwrap) {
+  config <- getOption("rws", list())
+  wrappers <- config$wrappers
+  wrappers <- wrappers[!names(wrappers) %in% class]
+  if (!missing(wrap)) {
+    pair <- list(wrap = wrap, unwrap = unwrap)
+    wrappers <- c(wrappers, setNames(list(pair), class))
+  }
+  config$wrappers <- wrappers
+  options(rws = config)
+}
+
 has_row_map <- function(bytes) has_feature(bytes, "row_maps")
 
 roundtrip <- function(x) {

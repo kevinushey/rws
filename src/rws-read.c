@@ -2774,7 +2774,7 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid wrapper name");
 
   /* Resolve the method before reading its representation, which may
-     itself need the package. Only the registered method is called. */
+     itself need the package. */
   unwrap_call call = { name, package, R_NilValue, R_NilValue, NULL, false };
   SEXP method = try_unwrap(r, find_unwrap, &call);
   call.method = method != NULL ? method : R_NilValue;

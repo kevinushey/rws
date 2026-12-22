@@ -1570,7 +1570,7 @@ static SEXP save_with_package_wrappers(void* data)
   return R_NilValue;
 }
 
-/* The session-only registration for rws_nested matters only when used.
+/* The session wrapper for rws_nested matters only when used.
    A package method that discards the class makes it clear that the writer
    used the method rather than saving the object as it was. */
 static int package_wrappers_fail(SEXP env)
@@ -1579,7 +1579,11 @@ static int package_wrappers_fail(SEXP env)
   SEXP file = Rf_eval(Rf_install("path"), env);
   file_call call = { saved, CHAR(STRING_ELT(file, 0)), -1 };
   evaluate(
-    "evalq(rws_register_wrapper('rws_owned', unclass, identity), asNamespace('rws'));"
+    "local({"
+    "  ns <- new.env(parent = baseenv());"
+    "  ns$.rws <- list(wrappers = list(rws_owned = list(wrap = unclass, unwrap = identity)));"
+    "  .Internal(registerNamespace('rwsowned', ns))"
+    "});"
     "value <- structure(42, class = 'rws_owned')",
     saved
   );
@@ -1596,7 +1600,7 @@ static int package_wrappers_fail(SEXP env)
   SEXP value = Rf_eval(Rf_install("value"), loaded);
   if (call.committed != 1 || !R_compute_identical(value, expected, 0))
     failed = 1;
-  evaluate("rws::rws_unregister_wrapper('rws_owned'); unlink(path)", env);
+  evaluate(".Internal(unregisterNamespace('rwsowned')); unlink(path)", env);
 
   /* Both entry points must reject the matching wrapper before it can
      write the inner file. An unrelated error must not pass the test. */
@@ -1606,7 +1610,7 @@ static int package_wrappers_fail(SEXP env)
     char message[256] = "";
     call.committed = -1;
     R_tryCatchError(writers[i], &call, note_message, message);
-    if (strcmp(message, "rws: wrapper for class 'rws_nested' was registered outside a package") ||
+    if (strcmp(message, "rws: wrapper for class 'rws_nested' comes from the 'rws' option") ||
         call.committed != 0 || Rf_asLogical(evaluate("file.exists(path)", env)))
       failed = 1;
   }
@@ -1636,7 +1640,7 @@ static int packageless_wrappers_fail(void)
     "wrap <- function(x) unclass(x)[[1L]];"
     "register('terra', list(wrap = wrap, unwrap = function(x) c('terra', x)));"
     "pair <- list(wrap = wrap, unwrap = function(x) c('declared', x));"
-    "register('rwsembed', list(.rws_wrappers = list(rws_declared = pair)));"
+    "register('rwsembed', list(.rws = list(wrappers = list(rws_declared = pair))));"
     "rm(register, wrap, pair);"
     "raster <- structure(list('a'), class = 'SpatRaster');"
     "nested <- list(raster, structure(list('b'), class = 'rws_declared'))",
@@ -1657,6 +1661,24 @@ static int packageless_wrappers_fail(void)
     loaded
   );
   int failed = call.committed != 1 || Rf_asLogical(right) != TRUE;
+
+  /* The standalone library can also use a session override. */
+  evaluate(
+    "pair <- list(wrap = function(x) x[[1L]], unwrap = function(x) c('option', x));"
+    "old <- options(rws = list(wrappers = list(rws_declared = pair)))",
+    loaded
+  );
+  rws_save(saved, call.path, NULL);
+  rws_load(call.path, loaded);
+  remove(call.path);
+  right = evaluate(
+    "options(old);"
+    "!'rws' %in% loadedNamespaces() &&"
+    "  identical(nested, list(c('terra', 'a'), c('option', 'b')))",
+    loaded
+  );
+  if (Rf_asLogical(right) != TRUE)
+    failed = 1;
   evaluate(".Internal(unregisterNamespace('terra')); .Internal(unregisterNamespace('rwsembed'))", loaded);
   UNPROTECT(3);
   if (failed)
@@ -1680,16 +1702,16 @@ static int nested_write_fails(void)
     "  rws::rws_write('inner', path);"
     "  NULL"
     "};"
-    "rws::rws_register_wrapper('rws_nested', wrap, identity)",
+    "old <- options(rws = list(wrappers = list(rws_nested = list(wrap = wrap, unwrap = identity))))",
     env
   );
   int failed = package_wrappers_fail(env);
 
-  /* An ordinary write can still use the session-only registration. */
+  /* An ordinary write can still use the session wrapper. */
   int caught = 0;
   R_tryCatchError(outer_write, env, note_error, &caught);
   int intact = Rf_asLogical(evaluate(
-    "rws::rws_unregister_wrapper('rws_nested');"
+    "options(old);"
     "identical(try(rws::rws_read(path), silent = TRUE), 'inner')",
     env
   ));

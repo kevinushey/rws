@@ -21,9 +21,9 @@
  * and a file at the end, before rws_load() installs any binding.
  *
  * External pointers come back as null pointers unless a wrapper rebuilds
- * them. The library finds wrappers declared by loaded packages and has
- * built-in wrappers for terra when its namespace is loaded. Only explicit
- * registrations with rws_register_wrapper() require the rws R package.
+ * them. For each class the library checks the 'rws' option, then the
+ * .rws declarations in loaded packages, then the built-in wrappers
+ * for terra. All three work without the rws R package.
  * Reading a wrapped object can load a package and run its code. See
  * "Objects from R packages" in vignettes/embedding.Rmd.
  *
@@ -216,9 +216,9 @@ RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* options);
 
 /*
- * Reject an object whose wrapper was registered outside a package, before
- * calling the method. Such a registration cannot be found automatically
- * in another session. Packages must still be installed when reading.
+ * Reject a wrapper supplied by the 'rws' option before calling its method.
+ * Another session would need the same option to read the object. Packages
+ * that supply wrappers must still be installed when reading.
  */
 #define RWS_PACKAGE_WRAPPERS_ONLY 1u
 

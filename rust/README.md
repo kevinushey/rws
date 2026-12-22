@@ -31,10 +31,10 @@ a symbol lookup function to `rws_init_with`.
 
 When the terra namespace is loaded, the library packs a `SpatRaster`
 before saving it so the next session can recover the data behind its
-external pointer. The built-in terra wrappers and wrappers declared by
-loaded packages work without the rws R package. Only explicit calls to
-`rws_register_wrapper()` require it. Check a restored raster with
-`terra::values()` in a fresh session. See
+external pointer. The library also finds wrappers in the `rws` option
+and in loaded packages' `.rws` lists. All three sources work without the
+rws R package. To read an object saved with a session wrapper, set the
+option again in the new session. See
 [Objects from R packages](https://kevinushey.github.io/rws/articles/embedding.html#objects-from-r-packages).
 
 This example uses [libloading](https://docs.rs/libloading/) to look up

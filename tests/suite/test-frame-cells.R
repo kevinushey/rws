@@ -129,8 +129,7 @@ test_that("a wrapper cannot shorten the saved frame halfway through a write", {
     rm(b, envir = e)
     unclass(x)
   }
-  rws_register_wrapper("rws_shorten_frame", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_shorten_frame"))
+  set_wrapper("rws_shorten_frame", wrap, identity)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   rws_write("previous", file)
@@ -184,8 +183,7 @@ test_that("data borrowed from an earlier frame cell stays alive until commit", {
     gc()
     unclass(x)
   }
-  rws_register_wrapper("rws_drop_earlier", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_drop_earlier"))
+  set_wrapper("rws_drop_earlier", wrap, identity)
   out <- rws_unserialize(rws_serialize(e, compress = "none"))
   expect_false(exists("a", e, inherits = FALSE))
   expect_identical(out$a, rep(as.raw(42), 32768L))
@@ -200,8 +198,7 @@ test_that("removing the cell being read cannot leave a dangling frame reference"
     gc()
     1
   }
-  rws_register_wrapper("rws_remove_current", function(x) x[[1L]], unwrap)
-  on.exit(rws_unregister_wrapper("rws_remove_current"))
+  set_wrapper("rws_remove_current", function(x) x[[1L]], unwrap)
   expect_error(roundtrip(e), "frame changed while reading")
 })
 
@@ -226,7 +223,6 @@ test_that("a binding loaded after the cell being read is not dropped", {
     rws_load(nested, frame)
     3
   }
-  rws_register_wrapper("rws_load_shadowed", function(x) x[[1L]], unwrap)
-  on.exit(rws_unregister_wrapper("rws_load_shadowed"), add = TRUE)
+  set_wrapper("rws_load_shadowed", function(x) x[[1L]], unwrap)
   expect_error(roundtrip(e), "frame changed while reading")
 })

@@ -22,7 +22,8 @@ item <- function(x, class = "rws_item") {
 }
 
 declare <- function(wrap, unwrap, class = "rws_item") {
-  list(.rws_wrappers = setNames(list(list(wrap = wrap, unwrap = unwrap)), class))
+  pair <- list(wrap = wrap, unwrap = unwrap)
+  list(.rws = list(wrappers = setNames(list(pair), class)))
 }
 
 test_that("a package that knows nothing of rws can declare its wrappers", {
@@ -73,37 +74,61 @@ test_that("a declared wrapper is used wherever its objects are, and once for eac
   }
 })
 
-test_that("a wrapper that is registered comes before one that is declared", {
-  local_namespace("rwsalpha", declare(function(x) "declared", identity))
-  declared <- rws_serialize(item(1))
-  expect_identical(rws_unserialize(declared), "declared")
+test_that("the session option overrides a declaration only when writing", {
+  ns <- local_namespace("rwsalpha", declare(function(x) "package", identity))
+  x <- item(1)
+  package <- rws_serialize(x)
 
-  rws_register_wrapper("rws_item", function(x) "registered", function(x) paste(x, "here"))
-  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
-  expect_identical(roundtrip(item(1)), "registered here")
+  pair <- list(wrap = function(x) "session", unwrap = function(x) paste(x, "here"))
+  old <- options(rws = list(wrappers = list(rws_item = pair)))
+  session <- rws_serialize(x)
+  expect_identical(rws_unserialize(session), "session here")
+  expect_identical(rws_unserialize(package), "package")
 
-  # the file says which wrapper wrote it
-  expect_identical(rws_unserialize(declared), "declared")
-  rws_unregister_wrapper("rws_item")
-  expect_identical(roundtrip(item(1)), "declared")
+  # A wrapper for an earlier class wins even over a session wrapper.
+  ns$.rws$wrappers$child <- list(wrap = function(x) "child", unwrap = identity)
+  expect_identical(roundtrip(item(1, c("child", "rws_item"))), "child")
+
+  # Neither source can stand in for the other.
+  ns$.rws$wrappers$rws_item <- NULL
+  expect_error(rws_unserialize(package), "no wrapper.*rws_item.*package 'rwsalpha'")
+  ns$.rws <- declare(function(x) "package", identity)$.rws
+  options(old)
+  expect_error(rws_unserialize(session), "no wrapper.*rws_item.*'rws' option")
+  expect_identical(roundtrip(x), "package")
 })
 
-test_that("a package can register the wrapper that it declares as well", {
-  # as one does that is to work with versions of rws that knew no
-  # declarations; the two are to be the same, and here they are not, to tell
-  ns <- local_namespace("rwsalpha", declare(function(x) "declared", function(x) paste(x, "here")))
-  register <- quote(register("rws_item", function(x) "registered", function(x) paste(x, "there")))
-  eval(register, list(register = rws_register_wrapper), ns)
-  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
-  expect_identical(rws:::wrapper_registry$registered$rws_item$package, "rwsalpha")
+test_that("only the wrappers entry supplies methods", {
+  x <- item(1)
+  plain <- rws_serialize(x)
+  pair <- list(wrap = function(x) "session", unwrap = identity)
+  ns <- local_namespace("rwsalpha", list())
+  partial <- list(wrappers_extra = list(rws_item = pair))
+  for (config in list(NULL, 1, list(), list(rws_item = pair), partial)) {
+    ns$.rws <- config
+    options(rws = config)
+    expect_identical(rws_serialize(x), plain)
+  }
 
-  # the registration comes first, to write and to read
-  bytes <- rws_serialize(item(1))
-  expect_identical(rws_unserialize(bytes), "registered there")
+  ns$.rws <- declare(function(x) "package", identity)$.rws
+  ns$.rws$other <- 42
+  expect_identical(roundtrip(x), "package")
+  options(rws = list(other = 42, wrappers = list(rws_item = pair)))
+  expect_identical(roundtrip(x), "session")
+  expect_identical(getOption("rws")$other, 42)
+})
 
-  # and without it the file is read with the declaration
-  rws_unregister_wrapper("rws_item")
-  expect_identical(rws_unserialize(bytes), "registered here")
+test_that("session wrappers must be set again when reading in a fresh session", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  options(rws = list(wrappers = list(rws_item = list(wrap = unclass, unwrap = identity))))
+  rws_write(item(3), file)
+  in_fresh_session({
+    failed <- tryCatch(rws::rws_read(file), error = conditionMessage)
+    stopifnot(is.character(failed), grepl("no wrapper.*rws_item.*'rws' option", failed))
+    options(rws = list(wrappers = list(rws_item = list(wrap = unclass, unwrap = identity))))
+    stopifnot(identical(rws::rws_read(file), list(3)))
+  }, file)
 })
 
 test_that("a class that terra has no method for is one whose wrapper fails", {
@@ -143,7 +168,7 @@ test_that("a package that declares wrappers for terra's classes replaces those o
   provided <- rws_serialize(x)
   expect_identical(rws_unserialize(provided), list("unwrap", list("wrap", list(1))))
 
-  ns$.rws_wrappers <- declare(function(x) "declared", identity, "SpatRaster")$.rws_wrappers
+  ns$.rws <- declare(function(x) "declared", identity, "SpatRaster")$.rws
   expect_identical(roundtrip(x), "declared")
   expect_identical(rws_unserialize(provided), list("unwrap", list("wrap", list(1))))
   expect_identical(roundtrip(item(1, "SpatVector"))[[1L]], "unwrap")
@@ -172,7 +197,7 @@ test_that("anything but a named list of functions is not a declaration", {
   pair <- list(wrap = unclass, unwrap = identity)
   for (value in list(NULL, 1, "rws_item", pair$wrap, list(), list(pair), new.env())) {
     ns <- local_namespace("rwsalpha", list())
-    assign(".rws_wrappers", value, ns)
+    ns$.rws <- list(wrappers = value)
     expect_identical(rws_serialize(x), plain)
     drop_namespace("rwsalpha")
   }
@@ -181,7 +206,7 @@ test_that("anything but a named list of functions is not a declaration", {
   incomplete <- list(NULL, 1, list(), pair["wrap"], pair["unwrap"], list(wrap = 1, unwrap = 1))
   for (value in incomplete) {
     ns <- local_namespace("rwsalpha", list())
-    ns$.rws_wrappers <- list(rws_item = value)
+    ns$.rws <- list(wrappers = list(rws_item = value))
     expect_error(rws_serialize(x), "'rws_item' from package 'rwsalpha' lacks a 'wrap' or 'unwrap'")
     expect_identical(roundtrip(list(1)), list(1))
     drop_namespace("rwsalpha")
@@ -191,7 +216,7 @@ test_that("anything but a named list of functions is not a declaration", {
 test_that("a declaration without the name of a class is passed over", {
   pair <- list(wrap = function(x) "wrapped", unwrap = identity)
   wrappers <- setNames(list(pair, pair, pair), c("", "rws_item", NA))
-  local_namespace("rwsalpha", list(.rws_wrappers = wrappers))
+  local_namespace("rwsalpha", list(.rws = list(wrappers = wrappers)))
 
   # the reader takes neither for the class of a wrapped object
   for (class in c("", NA)) {
@@ -207,7 +232,7 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   local_namespace("rwsbeta", declare(function(x) "found", identity, "rws_other"))
   x <- item(1)
   bytes <- rws_serialize(x)
-  ns$.rws_wrappers <- declare(function(x) "wrapped", identity)$.rws_wrappers
+  ns$.rws <- declare(function(x) "wrapped", identity)$.rws
   wrapped <- rws_serialize(x)
 
   check <- function() {
@@ -216,23 +241,22 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
     # what needs it says why it cannot be read
     expect_error(rws_unserialize(wrapped), "lazy-load database is corrupt")
   }
-  rm(".rws_wrappers", envir = ns)
-  delayedAssign(".rws_wrappers", fail(), ns, ns)
+  rm(".rws", envir = ns)
+  delayedAssign(".rws", fail(), ns, ns)
   check()
 
-  # what the package registered is as good, and needs no declaration
-  register <- quote(register("rws_item", function(x) "registered", function(value) paste(value, "there")))
-  eval(register, list(register = rws_register_wrapper), ns)
-  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
-  expect_identical(roundtrip(x), "registered there")
-  rws_unregister_wrapper("rws_item")
+  # The option still works, but cannot read the package's file.
+  set_wrapper("rws_item", function(x) "session", identity)
+  expect_identical(roundtrip(x), "session")
+  expect_error(rws_unserialize(wrapped), "lazy-load database is corrupt")
+  set_wrapper("rws_item")
 
   # one that can is evaluated, and only once
   count <- 0L
-  rm(".rws_wrappers", envir = ns)
-  delayedAssign(".rws_wrappers", {
+  rm(".rws", envir = ns)
+  delayedAssign(".rws", {
     count <- count + 1L
-    declare(function(x) "wrapped", identity)$.rws_wrappers
+    declare(function(x) "wrapped", identity)$.rws
   }, environment(), ns)
   expect_identical(roundtrip(x), "wrapped")
   expect_identical(roundtrip(x), "wrapped")
@@ -244,25 +268,25 @@ test_that("an active binding is not a declaration", {
   count <- 0L
   wrappers <- function() {
     count <<- count + 1L
-    declare(function(x) "wrapped", identity)$.rws_wrappers
+    declare(function(x) "wrapped", identity)$.rws
   }
   ns <- local_namespace("rwsalpha", declare(function(x) "wrapped", identity))
   x <- item(1)
   wrapped <- rws_serialize(x)
-  rm(".rws_wrappers", envir = ns)
+  rm(".rws", envir = ns)
   plain <- rws_serialize(x)
 
-  makeActiveBinding(".rws_wrappers", wrappers, ns)
+  makeActiveBinding(".rws", wrappers, ns)
   expect_identical(rws_serialize(x), plain)
-  expect_error(rws_unserialize(wrapped), "'.rws_wrappers' in package 'rwsalpha' is an active binding")
+  expect_error(rws_unserialize(wrapped), "'.rws' in package 'rwsalpha' is an active binding")
   expect_identical(count, 0L)
 })
 
-test_that("a file whose package declares the wrapper no longer cannot be read", {
+test_that("the reader requires the package declaration that wrote the file", {
   ns <- local_namespace("rwsalpha", declare(unclass, identity))
   bytes <- rws_serialize(item(1))
-  rm(".rws_wrappers", envir = ns)
-  expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_item.*package 'rwsalpha'")
+  rm(".rws", envir = ns)
+  expect_error(rws_unserialize(bytes), "no wrapper.*rws_item.*package 'rwsalpha'")
   drop_namespace("rwsalpha")
   expect_error(rws_unserialize(bytes), "rwsalpha")
 })
@@ -368,8 +392,8 @@ test_that("an object that cannot be unwrapped does not cost a workspace the rest
 
   broken <- TRUE
   check("no memory left")
-  rm(".rws_wrappers", envir = ns)
-  check("no wrapper registered")
+  rm(".rws", envir = ns)
+  check("no wrapper")
   drop_namespace("rwsalpha")
   check("rwsalpha")
 })
@@ -404,10 +428,10 @@ test_that("an object that holds one that cannot be unwrapped is left wrapped too
     item(value$inside[[1L]], "rws_outer")
   }
   wrappers <- c(
-    declare(function(x) list(packed = x[[1L]]), function(value) stop("not now"))$.rws_wrappers,
-    declare(function(x) list(inside = x[[1L]]), outer, "rws_outer")$.rws_wrappers
+    declare(function(x) list(packed = x[[1L]]), function(value) stop("not now"))$.rws$wrappers,
+    declare(function(x) list(inside = x[[1L]]), outer, "rws_outer")$.rws$wrappers
   )
-  local_namespace("rwsalpha", list(.rws_wrappers = wrappers))
+  local_namespace("rwsalpha", list(.rws = list(wrappers = wrappers)))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
 
@@ -563,16 +587,19 @@ test_that("what an object was wrapped as is saved again as any other", {
 test_that("programs that embed an earlier rws find the same wrappers", {
   registry <- rws:::wrapper_registry
   local_namespace("rwsalpha", declare(function(x) "declared", function(x) "read"))
-  rws_register_wrapper("rws_other", unclass, identity)
-  on.exit(rws_unregister_wrapper("rws_other"), add = TRUE)
+  set_wrapper("rws_other", unclass, identity)
 
   # rws 0.3.0 calls XLENGTH() on it, and takes the elements by position
   methods <- registry$methods
   expect_true(is.list(methods))
-  expect_identical(names(methods)[1:2], c("rws_other", "rws_item"))
+  own <- c("rws_item", "rws_other")
+  expect_identical(intersect(names(methods), own), c("rws_other", "rws_item"))
+  expect_identical(methods$rws_other[[1L]], "")
+  expect_identical(rws:::find_unwrap("rws_other", "")(1), 1)
   expect_identical(methods$rws_item[[1L]], "rwsalpha")
   expect_identical(methods$rws_item[[2L]](1), "declared")
-  expect_identical(names(registry$extend(methods["rws_item"])), c("rws_item", "rws_other"))
+  extended <- names(registry$extend(methods["rws_item"]))
+  expect_identical(intersect(extended, own), own)
   expect_identical(rws:::find_unwrap("rws_item", "rwsalpha")(1), "read")
-  expect_error(rws:::find_unwrap("rws_missing", "rwsalpha"), "no wrapper registered")
+  expect_error(rws:::find_unwrap("rws_missing", "rwsalpha"), "no wrapper")
 })

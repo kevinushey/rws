@@ -106,8 +106,7 @@ If a name to load is already bound more than once in \code{envir},
 A wrapper has two methods. \code{wrap} converts an object to data that
 rws can save. \code{unwrap} rebuilds the object on read. Without a wrapper,
 external pointers come back as null pointers. Packages can declare
-wrappers for their classes. See \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} to supply
-your own.
+wrappers for their classes. See \link{rws_wrappers} to supply your own.
 
 rws automatically wraps terra rasters, vectors, extents, raster
 datasets and collections when the terra namespace is loaded. Save
@@ -145,10 +144,10 @@ again saves the packed values as ordinary objects.
 Some parts of a workspace require the original object. These include
 the environment of a function or promise, the parent of an environment,
 the function of an active binding, a function's formal arguments and
-objects referenced by R's serialization of compiled code or an ALTREP
-vector (including its attributes). If rws cannot unwrap such an object,
-\code{rws_load()} stops before assigning any bindings. The error names the
-variable and class. Restore the missing wrapper and load the file again.
+references that R's own serializer writes for compiled code and some
+ALTREP vectors. If rws cannot unwrap such an object, \code{rws_load()}
+stops before assigning any bindings. The error names the variable
+and class. Restore the missing wrapper and load the file again.
 }
 
 \section{What is not kept}{
@@ -346,12 +345,11 @@ and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
 rws copies this extra history only when other code could change the
 vectors it refers to. A save copies it only for columns written before
-it runs other code, such as a method registered with
-\code{\link[=rws_register_wrapper]{rws_register_wrapper()}} or R's own serialization of a compiled
-function. A load copies it only from where it first gives something it
-has read to other code, such as an unwrap method or R's own
-unserialization of an object that refers to others, as a compiled
-function can.
+it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
+serialization of a compiled function. A load copies it only from
+where it first gives something it has read to other code, such as
+an unwrap method or R's own unserialization of an object that refers
+to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
 before it. For that it copies recent vectors as it writes them, up to

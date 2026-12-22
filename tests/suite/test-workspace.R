@@ -99,8 +99,7 @@ test_that("searching compiled constants stops at the C stack limit", {
   # write the expression if the search finishes. A wrapper at the front
   # stops it before it could overflow while writing the list instead. An
   # error there would not: the object would be saved as it is.
-  rws_register_wrapper("rws_search", function(x) invokeRestart("finished"), identity)
-  on.exit(rws_unregister_wrapper("rws_search"))
+  set_wrapper("rws_search", function(x) invokeRestart("finished"), identity)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   save <- function(x) {
@@ -294,8 +293,7 @@ test_that("a locked workspace name stops the load before reading its value or la
     calls <<- calls + 1L
     x
   }
-  rws_register_wrapper("after_lock", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("after_lock"))
+  set_wrapper("after_lock", unclass, unwrap)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   wrapped <- structure(2, class = "after_lock")
@@ -334,8 +332,7 @@ test_that("a locked replacement is decoded before unlocking and locked again imm
     else
       x$root$a
   }
-  rws_register_wrapper("check_lock", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("check_lock"), add = TRUE)
+  set_wrapper("check_lock", unclass, unwrap)
   rws_save(file, workspace)
 
   target <- list2env(list(a = 10, b = 20))
@@ -431,8 +428,7 @@ test_that("a method that changes the destination while reading stops the load be
     lockBinding("b", target)
     unclass(x)
   }
-  rws_register_wrapper("lock_destination", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("lock_destination"), add = TRUE)
+  set_wrapper("lock_destination", unclass, unwrap)
 
   # 'b' can be replaced when its name is read, but not once 'c' is read,
   # and 'a' is assigned before it.

@@ -292,8 +292,12 @@ file or assigning the bindings. The single-object functions stop on
 wrapper errors.
 
 For each wrapped object, the writer records the class, the package
-name (empty for a registration outside a package) and the value returned
-by `wrap`. The reader normally calls `unwrap` and gives the result an ID.
+name and the value returned by `wrap`. An empty package name directs
+the reader to the `rws` option. For a package name, the reader looks
+in that package's `.rws$wrappers` list. The built-in terra wrappers
+use `"rws"` as their package name.
+
+The reader normally calls `unwrap` and gives the result an ID.
 If it can't find or run the method, it gives that ID to the saved
 value and records the failure against the ID. All references to the
 object then share the same value. Two wrappers can both return `NULL`,
@@ -315,9 +319,10 @@ and the role the object plays.
 The same check applies to a promise's environment, an environment's
 parent, the function of an active binding, a function's formal
 arguments and references from R's own serialization of compiled code
-or an ALTREP vector. These references include attributes of an ALTREP
-vector because the file doesn't distinguish them from references in
-its private state.
+or an ALTREP vector. When R's serializer writes the attributes of an
+ALTREP vector, the file doesn't distinguish references in those
+attributes from references in the vector's private state. Both get
+the same check.
 
 ## Relying on R's internals
 
@@ -865,7 +870,7 @@ the bytes and checks every candidate until it finds a match.
 All three modes skip the search inside a `data.table`, where columns can
 change by reference. A column extracted from a table can look like
 an ordinary vector. Before inspecting ALTREP metadata such as a
-class or namespace spec, calling a registered wrapper, invoking R's
+class or namespace spec, calling a class wrapper, invoking R's
 serializer or handling an interrupt, the writer copies any
 candidates it still borrows. It can then compare against their original
 bytes even if the callback changes a vector. It also copies the keys of

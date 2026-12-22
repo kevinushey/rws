@@ -224,8 +224,7 @@ test_that("a name with shadowed bindings in the target stops the load before lat
     calls <<- calls + 1L
     x
   }
-  rws_register_wrapper("after_shadowed", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("after_shadowed"))
+  set_wrapper("after_shadowed", unclass, unwrap)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
 
@@ -340,8 +339,7 @@ test_that("a workspace locked by an unwrap method cannot gain a hidden binding",
     lockEnvironment(into, bindings = FALSE)
     x
   }
-  rws_register_wrapper("rws_lock_target", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("rws_lock_target"))
+  set_wrapper("rws_lock_target", unclass, unwrap)
   hidden <- structure(2, class = "rws_lock_target")
   e <- evalq(environment(), list(x = 1, x = hidden), baseenv())
   file <- tempfile()
@@ -366,8 +364,7 @@ test_that("an unwrap method cannot strand a new shadowed binding", {
     rws_load(nested, into)
     x
   }
-  rws_register_wrapper("rws_nested_load", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("rws_nested_load"), add = TRUE)
+  set_wrapper("rws_nested_load", unclass, unwrap)
   value <- structure(3, class = "rws_nested_load")
   rws_save(file, list2env(list(x = value), parent = emptyenv()))
   expect_error(rws_load(file, into), "target already has shadowed bindings")
@@ -382,8 +379,7 @@ test_that("a hidden binding cannot take the place of the visible one during a sa
     rm(x, envir = e)
     unclass(x)
   }
-  rws_register_wrapper("rws_drop_visible", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_drop_visible"))
+  set_wrapper("rws_drop_visible", wrap, identity)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   rws_write("previous", file)
@@ -399,8 +395,7 @@ test_that("a later callback cannot release a hidden value before the writer comm
     gc()
     unclass(x)
   }
-  rws_register_wrapper("rws_drop_both", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_drop_both"))
+  set_wrapper("rws_drop_both", wrap, identity)
   trigger <- structure(1, class = "rws_drop_both")
   out <- rws_unserialize(rws_serialize(list(e, trigger), compress = "none"))
   expect_false(exists("x", envir = e, inherits = FALSE))

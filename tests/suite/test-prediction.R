@@ -306,8 +306,7 @@ test_that("the reader converts a key when a block is predicted from it or other 
   values <- runif(10)[key]
   unrelated <- lapply(1:25, function(i) sample.int(1000L, 2048L + i, TRUE))
   trigger <- structure(1L, class = "rws_read_handover")
-  rws_register_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
-  on.exit(rws_unregister_wrapper("rws_read_handover"), add = TRUE)
+  set_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
 
   # How many vectors the reader still holds at the end, each for a key
   # that it has not converted.

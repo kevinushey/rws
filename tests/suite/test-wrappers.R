@@ -6,10 +6,9 @@ test_that("a wrapper can restore a live external pointer", {
   x <- handle("example")
   plain <- rws_serialize(x)
 
-  rws_register_wrapper("rws_handle", function(x) attr(x, "label"), handle)
-  on.exit(rws_unregister_wrapper("rws_handle"))
+  set_wrapper("rws_handle", function(x) attr(x, "label"), handle)
 
-  # A registration applies only to objects that were written with it.
+  # A session wrapper applies only to objects that were written with it.
   expect_true(.Call(rws:::r_rws_extptr_is_null, rws_unserialize(plain)))
 
   for (compress in c(FALSE, TRUE)) {
@@ -35,8 +34,7 @@ test_that("a representation is written once and shares data with other objects",
     unwrapped <<- unwrapped + 1L
     structure(list(value = value), class = "rws_cached")
   }
-  rws_register_wrapper("rws_cached", wrap, unwrap)
-  on.exit(rws_unregister_wrapper("rws_cached"))
+  set_wrapper("rws_cached", wrap, unwrap)
 
   value <- runif(1000)
   x <- structure(list(value = value, cache = runif(10000)), class = "rws_cached")
@@ -69,22 +67,18 @@ test_that("an unshared pairlist tail uses its wrapper to restore a live pointer"
     unwrapped <<- unwrapped + 1L
     make_tail(value)
   }
-  register <- function(x) {
-    rws_register_wrapper("rws_tail", wrap, unwrap)
+  add_wrapper <- function(x) {
+    set_wrapper("rws_tail", wrap, unwrap)
     1
   }
-  rws_register_wrapper("rws_head", register, identity)
-  on.exit({
-    rws_unregister_wrapper("rws_head")
-    rws_unregister_wrapper("rws_tail")
-  })
+  set_wrapper("rws_head", add_wrapper, identity)
 
   for (late in c(FALSE, TRUE)) {
     wrapped <- unwrapped <- 0L
-    head <- if (late) structure(1, class = "rws_head") else register(1)
+    head <- if (late) structure(1, class = "rws_head") else add_wrapper(1)
     # Keeping a separate reference to the tail would already start a new run.
     out <- roundtrip(cons(head, make_tail(42)))
-    rws_unregister_wrapper("rws_tail")
+    set_wrapper("rws_tail")
     expect_identical(wrapped, 1L)
     expect_identical(unwrapped, 1L)
     expect_identical(cdr(out)[[1]], 42)
@@ -93,8 +87,7 @@ test_that("an unshared pairlist tail uses its wrapper to restore a live pointer"
 })
 
 test_that("an unwrapped classed pairlist tail keeps its attributes without an extra id", {
-  rws_register_wrapper("rws_other", function(x) stop("unexpected wrapper"), identity)
-  on.exit(rws_unregister_wrapper("rws_other"))
+  set_wrapper("rws_other", function(x) stop("unexpected wrapper"), identity)
 
   plain <- function() structure(pairlist(42), class = "rws_plain", label = "tail")
   bytes <- rws_serialize(cons(NULL, plain()), compress = FALSE)
@@ -116,8 +109,7 @@ test_that("a shared pairlist tail uses its wrapper once in either order", {
     unwrapped <<- unwrapped + 1L
     make_tail(value)
   }
-  rws_register_wrapper("rws_tail", wrap, unwrap)
-  on.exit(rws_unregister_wrapper("rws_tail"))
+  set_wrapper("rws_tail", wrap, unwrap)
 
   tail <- make_tail("value")
   # A dimension on the head must not make the writer skip a wrapper
@@ -142,12 +134,8 @@ test_that("a shared pairlist tail uses its wrapper once in either order", {
 
 test_that("workspace bindings and nested wrappers share the restored object", {
   box <- function(x) structure(list(value = x), class = "rws_box")
-  rws_register_wrapper("rws_box", function(x) x$value, box)
-  rws_register_wrapper("rws_inner", function(x) NULL, function(x) new.env(parent = emptyenv()))
-  on.exit({
-    rws_unregister_wrapper("rws_box")
-    rws_unregister_wrapper("rws_inner")
-  })
+  set_wrapper("rws_box", function(x) x$value, box)
+  set_wrapper("rws_inner", function(x) NULL, function(x) new.env(parent = emptyenv()))
 
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
@@ -173,12 +161,10 @@ test_that("workspace bindings and nested wrappers share the restored object", {
 test_that("the first matching explicit class chooses both methods", {
   x <- structure(1, class = c("other", "rws_child", "rws_parent"))
   plain <- rws_serialize(mtcars)
-  rws_register_wrapper("rws_parent", function(x) 1, function(x) "parent")
-  on.exit(rws_unregister_wrapper("rws_parent"))
+  set_wrapper("rws_parent", function(x) 1, function(x) "parent")
   parent <- rws_serialize(x)
 
-  rws_register_wrapper("rws_child", function(x) 1, function(x) "child")
-  on.exit(rws_unregister_wrapper("rws_child"), add = TRUE)
+  set_wrapper("rws_child", function(x) 1, function(x) "child")
   expect_identical(roundtrip(x), "child")
   expect_identical(rws_unserialize(parent), "parent")
   expect_identical(rws_serialize(mtcars), plain)
@@ -196,8 +182,7 @@ test_that("a class without the object bit still chooses its wrapper", {
     unwrapped <<- unwrapped + 1L
     structure(handle(), class = "rws_handle")
   }
-  rws_register_wrapper("rws_handle", wrap, unwrap)
-  on.exit(rws_unregister_wrapper("rws_handle"))
+  set_wrapper("rws_handle", wrap, unwrap)
 
   for (x in list(handle(), asS4(handle()))) {
     methods::slot(x, "class", check = FALSE) <- "rws_handle"
@@ -228,8 +213,7 @@ test_that("a pairlist tail with a class but no object bit uses its wrapper", {
     unwrapped <<- unwrapped + 1L
     make_tail(value)
   }
-  rws_register_wrapper("rws_tail", wrap, unwrap)
-  on.exit(rws_unregister_wrapper("rws_tail"))
+  set_wrapper("rws_tail", wrap, unwrap)
 
   wrapped <- unwrapped <- 0L
   # An unshared tail would otherwise continue the run of its head.
@@ -246,8 +230,7 @@ test_that("hidden ALTREP data with a class but no object bit is not dispatched",
     calls <<- calls + 1L
     as.integer(x)
   }
-  rws_register_wrapper("tagged", wrap, identity)
-  on.exit(rws_unregister_wrapper("tagged"))
+  set_wrapper("tagged", wrap, identity)
 
   for (compress in c(FALSE, TRUE)) {
     # A wrapper with metadata, so the data is not written as a bare twin.
@@ -269,22 +252,17 @@ test_that("hidden ALTREP data with a class but no object bit is not dispatched",
   }
 })
 
-test_that("new registrations keep existing methods and object ids in a write", {
+test_that("changes to the option keep existing methods and object ids in a write", {
   early <- structure(list(value = 1), class = "rws_late")
   late <- structure(list(value = 2), class = "rws_late")
   wrap <- function(x) {
     if (x == 2)
       return("original")
-    rws_register_wrapper("rws_late", function(x) x$value, identity)
-    rws_unregister_wrapper("rws_first")
-    rws_register_wrapper("rws_first", function(x) stop("replaced"), identity)
+    set_wrapper("rws_late", function(x) x$value, identity)
+    set_wrapper("rws_first", function(x) stop("replaced"), identity)
     list(early, late)
   }
-  rws_register_wrapper("rws_first", wrap, identity)
-  on.exit({
-    rws_unregister_wrapper("rws_first")
-    rws_unregister_wrapper("rws_late")
-  })
+  set_wrapper("rws_first", wrap, identity)
 
   x <- structure(1, class = "rws_first")
   y <- structure(2, class = "rws_first")
@@ -297,21 +275,17 @@ test_that("new registrations keep existing methods and object ids in a write", {
   expect_identical(out[[5]], "original")
 })
 
-test_that("a registration in a parent keeps its reference to the child being written", {
+test_that("a wrapper added in a parent keeps its reference to the child being written", {
   parent <- new.env(parent = emptyenv())
   child <- new.env(parent = parent)
   class(child) <- "rws_child_env"
   parent$items <- list(structure(1, class = "rws_trigger"), child)
 
   trigger <- function(x) {
-    rws_register_wrapper("rws_child_env", function(x) NULL, function(x) new.env(parent = emptyenv()))
+    set_wrapper("rws_child_env", function(x) NULL, function(x) new.env(parent = emptyenv()))
     NULL
   }
-  rws_register_wrapper("rws_trigger", trigger, identity)
-  on.exit({
-    rws_unregister_wrapper("rws_trigger")
-    rws_unregister_wrapper("rws_child_env")
-  })
+  set_wrapper("rws_trigger", trigger, identity)
 
   out <- roundtrip(child)
   expect_null(parent.env(out)$items[[1]])
@@ -322,19 +296,16 @@ test_that("a registration in a parent keeps its reference to the child being wri
 
 test_that("methods receive calls and symbols without evaluation", {
   x <- structure(quote(stop("evaluated")), class = "rws_call")
-  rws_register_wrapper("rws_call", unclass, function(x) structure(x, class = "rws_call"))
-  on.exit(rws_unregister_wrapper("rws_call"))
+  set_wrapper("rws_call", unclass, function(x) structure(x, class = "rws_call"))
   expect_roundtrip(x)
 
-  rws_register_wrapper("rws_symbol", function(x) quote(not_bound), identity)
-  on.exit(rws_unregister_wrapper("rws_symbol"), add = TRUE)
+  set_wrapper("rws_symbol", function(x) quote(not_bound), identity)
   expect_identical(roundtrip(structure(1, class = "rws_symbol")), quote(not_bound))
 })
 
 test_that("borrowed blocks keep their positions across callbacks", {
   set.seed(245)
-  rws_register_wrapper("rws_boundary", unclass, identity)
-  on.exit(rws_unregister_wrapper("rws_boundary"))
+  set_wrapper("rws_boundary", unclass, identity)
   marker <- function(i) structure(i, class = "rws_boundary")
   x <- random_raw(2^19)
   y <- random_raw(2^18)
@@ -351,8 +322,7 @@ test_that("borrowed blocks keep their positions across callbacks", {
 })
 
 test_that("temporary representations stay alive until borrowed bytes are copied", {
-  rws_register_wrapper("rws_pattern", function(x) rep(as.raw(x), 5000), identity)
-  on.exit(rws_unregister_wrapper("rws_pattern"))
+  set_wrapper("rws_pattern", function(x) rep(as.raw(x), 5000), identity)
   x <- lapply(1:3, function(i) structure(i, class = "rws_pattern"))
   bytes <- serialize_collecting(x)
   expect_identical(rws_unserialize(bytes), lapply(1:3, function(i) rep(as.raw(i), 5000)))
@@ -369,14 +339,13 @@ test_that("forcing a promise in its code keeps its evaluation environment alive"
   do.call(delayedAssign, list("p", value, eval.env = context, assign.env = input))
   rm(context)
 
-  rws_register_wrapper("rws_forcing", function(x) {
+  set_wrapper("rws_forcing", function(x) {
     invisible(input$p)
     gc()
     if (collected$yes)
       stop("promise environment was collected during its write")
     unclass(x)
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_forcing"))
 
   expect_identical(rws_unserialize(rws_serialize(input))$p, 42L)
 })
@@ -391,14 +360,13 @@ test_that("a promise environment stays alive until borrowed bytes are copied", {
   delayedAssign("p", identical(payload, rep(as.raw(71), 5000)), eval.env = context, assign.env = input)
   rm(context)
 
-  rws_register_wrapper("rws_forcing", function(x) {
+  set_wrapper("rws_forcing", function(x) {
     invisible(input$p)
     gc()
     if (collected$yes)
       stop("borrowed data was collected before commit")
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_forcing"))
 
   x <- list(input, structure(1L, class = "rws_forcing"))
   bytes <- rws_serialize(x)
@@ -409,7 +377,7 @@ test_that("the writer holds an object dropped in a callback until it is done", {
   collected <- new.env(parent = emptyenv())
   mark <- function(e) collected$yes <- TRUE
   holder <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_drop", function(x) {
+  set_wrapper("rws_drop", function(x) {
     rm("victim", envir = holder)
     gc()
     collected$during <- collected$yes
@@ -417,7 +385,6 @@ test_that("the writer holds an object dropped in a callback until it is done", {
       stop("the callback failed")
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_drop"))
 
   # Only 'holder' refers to the environment. The callback comes after it,
   # when it has an id, or while writing its enclosure, before it has one.
@@ -459,15 +426,13 @@ test_that("objects dropped in a callback do not lend their ids to new objects", 
 
   before <- new.env(parent = emptyenv())
   after <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_recycle", function(x) {
+  set_wrapper("rws_recycle", function(x) {
     rm("value", envir = before)
     gc()
     after$value <- make(-1)
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_recycle"))
-  rws_register_wrapper("rws_item", unclass, function(x) structure(x, class = "rws_item"))
-  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
+  set_wrapper("rws_item", unclass, function(x) structure(x, class = "rws_item"))
 
   for (make in makers) {
     for (mode in c("none", "fast", "balanced", "compact")) {
@@ -484,13 +449,12 @@ test_that("objects dropped in a callback do not lend their ids to new objects", 
 test_that("a list dropped in a callback while it is written is written whole", {
   holder <- new.env(parent = emptyenv())
   taken <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_drop", function(x) {
+  set_wrapper("rws_drop", function(x) {
     rm("value", envir = holder)
     gc()
     taken$filler <- lapply(1:20000, function(i) c(-i, -i))
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_drop"))
 
   # Only 'holder' refers to the list, so it is written inline, and the
   # elements after the first are written after the callback.
@@ -507,11 +471,10 @@ test_that("an object written inline is held across a callback while it is writte
   skip_if(getRversion() < "4.0.0")
   holder <- new.env(parent = emptyenv())
   seen <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_look", function(x) {
+  set_wrapper("rws_look", function(x) {
     seen$during <- .Call(rws:::r_rws_maybe_shared, holder$value[[1]])
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_look"))
 
   # Only the outer list, which is what the binding holds, refers to the
   # inner one.
@@ -526,13 +489,12 @@ test_that("an object written inline is held across a callback while it is writte
 test_that("a forced binding removed while its code is written keeps its value", {
   holder <- new.env(parent = emptyenv())
   taken <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_drop", function(x) {
+  set_wrapper("rws_drop", function(x) {
     rm("value", envir = holder)
     gc()
     taken$filler <- lapply(1:20000, function(i) c(-i, -i))
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_drop"))
 
   # The writer looks at the binding, writes the code of its promise, which
   # makes the callback, and only then writes the value.
@@ -549,7 +511,7 @@ test_that("a forced binding removed while its code is written keeps its value", 
 test_that("a pairlist changed in a callback while it is written is written as it was", {
   holder <- new.env(parent = emptyenv())
   taken <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_splice", function(x) {
+  set_wrapper("rws_splice", function(x) {
     # In place if nothing else refers to the pairlist, which takes the cell
     # being written out of it.
     p <- holder$value
@@ -560,7 +522,6 @@ test_that("a pairlist changed in a callback while it is written is written as it
     taken$filler <- lapply(1:20000, function(i) pairlist(-i))
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_splice"))
 
   # The callback comes while the writer is at the cell 'b'.
   make <- function() {
@@ -576,7 +537,7 @@ test_that("a pairlist changed in a callback while it is written is written as it
 test_that("an attribute removed in a callback still leads to the rest", {
   holder <- new.env(parent = emptyenv())
   taken <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_unset", function(x) {
+  set_wrapper("rws_unset", function(x) {
     # R changes the attributes of an environment in place, however many
     # refer to it.
     attr(holder$value, "a") <- NULL
@@ -584,7 +545,6 @@ test_that("an attribute removed in a callback still leads to the rest", {
     taken$filler <- lapply(1:20000, function(i) pairlist(-i))
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_unset"))
 
   # Before R 4.6, which has R_mapAttrib(), rws goes through the attribute
   # cells itself.
@@ -596,20 +556,19 @@ test_that("an attribute removed in a callback still leads to the rest", {
   expect_identical(attributes(read$value)[c("b", "c")], list(b = make(), c = "end"))
 })
 
-test_that("a wrapper needs a valid registration to write and read", {
-  for (name in list(NULL, 1L, "", NA_character_, c("a", "b")))
-    expect_error(rws_register_wrapper(name, identity, identity), "class")
-  expect_error(rws_register_wrapper("rws_test", 1, identity), "functions")
-  expect_error(rws_register_wrapper("rws_test", identity, NULL), "functions")
-
+test_that("an incomplete session wrapper fails only for its own class", {
   x <- structure(42, class = "rws_test")
   plain <- rws_serialize(x)
-  expect_invisible(rws_register_wrapper("rws_test", unclass, identity))
-  on.exit(rws_unregister_wrapper("rws_test"))
-  expect_error(rws_register_wrapper("rws_test", unclass, identity), "already registered")
+  for (pair in list(NULL, 1, list(wrap = 1, unwrap = identity), list(wrap = unclass))) {
+    options(rws = list(wrappers = list(rws_test = pair)))
+    expect_error(rws_serialize(x), "'rws_test' in the 'rws' option lacks a 'wrap' or 'unwrap'")
+    expect_roundtrip(1)
+  }
+
+  options(rws = list(wrappers = list(rws_test = list(wrap = unclass, unwrap = identity))))
   bytes <- rws_serialize(x)
-  expect_invisible(rws_unregister_wrapper("rws_test"))
-  expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_test")
+  options(rws = NULL)
+  expect_error(rws_unserialize(bytes), "no wrapper.*rws_test")
   expect_identical(rws_serialize(x), plain)
 
   bytes[flags_byte] <- plain[flags_byte]
@@ -622,31 +581,27 @@ test_that("a wrapper's class stays distinct from its native escape", {
   utf8 <- "\u00e9"
   latin1 <- iconv(utf8, "UTF-8", "latin1")
   escaped <- "<U+00E9>"
-  on.exit({
-    Sys.setlocale("LC_CTYPE", initial)
-    rws_unregister_wrapper(utf8)
-    rws_unregister_wrapper(escaped)
-  })
+  on.exit(Sys.setlocale("LC_CTYPE", initial))
 
-  rws_register_wrapper(utf8, unclass, identity)
+  set_wrapper(utf8, unclass, identity)
   bytes <- rws_serialize(structure(41L, class = utf8))
-  rws_unregister_wrapper(utf8)
+  set_wrapper(utf8)
 
   skip_if_not(nzchar(Sys.setlocale("LC_CTYPE", "C")))
-  register <- function(x) {
-    rws_register_wrapper(utf8, unclass, identity)
+  add_wrapper <- function(x) {
+    set_wrapper(utf8, unclass, identity)
     structure(unclass(x), class = utf8)
   }
-  rws_register_wrapper(escaped, register, function(x) list(literal = x))
-  expect_error(rws_unserialize(bytes), "no wrapper registered")
-  rws_unregister_wrapper(utf8)
+  set_wrapper(escaped, add_wrapper, function(x) list(literal = x))
+  expect_error(rws_unserialize(bytes), "no wrapper")
+  set_wrapper(utf8)
 
   # The writer must pick up the new wrapper while writing the literal one.
   expect_identical(roundtrip(structure(1, class = escaped)), list(literal = 1))
   expect_identical(rws_unserialize(bytes), 41L)
-  expect_error(rws_register_wrapper(latin1, unclass, identity), "already registered")
-  rws_unregister_wrapper(latin1)
-  expect_error(rws_unserialize(bytes), "no wrapper registered")
+  expect_identical(roundtrip(structure(42L, class = latin1)), 42L)
+  set_wrapper(latin1)
+  expect_error(rws_unserialize(bytes), "no wrapper")
 })
 
 test_that("malformed wrapper tags and names are rejected before unwrapping", {
@@ -655,8 +610,7 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
     calls <<- calls + 1L
     x
   }
-  rws_register_wrapper("rws_test", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("rws_test"))
+  set_wrapper("rws_test", unclass, unwrap)
   bytes <- rws_serialize(structure(42, class = "rws_test"), compress = FALSE)
   tag <- length(file_header(bytes)) + 1L
 
@@ -680,42 +634,16 @@ test_that("malformed wrapper tags and names are rejected before unwrapping", {
   expect_identical(calls, 0L)
 })
 
-test_that("only defaults can use their class and owner in the file", {
-  for (class in c("SpatRaster", "SpatVector")) {
-    expr <- substitute(rws_register_wrapper(name, unclass, identity), list(name = class))
-    expect_error(eval(expr, asNamespace("rws")), "reserved for its default wrapper")
-    rws_register_wrapper(class, unclass, identity)
-    expect_identical(roundtrip(structure(42, class = class)), 42)
-    rws_unregister_wrapper(class)
-  }
-})
-
-test_that("a different registration for the same class cannot read a package's data", {
-  evalq(rws_register_wrapper("rws_owned", unclass, identity), asNamespace("rws"))
-  on.exit(rws_unregister_wrapper("rws_owned"))
-
-  bytes <- rws_serialize(structure(42, class = "rws_owned"))
-  expect_identical(rws_unserialize(bytes), 42)
-  rws_unregister_wrapper("rws_owned")
-
-  rws_register_wrapper("rws_owned", unclass, function(x) stop("wrong wrapper"))
-  expect_error(rws_unserialize(bytes), "no wrapper registered.*rws_owned.*package 'rws'")
-})
-
 test_that("a caller's wrapper cannot read a former built-in XML representation", {
-  # Recreate the old representation of an empty node set without loading xml2.
-  evalq({
-    rws_register_wrapper("xml_nodeset", function(x) list(nodes = unclass(x)), identity)
-  }, asNamespace("rws"))
-  on.exit(rws_unregister_wrapper("xml_nodeset"))
+  # Replace the empty package name with the three-byte string "rws".
   x <- structure(list(), class = "xml_nodeset")
-  bytes <- rws_serialize(x)
-  rws_unregister_wrapper("xml_nodeset")
-
-  expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
-  rws_register_wrapper("xml_nodeset", function(x) "custom", identity)
-  expect_identical(roundtrip(x), "custom")
-  expect_error(rws_unserialize(bytes), "no wrapper registered.*xml_nodeset.*package 'rws'")
+  set_wrapper("xml_nodeset", function(x) list(nodes = unclass(x)), identity)
+  bytes <- rws_serialize(x, compress = FALSE)
+  package <- length(file_header(bytes)) + 3L + nchar("xml_nodeset")
+  expect_identical(bytes[[package]], as.raw(2L))
+  name <- c(as.raw(2L + 8L * 3L), charToRaw("rws"))
+  bytes <- redigest(c(bytes[seq_len(package - 1L)], name, bytes[-seq_len(package)]))
+  expect_error(rws_unserialize(bytes), "no wrapper.*xml_nodeset.*package 'rws'")
 })
 
 test_that("a wrapper changing directory cannot redirect a write or its cleanup", {
@@ -727,7 +655,6 @@ test_that("a wrapper changing directory cannot redirect a write or its cleanup",
   on.exit({
     setwd(old)
     unlink(c(dir, other), recursive = TRUE)
-    rws_unregister_wrapper("rws_move")
   })
 
   wrap <- function(x) {
@@ -736,7 +663,7 @@ test_that("a wrapper changing directory cannot redirect a write or its cleanup",
       stop("wrapper failed")
     unclass(x)
   }
-  rws_register_wrapper("rws_move", wrap, identity)
+  set_wrapper("rws_move", wrap, identity)
   x <- structure(42, class = "rws_move")
   file <- file.path(dir, "object.rws")
   # The same relative temporary name in the other directory belongs
@@ -772,12 +699,8 @@ test_that("a failed outer write leaves a nested write to the same file intact", 
     expect_identical(rws_read(file), "inner")
     unclass(x)
   }
-  rws_register_wrapper("rws_outer", wrap, identity)
-  rws_register_wrapper("rws_failure", function(x) stop("outer failed"), identity)
-  on.exit({
-    rws_unregister_wrapper("rws_outer")
-    rws_unregister_wrapper("rws_failure")
-  }, add = TRUE)
+  set_wrapper("rws_outer", wrap, identity)
+  set_wrapper("rws_failure", function(x) stop("outer failed"), identity)
 
   x <- structure(42, class = "rws_outer")
   fail <- structure(1, class = "rws_failure")
@@ -797,11 +720,9 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   file <- tempfile()
   rws_write("before", file)
   on.exit(unlink(file))
-  on.exit(rws_unregister_wrapper("rws_test"), add = TRUE)
 
   check_failure <- function(wrap, pattern) {
-    rws_register_wrapper("rws_test", wrap, identity)
-    on.exit(rws_unregister_wrapper("rws_test"))
+    set_wrapper("rws_test", wrap, identity)
     expect_error(rws_write(x, file), pattern)
     expect_identical(rws_read(file), "before")
   }
@@ -831,14 +752,13 @@ test_that("errors and cycles in wrappers leave the writer and reader usable", {
   }, "same wrapper")
   expect_identical(calls, 1L)
 
-  rws_register_wrapper("rws_test", unclass, fail)
+  set_wrapper("rws_test", unclass, fail)
   expect_error(roundtrip(x), "method failed")
   expect_roundtrip(1:10)
 })
 
 test_that("different wrappers keep sharing the same deferred data", {
-  rws_register_wrapper("tagged", unclass, identity)
-  on.exit(rws_unregister_wrapper("tagged"))
+  set_wrapper("tagged", unclass, identity)
   x <- as.character(1:1000)
   class(x) <- "tagged"
   a <- unclass(x)
@@ -855,7 +775,7 @@ test_that("different wrappers keep sharing the same deferred data", {
   expect_identical(out, list(a, b))
 })
 
-test_that("a late registration keeps the original ALTREP backing vector", {
+test_that("a wrapper added during a write keeps the original ALTREP backing vector", {
   x <- as.character(1:1000)
   class(x) <- "tagged"
   a <- unclass(x)
@@ -863,15 +783,11 @@ test_that("a late registration keeps the original ALTREP backing vector", {
   skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(b))
   skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(b), x))
 
-  register <- function(value) {
-    rws_register_wrapper("tagged", unclass, identity)
+  add_wrapper <- function(value) {
+    set_wrapper("tagged", unclass, identity)
     NULL
   }
-  rws_register_wrapper("late", register, identity)
-  on.exit({
-    rws_unregister_wrapper("late")
-    rws_unregister_wrapper("tagged")
-  })
+  set_wrapper("late", add_wrapper, identity)
   out <- roundtrip(list(a, structure(1, class = "late"), b))
   expect_true(same_object(altrep_data1(out[[1]]), altrep_data1(out[[3]])))
 })
@@ -882,8 +798,7 @@ test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
     calls <<- calls + 1L
     unclass(x)
   }
-  rws_register_wrapper("tagged", wrap, function(x) structure(x, class = "tagged"))
-  on.exit(rws_unregister_wrapper("tagged"))
+  set_wrapper("tagged", wrap, function(x) structure(x, class = "tagged"))
 
   for (compress in c(FALSE, TRUE)) {
     x <- as.character(1:1000)
@@ -904,7 +819,7 @@ test_that("unclass does not dispatch a wrapper on the hidden ALTREP data", {
   }
 })
 
-test_that("a late registration keeps the id of a pending ordinary object", {
+test_that("a wrapper added during a write keeps the id of a pending ordinary object", {
   e <- new.env(hash = FALSE, parent = emptyenv())
   x <- as.character(1:1000)
   attr(x, "owner") <- e
@@ -913,20 +828,16 @@ test_that("a late registration keeps the id of a pending ordinary object", {
   e$view <- unclass(x)
   skip_if_not(is_altrep(x) && is_altrep(e$view) && same_object(altrep_data1(e$view), x))
 
-  register <- function(value) {
-    rws_register_wrapper("tagged", unclass, identity)
+  add_wrapper <- function(value) {
+    set_wrapper("tagged", unclass, identity)
     NULL
   }
-  rws_register_wrapper("late", register, identity)
-  on.exit({
-    rws_unregister_wrapper("late")
-    rws_unregister_wrapper("tagged")
-  })
+  set_wrapper("late", add_wrapper, identity)
   out <- roundtrip(x)
   expect_true(same_object(altrep_data1(attr(out, "owner")$view), out))
 })
 
-test_that("a late registration keeps the id of a pending object without the object bit", {
+test_that("a wrapper added during a write keeps the id of a pending object without the object bit", {
   # Called directly, slot<- keeps the deferred string that the
   # replacement form would copy. unclass() leaves an object without the
   # bit as it is, so the view is a wrapper with metadata whose class is
@@ -941,16 +852,12 @@ test_that("a late registration keeps the id of a pending object without the obje
   skip_if_not(is_altrep(x) && is_altrep(e$view) && same_object(altrep_data1(e$view), x))
 
   # The representation of the trigger has the same class without the
-  # bit, and does use the new registration.
-  register <- function(value) {
-    rws_register_wrapper("tagged", function(x) "kept", function(value) "restored")
+  # bit, and does use the new wrapper.
+  add_wrapper <- function(value) {
+    set_wrapper("tagged", function(x) "kept", function(value) "restored")
     methods::`slot<-`(list(), "class", check = FALSE, value = "tagged")
   }
-  rws_register_wrapper("late", register, identity)
-  on.exit({
-    rws_unregister_wrapper("late")
-    rws_unregister_wrapper("tagged")
-  })
+  set_wrapper("late", add_wrapper, identity)
   out <- roundtrip(x)
   expect_false(is.object(out))
   expect_identical(attr(out, "owner")$trigger, "restored")
@@ -966,8 +873,7 @@ test_that("a wrapper reached while writing the hidden state shares that state", 
   skip_if_not(is_altrep(x) && is_altrep(a) && is_altrep(e$view))
   skip_if_not(same_object(altrep_data1(a), x) && same_object(altrep_data1(e$view), x))
 
-  rws_register_wrapper("tagged", unclass, identity)
-  on.exit(rws_unregister_wrapper("tagged"))
+  set_wrapper("tagged", unclass, identity)
   data <- altrep_data1(roundtrip(a))
   view <- attr(altrep_data1(data), "owner")$view
   expect_true(same_object(altrep_data1(view), data))
@@ -988,12 +894,8 @@ test_that("a metadata wrapper hides the classes of both inner vectors", {
     calls <<- c(calls, class(x))
     NULL
   }
-  rws_register_wrapper("inner_data", wrap, function(x) new.env(parent = emptyenv()))
-  rws_register_wrapper("inner_view", wrap, function(x) c(1, 2, 3))
-  on.exit({
-    rws_unregister_wrapper("inner_view")
-    rws_unregister_wrapper("inner_data")
-  })
+  set_wrapper("inner_data", wrap, function(x) new.env(parent = emptyenv()))
+  set_wrapper("inner_view", wrap, function(x) c(1, 2, 3))
   out <- roundtrip(list(outer, data, inner))
   expect_identical(out[[1]], c(1, 2, 3))
   expect_true(is.environment(out[[2]]))
@@ -1020,12 +922,8 @@ test_that("detaching a view in a callback keeps borrowed data and ids alive", {
     class(meta) <- NULL
     list(meta, other)
   }
-  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
-  rws_register_wrapper("trigger", replace, identity)
-  on.exit({
-    rws_unregister_wrapper("trigger")
-    rws_unregister_wrapper("inner_data")
-  })
+  set_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
+  set_wrapper("trigger", replace, identity)
 
   out <- roundtrip(list(view, structure(1, class = "trigger")))
   expect_true(identical(out[[1]], rep(1, n)))
@@ -1048,8 +946,7 @@ test_that("finishing a view keeps the backing id used in its attributes", {
   for (x in list(a, b, view))
     skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
 
-  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
-  on.exit(rws_unregister_wrapper("inner_data"))
+  set_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
   out <- roundtrip(list(view, b))
   inside <- attr(out[[1]], "nested")
   expect_true(same_object(altrep_data1(inside), altrep_data1(out[[2]])))
@@ -1073,8 +970,7 @@ test_that("a metadata wrapper after a view whose attribute leads back shares the
   for (x in list(meta, view))
     skip_if_not(is_altrep(x) && same_object(altrep_data1(x), data))
 
-  rws_register_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
-  on.exit(rws_unregister_wrapper("inner_data"))
+  set_wrapper("inner_data", function(x) NULL, function(x) new.env(parent = emptyenv()))
   out <- roundtrip(outer)
   view_out <- out[[1]]$view
   expect_true(same_object(altrep_data1(out[[2]]), altrep_data1(view_out)))
@@ -1085,8 +981,7 @@ test_that("a metadata wrapper after a view whose attribute leads back shares the
 })
 
 test_that("a wrapper whose data pointer was read keeps exclusive access", {
-  rws_register_wrapper("inner_view", unclass, identity)
-  on.exit(rws_unregister_wrapper("inner_view"))
+  set_wrapper("inner_view", unclass, identity)
 
   for (nested in c(FALSE, TRUE)) {
     data <- rep(1, 1000L)
@@ -1113,11 +1008,10 @@ test_that("the locked data of a wrapper is not held while it is written", {
   # refuses the pointer once the data has a second owner.
   skip_if(getRversion() < "4.6.2")
   peeked <- new.env(parent = emptyenv())
-  rws_register_wrapper("rws_peek", function(x) {
+  set_wrapper("rws_peek", function(x) {
     peeked$value <- c(view)
     NULL
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_peek"))
 
   # Reading the data pointer clears a wrapper's metadata, and a wrapper
   # without any around a plain vector is written as that vector. Around
@@ -1152,8 +1046,7 @@ test_that("an initially private wrapper can begin sharing in a callback", {
     gc()
     rep(2, n)
   }
-  rws_register_wrapper("trigger", replace, identity)
-  on.exit(rws_unregister_wrapper("trigger"))
+  set_wrapper("trigger", replace, identity)
 
   out <- roundtrip(list(view, structure(1, class = "trigger")))
   expect_true(identical(out[[1]], rep(1, n)))
