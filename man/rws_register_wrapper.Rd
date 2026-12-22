@@ -3,15 +3,14 @@
 \name{rws_register_wrapper}
 \alias{rws_register_wrapper}
 \alias{rws_unregister_wrapper}
-\title{Register a pair of serialization methods for a class}
+\title{Register or declare a serialization wrapper for a class}
 \usage{
 rws_register_wrapper(class, wrap, unwrap)
 
 rws_unregister_wrapper(class)
 }
 \arguments{
-\item{class}{A single non-empty class name. The first registered name
-in the object's explicit \code{class} attribute wins.}
+\item{class}{A single non-empty class name.}
 
 \item{wrap}{A function of one argument, the object to write. It returns
 the representation to save, which can be any serializable R value,
@@ -24,108 +23,110 @@ It returns the complete object, including its class and attributes.}
 Both functions return \code{NULL} invisibly.
 }
 \description{
-Supply methods that save just what is needed to reconstruct an object.
-For instance, a package that keeps data behind an external pointer can
-write the data and create a new pointer on read. A package can declare
-its methods without depending on rws: see Declaring wrappers in a
-package. Register them to add methods for a class in your session, or to
-replace those that a package declares.
+A wrapper is a pair of functions. \code{wrap} converts an object to data
+that rws can save. \code{unwrap} rebuilds the object from the saved data.
+For example, a wrapper can save the data behind an external pointer
+and create a new pointer in the session that reads the file.
 }
 \details{
-rws checks each object it writes, including list elements, attributes
-and workspace bindings. Multiple references to one object share one
-call to each method. A save that runs out of memory for compression
-starts again without it, and then calls \code{wrap} again. Only one
-explicit pair can be registered per class. Unregister the old pair
-before replacing it.
+Use \code{rws_register_wrapper()} to add or override a wrapper in your
+session. If you maintain the package that defines the class, you can
+declare the wrapper in your package without depending on rws.
 
-rws writes the result of \code{wrap} as an ordinary item. The result can
-contain other objects with wrappers, but it must not lead back to the
-original object or select the same wrapper itself. Objects written
-entirely by R's own serializer, such as constants inside bytecode,
-bypass these methods.
+Only one wrapper can be registered per class. To replace a registration,
+call \code{rws_unregister_wrapper()} first. Removing a registration makes any
+package declaration or built-in wrapper for that class available again.
+If the class has no registration, \code{rws_unregister_wrapper()} does nothing.
 
-Treat each method's input as read-only. A \code{wrap} method must leave
-all objects being saved unchanged, even those it can reach through
-another reference. For example, updating a \code{data.table} by reference
-can change a column that rws has already processed.
-
-Methods must not change shared environments or external pointers in
-place, including the environment being saved or loaded into. Other
-objects that refer to them may still be loading. A method can build
-and modify a new object of its own.
-
-rws saves the class name and the name of the package that registered
-the methods. On read, rws loads that namespace if necessary and looks
-up the matching registration. Methods registered outside a package
-need to be registered again before reading in another session.
-Missing methods are an error, except in \code{\link[=rws_load]{rws_load()}}, which warns and
-loads the representation. Registering a wrapper has no effect on
-objects written without one.
+If you register a wrapper outside a package, register it again before
+reading the data in another session. Registering a wrapper has no effect
+on objects saved without one.
 }
 \section{Declaring wrappers in a package}{
 
-A package can define a list named \code{.rws_wrappers} in its namespace, with
-an element for each class that is a list of the functions \code{wrap} and
-\code{unwrap}. These take the same arguments as the ones registered here.
+Define \code{.rws_wrappers} in an R source file in your package. Use a
+plain named list with one entry per class. Each entry is a list of
+two functions named \code{wrap} and \code{unwrap}. For example, if a \code{squared}
+object caches the squares of its values, save just the values and
+recompute the squares on read.
 
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{.rws_wrappers <- list(
-  # the class of the objects
-  my_class = list(
-    # from an object to plain data
-    wrap = function(object) unclass(object),
-    # and back
-    unwrap = function(data) structure(data, class = "my_class")
-  )
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{squared <- function(x) \{
+  structure(list(x = x, square = x^2), class = "squared")
+\}
+
+.rws_wrappers <- list(
+  squared = list(wrap = function(obj) obj$x, unwrap = squared)
 )
 }\if{html}{\out{</div>}}
 
-There is nothing to export or to call, and the package does not need rws
-in its \code{DESCRIPTION}. rws looks for the list in each loaded namespace
-when it writes, and in the package that the file names when it reads.
-This also works in programs that use rws as a C library, such as
-RStudio, whether or not the rws package is installed.
+You don't need to export the list, call \code{rws_register_wrapper()} or
+add rws to \code{DESCRIPTION}. Programs that embed the rws C library can
+use the declaration even if the rws R package isn't installed.
 
-Declare wrappers only for classes that your package defines. If two
-loaded packages declare the same class, either can be used.
+Declare wrappers only for classes your package defines. If two loaded
+packages declare the same class, rws may use either declaration.
 }
 
 \section{What rws expects of a wrapper}{
 
-The example above is all that a wrapper needs to be. rws does not try to
-cope with wrappers that go beyond it.
 \itemize{
-\item \code{.rws_wrappers} is a plain named list, with one element for each class.
-\item \code{wrap} and \code{unwrap} are plain functions of one argument, which they do
-not modify.
-\item \code{wrap} returns plain data, such as a list or a vector, and not another
-object of the class.
-\item \code{unwrap(wrap(x))} gives back an object equivalent to \code{x}, also in a
-new R session.
-\item If your package also calls \code{rws_register_wrapper()} for the class, it
-passes the same \code{wrap} and \code{unwrap} as in the list.
+\item Define \code{wrap} and \code{unwrap} as functions of one argument. Treat their
+inputs as read-only, including shared environments and external
+pointers. You can create and modify new objects in either function.
+\item Leave the environment being saved or loaded into unchanged. Never
+modify an object being saved, even through another reference.
+For example, updating a \code{data.table} by reference can change a
+column that rws has already written.
+\item Return serializable data from \code{wrap}, such as a vector or a list.
+The result can contain other wrapped objects. It must neither refer
+back to the original object nor select the same wrapper itself.
+\item Make sure \code{unwrap(wrap(x))} gives an object equivalent to \code{x}, even
+when \code{unwrap} runs in a fresh R session.
+\item If your package both declares and registers a wrapper for a class,
+use the same pair of functions in both places. The file records the
+class and package names, so the reader cannot tell which pair wrote it.
 }
+}
+
+\section{How rws chooses a wrapper}{
+
+When writing, rws checks the names in the object's explicit \code{class}
+attribute in order. It uses the first class with a wrapper. For each
+class, rws looks first for a registration, then for a declaration in
+a loaded namespace, then for a built-in wrapper. For example, with
+\code{class(x) <- c("child", "parent")}, a declaration for \code{"child"} takes
+precedence over a registration for \code{"parent"}.
+
+When reading an object saved with a package's wrapper, rws loads
+that namespace if needed and looks for the package's registration,
+then its declaration. A registration from another package or the
+global environment cannot override it. Objects saved with a built-in
+wrapper always use that wrapper on read.
+
+rws checks list elements, attributes and workspace bindings. Multiple
+references to one object share one call to each method. If a save
+restarts without compression after running out of memory, \code{wrap} runs
+again. Objects written entirely by R's own serializer, such as
+constants inside bytecode, bypass wrappers.
+
+Single-object operations stop with an error if a method fails or is
+missing. See \code{\link[=rws_save]{rws_save()}} for how workspace saves and loads handle
+these failures.
 }
 
 \section{Built-in wrappers}{
 
-rws uses terra's \code{wrap()} and \code{unwrap()} methods for
-\code{SpatRaster}, \code{SpatVector}, \code{SpatExtent}, \code{SpatRasterDataset} and
-\code{SpatRasterCollection}. None of them keeps its data without one, so if
-the installed version of terra has no method for a class, that counts
-as a wrapper that fails. A packed raster can still
-depend on its source files. Depending on the version of terra,
-packing a \code{SpatRaster} can drop the units of all layers if any layer
-has no unit. It can also omit custom R attributes. Save any that
-you need alongside the raster, for example in a list with
-\code{terra::units(x)} and \code{attr(x, "provenance")}.
+Once the terra namespace is loaded, rws uses terra's \code{wrap()} and
+\code{unwrap()} methods for \code{SpatRaster}, \code{SpatVector}, \code{SpatExtent},
+\code{SpatRasterDataset} and \code{SpatRasterCollection}. If your version of
+terra lacks a method for one of these classes, rws treats this as
+a wrapper failure.
 
-Defaults become available when the corresponding namespace loads.
-When writing, a registration takes precedence over a declaration for the
-same class, and either of them over a default. Removing a registration
-with \code{rws_unregister_wrapper()} brings back what it replaced. An object
-is always read with a wrapper from the same package as the one that
-wrote it: its registration, or else its declaration.
+A packed raster can still depend on its source files. Depending on
+the version of terra, packing a \code{SpatRaster} can drop the units of all
+layers if any layer has no unit. It can also omit custom R attributes.
+Save any that you need alongside the raster, for example in a list
+with \code{terra::units(x)} and \code{attr(x, "provenance")}.
 }
 
 \examples{

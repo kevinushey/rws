@@ -9,10 +9,11 @@
 //!   while it runs can link it: hand [`rws_init_with`] a function that
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
-//! - Objects that R cannot serialize need a wrapper. The library has some
-//!   for terra and finds those that loaded packages declare. Only wrappers
-//!   registered with `rws_register_wrapper()` need the rws R package loaded.
-//!   Without a wrapper, external pointers come back as null pointers.
+//! - External pointers come back as null pointers unless a wrapper rebuilds
+//!   them. The library finds wrappers declared by loaded packages and has
+//!   built-in wrappers for terra when its namespace is loaded. Only explicit
+//!   registrations with `rws_register_wrapper()` require the rws R package.
+//!   Reading a wrapped object can load a package and run its code.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
@@ -100,6 +101,9 @@ extern "C-unwind" {
 
     /// Save every binding of the environment `env` to the file at `path`.
     /// Promises are saved unevaluated unless [`rws_options::force`] is set.
+    /// If `wrap` fails, save the object without its wrapper and warn once the
+    /// file is in place. [`rws_write`] and [`rws_serialize`] raise an R error
+    /// on wrapper failure.
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
     /// As [`rws_save`], with `flags` zero or [`RWS_PACKAGE_WRAPPERS_ONLY`].
@@ -122,6 +126,12 @@ extern "C-unwind" {
     /// the checks, two things can still stop the load with some bindings
     /// assigned: running out of memory, and in R 3.6, R code run by the
     /// `rm()` that removes a binding to make way for one of the other kind.
+    ///
+    /// If `unwrap` is missing or fails, keep the value returned by `wrap`
+    /// and warn after assigning the bindings. If R needs the original object,
+    /// for example as a function's enclosing environment, raise an R error
+    /// before assigning any bindings. [`rws_read`] and [`rws_unserialize`]
+    /// raise an R error on any wrapper failure.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
 
     /// Write a single object to the file at `path`.

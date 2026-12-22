@@ -29,23 +29,32 @@ decimal decoder fails its check for exact reconstruction.
 
 ## Objects from R packages
 
-Some objects need a wrapper, a pair of functions that turn an object
-into something R can serialize and back. The library finds the wrappers
-that loaded packages declare, and has its own for terra. Your application
-has nothing to set up, and your users don't need the rws R package.
+A terra `SpatRaster` stores its data behind an external pointer.
+Saving the pointer alone would leave you with a null pointer in the
+next session. When the terra namespace is loaded, the C library calls
+`terra::wrap()` to pack the raster before saving it. On read, the
+library loads terra if needed and calls `terra::unwrap()`.
 
-The exception is a wrapper registered with `rws_register_wrapper()`,
-which belongs to the R package. A package that registers its wrappers
-this way loads rws itself. If you register one in the embedded session,
-the rws namespace has to stay loaded.
+The C and Rust interfaces find the same wrappers in the embedded
+R session. For a given class, the library checks these sources in order.
 
-An object without a wrapper is saved as R would save it, so an external
-pointer comes back as a null pointer. If a wrapper fails, `rws_save()`
-and `rws_load()` keep the rest of the workspace and warn about that
-object. The warning comes last, so with `options(warn = 2)` it can become
-an error after the file or the variables are in place. A load still fails,
-and assigns nothing, if an object that cannot be unwrapped is one that R
-needs as an environment or a function. See
+1. A wrapper registered with `rws_register_wrapper()`. This requires
+   the rws R namespace to stay loaded. If you register a wrapper
+   outside a package, register it again before reading in a new session.
+2. A declaration in a loaded package's `.rws_wrappers` list.
+3. A built-in wrapper for terra.
+
+Package declarations and built-in wrappers work even if the rws R
+package isn't installed. If the file names a package, the reader
+looks there for the wrapper, loading the namespace if needed.
+
+If `wrap` fails, `rws_save()` writes the object without its wrapper.
+If `unwrap` is missing or fails, `rws_load()` usually leaves the
+object wrapped. Both warn after the file or the bindings are in place,
+so `options(warn = 2)` can turn a completed save or load into an error.
+If R needs the original object, for example as a function's enclosing
+environment, the load stops before assigning any bindings. Single-object
+operations always stop on wrapper errors. See
 [When a wrapper fails](https://kevinushey.github.io/rws/articles/implementation.html#when-a-wrapper-fails).
 
 Only read data you trust. Restoring a wrapped object can load a package

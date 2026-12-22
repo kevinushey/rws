@@ -29,10 +29,12 @@ Call `rws_init_from` with the address of any function or variable in the
 running R library. If your program loads R itself, you can instead pass
 a symbol lookup function to `rws_init_with`.
 
-Objects such as a terra `SpatRaster` keep their data where R can't
-serialize it. rws has wrappers for terra and finds those that other loaded
-packages declare, so there is nothing to set up. Check a restored raster
-with `terra::values()` in a fresh session. See
+When the terra namespace is loaded, the library packs a `SpatRaster`
+before saving it so the next session can recover the data behind its
+external pointer. The built-in terra wrappers and wrappers declared by
+loaded packages work without the rws R package. Only explicit calls to
+`rws_register_wrapper()` require it. Check a restored raster with
+`terra::values()` in a fresh session. See
 [Objects from R packages](https://kevinushey.github.io/rws/articles/embedding.html#objects-from-r-packages).
 
 This example uses [libloading](https://docs.rs/libloading/) to look up

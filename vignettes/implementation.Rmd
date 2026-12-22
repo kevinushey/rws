@@ -282,51 +282,42 @@ supplies its ID and the two paths lead to the same function.
 
 ### When a wrapper fails
 
-A wrapper is package code, and it can fail. The package may not be
-installed where the file is read, or an object's external pointer may
-already be dead when it is saved. For a single object there is nothing
-else to return, so `rws_write()` and `rws_read()` signal the error. A
-workspace has other variables, and losing all of them to one object is
-a poor trade. RStudio, for one, saves the workspace of every suspended
-session this way.
+Suppose a workspace contains a model and a terra raster. If terra is
+missing when you load the file, you can still use the model. The
+reader leaves the raster in its packed form, so you can unpack it
+later. If terra failed to pack the raster in the first place, the
+writer saved it without a wrapper and the file may lack the cell
+values. In either case, rws warns about the raster after writing the
+file or assigning the bindings. The single-object functions stop on
+wrapper errors.
 
-So `rws_save()` writes an object whose `wrap` method fails as it is,
-and `rws_load()` leaves an object whose `unwrap` method fails as what
-`wrap` made of it. Each warns once the file or the variables are in
-place. An object whose representation holds one that failed is left
-wrapped too, because its `unwrap` method expects the original.
+For each wrapped object, the writer records the class, the package
+name (empty for a registration outside a package) and the value returned
+by `wrap`. The reader normally calls `unwrap` and gives the result an ID.
+If it can't find or run the method, it gives that ID to the saved
+value and records the failure against the ID. All references to the
+object then share the same value. Two wrappers can both return `NULL`,
+so the value alone can't identify which object failed.
 
-This only works where any value will do: in a variable, a list or an
-attribute. R needs the object itself in a few places: the environment
-of a function or a promise, the parent of an environment, the function
-of an active binding, the formals of a function, and what R's own
-serialization of compiled code or of an ALTREP vector refers to. That
-last one includes the attributes of an ALTREP vector, where any value
-would do: the file does not tell them from the rest. If an object that
-could not be unwrapped is needed
-there, `rws_load()` stops with an error that names the variable and
-the class, and assigns nothing.
+If the reader encounters a failed object while reading the input to
+another `unwrap` method, it skips that method and leaves the outer
+object wrapped too. This applies both when the inner object first
+appears there and when the reader sees a reference to its ID.
 
-An earlier version put something in the object's place instead: an
-empty environment that held the representation, or an ordinary
-variable for the active binding. We took that out, for two reasons.
+A variable or list element can hold a packed value. A function needs
+its original enclosing environment. Even if the wrapper saved the
+environment as another environment, using it could make the function
+find different variables and silently change its result. If the reader
+encounters the failed object's ID in this position, `rws_load()` stops
+before assigning any bindings. The error names the variable, the class
+and the role the object plays.
 
-- The result was a workspace that loaded with a warning and then
-  behaved differently. A function whose environment was replaced
-  would run and fail to find its variables, or find other ones.
-- Every such place needed its own handling, and each had to agree with
-  the others: all references to one object had to get the same
-  stand-in, also through R's own serialization of compiled code and
-  when the file was loaded a second time over the first result. Each
-  review found another place.
-
-The cost is that such a workspace does not load at all until the
-package is installed or repaired, as before rws had this recovery.
-That takes a package that wraps a classed environment or function
-which other objects in the workspace use as their environment or as
-an active binding. The objects that wrappers exist for today, such as
-terra's, hold their data behind an external pointer and are not
-affected.
+The same check applies to a promise's environment, an environment's
+parent, the function of an active binding, a function's formal
+arguments and references from R's own serialization of compiled code
+or an ALTREP vector. These references include attributes of an ALTREP
+vector because the file doesn't distinguish them from references in
+its private state.
 
 ## Relying on R's internals
 
