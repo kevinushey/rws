@@ -1552,6 +1552,16 @@ static SEXP outer_write(void* data)
   return R_NilValue;
 }
 
+static SEXP write_with_package_wrappers(void* data)
+{
+  SEXP env = data;
+  SEXP file = Rf_eval(Rf_install("path"), env);
+  SEXP x = PROTECT(evaluate("list(item(1))", env));
+  rws_write_ex(x, CHAR(STRING_ELT(file, 0)), NULL, RWS_PACKAGE_WRAPPERS_ONLY, NULL);
+  UNPROTECT(1);
+  return R_NilValue;
+}
+
 static int nested_write_fails(void)
 {
   /* The standalone tests also run without the R package installed. */
@@ -1571,6 +1581,17 @@ static int nested_write_fails(void)
     "rws::rws_register_wrapper('rws_nested', wrap, identity)",
     env
   );
+  /* A session-only method is refused before it can write the inner file.
+     An ordinary write can still use the same registration. */
+  int refused = 0;
+  R_tryCatchError(write_with_package_wrappers, env, note_error, &refused);
+  if (!refused || Rf_asLogical(evaluate("file.exists(path)", env))) {
+    printf("FAILED: a session-only wrapper was used for a portable write\n");
+    evaluate("rws::rws_unregister_wrapper('rws_nested'); unlink(path)", env);
+    UNPROTECT(1);
+    return 1;
+  }
+
   int caught = 0;
   R_tryCatchError(outer_write, env, note_error, &caught);
   int intact = Rf_asLogical(evaluate(

@@ -203,12 +203,19 @@ RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* options);
 
 /*
+ * Reject an object whose wrapper was registered outside a package, before
+ * calling the method. Such a registration cannot be found automatically
+ * in another session. Packages must still be installed when reading.
+ */
+#define RWS_PACKAGE_WRAPPERS_ONLY 1u
+
+/*
  * As rws_save() and rws_write(), with optional reporting of whether the
- * destination was replaced. Pass zero for 'flags'. If 'committed' is not
- * NULL, it is set to zero on entry and to one as soon as the new file is
- * in place. It remains one if a subsequent warning (for instance about a
- * promise) becomes an R error. A caller catching errors to retry a failed
- * write should retry only if 'committed' is still zero.
+ * destination was replaced. Pass zero or RWS_PACKAGE_WRAPPERS_ONLY for
+ * 'flags'. If 'committed' is not NULL, it is set to zero on entry and to
+ * one as soon as the new file is in place. It remains one if a subsequent
+ * warning (for instance about a promise) becomes an R error. A caller
+ * should retry only if 'committed' is still zero.
  */
 RWS_EXPORT void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigned flags, int* committed);
 RWS_EXPORT void rws_write_ex(SEXP object, const char* path, const rws_options* options, unsigned flags, int* committed);

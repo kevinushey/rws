@@ -65,6 +65,9 @@ pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Stable grouping requires `RWS_GROUP=1` in both balanced and compact modes.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
 
+/// Reject a wrapper registered outside a package before calling the method.
+pub const RWS_PACKAGE_WRAPPERS_ONLY: c_uint = 1;
+
 /// How to write. A function that takes options accepts a null pointer for
 /// the defaults, which are also what [`Default`] gives.
 #[repr(C)]
@@ -98,8 +101,9 @@ extern "C-unwind" {
     /// Promises are saved unevaluated unless [`rws_options::force`] is set.
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
-    /// As [`rws_save`], with `flags` zero and an optional output set to one
-    /// once the file is replaced, even if a later warning becomes an error.
+    /// As [`rws_save`], with `flags` zero or [`RWS_PACKAGE_WRAPPERS_ONLY`].
+    /// The optional output is set to one once the file is replaced, even
+    /// if a later warning becomes an error.
     pub fn rws_save_ex(
         env: SEXP,
         path: *const c_char,
@@ -122,8 +126,9 @@ extern "C-unwind" {
     /// Write a single object to the file at `path`.
     pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
 
-    /// As [`rws_write`], with `flags` zero and an optional output set to one
-    /// once the file is replaced, even if a later warning becomes an error.
+    /// As [`rws_write`], with `flags` zero or [`RWS_PACKAGE_WRAPPERS_ONLY`].
+    /// The optional output is set to one once the file is replaced, even
+    /// if a later warning becomes an error.
     pub fn rws_write_ex(
         object: SEXP,
         path: *const c_char,

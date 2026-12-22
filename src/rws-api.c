@@ -16,6 +16,7 @@ typedef struct write_call {
   SEXP target;      /* environment or object */
   const char* path; /* NULL to write to memory */
   int* committed;   /* set when the destination is replaced */
+  unsigned flags;
   uint8_t content;
   SEXP failures; /* see force_promises(), or NULL to leave promises alone */
   bool retry;   /* without compression, if there is no memory for it */
@@ -28,6 +29,7 @@ static SEXP write_items(void* data)
   write_call* call = data;
   rws_writer* w = &call->writer;
 
+  w->package_wrappers_only = (call->flags & RWS_PACKAGE_WRAPPERS_ONLY) != 0;
   rws_write_header(w, call->content);
   if (call->content == RWS_CONTENT_WORKSPACE) {
     w->root_env = call->target;
@@ -185,7 +187,14 @@ static SEXP run_write(write_call* call, rws_compression compression)
 }
 
 /* This and rws_save_to() are shared by the R interface and the public C entry points. */
-SEXP rws_write_to(SEXP object, const char* path, rws_compression compression, bool retry, int* committed)
+SEXP rws_write_to(
+  SEXP object,
+  const char* path,
+  rws_compression compression,
+  bool retry,
+  unsigned flags,
+  int* committed
+)
 {
   rws_require_init();
 
@@ -194,6 +203,7 @@ SEXP rws_write_to(SEXP object, const char* path, rws_compression compression, bo
   call.target = object;
   call.path = path;
   call.committed = committed;
+  call.flags = flags;
   call.content = RWS_CONTENT_OBJECT;
   call.retry = retry;
   return run_write(&call, compression);
@@ -212,7 +222,15 @@ static void warn_unevaluated(SEXP sym, SEXP message)
   );
 }
 
-void rws_save_to(SEXP env, const char* path, rws_compression compression, bool retry, bool force, int* committed)
+void rws_save_to(
+  SEXP env,
+  const char* path,
+  rws_compression compression,
+  bool retry,
+  bool force,
+  unsigned flags,
+  int* committed
+)
 {
   rws_require_init();
   check_env(env);
@@ -223,6 +241,7 @@ void rws_save_to(SEXP env, const char* path, rws_compression compression, bool r
   call.target = env;
   call.path = path;
   call.committed = committed;
+  call.flags = flags;
   call.content = RWS_CONTENT_WORKSPACE;
   call.failures = force ? failures : NULL;
   call.retry = retry;
@@ -333,7 +352,7 @@ static void check_write(const char* path, unsigned flags, int* committed)
   if (committed != NULL)
     *committed = 0;
   check_path(path);
-  if (flags != 0)
+  if (flags & ~RWS_PACKAGE_WRAPPERS_ONLY)
     Rf_error("rws: unknown write flags");
 }
 
@@ -345,7 +364,7 @@ void rws_save(SEXP env, const char* path, const rws_options* options)
 void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigned flags, int* committed)
 {
   check_write(path, flags, committed);
-  rws_save_to(env, path, compression_mode(options), false, options != NULL && options->force != 0, committed);
+  rws_save_to(env, path, compression_mode(options), false, options != NULL && options->force != 0, flags, committed);
 }
 
 SEXP rws_load(const char* path, SEXP env)
@@ -363,7 +382,7 @@ void rws_write(SEXP object, const char* path, const rws_options* options)
 void rws_write_ex(SEXP object, const char* path, const rws_options* options, unsigned flags, int* committed)
 {
   check_write(path, flags, committed);
-  rws_write_to(object, path, compression_mode(options), false, committed);
+  rws_write_to(object, path, compression_mode(options), false, flags, committed);
 }
 
 SEXP rws_read(const char* path)
@@ -376,7 +395,7 @@ SEXP rws_serialize(SEXP object, const rws_options* options)
 {
   /* before compression_mode(), which can signal an error */
   rws_require_init();
-  return rws_write_to(object, NULL, compression_mode(options), false, NULL);
+  return rws_write_to(object, NULL, compression_mode(options), false, 0, NULL);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)
