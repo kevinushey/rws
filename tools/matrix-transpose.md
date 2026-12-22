@@ -30,7 +30,7 @@ directly into the new vector. The attributes follow as usual. Neither
 a transposed reference nor an ordinary payload reference adds a literal
 to the payload history. Either is the next key of the
 [column history](payloads.md#a-reference-as-a-column-key), in the order
-of its own elements, and a column block after it requires bit 29.
+of its own elements.
 
 An ordinary payload reference sets bit 5. With just transpose
 references, the reader can keep only the size and slot of literals that

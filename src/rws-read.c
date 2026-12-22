@@ -884,10 +884,7 @@ static void read_atomic_data(
       rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
     else
       memcpy(data, shape->as.source->data, size);
-    if (r->block_versions & RWS_VERSION_REFERENCE_COLUMNS)
-      rws_remember_reference(&r->histories, kind, data, size);
-    else if (rws_reference_is_key(&r->histories, kind, size))
-      r->unannounced_key = true;
+    rws_remember_reference(&r->histories, kind, data, size);
     r->unpolled += size;
     rws_reader_poll(r);
     return;

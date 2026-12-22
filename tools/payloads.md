@@ -63,15 +63,10 @@ it had been written out
 
 So an integer or double vector of at least 1,024 elements that is written
 as a reference, transposed or not, becomes the newest key of the column
-history, as a literal does. A reader has to do the same, or it numbers the
-keys differently: a file sets feature bit 29 when a linear or
-mixed-radix block follows such a reference. Every writer before the bit
-left references out, so a reader refuses such a block in a file without it
-([#556](https://github.com/kevinushey/rws/issues/556)). The key is
-taken from the vector before the reference is written, while its bytes are
+history, as a literal does. A reader does the same. The key is taken from the vector before the reference is written, while its bytes are
 still those that were compared. The keys of
 [columns coded from their contexts](contexts.md#the-history-of-keys) take
-references as well, by their own rules and without bit 29.
+references as well, by their own rules.
 
 The key histories of [numeric prediction](prediction.md) and of
 [derived columns](columns.md) are left as they were. Each was tried, at

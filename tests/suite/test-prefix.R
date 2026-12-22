@@ -95,7 +95,6 @@ test_that("compact can reuse the preceding text block and still decode independe
   short <- list(a, paste0(b, b))
   bytes <- rws_serialize(short, "compact")
   expect_true(identical(rws_unserialize(bytes), short))
-  expect_false(has_feature(bytes, "prefix_runs"))
   blocks <- written_blocks(bytes)
   expect_true(all(blocks$filter == "none"))
   expect_lt(blocks$size[3], 4096)
@@ -104,18 +103,14 @@ test_that("compact can reuse the preceding text block and still decode independe
   expect_lt(readBin(bytes[at + 0:3], integer(), 1L), 524288L)
   bytes[at + 0:3] <- writeBin(524288L, raw())
   expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
-  # Bit 10 is about blocks with a filter, and changes nothing here.
-  bytes <- set_features(bytes, "prefix_runs")
-  expect_true(has_feature(bytes, "prefix_runs"))
-  expect_error(rws_unserialize(redigest(bytes)), "invalid text prefix")
 
   # A block with a filter does not: the history goes on after it, without
-  # it, and bit 10 says so. Pad the metadata on both sides of the packed
+  # it. Pad the metadata on both sides of the packed
   # vector so that only its filter stands between the blocks of text.
   packed <- list(a, substr(b, 1, 12000), rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
   bytes <- rws_serialize(packed, "compact")
   expect_true(identical(rws_unserialize(bytes), packed))
-  expect_true(has_feature(bytes, "prefix_runs"))
+  expect_true(passes_filter(bytes))
   blocks <- written_blocks(bytes)
   expect_identical(blocks$filter[4], "pack")
   expect_true(all(blocks$size[3:5] >= 4096))
@@ -125,22 +120,10 @@ test_that("compact can reuse the preceding text block and still decode independe
   text <- text[blocks$size[text] >= 4096]
   expect_identical(readBin(bytes[at + 0:3], integer(), 1L), as.integer(sum(blocks$size[text])))
 
-  # No more than that, and for a reader that is not told of bit 10 no
-  # more than follows the filter.
+  # No more than that.
   bad <- bytes
   bad[at + 0:3] <- writeBin(as.integer(sum(blocks$size[text])) + 1L, raw())
   expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
-  bad <- set_features(bytes, "prefix_runs", value = FALSE)
-  expect_false(has_feature(bad, "prefix_runs"))
-  expect_error(rws_unserialize(redigest(bad)), "invalid text prefix")
-
-  # The first frame after the filter is the one that needs the bit. With
-  # nothing before the filter to reach back to, the stream is as before.
-  after <- list(rep(1:4, 16384), substr(b, 1, 14000), paste0(b, b))
-  bytes <- rws_serialize(after, "compact")
-  expect_true(any(written_blocks(bytes)$method == 3L))
-  expect_false(has_feature(bytes, "prefix_runs"))
-  expect_true(identical(rws_unserialize(bytes), after))
 
   # A constant block is a header with a filter and no data.
   constant <- list(a, substr(b, 1, 12000), integer(65536L), substr(b, 1, 14000), paste0(b, b))
@@ -151,7 +134,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   expect_length(zeros, 1L)
   expect_identical(blocks$size[zeros], 262144)
   expect_lt(blocks$written[zeros], 16)
-  expect_true(has_feature(bytes, "prefix_runs"))
+  expect_true(passes_filter(bytes))
   expect_true(any(which(blocks$method == 3L) > zeros))
 
   # A block written as smaller blocks is passed over when every one of
@@ -167,7 +150,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   expect_length(split, 8L)
   expect_true(all(blocks$filter[split] == "pack"))
   expect_true(length(unique(blocks$written[split])) > 1L)
-  expect_true(has_feature(bytes, "prefix_runs"))
+  expect_true(passes_filter(bytes))
   last <- utils::tail(which(blocks$method == 3L), 1L)
   expect_gt(last, max(split))
   text <- setdiff(seq_len(last - 1L), split)
@@ -185,7 +168,7 @@ test_that("compact can reuse the preceding text block and still decode independe
   split <- which(blocks$size == 32768L)
   expect_length(split, 8L)
   expect_identical(sort(unique(blocks$filter[split])), c("none", "pack"))
-  expect_false(has_feature(bytes, "prefix_runs"))
+  expect_false(passes_filter(bytes))
   frames <- which(blocks$method == 3L)
   for (frame in frames[frames > max(split)]) {
     at <- blocks$payload[frame]

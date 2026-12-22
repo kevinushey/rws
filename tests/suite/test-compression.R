@@ -2173,7 +2173,7 @@ test_that("the index of a large dictionary does not cut later text off from earl
 
   kept <- rws_serialize(x, "compact")
   expect_true(bitwAnd(as.integer(kept[flags_byte]), 0x10L) != 0L)
-  expect_true(has_feature(kept, "prefix_runs"))
+  expect_true(passes_filter(kept))
   expect_true(identical(rws_unserialize(kept), x))
 
   Sys.setenv(RWS_LARGE_DICTIONARIES = 0)

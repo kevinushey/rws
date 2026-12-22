@@ -18,8 +18,7 @@ Some earlier development builds used bit 9 for palettes. They reject
 the new content byte instead. The reader retains up to 2 MiB of
 unfiltered blocks of at least 4 KiB, including any raw
 payloads it cannot distinguish from text. A shorter unfiltered block
-empties what it retains. A block with a filter does too, unless the
-file sets feature bit 10, and then changes nothing. A block with codec
+empties what it retains. A block with a filter changes nothing. A block with codec
 3 chooses the exact suffix it needs. The prefix must already be
 available. The reader copies bytes before its caller can reuse or
 modify them.
@@ -43,10 +42,8 @@ longer found the `sha` column. With large dictionaries off the workspace was
 60.7 kB (2.0%) smaller.
 
 So a block with a filter is now left out of the run instead of ending
-it. A reader has to do the same to have the bytes that a prefix names,
-and one that ends its run there would have fewer. Feature bit 10 tells
-it to, and is set only by a file with a frame whose prefix reaches back
-past such a block. Bit 10 requires bit 9.
+it. A reader does the same, or it would have fewer bytes than a prefix
+names.
 
 In compact mode this changes 9 of the 28 workspaces, and none grows:
 

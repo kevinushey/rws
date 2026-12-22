@@ -71,7 +71,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Integer differences | — | sampled | yes | `RWS_DELTA` | 18 |
 | Byte alignment | — | sampled | yes | `RWS_ALIGN` | |
 | Prediction | — | sampled | yes | `RWS_PREDICT` | 22 |
-| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 52 |
+| Decimal prediction | — | sampled | sampled | `RWS_DECIMAL_PREDICTION` | 29 |
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
@@ -100,13 +100,13 @@ hashes. The last column gives the header bits set by each encoding.
 | String planes | — | yes | yes | `RWS_STRING_PLANES` | 12 |
 | Hexadecimal keys | — | yes | yes | `RWS_HEX` | 13 |
 | Zstandard level 6 for text | — | opt-in | yes | `RWS_TEXT_ZSTD` | |
-| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9, 10 |
+| Text prefix | — | opt-in | yes | `RWS_TEXT_PREFIX` | 9 |
 | **Mixed blocks** | | | | | |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
-| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 11, 51 |
+| Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 10, 11 |
 | **Whole vectors** | | | | | |
-| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5, 29 |
-| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 29, 33 |
+| Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
+| Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |

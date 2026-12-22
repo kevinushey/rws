@@ -60,7 +60,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("payload references require compression", "payloads")
   require_features("chunked dictionaries require dictionaries", "blocks", "chunks")
   require_features("string dictionaries require compression", "dictionaries")
-  require_features("prefix runs require text prefixes", "blocks", "prefix_runs")
   require_features("float32 strides require float32 blocks", "blocks", "float32_strides")
   require_features("one-column row dictionaries require row dictionaries", "blocks", "matrix_column")
   require_features("shared dictionaries require one-column row dictionaries", "blocks", "matrix_rows", "shared_dictionaries")
@@ -76,12 +75,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features(mapped, "blocks", "mapped_keys")
   require_features(mapped, "blocks", "mapped_keys", "derived")
   require_features(mapped, "blocks", "mapped_keys", "row_maps")
-
-  referenced <- "referenced columns require column transforms and payload references"
-  require_features(referenced, "blocks", "reference_columns")
-  require_features(referenced, "blocks", "reference_columns", "columns")
-  require_features(referenced, "blocks", "reference_columns", "payloads")
-  require_features(referenced, "blocks", "reference_columns", "transpose")
 
   large <- "large coded dictionaries require coded columns and dictionaries"
   require_features(large, "blocks", "large_contexts", "dictionaries")

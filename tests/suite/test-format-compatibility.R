@@ -36,8 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(unname(feature_bits), 0:52)
-  expect_identical(which(as.logical(rawToBits(known))) - 1L, unname(feature_bits))
+  expect_identical(sort(unname(feature_bits)), 0:50)
+  expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
 # The first byte of each prediction, column or float32 payload selects a
@@ -269,7 +269,6 @@ test_that("a prefix reaches back past a block with a filter", {
   file <- fixture_path("prefix-runs")
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "prefix"))
-  expect_true(has_feature(bytes, "prefix_runs"))
 
   # The text, the integers and the text again, which names the first.
   blocks <- written_blocks(bytes)
@@ -288,7 +287,6 @@ test_that("a payload reference is the key of the column after it", {
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "payloads"))
   expect_true(has_feature(bytes, "columns"))
-  expect_true(has_feature(bytes, "reference_columns"))
 
   # One linear block, from the newest key.
   blocks <- written_blocks(bytes)
@@ -300,18 +298,13 @@ test_that("a payload reference is the key of the column after it", {
     expect_identical(out, expected)
     expect_false(same_object(out[[1L]], out[[12L]]))
   }
-
-  # Without the bit, the last column would be read from another key (#556).
-  unmarked <- set_features(bytes, "reference_columns", value = FALSE)
-  expect_error(rws_unserialize(redigest(unmarked)), "unannounced referenced column")
 })
 
-test_that("a payload reference is the newest key of the context history, without bit 29", {
+test_that("a payload reference is the newest key of the context history", {
   file <- fixture_path("reference-contexts")
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "payloads"))
   expect_true(has_feature(bytes, "contexts"))
-  expect_false(has_feature(bytes, "reference_columns"))
 
   # The table's key, an integer that refers to payload slot 0, and then
   # its value, an integer coded from 4,096 rows of 120 values, a model

@@ -18,9 +18,7 @@ Sys.unsetenv(c("RWS_LINEAR", "RWS_RADIX"))
 Only a smaller block, counting headers, can replace the current winner.
 The writer still compares that result with any proposed subdivision.
 Linear and mixed-radix blocks set bit 24 in the feature
-bitmap, and one that follows a [payload reference](payloads.md) to at
-least 1,024 integers or doubles sets bit 29 as well. Derived blocks set
-bit 25. Sums and differences set bit 26 as well, and quotients bit 27.
+bitmap. Derived blocks set bit 25. Sums and differences set bit 26 as well, and quotients bit 27.
 A derived block that names a column of a row map sets bit 30,
 an array that carries recycled tables sets bit 32, and a block that
 takes a key past its first 24 MiB sets bit 31.
@@ -141,8 +139,7 @@ the history after its first block and becomes available
 once all retained rows are filled. An integer or double vector written
 as a reference to an
 [equal or transposed payload](payloads.md#a-reference-as-a-column-key)
-is a key too, and takes one of the ten slots as a literal does. A block
-after it requires bit 29, which either kind of reference can require.
+is a key too, and takes one of the ten slots as a literal does.
 
 Integer and dictionary keys retain their signed 32-bit values. Doubles in
 [-2097152, 2097152) are multiplied by 1024 and truncated toward zero.
