@@ -74,6 +74,18 @@ static bool valid_shape(uint64_t rows, uint64_t columns)
 
 typedef void (*axpy_fn)(double* y, const double* x, double t, size_t n);
 
+/* Four steps in a row, on columns 'stride' doubles apart. A step works on
+   each row by itself, so taking a row through all four before the next one
+   gives the bits that one step at a time does, and reads and writes 'y'
+   once and not four times. */
+typedef void (*axpy4_fn)(double* y, const double* x, size_t stride, const double* t, size_t n);
+
+/* 'four' is NULL where steps are only taken one at a time. */
+typedef struct step_loops {
+  axpy_fn one;
+  axpy4_fn four;
+} step_loops;
+
 /* Rows that go through every step of a column before the next rows do, so
    that a column's steps read each earlier column from the cache once. */
 #define STEP_ROWS 1024
@@ -137,6 +149,22 @@ static void axpy_fused_target(double* y, const double* x, double t, size_t n)
     y[i] = FUSED_INSTRUCTION(t, x[i], y[i]);
 }
 
+FUSED_TARGET
+static void axpy4_fused_target(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
+{
+  const double* x0 = x;
+  const double* x1 = x0 + stride;
+  const double* x2 = x1 + stride;
+  const double* x3 = x2 + stride;
+  double t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
+  for (size_t i = 0; i < n; i++) {
+    double a = FUSED_INSTRUCTION(t0, x0[i], y[i]);
+    a = FUSED_INSTRUCTION(t1, x1[i], a);
+    a = FUSED_INSTRUCTION(t2, x2[i], a);
+    y[i] = FUSED_INSTRUCTION(t3, x3[i], a);
+  }
+}
+
 /* __builtin_cpu_supports() answers this from the compiler's runtime
    library, which a Rust program on macOS is linked without. */
 static bool has_fma(void)
@@ -155,6 +183,21 @@ static void axpy_fused(double* y, const double* x, double t, size_t n)
 {
   for (size_t i = 0; i < n; i++)
     y[i] = fma(t, x[i], y[i]);
+}
+
+static void axpy4_fused(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
+{
+  const double* x0 = x;
+  const double* x1 = x0 + stride;
+  const double* x2 = x1 + stride;
+  const double* x3 = x2 + stride;
+  double t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
+  for (size_t i = 0; i < n; i++) {
+    double a = fma(t0, x0[i], y[i]);
+    a = fma(t1, x1[i], a);
+    a = fma(t2, x2[i], a);
+    y[i] = fma(t3, x3[i], a);
+  }
 }
 #endif
 
@@ -446,6 +489,31 @@ static void axpy_separate(double* y, const double* x, double t, size_t n)
   }
 }
 
+/* As above, but with products that are not kept in memory, so a compiler
+   that ignores what turns fusing off here can fuse them: checked_loops()
+   does without this loop then. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
+static void axpy4_separate(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
+{
+  const double* x0 = x;
+  const double* x1 = x0 + stride;
+  const double* x2 = x1 + stride;
+  const double* x3 = x2 + stride;
+  double t0 = t[0], t1 = t[1], t2 = t[2], t3 = t[3];
+  for (size_t i = 0; i < n; i++) {
+    double p0 = t0 * x0[i];
+    double p1 = t1 * x1[i];
+    double p2 = t2 * x2[i];
+    double p3 = t3 * x3[i];
+    double a = y[i] + p0;
+    a = a + p1;
+    a = a + p2;
+    y[i] = a + p3;
+  }
+}
+
 /* The dot products of dqrdc2, added to 'sum' in order as R's own BLAS sums
    them, here with each product rounded before it is added. */
 typedef double (*dot_fn)(const double* x, const double* y, size_t n, double sum);
@@ -595,6 +663,55 @@ static bool exact_steps(axpy_fn axpy, bool fused)
   return true;
 }
 
+/* Whether each of the four steps of 'axpy4' rounds as exact_steps() asks
+   one to. The other three add zero. */
+static bool exact_four_steps(axpy4_fn axpy4, bool fused)
+{
+  enum { count = 35 };
+  double x[4 * count], y[count];
+  for (size_t i = 0; i < 4 * count; i++)
+    x[i] = 1 + DBL_EPSILON;
+
+  axpy4_fn volatile steps = axpy4;
+  double expected = fused ? 1 + 3 * DBL_EPSILON : 1 + 2 * DBL_EPSILON;
+  for (size_t step = 0; step < 4; step++) {
+    double t[4] = { 0 };
+    t[step] = 1 + DBL_EPSILON;
+    for (size_t i = 0; i < count; i++)
+      y[i] = DBL_EPSILON / 2;
+
+    steps(y, x, count, t, count);
+    for (size_t i = 0; i < count; i++) {
+      if (y[i] != expected)
+        return false;
+    }
+  }
+  return true;
+}
+
+/* Four steps at a time are only faster, so where they round otherwise,
+   take one at a time. Whether 'one' is exact is for its user to ask. */
+static step_loops checked_loops(axpy_fn one, axpy4_fn four, bool fused)
+{
+  step_loops loops = { one, four != NULL && exact_four_steps(four, fused) ? four : NULL };
+  return loops;
+}
+
+static step_loops fused_loops(void)
+{
+  axpy_fn one = fused_steps();
+#ifdef RWS_QR_FMA_TARGET
+  return checked_loops(one, one == axpy_fused_target ? axpy4_fused_target : NULL, true);
+#else
+  return checked_loops(one, one == axpy_fused ? axpy4_fused : NULL, true);
+#endif
+}
+
+static step_loops separate_loops(void)
+{
+  return checked_loops(axpy_separate, axpy4_separate, false);
+}
+
 bool rws_qr_exact(bool fused)
 {
   return fused ? exact_steps(fused_steps(), true) : exact_steps(axpy_separate, false);
@@ -614,10 +731,15 @@ static void replay_steps(
   size_t from,
   size_t k,
   const double* t,
-  axpy_fn axpy
+  step_loops loops
 ) {
-  for (size_t l = from; l < k; l++)
-    axpy(a, columns + l * stride + first, t[l], count);
+  size_t l = from;
+  if (loops.four != NULL) {
+    for (; l + 4 <= k; l += 4)
+      loops.four(a, columns + l * stride + first, stride, t + l, count);
+  }
+  for (; l < k; l++)
+    loops.one(a, columns + l * stride + first, t[l], count);
 }
 
 /* Steps 'from' to k-1 on every row, a block of rows at a time. */
@@ -629,14 +751,14 @@ static void replay_rows(
   size_t from,
   size_t k,
   const double* t,
-  axpy_fn axpy
+  step_loops loops
 ) {
   if (from >= k)
     return;
 
   for (size_t first = 0; first < count; first += STEP_ROWS) {
     size_t rows = count - first < STEP_ROWS ? count - first : STEP_ROWS;
-    replay_steps(a + first, first, rows, columns, stride, from, k, t, axpy);
+    replay_steps(a + first, first, rows, columns, stride, from, k, t, loops);
   }
 }
 
@@ -648,12 +770,12 @@ static void replay_column(
   size_t k,
   const double* t,
   double reciprocal,
-  axpy_fn axpy
+  step_loops loops
 ) {
   for (size_t first = 0; first < count; first += STEP_ROWS) {
     size_t rows = count - first < STEP_ROWS ? count - first : STEP_ROWS;
     double* block = a + first;
-    replay_steps(block, first, rows, columns, stride, 0, k, t, axpy);
+    replay_steps(block, first, rows, columns, stride, 0, k, t, loops);
     for (size_t i = 0; i < rows; i++)
       block[i] *= reciprocal;
   }
@@ -719,7 +841,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   }
 
   bool fused = flags & RWS_QR_FUSED;
-  axpy_fn axpy = fused ? fused_steps() : axpy_separate;
+  step_loops loops = fused ? fused_loops() : separate_loops();
 
   SEXP top_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (p * p)));
   SEXP scalars_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_scalars));
@@ -747,14 +869,14 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
        rounding mode. Nothing runs between here and the last step. */
-    if (!exact_steps(axpy, fused))
+    if (!exact_steps(loops.one, fused))
       Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
     if (flags & RWS_QR_SCALED) {
       for (size_t i = 0; i < below; i++)
         a[i] *= scale[i];
     }
-    replay_column(a, below, data + p, rows, k, scalars, 1.0 / -column[k], axpy);
+    replay_column(a, below, data + p, rows, k, scalars, 1.0 / -column[k], loops);
     scalars += k;
 
     uint64_t count = rws_get_varint(r);
@@ -1167,7 +1289,8 @@ typedef struct qr_work {
   size_t rows, columns, below;
   const double* qr;
   const double* lower;  /* the first row below the first p of column 0 */
-  axpy_fn fused;
+  step_loops fused;
+  step_loops separate;
   dot_fn fused_dot;
 
   rws_writer* w;
@@ -1300,7 +1423,8 @@ static void work_at(
   work->matrix = *matrix;
   work->qr = qr;
   work->lower = qr + columns;
-  work->fused = fused_steps();
+  work->fused = fused_loops();
+  work->separate = separate_loops();
   work->fused_dot = fused_dots();
   work_layout(work, rws_writer_scratch(w, work_layout(work, NULL, search)), search);
 }
@@ -1317,7 +1441,7 @@ static size_t differing(
   size_t k,
   const double* t,
   double reciprocal,
-  axpy_fn axpy,
+  step_loops loops,
   size_t limit
 ) {
   double block[STEP_ROWS];
@@ -1325,7 +1449,7 @@ static size_t differing(
   for (size_t first = 0; first < count && wrong <= limit; first += STEP_ROWS) {
     size_t rows = count - first < STEP_ROWS ? count - first : STEP_ROWS;
     memcpy(block, state + first, rows * sizeof(double));
-    replay_steps(block, first, rows, columns, stride, from, k, t, axpy);
+    replay_steps(block, first, rows, columns, stride, from, k, t, loops);
     for (size_t i = 0; i < rows; i++)
       wrong += !same_double(block[i] * reciprocal, stored[first + i]);
   }
@@ -1337,12 +1461,12 @@ static size_t differing(
  * the rows of the sample that still do, and as many spread over the rest,
  * which keep a move from fixing some rows at the cost of others.
  */
-static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, double* t)
+static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
   const double* stored = work->sampled + k * n;
   memcpy(work->trial, work->z, n * sizeof(double));
-  replay_column(work->trial, n, work->sampled, n, k, t, reciprocal, axpy);
+  replay_column(work->trial, n, work->sampled, n, k, t, reciprocal, loops);
 
   size_t wrong = 0;
   for (size_t i = 0; i < n; i++)
@@ -1370,7 +1494,7 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
       work->state[j] = work->z[work->settle[j]];
     if (round == 0)
       wrong = before = differing(work->state, work->target, count, work->settled, count, 0, k, t,
-                                 reciprocal, axpy, SIZE_MAX);
+                                 reciprocal, loops, SIZE_MAX);
 
     for (size_t l = 0; l < k && wrong > 0; l++) {
       double steps = 2.0 * SETTLE_ULPS * (double) count * (double) (k - l);
@@ -1389,7 +1513,7 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
 
         t[l] = step_ulps(kept, ulps);
         size_t now = differing(work->state, work->target, count, work->settled, count, l, k, t,
-                               reciprocal, axpy, wrong - 1);
+                               reciprocal, loops, wrong - 1);
         if (now < wrong) {
           wrong = now;
           best = t[l];
@@ -1398,7 +1522,7 @@ static void settle(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, dou
           break;
       }
       t[l] = best;
-      axpy(work->state, work->settled + l * count, t[l], count);
+      loops.one(work->state, work->settled + l * count, t[l], count);
     }
     if (wrong == before)
       break;
@@ -1423,9 +1547,9 @@ static double from_ordinal(int64_t key)
 
 /* What a step leaves on its own row: 'a' was there before it, and 'kept'
    is the element that its reflection keeps on its diagonal. */
-static double row_step(double a, double kept, double t, axpy_fn axpy)
+static double row_step(double a, double kept, double t, step_loops loops)
 {
-  axpy(&a, &kept, t, 1);
+  loops.one(&a, &kept, t, 1);
   return a;
 }
 
@@ -1434,7 +1558,7 @@ static double row_step(double a, double kept, double t, axpy_fn axpy)
 
 /* The ordinal of the last scalar from 'good', whose step leaves 'stored',
    towards 'bad', whose step does not. */
-static int64_t run_edge(int64_t good, int64_t bad, double a, double kept, double stored, axpy_fn axpy)
+static int64_t run_edge(int64_t good, int64_t bad, double a, double kept, double stored, step_loops loops)
 {
   for (;;) {
     uint64_t apart = good < bad ? (uint64_t) bad - (uint64_t) good : (uint64_t) good - (uint64_t) bad;
@@ -1443,7 +1567,7 @@ static int64_t run_edge(int64_t good, int64_t bad, double a, double kept, double
 
     int64_t half = (int64_t) (apart / 2);
     int64_t middle = good < bad ? good + half : good - half;
-    if (same_double(row_step(a, kept, from_ordinal(middle), axpy), stored))
+    if (same_double(row_step(a, kept, from_ordinal(middle), loops), stored))
       good = middle;
     else
       bad = middle;
@@ -1453,13 +1577,13 @@ static int64_t run_edge(int64_t good, int64_t bad, double a, double kept, double
 /* The ordinal of the last scalar on from the one at 'key', in direction
    'dir', whose step leaves 'stored' as that one's does, up to RUN_REACH
    places on. */
-static int64_t run_end(int64_t key, int dir, double a, double kept, double stored, axpy_fn axpy)
+static int64_t run_end(int64_t key, int dir, double a, double kept, double stored, step_loops loops)
 {
   int64_t good = key;
   for (int64_t gap = 1; gap <= RUN_REACH; gap *= 2) {
     int64_t next = key + dir * gap;
-    if (!same_double(row_step(a, kept, from_ordinal(next), axpy), stored))
-      return run_edge(good, next, a, kept, stored, axpy);
+    if (!same_double(row_step(a, kept, from_ordinal(next), loops), stored))
+      return run_edge(good, next, a, kept, stored, loops);
     good = next;
   }
   return good;
@@ -1479,7 +1603,7 @@ static bool pin_scalar(
   double a,
   double kept,
   double stored,
-  axpy_fn axpy,
+  step_loops loops,
   double want,
   double* t,
   double* first,
@@ -1489,10 +1613,10 @@ static bool pin_scalar(
     return false;
 
   /* 'want' itself where it is one, the sign of a zero included */
-  if (same_double(row_step(a, kept, want, axpy), stored)) {
+  if (same_double(row_step(a, kept, want, loops), stored)) {
     int64_t key = ordinal(want);
-    *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
-    *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+    *first = from_ordinal(run_end(key, -1, a, kept, stored, loops));
+    *last = from_ordinal(run_end(key, 1, a, kept, stored, loops));
     *t = want;
     return true;
   }
@@ -1502,7 +1626,7 @@ static bool pin_scalar(
     return false;
 
   int64_t key = ordinal(center);
-  double left = row_step(a, kept, center, axpy);
+  double left = row_step(a, kept, center, loops);
   int dir = 0;
   for (int moves = 0; moves < 64 && left == left && !same_double(left, stored); moves++) {
     int next = left < stored ? 1 : -1;
@@ -1511,21 +1635,21 @@ static bool pin_scalar(
       return false;
     dir = next;
     key += dir;
-    left = row_step(a, kept, from_ordinal(key), axpy);
+    left = row_step(a, kept, from_ordinal(key), loops);
   }
   if (!same_double(left, stored))
     return false;
 
   if (want != want) {
-    *first = from_ordinal(run_end(key, -1, a, kept, stored, axpy));
-    *last = from_ordinal(run_end(key, 1, a, kept, stored, axpy));
+    *first = from_ordinal(run_end(key, -1, a, kept, stored, loops));
+    *last = from_ordinal(run_end(key, 1, a, kept, stored, loops));
     *t = *first;
     return true;
   }
 
   int64_t wanted = ordinal(want);
-  int64_t near = run_edge(key, wanted, a, kept, stored, axpy);
-  int64_t far = run_end(key, wanted > key ? -1 : 1, a, kept, stored, axpy);
+  int64_t near = run_edge(key, wanted, a, kept, stored, loops);
+  int64_t far = run_end(key, wanted > key ? -1 : 1, a, kept, stored, loops);
   *t = from_ordinal(near);
   *first = from_ordinal(near < far ? near : far);
   *last = from_ordinal(near < far ? far : near);
@@ -1545,26 +1669,26 @@ static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* fi
 {
   size_t rows = work->rows, p = work->columns;
   const double* kept = work->kept[fused];
-  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  step_loops loops = fused ? work->fused : work->separate;
   double* top = work->top;
   memcpy(top, work->product, p * sizeof(double));
 
   for (size_t l = 0; l < k; l++) {
     double want = l == moved ? value : t[l];
-    if (!pin_scalar(top[l], kept[l], work->qr[k * rows + l], axpy, want, &t[l], &first[l], &last[l]))
+    if (!pin_scalar(top[l], kept[l], work->qr[k * rows + l], loops, want, &t[l], &first[l], &last[l]))
       return false;
-    axpy(top + l, &kept[l], t[l], 1);
-    axpy(top + l + 1, work->qr + l * rows + l + 1, t[l], p - l - 1);
+    loops.one(top + l, &kept[l], t[l], 1);
+    loops.one(top + l + 1, work->qr + l * rows + l + 1, t[l], p - l - 1);
   }
   return true;
 }
 
 /* How many rows below the first p the scalars 't' of column k get wrong,
    of every one, from the column of the model matrix in 'product'. */
-static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, axpy_fn axpy, const double* t)
+static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, step_loops loops, const double* t)
 {
   return differing(work->product + work->columns, work->lower + k * work->rows, work->below, work->lower,
-                   work->rows, 0, k, t, plan->reciprocal[k], axpy, SIZE_MAX);
+                   work->rows, 0, k, t, plan->reciprocal[k], loops, SIZE_MAX);
 }
 
 /*
@@ -1577,7 +1701,7 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
 {
   size_t n = work->n_sample;
   const double* stored = work->sampled + k * n;
-  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  step_loops loops = fused ? work->fused : work->separate;
   double steps = (double) k * (double) n;
 
   for (int round = 0; round < PIN_ROUNDS && wrong > 0; round++) {
@@ -1599,7 +1723,7 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
           memcpy(work->tried, t, k * sizeof(double));
           if (!pin_steps(work, k, fused, work->tried, work->tried_first, work->tried_last, m, value))
             continue;
-          size_t now = differing(work->z, stored, n, work->sampled, n, 0, k, work->tried, reciprocal, axpy,
+          size_t now = differing(work->z, stored, n, work->sampled, n, 0, k, work->tried, reciprocal, loops,
                                  wrong - 1);
           if (now < wrong) {
             wrong = now;
@@ -1668,7 +1792,7 @@ static size_t pinned_scalars(
   size_t rows = work->rows, p = work->columns;
   double* a = work->a;
   const double* kept = work->kept[fused];
-  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  step_loops loops = fused ? work->fused : work->separate;
   dot_fn dot = fused ? work->fused_dot : dot_separate;
   memcpy(a, work->product, rows * sizeof(double));
 
@@ -1677,26 +1801,26 @@ static size_t pinned_scalars(
   for (size_t l = 0; l < k; l++) {
     const double* v = work->qr + l * rows;
     double left = work->qr[k * rows + l];
-    bool one = pin_scalar(a[l], kept[l], left, axpy, NAN, &t[l], &work->first[l], &work->last[l]) &&
+    bool one = pin_scalar(a[l], kept[l], left, loops, NAN, &t[l], &work->first[l], &work->last[l]) &&
       work->first[l] == work->last[l];
 
     /* the sum also says which zero a scalar of zero is */
     if (!one || t[l] == 0) {
-      replay_rows(a + p, work->below, work->lower, rows, caught_up, l, t, axpy);
+      replay_rows(a + p, work->below, work->lower, rows, caught_up, l, t, loops);
       caught_up = l;
       double sum = dot(&kept[l], a + l, 1, 0);
       sum = dot(v + l + 1, a + l + 1, rows - l - 1, sum);
-      if (!pin_scalar(a[l], kept[l], left, axpy, -sum / kept[l], &t[l], &work->first[l], &work->last[l]))
+      if (!pin_scalar(a[l], kept[l], left, loops, -sum / kept[l], &t[l], &work->first[l], &work->last[l]))
         return SIZE_MAX;
       chosen &= work->first[l] == work->last[l];
     }
 
     /* daxpy returns at once for a scalar of zero and a replay does not, so
        a zero whose sign the two leave apart fails the checks */
-    axpy(a + l, &kept[l], t[l], 1);
-    axpy(a + l + 1, v + l + 1, t[l], p - l - 1);
+    loops.one(a + l, &kept[l], t[l], 1);
+    loops.one(a + l + 1, v + l + 1, t[l], p - l - 1);
   }
-  replay_rows(a + p, work->below, work->lower, rows, caught_up, k, t, axpy);
+  replay_rows(a + p, work->below, work->lower, rows, caught_up, k, t, loops);
 
   double reciprocal = plan->reciprocal[k];
   double diagonal = a[k];
@@ -1708,7 +1832,7 @@ static size_t pinned_scalars(
   size_t n = work->n_sample;
   size_t wrong = 0;
   if (missed > 0) {
-    wrong = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, axpy,
+    wrong = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, loops,
                       SIZE_MAX);
     if (!chosen && wrong > 0) {
       wrong = try_pins(work, k, fused, reciprocal, t, wrong);
@@ -1716,7 +1840,7 @@ static size_t pinned_scalars(
       if (!pin_steps(work, k, fused, t, work->first, work->last, SIZE_MAX, 0))
         return SIZE_MAX;
       diagonal = work->top[k];
-      missed = replay_misses(work, plan, k, axpy, t);
+      missed = replay_misses(work, plan, k, loops, t);
     }
   }
 
@@ -1740,7 +1864,7 @@ static size_t pinned_scalars(
  * each round leaves, and then single ulps. Returns how many sampled rows
  * the scalars get wrong.
  */
-static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn axpy, double* t)
+static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
   const double* stored = work->sampled + k * n;
@@ -1763,7 +1887,7 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
   size_t fewest = SIZE_MAX;
   for (int round = 0; round < SOLVE_ROUNDS; round++) {
     memcpy(work->trial, work->z, n * sizeof(double));
-    replay_column(work->trial, n, work->sampled, n, k, t, reciprocal, axpy);
+    replay_column(work->trial, n, work->sampled, n, k, t, reciprocal, loops);
     size_t wrong = 0;
     for (size_t i = 0; i < n; i++) {
       double left = (work->trial[i] - stored[i]) / reciprocal;
@@ -1794,8 +1918,8 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, axpy_fn a
   if (fewest == 0 || k == 0)
     return fewest;
 
-  settle(work, k, reciprocal, axpy, t);
-  return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, axpy, SIZE_MAX);
+  settle(work, k, reciprocal, loops, t);
+  return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
 }
 
 /*
@@ -1814,16 +1938,16 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
   if (*misses == 0)
     return pinned;
 
-  axpy_fn axpy = fused ? work->fused : axpy_separate;
+  step_loops loops = fused ? work->fused : work->separate;
   size_t pinned_misses = *misses;
   if (pinned != SIZE_MAX)
     memcpy(work->tried, t, k * sizeof(double));
-  size_t found = find_scalars(work, k, plan->reciprocal[k], axpy, t);
+  size_t found = find_scalars(work, k, plan->reciprocal[k], loops, t);
   if (pinned == SIZE_MAX)
     return found;
 
   /* the sample can miss what tells the two apart */
-  *misses = replay_misses(work, plan, k, axpy, t);
+  *misses = replay_misses(work, plan, k, loops, t);
   if (pinned_misses <= *misses) {
     memcpy(t, work->tried, k * sizeof(double));
     *misses = pinned_misses;
@@ -1894,7 +2018,7 @@ static size_t replay_plan(const qr_plan* plan, const qr_work* work, size_t k, co
   for (size_t i = 0; i < below; i++)
     a[i] = scale != NULL ? x[i] * scale[i] : x[i];
   replay_column(a, below, work->lower, work->rows, k, plan->scalars + k * plan->columns,
-                plan->reciprocal[k], plan->fused ? work->fused : axpy_separate);
+                plan->reciprocal[k], plan->fused ? work->fused : work->separate);
 
   const double* stored = work->lower + k * work->rows;
   size_t wrong = 0;
