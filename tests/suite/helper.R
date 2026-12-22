@@ -155,8 +155,6 @@ capture <- function(value) {
 }
 environment(capture) <- globalenv()
 
-# A function without source references. Those hold the text of the whole
-# file a function was defined in, which makes its serialization large.
 # A copy of an environment that holds the promises of the original, and
 # not promises like them: attach() makes one.
 attached_copy <- function(env) {
@@ -166,6 +164,8 @@ attached_copy <- function(env) {
   copy
 }
 
+# A function without source references. Those hold the text of the whole
+# file a function was defined in, which makes its serialization large.
 sourceless_fn <- function() {
   as.function(alist(x = , x + 1), envir = globalenv())
 }
@@ -746,12 +746,6 @@ varint_at <- function(bytes, at) {
   }
 }
 
-# The blocks of what was written with 'compress = TRUE', one to a row: the
-# size that each decodes to, how it was written, and what that came to
-# with its header. A block that was packed also has how: the bits of an
-# element, the number of its special elements, the power of ten that its
-# elements are divided by, and its base. See the layout of a block in
-# src/rws-format.h.
 # Whether the prefix of a block of text reaches back past a block with a
 # filter: it is longer than the text since the last one.
 passes_filter <- function(bytes) {
@@ -769,6 +763,11 @@ passes_filter <- function(bytes) {
   FALSE
 }
 
+# The blocks of what was written with 'compress = TRUE', one to a row: the
+# size that each decodes to, how it was written, and what that came to
+# with its header. A block that was packed also has how: the bits of an
+# element, the number of its special elements, the scale code of its
+# elements, and its base. See the layout of a block in src/rws-format.h.
 written_blocks <- function(bytes) {
   filters <- c(
     "none", "shuffle", "shuffle", "pack", "pack", "patches", "patches",

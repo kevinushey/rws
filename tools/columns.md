@@ -15,19 +15,17 @@ rws::rws_save("workspace.rws", compress = TRUE)
 Sys.unsetenv(c("RWS_LINEAR", "RWS_RADIX"))
 ```
 
-Only a smaller block, counting headers, can replace the current winner.
-The writer still compares that result with any proposed subdivision.
-Linear and mixed-radix blocks set bit 24 in the feature
-bitmap. Derived blocks set bit 25. Sums and differences set bit 26 as well, and quotients bit 27.
-A derived block that names a column of a row map sets bit 30,
-an array that carries recycled tables sets bit 32, and a block that
-takes a key past its first 24 MiB sets bit 31.
-Readers check the required features before restoring bindings and need
-no switches.
-
-For a format 1 reader that supports only the first two methods, set
-`RWS_DERIVED=0` when writing. The file still uses format 1 and requires
-support for any other features it uses.
+Only a smaller block, counting headers, can replace the current winner. The
+writer still compares that result with any proposed subdivision. Linear and
+mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks set bit
+25. Those that add or subtract two earlier columns set bit 26 as well, and
+those that divide them bit 27. A derived block that names a column of a row
+map sets bit 30, an array that carries recycled tables sets bit 32, and a
+block that takes a key past its first 24 MiB sets bit 31. A column [coded by
+its differences](contexts.md#steps-and-differences) from an earlier one uses
+the same history, so it sets bit 25, and bit 30 for a column of a row map,
+besides the bits of its own. Readers check the required features before
+restoring bindings and need no switches.
 
 ## What the writer tries
 
@@ -151,22 +149,23 @@ integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole
 budget counts as all of it, and keeps up to 64 MiB of itself. Older keys
 leave first, the same ones as if a long key kept only its first 24 MiB,
-which is all of it that a reader keeps without bit 31 (#457).
-Dictionary indices and references do not advance this history. The
-reader only keeps it when the file uses a derived block. The writer's
+which is all of it that a reader keeps without bit 31 (#457). Dictionary
+indices and references do not advance this history. The reader only keeps it
+when the file sets bit 25, as derived blocks, recycled tables and [coded
+differences](contexts.md#steps-and-differences) do, or uses a [row
+map](row-maps.md) or [matrix selection](matrix-selections.md). The writer's
 keys stay in the vectors they were written from until a callback could
-change those, as the candidates of [equal payloads](payloads.md) do, and
-are copied before it, no further than their first 24 MiB: the writer
-refers to no more of them after that. The reader's stay in the vectors
-it has read, each of which it holds, whole, for as long as a key points
-into it. No other
-code can reach those vectors until the reader gives something it has
-read to an unwrap method, or to R's unserialization as an object that
-what it reads refers to. Before the first time it does, the reader copies its
-keys, and from then on it copies each key as it reads it: what the code
-was given can stay within its reach, and R code runs at more points of a
-load than a reader could copy at, down to the event handlers of each
-look for an interrupt.
+change those, as the candidates of [equal payloads](payloads.md) do, and are
+copied before it, no further than their first 24 MiB: the writer refers to
+no more of them after that. The reader's stay in the vectors it has read,
+each of which it holds, whole, for as long as a key points into it. No other
+code can reach those vectors until the reader gives something it has read to
+an unwrap method, or to R's unserialization as an object that what it reads
+refers to. Before the first time it does, the reader copies its keys, and
+from then on it copies each key as it reads it: what the code was given can
+stay within its reach, and R code runs at more points of a load than a
+reader could copy at, down to the event handlers of each look for an
+interrupt.
 
 In balanced and compact modes a table that selects rows of an earlier one
 usually takes a [row map](row-maps.md). Its columns go into a second

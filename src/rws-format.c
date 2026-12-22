@@ -48,8 +48,6 @@ rws_header rws_decode_header(rws_reader* r)
     );
   }
 
-  /* Earlier development builds used the same version byte with a
-     different bitmap. Check the content byte before interpreting it. */
   uint8_t content = bytes[RWS_CONTENT_OFFSET];
   if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)
     rws_corrupt("unknown content type");

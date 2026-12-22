@@ -90,7 +90,7 @@ each build. To repeat a particular workspace on the same build, append
 its name to the first command. To repeat only some modes, add
 `--modes=fast,balanced`. Keep the run count consistent within each mode.
 
-## Measurements before stable grouping became opt-in
+## Measurements before stable grouping was dropped
 
 The tables below use the defaults at the time of the measurement,
 including stable grouping in compact mode. Grouping has since been

@@ -1,6 +1,6 @@
+# Run in a checkout of the revision that README.md pins. It has no
+# tools/packages.R, so install bench, ggplot2 and nycflights13 first.
 library(rws)
-source("tools/packages.R")
-install_missing(c("bench", "ggplot2", "nycflights13"))
 library(bench)
 source("tests/suite/helper.R")
 Sys.unsetenv(compression_switches)

@@ -88,9 +88,13 @@ unevaluated.
   pointer type used by your R bindings. Follow R's usual rules for
   protecting objects from garbage collection.
 
-Use `rws_write` and `rws_read` for single objects, or `rws_serialize`
-and `rws_unserialize` to work in memory. See the
-[public header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
-for the full API and the
-[embedding test](https://github.com/kevinushey/rws/blob/main/rust/tests/embed.rs)
-for a complete program.
+Use `rws_write` and `rws_read` for single objects, or `rws_serialize` and
+`rws_unserialize` to work in memory. `rws_save_ex` and `rws_write_ex` also
+report whether the file was replaced before an error, so that you know when
+to
+[retry](https://kevinushey.github.io/rws/articles/embedding.html#retry-a-failed-save).
+See the [public
+header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h) for
+the full API and the [embedding
+test](https://github.com/kevinushey/rws/blob/main/rust/tests/embed.rs) for a
+complete program.

@@ -10,7 +10,8 @@ trade-off does not warrant a new reader requirement.
 ## Measurements
 
 We first rebuilt [#218](https://github.com/kevinushey/rws/pull/218)
-at `65db0fe` and ran its `tools/code-entropy.R`. One million logicals
+at `65db0fe` and ran `tools/code-entropy.R` from that branch, which was
+not merged. One million logicals
 with 1% TRUE went from 17,641 to 10,647 bytes. Load time rose from 0.42
 to 1.30 ms. Departure delays stayed at 285,020 bytes. The narrow coder
 only covered the one- to eight-bit codes from ordinary packing.

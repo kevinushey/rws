@@ -67,14 +67,14 @@ to 40 bytes for the marker and three counts and checks the reader's
 expansion limit. It encodes the winner again to avoid keeping either
 compressed candidate in memory.
 
-Balanced mode measures the usual blocks first, in full, in two cases,
-and the dictionary then only until it is the larger. One is a matrix
-that may fall under the cutoff, which then needs no sort: four samples
-of the usual blocks, at most a sixteenth of the elements, take under
-four bits per element. The other is a dictionary of over three quarters
-of the rows, which is the literal with an index added and takes as long
-to measure. Neither test changes what is written. Where the dictionary
-went first, the literal is measured as far as the cutoff needs.
+Balanced mode measures the usual blocks first, in full, in two cases, and
+the dictionary then only until it is the larger. One is a matrix that may
+fall under the cutoff, which then needs no sort: four samples of the usual
+blocks, at most a sixteenth of the elements or 1,024 of them, take under
+four bits per element. The other is a dictionary of over three quarters of
+the rows, which is the literal with an index added and takes as long to
+measure. Neither test changes what is written. Where the dictionary went
+first, the literal is measured as far as the cutoff needs.
 
 Before that, balanced mode measured the usual blocks first for every
 matrix and vector. A scratch build of `0e3a8a1` timed each part of the
@@ -89,9 +89,10 @@ fourteen took 1,665 ms instead of 1,768. The bytes were the same in
 every workspace and mode.
 
 The index takes the block search of balanced mode, in compact mode
-too, with three of compact mode's further searches added back: patches,
-for rows that are nearly all a few of the dictionary's; deltas, for rows
-in a slowly changing order; and plain frames, for runs of equal rows.
+too, with four of compact mode's further searches added back: patches
+and dominant values, for rows that are nearly all a few of the
+dictionary's; deltas, for rows in a slowly changing order; and plain
+frames, for runs of equal rows.
 Plain frames are tried only on blocks where at least a quarter of the
 rows repeat the row before, as none stored a block smaller below that. Compact
 mode's full search nearly doubled the time to write an index. The rest
@@ -115,9 +116,11 @@ The flight version of `tools/benchmark.Rmd` fits two linear models to
 300,326 flights from January through November 2013 and tests them on
 December. The larger fit has 21 QR columns and 91,206 distinct QR rows.
 Its QR matrix alone went from 39.80 MB to 12.11 MB in balanced mode
-and from 39.17 MB to 11.41 MB in compact mode.
+and from 39.17 MB to 11.41 MB in compact mode. These sizes and the
+table below predate the [QR replay](qr-replay.md), which now stores this
+matrix in less space by default.
 
-These are whole-workspace file sizes and median elapsed times over six
+The table gives whole-workspace file sizes and median elapsed times over six
 saves and loads per setting on Apple silicon with R 4.6.1. The benchmark
 alternated settings in pairs, reading into a new environment each
 time on a warm file cache. Both models reproduced the original QR
@@ -130,8 +133,9 @@ objects and predictions, and all five reference checks passed.
 | Compact | Disabled | 55,759,346 | 1.559 | 0.155 |
 | Compact | Default | 27,848,738 | 1.837 | 0.148 |
 
-To try the main example with an installed build of the prototype,
-run this in a fresh R session with `nycflights13` installed.
+To try the main example, run this in a fresh R session with rws and
+`nycflights13` installed. It turns off the QR replay, which would
+otherwise store the matrix both times.
 
 ```r
 library(rws)
@@ -142,6 +146,7 @@ train <- subset(
 fit <- lm(arr_delay ~ dep_delay + distance + hour + carrier + origin, train)
 x <- fit$qr$qr
 
+Sys.setenv(RWS_QR = 0)
 for (mode in c("balanced", "compact")) {
   Sys.setenv(RWS_MATRIX_ROWS = 0)
   before <- rws_serialize(x, mode)
@@ -150,6 +155,7 @@ for (mode in c("balanced", "compact")) {
   stopifnot(identical(x, rws_unserialize(after), num.eq = FALSE, single.NA = FALSE))
   print(data.frame(mode, before = length(before), after = length(after)))
 }
+Sys.unsetenv("RWS_QR")
 ```
 
 ## Plain vectors

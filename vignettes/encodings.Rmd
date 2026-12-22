@@ -203,7 +203,8 @@ then lets another one win, and the row shows only what the first adds
 to the rest. A running total of small steps saves 3% from integer
 differences in balanced mode because prediction from adjacent values
 already finds most of the pattern. With prediction off, integer
-differences save 63%.
+differences save 63%. In compact mode they save nothing on the stock
+indices, where decimal prediction stores the same differences.
 
 In balanced mode, prediction from a column difference saves no space
 on the departure delays. Reusing equal payloads saves just 639 bytes
@@ -268,8 +269,8 @@ best size for the whole block.
 integers, and in compact mode exact decimals
 ([delta.md](https://github.com/kevinushey/rws/blob/main/tools/delta.md)).
 **Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits
-to whole bytes so that Zstandard can match repeated values. It uses
-the existing format. **Prediction** tries four methods: adjacent values,
+to whole bytes so that Zstandard can match repeated values.
+**Prediction** tries four methods: adjacent values,
 a common stride, the first of two earlier columns minus the second, and
 a lookup keyed on earlier columns. Balanced mode skips blocks of fewer
 than 8,192 values and samples the rest. The reader keeps up to 20 MiB
@@ -309,17 +310,15 @@ codes
 with their positions
 ([patches.md](https://github.com/kevinushey/rws/blob/main/tools/patches.md)).
 
-Compact mode samples 64 elements for a **dominant value**. If the
-sample suggests a majority, the writer checks the whole block. When
-at least two thirds of the elements have the same bits, it can store
-that value once. A block of mostly zeros, for example, can have
-thousands of scattered measurements. The writer counts the zeros before
-each measurement and compresses those gaps separately from the
-measurements. If the replacements are all the same, as when they are
-all `NA`, it writes just one. The context sample gets the same budget
-as before this trial. The final choice uses the actual block sizes,
-including any savings from dominant values. Set `RWS_DOMINANT=0` to
-skip the trial.
+Compact mode samples 64 elements for a **dominant value**. If the sample
+suggests a majority, the writer checks the whole block. When at least two
+thirds of the elements have the same bits, it can store that value once. A
+block of mostly zeros, for example, can have thousands of scattered
+measurements. The writer counts the zeros before each measurement and
+compresses those gaps separately from the measurements. If the replacements
+are all the same, as when they are all `NA`, it writes just one. Context
+coding is weighed against the actual block sizes, including any savings from
+dominant values. Set `RWS_DOMINANT=0` to skip the trial.
 
 For **numeric runs**, compact mode samples 16 adjacent pairs in each
 of eight stretches. At least 80 of the 128 pairs must match bit for bit
@@ -384,8 +383,8 @@ and double columns of up to a quarter as many distinct values as rows,
 and character columns that take a local dictionary or have up to a
 quarter as many labels as rows. The reader decodes
 a row at a time, so a file that uses them loads more slowly. On the
-clinical trial tables of the benchmark, the file went from 1.6 MB to
-0.77 MB, and loading took 1.5 times as long
+clinical trial tables of the benchmark, the file went from 1.77 MB to
+0.78 MB, and loading took about twice as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
 **Column steps and differences** number such a column of whole numbers
 by its steps, or by its differences from an earlier column of as many
@@ -394,14 +393,14 @@ few values, or the end of a visit, which is one of a few durations
 after its start. Integer columns qualify, and double columns of whole
 numbers of at most 2^52, such as dates and times in whole seconds. On
 the synthetic health records of the benchmark, the file went from
-2.38 MB to 2.10 MB, and loading took 1.5 times as long.
+2.23 MB to 1.97 MB, and loading took a third longer.
 
 **Column order** lets the writer put a useful predictor first. For example,
 a flight's arrival time can be easier to code after its scheduled time
 and delay. A sample can also suggest bringing related columns closer
 together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
-on disk, for example when sharing files with older readers.
+on disk.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed
@@ -513,7 +512,8 @@ file
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the
 flight analysis in the benchmark, it took the QR matrix of a linear
-model from 39.8 MB to 12.1 MB in balanced mode. The **one-column row
+model from 39.8 MB to 12.1 MB in balanced mode with `RWS_QR=0`. By
+default, replaying the matrix takes even less space. The **one-column row
 dictionary** stores other integer and double vectors the same way, when
 a sample shows many distinct values repeating far apart, as fitted
 values and residuals do. **Shared numeric dictionaries** let several

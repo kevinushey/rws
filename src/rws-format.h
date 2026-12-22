@@ -125,8 +125,6 @@
 #define RWS_MAGIC "\x89RWS\r\n\x1a\n"
 #define RWS_MAGIC_SIZE 8
 
-/* Before the provisional codes were renumbered these were 'W' and 'O'.
-   Each reader must reject the other layout before decoding any items. */
 #define RWS_CONTENT_WORKSPACE 'w'
 #define RWS_CONTENT_OBJECT 'o'
 
@@ -518,8 +516,7 @@ enum {
    Only 0x1f ends a stream. See vignettes/development.Rmd. */
 #define RWS_ITEM_ESCAPE 0x3f
 
-/* Flags on the RWS_NULL ending the attributes. Older readers can
-   still read the terminator by its kind alone. */
+/* Flags on the RWS_NULL ending the attributes. */
 #define RWS_NULL_GROWABLE 0x20
 #define RWS_NULL_INVERT_OBJECT 0x40 /* object bit differs from what setting class gives */
 

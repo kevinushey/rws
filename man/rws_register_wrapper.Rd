@@ -58,8 +58,7 @@ the methods. On read, rws loads that namespace if necessary and looks
 up the matching registration. Methods registered outside a package
 need to be registered again before reading in another session.
 Missing methods are an error. Registering a wrapper has no effect on
-objects written without one. Older readers reject files containing
-wrapped objects.
+objects written without one.
 }
 \section{Built-in wrappers}{
 

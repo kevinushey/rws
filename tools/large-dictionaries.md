@@ -1,12 +1,20 @@
 # Large character dictionaries
 
-Compact mode tries a larger dictionary when ordinary local dictionaries
-are ineligible. Set `RWS_LARGE_DICTIONARIES=0` to disable this in compact
-mode or `RWS_LARGE_DICTIONARIES=1` to try it in balanced mode. The writer
-estimates the savings of keeping every label or only those used at least
-two, four or eight times. Estimates charge packed indices and framing,
-and cancel the first occurrence of each label. They approximate global
-reference widths, and are made before Zstandard has seen anything.
+Compact mode tries a larger dictionary when ordinary local dictionaries are
+ineligible, one for each region of the column. Set
+`RWS_LARGE_DICTIONARIES=0` to disable these in compact mode or
+`RWS_LARGE_DICTIONARIES=1` to try them in balanced mode.
+
+A column of a data frame can take a [coded
+dictionary](contexts.md#more-labels) instead, which `RWS_CONTEXTS` controls.
+The writer decides that first, and can make one more trial of the first
+region for it than those below.
+
+For its own dictionaries, the writer estimates the savings of keeping every
+label or only those used at least two, four or eight times. Estimates charge
+packed indices and framing, and cancel the first occurrence of each label.
+They approximate global reference widths, and are made before Zstandard has
+seen anything.
 
 The writer counts all four thresholds in one pass over the table. If
 the estimated saving after framing is under another 32 bytes it skips
@@ -68,4 +76,5 @@ reaches past the index, and large dictionaries make that workspace
 Up to 16,384 labels cover each region of 65,536 rows. A short column uses
 one region. Rare values follow the indices in row order. An unprofitable
 first region falls back to ordinary references for the whole column.
-Older readers reject streams using this experiment at the header.
+A file with such a dictionary sets feature bit 4, so that a reader
+without support for it stops at the header.
