@@ -2763,7 +2763,7 @@ static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type)
 
   SEXP wrapped = R_altrep_data1(x);
   before_altrep_access(w, wrapped);
-  return TYPEOF(wrapped) == type && XLENGTH(wrapped) == XLENGTH(x);
+  return (SEXPTYPE) TYPEOF(wrapped) == type && XLENGTH(wrapped) == XLENGTH(x);
 }
 
 /* What a wrapper knows about the vector it wraps, as RWS_WRAP_* flags: 0 for nothing. */
@@ -3223,8 +3223,10 @@ static bool deferred_numbers(SEXP x)
   if (ALTREP(numbers) || rws_has_attributes(numbers))
     return false;
 
-  return (TYPEOF(numbers) == INTSXP && XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(int)) ||
-         (TYPEOF(numbers) == REALSXP && XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(double));
+  return (TYPEOF(numbers) == INTSXP &&
+          (size_t) XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(int)) ||
+         (TYPEOF(numbers) == REALSXP &&
+          (size_t) XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(double));
 }
 
 /* The twin described above, or 'x' if it does not need or cannot use one. */

@@ -310,7 +310,7 @@ static const struct {
    the R function writes in the same mode. */
 static int compression_case_fails(SEXP object, int balanced, int fast)
 {
-  const int expected[] = { 0x00, balanced, fast, 0x21 };
+  const uint64_t expected[] = { 0x00, balanced, fast, 0x21 };
   SEXP env = PROTECT(new_workspace());
   Rf_defineVar(Rf_install("object"), object, env);
   int compare = getenv("RWS_TEST_PACKAGE") != NULL;
