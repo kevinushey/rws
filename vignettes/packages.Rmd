@@ -180,31 +180,47 @@ always stop on wrapper errors.
 
 ## Declaring methods in your package
 
-Suppose your package defines a `squared` class that caches the square
-of each value. You only need to save the values. The constructor can
-recompute the squares when you read the object.
+Suppose a machine reports its state once a second. It might spend two
+minutes idle, run for ten minutes, then sit idle for another 30 seconds.
+Your package represents those 750 readings as an unnamed character
+vector of class `machine_states`. A wrapper can save the state and
+length of each run and expand the runs when you read the file.
 
-Put the following code in your package, for example in `R/squared.R`.
-Define a private list named `.rws`. Each entry in `.rws$wrappers`
-names a class your package defines and supplies two functions,
-`wrap` and `unwrap`. Other entries in `.rws` are reserved for future use.
+Put the following code in your package, for example in `R/machine-states.R`.
+Each entry in the private list `.rws$wrappers` names a class your package
+defines and supplies two functions, `wrap` and `unwrap`. Other entries in
+`.rws` are reserved for future use.
 
 ```{r package-wrapper}
-squared <- function(x) {
-  structure(list(x = x, square = x^2), class = "squared")
+machine_states <- function(x) {
+  structure(as.character(x), class = "machine_states")
 }
 
+state_wrapper <- list(
+  wrap = function(x) rle(unclass(x)),
+  unwrap = function(x) machine_states(inverse.rle(x))
+)
+
 .rws <- list(
-  wrappers = list(
-    squared = list(wrap = function(obj) obj$x, unwrap = squared)
-  )
+  wrappers = list(machine_states = state_wrapper)
 )
 ```
 
-You don't need to export the list or add rws to `DESCRIPTION`. If
-`squared()` is defined in a file that R reads later, use
-`unwrap = function(x) squared(x)` so R looks up the constructor when
-it calls `unwrap`.
+You don't need to export `.rws` or add rws to `DESCRIPTION`. To inspect
+what rws will save, call the methods directly.
+
+```{r inspect-wrapper}
+x <- machine_states(rep(c("idle", "running", "idle"), c(120, 600, 30)))
+packed <- state_wrapper$wrap(x)
+packed
+identical(state_wrapper$unwrap(packed), x)
+```
+
+`unclass()` gives `rle()` a plain vector. The result has three runs,
+with lengths 120, 600 and 30. `inverse.rle()` expands them back to 750
+readings and `machine_states()` restores the class. The check should
+return `TRUE`. If your class also carries metadata such as a start
+time, save it alongside the runs and restore it in `unwrap`.
 
 When you save an object, rws looks for `.rws` in loaded namespaces.
 It records the class and package names alongside the value returned
@@ -219,8 +235,9 @@ the `rws` option. A variable named `.rws` in your global environment
 has no effect on its own.
 
 ```{r try-wrapper}
-old <- options(rws = .rws)
-x <- squared(1:3)
+old <- options(rws = list(
+  wrappers = list(machine_states = state_wrapper)
+))
 rws_write(x, path)
 identical(rws_read(path), x)
 options(old)
@@ -228,9 +245,9 @@ options(old)
 
 The check should return `TRUE`. The last line restores the previous
 option. This file now needs the session wrapper whenever you read it,
-even if a package declares a wrapper for `squared`. A session wrapper
-takes precedence when writing. When reading a file saved with a package
-wrapper, rws always looks in that package.
+even if a package declares a wrapper for `machine_states`. A session
+wrapper takes precedence when writing. When reading a file saved with
+a package wrapper, rws always looks in that package.
 
 Setting `options(rws = ...)` replaces the entire option. To add just
 one wrapper while keeping your other settings, start with the current
@@ -238,7 +255,7 @@ value.
 
 ```{r add-wrapper}
 config <- getOption("rws", list())
-config$wrappers$squared <- .rws$wrappers$squared
+config$wrappers$machine_states <- state_wrapper
 old <- options(rws = config)
 identical(rws_read(path), x)
 options(old)

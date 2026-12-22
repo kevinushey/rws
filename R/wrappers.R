@@ -35,45 +35,56 @@ find_unwrap <- function(class, package) {
 #' for future use.
 #'
 #' @section Declaring wrappers in a package:
-#' Define `.rws` in an R source file in your package. For example, if a
-#' `squared` object caches the squares of its values, save just the values
-#' and recompute the squares on read.
+#' Suppose your package records a machine's state once a second in an
+#' unnamed character vector of class `machine_states`. If the machine
+#' runs for ten minutes, the vector holds 600 copies of `"running"` in
+#' a row. Use [base::rle()] to save each run as a value and a count,
+#' then [base::inverse.rle()] to expand the runs on read.
+#'
+#' Define the constructor, methods and private `.rws` list in an R source
+#' file in your package.
 #'
 #' ```r
-#' squared <- function(x) {
-#'   structure(list(x = x, square = x^2), class = "squared")
+#' machine_states <- function(x) {
+#'   structure(as.character(x), class = "machine_states")
 #' }
 #'
+#' state_wrapper <- list(
+#'   wrap = function(x) rle(unclass(x)),
+#'   unwrap = function(x) machine_states(inverse.rle(x))
+#' )
+#'
 #' .rws <- list(
-#'   wrappers = list(
-#'     squared = list(wrap = function(obj) obj$x, unwrap = squared)
-#'   )
+#'   wrappers = list(machine_states = state_wrapper)
 #' )
 #' ```
 #'
-#' Use a plain list. There is no need to export it, call a function in
-#' `.onLoad()` or add rws to `DESCRIPTION`. Programs that embed the rws
+#' `unclass()` gives `rle()` a plain vector. The constructor restores the
+#' class after decoding. Only objects with the `machine_states` class
+#' use this wrapper.
+#'
+#' There is no need to export `.rws`, call a function in `.onLoad()`
+#' or add rws to `DESCRIPTION`. Programs that embed the rws
 #' C library can use both kinds of wrappers without the rws R package.
 #'
 #' Declare wrappers only for classes your package defines. If two loaded
 #' packages declare the same class, rws may use either declaration.
 #'
 #' @section Setting a wrapper for your session:
-#' Use the same list as the value of the `rws` option. For example,
-#' with the constructor above you can set a wrapper at the console.
+#' To try the wrapper at the console, define `machine_states` and
+#' `state_wrapper` as above and set the `rws` option.
 #'
 #' ```r
 #' old <- options(rws = list(
-#'   wrappers = list(
-#'     squared = list(wrap = function(obj) obj$x, unwrap = squared)
-#'   )
+#'   wrappers = list(machine_states = state_wrapper)
 #' ))
 #' ```
 #'
 #' This replaces the whole option. Call `options(old)` to restore it.
 #' The example below shows how to add a wrapper while preserving other
 #' settings. To remove just that wrapper, set
-#' `config$wrappers$squared <- NULL` and call `options(rws = config)` again.
+#' `config$wrappers$machine_states <- NULL` and call `options(rws = config)`
+#' again.
 #'
 #' To read an object saved with a session wrapper in another R session,
 #' set the option there first. A wrapper has no effect on objects saved
@@ -93,6 +104,9 @@ find_unwrap <- function(class, package) {
 #' * Have `unwrap` rebuild the complete object from the value returned by
 #'   `wrap`. Make sure `unwrap(wrap(x))` gives an object equivalent to
 #'   `x`, including its class and attributes, even in a fresh R session.
+#' * During a workspace load, a nested object can still be packed if
+#'   its own `unwrap` failed. If your method needs the original object,
+#'   check its class and signal an error if you can't rebuild it.
 #'
 #' @section How rws chooses a wrapper:
 #' When writing, rws checks the names in the object's explicit `class`
@@ -133,12 +147,20 @@ find_unwrap <- function(class, package) {
 #' @name rws_wrappers
 #' @seealso [rws_write()], [rws_save()]
 #' @examples
-#' squared <- function(x) structure(list(x = x, square = x^2), class = "squared")
-#' config <- getOption("rws", list())
-#' config$wrappers$squared <- list(wrap = function(obj) obj$x, unwrap = squared)
-#' old <- options(rws = config)
+#' machine_states <- function(x) {
+#'   structure(as.character(x), class = "machine_states")
+#' }
+#' state_wrapper <- list(
+#'   wrap = function(x) rle(unclass(x)),
+#'   unwrap = function(x) machine_states(inverse.rle(x))
+#' )
 #'
-#' x <- squared(1:10)
+#' x <- machine_states(rep(c("idle", "running", "idle"), c(120, 600, 30)))
+#' state_wrapper$wrap(x)
+#'
+#' config <- getOption("rws", list())
+#' config$wrappers$machine_states <- state_wrapper
+#' old <- options(rws = config)
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #' options(old)
 NULL
