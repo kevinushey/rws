@@ -119,8 +119,6 @@
 #define RWS_MAGIC "\x89RWS\r\n\x1a\n"
 #define RWS_MAGIC_SIZE 8
 
-/* Before the provisional codes were renumbered these were 'W' and 'O'.
-   Each reader must reject the other layout before decoding any items. */
 #define RWS_CONTENT_WORKSPACE 'w'
 #define RWS_CONTENT_OBJECT 'o'
 

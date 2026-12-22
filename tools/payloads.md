@@ -114,12 +114,6 @@ over 1 MiB pass uncopied, and 16 MiB more peak memory (473 MiB).
 Without the reference, neither reader copies anything. At `5061ca1`, R 4.6.1, macOS arm64; two
 copies of one build differed by under 2%.
 
-In some development builds two feature bits together selected a 64 MiB
-history, one of them bit 7, which now announces frame cells. The change
-from `W` and `O` to `w` and `o` in the header keeps a reader from using
-the wrong history and copying the wrong literal even when the checksum
-matches.
-
 ## Measurements
 
 File writes and reads from [#270](https://github.com/kevinushey/rws/issues/270)

@@ -14,8 +14,7 @@ to try it in balanced mode.
 
 Feature bit 9 announces that at least one block needs a prefix.
 Readers that do not recognize that bit reject the file at the header.
-Some earlier development builds used bit 9 for palettes. They reject
-the new content byte instead. The reader retains up to 2 MiB of
+The reader retains up to 2 MiB of
 unfiltered blocks of at least 4 KiB, including any raw
 payloads it cannot distinguish from text. A shorter unfiltered block
 empties what it retains. A block with a filter changes nothing. A block with codec

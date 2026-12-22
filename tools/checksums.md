@@ -16,9 +16,6 @@ it, and made `rws_load()` assign nothing until it has read the end
 marker, so a digest checked there stops a damaged load before any
 assignment. The format was still provisional, so the digest went into
 format 1 itself. No feature bit announces it, and every stream has one.
-At the time, files and raw vectors from builds without a digest failed
-near their end. The change to lowercase content bytes now makes the
-reader reject those streams at the header.
 
 ## What the digest covers
 

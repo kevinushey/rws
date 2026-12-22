@@ -92,8 +92,8 @@ file is then left untouched.
 
 The file format is provisional until the first CRAN release of rws.
 This build reads and writes only format 1, even with compression off.
-It rejects other format versions and files or raw vectors written
-before the format codes were renumbered, even if their version is 1.
+It rejects other format versions, and does not support files or raw
+vectors from earlier development builds, even if their version is 1.
 The reader checks the header before restoring any workspace bindings.
 Until the first CRAN release, a later build may not read files and raw
 vectors written by this one.

@@ -62,11 +62,9 @@ reader does not act on them, and skips any bytes after the six, so a
 later release can record more without a new format version. The native
 encoding name, when present, comes next.
 
-The reader accepts only version 1. Before the provisional codes were
-renumbered, the content bytes were `W` and `O`. The change of case lets
-each reader reject the other layout at the header, even when it knows
-every bit in the bitmap. The reader treats omitted high bytes as zero
-and rejects any unknown set bit before restoring bindings.
+The reader accepts only version 1. It treats omitted high bytes of the
+bitmap as zero and rejects any unknown set bit before restoring
+bindings.
 
 The checksum is an XXH64 digest, which Zstandard already bundles. It
 covers what follows the bitmap first and the header up to the end of
