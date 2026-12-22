@@ -45,13 +45,13 @@ expect_replay <- function(bytes, share) {
   expect_lt(length(bytes$with), share * length(bytes$without))
 }
 
-# What compact mode makes of 'x' with and without the replay.
-with_and_without_replay <- function(x) {
+# What a mode makes of 'x' with and without the replay.
+with_and_without_replay <- function(x, mode = "compact") {
   Sys.setenv(RWS_QR = 0)
-  without <- rws_serialize(x, "compact")
+  without <- rws_serialize(x, mode)
   Sys.unsetenv("RWS_QR")
 
-  list(with = rws_serialize(x, "compact"), without = without)
+  list(with = rws_serialize(x, mode), without = without)
 }
 
 # 'm' with its first element above the diagonal moved further than a BLAS
@@ -63,29 +63,31 @@ off_above <- function(m) {
   m
 }
 
-test_that("compact mode replays a QR matrix from its model matrix", {
+test_that("balanced and compact replay a QR matrix from its model matrix", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
   matrices <- fixture_qr()
   for (name in names(matrices)) {
     m <- matrices[[name]]
-    bytes <- with_and_without_replay(m)
-    expect_true(has_replay(bytes$with))
-    expect_false(has_replay(bytes$without))
-    # the scales of one are written as a dictionary of one column
-    expect_identical(has_feature(bytes$with, "matrix_rows"), name == "repeated")
-    expect_identical(has_feature(bytes$with, "matrix_column"), name == "repeated")
-    expect_lt(length(bytes$with), 0.6 * length(bytes$without))
-    expect_identical(written_bytes(m, "compact"), bytes$with)
-    expect_true(same_bits(rws_unserialize(bytes$with), m))
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without_replay(m, mode)
+      expect_true(has_replay(bytes$with))
+      expect_false(has_replay(bytes$without))
+      # the scales of one are written as a dictionary of one column
+      expect_identical(has_feature(bytes$with, "matrix_rows"), name == "repeated")
+      expect_identical(has_feature(bytes$with, "matrix_column"), name == "repeated")
+      expect_lt(length(bytes$with), 0.6 * length(bytes$without))
+      expect_identical(written_bytes(m, mode), bytes$with)
+      expect_true(same_bits(rws_unserialize(bytes$with), m))
+    }
 
-    for (mode in c("none", "fast", "balanced")) {
+    for (mode in c("none", "fast")) {
       ordinary <- rws_serialize(m, mode)
       expect_false(has_replay(ordinary))
       Sys.setenv(RWS_QR = 1)
       enabled <- rws_serialize(m, mode)
       Sys.unsetenv("RWS_QR")
-      expect_identical(has_replay(enabled), mode == "balanced")
+      expect_false(has_replay(enabled))
       expect_true(same_bits(rws_unserialize(enabled), m))
     }
   }
@@ -589,9 +591,7 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
   m <- matrix(0, rows, columns)
   diag(m) <- c(-1, rep(1, columns - 1L))
   m <- off_above(m)
-  Sys.setenv(RWS_QR = 1)
   steps <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
-  Sys.unsetenv("RWS_QR")
   expect_gt(steps, 0)
   expect_lte(steps, 64 * rows * columns^2)
 

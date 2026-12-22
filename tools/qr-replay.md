@@ -1,9 +1,8 @@
 # Replaying the QR matrix of a linear model
 
-Compact mode can store the QR matrix that `lm()` and `glm()` keep as the
+Balanced and compact modes can store the QR matrix that `lm()` and `glm()` keep as the
 model matrix it was computed from, and compute it again on read. Set
-`RWS_QR=0` to skip the trial, or `RWS_QR=1` to try it in balanced mode.
-Fast and uncompressed writes skip it. The reader always recognizes the
+`RWS_QR=0` to skip the trial. Fast and uncompressed writes skip it. The reader always recognizes the
 layout. Only a file that uses it sets feature bit 42, so older readers
 reject those files before restoring workspace bindings.
 
@@ -216,7 +215,7 @@ with as many coefficients takes.
   without the limit and takes 1.6 with it, against 0.01 without the
   trial.
 - The trial takes about as long as the factorization did. It is why
-  compact saves of the workspaces below take longer. It works in the
+  saves of the workspaces below take longer. It works in the
   writer's scratch space, which is kept until the save ends: six doubles
   for each row, up to 8 MiB for the sample and its factorization, and
   80 kB a column for the rows that the scalars are settled on.
@@ -243,7 +242,8 @@ workspace. Times are the fastest of seven in-memory writes and reads.
 
 The other 21 workspaces came to the same bytes with both builds. Over
 all 28, compact mode went from 246,125,744 to 216,961,795 bytes, 11.8%
-less. Balanced mode wrote the same bytes as before for these seven. `diamonds` keeps
+less. Balanced mode, which did not try the replay
+by default then, wrote the same bytes as before for these seven. `diamonds` keeps
 its row dictionary: its predictors are a logarithm and the contrasts of
 an ordered factor, which no vector in the workspace holds, so only the
 intercept would be replayed.
@@ -346,6 +346,26 @@ own BLAS gives. The test of `tests/suite/test-qr.R` computes a fit of
 4,100 rows that starts with the 19 indicators of a factor, in R
 arithmetic, with its dot products summed in four lanes: it went from
 29,636 bytes to 18,605, against 18,604 for the same fit summed in order.
+
+Balanced mode has tried the replay by default since. At `ebe75971` it was
+compared with `RWS_QR=0` on the 29 workspaces, seven saves and loads
+each, two workspaces at a time. The files came to 192.0 MB instead of
+221.5, 13.3% less. The other 23 came to the same bytes.
+
+| Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `census_income` | 12,070,957 | 2,618,711 | 78.3% | 71 → 401 | 14 → 17 |
+| `flights` | 23,555,732 | 11,540,584 | 51.0% | 201 → 394 | 48 → 56 |
+| `electricity` | 1,851,449 | 992,719 | 46.4% | 34 → 63 | 2.9 → 4.6 |
+| `baseball` | 6,068,369 | 3,500,934 | 42.3% | 58 → 88 | 17 → 17 |
+| `flight_models` | 17,487,210 | 13,028,875 | 25.5% | 210 → 439 | 55 → 63 |
+| `health_survey` | 3,520,033 | 3,427,211 | 2.6% | 122 → 124 | 10 → 10 |
+
+That is 30 ms for each MiB saved, against the 25 that
+[the scorecard](codec-scorecard.md) proposes for balanced mode, and
+4.8% more time to save at the 95th percentile of the workspaces that it
+barely changes, against 3%. The trial cost `diamonds` and `livestock` 5%
+of their save and saved nothing.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

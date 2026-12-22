@@ -113,7 +113,7 @@ hashes. The last column gives the header bits set by each encoding.
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
-| Replayed QR matrices | — | opt-in | yes | `RWS_QR` | 42 |
+| Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
 
 A few switches depend on others. Transposed matrices use the history
 of equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group
