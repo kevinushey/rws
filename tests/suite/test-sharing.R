@@ -1276,7 +1276,8 @@ test_that("sharing is read back from what other versions of R write", {
   header <- c(
     as.raw(c(0x89, 0x52, 0x57, 0x53, 0x0d, 0x0a, 0x1a, 0x0a)), # magic
     as.raw(c(0x6f, 0x01, 0x01)),                               # object, format 1, one bitmap byte
-    as.raw(c(0x02, 0x05)), charToRaw("UTF-8"),                 # strings are in UTF-8
+    as.raw(c(0x02, 0x06, 0, 2, 0, 4, 6, 1)),                   # an encoding, rws 0.2.0, R 4.6.1
+    as.raw(0x05), charToRaw("UTF-8"),                          # strings are in UTF-8
     as.raw(c(0x91, 0x03))                                      # shared list of 3
   )
   first <- writeBin(c(9, 9), raw(), endian = "little")

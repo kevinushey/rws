@@ -54,8 +54,13 @@ byte and a one-byte count of the bytes in the required feature bitmap.
 Bit zero is the low bit of the first byte. The writer reserves seven bytes
 for the bitmap and sets bits only for features the
 stream uses. This lets it finish the header after the last block
-without moving the payload. The native encoding name, when present,
-follows the bitmap.
+without moving the payload. The versions of rws and R that wrote the
+stream follow the bitmap: a count of bytes, normally six, then the
+major, minor and patch numbers of rws and of R in one byte each. They
+are there for whoever has to work out where a file came from. The
+reader does not act on them, and skips any bytes after the six, so a
+later release can record more without a new format version. The native
+encoding name, when present, comes next.
 
 The reader accepts only version 1. Before the provisional codes were
 renumbered, the content bytes were `W` and `O`. The change of case lets

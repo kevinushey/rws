@@ -255,8 +255,15 @@ redigest <- function(bytes) {
   with_digest(without_digest(bytes))
 }
 
+# The versions of rws and R that wrote a stream follow its bitmap, after
+# their length.
+writer_end <- function(bytes) {
+  end <- bitmap_end(bytes)
+  end + 1L + as.integer(bytes[end + 1L])
+}
+
 file_header <- function(bytes) {
-  size <- bitmap_end(bytes)
+  size <- writer_end(bytes)
   if (has_feature(bytes, "encoding"))
     size <- size + 1L + as.integer(bytes[size + 1L])
 
@@ -373,7 +380,7 @@ set_latin1_locale <- function() {
 # The name of the native encoding in the header of what rws wrote, and ""
 # where the header has none.
 written_encoding <- function(bytes) {
-  rawToChar(file_header(bytes)[-seq_len(bitmap_end(bytes) + 1L)])
+  rawToChar(file_header(bytes)[-seq_len(writer_end(bytes) + 1L)])
 }
 
 # The name that R's own serialization puts in its header: two bytes for the

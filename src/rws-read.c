@@ -2885,6 +2885,12 @@ uint8_t rws_read_header(rws_reader* r)
     SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
   }
 
+  uint8_t writer[UINT8_MAX];
+  size_t writer_size = rws_get_u8(r);
+  if (writer_size < RWS_WRITER_BYTES)
+    rws_corrupt("invalid writer version");
+  rws_get_bytes(r, writer, writer_size);
+
   if (flags & RWS_HEADER_ENCODING) {
     size_t size = rws_get_u8(r);
     if (size == 0 || size > RWS_ENCODING_MAX)

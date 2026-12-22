@@ -4069,6 +4069,18 @@ void rws_write_header(rws_writer* w, uint8_t content)
   uint8_t bytes[RWS_HEADER_SIZE];
   rws_encode_header(bytes, w);
   rws_put_bytes(w, bytes, sizeof(bytes));
+
+  const uint8_t writer[1 + RWS_WRITER_BYTES] = {
+    RWS_WRITER_BYTES,
+    RWS_VERSION_MAJOR,
+    RWS_VERSION_MINOR,
+    RWS_VERSION_PATCH,
+    (uint8_t) (rws_r.version >> 16),
+    (uint8_t) (rws_r.version >> 8),
+    (uint8_t) rws_r.version
+  };
+  rws_put_bytes(w, writer, sizeof(writer));
+
   if (encoding_size > 0) {
     rws_put_u8(w, (uint8_t) encoding_size);
     rws_put_bytes(w, encoding, encoding_size);

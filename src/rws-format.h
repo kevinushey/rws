@@ -12,6 +12,10 @@
  *   header   8 magic bytes, 1 content byte, version byte
  *   features 1 byte giving the length in bytes of the required feature
  *            bitmap, then the bitmap, least significant byte first
+ *   writer   1 byte for its length, then the version of rws that wrote the
+ *            file and that of its R, each as major, minor and patch in a
+ *            byte each. It is there to be looked at, and a reader skips
+ *            it, with whatever a later writer puts after the six bytes.
  *   encoding with RWS_HEADER_ENCODING: 1 byte for its length, and the name
  *            of the native encoding of the session that wrote the file
  *   content  a binding block (workspace) or one item (object)
@@ -270,6 +274,9 @@ typedef struct rws_header {
 # error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
 #endif
 #define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
+
+/* The bytes of the versions of rws and R that follow the bitmap. */
+#define RWS_WRITER_BYTES 6
 
 /*
  * Block methods

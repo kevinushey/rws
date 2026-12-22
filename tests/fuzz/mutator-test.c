@@ -215,6 +215,9 @@ static void make_stream(void)
   stream[n++] = RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING;
   memset(stream + n, 0, 7);
   n += 7;
+  stream[n++] = RWS_WRITER_BYTES;
+  memset(stream + n, 1, RWS_WRITER_BYTES);
+  n += RWS_WRITER_BYTES;
   memcpy(stream + n, "\x05UTF-8", 6);
   n += 6;
 

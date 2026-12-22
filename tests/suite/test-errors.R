@@ -975,7 +975,7 @@ test_that("an encoding name that is not one is rejected", {
   rest <- without_digest(bytes)[-seq_along(file_header(bytes))]
 
   # a header that says a name follows, whatever this session wrote
-  header <- bytes[seq_len(bitmap_end(bytes))]
+  header <- bytes[seq_len(writer_end(bytes))]
   header[flags_byte] <- as.raw(bitwOr(as.integer(header[flags_byte]), 0x02L))
 
   # two names that are names
