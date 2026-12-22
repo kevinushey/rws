@@ -115,12 +115,9 @@ to work out where a file came from. The reader does not act on them, and
 skips any bytes after the six, so a later release can record more
 without a new format version. The native encoding name, when present,
 comes next.</p>
-<p>The reader accepts only version 1. Before the provisional codes were
-renumbered, the content bytes were <code>W</code> and <code>O</code>.
-The change of case lets each reader reject the other layout at the
-header, even when it knows every bit in the bitmap. The reader treats
-omitted high bytes as zero and rejects any unknown set bit before
-restoring bindings.</p>
+<p>The reader accepts only version 1. It treats omitted high bytes of
+the bitmap as zero and rejects any unknown set bit before restoring
+bindings.</p>
 <p>The checksum is an XXH64 digest, which Zstandard already bundles. It
 covers what follows the bitmap first and the header up to the end of the
 bitmap last, because a writer to a file rewrites the bitmap after
@@ -173,8 +170,7 @@ combines the integer tag (<code>0c</code>) and the shared flag
 at zero, so the first occurrence needs only the flag. A later occurrence
 carries the ID explicitly.</p>
 <p>An attribute list ends with a NULL tag (<code>00</code>). Its high
-bits can record two details even if the list is empty. Older readers
-still recognize the NULL kind in the low five bits.</p>
+bits can record two details even if the list is empty.</p>
 <ul>
 <li>Before R 4.6, R’s serializer kept a bit indicating that a vector had
 room to grow. On those versions rws records it with bit <code>20</code>.
@@ -254,8 +250,8 @@ after loading computes the value just once for both.</p>
 saved or a previous evaluation was interrupted. In either case rws
 writes the promise as an object, with that state in its flags. Trying to
 force it after loading gives R’s usual error in the first case and a
-warning before restarting in the second. Feature bit 8 lets older
-readers stop before restoring any workspace bindings.</p>
+warning before restarting in the second. Feature bit 8 announces these
+flags.</p>
 <p>An evaluation frame such as
 <code>with(list(x = 1, x = 2), environment())</code> has two bindings
 for <code>x</code>. Removing the first reveals the second. An
@@ -271,8 +267,7 @@ the one before it is read. A binding can therefore refer back to the
 environment, and a truncated frame makes no more cells than its input
 holds. Removing a binding can leave dimensions on an earlier cell that
 no longer match the length of the frame. The reader keeps those
-dimensions just as it would on a standalone pairlist. Ordinary frames
-keep their existing encoding.</p>
+dimensions just as it would on a standalone pairlist.</p>
 <p>Hashed environments still need their hash chains. A workspace must
 restore named variables into an existing environment. In these cases the
 writer marks shadowed bindings and records their count. The reader makes
@@ -281,9 +276,7 @@ workspace cannot assign an unnamed cell and does not carry attributes on
 the binding list itself. Save the environment as an object to keep the
 whole frame.</p>
 <p>Feature bit 7 announces direct frame cells. Feature bit 6 announces
-shadowed bindings in a block of named variables. Either lets older
-readers stop before restoring any workspace bindings. Old files that
-lost a hidden value cannot recover it.</p>
+shadowed bindings in a block of named variables.</p>
 <p><code><a href="../reference/rws_save.html">rws_load()</a></code> leaves the destination alone until it has
 read the end marker. Each visible binding is kept as what it is made of:
 its value, its active function, or its promise’s code and environment,
@@ -451,10 +444,9 @@ must have it.</td>
 copies the data of an ALTREP wrapper instead of sharing it, as it does
 for a list before R 4.4.0, which has the first wrappers for lists. So
 the writer puts a wrapper reached from inside the list it wraps around a
-twin of the list. Earlier writers wrapped the list itself, which the
-reader then refuses, as its copy would miss the elements not yet read.
-Without <code>utf8locale</code>, rws asks R for the name of the native
-encoding. Without <code>R_interrupts_pending</code> and
+twin of the list. A copy of the list itself would miss the elements not
+yet read. Without <code>utf8locale</code>, rws asks R for the name of
+the native encoding. Without <code>R_interrupts_pending</code> and
 <code>R_interrupts_suspended</code>, and <code>UserBreak</code> on
 Windows, the writer looks for an interrupt as R’s own loops do, running
 R’s event handlers, and each look is then a callback (see “Temporary
@@ -732,8 +724,7 @@ that way gives the next.</p>
 <p>When the dictionary fits, a second pass writes the indices one block
 at a time, using the same compression as for integers. This extra pass
 can cost time on save. The reader looks up each index directly in the
-dictionary. A flag in the file header tells older readers to stop before
-restoring any bindings if the file uses a dictionary.</p>
+dictionary. Feature bit 2 announces dictionaries.</p>
 </div>
 <div class="section level3">
 <h3 id="storing-differences-between-string-ids">Storing differences between string IDs<a class="anchor" aria-label="anchor" href="#storing-differences-between-string-ids"></a>

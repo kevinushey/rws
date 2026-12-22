@@ -52,15 +52,15 @@ In tables of coded records, such as lab results, surveys and event logs,
 a column is often likely but not certain given the columns before it: a
 unit usually follows from the test, a flag from the visit. Compact mode
 can code such a column from those columns and the row before, which made
-the clinical trial tables of our benchmark about half their size. The
-reader then decodes those columns a row at a time, which made loading
-them take 1.5 times as long. It can also code the times of an event log
-from their steps, and the end of a visit from its start, which made the
-synthetic health records of our benchmark 12% smaller. Compact mode can
-also write related columns closer together or put a predictor first,
-restoring their original positions on read. Set `RWS_COLUMN_ORDER=0` to
-skip reordering, `RWS_CONTEXT_STEPS=0` to skip steps and differences, or
-`RWS_CONTEXTS=0` to skip all three.
+the clinical trial tables of our benchmark less than half their size.
+The reader then decodes those columns a row at a time, which made
+loading them take about twice as long. It can also code the times of an
+event log from their steps, and the end of a visit from its start, which
+made the synthetic health records of our benchmark 12% smaller. Compact
+mode can also write related columns closer together or put a predictor
+first, restoring their original positions on read. Set
+`RWS_COLUMN_ORDER=0` to skip reordering, `RWS_CONTEXT_STEPS=0` to skip
+steps and differences, or `RWS_CONTEXTS=0` to skip all three.
 
 When an event log stores times as text such as `2023-01-28 09:18:10`,
 balanced and compact modes can save the strings as integer seconds. The
@@ -233,10 +233,11 @@ measure <- function(x, mode) {
 t(vapply(modes, function(mode) measure(reading, mode), numeric(3)))
 ```
 
-In one benchmark, a data frame with ten million rows and six columns of
-mixed types took **22% of the uncompressed space** with
-`compress = TRUE`. Saving took just over three times as long and loading
-took about 1.5 times as long. Random bytes barely compressed at all.
+The [README benchmark](https://github.com/kevinushey/rws#benchmark)
+compares the compressed modes with
+[`save.image()`](https://rdrr.io/r/base/save.html) and qs2 on a flight
+analysis. How much you save depends on the data. Random bytes barely
+compress at all.
 
 ## How rws chooses a Zstandard level
 
@@ -257,9 +258,8 @@ copy of the original data and test representative files with the new
 reader before replacing a working one.
 
 This build reads and writes only format 1, even with `compress = FALSE`.
-It can read compatible files and raw vectors from earlier builds. Those
-written before the format codes were renumbered are incompatible, even
-if they report version 1. The reader checks the format version and
+Files and raw vectors from earlier development builds are not supported,
+even if they report version 1. The reader checks the format version and
 required features before reading any values. Other errors can occur
 later, but
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)

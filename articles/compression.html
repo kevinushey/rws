@@ -138,9 +138,9 @@ column.</p>
 logs, a column is often likely but not certain given the columns before
 it: a unit usually follows from the test, a flag from the visit. Compact
 mode can code such a column from those columns and the row before, which
-made the clinical trial tables of our benchmark about half their size.
-The reader then decodes those columns a row at a time, which made
-loading them take 1.5 times as long. It can also code the times of an
+made the clinical trial tables of our benchmark less than half their
+size. The reader then decodes those columns a row at a time, which made
+loading them take about twice as long. It can also code the times of an
 event log from their steps, and the end of a visit from its start, which
 made the synthetic health records of our benchmark 12% smaller. Compact
 mode can also write related columns closer together or put a predictor
@@ -279,11 +279,10 @@ seconds and can round to zero for small objects.</p>
 <span><span class="op">}</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/t.html" class="external-link">t</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">modes</span>, <span class="kw">function</span><span class="op">(</span><span class="va">mode</span><span class="op">)</span> <span class="fu">measure</span><span class="op">(</span><span class="va">reading</span>, <span class="va">mode</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
-<p>In one benchmark, a data frame with ten million rows and six columns
-of mixed types took <strong>22% of the uncompressed space</strong> with
-<code>compress = TRUE</code>. Saving took just over three times as long
-and loading took about 1.5 times as long. Random bytes barely compressed
-at all.</p>
+<p>The <a href="https://github.com/kevinushey/rws#benchmark" class="external-link">README
+benchmark</a> compares the compressed modes with
+<code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> and qs2 on a flight analysis. How much you
+save depends on the data. Random bytes barely compress at all.</p>
 </div>
 <div class="section level2">
 <h2 id="how-rws-chooses-a-zstandard-level">How rws chooses a Zstandard level<a class="anchor" aria-label="anchor" href="#how-rws-chooses-a-zstandard-level"></a>
@@ -304,11 +303,10 @@ that an older reader lacks. Until the first CRAN release, keep a
 separate copy of the original data and test representative files with
 the new reader before replacing a working one.</p>
 <p>This build reads and writes only format 1, even with
-<code>compress = FALSE</code>. It can read compatible files and raw
-vectors from earlier builds. Those written before the format codes were
-renumbered are incompatible, even if they report version 1. The reader
-checks the format version and required features before reading any
-values. Other errors can occur later, but <code><a href="../reference/rws_save.html">rws_load()</a></code>
+<code>compress = FALSE</code>. Files and raw vectors from earlier
+development builds are not supported, even if they report version 1. The
+reader checks the format version and required features before reading
+any values. Other errors can occur later, but <code><a href="../reference/rws_save.html">rws_load()</a></code>
 assigns nothing until it has read the whole file.</p>
 <p>The format is provisional until the first CRAN release. A later build
 may be unable to read files or raw vectors written now. Starting with

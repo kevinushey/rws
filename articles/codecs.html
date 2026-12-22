@@ -100,7 +100,7 @@ reading. There are eight bits in a byte.</p>
 <p>For 65,536 readings, the 65,535 steps alone would take 24,576 bytes
 (24 KiB) at three bits apiece, rounding up to a whole byte. Here’s how
 close rws came in one example. We used R 4.6.1 and rws revision
-<code>6d298f3</code> with the bundled Zstandard compressor. You can
+<code>f1c4e58</code> with the bundled Zstandard compressor. You can
 reproduce the comparison with this code.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://kevinushey.github.io/rws/">rws</a></span><span class="op">)</span></span>
@@ -123,22 +123,22 @@ reproduce the comparison with this code.</p>
 <tbody>
 <tr class="odd">
 <td align="left">None</td>
-<td align="right">262,181</td>
+<td align="right">262,188</td>
 <td align="left">Original integers</td>
 </tr>
 <tr class="even">
 <td align="left">Fast</td>
-<td align="right">66,759</td>
+<td align="right">66,766</td>
 <td align="left">Shuffled bytes and Zstandard</td>
 </tr>
 <tr class="odd">
 <td align="left">Balanced</td>
-<td align="right">24,643</td>
+<td align="right">24,650</td>
 <td align="left">Packed integer differences</td>
 </tr>
 <tr class="even">
 <td align="left">Compact</td>
-<td align="right">24,313</td>
+<td align="right">24,320</td>
 <td align="left">Prediction from the preceding reading</td>
 </tr>
 </tbody>

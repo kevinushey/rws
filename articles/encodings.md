@@ -124,7 +124,7 @@ grid, per-element scales and replayed QR matrices.
 
 ## What each encoding saved
 
-We measured every row with the writer at commit 0cb1faf, R 4.6.1 and the
+We measured every row with the writer at commit f1c4e58, R 4.6.1 and the
 bundled Zstandard on an Apple silicon Mac. Each time is the median of
 three R processes, each reporting its fastest of seven runs. The inputs
 were chosen to expose particular patterns. On other data the same trial
@@ -141,62 +141,66 @@ and balanced modes. The arrows show the change from before to after.
 
 | Encoding | Mode | Input | Bytes before | Bytes after | Saved | Save ms | Load ms |
 |:---|:---|:---|---:|---:|---:|---:|---:|
-| Outlier plan | fast → balanced, `RWS_MATRIX_ROWS=0` | decimals with 20 outliers | 782,593 | 350,138 | 55% | 2.85 → 3.27 | 1.05 → 0.07 |
-| Subdivision | fast → balanced | decimals whose range changes | 147,380 | 89,469 | 39% | 1.91 → 9.61 | 0.60 → 0.16 |
-| Byte alignment | balanced | minutes with frequent quarter hours | 132,296 | 105,899 | 20% | 0.53 → 0.80 | 0.14 → 0.20 |
-| Integer differences | compact | European stock market indices | 17,697 | 14,976 | 15% | 1.23 → 1.27 | 0.01 → 0.01 |
-| Integer differences | balanced | running total of small steps | 77,431 | 75,143 | 3% | 0.77 → 0.20 | 0.30 → 0.12 |
-| Integer differences | balanced, `RWS_PREDICT=0` | running total of small steps | 203,758 | 75,143 | 63% | 0.18 → 0.21 | 0.09 → 0.12 |
-| Prediction (stride) | balanced, `RWS_MATRIX_ROWS=0` | hourly timestamps | 525,028 | 365,853 | 30% | 1.09 → 2.15 | 0.43 → 0.53 |
-| Prediction (column difference) | balanced | delay = actual - scheduled | 980,137 | 980,137 | 0% | 5.16 → 5.35 | 0.63 → 0.69 |
-| Prediction (column difference) | balanced, `RWS_DERIVED=0` | delay = actual - scheduled | 1,116,170 | 982,711 | 12% | 4.78 → 5.16 | 0.34 → 0.64 |
-| Ordered doubles | compact | sorted fractional timestamps | 609,149 | 506,109 | 17% | 0.80 → 1.65 | 0.19 → 0.54 |
-| Float32 values | balanced, `RWS_MATRIX_ROWS=0` | float32 temperatures in hundredths | 400,720 | 311,935 | 22% | 4.09 → 4.61 | 0.45 → 0.59 |
-| Float32 strides | balanced | float32 grid with time first | 238,917 | 175,748 | 26% | 5.06 → 4.73 | 0.70 → 0.54 |
-| Grid | balanced, `RWS_MATRIX_ROWS=0` | integers up to 10,000 divided by 3 | 581,413 | 350,090 | 40% | 3.85 → 4.54 | 1.39 → 0.06 |
-| Grid | compact | integers up to 10,000 divided by 3 | 335,215 | 335,215 | 0% | 7.38 → 10.47 | 0.28 → 0.28 |
-| Grid | compact | integers up to a million divided by 3 | 775,239 | 500,092 | 35% | 8.79 → 9.14 | 1.25 → 0.07 |
-| Per-element scales | compact | three significant digits | 319,192 | 319,192 | 0% | 5.51 → 9.76 | 0.29 → 0.31 |
-| Per-element scales | compact | six significant digits | 1,435,959 | 578,627 | 60% | 5.38 → 10.70 | 1.04 → 0.29 |
-| Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 711,371 | 328,657 | 54% | 6.27 → 11.98 | 1.24 → 0.42 |
-| Palette | compact | 1,000 distinct doubles | 421,109 | 305,799 | 27% | 4.84 → 5.27 | 1.10 → 0.09 |
-| Patches | compact | 0 to 15 with 400 large outliers | 108,299 | 102,515 | 5% | 6.30 → 6.37 | 0.17 → 0.08 |
-| Dominant values | compact | 95% zeros with scattered random doubles | 99,246 | 83,833 | 16% | 7.45 → 7.82 | 0.23 → 0.10 |
-| Numeric runs | compact | 10,000 measurements repeated 5 to 20 times each | 85,939 | 76,545 | 11% | 6.71 → 7.12 | 0.15 → 0.11 |
-| Missing masks | compact | 10 double vectors sharing NAs | 6,393,309 | 5,724,943 | 10% | 25.08 → 43.41 | 6.15 → 2.96 |
-| Missing masks | compact | 10 logical vectors sharing NAs | 193,508 | 109,628 | 43% | 14.44 → 35.34 | 0.33 → 0.82 |
-| Linear prediction | compact | width close to length | 477,406 | 454,438 | 5% | 24.47 → 20.49 | 5.54 → 0.41 |
-| Mixed radix | compact | HHMM times and delays | 182,438 | 180,747 | 0.927% | 37.70 → 43.66 | 0.79 → 0.77 |
-| Derived columns | compact | Fahrenheit from Celsius | 212,753 | 210,434 | 1% | 25.18 → 30.26 | 8.31 → 7.47 |
-| Scattered changes | balanced | normal doubles and a copy with 1% replaced by NA | 1,459,036 | 1,414,979 | 3% | 3.04 → 3.08 | 1.06 → 0.47 |
-| Derived columns (sums) | compact | response, residuals and fitted values | 4,264,604 | 2,839,248 | 33% | 7.87 → 8.14 | 1.30 → 1.27 |
-| Derived columns (quotients) | compact | batting averages | 279,687 | 261,384 | 7% | 32.38 → 38.50 | 2.80 → 0.77 |
-| Derived columns (recycled tables) | compact | a grid and deviations from each cell’s mean | 984,863 | 368,080 | 63% | 31.99 → 35.39 | 1.32 → 0.77 |
-| Group lookup | compact | one random value per aircraft in a data frame | 318,866 | 318,866 | 0% | 22.29 → 23.66 | 2.47 → 2.40 |
-| Group lookup | compact | one random value per aircraft in a list | 611,768 | 503,025 | 18% | 8.42 → 19.60 | 0.20 → 1.42 |
-| Group lookup | compact | aircraft model by plane | 314,493 | 314,493 | 0% | 18.94 → 20.03 | 2.22 → 2.19 |
-| Group lookup | compact, `RWS_CONTEXTS=0` | aircraft model by plane | 452,349 | 332,310 | 27% | 6.29 → 7.12 | 0.30 → 0.97 |
-| Records | balanced | 20,000 small records | 766,887 | 335,249 | 56% | 13.04 → 14.46 | 7.96 → 6.95 |
-| Level 6 text | compact | deparsed functions | 182,113 | 169,331 | 7% | 5.83 → 7.97 | 1.79 → 1.52 |
-| Level 6 text | compact | mixed keys and UUIDs | 810,530 | 810,530 | 0% | 26.95 → 26.91 | 8.22 → 7.39 |
-| Text prefix | compact | deparsed functions | 179,947 | 169,331 | 6% | 6.48 → 7.77 | 1.34 → 1.44 |
-| String planes | balanced | phone numbers | 924,883 | 708,834 | 23% | 10.09 → 13.75 | 21.76 → 20.25 |
-| Hexadecimal keys | balanced | mixed keys and UUIDs | 968,799 | 810,530 | 16% | 2.52 → 3.36 | 8.96 → 8.04 |
-| String deltas | balanced | identifiers and a sorted half | 870,457 | 647,997 | 26% | 11.05 → 10.91 | 25.54 → 25.04 |
-| Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,356 | 383,770 | 13% | 21.61 → 24.57 | 4.09 → 4.01 |
-| Large dictionaries | compact | mixed keys and UUIDs | 810,530 | 810,530 | 0% | 26.40 → 26.98 | 7.24 → 8.22 |
-| Equal payloads | balanced | `list(x, x + 0)` | 1,394,387 | 1,393,748 | 0.046% | 3.71 → 1.50 | 1.29 → 0.76 |
-| Equal payloads | balanced, `RWS_DERIVED=0` | `list(x, x + 0)` | 2,787,435 | 1,393,748 | 50% | 2.98 → 1.51 | 1.35 → 0.75 |
-| Transposed matrices | balanced | `list(m, t(m))` | 2,824,350 | 1,412,181 | 50% | 1.91 → 1.02 | 0.86 → 0.60 |
-| Matrix row dictionary | balanced | QR matrix of a model with two factors | 430,420 | 37,182 | 91% | 14.61 → 12.15 | 2.64 → 0.22 |
-| One-column row dictionary | balanced | fitted values for 3,000 doses | 342,552 | 177,197 | 48% | 2.04 → 2.09 | 0.54 → 0.13 |
-| Shared numeric dictionaries | compact | three samples from one price list | 692,846 | 591,550 | 15% | 12.39 → 11.48 | 0.70 → 0.57 |
-| Wide matrices | compact | four rows of 50,000 integers | 176,798 | 25,209 | 86% | 2.99 → 6.32 | 0.21 → 0.13 |
-| Replayed QR matrix | compact | QR matrix of a model with a factor, a count and a price | 406,923 | 151,515 | 63% | 31.73 → 54.06 | 0.86 → 0.55 |
-| Row maps | compact | table and a sorted copy | 4,662,488 | 2,756,385 | 41% | 16.97 → 19.91 | 1.45 → 1.05 |
-| Matrix selections | compact | matrix, training rows and test rows | 2,824,466 | 1,414,722 | 50% | 4.73 → 3.54 | 0.89 → 0.49 |
-| Column contexts | compact | units by test and flags by visit | 297,252 | 249,005 | 16% | 19.21 → 40.29 | 1.81 → 3.52 |
-| Column steps and differences | compact | visits with common gaps and durations | 539,201 | 336,201 | 38% | 25.69 → 34.70 | 1.50 → 9.64 |
+| Outlier plan | fast → balanced, `RWS_MATRIX_ROWS=0` | decimals with 20 outliers | 782,600 | 350,145 | 55% | 2.70 → 3.14 | 0.99 → 0.11 |
+| Subdivision | fast → balanced | decimals whose range changes | 147,387 | 89,476 | 39% | 1.81 → 9.45 | 0.62 → 0.20 |
+| Byte alignment | balanced | minutes with frequent quarter hours | 132,303 | 105,906 | 20% | 0.50 → 0.75 | 0.14 → 0.12 |
+| Integer differences | compact | European stock market indices | 13,420 | 13,420 | 0% | 1.27 → 1.26 | 0.02 → 0.02 |
+| Integer differences | balanced | running total of small steps | 77,438 | 75,150 | 3% | 0.72 → 0.20 | 0.28 → 0.12 |
+| Integer differences | balanced, `RWS_PREDICT=0` | running total of small steps | 203,765 | 75,150 | 63% | 0.17 → 0.20 | 0.07 → 0.12 |
+| Prediction (stride) | balanced, `RWS_MATRIX_ROWS=0` | hourly timestamps | 525,035 | 365,860 | 30% | 1.08 → 2.05 | 0.41 → 0.41 |
+| Prediction (column difference) | balanced | delay = actual - scheduled | 980,144 | 980,144 | 0% | 4.33 → 4.76 | 0.67 → 0.57 |
+| Prediction (column difference) | balanced, `RWS_DERIVED=0` | delay = actual - scheduled | 1,116,177 | 982,718 | 12% | 3.91 → 4.31 | 0.33 → 0.51 |
+| Decimal prediction | balanced | European stock market indices | 17,677 | 13,420 | 24% | 0.69 → 0.66 | 0.01 → 0.02 |
+| Ordered doubles | compact | sorted fractional timestamps | 609,156 | 506,116 | 17% | 0.74 → 1.60 | 0.19 → 0.44 |
+| Float32 values | balanced, `RWS_MATRIX_ROWS=0` | float32 temperatures in hundredths | 400,727 | 311,942 | 22% | 3.79 → 4.24 | 0.43 → 0.58 |
+| Float32 strides | balanced | float32 grid with time first | 238,924 | 175,755 | 26% | 4.63 → 4.35 | 0.67 → 0.34 |
+| Grid | balanced, `RWS_MATRIX_ROWS=0` | integers up to 10,000 divided by 3 | 581,420 | 350,097 | 40% | 3.68 → 4.34 | 1.33 → 0.06 |
+| Grid | compact | integers up to 10,000 divided by 3 | 335,222 | 335,222 | 0% | 7.05 → 9.95 | 0.26 → 0.25 |
+| Grid | compact | integers up to a million divided by 3 | 775,246 | 500,099 | 35% | 8.40 → 8.67 | 1.19 → 0.07 |
+| Per-element scales | compact | three significant digits | 319,199 | 319,199 | 0% | 5.16 → 9.04 | 0.30 → 0.30 |
+| Per-element scales | compact | six significant digits | 1,435,966 | 578,634 | 60% | 5.02 → 10.28 | 0.98 → 0.27 |
+| Per-element scales | compact, `RWS_MATRIX_ROWS=0` | three significant digits | 711,378 | 328,664 | 54% | 6.02 → 11.08 | 1.23 → 0.44 |
+| Palette | compact | 1,000 distinct doubles | 421,116 | 305,806 | 27% | 4.41 → 4.88 | 1.13 → 0.15 |
+| Patches | compact | 0 to 15 with 400 large outliers | 108,306 | 102,522 | 5% | 5.99 → 6.04 | 0.14 → 0.07 |
+| Dominant values | compact | 95% zeros with scattered random doubles | 99,253 | 83,840 | 16% | 7.17 → 7.40 | 0.22 → 0.09 |
+| Numeric runs | compact | 10,000 measurements repeated 5 to 20 times each | 85,946 | 76,552 | 11% | 6.33 → 6.83 | 0.12 → 0.10 |
+| Missing masks | compact | 10 double vectors sharing NAs | 6,393,316 | 5,724,950 | 10% | 23.59 → 41.37 | 5.95 → 2.80 |
+| Missing masks | compact | 10 logical vectors sharing NAs | 193,515 | 109,635 | 43% | 13.95 → 34.34 | 0.31 → 0.75 |
+| Linear prediction | compact | width close to length | 477,386 | 454,445 | 5% | 19.83 → 13.38 | 5.08 → 0.40 |
+| Mixed radix | compact | HHMM times and delays | 182,445 | 180,754 | 0.927% | 29.96 → 32.52 | 0.75 → 0.74 |
+| Derived columns | compact | Fahrenheit from Celsius | 212,728 | 210,409 | 1% | 23.76 → 21.62 | 7.66 → 6.93 |
+| Scattered changes | balanced | normal doubles and a copy with 1% replaced by NA | 1,459,043 | 1,414,986 | 3% | 2.81 → 2.94 | 0.98 → 0.44 |
+| Derived columns (sums) | compact | response, residuals and fitted values | 4,264,611 | 2,839,255 | 33% | 7.24 → 7.64 | 1.23 → 1.22 |
+| Derived columns (quotients) | compact | batting averages | 279,693 | 261,391 | 7% | 25.38 → 23.71 | 2.67 → 0.71 |
+| Derived columns (recycled tables) | compact | a grid and deviations from each cell’s mean | 978,285 | 361,502 | 63% | 30.19 → 27.54 | 1.25 → 0.74 |
+| Group lookup | compact | one random value per aircraft in a data frame | 318,868 | 318,868 | 0% | 18.18 → 19.72 | 2.33 → 2.31 |
+| Group lookup | compact | one random value per aircraft in a list | 611,775 | 503,032 | 18% | 8.06 → 11.47 | 0.20 → 1.34 |
+| Group lookup | compact | aircraft model by plane | 314,504 | 314,504 | 0% | 15.20 → 15.78 | 2.06 → 2.06 |
+| Group lookup | compact, `RWS_CONTEXTS=0` | aircraft model by plane | 452,356 | 332,317 | 27% | 5.79 → 6.53 | 0.29 → 0.81 |
+| Records | balanced | 20,000 small records | 766,894 | 335,256 | 56% | 10.41 → 12.11 | 8.29 → 6.65 |
+| Adjacent columns | compact | daily counts in 600 short integer columns | 405,595 | 175,853 | 57% | 1.21 → 6.08 | 0.56 → 0.51 |
+| Level 6 text | compact | deparsed functions | 182,120 | 169,338 | 7% | 5.38 → 7.29 | 1.39 → 1.37 |
+| Level 6 text | compact | mixed keys and UUIDs | 810,537 | 810,537 | 0% | 24.79 → 24.80 | 9.42 → 8.17 |
+| Text prefix | compact | deparsed functions | 179,954 | 169,338 | 6% | 6.02 → 7.28 | 1.36 → 1.34 |
+| Timestamp strings | balanced | timestamp strings from one month | 635,178 | 536,688 | 16% | 14.81 → 18.67 | 22.32 → 19.99 |
+| String planes | balanced | phone numbers | 924,890 | 708,841 | 23% | 9.33 → 12.98 | 23.02 → 22.35 |
+| Hexadecimal keys | balanced | mixed keys and UUIDs | 968,806 | 810,537 | 16% | 2.42 → 3.10 | 7.82 → 8.37 |
+| String deltas | balanced | identifiers and a sorted half | 870,464 | 648,004 | 26% | 9.87 → 9.86 | 13.07 → 12.40 |
+| Large dictionaries | compact | 8,000 labels after 100,000 strings | 440,363 | 383,777 | 13% | 19.59 → 22.30 | 3.82 → 3.52 |
+| Large dictionaries | compact | mixed keys and UUIDs | 810,537 | 810,537 | 0% | 25.29 → 25.04 | 8.99 → 9.12 |
+| Equal payloads | balanced | `list(x, x + 0)` | 1,394,394 | 1,393,755 | 0.046% | 3.54 → 1.40 | 1.48 → 0.69 |
+| Equal payloads | balanced, `RWS_DERIVED=0` | `list(x, x + 0)` | 2,787,442 | 1,393,755 | 50% | 2.77 → 1.40 | 1.22 → 0.68 |
+| Transposed matrices | balanced | `list(m, t(m))` | 2,824,357 | 1,412,188 | 50% | 1.77 → 0.93 | 0.84 → 0.56 |
+| Matrix row dictionary | balanced, `RWS_QR=0` | QR matrix of a model with two factors | 430,427 | 37,189 | 91% | 13.99 → 11.61 | 2.59 → 0.33 |
+| One-column row dictionary | balanced | fitted values for 3,000 doses | 342,559 | 177,204 | 48% | 1.89 → 1.98 | 0.53 → 0.12 |
+| Shared numeric dictionaries | compact | three samples from one price list | 692,853 | 591,557 | 15% | 11.86 → 10.79 | 0.66 → 0.56 |
+| Wide matrices | compact | four rows of 50,000 integers | 176,805 | 25,216 | 86% | 2.87 → 6.06 | 0.18 → 0.13 |
+| Replayed QR matrix | compact | QR matrix of a model with a factor, a count and a price | 406,930 | 151,530 | 63% | 30.15 → 47.53 | 0.82 → 0.64 |
+| Row maps | compact | table and a sorted copy | 4,662,495 | 2,756,392 | 41% | 13.80 → 16.66 | 1.38 → 0.95 |
+| Matrix selections | compact | matrix, training rows and test rows | 2,824,473 | 1,414,729 | 50% | 4.41 → 3.34 | 0.84 → 0.48 |
+| Column contexts | compact | units by test and flags by visit | 297,259 | 249,005 | 16% | 17.84 → 32.37 | 1.75 → 3.16 |
+| Column steps and differences | compact | visits with common gaps and durations | 539,208 | 336,162 | 38% | 21.48 → 29.89 | 1.19 → 8.57 |
+| Column order | compact | arrival before scheduled time and delay | 356,054 | 355,302 | 0.211% | 34.12 → 42.27 | 14.04 → 12.92 |
 
 The [saved
 measurements](https://github.com/kevinushey/rws/blob/main/vignettes/encodings.csv)
@@ -212,7 +216,8 @@ then lets another one win, and the row shows only what the first adds to
 the rest. A running total of small steps saves 3% from integer
 differences in balanced mode because prediction from adjacent values
 already finds most of the pattern. With prediction off, integer
-differences save 63%.
+differences save 63%. In compact mode they save nothing on the stock
+indices, where decimal prediction stores the same differences.
 
 In balanced mode, prediction from a column difference saves no space on
 the departure delays. Reusing equal payloads saves just 639 bytes on two
@@ -276,12 +281,11 @@ the whole block.
 integers, and in compact mode exact decimals
 ([delta.md](https://github.com/kevinushey/rws/blob/main/tools/delta.md)).
 **Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits to
-whole bytes so that Zstandard can match repeated values. It uses the
-existing format. **Prediction** tries four methods: adjacent values, a
-common stride, the first of two earlier columns minus the second, and a
-lookup keyed on earlier columns. Balanced mode skips blocks of fewer
-than 8,192 values and samples the rest. The reader keeps up to 20 MiB of
-keys from earlier columns
+whole bytes so that Zstandard can match repeated values. **Prediction**
+tries four methods: adjacent values, a common stride, the first of two
+earlier columns minus the second, and a lookup keyed on earlier columns.
+Balanced mode skips blocks of fewer than 8,192 values and samples the
+rest. The reader keeps up to 20 MiB of keys from earlier columns
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
 **Decimal prediction** uses the exact integers from decimal packing. It
 tries adjacent differences when the integers fit in 32 bits and there is
@@ -323,9 +327,9 @@ once. A block of mostly zeros, for example, can have thousands of
 scattered measurements. The writer counts the zeros before each
 measurement and compresses those gaps separately from the measurements.
 If the replacements are all the same, as when they are all `NA`, it
-writes just one. The context sample gets the same budget as before this
-trial. The final choice uses the actual block sizes, including any
-savings from dominant values. Set `RWS_DOMINANT=0` to skip the trial.
+writes just one. Context coding is weighed against the actual block
+sizes, including any savings from dominant values. Set `RWS_DOMINANT=0`
+to skip the trial.
 
 For **numeric runs**, compact mode samples 16 adjacent pairs in each of
 eight stretches. At least 80 of the 128 pairs must match bit for bit and
@@ -390,8 +394,8 @@ and double columns of up to a quarter as many distinct values as rows,
 and character columns that take a local dictionary or have up to a
 quarter as many labels as rows. The reader decodes a row at a time, so a
 file that uses them loads more slowly. On the clinical trial tables of
-the benchmark, the file went from 1.6 MB to 0.77 MB, and loading took
-1.5 times as long
+the benchmark, the file went from 1.77 MB to 0.78 MB, and loading took
+about twice as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
 **Column steps and differences** number such a column of whole numbers
 by its steps, or by its differences from an earlier column of as many
@@ -399,15 +403,15 @@ rows, and code those: the times of a sorted event log, whose gaps take a
 few values, or the end of a visit, which is one of a few durations after
 its start. Integer columns qualify, and double columns of whole numbers
 of at most 2^52, such as dates and times in whole seconds. On the
-synthetic health records of the benchmark, the file went from 2.38 MB to
-2.10 MB, and loading took 1.5 times as long.
+synthetic health records of the benchmark, the file went from 2.23 MB to
+1.97 MB, and loading took a third longer.
 
 **Column order** lets the writer put a useful predictor first. For
 example, a flight’s arrival time can be easier to code after its
 scheduled time and delay. A sample can also suggest bringing related
 columns closer together in a wide table. The reader puts each column in
 its original position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the
-input order on disk, for example when sharing files with older readers.
+input order on disk.
 
 These encodings keep a bounded history of earlier columns on both sides:
 up to 20 MiB of keys for linear prediction and mixed radix, 24 MiB for
@@ -516,15 +520,17 @@ elements within 48 MiB. On two of the benchmark’s workspaces they took
 The **matrix row dictionary** stores each distinct row of a tall integer
 or double matrix once, sorted, with an index per row. On the flight
 analysis in the benchmark, it took the QR matrix of a linear model from
-39.8 MB to 12.1 MB in balanced mode. The **one-column row dictionary**
-stores other integer and double vectors the same way, when a sample
-shows many distinct values repeating far apart, as fitted values and
-residuals do. **Shared numeric dictionaries** let several vectors draw
-from the same set of prices, for example. Each vector keeps its own
-index and adds any prices missing from the earlier dictionary. The
-writer measures the new index too, since each entry can take more bits.
-**Wide matrices** of at least two rows and 1,024 columns store each row
-as its own run of blocks, which takes bit 40 as well past 16 rows
+39.8 MB to 12.1 MB in balanced mode with `RWS_QR=0`. By default,
+replaying the matrix takes even less space. The **one-column row
+dictionary** stores other integer and double vectors the same way, when
+a sample shows many distinct values repeating far apart, as fitted
+values and residuals do. **Shared numeric dictionaries** let several
+vectors draw from the same set of prices, for example. Each vector keeps
+its own index and adds any prices missing from the earlier dictionary.
+The writer measures the new index too, since each entry can take more
+bits. **Wide matrices** of at least two rows and 1,024 columns store
+each row as its own run of blocks, which takes bit 40 as well past 16
+rows
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
 **Replayed QR matrices** store the QR matrix of an

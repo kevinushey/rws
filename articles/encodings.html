@@ -580,7 +580,7 @@ replayed QR matrices.</p>
 <div class="section level2">
 <h2 id="what-each-encoding-saved">What each encoding saved<a class="anchor" aria-label="anchor" href="#what-each-encoding-saved"></a>
 </h2>
-<p>We measured every row with the writer at commit 0cb1faf, R 4.6.1 and
+<p>We measured every row with the writer at commit f1c4e58, R 4.6.1 and
 the bundled Zstandard on an Apple silicon Mac. Each time is the median
 of three R processes, each reporting its fastest of seven runs. The
 inputs were chosen to expose particular patterns. On other data the same
@@ -620,570 +620,611 @@ arrows show the change from before to after.</p>
 <td align="left">fast → balanced, <code>RWS_MATRIX_ROWS=0</code>
 </td>
 <td align="left">decimals with 20 outliers</td>
-<td align="right">782,593</td>
-<td align="right">350,138</td>
+<td align="right">782,600</td>
+<td align="right">350,145</td>
 <td align="right">55%</td>
-<td align="right">2.85 → 3.27</td>
-<td align="right">1.05 → 0.07</td>
+<td align="right">2.70 → 3.14</td>
+<td align="right">0.99 → 0.11</td>
 </tr>
 <tr class="even">
 <td align="left">Subdivision</td>
 <td align="left">fast → balanced</td>
 <td align="left">decimals whose range changes</td>
-<td align="right">147,380</td>
-<td align="right">89,469</td>
+<td align="right">147,387</td>
+<td align="right">89,476</td>
 <td align="right">39%</td>
-<td align="right">1.91 → 9.61</td>
-<td align="right">0.60 → 0.16</td>
+<td align="right">1.81 → 9.45</td>
+<td align="right">0.62 → 0.20</td>
 </tr>
 <tr class="odd">
 <td align="left">Byte alignment</td>
 <td align="left">balanced</td>
 <td align="left">minutes with frequent quarter hours</td>
-<td align="right">132,296</td>
-<td align="right">105,899</td>
+<td align="right">132,303</td>
+<td align="right">105,906</td>
 <td align="right">20%</td>
-<td align="right">0.53 → 0.80</td>
-<td align="right">0.14 → 0.20</td>
+<td align="right">0.50 → 0.75</td>
+<td align="right">0.14 → 0.12</td>
 </tr>
 <tr class="even">
 <td align="left">Integer differences</td>
 <td align="left">compact</td>
 <td align="left">European stock market indices</td>
-<td align="right">17,697</td>
-<td align="right">14,976</td>
-<td align="right">15%</td>
-<td align="right">1.23 → 1.27</td>
-<td align="right">0.01 → 0.01</td>
+<td align="right">13,420</td>
+<td align="right">13,420</td>
+<td align="right">0%</td>
+<td align="right">1.27 → 1.26</td>
+<td align="right">0.02 → 0.02</td>
 </tr>
 <tr class="odd">
 <td align="left">Integer differences</td>
 <td align="left">balanced</td>
 <td align="left">running total of small steps</td>
-<td align="right">77,431</td>
-<td align="right">75,143</td>
+<td align="right">77,438</td>
+<td align="right">75,150</td>
 <td align="right">3%</td>
-<td align="right">0.77 → 0.20</td>
-<td align="right">0.30 → 0.12</td>
+<td align="right">0.72 → 0.20</td>
+<td align="right">0.28 → 0.12</td>
 </tr>
 <tr class="even">
 <td align="left">Integer differences</td>
 <td align="left">balanced, <code>RWS_PREDICT=0</code>
 </td>
 <td align="left">running total of small steps</td>
-<td align="right">203,758</td>
-<td align="right">75,143</td>
+<td align="right">203,765</td>
+<td align="right">75,150</td>
 <td align="right">63%</td>
-<td align="right">0.18 → 0.21</td>
-<td align="right">0.09 → 0.12</td>
+<td align="right">0.17 → 0.20</td>
+<td align="right">0.07 → 0.12</td>
 </tr>
 <tr class="odd">
 <td align="left">Prediction (stride)</td>
 <td align="left">balanced, <code>RWS_MATRIX_ROWS=0</code>
 </td>
 <td align="left">hourly timestamps</td>
-<td align="right">525,028</td>
-<td align="right">365,853</td>
+<td align="right">525,035</td>
+<td align="right">365,860</td>
 <td align="right">30%</td>
-<td align="right">1.09 → 2.15</td>
-<td align="right">0.43 → 0.53</td>
+<td align="right">1.08 → 2.05</td>
+<td align="right">0.41 → 0.41</td>
 </tr>
 <tr class="even">
 <td align="left">Prediction (column difference)</td>
 <td align="left">balanced</td>
 <td align="left">delay = actual - scheduled</td>
-<td align="right">980,137</td>
-<td align="right">980,137</td>
+<td align="right">980,144</td>
+<td align="right">980,144</td>
 <td align="right">0%</td>
-<td align="right">5.16 → 5.35</td>
-<td align="right">0.63 → 0.69</td>
+<td align="right">4.33 → 4.76</td>
+<td align="right">0.67 → 0.57</td>
 </tr>
 <tr class="odd">
 <td align="left">Prediction (column difference)</td>
 <td align="left">balanced, <code>RWS_DERIVED=0</code>
 </td>
 <td align="left">delay = actual - scheduled</td>
-<td align="right">1,116,170</td>
-<td align="right">982,711</td>
+<td align="right">1,116,177</td>
+<td align="right">982,718</td>
 <td align="right">12%</td>
-<td align="right">4.78 → 5.16</td>
-<td align="right">0.34 → 0.64</td>
+<td align="right">3.91 → 4.31</td>
+<td align="right">0.33 → 0.51</td>
 </tr>
 <tr class="even">
+<td align="left">Decimal prediction</td>
+<td align="left">balanced</td>
+<td align="left">European stock market indices</td>
+<td align="right">17,677</td>
+<td align="right">13,420</td>
+<td align="right">24%</td>
+<td align="right">0.69 → 0.66</td>
+<td align="right">0.01 → 0.02</td>
+</tr>
+<tr class="odd">
 <td align="left">Ordered doubles</td>
 <td align="left">compact</td>
 <td align="left">sorted fractional timestamps</td>
-<td align="right">609,149</td>
-<td align="right">506,109</td>
+<td align="right">609,156</td>
+<td align="right">506,116</td>
 <td align="right">17%</td>
-<td align="right">0.80 → 1.65</td>
-<td align="right">0.19 → 0.54</td>
+<td align="right">0.74 → 1.60</td>
+<td align="right">0.19 → 0.44</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Float32 values</td>
 <td align="left">balanced, <code>RWS_MATRIX_ROWS=0</code>
 </td>
 <td align="left">float32 temperatures in hundredths</td>
-<td align="right">400,720</td>
-<td align="right">311,935</td>
+<td align="right">400,727</td>
+<td align="right">311,942</td>
 <td align="right">22%</td>
-<td align="right">4.09 → 4.61</td>
-<td align="right">0.45 → 0.59</td>
+<td align="right">3.79 → 4.24</td>
+<td align="right">0.43 → 0.58</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Float32 strides</td>
 <td align="left">balanced</td>
 <td align="left">float32 grid with time first</td>
-<td align="right">238,917</td>
-<td align="right">175,748</td>
+<td align="right">238,924</td>
+<td align="right">175,755</td>
 <td align="right">26%</td>
-<td align="right">5.06 → 4.73</td>
-<td align="right">0.70 → 0.54</td>
+<td align="right">4.63 → 4.35</td>
+<td align="right">0.67 → 0.34</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Grid</td>
 <td align="left">balanced, <code>RWS_MATRIX_ROWS=0</code>
 </td>
 <td align="left">integers up to 10,000 divided by 3</td>
-<td align="right">581,413</td>
-<td align="right">350,090</td>
+<td align="right">581,420</td>
+<td align="right">350,097</td>
 <td align="right">40%</td>
-<td align="right">3.85 → 4.54</td>
-<td align="right">1.39 → 0.06</td>
+<td align="right">3.68 → 4.34</td>
+<td align="right">1.33 → 0.06</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Grid</td>
 <td align="left">compact</td>
 <td align="left">integers up to 10,000 divided by 3</td>
-<td align="right">335,215</td>
-<td align="right">335,215</td>
+<td align="right">335,222</td>
+<td align="right">335,222</td>
 <td align="right">0%</td>
-<td align="right">7.38 → 10.47</td>
-<td align="right">0.28 → 0.28</td>
+<td align="right">7.05 → 9.95</td>
+<td align="right">0.26 → 0.25</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Grid</td>
 <td align="left">compact</td>
 <td align="left">integers up to a million divided by 3</td>
-<td align="right">775,239</td>
-<td align="right">500,092</td>
+<td align="right">775,246</td>
+<td align="right">500,099</td>
 <td align="right">35%</td>
-<td align="right">8.79 → 9.14</td>
-<td align="right">1.25 → 0.07</td>
-</tr>
-<tr class="even">
-<td align="left">Per-element scales</td>
-<td align="left">compact</td>
-<td align="left">three significant digits</td>
-<td align="right">319,192</td>
-<td align="right">319,192</td>
-<td align="right">0%</td>
-<td align="right">5.51 → 9.76</td>
-<td align="right">0.29 → 0.31</td>
+<td align="right">8.40 → 8.67</td>
+<td align="right">1.19 → 0.07</td>
 </tr>
 <tr class="odd">
 <td align="left">Per-element scales</td>
 <td align="left">compact</td>
-<td align="left">six significant digits</td>
-<td align="right">1,435,959</td>
-<td align="right">578,627</td>
-<td align="right">60%</td>
-<td align="right">5.38 → 10.70</td>
-<td align="right">1.04 → 0.29</td>
+<td align="left">three significant digits</td>
+<td align="right">319,199</td>
+<td align="right">319,199</td>
+<td align="right">0%</td>
+<td align="right">5.16 → 9.04</td>
+<td align="right">0.30 → 0.30</td>
 </tr>
 <tr class="even">
+<td align="left">Per-element scales</td>
+<td align="left">compact</td>
+<td align="left">six significant digits</td>
+<td align="right">1,435,966</td>
+<td align="right">578,634</td>
+<td align="right">60%</td>
+<td align="right">5.02 → 10.28</td>
+<td align="right">0.98 → 0.27</td>
+</tr>
+<tr class="odd">
 <td align="left">Per-element scales</td>
 <td align="left">compact, <code>RWS_MATRIX_ROWS=0</code>
 </td>
 <td align="left">three significant digits</td>
-<td align="right">711,371</td>
-<td align="right">328,657</td>
+<td align="right">711,378</td>
+<td align="right">328,664</td>
 <td align="right">54%</td>
-<td align="right">6.27 → 11.98</td>
-<td align="right">1.24 → 0.42</td>
+<td align="right">6.02 → 11.08</td>
+<td align="right">1.23 → 0.44</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Palette</td>
 <td align="left">compact</td>
 <td align="left">1,000 distinct doubles</td>
-<td align="right">421,109</td>
-<td align="right">305,799</td>
+<td align="right">421,116</td>
+<td align="right">305,806</td>
 <td align="right">27%</td>
-<td align="right">4.84 → 5.27</td>
-<td align="right">1.10 → 0.09</td>
+<td align="right">4.41 → 4.88</td>
+<td align="right">1.13 → 0.15</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Patches</td>
 <td align="left">compact</td>
 <td align="left">0 to 15 with 400 large outliers</td>
-<td align="right">108,299</td>
-<td align="right">102,515</td>
+<td align="right">108,306</td>
+<td align="right">102,522</td>
 <td align="right">5%</td>
-<td align="right">6.30 → 6.37</td>
-<td align="right">0.17 → 0.08</td>
+<td align="right">5.99 → 6.04</td>
+<td align="right">0.14 → 0.07</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Dominant values</td>
 <td align="left">compact</td>
 <td align="left">95% zeros with scattered random doubles</td>
-<td align="right">99,246</td>
-<td align="right">83,833</td>
+<td align="right">99,253</td>
+<td align="right">83,840</td>
 <td align="right">16%</td>
-<td align="right">7.45 → 7.82</td>
-<td align="right">0.23 → 0.10</td>
+<td align="right">7.17 → 7.40</td>
+<td align="right">0.22 → 0.09</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Numeric runs</td>
 <td align="left">compact</td>
 <td align="left">10,000 measurements repeated 5 to 20 times each</td>
-<td align="right">85,939</td>
-<td align="right">76,545</td>
+<td align="right">85,946</td>
+<td align="right">76,552</td>
 <td align="right">11%</td>
-<td align="right">6.71 → 7.12</td>
-<td align="right">0.15 → 0.11</td>
+<td align="right">6.33 → 6.83</td>
+<td align="right">0.12 → 0.10</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Missing masks</td>
 <td align="left">compact</td>
 <td align="left">10 double vectors sharing NAs</td>
-<td align="right">6,393,309</td>
-<td align="right">5,724,943</td>
+<td align="right">6,393,316</td>
+<td align="right">5,724,950</td>
 <td align="right">10%</td>
-<td align="right">25.08 → 43.41</td>
-<td align="right">6.15 → 2.96</td>
+<td align="right">23.59 → 41.37</td>
+<td align="right">5.95 → 2.80</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Missing masks</td>
 <td align="left">compact</td>
 <td align="left">10 logical vectors sharing NAs</td>
-<td align="right">193,508</td>
-<td align="right">109,628</td>
+<td align="right">193,515</td>
+<td align="right">109,635</td>
 <td align="right">43%</td>
-<td align="right">14.44 → 35.34</td>
-<td align="right">0.33 → 0.82</td>
+<td align="right">13.95 → 34.34</td>
+<td align="right">0.31 → 0.75</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Linear prediction</td>
 <td align="left">compact</td>
 <td align="left">width close to length</td>
-<td align="right">477,406</td>
-<td align="right">454,438</td>
+<td align="right">477,386</td>
+<td align="right">454,445</td>
 <td align="right">5%</td>
-<td align="right">24.47 → 20.49</td>
-<td align="right">5.54 → 0.41</td>
+<td align="right">19.83 → 13.38</td>
+<td align="right">5.08 → 0.40</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Mixed radix</td>
 <td align="left">compact</td>
 <td align="left">HHMM times and delays</td>
-<td align="right">182,438</td>
-<td align="right">180,747</td>
+<td align="right">182,445</td>
+<td align="right">180,754</td>
 <td align="right">0.927%</td>
-<td align="right">37.70 → 43.66</td>
-<td align="right">0.79 → 0.77</td>
+<td align="right">29.96 → 32.52</td>
+<td align="right">0.75 → 0.74</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Derived columns</td>
 <td align="left">compact</td>
 <td align="left">Fahrenheit from Celsius</td>
-<td align="right">212,753</td>
-<td align="right">210,434</td>
+<td align="right">212,728</td>
+<td align="right">210,409</td>
 <td align="right">1%</td>
-<td align="right">25.18 → 30.26</td>
-<td align="right">8.31 → 7.47</td>
+<td align="right">23.76 → 21.62</td>
+<td align="right">7.66 → 6.93</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Scattered changes</td>
 <td align="left">balanced</td>
 <td align="left">normal doubles and a copy with 1% replaced by NA</td>
-<td align="right">1,459,036</td>
-<td align="right">1,414,979</td>
+<td align="right">1,459,043</td>
+<td align="right">1,414,986</td>
 <td align="right">3%</td>
-<td align="right">3.04 → 3.08</td>
-<td align="right">1.06 → 0.47</td>
+<td align="right">2.81 → 2.94</td>
+<td align="right">0.98 → 0.44</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Derived columns (sums)</td>
 <td align="left">compact</td>
 <td align="left">response, residuals and fitted values</td>
-<td align="right">4,264,604</td>
-<td align="right">2,839,248</td>
+<td align="right">4,264,611</td>
+<td align="right">2,839,255</td>
 <td align="right">33%</td>
-<td align="right">7.87 → 8.14</td>
-<td align="right">1.30 → 1.27</td>
+<td align="right">7.24 → 7.64</td>
+<td align="right">1.23 → 1.22</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Derived columns (quotients)</td>
 <td align="left">compact</td>
 <td align="left">batting averages</td>
-<td align="right">279,687</td>
-<td align="right">261,384</td>
+<td align="right">279,693</td>
+<td align="right">261,391</td>
 <td align="right">7%</td>
-<td align="right">32.38 → 38.50</td>
-<td align="right">2.80 → 0.77</td>
+<td align="right">25.38 → 23.71</td>
+<td align="right">2.67 → 0.71</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Derived columns (recycled tables)</td>
 <td align="left">compact</td>
 <td align="left">a grid and deviations from each cell’s mean</td>
-<td align="right">984,863</td>
-<td align="right">368,080</td>
+<td align="right">978,285</td>
+<td align="right">361,502</td>
 <td align="right">63%</td>
-<td align="right">31.99 → 35.39</td>
-<td align="right">1.32 → 0.77</td>
+<td align="right">30.19 → 27.54</td>
+<td align="right">1.25 → 0.74</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Group lookup</td>
 <td align="left">compact</td>
 <td align="left">one random value per aircraft in a data frame</td>
-<td align="right">318,866</td>
-<td align="right">318,866</td>
+<td align="right">318,868</td>
+<td align="right">318,868</td>
 <td align="right">0%</td>
-<td align="right">22.29 → 23.66</td>
-<td align="right">2.47 → 2.40</td>
-</tr>
-<tr class="odd">
-<td align="left">Group lookup</td>
-<td align="left">compact</td>
-<td align="left">one random value per aircraft in a list</td>
-<td align="right">611,768</td>
-<td align="right">503,025</td>
-<td align="right">18%</td>
-<td align="right">8.42 → 19.60</td>
-<td align="right">0.20 → 1.42</td>
+<td align="right">18.18 → 19.72</td>
+<td align="right">2.33 → 2.31</td>
 </tr>
 <tr class="even">
 <td align="left">Group lookup</td>
 <td align="left">compact</td>
-<td align="left">aircraft model by plane</td>
-<td align="right">314,493</td>
-<td align="right">314,493</td>
-<td align="right">0%</td>
-<td align="right">18.94 → 20.03</td>
-<td align="right">2.22 → 2.19</td>
+<td align="left">one random value per aircraft in a list</td>
+<td align="right">611,775</td>
+<td align="right">503,032</td>
+<td align="right">18%</td>
+<td align="right">8.06 → 11.47</td>
+<td align="right">0.20 → 1.34</td>
 </tr>
 <tr class="odd">
+<td align="left">Group lookup</td>
+<td align="left">compact</td>
+<td align="left">aircraft model by plane</td>
+<td align="right">314,504</td>
+<td align="right">314,504</td>
+<td align="right">0%</td>
+<td align="right">15.20 → 15.78</td>
+<td align="right">2.06 → 2.06</td>
+</tr>
+<tr class="even">
 <td align="left">Group lookup</td>
 <td align="left">compact, <code>RWS_CONTEXTS=0</code>
 </td>
 <td align="left">aircraft model by plane</td>
-<td align="right">452,349</td>
-<td align="right">332,310</td>
+<td align="right">452,356</td>
+<td align="right">332,317</td>
 <td align="right">27%</td>
-<td align="right">6.29 → 7.12</td>
-<td align="right">0.30 → 0.97</td>
+<td align="right">5.79 → 6.53</td>
+<td align="right">0.29 → 0.81</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Records</td>
 <td align="left">balanced</td>
 <td align="left">20,000 small records</td>
-<td align="right">766,887</td>
-<td align="right">335,249</td>
+<td align="right">766,894</td>
+<td align="right">335,256</td>
 <td align="right">56%</td>
-<td align="right">13.04 → 14.46</td>
-<td align="right">7.96 → 6.95</td>
+<td align="right">10.41 → 12.11</td>
+<td align="right">8.29 → 6.65</td>
+</tr>
+<tr class="even">
+<td align="left">Adjacent columns</td>
+<td align="left">compact</td>
+<td align="left">daily counts in 600 short integer columns</td>
+<td align="right">405,595</td>
+<td align="right">175,853</td>
+<td align="right">57%</td>
+<td align="right">1.21 → 6.08</td>
+<td align="right">0.56 → 0.51</td>
 </tr>
 <tr class="odd">
 <td align="left">Level 6 text</td>
 <td align="left">compact</td>
 <td align="left">deparsed functions</td>
-<td align="right">182,113</td>
-<td align="right">169,331</td>
+<td align="right">182,120</td>
+<td align="right">169,338</td>
 <td align="right">7%</td>
-<td align="right">5.83 → 7.97</td>
-<td align="right">1.79 → 1.52</td>
+<td align="right">5.38 → 7.29</td>
+<td align="right">1.39 → 1.37</td>
 </tr>
 <tr class="even">
 <td align="left">Level 6 text</td>
 <td align="left">compact</td>
 <td align="left">mixed keys and UUIDs</td>
-<td align="right">810,530</td>
-<td align="right">810,530</td>
+<td align="right">810,537</td>
+<td align="right">810,537</td>
 <td align="right">0%</td>
-<td align="right">26.95 → 26.91</td>
-<td align="right">8.22 → 7.39</td>
+<td align="right">24.79 → 24.80</td>
+<td align="right">9.42 → 8.17</td>
 </tr>
 <tr class="odd">
 <td align="left">Text prefix</td>
 <td align="left">compact</td>
 <td align="left">deparsed functions</td>
-<td align="right">179,947</td>
-<td align="right">169,331</td>
+<td align="right">179,954</td>
+<td align="right">169,338</td>
 <td align="right">6%</td>
-<td align="right">6.48 → 7.77</td>
-<td align="right">1.34 → 1.44</td>
+<td align="right">6.02 → 7.28</td>
+<td align="right">1.36 → 1.34</td>
 </tr>
 <tr class="even">
+<td align="left">Timestamp strings</td>
+<td align="left">balanced</td>
+<td align="left">timestamp strings from one month</td>
+<td align="right">635,178</td>
+<td align="right">536,688</td>
+<td align="right">16%</td>
+<td align="right">14.81 → 18.67</td>
+<td align="right">22.32 → 19.99</td>
+</tr>
+<tr class="odd">
 <td align="left">String planes</td>
 <td align="left">balanced</td>
 <td align="left">phone numbers</td>
-<td align="right">924,883</td>
-<td align="right">708,834</td>
+<td align="right">924,890</td>
+<td align="right">708,841</td>
 <td align="right">23%</td>
-<td align="right">10.09 → 13.75</td>
-<td align="right">21.76 → 20.25</td>
+<td align="right">9.33 → 12.98</td>
+<td align="right">23.02 → 22.35</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Hexadecimal keys</td>
 <td align="left">balanced</td>
 <td align="left">mixed keys and UUIDs</td>
-<td align="right">968,799</td>
-<td align="right">810,530</td>
+<td align="right">968,806</td>
+<td align="right">810,537</td>
 <td align="right">16%</td>
-<td align="right">2.52 → 3.36</td>
-<td align="right">8.96 → 8.04</td>
+<td align="right">2.42 → 3.10</td>
+<td align="right">7.82 → 8.37</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">String deltas</td>
 <td align="left">balanced</td>
 <td align="left">identifiers and a sorted half</td>
-<td align="right">870,457</td>
-<td align="right">647,997</td>
+<td align="right">870,464</td>
+<td align="right">648,004</td>
 <td align="right">26%</td>
-<td align="right">11.05 → 10.91</td>
-<td align="right">25.54 → 25.04</td>
+<td align="right">9.87 → 9.86</td>
+<td align="right">13.07 → 12.40</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Large dictionaries</td>
 <td align="left">compact</td>
 <td align="left">8,000 labels after 100,000 strings</td>
-<td align="right">440,356</td>
-<td align="right">383,770</td>
+<td align="right">440,363</td>
+<td align="right">383,777</td>
 <td align="right">13%</td>
-<td align="right">21.61 → 24.57</td>
-<td align="right">4.09 → 4.01</td>
+<td align="right">19.59 → 22.30</td>
+<td align="right">3.82 → 3.52</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Large dictionaries</td>
 <td align="left">compact</td>
 <td align="left">mixed keys and UUIDs</td>
-<td align="right">810,530</td>
-<td align="right">810,530</td>
+<td align="right">810,537</td>
+<td align="right">810,537</td>
 <td align="right">0%</td>
-<td align="right">26.40 → 26.98</td>
-<td align="right">7.24 → 8.22</td>
+<td align="right">25.29 → 25.04</td>
+<td align="right">8.99 → 9.12</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Equal payloads</td>
 <td align="left">balanced</td>
 <td align="left"><code>list(x, x + 0)</code></td>
-<td align="right">1,394,387</td>
-<td align="right">1,393,748</td>
+<td align="right">1,394,394</td>
+<td align="right">1,393,755</td>
 <td align="right">0.046%</td>
-<td align="right">3.71 → 1.50</td>
-<td align="right">1.29 → 0.76</td>
+<td align="right">3.54 → 1.40</td>
+<td align="right">1.48 → 0.69</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Equal payloads</td>
 <td align="left">balanced, <code>RWS_DERIVED=0</code>
 </td>
 <td align="left"><code>list(x, x + 0)</code></td>
-<td align="right">2,787,435</td>
-<td align="right">1,393,748</td>
+<td align="right">2,787,442</td>
+<td align="right">1,393,755</td>
 <td align="right">50%</td>
-<td align="right">2.98 → 1.51</td>
-<td align="right">1.35 → 0.75</td>
+<td align="right">2.77 → 1.40</td>
+<td align="right">1.22 → 0.68</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Transposed matrices</td>
 <td align="left">balanced</td>
 <td align="left"><code>list(m, t(m))</code></td>
-<td align="right">2,824,350</td>
-<td align="right">1,412,181</td>
+<td align="right">2,824,357</td>
+<td align="right">1,412,188</td>
 <td align="right">50%</td>
-<td align="right">1.91 → 1.02</td>
-<td align="right">0.86 → 0.60</td>
-</tr>
-<tr class="even">
-<td align="left">Matrix row dictionary</td>
-<td align="left">balanced</td>
-<td align="left">QR matrix of a model with two factors</td>
-<td align="right">430,420</td>
-<td align="right">37,182</td>
-<td align="right">91%</td>
-<td align="right">14.61 → 12.15</td>
-<td align="right">2.64 → 0.22</td>
+<td align="right">1.77 → 0.93</td>
+<td align="right">0.84 → 0.56</td>
 </tr>
 <tr class="odd">
+<td align="left">Matrix row dictionary</td>
+<td align="left">balanced, <code>RWS_QR=0</code>
+</td>
+<td align="left">QR matrix of a model with two factors</td>
+<td align="right">430,427</td>
+<td align="right">37,189</td>
+<td align="right">91%</td>
+<td align="right">13.99 → 11.61</td>
+<td align="right">2.59 → 0.33</td>
+</tr>
+<tr class="even">
 <td align="left">One-column row dictionary</td>
 <td align="left">balanced</td>
 <td align="left">fitted values for 3,000 doses</td>
-<td align="right">342,552</td>
-<td align="right">177,197</td>
+<td align="right">342,559</td>
+<td align="right">177,204</td>
 <td align="right">48%</td>
-<td align="right">2.04 → 2.09</td>
-<td align="right">0.54 → 0.13</td>
+<td align="right">1.89 → 1.98</td>
+<td align="right">0.53 → 0.12</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Shared numeric dictionaries</td>
 <td align="left">compact</td>
 <td align="left">three samples from one price list</td>
-<td align="right">692,846</td>
-<td align="right">591,550</td>
+<td align="right">692,853</td>
+<td align="right">591,557</td>
 <td align="right">15%</td>
-<td align="right">12.39 → 11.48</td>
-<td align="right">0.70 → 0.57</td>
+<td align="right">11.86 → 10.79</td>
+<td align="right">0.66 → 0.56</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Wide matrices</td>
 <td align="left">compact</td>
 <td align="left">four rows of 50,000 integers</td>
-<td align="right">176,798</td>
-<td align="right">25,209</td>
+<td align="right">176,805</td>
+<td align="right">25,216</td>
 <td align="right">86%</td>
-<td align="right">2.99 → 6.32</td>
-<td align="right">0.21 → 0.13</td>
+<td align="right">2.87 → 6.06</td>
+<td align="right">0.18 → 0.13</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed QR matrix</td>
 <td align="left">compact</td>
 <td align="left">QR matrix of a model with a factor, a count and a
 price</td>
-<td align="right">406,923</td>
-<td align="right">151,515</td>
+<td align="right">406,930</td>
+<td align="right">151,530</td>
 <td align="right">63%</td>
-<td align="right">31.73 → 54.06</td>
-<td align="right">0.86 → 0.55</td>
+<td align="right">30.15 → 47.53</td>
+<td align="right">0.82 → 0.64</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Row maps</td>
 <td align="left">compact</td>
 <td align="left">table and a sorted copy</td>
-<td align="right">4,662,488</td>
-<td align="right">2,756,385</td>
+<td align="right">4,662,495</td>
+<td align="right">2,756,392</td>
 <td align="right">41%</td>
-<td align="right">16.97 → 19.91</td>
-<td align="right">1.45 → 1.05</td>
+<td align="right">13.80 → 16.66</td>
+<td align="right">1.38 → 0.95</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Matrix selections</td>
 <td align="left">compact</td>
 <td align="left">matrix, training rows and test rows</td>
-<td align="right">2,824,466</td>
-<td align="right">1,414,722</td>
+<td align="right">2,824,473</td>
+<td align="right">1,414,729</td>
 <td align="right">50%</td>
-<td align="right">4.73 → 3.54</td>
-<td align="right">0.89 → 0.49</td>
+<td align="right">4.41 → 3.34</td>
+<td align="right">0.84 → 0.48</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Column contexts</td>
 <td align="left">compact</td>
 <td align="left">units by test and flags by visit</td>
-<td align="right">297,252</td>
+<td align="right">297,259</td>
 <td align="right">249,005</td>
 <td align="right">16%</td>
-<td align="right">19.21 → 40.29</td>
-<td align="right">1.81 → 3.52</td>
+<td align="right">17.84 → 32.37</td>
+<td align="right">1.75 → 3.16</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Column steps and differences</td>
 <td align="left">compact</td>
 <td align="left">visits with common gaps and durations</td>
-<td align="right">539,201</td>
-<td align="right">336,201</td>
+<td align="right">539,208</td>
+<td align="right">336,162</td>
 <td align="right">38%</td>
-<td align="right">25.69 → 34.70</td>
-<td align="right">1.50 → 9.64</td>
+<td align="right">21.48 → 29.89</td>
+<td align="right">1.19 → 8.57</td>
+</tr>
+<tr class="even">
+<td align="left">Column order</td>
+<td align="left">compact</td>
+<td align="left">arrival before scheduled time and delay</td>
+<td align="right">356,054</td>
+<td align="right">355,302</td>
+<td align="right">0.211%</td>
+<td align="right">34.12 → 42.27</td>
+<td align="right">14.04 → 12.92</td>
 </tr>
 </tbody>
 </table>
@@ -1199,7 +1240,8 @@ then lets another one win, and the row shows only what the first adds to
 the rest. A running total of small steps saves 3% from integer
 differences in balanced mode because prediction from adjacent values
 already finds most of the pattern. With prediction off, integer
-differences save 63%.</p>
+differences save 63%. In compact mode they save nothing on the stock
+indices, where decimal prediction stores the same differences.</p>
 <p>In balanced mode, prediction from a column difference saves no space
 on the departure delays. Reusing equal payloads saves just 639 bytes on
 two equal vectors. The writer can derive the delay from the other two
@@ -1262,11 +1304,11 @@ combined size reaches the best size for the whole block.</p>
 successive integers, and in compact mode exact decimals (<a href="https://github.com/kevinushey/rws/blob/main/tools/delta.md" class="external-link">delta.md</a>).
 <strong>Byte alignment</strong> pads packed doubles of 5 to 7 bits or 9
 to 15 bits to whole bytes so that Zstandard can match repeated values.
-It uses the existing format. <strong>Prediction</strong> tries four
-methods: adjacent values, a common stride, the first of two earlier
-columns minus the second, and a lookup keyed on earlier columns.
-Balanced mode skips blocks of fewer than 8,192 values and samples the
-rest. The reader keeps up to 20 MiB of keys from earlier columns (<a href="https://github.com/kevinushey/rws/blob/main/tools/prediction.md" class="external-link">prediction.md</a>).
+<strong>Prediction</strong> tries four methods: adjacent values, a
+common stride, the first of two earlier columns minus the second, and a
+lookup keyed on earlier columns. Balanced mode skips blocks of fewer
+than 8,192 values and samples the rest. The reader keeps up to 20 MiB of
+keys from earlier columns (<a href="https://github.com/kevinushey/rws/blob/main/tools/prediction.md" class="external-link">prediction.md</a>).
 <strong>Decimal prediction</strong> uses the exact integers from decimal
 packing. It tries adjacent differences when the integers fit in 32 bits
 and there is at most one special bit pattern. It needs no column
@@ -1303,10 +1345,9 @@ bits, it can store that value once. A block of mostly zeros, for
 example, can have thousands of scattered measurements. The writer counts
 the zeros before each measurement and compresses those gaps separately
 from the measurements. If the replacements are all the same, as when
-they are all <code>NA</code>, it writes just one. The context sample
-gets the same budget as before this trial. The final choice uses the
-actual block sizes, including any savings from dominant values. Set
-<code>RWS_DOMINANT=0</code> to skip the trial.</p>
+they are all <code>NA</code>, it writes just one. Context coding is
+weighed against the actual block sizes, including any savings from
+dominant values. Set <code>RWS_DOMINANT=0</code> to skip the trial.</p>
 <p>For <strong>numeric runs</strong>, compact mode samples 16 adjacent
 pairs in each of eight stretches. At least 80 of the 128 pairs must
 match bit for bit and the first value must change at least five times
@@ -1368,8 +1409,8 @@ integer and double columns of up to a quarter as many distinct values as
 rows, and character columns that take a local dictionary or have up to a
 quarter as many labels as rows. The reader decodes a row at a time, so a
 file that uses them loads more slowly. On the clinical trial tables of
-the benchmark, the file went from 1.6 MB to 0.77 MB, and loading took
-1.5 times as long (<a href="https://github.com/kevinushey/rws/blob/main/tools/contexts.md" class="external-link">contexts.md</a>).
+the benchmark, the file went from 1.77 MB to 0.78 MB, and loading took
+about twice as long (<a href="https://github.com/kevinushey/rws/blob/main/tools/contexts.md" class="external-link">contexts.md</a>).
 <strong>Column steps and differences</strong> number such a column of
 whole numbers by its steps, or by its differences from an earlier column
 of as many rows, and code those: the times of a sorted event log, whose
@@ -1377,14 +1418,13 @@ gaps take a few values, or the end of a visit, which is one of a few
 durations after its start. Integer columns qualify, and double columns
 of whole numbers of at most 2^52, such as dates and times in whole
 seconds. On the synthetic health records of the benchmark, the file went
-from 2.38 MB to 2.10 MB, and loading took 1.5 times as long.</p>
+from 2.23 MB to 1.97 MB, and loading took a third longer.</p>
 <p><strong>Column order</strong> lets the writer put a useful predictor
 first. For example, a flight’s arrival time can be easier to code after
 its scheduled time and delay. A sample can also suggest bringing related
 columns closer together in a wide table. The reader puts each column in
 its original position as it goes. Set <code>RWS_COLUMN_ORDER=0</code> to
-keep the input order on disk, for example when sharing files with older
-readers.</p>
+keep the input order on disk.</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix, 24
 MiB for derived columns and 48 MiB for row maps, which matrix selections
@@ -1483,16 +1523,18 @@ took 31% and 35% off the file (<a href="https://github.com/kevinushey/rws/blob/m
 <p>The <strong>matrix row dictionary</strong> stores each distinct row
 of a tall integer or double matrix once, sorted, with an index per row.
 On the flight analysis in the benchmark, it took the QR matrix of a
-linear model from 39.8 MB to 12.1 MB in balanced mode. The
-<strong>one-column row dictionary</strong> stores other integer and
-double vectors the same way, when a sample shows many distinct values
-repeating far apart, as fitted values and residuals do. <strong>Shared
-numeric dictionaries</strong> let several vectors draw from the same set
-of prices, for example. Each vector keeps its own index and adds any
-prices missing from the earlier dictionary. The writer measures the new
-index too, since each entry can take more bits. <strong>Wide
-matrices</strong> of at least two rows and 1,024 columns store each row
-as its own run of blocks, which takes bit 40 as well past 16 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
+linear model from 39.8 MB to 12.1 MB in balanced mode with
+<code>RWS_QR=0</code>. By default, replaying the matrix takes even less
+space. The <strong>one-column row dictionary</strong> stores other
+integer and double vectors the same way, when a sample shows many
+distinct values repeating far apart, as fitted values and residuals do.
+<strong>Shared numeric dictionaries</strong> let several vectors draw
+from the same set of prices, for example. Each vector keeps its own
+index and adds any prices missing from the earlier dictionary. The
+writer measures the new index too, since each entry can take more bits.
+<strong>Wide matrices</strong> of at least two rows and 1,024 columns
+store each row as its own run of blocks, which takes bit 40 as well past
+16 rows (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md" class="external-link">matrix-rows.md</a>).</p>
 <p><strong>Replayed QR matrices</strong> store the QR matrix of an
 <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> or <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit as the model matrix it was
 computed from, a scalar for each step of the computation and the first
