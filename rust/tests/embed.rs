@@ -141,17 +141,19 @@ mod unix {
                   y <- x
                   df <- data.frame(a = 1:3, b = letters[1:3])
                 }, saved)
-                loaded <- new.env()
                 object <- saved$df
               }",
         );
         let saved = eval(c"saved");
-        let loaded = eval(c"loaded");
         let object = eval(c"object");
+        let workspace_matches = || {
+            let loaded = eval(c"loaded <- new.env()");
+            rws_load(call.path, loaded);
+            holds(c"identical(mget(ls(saved), saved), mget(ls(loaded), loaded))")
+        };
 
         rws_save(saved, call.path, &compressed);
-        rws_load(call.path, loaded);
-        if !holds(c"identical(mget(ls(saved), saved), mget(ls(loaded), loaded))") {
+        if !workspace_matches() {
             return Some("a workspace is not as it was after rws_save() and rws_load()");
         }
 
@@ -172,12 +174,29 @@ mod unix {
             return Some("rws_save() did not evaluate a promise with 'force' set");
         }
 
+        let object_matches = || {
+            let read = (r.protect)(rws_read(call.path));
+            let same = (r.identical)(object, read, IDENTICAL_FLAGS) != 0;
+            (r.unprotect)(1);
+            same
+        };
         rws_write(object, call.path, std::ptr::null());
-        let read = (r.protect)(rws_read(call.path));
-        let same = (r.identical)(object, read, IDENTICAL_FLAGS) != 0;
-        (r.unprotect)(1);
-        if !same {
+        if !object_matches() {
             return Some("an object is not as it was after rws_write() and rws_read()");
+        }
+
+        // Alternate the two kinds of file so an unchanged destination
+        // cannot pass either check.
+        let mut committed = -1;
+        rws_save_ex(saved, call.path, &compressed, RWS_PACKAGE_WRAPPERS_ONLY, &mut committed);
+        if committed != 1 || !workspace_matches() {
+            return Some("rws_save_ex() did not commit the expected workspace");
+        }
+
+        committed = -1;
+        rws_write_ex(object, call.path, &compressed, RWS_PACKAGE_WRAPPERS_ONLY, &mut committed);
+        if committed != 1 || !object_matches() {
+            return Some("rws_write_ex() did not commit the expected object");
         }
 
         let bytes = (r.protect)(rws_serialize(object, &compressed));
