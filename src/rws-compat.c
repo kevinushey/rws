@@ -965,13 +965,13 @@ static int choose(lookup* l)
  */
 static uint64_t choose_hash_seed(void)
 {
-  uint64_t parts[5];
-  parts[0] = (uint64_t) time(NULL);
-  parts[1] = (uint64_t) clock();
-  parts[2] = (uint64_t) (uintptr_t) &parts;
-  parts[3] = (uint64_t) (uintptr_t) &rws_hash_seed;
-  parts[4] = (uint64_t) (uintptr_t) R_NilValue;
-  return rws_hash_bytes(parts, sizeof(parts));
+  uint64_t sources[5];
+  sources[0] = (uint64_t) time(NULL);
+  sources[1] = (uint64_t) clock();
+  sources[2] = (uint64_t) (uintptr_t) &sources;
+  sources[3] = (uint64_t) (uintptr_t) &rws_hash_seed;
+  sources[4] = (uint64_t) (uintptr_t) R_NilValue;
+  return rws_hash_bytes(sources, sizeof(sources));
 }
 
 /* Signal what choose() did not find, or else take the library to be initialized. */

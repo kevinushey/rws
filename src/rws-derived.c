@@ -103,7 +103,7 @@ static size_t key_bytes(const rws_histories* histories, size_t rows, unsigned wi
   return rows > RWS_DERIVED_KEY_MAX / width ? RWS_DERIVED_KEY_MAX : rows * width;
 }
 
-static bool full(const rws_histories* histories, const rws_derived* h, unsigned kept, size_t used, size_t bytes)
+static bool full(const rws_histories* histories, unsigned kept, size_t used, size_t bytes)
 {
   size_t budget = histories->row_maps ? RWS_ROW_BUDGET : RWS_DERIVED_BUDGET;
   unsigned limit = histories->row_maps ? RWS_ROW_KEYS : RWS_DERIVED_KEYS;
@@ -121,7 +121,7 @@ bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned wi
 
   size_t charge = key_charge(rows, width), used = h->used;
   unsigned kept = h->kept;
-  while (full(histories, h, kept, used, charge)) {
+  while (full(histories, kept, used, charge)) {
     const source* oldest = &h->keys[--kept];
     if (oldest->planned)
       return true;
@@ -145,7 +145,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
   }
   rws_derived* h = *cache;
   size_t charge = key_charge(rows, width);
-  while (full(histories, h, h->kept, h->used, charge)) {
+  while (full(histories, h->kept, h->used, charge)) {
     unsigned j = h->kept - 1;
     while (j > 0 && h->keys[j].pinned)
       j--;
@@ -527,16 +527,16 @@ static const source* resolve(const rws_derived* h, unsigned key)
 /* Whether a winning derived block of 'count' elements takes some of a
    key past what the key counts against its history, which a reader
    keeps only in a file that sets RWS_VERSION_LONG_KEYS. */
-bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* block, size_t count)
+bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count)
 {
   uint16_t second;
   uint32_t start;
-  memcpy(&second, block + 2, 2);
-  memcpy(&start, block + 4, 4);
+  memcpy(&second, coded + 2, 2);
+  memcpy(&start, coded + 4, 4);
 
   const rws_derived* h = histories->derived;
-  const source* keys[] = { resolve(h, block[1]), NULL };
-  if (paired(block[0]))
+  const source* keys[] = { resolve(h, coded[1]), NULL };
+  if (paired(coded[0]))
     keys[1] = resolve(h, second);
   for (unsigned i = 0; i < 2 && keys[i]; i++) {
     if (start + count > keys[i]->charge / keys[i]->width)
