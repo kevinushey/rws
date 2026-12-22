@@ -80,9 +80,8 @@
  * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
  * bytes. A shorter unfiltered block ends their run. A block with a
  * filter does not: the run goes on after it, without it. The prefix
- * length counts towards the
- * stored size when comparing encodings. A block decodes to at most
- * RWS_BLOCK_SIZE bytes.
+ * length counts towards the stored size when comparing encodings. A
+ * block decodes to at most RWS_BLOCK_SIZE bytes.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -710,9 +709,8 @@ enum {
    vectors and dictionary indices of RWS_CONTEXT_MIN_ROWS to
    RWS_CONTEXT_MAX_ROWS elements, four bytes each, evicted oldest first
    until both limits hold. A payload reference, transposed or not, is
-   one of them. A
-   coded vector has as many rows, and no more than RWS_CONTEXT_LEVELS
-   contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
+   one of them. A coded vector has as many rows, and no more than
+   RWS_CONTEXT_LEVELS contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
    one more is one that has not been seen. A vector whose model makes
    more than RWS_CONTEXTS_PER_BYTE for each of its coded bytes is
    invalid (#557). A context that codes nothing, as each of a key of
