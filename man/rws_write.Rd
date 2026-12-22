@@ -56,7 +56,8 @@ variable once the file or the variables are in place. \code{\link[=rws_write]{rw
 
 A function, a promise or another environment can need an environment
 that could not be unwrapped. It gets an empty one instead, which has what
-\code{wrap} made of the original as \code{.rws_wrapped}.
+\code{wrap} made of the original as \code{.rws_wrapped}. An active binding whose
+function could not be unwrapped becomes an ordinary variable.
 }
 
 \section{Replacing files}{

@@ -1183,6 +1183,7 @@ void rws_reader_close(rws_reader* r)
   free(r->translated);
   free(r->string_pages);
   free(r->object_bits);
+  free(r->unrestored);
   free(r->open_ids);
   free(r->open_reach);
   free(r->reach.pending);

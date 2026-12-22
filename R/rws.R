@@ -81,7 +81,8 @@
 #'
 #' A function, a promise or another environment can need an environment
 #' that could not be unwrapped. It gets an empty one instead, which has what
-#' `wrap` made of the original as `.rws_wrapped`.
+#' `wrap` made of the original as `.rws_wrapped`. An active binding whose
+#' function could not be unwrapped becomes an ordinary variable.
 #'
 #' @section What is not kept:
 #' Compiled code is written by R's own serialization. A vector inside it is

@@ -1623,8 +1623,11 @@ static int packageless_wrappers_fail(void)
 {
   SEXP saved = PROTECT(new_workspace());
   evaluate(
+    /* promises, as lazy loading leaves them */
     "register <- function(name, values) {"
-    "  ns <- list2env(values, parent = baseenv());"
+    "  ns <- new.env(parent = baseenv());"
+    "  lapply(names(values), function(name)"
+    "    delayedAssign(name, values[[name]], environment(), ns));"
     "  info <- new.env(parent = baseenv());"
     "  info$spec <- c(name = name, version = '1.0');"
     "  ns$.__NAMESPACE__. <- info;"
@@ -1837,7 +1840,7 @@ static void run_without(void* data)
     printf("FAILED: initializing without %s: '%s'\n", hidden, message);
     *failed = 1;
   } else {
-    if (plain_data_fails()) {
+    if (plain_data_fails() || packageless_wrappers_fail()) {
       printf("FAILED: plain data without %s\n", hidden);
       *failed = 1;
     }

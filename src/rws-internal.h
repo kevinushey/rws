@@ -392,9 +392,7 @@ SEXP rws_collect_wrappers(SEXP previous, SEXP registered, SEXP namespaces);
 bool rws_provides_wrapper(SEXP class);
 
 /* The function that makes an object of what the wrapper of 'package' made
-   of it, loading the package if necessary. rws_package_unwrap() gives
-   R_NilValue if it takes the R package's registry to find it. */
-SEXP rws_package_unwrap(SEXP class, SEXP package);
+   of it. Loads the package if necessary, and fails if there is none. */
 SEXP rws_find_unwrap(SEXP class, SEXP package);
 
 /* A method takes one value. A call or a symbol is data too. */
@@ -1411,6 +1409,12 @@ typedef struct rws_reach {
 
 #define RWS_READER_TABLES 5
 
+/* An object that could not be unwrapped; see read_required(). */
+typedef struct rws_unrestored {
+  R_xlen_t id;
+  SEXP failure; /* its cell of wrapper_failures; for the tag see read_environment() */
+} rws_unrestored;
+
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -1456,6 +1460,10 @@ typedef struct rws_reader {
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   bool custom;       /* RWS_CUSTOM is allowed */
   SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
+  rws_unrestored* unrestored;
+  size_t n_unrestored;
+  size_t unrestored_capacity;
+  R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM read */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

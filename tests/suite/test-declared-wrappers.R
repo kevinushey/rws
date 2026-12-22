@@ -237,6 +237,13 @@ test_that("a declaration that cannot be evaluated costs only its own objects", {
   makeActiveBinding(".rws_wrappers", global_fn(fail), ns)
   check()
 
+  # what the package registered is as good
+  register <- quote(register("rws_item", function(x) "registered", identity))
+  eval(register, list(register = rws_register_wrapper), ns)
+  on.exit(rws_unregister_wrapper("rws_item"), add = TRUE)
+  expect_identical(roundtrip(x), "registered")
+  rws_unregister_wrapper("rws_item")
+
   # one that can is evaluated, and only once
   count <- 0L
   rm(".rws_wrappers", envir = ns)
@@ -312,6 +319,17 @@ test_that("an object that cannot be wrapped does not cost a workspace the rest",
   # there is nothing else to save of a single object
   expect_error(rws_write(workspace$dead, file), "dead pointer")
   expect_error(rws_serialize(as.list(workspace)), "dead pointer")
+})
+
+test_that("a condition that a method returns is a value, and not its failure", {
+  unwrap <- function(value) structure(value, seen = TRUE)
+  local_namespace("rwsalpha", declare(function(x) simpleError("wrapped"), unwrap))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  expect_silent(rws_save(file, list2env(list(x = item(1)))))
+  target <- new.env()
+  expect_silent(rws_load(file, target))
+  expect_identical(target$x, structure(simpleError("wrapped"), seen = TRUE))
 })
 
 test_that("an object that cannot be unwrapped does not cost a workspace the rest", {
@@ -448,9 +466,43 @@ test_that("an environment that cannot be unwrapped leaves what is evaluated in i
   expect_error(rws_unserialize(rws_serialize(fun)), "not now")
 })
 
+test_that("environments that cannot be unwrapped stay apart, whatever they were wrapped as", {
+  shared <- new.env(parent = emptyenv())
+  shared$k <- 0
+  for (packed in list(NULL, shared)) {
+    ns <- local_namespace("rwsalpha", declare(function(x) packed, function(value) stop("not now")))
+    make <- function() {
+      e <- structure(new.env(parent = globalenv()), class = "rws_item")
+      eval(quote(function() k), e)
+    }
+    one <- make()
+    two <- make()
+    file <- tempfile()
+    on.exit(unlink(file), add = TRUE)
+    rws_save(file, list2env(list(one = one, two = two, three = one)))
+
+    target <- new.env()
+    result <- catch_warnings(rws_load(file, target))
+    expect_identical(length(result$warnings), 2L)
+    first <- environment(target$one)
+    second <- environment(target$two)
+    expect_identical(environment(target$three), first)
+    expect_false(identical(first, second))
+    for (e in list(first, second)) {
+      expect_identical(ls(e, all.names = TRUE), ".rws_wrapped")
+      expect_identical(typeof(e$.rws_wrapped), typeof(packed))
+    }
+    assign("k", 1, first)
+    assign("k", 2, second)
+    expect_identical(c(target$one(), target$two(), target$three()), c(1, 2, 1))
+    drop_namespace("rwsalpha")
+  }
+})
+
 test_that("the function of an active binding that cannot be unwrapped is bound as a value", {
-  wrap <- function(x) list("packed")
-  local_namespace("rwsalpha", declare(wrap, function(value) stop("not now")))
+  # not one to call, though it could be
+  packed <- global_fn(function() stop("called too"))
+  local_namespace("rwsalpha", declare(function(x) packed, function(value) stop("not now")))
   active <- structure(global_fn(function() stop("called")), class = "rws_item")
 
   inner <- new.env(parent = emptyenv())
@@ -471,12 +523,13 @@ test_that("the function of an active binding that cannot be unwrapped is bound a
   for (e in list(target$inner, target$frame, target)) {
     expect_false(bindingIsActive("act", e))
     expect_true(bindingIsLocked("act", e))
-    expect_identical(e$act, list("packed"))
+    expect_identical(e$act, packed)
   }
 })
 
 test_that("only what could not be unwrapped can take the place of an environment", {
-  local_namespace("rwsalpha", declare(function(x) list("packed"), function(value) stop("not now")))
+  # NULL is what the closure below has for its environment as well
+  local_namespace("rwsalpha", declare(function(x) NULL, function(value) stop("not now")))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   rws_save(file, list2env(list(a = item(1), f = as.function(alist(NULL), globalenv()))), "none")

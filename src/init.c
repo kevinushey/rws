@@ -98,9 +98,9 @@ static SEXP r_rws_provides_wrapper(SEXP class)
   return Rf_ScalarLogical(rws_provides_wrapper(STRING_ELT(class, 0)));
 }
 
-static SEXP r_rws_package_unwrap(SEXP class, SEXP package)
+static SEXP r_rws_find_unwrap(SEXP class, SEXP package)
 {
-  return rws_package_unwrap(STRING_ELT(class, 0), STRING_ELT(package, 0));
+  return rws_find_unwrap(STRING_ELT(class, 0), STRING_ELT(package, 0));
 }
 
 /* ---- helpers for the package's tests ---- */
@@ -1036,7 +1036,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 1 },
   { "r_rws_wrappers", (DL_FUNC) &r_rws_wrappers, 0 },
   { "r_rws_provides_wrapper", (DL_FUNC) &r_rws_provides_wrapper, 1 },
-  { "r_rws_package_unwrap", (DL_FUNC) &r_rws_package_unwrap, 2 },
+  { "r_rws_find_unwrap", (DL_FUNC) &r_rws_find_unwrap, 2 },
   { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
   { "r_rws_maybe_shared", (DL_FUNC) &r_rws_maybe_shared, 1 },
   { "r_rws_same_promise", (DL_FUNC) &r_rws_same_promise, 3 },

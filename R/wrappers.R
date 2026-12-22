@@ -170,19 +170,7 @@ check_wrapper_class <- function(class) {
   .subset2(class, 1L)
 }
 
-# Called only for items written by a wrapper. A class of the same name
-# registered by a different package can have quite a different format.
+# For programs that embed rws 0.3.0 or earlier: see 'methods' above.
 find_unwrap <- function(class, package) {
-  # loads the package, which can register its wrappers when it is loaded
-  unwrap <- .Call(r_rws_package_unwrap, class, package)
-  if (!is.null(unwrap))
-    return(unwrap)
-
-  methods <- wrapper_registry$registered[[wrapper_index(class)]]
-  if (is.null(methods) || !identical(methods$package, package)) {
-    where <- if (nzchar(package)) paste0(" from package '", package, "'") else ""
-    stop("rws: no wrapper registered for class '", class, "'", where, call. = FALSE)
-  }
-
-  methods$unwrap
+  .Call(r_rws_find_unwrap, class, package)
 }

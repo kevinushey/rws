@@ -81,17 +81,20 @@ static void discard(const char* text, int length, int stream)
 #define CONS_LIMIT_ERROR "cons memory limit"
 
 /*
- * The reader asks the rws package for the method of a wrapped object that
- * no package declares one for (rws_find_unwrap() in src/rws-wrappers.c).
- * The package is not installed here, where its namespace would load a
- * second copy of rws's C code, so without this stand-in the reader rejects
- * any stream with wrapped objects before reading it. Its methods return
- * what a wrapped object holds.
+ * The reader looks in the rws package for the method of a wrapped object
+ * that no package declares one for (rws_find_unwrap() in
+ * src/rws-wrappers.c). The package is not installed here, where its
+ * namespace would load a second copy of rws's C code, so this stands in
+ * for it, with a method for the class of the wrapped objects in the
+ * fixtures that returns what one holds. A stream with any other class is
+ * rejected before the object is read.
  */
 #define STAND_IN_NAMESPACE \
   "local({" \
   "  ns <- new.env(parent = baseenv());" \
-  "  ns$find_unwrap <- function(class, package) function(x) x;" \
+  "  ns$wrapper_registry <- new.env(parent = emptyenv());" \
+  "  method <- list(package = '', wrap = identity, unwrap = identity);" \
+  "  ns$wrapper_registry$registered <- list(v1_square = method);" \
   "  .Internal(registerNamespace('rws', ns))" \
   "})"
 

@@ -3706,8 +3706,8 @@ static SEXP call_wrap(void* data)
   SEXP method = VECTOR_ELT(wrapper, RWS_WRAPPER_WRAP);
   const char* class = CHAR(STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), call->index));
 
-  /* of a package's declaration, which nothing has checked */
-  if (!Rf_isFunction(method) || !Rf_isFunction(VECTOR_ELT(wrapper, RWS_WRAPPER_UNWRAP))) {
+  /* of a package's declaration */
+  if (method == R_NilValue || VECTOR_ELT(wrapper, RWS_WRAPPER_UNWRAP) == R_NilValue) {
     const char* package = CHAR(STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0));
     Rf_error("rws: the wrapper for class '%s' from package '%s' lacks a 'wrap' or 'unwrap' function", class, package);
   }
