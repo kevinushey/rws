@@ -121,9 +121,10 @@ effects for each subject.
 
 Suppose we plot fuel economy against weight and horsepower. Both plots
 keep the same data frame. Save them together so rws can write the data
-once. Each separate call to
+once. Separate calls to
 [`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-would start a new record of which objects it had seen.
+would each write the data, since every call starts a new record of the
+objects it has seen.
 
 ``` r
 

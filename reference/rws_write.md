@@ -60,17 +60,19 @@ and `rws_write()` create a temporary file in the destination directory
 and rename it into place. The directory must be writable and, on POSIX,
 readable for the durability sync. If the file has other hard links,
 those names still refer to the old file. A save that fails or is
-interrupted before replacement leaves the existing file untouched. While
-it writes, a compressed save looks for an interrupt, such as Ctrl-C,
-without running R's event handlers, and an uncompressed save does not
-look. So an interrupt that a front end notes only through those
-handlers, as Rgui does for its Stop button, a limit set with
-[`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html), and an
-interrupt during an uncompressed save usually take effect only once the
-new file is in place. On POSIX, rws syncs the temporary file before
-replacement, then syncs the directory. If that last sync fails, it warns
-that the new file is in place but its survival after a crash is
-uncertain.
+interrupted before replacement leaves the existing file untouched.
+
+While it writes, a compressed save checks for an interrupt, such as
+Ctrl-C, without running R's event handlers. An uncompressed save does
+not check. Three kinds of interrupt therefore usually take effect only
+once the new file is in place: one that a front end records only through
+those handlers, as Rgui does for its Stop button; a limit set with
+[`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html); and any
+interrupt during an uncompressed save.
+
+On POSIX, rws syncs the temporary file before replacement, then syncs
+the directory. If that last sync fails, it warns that the new file is in
+place but its survival after a crash is uncertain.
 
 On Unix, both functions follow symbolic links, refuse to replace a
 read-only file and keep an existing file's read, write and execute
@@ -86,23 +88,35 @@ and `rws_write()` start again without compression, with the same file as
 their destination, and warn once the file is in place. Methods
 registered with
 [`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-can then run twice. Zstandard can also lack memory for a block, which is
-then stored as it is, without a warning.
+can then run twice. `rws_serialize()` does not start again. Zstandard
+can also lack memory for a block, which is then stored as it is, without
+a warning.
 
 An error from R's own allocations, such as reaching
 [`mem.maxVSize()`](https://rdrr.io/r/base/memlimits.html), ends the
-save, and `rws_serialize()` does not start again. All modes need memory
-for each distinct string and shared object, so a workspace with millions
-of them can still fail to save. The existing file is then left
-untouched.
+save. All modes need memory for each distinct string and shared object,
+so a workspace with millions of them can still fail to save. The
+existing file is then left untouched.
 
 ## Format compatibility
 
-The file format is stable from rws 0.3.0 on. This build reads and writes
-only format 1, even with compression off. It rejects other format
-versions, and does not support files or raw vectors from earlier
-development builds, even if their version is 1. The reader checks the
-header before restoring any workspace bindings.
+The file format is stable from rws 0.3.0 on. Files and raw vectors
+written by rws 0.3.0 or a later release, in any compression mode, will
+be readable by every release after the one that wrote them. This covers
+restored values and documented sharing and binding behavior on supported
+platforms. Objects that rely on R's own serialization, packages or
+registered wrappers still require compatible versions of those
+dependencies.
+
+The guarantee excludes development builds. A build older than 0.3.0
+wrote a format that this one may not read: files and raw vectors from
+those builds are not supported, even if their version is 1.
+
+This build reads and writes only format 1, even with compression off,
+and rejects other format versions. The reader checks the header before
+restoring any workspace bindings. An older reader can reject a newer
+format or an unknown required feature. Writers may change compression
+choices and produce different bytes for the same object.
 
 A file or raw vector must contain exactly one stream. Each stream ends
 with a 64-bit checksum (XXH64) of all of its bytes. Readers reject
@@ -113,23 +127,11 @@ decoded. A file is hashed as it is read and checked at the end, before
 assigns any bindings. The checksum detects accidental damage, such as an
 interrupted copy, not deliberate changes.
 
-Files and raw vectors written by rws 0.3.0 or a later release, in any
-compression mode, will be readable by every release after the one that
-wrote them. This covers restored values and documented sharing and
-binding behavior on supported platforms. It excludes development builds,
-and a build older than 0.3.0 wrote a format that this one may not read.
-Objects that rely on R's own serialization, packages or registered
-wrappers still require compatible versions of those dependencies.
-
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding to
 nearest: a build that evaluates expressions in extended precision does
 not write them and cannot read them. Use `compress = FALSE` to exchange
 files with such a build.
-
-An older reader can reject a newer format or an unknown required
-feature. Writers may change compression choices and produce different
-bytes for the same object.
 
 ## Compression
 
@@ -148,15 +150,16 @@ of a file or raw vector.
   samples numeric blocks to decide when to try storing differences
   between successive integers or aligning packed values to whole bytes.
   It looks for doubles produced by multiplying integers by a common
-  factor or dividing by a small integer, and for doubles that are all
-  single-precision floats, as read from netCDF files and rasters, which
-  it can store as 32-bit floats. For an array of such floats, it samples
-  whether a later dimension changes less than the first, and stores the
-  differences along it if so. It also tries grouping short numeric
-  vectors in lists of records. It looks for columns derived from earlier
-  columns, rows shared by data frames and selections of rows or columns
-  from an earlier matrix. On long columns it samples values to decide
-  when to try predictions from nearby values or earlier columns.
+  factor or dividing by a small integer. It also looks for doubles that
+  are all single-precision floats, as read from netCDF files and
+  rasters, which it can store as 32-bit floats. For an array of such
+  floats, it samples whether a later dimension changes less than the
+  first, and stores the differences along it if so. It tries grouping
+  short numeric vectors in lists of records. It looks for columns
+  derived from earlier columns, rows shared by data frames and
+  selections of rows or columns from an earlier matrix. On long columns
+  it samples values to decide when to try predictions from nearby values
+  or earlier columns.
 
 - `"compact"` compares encodings on each numeric block and tries
   additional methods, including linear prediction from earlier columns,
@@ -164,23 +167,10 @@ of a file or raw vector.
   data. It can take much longer to write and use more memory when
   writing and reading.
 
-The extra searches can cost time even when they save no space. With the
-balanced defaults, numeric prediction can use up to 4 MiB of column
-history when writing and 20 MiB when reading. In compact mode, the limit
-of 40 MiB for writing or reading already includes this history. In both
-modes, derived columns and selections can use another 72 MiB, or up to
-152 MiB when loading a file that refers beyond the first 24 MiB of a
-vector. A save copies this extra history only for columns written before
-it runs other code, such as a method registered with
-[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-or R's own serialization of a compiled function. A load copies it only
-from where it first gives something it has read to other code, such as
-an unwrap method or R's own unserialization of an object that refers to
-others, as a compiled function can.
-
-Compact mode can also code a column of a data frame from the columns
-before it. For that it copies recent vectors as it writes them, up to
-another 48 MiB. Reading a file that uses this takes as much.
+The extra searches can cost time even when they save no space. Savings
+depend on the data. The modes use Zstandard level 1. For eligible text
+and metadata, `"compact"` can also try level 6 with or without a text
+prefix. It keeps the smaller result.
 
 All three compressed modes can store the data of two independent vectors
 once if their types and bytes match. The vectors remain independent
@@ -194,18 +184,35 @@ store sorted rows and an index that restores the original order. This
 can save space in fitted models. Comparing the two layouts takes extra
 time even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value. For the QR matrix
-of a linear model, they can instead store the predictors it was computed
-from and repeat the computation when reading. Finding out how can take
-several times as long as the computation did.
+of a linear model, both modes can instead store the predictors it was
+computed from and repeat the computation when reading. Finding the steps
+of the computation can take several times as long as the computation
+did.
 
-Savings depend on the data. The modes use Zstandard level 1. For
-eligible text and metadata, `"compact"` can also try level 6 with or
-without a text prefix. It keeps the smaller result.
+Some searches keep a history of earlier columns, which takes memory.
+With the balanced defaults, numeric prediction can use up to 4 MiB of
+column history when writing and 20 MiB when reading. In compact mode,
+the limit of 40 MiB for writing or reading already includes this
+history. In both modes, derived columns and selections can use another
+72 MiB, or up to 152 MiB when loading a file that refers beyond the
+first 24 MiB of a vector. rws copies this extra history only when other
+code could change the vectors it refers to. A save copies it only for
+columns written before it runs other code, such as a method registered
+with
+[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
+or R's own serialization of a compiled function. A load copies it only
+from where it first gives something it has read to other code, such as
+an unwrap method or R's own unserialization of an object that refers to
+others, as a compiled function can.
+
+Compact mode can also code a column of a data frame from the columns
+before it. For that it copies recent vectors as it writes them, up to
+another 48 MiB. Reading a file that uses this takes as much.
 
 Readers detect compression automatically. Using `"none"` avoids features
 such as packed ratios and matrix row dictionaries. Repeated names,
 unnamed cells, attributes on binding cells and interrupted promises can
-still require features of a newer reader.
+still require features that an older reader lacks.
 
 ## Examples
 

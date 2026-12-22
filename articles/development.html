@@ -123,11 +123,11 @@ use
 </h2>
 <p>To check that files written under one version of R can be read under
 another, pass the home directories to the cross-version script. It
-installs the working tree for each R in a temporary library, writes a
-set of objects and a workspace under each in every compression mode, and
-reads every file under every R. A failure names the R that wrote the
-file, the R that read it and the compression mode. This tests the same
-rws source under different versions of R. To test files from older
+installs the working tree for each R in a temporary library. Under each
+R it writes a set of objects and a workspace in every compression mode,
+then it reads every file under every R. A failure names the R that wrote
+the file, the R that read it and the compression mode. This tests the
+same rws source under different versions of R. To test files from older
 versions of rws, see <a href="https://kevinushey.github.io/rws/articles/development.html#check-format-compatibility">Check
 format compatibility</a>.</p>
 <div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="ex">Rscript</span> tools/cross-version.R /opt/R/3.6.3/lib/R /opt/R/4.4.3/lib/R</span></code></pre></div>
@@ -147,19 +147,20 @@ workspaces in <code>tools/workspaces.R</code>.</p>
 <p>The script loads both builds into one R process and alternates
 between them. Each build writes a workspace to memory as a named list of
 its variables, in the order <code><a href="../reference/rws_save.html">rws_save()</a></code> writes them, and
-reads it back, so the comparison leaves out file I/O and the few bytes
-in which saved bindings differ from a list’s names. For each workspace
-and compression mode, the script reports the bytes written, the fastest
-write and read times, the extra write time per MiB saved and whether
-each build’s round trip is identical. A workspace that does not come
-back as it was written is saved in the working directory, with its bytes
-and what was read from them. The script then reads and writes it a
-second time, and reports what that gives
-(<code>tools/round-trip.R</code>). Some workspaces need packages or
-downloads, which the script names before it measures anything. To
-measure other inputs the same way, pass a file of the same form with
-<code>--definitions</code>. Add a workspace to
-<code>tools/workspaces.R</code> because people keep sessions like it,
+reads it back. The comparison therefore leaves out file I/O and the few
+bytes in which saved bindings differ from a list’s names. For each
+workspace and compression mode, the script reports the bytes written,
+the fastest write and read times, the extra write time per MiB saved and
+whether each build’s round trip is identical.</p>
+<p>A workspace that does not come back as it was written is saved in the
+working directory, with its bytes and what was read from them. The
+script then reads the bytes and writes the workspace a second time, and
+reports where that points: at the first read, at the first write or at a
+failure that repeats (<code>tools/round-trip.R</code>).</p>
+<p>Some workspaces need packages or downloads, which the script names
+before it measures anything. To measure other inputs the same way, pass
+a file of the same form with <code>--definitions</code>. Add a workspace
+to <code>tools/workspaces.R</code> because people keep sessions like it,
 not because a change does well on it.</p>
 </div>
 <div class="section level2">
@@ -227,7 +228,7 @@ checks them against the object definitions in
 writer commit and checksum. <code>99b72ef</code>, the commit that set
 the version to 0.3.0, wrote all of them with R 4.6.1,
 <code>aarch64-apple-darwin23</code> and <code>en_US.UTF-8</code>.</p>
-<p>Never write a checked-in file again: it is what rws 0.3.0 wrote, and
+<p>Never regenerate a checked-in file: it is what rws 0.3.0 wrote, and
 the promise is that later releases read it. A later writer adds files
 beside these, as described below.</p>
 <p>After installing the package under test, run the compatibility and
@@ -336,9 +337,9 @@ passes each input to <code><a href="../reference/rws_write.html">rws_unserialize
 clean rejection. A crash, a hang, running out of memory, a leak or a
 report from AddressSanitizer or UndefinedBehaviorSanitizer is a failure.
 So is an object that contains itself other than through an environment,
-external pointer or weak reference, and so is taking R past 4 million
-cons cells (<code>CONS_LIMIT</code> in the fuzzer), as a reader that
-allocates cells before reading them does (#340). The mutator in
+external pointer or weak reference. So is an input that takes R past 4
+million cons cells (<code>CONS_LIMIT</code> in the fuzzer), as a reader
+that allocates cells before reading them does (#340). The mutator in
 <code>tests/fuzz/mutator.c</code> also changes what a compressed block
 decodes to and compresses the block again, so that mutations get past
 Zstandard to the decoders behind it.</p>
@@ -362,25 +363,27 @@ command.</p>
 <span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 <span class="dt">\</span></span>
 <span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>  run_fuzzer unserialize <span class="at">-max_total_time</span><span class="op">=</span>600</span></code></pre></div>
 <p><code>SANITIZER=undefined</code> builds the fuzzer with
-UndefinedBehaviorSanitizer instead. The fuzzer writes an input that
-fails to <code>build/fuzz</code>. The workflow uploads one as the
+UndefinedBehaviorSanitizer instead. The fuzzer writes a failing input to
+<code>build/fuzz</code>. The workflow uploads one as the
 <code>address-artifacts</code> or <code>undefined-artifacts</code>
 artifact of its run. To reproduce a failure, pass the input as
 <code>/testcase</code>.</p>
 <div class="sourceCode" id="cb10"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz/crash-1234:/testcase"</span> <span class="dt">\</span></span>
 <span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize</span></code></pre></div>
 <p>When the fuzzer finds a bug, add the input to
-<code>tests/fixtures/fuzz/</code> with the fix, named after its issue as
-the files there are. A finding on an input that the reader handles
-correctly is a bug in the fuzzer: fix the fuzzer, and add the input to
-<code>tests/fixtures/fuzz/accepted/</code>. The fuzzer starts from the
-inputs in both, before anything else, so the same mistake would fail at
-once.</p>
+<code>tests/fixtures/fuzz/</code> with the fix, named after its issue
+like the files already there. A finding on an input that the reader
+handles correctly is a bug in the fuzzer: fix the fuzzer, and add the
+input to <code>tests/fixtures/fuzz/accepted/</code>. The fuzzer starts
+from the inputs in both directories before anything else, so the same
+mistake would fail at once.</p>
 <p><code>tests/suite/test-fuzz-findings.R</code> checks that the reader
-rejects the first kind, each with a digest of its own bytes, and reads
-the second. These inputs are bytes of the format as it was when they
-were added: a change to the format makes the test name the ones to write
-again, as a change to the digest did.</p>
+rejects each input of the first kind and reads each of the second. An
+input of the first kind must end with the digest of its own bytes, or
+the reader would reject it before reaching the bug it was made for.
+These inputs are bytes of the format as it was when they were added. If
+the format changes, the test names the ones to write again, as it did
+when the digest changed.</p>
 <p>rws reads some objects with R’s own serializer, so the fuzzer also
 reaches bugs in R. A finding whose stack is in R’s code below
 <code>R_Unserialize()</code> is one of those. If R has fixed it since

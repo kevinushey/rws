@@ -38,10 +38,10 @@ identical(coef(models$inline), coef(models$helper))
 To see the difference, compare what
 [`object.size()`](https://rdrr.io/r/utils/object.size.html) reports with
 the number of bytes rws writes. We’ll leave compression off so we can
-account for the bytes directly. For a large object, you can use
-`rws_write(..., compress = FALSE)` and
-[`file.size()`](https://rdrr.io/r/base/file.info.html) to make the same
-measurement without holding all the serialized bytes in memory.
+account for the bytes directly. For a large object, you can make the
+same measurement with `rws_write(..., compress = FALSE)` and
+[`file.size()`](https://rdrr.io/r/base/file.info.html), without holding
+all the serialized bytes in memory.
 
 ``` r
 
@@ -121,9 +121,10 @@ started.
 
 When saving a single object, rws records the global environment by name.
 A reference to it will lead to the global environment of the session
-that reads the file. Calling
+that reads the file. To save the contents of the global environment,
+call
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
-on the global environment explicitly saves its contents.
+on it.
 
 ## Check the smaller fit
 

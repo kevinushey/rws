@@ -69,11 +69,11 @@ SEXP save_and_load(SEXP target)
 ```
 
 Pass `NULL` in place of `&options` for uncompressed output with promises
-left unevaluated, the values a zeroed structure holds. The other values
-of `compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
-`RWS_COMPRESS_COMPACT`, the modes of `compress` in
-[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md).
-The library signals failures as R errors. See the [public
+left unevaluated, as a zeroed structure also gives. The other values of
+`compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
+`RWS_COMPRESS_COMPACT`, matching the modes of
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+in R. The library signals failures as R errors. See the [public
 header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
 
@@ -142,12 +142,12 @@ code can include them in any order.
 The target is static by default and supplies R’s headers and shared
 library when available.
 [FindR.cmake](https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake)
-uses the R in the home that the `R_HOME` CMake variable names, and fails
-if there is none there. Without that variable, it checks the `R_HOME`
+uses the R whose home the `R_HOME` CMake variable names, and fails if it
+finds none there. Without that variable, it checks the `R_HOME`
 environment variable, then `PATH`. To switch a build directory to
-another R, set `R_HOME` or `R_EXECUTABLE` again; R’s headers and library
-are then found again for it. A new `R_EXECUTABLE` given together with a
-new `R_HOME` wins, and to select that `R_HOME` later, give it again with
+another R, set `R_HOME` or `R_EXECUTABLE` again. R’s headers and library
+are then found again for that R. If you set both to new values,
+`R_EXECUTABLE` wins. To select that `R_HOME` later, pass it again with
 `-UR_EXECUTABLE`. You can also define your own `R::R` target before
 adding rws.
 

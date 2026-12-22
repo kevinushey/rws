@@ -100,9 +100,10 @@ reach.</p>
 <p>To see the difference, compare what <code><a href="https://rdrr.io/r/utils/object.size.html" class="external-link">object.size()</a></code>
 reports with the number of bytes rws writes. We’ll leave compression off
 so we can account for the bytes directly. For a large object, you can
-use <code>rws_write(..., compress = FALSE)</code> and
-<code><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.size()</a></code> to make the same measurement without holding
-all the serialized bytes in memory.</p>
+make the same measurement with
+<code>rws_write(..., compress = FALSE)</code> and
+<code><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.size()</a></code>, without holding all the serialized bytes in
+memory.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">x</span>, compress <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
@@ -156,8 +157,8 @@ its temporary vector. Defining <code>fit()</code> <em>inside</em>
 <code>pipeline()</code> would put us back where we started.</p>
 <p>When saving a single object, rws records the global environment by
 name. A reference to it will lead to the global environment of the
-session that reads the file. Calling <code><a href="../reference/rws_save.html">rws_save()</a></code> on the
-global environment explicitly saves its contents.</p>
+session that reads the file. To save the contents of the global
+environment, call <code><a href="../reference/rws_save.html">rws_save()</a></code> on it.</p>
 </div>
 <div class="section level2">
 <h2 id="check-the-smaller-fit">Check the smaller fit<a class="anchor" aria-label="anchor" href="#check-the-smaller-fit"></a>

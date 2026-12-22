@@ -36,7 +36,7 @@ In the table below
 - **sampled** means it tries the encoding when a quick sample suggests a
   saving.
 - **opt-in** means it skips the encoding unless the switch is `1`.
-- **indexes** means it does only in the index of a row dictionary.
+- **indexes** means it does so only in the index of a row dictionary.
 - **—** means the mode never tries it.
 
 Writes with `compress = FALSE` use none of these encodings. Each switch
@@ -102,25 +102,30 @@ hashes. The last column gives the header bits set by each encoding.
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
 
-A few switches depend on others. Transposed matrices use the history of
-equal payloads, so `RWS_DEDUP_PAYLOADS=0` turns both off. Group lookup
-needs the full prediction search, so trying it in balanced mode takes
-both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`. `RWS_MATRIX_ROWS=0`
-disables row dictionaries, including shared ones, and wide matrices. It
-leaves replayed QR matrices to `RWS_QR`. Set `RWS_SHARED_DICTIONARIES=0`
-to disable just sharing. Setting it to `1` keeps the one-column
-eligibility checks and the sample of 32 distinct values used to estimate
-overlap. `RWS_RECORDS=0` turns off both records and adjacent columns.
-`RWS_CONTEXTS=0` also turns off column steps, differences and
-reordering. Trying steps and differences in balanced mode takes
-`RWS_CONTEXTS=1`. Only compact mode tries reordering. Setting
-`RWS_DERIVED=0` disables differences and scattered changes. Set
-`RWS_CHANGES=0` to disable just scattered changes. `RWS_CHANGES=1` keeps
-the sample and the balanced mode size estimate. For the row
-dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries blocks of
-under two bits per element, which balanced mode otherwise skips. A build
-without exact IEEE 754 double division skips decimal prediction, the
-grid, per-element scales and replayed QR matrices.
+A few switches depend on others.
+
+- Transposed matrices use the history of equal payloads, so
+  `RWS_DEDUP_PAYLOADS=0` turns both off.
+- Group lookup needs the full prediction search, so trying it in
+  balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
+- `RWS_MATRIX_ROWS=0` disables row dictionaries, including shared ones,
+  and wide matrices. It leaves replayed QR matrices to `RWS_QR`. For the
+  row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
+  blocks of under two bits per element, which balanced mode otherwise
+  skips.
+- `RWS_SHARED_DICTIONARIES=0` disables just sharing. Setting it to `1`
+  keeps the one-column eligibility checks and the sample of 32 distinct
+  values used to estimate overlap.
+- `RWS_RECORDS=0` turns off both records and adjacent columns.
+- `RWS_CONTEXTS=0` also turns off column steps, differences and
+  reordering. Trying steps and differences in balanced mode takes
+  `RWS_CONTEXTS=1`. Only compact mode tries reordering.
+- `RWS_DERIVED=0` disables differences and scattered changes.
+  `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1` keeps
+  the sample and the balanced mode size estimate.
+
+A build without exact IEEE 754 double division skips decimal prediction,
+the grid, per-element scales and replayed QR matrices.
 
 ## What each encoding saved
 
@@ -293,12 +298,12 @@ at most one special bit pattern. It needs no column history. **Ordered
 doubles** store first or second differences of the bit patterns of
 nearly sorted doubles, treated as integers. **Float32 values** are
 blocks of doubles that are all single-precision floats, as read from
-netCDF files and rasters, but for one other value such as `NA`. Their
-32-bit patterns become keys in the order of the values. Balanced mode
-stores the differences between successive keys, and compact mode also
-tries the keys themselves. Each byte plane of the four gets its own
-Zstandard frame. Balanced writes of NOAA’s gridded temperatures came out
-2% to 33% smaller
+netCDF files and rasters, except for at most one other value such as
+`NA`. Their 32-bit patterns become keys in the order of the values.
+Balanced mode stores the differences between successive keys, and
+compact mode also tries the keys themselves. Each of the four byte
+planes gets its own Zstandard frame. Balanced writes of NOAA’s gridded
+temperatures came out 2% to 33% smaller
 ([float32.md](https://github.com/kevinushey/rws/blob/main/tools/float32.md)).
 In an array, both modes also sample whether differences from the key one
 stride back, along a later dimension, take fewer bits, and store those
@@ -355,11 +360,13 @@ radix** reads integers such as 1359 as hours and minutes, so that 1359
 and 1400 become consecutive. **Derived columns** predict a column as a
 quotient, a remainder or a linear function of an earlier one, or as the
 sum, difference or quotient of two earlier ones, such as fitted values
-from a response and residuals, or a rate from what it is a rate of. An
-array that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
-[`scale()`](https://rdrr.io/r/base/scale.html) made of an earlier one is
-that array less, or over, a table recycled along it, which is written
-ahead of the array. They store the XOR of the predicted and actual bits
+from a response and residuals, or a rate from its numerator and
+denominator. An array that
+[`sweep()`](https://rdrr.io/r/base/sweep.html) or
+[`scale()`](https://rdrr.io/r/base/scale.html) made from an earlier one
+equals that array minus, or divided by, a table recycled along it. The
+writer puts the table ahead of the array. Derived columns store the XOR
+of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
 **Scattered changes** use the same history to find an earlier integer or
 double vector that matches most of a block bit for bit. With at most one
@@ -386,9 +393,9 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 **Column contexts** code a column of a data frame from what the columns
 before it, and the row before, make likely: a unit that usually follows
 from the test, or a flag that usually follows from the visit. The
-column’s distinct values are written once, and each row is a number that
-an adaptive model of counts gives fewer bits the likelier it is. The
-reader keeps the same counts as it goes, so nothing of the model is
+column’s distinct values are written once. Each row is then a number, to
+which an adaptive model of counts gives fewer bits the likelier it is.
+The reader keeps the same counts as it goes, so nothing of the model is
 written. It suits columns of 1,024 to 2,097,152 rows: logical, integer
 and double columns of up to a quarter as many distinct values as rows,
 and character columns that take a local dictionary or have up to a
@@ -397,14 +404,14 @@ file that uses them loads more slowly. On the clinical trial tables of
 the benchmark, the file went from 1.77 MB to 0.78 MB, and loading took
 about twice as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
-**Column steps and differences** number such a column of whole numbers
-by its steps, or by its differences from an earlier column of as many
-rows, and code those: the times of a sorted event log, whose gaps take a
-few values, or the end of a visit, which is one of a few durations after
-its start. Integer columns qualify, and double columns of whole numbers
-of at most 2^52, such as dates and times in whole seconds. On the
-synthetic health records of the benchmark, the file went from 2.23 MB to
-1.97 MB, and loading took a third longer.
+**Column steps and differences** code such a column of whole numbers as
+its steps, or as its differences from an earlier column with the same
+number of rows. Examples are the times of a sorted event log, whose gaps
+take a few values, and the end of a visit, which is one of a few
+durations after its start. Integer columns qualify, and double columns
+of whole numbers of at most 2^52, such as dates and times in whole
+seconds. On the synthetic health records of the benchmark, the file went
+from 2.23 MB to 1.97 MB, and loading took a third longer.
 
 **Column order** lets the writer put a useful predictor first. For
 example, a flight’s arrival time can be easier to code after its
@@ -416,17 +423,19 @@ input order on disk.
 These encodings keep a bounded history of earlier columns on both sides:
 up to 20 MiB of keys for linear prediction and mixed radix, 24 MiB for
 derived columns and 48 MiB for row maps, which matrix selections share.
-A column counts no more than 24 MiB against either, but keeps up to 64
-MiB of itself for what follows from it, which a file that uses more than
-its first 24 MiB marks with bit 31. Derived columns can also use another
-24 MiB of columns written through row maps. Both sides leave the columns
-of the last three where they are. The writer copies those in its history
-only before it calls anything that could change them, such as R’s
-serializer for a compiled function. The reader copies them, and each
-later one as it reads it, once it gives something it has read to other
-code: an unwrap method, or R’s unserializer for an object that refers to
-others. Column contexts keep a copy of their own of the last 24 columns,
-at four bytes a row, within 48 MiB.
+A column counts no more than 24 MiB against either of the last two, but
+keeps up to 64 MiB of itself for what follows from it. A file that uses
+more than a column’s first 24 MiB sets bit 31. Derived columns can also
+use another 24 MiB of columns written through row maps.
+
+The histories of derived columns and row maps leave the columns where
+they are, on both sides. The writer copies those in its history only
+before it calls anything that could change them, such as R’s serializer
+for a compiled function. The reader copies them, and each later one as
+it reads it, once it gives something it has read to other code: an
+unwrap method, or R’s unserializer for an object that refers to others.
+Column contexts keep a copy of their own of the last 24 columns, at four
+bytes a row, within 48 MiB.
 
 ### Strings and text
 
@@ -448,7 +457,7 @@ quarter of its rows, if its indices are coded from their contexts.
 **String deltas** store references to earlier strings as small steps
 from the previous one, which suits a sorted subset of an earlier vector.
 The sample looks at 32 pairs of adjacent elements, so even fast mode
-takes it
+runs it
 ([string-deltas.md](https://github.com/kevinushey/rws/blob/main/tools/string-deltas.md)).
 **Timestamp strings** of the form `YYYY-MM-DD HH:MM:SS` can be written
 as integer seconds, counting every day as 86,400 seconds. The writer
@@ -509,12 +518,12 @@ every byte
 whose transpose has the same bytes
 ([matrix-transpose.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md)).
 **Matrix selections** store an integer or double matrix whose rows, or
-whose columns, are those of an earlier matrix as a bitmap or index of
-them, as a training set is of the data it was split from. The earlier
-matrix has to be at most 64 MiB and still in the history of row maps,
-which holds the last 32 integer or double vectors of at least 1,024
-elements within 48 MiB. On two of the benchmark’s workspaces they took
-31% and 35% off the file
+whose columns, are taken from an earlier matrix as a bitmap or index of
+them. A training set is such a selection of the data it was split from.
+The earlier matrix has to be at most 64 MiB and still in the history of
+row maps, which holds the last 32 integer or double vectors of at least
+1,024 elements within 48 MiB. On two of the benchmark’s workspaces they
+took 31% and 35% off the file
 ([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall integer
@@ -529,8 +538,7 @@ vectors draw from the same set of prices, for example. Each vector keeps
 its own index and adds any prices missing from the earlier dictionary.
 The writer measures the new index too, since each entry can take more
 bits. **Wide matrices** of at least two rows and 1,024 columns store
-each row as its own run of blocks, which takes bit 40 as well past 16
-rows
+each row as its own run of blocks. Past 16 rows this sets bit 40 as well
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
 **Replayed QR matrices** store the QR matrix of an

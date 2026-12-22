@@ -49,19 +49,18 @@ bytes for the bitmap and sets bits only for features the stream uses.
 This lets it finish the header after the last block without moving the
 payload. The versions of rws and R that wrote the stream follow the
 bitmap: a count of bytes, normally six, then the major, minor and patch
-numbers of rws and of R in one byte each. They are there for whoever has
-to work out where a file came from. The reader does not act on them, and
-skips any bytes after the six, so a later release can record more
-without a new format version. The native encoding name, when present,
-comes next.
+numbers of rws and of R in one byte each. They help someone work out
+where a file came from. The reader does not act on them, and skips any
+bytes after the six, so a later release can record more without a new
+format version. The native encoding name, when present, comes next.
 
 The reader accepts only version 1. It treats omitted high bytes of the
 bitmap as zero and rejects any unknown set bit before restoring
 bindings.
 
 The checksum is an XXH64 digest, which Zstandard already bundles. It
-covers what follows the bitmap first and the header up to the end of the
-bitmap last, because a writer to a file rewrites the bitmap after
+covers the bytes after the bitmap first and the header through the end
+of the bitmap last, because a file writer rewrites the bitmap after
 everything else. A reader checks a raw vector before decoding it. It
 hashes a file as it reads it, and checks the digest after the end
 marker.
@@ -151,9 +150,9 @@ To save a workspace,
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 lists all the names in the environment, including hidden ones, in sorted
 order. It moves data frames with 2 to 256 columns and at least 1,024
-rows to the front, longer before shorter, so that a smaller table can
-refer to the rows of a larger one it was selected from even when a model
-or plot holding its columns sorts first.
+rows to the front, longer before shorter. A smaller table can then refer
+to the rows of the larger one it was selected from, even when a model or
+plot holding its columns sorts first.
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 returns the names in sorted order. The writer uses one table of object
 IDs across all the bindings, so two data frames under different names
@@ -217,26 +216,26 @@ Feature bit 7 announces direct frame cells. Feature bit 6 announces
 shadowed bindings in a block of named variables.
 
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
-leaves the destination alone until it has read the end marker. Each
-visible binding is kept as what it is made of: its value, its active
-function, or its promise’s code and environment, with its flags. Their
-names go into a new environment, where a name that comes twice without
-being marked as shadowed is rejected. Each shadowed binding gets a
-temporary environment of its own, as above. Once the stream has ended,
-the reader checks that every binding can take the place of what the
-destination has, and only then makes them all in the destination and
-inserts the shadowed cells. A damaged value, trailing data or a locked
-binding that cannot be replaced leaves the destination as it was.
-Wrapper methods run during the read and see the destination as it was
-before the load.
+leaves the destination alone until it has read the end marker. Until
+then it keeps each visible binding as its parts: a value, an active
+function, or a promise’s code and environment, together with the
+binding’s flags. It collects the names in a new environment and rejects
+a name that occurs twice without being marked as shadowed. Each shadowed
+binding gets a temporary environment of its own, as above. Once the
+stream has ended, the reader checks that every binding can replace what
+the destination has. Only then does it create them all in the
+destination and insert the shadowed cells. A damaged value, trailing
+data or a locked binding that cannot be replaced leaves the destination
+as it was. Wrapper methods run during the read and see the destination
+as it was before the load.
 
-Past the checks, the assignments can stop partway only for want of
-memory, or in R 3.6. R 3.6 has no `R_removeVarFromFrame()`, so to make
-way for a binding of the other kind, active or ordinary, rws removes the
-old one by calling [`rm()`](https://rdrr.io/r/base/rm.html), and R code
-run there (a trace, for instance) can change the destination. After such
-a removal rws checks each later binding again and stops at the first
-that can no longer be assigned.
+After the checks, the assignments can stop partway only if memory runs
+out, or in R 3.6. R 3.6 has no `R_removeVarFromFrame()`, so to make way
+for a binding of the other kind, active or ordinary, rws removes the old
+one by calling [`rm()`](https://rdrr.io/r/base/rm.html). R code run
+there (a trace, for instance) can change the destination. After such a
+removal rws checks each later binding again and stops at the first that
+can no longer be assigned.
 
 An active binding normally stays unevaluated. There is an exception when
 R serializes compiled code or the private state of an ALTREP object. To
@@ -299,22 +298,22 @@ two paths lead to the same function.
 rws finds each of R’s functions by name in the running R, instead of
 linking against it. Most of them are in R’s C API. Where R has added an
 API function since R 3.6, rws uses it when the running R has it and
-falls back on the older function otherwise. Some fallbacks are made of
-R’s internals, which an older R must then have. `src/rws-compat.c` makes
+falls back on the older function otherwise. Some fallbacks use R’s
+internals, which an older R must then have. `src/rws-compat.c` makes
 these choices.
 
 Some of what R’s own serialization keeps is out of the API’s reach: the
 promise behind a delayed assignment, whether an argument was missing,
 the layout of an environment. For these rws uses R’s internals, which R
-doesn’t promise to keep exporting. From R 4.6 on, none is needed to
-start. A later R that drops one fails only for the objects that need it,
-with an error that names the internal and the kind of object:
+doesn’t promise to keep exporting. From R 4.6 on, rws needs none of them
+to start. If a later R drops one, rws fails only for the objects that
+need it, with an error that names the internal and the kind of object:
 
     rws: R 4.8.0 does not have SETLEVELS, which rws needs for missing arguments
 
 Data frames, factors, matrices, lists and S4 objects of plain data need
-no internal, and nor does a workspace of them. ALTREP wrappers, code and
-environments do:
+no internal, and neither does a workspace of them. ALTREP wrappers, code
+and environments do:
 
 | Internal | What needs it |
 |----|----|
@@ -332,14 +331,14 @@ environments do:
 
 More have stand-ins. Without `R_tryWrap`, the reader copies the data of
 an ALTREP wrapper instead of sharing it, as it does for a list before R
-4.4.0, which has the first wrappers for lists. So the writer puts a
-wrapper reached from inside the list it wraps around a twin of the list.
-A copy of the list itself would miss the elements not yet read. Without
-`utf8locale`, rws asks R for the name of the native encoding. Without
-`R_interrupts_pending` and `R_interrupts_suspended`, and `UserBreak` on
-Windows, the writer looks for an interrupt as R’s own loops do, running
-R’s event handlers, and each look is then a callback (see “Temporary
-storage” below).
+4.4.0, which has the first wrappers for lists. A wrapper can be reached
+from inside the list it wraps, and a copy of that list would miss the
+elements not yet read. So the writer puts such a wrapper around a twin
+of the list. Without `utf8locale`, rws asks R for the name of the native
+encoding. Without `R_interrupts_pending` and `R_interrupts_suspended`,
+and `UserBreak` on Windows, the writer checks for an interrupt as R’s
+own loops do, running R’s event handlers, and each check is then a
+callback (see “Temporary storage” below).
 
 ## Saving memory
 
@@ -375,15 +374,16 @@ same object. R code can run during a write: a wrapper method, an ALTREP
 method, or R code that handles an interrupt and lets the write go on. If
 that code drops an object that already has an ID, R can give its address
 to a new object, which the table would then take for the old one. So
-before each callback the writer holds the objects and strings that have
-been given IDs since the previous one, as R’s serializer holds every
-object in its reference table. An object whose ID comes after its
-contents, such as an environment after its enclosure, is held from when
-the writer reaches it. The writer also holds what it is in the middle of
-writing, whether or not it has an ID, or R code could drop a vector
-whose data the writer is still reading. When the write ends, it releases
-them and lowers their reference counts again, so that the next write
-sees the same owners as this one.
+before each callback the writer holds a reference to the objects and
+strings that have been given IDs since the previous one, which keeps R
+from collecting them. R’s serializer likewise holds every object in its
+reference table. An object whose ID comes after its contents, such as an
+environment after its enclosure, is held from when the writer reaches
+it. The writer also holds what it is in the middle of writing, whether
+or not it has an ID, or R code could drop a vector whose data the writer
+is still reading. When the write ends, it releases them and lowers their
+reference counts again, so that the next write sees the same owners as
+this one.
 
 The writer keeps a list of what it has to hold at the next callback. For
 strings, which can number in the millions, the list stops growing at
@@ -483,18 +483,18 @@ borrowed spans into intermediate storage so a callback cannot change or
 release their data. Spans still borrowed at commit are copied directly
 into the result.
 
-When it compresses, the writer looks for an interrupt once 16 MiB have
-gone through it since its last look, but it can put a look off until it
-is done with the vector it is writing and its histories. An uncompressed
-write does not look. To look, it reads the flags in which R notes an
-interrupt, without running R’s event handlers first as
-`R_CheckUserInterrupt()` does: they can run R code, and every look would
-then be a callback that copies what is borrowed so far. A look is a
-callback only when it finds an interrupt, since R code that handles one
-can resume the write. Ctrl-C in a terminal notes an interrupt in those
-flags, and so do RStudio and Positron, from outside R’s event loop. What
-a look misses is an interrupt that only an event handler notes, as Rgui
-does for its Stop button, and the time limits of
+When it compresses, the writer checks for an interrupt once 16 MiB have
+gone through it since its last check, but it can put a check off until
+it is done with the vector it is writing and its histories. An
+uncompressed write does not check. A check reads the flags in which R
+records an interrupt. It does not run R’s event handlers first, as
+`R_CheckUserInterrupt()` does: they can run R code, and every check
+would then be a callback that copies what is borrowed so far. A check is
+a callback only when it finds an interrupt, since R code that handles
+one can resume the write. Ctrl-C in a terminal sets those flags, and so
+do RStudio and Positron, from outside R’s event loop. A check misses an
+interrupt that only an event handler records, as Rgui does for its Stop
+button, and the time limits of
 [`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html). The reader
 still calls `R_CheckUserInterrupt()`.
 
@@ -629,9 +629,9 @@ Compact mode can also try a larger dictionary for each region of the
 column. It compresses the first region with and without that dictionary
 and keeps the smaller result. A second trial, on the next eligible
 region, decides whether the rest of the column goes on with
-dictionaries. In it the references without a dictionary are compressed
-against those of the first trial, as a model of what one region written
-that way gives the next.
+dictionaries. That trial compresses the references without a dictionary
+against those of the first trial, to model what one region written that
+way gives the next.
 
 When the dictionary fits, a second pass writes the indices one block at
 a time, using the same compression as for integers. This extra pass can
@@ -815,7 +815,7 @@ that
 trial](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text).
 An ineligible block without a filter clears the writer’s history. One
 with a filter, such as packed numbers or the index of a string
-dictionary, is left out of the history, which goes on after it. The
+dictionary, is left out of the history, which continues after it. The
 writer uses the dictionary only if it saves space after counting the
 four bytes for the prefix length. The reader keeps this history only for
 streams that use it.
@@ -823,9 +823,9 @@ streams that use it.
 A vector can have several possible layouts. The writer measures their
 sizes one block at a time and writes the chosen layout once. Measuring
 leaves the stream’s version flags, text prefix, block totals and
-interrupt count alone. Often every rival loses to the ordinary blocks,
-which were compressed in full to measure them. The writer keeps those
-blocks, up to 64 MiB for one vector, and writes them instead of
+interrupt count alone. Often every other layout loses to the ordinary
+blocks, which were compressed in full to measure them. The writer keeps
+those blocks, up to 64 MiB for one vector, and writes them instead of
 compressing the vector again. Blocks that are stored unchanged stay in
 the vector until then. A callback into R discards what was kept, since
 it can change the vector. For a proposed split of one block, the writer
@@ -858,9 +858,10 @@ ordinary vector. Before inspecting ALTREP metadata such as a class or
 namespace spec, calling a registered wrapper, invoking R’s serializer or
 handling an interrupt, the writer copies any candidates it still
 borrows. It can then compare against their original bytes even if the
-callback changes a vector. It copies the keys of derived columns and of
-row maps then too, and leaves them in their vectors until then. All
-modes finish copying any blocks still waiting on the original data.
+callback changes a vector. It also copies the keys of derived columns
+and of row maps at that point, having left them in their vectors until
+then. All modes finish copying any blocks still waiting on the original
+data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
@@ -869,15 +870,16 @@ object references add no entries. A whole-payload reference adds none
 either, except to the two histories of keys that later columns are coded
 from. Each keeps and evicts its keys by its own rules, and the bytes a
 reference repeats have often left both by then. A referenced integer or
-double vector of at least 1,024 elements, transposed or not, is the next
-key of the column history, which linear and mixed-radix blocks take
-their keys from. A referenced logical, integer or double vector of 1,024
-to 2,097,152 elements, transposed or not, is the next key of the context
-history, which columns coded from their contexts take their keys from.
-The writer adds the key whenever it tries context coding, and the reader
-for every file that sets bit 43. Ordinary string dictionary indices
-supply lookup and column keys one block at a time. The writer finishes
-updating the histories before running a deferred interrupt check.
+double vector of at least 1,024 elements, transposed or not, becomes the
+next key of the column history, from which linear and mixed-radix blocks
+take their keys. A referenced logical, integer or double vector of 1,024
+to 2,097,152 elements, transposed or not, becomes the next key of the
+context history, from which columns coded from their contexts take their
+keys. The writer adds the key whenever it tries context coding, and the
+reader for every file that sets bit 43. Ordinary string dictionary
+indices supply lookup and column keys one block at a time. The writer
+finishes updating the histories before running a deferred interrupt
+check.
 
 On a match, the writer records the slot number in one byte. The reader
 copies those bytes into a new vector and reads its own attributes. The
@@ -893,17 +895,17 @@ new vector. If a stream uses only transposed references, the reader
 needs copies only of integer and double payloads with attributes. Set
 `RWS_TRANSPOSE=0` to skip this search.
 
-In balanced and compact modes an integer or double matrix can also be
-rows, or columns, of an earlier matrix with the same number of columns,
-or of rows. The writer looks for one among the keys of row maps, newest
-first. It hashes the first element of every row, or the first eight of
-every column, and only where each of those is found in the candidate
-does it hash and match whole lines, for at most four candidates. It
-verifies every byte, and writes the slot and a bitmap or the number of
-each line only if they take less than the matrix’s ordinary blocks. The
-reader copies the lines into a new vector, which enters the histories as
-a literal on both sides. Set `RWS_MATRIX_SELECTIONS=0` to skip this
-search.
+In balanced and compact modes, an integer or double matrix can also be a
+selection of the rows of an earlier matrix with the same number of
+columns, or of the columns of one with the same number of rows. The
+writer looks for such a matrix among the keys of row maps, newest first.
+It hashes the first element of every row, or the first eight of every
+column. Only where the candidate has each of those does it hash and
+match whole lines, for at most four candidates. It verifies every byte,
+and writes the slot and a bitmap or the number of each line only if they
+take less space than the matrix’s ordinary blocks. The reader copies the
+lines into a new vector, which enters the histories as a literal on both
+sides. Set `RWS_MATRIX_SELECTIONS=0` to skip this search.
 
 ## Choosing what to measure
 

@@ -124,12 +124,12 @@ The return value is a character vector of the names loaded into
 <span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
 <span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Pass <code>NULL</code> in place of <code>&amp;options</code> for
-uncompressed output with promises left unevaluated, the values a zeroed
-structure holds. The other values of <code>compress</code> are
+uncompressed output with promises left unevaluated, as a zeroed
+structure also gives. The other values of <code>compress</code> are
 <code>RWS_COMPRESS_NONE</code>, <code>RWS_COMPRESS_FAST</code> and
-<code>RWS_COMPRESS_COMPACT</code>, the modes of <code>compress</code> in
-<code><a href="../reference/rws_save.html">rws_save()</a></code>. The library signals failures as R errors. See
-the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public
+<code>RWS_COMPRESS_COMPACT</code>, matching the modes of
+<code><a href="../reference/rws_save.html">rws_save()</a></code> in R. The library signals failures as R errors.
+See the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public
 header</a> for the full C API.</p>
 <div class="section level3">
 <h3 id="retry-a-failed-save">Retry a failed save<a class="anchor" aria-label="anchor" href="#retry-a-failed-save"></a>
@@ -185,16 +185,15 @@ before any of R’s own headers, which that compiler does not otherwise
 accept as C. C++ code can include them in any order.</p>
 <p>The target is static by default and supplies R’s headers and shared
 library when available. <a href="https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake" class="external-link">FindR.cmake</a>
-uses the R in the home that the <code>R_HOME</code> CMake variable
-names, and fails if there is none there. Without that variable, it
-checks the <code>R_HOME</code> environment variable, then
-<code>PATH</code>. To switch a build directory to another R, set
-<code>R_HOME</code> or <code>R_EXECUTABLE</code> again; R’s headers and
-library are then found again for it. A new <code>R_EXECUTABLE</code>
-given together with a new <code>R_HOME</code> wins, and to select that
-<code>R_HOME</code> later, give it again with
-<code>-UR_EXECUTABLE</code>. You can also define your own
-<code>R::R</code> target before adding rws.</p>
+uses the R whose home the <code>R_HOME</code> CMake variable names, and
+fails if it finds none there. Without that variable, it checks the
+<code>R_HOME</code> environment variable, then <code>PATH</code>. To
+switch a build directory to another R, set <code>R_HOME</code> or
+<code>R_EXECUTABLE</code> again. R’s headers and library are then found
+again for that R. If you set both to new values,
+<code>R_EXECUTABLE</code> wins. To select that <code>R_HOME</code>
+later, pass it again with <code>-UR_EXECUTABLE</code>. You can also
+define your own <code>R::R</code> target before adding rws.</p>
 <p>The <a href="https://github.com/kevinushey/rws/blob/main/tests/embed/run-embed.cmake" class="external-link">embedding
 test</a> shows how to select an R installation on Linux, macOS and
 Windows.</p>
