@@ -631,6 +631,20 @@ under_valgrind <- function() {
   grepl("vgpreload", Sys.getenv("LD_PRELOAD"), fixed = TRUE)
 }
 
+# Whether SIGINT interrupts this process. One that a script starts with '&'
+# ignores it from the start, which R leaves as it is.
+takes_sigint <- function() {
+  tryCatch(
+    {
+      tools::pskill(Sys.getpid(), tools::SIGINT)
+      # far longer than a signal to oneself takes, and cut short by it
+      Sys.sleep(1)
+      FALSE
+    },
+    interrupt = function(condition) TRUE
+  )
+}
+
 # Writing to memory and writing to a file take different ways through a
 # writer, and have to come to the same bytes.
 expect_serialized_as_written <- function(x, compress = FALSE) {
