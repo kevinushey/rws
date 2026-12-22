@@ -495,6 +495,47 @@ static SEXP r_rws_borrowed_size(SEXP object, SEXP compress)
   return Rf_ScalarReal(call.size);
 }
 
+typedef struct replay_call {
+  rws_writer writer;
+  SEXP object;
+} replay_call;
+
+static SEXP replay_body(void* data)
+{
+  replay_call* call = data;
+  rws_writer* w = &call->writer;
+
+  rws_writer_open_memory(w);
+  rws_write_header(w, RWS_CONTENT_OBJECT);
+  rws_write_object(w, call->object);
+  rws_put_u8(w, RWS_END);
+
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
+  SET_VECTOR_ELT(result, 1, Rf_ScalarReal((double) w->measured.replayed));
+  UNPROTECT(1);
+  return result;
+}
+
+static void replay_cleanup(void* data, Rboolean jump)
+{
+  replay_call* call = data;
+  rws_writer_close(&call->writer);
+}
+
+/* What rws_serialize() makes of an object, and how many bytes of its
+   vectors it wrote as the blocks that measuring them had made. With
+   'again', it makes every block again instead. */
+static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP again)
+{
+  replay_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  call.writer.measured.disabled = Rf_asLogical(again) == TRUE;
+  rws_set_policy(&call.writer, as_compression(compress));
+  return R_UnwindProtect(replay_body, &call, replay_cleanup, &call, NULL);
+}
+
 /* How many bytes of an object's vectors rws_serialize() copies to compare
    later vectors with, rather than leave them where they are until it is
    done; see rws_histories. */
@@ -982,6 +1023,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
+  { "r_rws_replayed", (DL_FUNC) &r_rws_replayed, 3 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
   { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },

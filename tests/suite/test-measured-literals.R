@@ -1,0 +1,70 @@
+# A literal whose blocks were all measured for a layout that then lost is
+# written as those blocks: see rws_measured. The bytes must be those of a
+# writer that makes every block again.
+
+# How many bytes of the vectors of 'x' are written as measured blocks, once
+# the bytes are checked against those of a writer that measures and forgets.
+replayed_size <- function(x, compress) {
+  replayed <- .Call(rws:::r_rws_replayed, x, compress, FALSE)
+  again <- .Call(rws:::r_rws_replayed, x, compress, TRUE)
+  expect_identical(again[[2L]], 0)
+  # not expect_identical(), which would print megabytes of bytes that differ
+  expect_true(identical(replayed[[1L]], again[[1L]]))
+  expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
+  expect_identical(rws_unserialize(replayed[[1L]]), x)
+  replayed[[2L]]
+}
+
+test_that("columns that lose a context trial are written as their measured blocks", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 100000L
+  x <- data.frame(
+    group = sample.int(50L, n, TRUE),
+    integer = sample.int(2000L, n, TRUE),
+    double = as.numeric(sample.int(3000L, n, TRUE))
+  )
+  expect_identical(replayed_size(x, "compact"), 16 * n)
+  expect_identical(replayed_size(x, "fast"), 0)
+  replayed_size(x, "balanced")
+})
+
+test_that("measured blocks keep their predictors, constants and features", {
+  scope_envvars(compression_switches)
+  set.seed(2)
+  n <- 100000L
+  a <- round(rnorm(n), 2)
+  b <- round(rnorm(n), 2)
+  # the sum is derived from the others, and the last block of each is short
+  expect_gt(replayed_size(data.frame(a = a, b = b, sum = a + b), "compact"), 0)
+
+  constant <- data.frame(
+    group = sample.int(50L, n, TRUE),
+    x = c(rep(7L, 65536L), sample.int(3000L, n - 65536L, TRUE))
+  )
+  expect_gt(replayed_size(constant, "compact"), 0)
+
+  m <- matrix(rnorm(40000), 4000)
+  terms <- cbind(1, a, b)[1:5000, ]
+  for (mode in c("balanced", "compact")) {
+    replayed_size(list(m, scale(m)), mode)
+    replayed_size(list(terms, qr(terms)), mode)
+  }
+})
+
+test_that("measured blocks borrow what they leave as it is", {
+  scope_envvars(compression_switches)
+  set.seed(91)
+  # repeats for a dictionary to be tried. Half of the one block packs, and a split leaves the other half alone
+  x <- c(as.numeric(sample.int(20000L, 16384L, TRUE)), random_doubles(16384L))
+  for (mode in c("balanced", "compact")) {
+    expect_identical(replayed_size(x, mode), 2^18)
+    expect_identical(borrowed_size(x, mode), 2^17)
+  }
+
+  # a file takes the same bytes, without borrowing
+  path <- tempfile()
+  on.exit(unlink(path))
+  rws_write(x, path)
+  expect_true(identical(readBin(path, "raw", file.size(path)), rws_serialize(x)))
+})

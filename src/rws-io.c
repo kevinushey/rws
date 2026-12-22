@@ -729,6 +729,9 @@ void rws_writer_before_callback(rws_writer* w)
   pin(&w->pinned_objects);
   pin_strings(w);
 
+  /* measured blocks are of the vector as it is now */
+  w->measured.complete = false;
+
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories);
@@ -1056,6 +1059,8 @@ void rws_writer_close(rws_writer* w)
   free(w->temp_path);
   rws_free_histories(&w->histories);
   free_workspace(&w->workspace);
+  free(w->measured.bytes);
+  free(w->measured.spans);
   free(w->records);
   free(w->scratch);
   free(w->plan);
