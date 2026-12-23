@@ -25,12 +25,15 @@ test_that("a workspace is saved with the values of its promises", {
 })
 
 test_that("a dataset from data() outlives its package's files", {
-  # as data() leaves one: a promise to read a lazy-load database
+  # as data() leaves one: a promise to read a lazy-load database. Another
+  # session writes the database, as one does when a package is installed:
+  # R keeps the compressor that it writes one with for as long as it runs,
+  # in a block that valgrind reports as possibly lost (#627).
   dir <- tempfile()
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
   database <- file.path(dir, "Rdata")
-  tools:::makeLazyLoadDB(list2env(list(things = letters)), database)
+  in_fresh_session(tools:::makeLazyLoadDB(list2env(list(things = letters)), file), database)
   attach_promise <- function() {
     workspace <- new.env()
     lazyLoad(database, workspace)
