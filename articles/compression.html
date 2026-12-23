@@ -267,6 +267,13 @@ operations in the QR factorization. Weighted fits and <code><a href="https://rdr
 fits with many columns can reach that limit. Interrupting the save ends
 the search. Set the environment variable <code>RWS_QR=0</code> to skip
 it.</p>
+<p>A fit of <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> also keeps its effects and residuals,
+which R computed from the response and the QR matrix. Compact mode can
+store the scalars of that computation, one for each coefficient, and
+compute the two vectors again when reading. If R used OpenBLAS or
+Accelerate for the fit, only the effects are stored this way. Set
+<code>RWS_FIT=0</code> to skip it, or <code>RWS_FIT=1</code> to have
+balanced mode do the same.</p>
 </div>
 <div class="section level2">
 <h2 id="measure-file-size-and-time">Measure file size and time<a class="anchor" aria-label="anchor" href="#measure-file-size-and-time"></a>

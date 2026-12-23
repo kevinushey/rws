@@ -560,6 +560,14 @@ exceptions</td>
 <td align="left"><code>RWS_QR</code></td>
 <td align="right">42</td>
 </tr>
+<tr class="even">
+<td align="left">Replayed fit vectors</td>
+<td align="center">—</td>
+<td align="center">opt-in</td>
+<td align="center">yes</td>
+<td align="left"><code>RWS_FIT</code></td>
+<td align="right">49, 51</td>
+</tr>
 </tbody>
 </table>
 <p>A few switches depend on others.</p>
@@ -585,7 +593,9 @@ columns.</li>
 <li>
 <code>RWS_CONTEXTS=0</code> also turns off column steps, differences
 and reordering. Trying steps and differences in balanced mode takes
-<code>RWS_CONTEXTS=1</code>. Only compact mode tries reordering.</li>
+<code>RWS_CONTEXTS=1</code>. Only compact mode tries reordering the
+columns of a data frame. The elements of a fit are reordered by
+<code>RWS_FIT</code> alone.</li>
 <li>
 <code>RWS_DERIVED=0</code> disables differences, missing terms and
 scattered changes. <code>RWS_MISSING_TERMS=0</code> disables just
@@ -594,7 +604,8 @@ changes. <code>RWS_CHANGES=1</code> keeps the sample and the balanced
 mode size estimate.</li>
 </ul>
 <p>A build without exact IEEE 754 double division skips decimal
-prediction, the grid, per-element scales and replayed QR matrices.</p>
+prediction, the grid, per-element scales, replayed QR matrices and
+replayed fit vectors.</p>
 </div>
 <div class="section level2">
 <h2 id="what-each-encoding-saved">What each encoding saved<a class="anchor" aria-label="anchor" href="#what-each-encoding-saved"></a>
@@ -1445,7 +1456,10 @@ first. For example, a flight’s arrival time can be easier to code after
 its scheduled time and delay. A sample can also suggest bringing related
 columns closer together in a wide table. The reader puts each column in
 its original position as it goes. Set <code>RWS_COLUMN_ORDER=0</code> to
-keep the input order on disk.</p>
+keep the input order on disk. That is the order of the columns of a data
+frame. Replayed fit vectors write the elements of a fit in another order
+with the same marker, whatever these two settings are, and
+<code>RWS_FIT=0</code> keeps the fit in its own order.</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix, 24
 MiB for derived columns and 48 MiB for row maps, which matrix selections
@@ -1570,6 +1584,17 @@ another computer. After applying the corrections, the reader checks the
 entire matrix against a checksum of the original and stops with an error
 on a mismatch. Finding the multipliers can take many times as long as
 the original factorization. Interrupting the save ends the search (<a href="https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md" class="external-link">qr-replay.md</a>).</p>
+<p><strong>Replayed fit vectors</strong> store the <code>effects</code>
+and the <code>residuals</code> of an <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> fit as a scalar
+for each step of the computation that R made them with, from the
+response and the QR matrix of the same fit. Each names those by where
+they are in the fit, and the writer puts them ahead of the two vectors,
+as it moves the columns of a data frame (bit 49). The reader runs the
+steps again and checks a hash of each vector. On the flight analysis in
+the benchmark, the four vectors of its two linear models were most of
+what compact mode had left: the file went from 8.1 MB to 2.7 MB. Where
+OpenBLAS or Accelerate computed the fit, only the effects are replayed
+(<a href="https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md" class="external-link">fit-replay.md</a>).</p>
 </div>
 </div>
 <div class="section level2">
@@ -1808,28 +1833,34 @@ al. 1979), which R’s <code>dqrdc2</code> adapts, run again from its
 input</td>
 </tr>
 <tr class="even">
+<td align="left">Replayed fit vectors</td>
+<td align="left">LINPACK’s <code>dqrsl</code> (Dongarra et al. 1979),
+which applies that factorization to a response, run again from its
+input</td>
+</tr>
+<tr class="odd">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Adjacent columns</td>
 <td align="left">Horizontal differencing in <a href="https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64" class="external-link">TIFF
 6.0, §14</a> and <a href="https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794" class="external-link">Polypress
 column groups</a>
 </td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Hexadecimal keys</td>
 <td align="left">The binary form of a UUID (Davis, Peabody and Leach
 2024)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Equal payloads</td>
 <td align="left">Storing each block once, identified by its content
 (Quinlan and Dorward 2002)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Zstandard, level 6 for text, text prefix</td>
 <td align="left">Zstandard and its dictionaries (Collet and Kucherawy
 2021)</td>

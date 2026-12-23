@@ -217,6 +217,14 @@ of arithmetic operations in the QR factorization. Weighted fits and
 reach that limit. Interrupting the save ends the search. Set the
 environment variable `RWS_QR=0` to skip it.
 
+A fit of [`lm()`](https://rdrr.io/r/stats/lm.html) also keeps its
+effects and residuals, which R computed from the response and the QR
+matrix. Compact mode can store the scalars of that computation, one for
+each coefficient, and compute the two vectors again when reading. If R
+used OpenBLAS or Accelerate for the fit, only the effects are stored
+this way. Set `RWS_FIT=0` to skip it, or `RWS_FIT=1` to have balanced
+mode do the same.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace
