@@ -920,6 +920,11 @@ typedef struct rws_fit {
   struct rws_fit* outer;
 } rws_fit;
 
+typedef struct rws_fit_source {
+  SEXP vector;
+  uint64_t hash;
+} rws_fit_source;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   /* What blocks of a dictionary's index are searched with; see
@@ -1012,12 +1017,13 @@ typedef struct rws_writer {
      it reads what is written next: see fit_unchanged(). */
   bool handed_over;
 
-  /* The XXH64 of what each vector that a fit can be replayed from had in
-     it as it went out, by where the vector is in 'fit_sources'; see
-     note_fit_source(). */
+  /* Each vector that a fit can be replayed from, by where it is in
+     'fit_sources', and the XXH64 of what it went out with for the first
+     'fit_hashed' of them: see note_fit_source(). */
   rws_table fit_sources;
-  uint64_t* fit_hashes;
-  size_t fit_hashes_capacity;
+  rws_fit_source* fit_kept;
+  size_t fit_kept_capacity;
+  size_t fit_hashed;
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;

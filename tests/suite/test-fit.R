@@ -330,6 +330,46 @@ test_that("a vector that other code changes while the fit is written is written 
   expect_true(same_bits(out$y, response) || same_bits(out$y, fit$y))
 })
 
+test_that("a response that went out before the fit is one that it is replayed from while it is the same", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+  response <- fit$y
+  vectors <- c("residuals", "effects")
+
+  input <- list(response, fit)
+  expect_identical(replays(input), c(1L, 1L))
+  out <- rws_unserialize(rws_serialize(input, "compact"))
+  expect_true(same_bits(out, input))
+  expect_true(same_object(out[[1L]], out[[2L]]$y))
+
+  # R code that ran in between and left it alone
+  input <- list(response, changing_when_written(numeric(100L)), fit)
+  expect_identical(replays(input), c(1L, 1L))
+  expect_true(same_bits(rws_unserialize(rws_serialize(input, "compact"))[[3L]], fit))
+
+  # R's serialization of the second element changes the response after it
+  # went out, to the one that the vectors of this fit follow from. A
+  # reader has the response as it went out, which they do not follow from.
+  before <- response + 0
+  after <- replace(before, 100L, -1)
+  steps <- seq_len(fit$rank)
+  other <- fit
+  other$effects <- fixture_reflect(after, fit$qr, steps)
+  other$residuals <- fixture_reflect(replace(other$effects, steps, 0), fit$qr, rev(steps))
+  expect_identical(replays(list(response, other)), c(0L, 0L))
+
+  input <- list(response, changing_when_written(response), other)
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(response[100L], -1)
+  expect_identical(replays(list(response, other)), c(1L, 1L))
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out[[1L]], before))
+  expect_true(same_object(out[[1L]], out[[3L]]$y))
+  expect_true(same_bits(out[[3L]][vectors], other[vectors]))
+})
+
 test_that("a processor without FMA instructions reads a fit whose steps were fused", {
   skip_if_not(replays_qr() && own_blas())
   scope_envvars(compression_switches)

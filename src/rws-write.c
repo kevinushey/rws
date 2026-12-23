@@ -586,26 +586,33 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
  * The effects and the residuals of a fit are replayed from other vectors
  * (see plan_fit()), which a reader has as they went out. One that went
  * out before the fit is reached can have been changed since, by R code
- * that ran in between. So what each one that has an id went out with is
- * kept, as a hash: 'size' bytes at 'data' are about to be written for 'x',
- * and nothing runs before they are.
+ * that ran in between. So each one that has an id is kept as it goes out,
+ * and the next callback takes the hash of what it has, which is what it
+ * went out with: see rws_writer_before_callback(). A save that runs no R
+ * code takes no hash. 'size' bytes at 'data' are about to be written for
+ * 'x', and nothing runs before they are.
  */
 static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size)
 {
   bool inserted;
   uint32_t* at = rws_table_insert(&w->fit_sources, x, &inserted);
-  if (inserted) {
-    *at = (uint32_t) (w->fit_sources.count - 1);
-    if (w->fit_sources.count > w->fit_hashes_capacity) {
-      size_t capacity = w->fit_hashes_capacity == 0 ? 64 : 2 * w->fit_hashes_capacity;
-      uint64_t* hashes = realloc(w->fit_hashes, capacity * sizeof(uint64_t));
-      if (hashes == NULL)
-        rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(uint64_t)));
-      w->fit_hashes = hashes;
-      w->fit_hashes_capacity = capacity;
-    }
+  if (!inserted) {
+    /* written again, after a callback or not */
+    if (*at < w->fit_hashed)
+      w->fit_kept[*at].hash = rws_hash_bytes(data, size);
+    return;
   }
-  w->fit_hashes[*at] = rws_hash_bytes(data, size);
+
+  *at = (uint32_t) (w->fit_sources.count - 1);
+  if (w->fit_sources.count > w->fit_kept_capacity) {
+    size_t capacity = w->fit_kept_capacity == 0 ? 64 : 2 * w->fit_kept_capacity;
+    rws_fit_source* kept = realloc(w->fit_kept, capacity * sizeof(rws_fit_source));
+    if (kept == NULL)
+      rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(rws_fit_source)));
+    w->fit_kept = kept;
+    w->fit_kept_capacity = capacity;
+  }
+  w->fit_kept[*at] = (rws_fit_source) { x, 0 };
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
@@ -649,8 +656,8 @@ static void write_atomic(
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
   bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
-  if (w->policy.try_fit && (tag & RWS_FLAG_SHARED) && elements == x && (kind == RWS_REAL || kind == RWS_INT) &&
-      n >= FIT_MIN_ROWS)
+  if (w->policy.try_fit && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) &&
+      (kind == RWS_REAL || kind == RWS_INT) && n >= FIT_MIN_ROWS)
     note_fit_source(w, x, data, size);
   if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n, track_payload);
@@ -2076,7 +2083,10 @@ static bool fit_source_kept(rws_writer* w, SEXP x, uint64_t hash)
     return true;
 
   uint32_t at;
-  return rws_table_get(&w->fit_sources, x, &at) && w->fit_hashes[at] == hash;
+  if (!rws_table_get(&w->fit_sources, x, &at))
+    return false;
+  /* no callback since it went out, or the same after those there were */
+  return at >= w->fit_hashed || w->fit_kept[at].hash == hash;
 }
 
 /* The element of the list that a place leads to, or NULL if the lists on
