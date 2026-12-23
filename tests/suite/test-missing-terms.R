@@ -99,15 +99,15 @@ test_that("a correction that is the marker, or stands for NA, keeps its bits", {
     y <- x[[1]] + x[[2]]
     y[seq(1L, 20000L, 11L)] <- NA
     at <- seq(5L, 20000L, 101L)
-    for (fill in list(NA, 0, quiet_na)) {
-      if (integer && is.na(fill))
-        fill <- NA_integer_
+    for (case in list(list(NA_real_, 0x27L), list(0, 0x17L), list(quiet_na, 0x37L))) {
+      fill <- case[[1]]
+      expected <- if (integer && is.na(fill)) 0x27L else case[[2]]
       y[is.na(x[[1]])] <- if (integer) as.integer(fill) else fill
       marked <- y
       marked[at] <- flip(y[at], marker[[typeof(y)]])
       if (!integer)
         marked[at + 1L] <- rep_len(specials, length(at))
-      expect_true(all(fills(c(x, list(marked))) %/% 16L > 0L))
+      expect_identical(fills(c(x, list(marked))), expected)
     }
   }
 })
@@ -174,6 +174,10 @@ test_that("fills have decoding examples and check their headers", {
   expect_error(rws_unserialize(block(0x23)), "invalid column transform")
   unmarked <- set_features(header, "missing_terms", value = FALSE)
   expect_error(rws_unserialize(block(0x27, bits = unmarked)), "invalid column transform")
+  no_sums <- set_features(header, "sums", value = FALSE)
+  expect_error(rws_unserialize(block(0x27, bits = no_sums)), "invalid column transform")
+  no_quotients <- set_features(header, "ratios", value = FALSE)
+  expect_error(rws_unserialize(block(0x2a, bits = no_quotients)), "invalid column transform")
   if (!packs_decimals()) {
     expect_error(rws_unserialize(block(0x27)), "cannot be read exactly")
     skip("no exact arithmetic")

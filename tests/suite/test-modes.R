@@ -411,7 +411,7 @@ test_that("compact enables every size optimization by default", {
   # repeat far apart. Without it, each switch still has to pay.
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
   for (option in names(cases)) {
-    if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION") && !packs_decimals())
+    if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
       next
     if (option %in% overlapping)
       Sys.setenv(RWS_MATRIX_ROWS = 0)
