@@ -10,16 +10,16 @@
  * R headers that embed.c includes.
  */
 
-#include <string.h>
-
 #ifdef _WIN32
 # include <windows.h>
 #else
 # ifndef _GNU_SOURCE
-#  define _GNU_SOURCE /* for RTLD_DEFAULT */
+#  define _GNU_SOURCE /* for RTLD_DEFAULT; ahead of every system header */
 # endif
 # include <dlfcn.h>
 #endif
+
+#include <string.h>
 
 #define RWS_NO_R_HEADERS
 #include "rws.h"
