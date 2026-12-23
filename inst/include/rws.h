@@ -5,7 +5,8 @@
  * rws: fast, sharing-preserving serialization of R workspaces.
  *
  * The library has to be initialized before any other function here is
- * called: see rws_init().
+ * called: see rws_init(). The two that report the library's version are
+ * the exception to this and to the next paragraph: see rws_version().
  *
  * Every function here must be called from the thread running R, and signals
  * failure as an R error (a longjmp). Resources owned by the library (open
@@ -30,14 +31,38 @@
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
- * that does not have R's headers either can declare the functions here
- * itself, with SEXP as a pointer to an incomplete type.
+ * that does not have R's headers either defines RWS_NO_R_HEADERS: see
+ * below.
  */
 
 #include <stddef.h>
 
-/* The library's own sources declare what they use of R: see src/rws-r.h. */
-#ifndef RWS_R_H
+/*
+ * R's headers
+ *
+ * The functions here take and return SEXP, R's pointer to an object, and
+ * this header includes R's <Rinternals.h> for it. A program that is built
+ * without R's headers, as one that loads R's library while it runs can
+ * be, defines RWS_NO_R_HEADERS before it includes this header:
+ *
+ *   #define RWS_NO_R_HEADERS
+ *   #include <rws.h>
+ *
+ * The header then includes nothing of R's. It declares SEXP as R does, as
+ * a pointer to a structure that is left incomplete, and leaves out
+ * rws_init(), which refers to a variable of R's: such a program has
+ * rws_init_with() and rws_init_from(). Everything else is the same. The
+ * library's own sources are built this way.
+ *
+ * Leave RWS_NO_R_HEADERS undefined in a file that includes R's headers.
+ * With both, SEXP is declared twice, which C11 and C++ allow and C99 does
+ * not.
+ */
+#ifdef RWS_NO_R_HEADERS
+
+typedef struct SEXPREC* SEXP;
+
+#else
 
 /*
  * Microsoft's C compiler rejects R's headers in two places: Rcomplex is a
@@ -78,10 +103,30 @@ extern "C" {
 #define RWS_VERSION_MINOR 3
 #define RWS_VERSION_PATCH 0
 
+/* The three as one number, to compare with rws_version(): 300 for 0.3.0. */
+#define RWS_VERSION (RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH)
+
 /* On-disk format read and written by this library. It is stable from
    rws 0.3.0 on: a release reads the files that earlier releases wrote,
    back to 0.3.0. */
 #define RWS_FORMAT_VERSION 1
+
+/*
+ * The macros above are fixed when a program is compiled: they describe
+ * this header. The library that the program runs with can be of another
+ * release, if it is a shared library or was built from other sources
+ * than this header. These two ask the library itself.
+ *
+ * Neither needs R. They can be called before the library is initialized
+ * and from any thread, and they signal no errors.
+ */
+
+/* The version of the library, as RWS_VERSION gives that of this header:
+   major * 10000 + minor * 100 + patch. */
+RWS_EXPORT int rws_version(void);
+
+/* The newest on-disk format that the library reads and writes. */
+RWS_EXPORT int rws_format_version(void);
 
 /*
  * Values of rws_write_options.compress, the modes of the R functions'
@@ -112,7 +157,8 @@ extern "C" {
  *   library, as long as the fields that the library does not have are
  *   zero. If one is not, the call is an R error: the caller asked for
  *   something that the library cannot do. The same goes for a flag that
- *   the library does not have.
+ *   the library does not have. rws_version() tells such a caller which
+ *   library it has before it asks.
  * - A 'size' that does not reach the end of 'size' itself is an R error,
  *   as for a structure that was only filled with zeros.
  *
@@ -239,7 +285,7 @@ RWS_EXPORT void rws_init_with(rws_lookup_fn lookup, void* data);
  */
 RWS_EXPORT void rws_init_from(const void* address);
 
-#ifndef RWS_R_H
+#ifndef RWS_NO_R_HEADERS
 
 /*
  * As rws_init_with(), for a program that is linked against R: names are

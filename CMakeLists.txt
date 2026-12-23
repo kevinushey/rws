@@ -95,6 +95,20 @@ option(RWS_BUILD_TESTS "Build the test that embeds R" ${_rws_is_top_level})
 
 if(RWS_BUILD_TESTS)
   enable_testing()
+
+  # Lets a test program that never starts R find R.dll. The GNU linker
+  # takes printf() from there for whatever it links against R, as it does
+  # for R's packages, and Windows then starts no such program without it.
+  # The path is the one of this configure step with R's directory ahead:
+  # adding to the one that ctest runs with takes CMake 3.22.
+  function(rws_test_finds_r_dll name)
+    if(WIN32 AND NOT MSVC)
+      file(TO_NATIVE_PATH "${R_HOME}/bin/x64" r_bin)
+      string(REPLACE ";" "\\;" path "${r_bin};$ENV{PATH}")
+      set_tests_properties("${name}" PROPERTIES ENVIRONMENT "PATH=${path}")
+    endif()
+  endfunction()
+
   add_subdirectory(tests/embed)
   add_subdirectory(tests/fuzz)
   add_subdirectory(tests/qr)

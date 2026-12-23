@@ -19,7 +19,8 @@ platform at run time.
 
 Initialize rws after starting R, with floating-point rounding set to
 nearest. Make all calls on the thread running R. The R package handles
-initialization automatically.
+initialization automatically. Only `rws_version()` and
+`rws_format_version()` don't use R, so neither rule applies to them.
 
 Your application can use fast-math in its own sources. The CMake and
 Cargo builds disable it for rws. If you build the C sources yourself,
@@ -112,6 +113,16 @@ use an older library, unless it sets a field or a flag that the library
 doesn't have. The call then fails with an R error rather than ignoring
 the request.
 
+To learn which library your program runs with before it makes such a
+call, use `rws_version()`. It returns major × 10000 + minor × 100 +
+patch, so 300 for rws 0.3.0. `rws_format_version()` returns the newest
+file format that the library reads and writes. The `RWS_VERSION` and
+`RWS_FORMAT_VERSION` macros give the same two numbers for the header
+your program was compiled with, so `rws_version() < RWS_VERSION` means
+the library is older than the header. Neither function needs R, so you
+can call both before `rws_init()`, from any thread, and without
+catching R errors.
+
 ### Skip wrappers for one call
 
 To inspect a workspace without looking up or calling `unwrap` methods,
@@ -167,6 +178,7 @@ that library. For example, on Unix you can pass the handle returned
 by `dlopen()` to this function.
 
 ```c
+#define RWS_NO_R_HEADERS
 #include <rws.h>
 #include <dlfcn.h>
 
@@ -180,6 +192,14 @@ void initialize(void* r_library)
   rws_init_with(lookup, r_library);
 }
 ```
+
+Define `RWS_NO_R_HEADERS` before including `rws.h` if you build your
+program without R's headers. The header then includes none of them and
+declares `SEXP` itself, as R does. It leaves out `rws_init()`, which
+needs one of R's variables.
+
+Leave the macro out of any file that includes R's headers. With both,
+`SEXP` is declared twice, which C11 and C++ allow and C99 doesn't.
 
 ### Link with CMake
 

@@ -51,6 +51,51 @@ static SEXP evaluate(const char* code, SEXP env)
   return result;
 }
 
+/* Sets one of the library's switches, or removes it where 'value' is NULL.
+   The library reads its switches from the environment of the C library it
+   was built with, which is this program's and need not be R's: R for
+   Windows before 4.2 uses msvcrt.dll, and each C library there keeps a
+   copy of the environment of its own. The switch is set in R's too, which
+   is where the R package reads it when the test compares with that. */
+static void set_switch(const char* name, const char* value)
+{
+  char code[128];
+  if (value != NULL)
+    snprintf(code, sizeof(code), "Sys.setenv(%s = '%s')", name, value);
+  else
+    snprintf(code, sizeof(code), "Sys.unsetenv('%s')", name);
+  evaluate(code, R_BaseEnv);
+
+#ifdef _WIN32
+  char setting[128];
+  snprintf(setting, sizeof(setting), "%s=%s", name, value != NULL ? value : "");
+  if (_putenv(setting) != 0)
+    Rf_error("cannot set '%s' in the environment of this program", name);
+#endif
+}
+
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <xmmintrin.h>
+#endif
+
+/* The rounding mode that arithmetic on doubles goes by, which on x86-64
+   is the one in MXCSR. fesetround() sets it there and in the x87 control
+   word, and the fegetround() of mingw-w64 and of glibc reads the control
+   word alone. R for Windows resets that word at each eval(), with the
+   fninit in src/main/eval.c, so there fegetround() says to nearest of a
+   mode that is still directed. This is what musl's fegetround() does:
+   the two bits sit three places higher in MXCSR. */
+static int rounding_mode(void)
+{
+#if defined(__x86_64__) && defined(__GNUC__)
+  return (int) (_mm_getcsr() >> 3) & (FE_TONEAREST | FE_DOWNWARD | FE_UPWARD | FE_TOWARDZERO);
+#else
+  return fegetround();
+#endif
+}
+#endif
+
 static SEXP note_error(SEXP condition, void* data);
 static SEXP note_message(SEXP condition, void* data);
 
@@ -666,9 +711,9 @@ static int compression_fails(void)
   int failed = compression_case_fails(VECTOR_ELT(cases, 0), 0x21, 0x21)
     || compression_case_fails(VECTOR_ELT(cases, 1), 0x01, 0x01);
   /* Only balanced mode can switch from the sample to the full search. */
-  evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '1')", R_BaseEnv);
+  set_switch("RWS_DEDUP_PAYLOADS", "1");
   failed |= compression_case_fails(VECTOR_ELT(cases, 1), 0x21, 0x01);
-  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
+  set_switch("RWS_DEDUP_PAYLOADS", NULL);
   UNPROTECT(1);
   return failed;
 }
@@ -1228,11 +1273,13 @@ static int discarded_matrix_poll_fails(void)
     R_BaseEnv
   ));
   SEXP matrix = VECTOR_ELT(object, 1);
-  evaluate("Sys.setenv(RWS_PREDICT = '1', RWS_MATRIX_ROWS = '1')", R_BaseEnv);
+  set_switch("RWS_PREDICT", "1");
+  set_switch("RWS_MATRIX_ROWS", "1");
   failed |= check_matrix_poll(object, matrix, 0, 1);
-  evaluate("Sys.setenv(RWS_MATRIX_ROWS = '0')", R_BaseEnv);
+  set_switch("RWS_MATRIX_ROWS", "0");
   failed |= check_matrix_poll(object, matrix, 1, 0);
-  evaluate("Sys.unsetenv(c('RWS_PREDICT', 'RWS_MATRIX_ROWS'))", R_BaseEnv);
+  set_switch("RWS_PREDICT", NULL);
+  set_switch("RWS_MATRIX_ROWS", NULL);
 
   UNPROTECT(2);
   return failed;
@@ -1314,9 +1361,9 @@ static int poll_kinds_fail(void)
     return 1;
 
   /* Disabling payload reuse leaves borrowing and prediction enabled. */
-  evaluate("Sys.setenv(RWS_DEDUP_PAYLOADS = '0')", R_BaseEnv);
+  set_switch("RWS_DEDUP_PAYLOADS", "0");
   int failed = poll_cases_fail() || fast_drop_fails();
-  evaluate("Sys.unsetenv('RWS_DEDUP_PAYLOADS')", R_BaseEnv);
+  set_switch("RWS_DEDUP_PAYLOADS", NULL);
   return failed || fast_poll_fails() || fast_file_poll_fails(0) || fast_file_poll_fails(1);
 }
 
@@ -1342,10 +1389,10 @@ static SEXP unserialize_bytes(void* data)
    src/rws-write.c. */
 static int qr_rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST)
+  if (rounding_mode() != FE_TONEAREST)
     return 0;
 
-  evaluate("Sys.unsetenv('RWS_QR')", R_BaseEnv);
+  set_switch("RWS_QR", NULL);
   SEXP x = PROTECT(evaluate(
     "local({ k <- seq_len(250000L); "
     "qr(cbind(1, k %% 2L, k %% 3L, k %% 5L, k %% 7L, k %% 11L, k %% 13L, "
@@ -1372,7 +1419,7 @@ static int qr_rounding_fails(void)
   int caught = 0;
   SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
   ptr_R_ProcessEvents = old_events;
-  int changed = event_called && fegetround() == FE_DOWNWARD;
+  int changed = event_called && rounding_mode() == FE_DOWNWARD;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
   if (!changed || (!caught && !R_compute_identical(x, y, compare_bits))) {
@@ -1540,7 +1587,7 @@ static SEXP initialize(void* data)
    ordinary calls to rws_init() below then retry with rounding restored. */
 static int initialization_fails(void)
 {
-  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+  if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
   int caught = 0;
   R_tryCatchError(initialize, NULL, note_error, &caught);
@@ -1628,16 +1675,18 @@ static R_xlen_t round_down(SEXP x)
    A reader can refuse a block but must never return different bits. */
 static int rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+  if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
 
-  evaluate(
-    "Sys.unsetenv(c('RWS_GRID', 'RWS_PATCHES', 'RWS_SCALES', 'RWS_DELTA', 'RWS_LINEAR', 'RWS_DERIVED', "
-    "'RWS_CONTEXTS', 'RWS_CONTEXT_STEPS'))",
-    R_BaseEnv
-  );
+  const char* const switches[] = {
+    "RWS_GRID", "RWS_PATCHES", "RWS_SCALES", "RWS_DELTA", "RWS_LINEAR", "RWS_DERIVED",
+    "RWS_CONTEXTS", "RWS_CONTEXT_STEPS",
+  };
+  for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
+    set_switch(switches[i], NULL);
+
   SEXP cases = PROTECT(evaluate(
     "local({ set.seed(203); k <- sample.int(10000L, 32768L, TRUE); "
     "list(rep(c(0.1, 0.3), 10000), k / 3, "
@@ -1684,7 +1733,7 @@ static int rounding_fails(void)
       int caught = 0;
       SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
       SEXP directed = PROTECT(rws_serialize(x, &compact));
-      if (fegetround() != modes[j])
+      if (rounding_mode() != modes[j])
         failed = 1;
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
@@ -1712,7 +1761,7 @@ static int rounding_fails(void)
     Rf_error("cannot restore the rounding mode");
   rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  if (fegetround() != FE_DOWNWARD)
+  if (rounding_mode() != FE_DOWNWARD)
     failed = 1;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
@@ -1973,18 +2022,36 @@ static int nested_write_fails(void)
   return failed || !caught || intact != TRUE;
 }
 
+/* ---- calls made without R's headers ---- */
+
+/* Defined in no-r-headers.c, which is built without R's headers. */
+void embed_init_without(const char* hidden);
+SEXP embed_write_and_read(SEXP object, const char* path, int* committed);
+
+/* Whether an object that the code built without R's headers writes and
+   reads comes back as it was, with the file reported as in place. */
+static int no_r_headers_fail(void)
+{
+  /* plain data, which no run that leaves an internal of R's out refuses */
+  SEXP object = PROTECT(evaluate("list(1:3, c(0.5, NA), letters)", R_BaseEnv));
+  SEXP path = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+
+  int committed = -1;
+  SEXP copy = PROTECT(embed_write_and_read(object, CHAR(STRING_ELT(path, 0)), &committed));
+  remove(CHAR(STRING_ELT(path, 0)));
+
+  int fails = committed != 1 || !R_compute_identical(copy, object, 0);
+  if (fails)
+    printf("FAILED: an object written and read without R's headers\n");
+
+  UNPROTECT(3);
+  return fails;
+}
+
 /* ---- an R without some of its internals ---- */
 
-void* embed_r_symbol(const char* name);
-
-/* The internal of R's that the lookup below acts as if R did not have. */
+/* The internal of R's that a run acts as if R did not have. */
 static const char* hidden;
-
-static void* lookup_without(const char* name, void* data)
-{
-  (void) data;
-  return strcmp(name, hidden) == 0 ? NULL : embed_r_symbol(name);
-}
 
 /* An object that needs the internal a run leaves out: the note that 'b'
    was left to its default needs every internal of R's that it names. */
@@ -2025,7 +2092,7 @@ static const struct {
 static SEXP init_without(void* data)
 {
   (void) data;
-  rws_init_with(lookup_without, NULL);
+  embed_init_without(hidden);
   return R_NilValue;
 }
 
@@ -2113,7 +2180,7 @@ static void run_without(void* data)
     printf("FAILED: initializing without %s: '%s'\n", hidden, message);
     *failed = 1;
   } else {
-    if (plain_data_fails() || packageless_wrappers_fail()) {
+    if (plain_data_fails() || packageless_wrappers_fail() || no_r_headers_fail()) {
       printf("FAILED: plain data without %s\n", hidden);
       *failed = 1;
     }
@@ -2175,10 +2242,8 @@ static void run(void* data)
   evaluate(workspace, saved);
 
   /* Check the default searches even when running diagnostics. */
-  evaluate(
-    "Sys.unsetenv(c('RWS_DEDUP_PAYLOADS', 'RWS_LARGE_DICTIONARIES'))",
-    R_BaseEnv
-  );
+  set_switch("RWS_DEDUP_PAYLOADS", NULL);
+  set_switch("RWS_LARGE_DICTIONARIES", NULL);
   rws_write_options compressed = { .size = sizeof(rws_write_options), .compress = 1 };
   /* the one without the R package is before those that load it */
   *failed = !refused || wrong_r || null_path_fails() || packageless_wrappers_fail()
@@ -2191,7 +2256,7 @@ static void run(void* data)
 #ifdef FLUSHES_SUBNORMALS
     || flushed_subnormals_fail()
 #endif
-    || poll_fails() || pairlist_root_fails() || nested_write_fails();
+    || poll_fails() || pairlist_root_fails() || nested_write_fails() || no_r_headers_fail();
 #ifdef RWS_TEST_WRAP_FSYNC
   *failed = *failed || sync_failure_fails();
 #endif
@@ -2201,6 +2266,29 @@ static void run(void* data)
   printf("%s: %s\n", *failed ? "FAILED" : "ok", CHAR(STRING_ELT(version, 0)));
 
   UNPROTECT(1);
+}
+
+/* What the library says of itself is what the header that it was built
+   from says. Neither function needs R, which has yet to start. */
+static int versions_fail(void)
+{
+  int version = RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH;
+  if (RWS_VERSION != version) {
+    printf("FAILED: RWS_VERSION is %d, and its three parts make %d\n", RWS_VERSION, version);
+    return 1;
+  }
+
+  if (rws_version() != RWS_VERSION) {
+    printf("FAILED: rws_version() is %d, and the header's version is %d\n", rws_version(), RWS_VERSION);
+    return 1;
+  }
+
+  if (rws_format_version() != RWS_FORMAT_VERSION) {
+    printf("FAILED: rws_format_version() is %d, and the header's is %d\n", rws_format_version(), RWS_FORMAT_VERSION);
+    return 1;
+  }
+
+  return 0;
 }
 
 int main(int argc, char** argv)
@@ -2220,6 +2308,9 @@ int main(int argc, char** argv)
     hidden = argv[2];
     body = run_without;
   }
+
+  if (versions_fail())
+    return EXIT_FAILURE;
 
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };
