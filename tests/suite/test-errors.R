@@ -457,9 +457,11 @@ test_that("promises and lists that make no sense are rejected", {
     expect_error(rws_unserialize(item(0x9c, flags, 0x00, 0x05)), "invalid promise flags")
   header <- set_features(header, "promise_state", value = FALSE)
 
-  # a promise without a value, to be evaluated in NULL, and one with a
-  # value that still has NULL to be evaluated in
-  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x00)), "invalid promise environment")
+  # A promise without a value, to be evaluated in NULL, is one that C code
+  # can leave and a writer then writes: see test-environments.R. One with
+  # a value says so in its flags when it still has an environment.
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x00)), NA)
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x02)), "invalid promise environment")
   expect_error(rws_unserialize(item(0x9c, 0x03, 0x00, 0x00, 0x00)), "invalid promise environment")
 
   # a list of one cell: a kind of list that there is not, and a kind

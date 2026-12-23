@@ -661,7 +661,7 @@ test_that("a single object can also require the original value when unwrapping i
 })
 
 test_that("a damaged file is told from an object that could not be unwrapped", {
-  # NULL is what the closure below has for its environment as well
+  # NULL is what the closure below gets for its environment as well
   local_namespace("rwsalpha", declare(function(x) NULL, function(value) stop("not now")))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
@@ -675,11 +675,29 @@ test_that("a damaged file is told from an object that could not be unwrapped", {
   starts <- seq_len(length(bytes) - 4L)
   at <- Filter(function(i) identical(bytes[i + 0:4] | bits, closure), starts)
   expect_identical(length(at), 1L)
-  bytes[at + 4L] <- as.raw(0x00)
-  writeBin(redigest(bytes), file)
 
+  # the missing argument is no environment
+  bytes[at + 4L] <- as.raw(0x02)
+  writeBin(redigest(bytes), file)
   target <- new.env()
   expect_error(rws_load(file, target), "invalid closure environment")
+  expect_identical(ls(target), character())
+
+  # NULL is what C code can leave a function with, and not here what 'a'
+  # was wrapped as: the function is read as unserialize() reads it, and
+  # only 'a' could not be unwrapped
+  bytes[at + 4L] <- as.raw(0x00)
+  writeBin(redigest(bytes), file)
+  result <- with_warnings(rws_load(file, target))
+  expect_identical(length(result$warnings), 1L)
+  expect_null(target$a)
+  expect_true(same_object(environment(target$f), baseenv()))
+
+  # the environment of a function that was wrapped as NULL is still needed
+  e <- structure(new.env(), class = "rws_item")
+  rws_save(file, list2env(list(f = eval(quote(function() x), e))), "none")
+  target <- new.env()
+  expect_error(rws_load(file, target), "needs an object of class 'rws_item' as .*: not now")
   expect_identical(ls(target), character())
 })
 

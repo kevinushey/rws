@@ -621,6 +621,14 @@ static inline SEXP rws_env_parent(SEXP env)
   return rws_r.parent_env(env);
 }
 
+/* What unserialize() gives an environment that was written without an
+   enclosure: the empty environment since SET_ENCLOS() takes NULL for it,
+   in R 4.5, and the base environment before. */
+static inline SEXP rws_absent_enclosure(void)
+{
+  return rws_r.version >= RWS_R_VERSION(4, 5, 0) ? R_EmptyEnv : R_BaseEnv;
+}
+
 static inline SEXP rws_closure_formals(SEXP closure)
 {
   return rws_r.closure_formals(closure);

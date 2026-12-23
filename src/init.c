@@ -189,6 +189,14 @@ static SEXP r_rws_new_weakref(SEXP key, SEXP value)
   return R_MakeWeakRef(key, value, R_NilValue, FALSE);
 }
 
+/* An environment whose enclosure is NULL, as one that C code makes with
+   Rf_allocSExp(ENVSXP) and gives none. R's own functions refuse to make
+   one, and R_NewEnv() does not look. */
+static SEXP r_rws_new_env_without_enclosure(void)
+{
+  return rws_new_env(R_NilValue, false, 0);
+}
+
 static SEXP r_rws_cons(SEXP car, SEXP cdr, SEXP call)
 {
   return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
@@ -1084,6 +1092,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_new_extptr", (DL_FUNC) &r_rws_new_extptr, 2 },
   { "r_rws_extptr_is_null", (DL_FUNC) &r_rws_extptr_is_null, 1 },
   { "r_rws_new_weakref", (DL_FUNC) &r_rws_new_weakref, 2 },
+  { "r_rws_new_env_without_enclosure", (DL_FUNC) &r_rws_new_env_without_enclosure, 0 },
   { "r_rws_cons", (DL_FUNC) &r_rws_cons, 3 },
   { "r_rws_car", (DL_FUNC) &r_rws_car, 1 },
   { "r_rws_force_strings", (DL_FUNC) &r_rws_force_strings, 1 },

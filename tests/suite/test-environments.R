@@ -389,6 +389,91 @@ test_that("a forced promise keeps its environment, or the lack of one", {
   expect_serialized_alike(roundtrip(read_by_r), read_by_r)
 })
 
+# R has no environment without an enclosure, and no function or promise to
+# be evaluated without an environment: new.env(), `parent.env<-` and
+# `environment<-` refuse NULL. C code can leave NULL there all the same, as
+# igraph 1.5.0 did in every graph, and a writer writes what it finds.
+# unserialize() puts an environment there, and so does a reader.
+test_that("an environment that C code left without an enclosure is read as unserialize() reads it", {
+  env <- tryCatch(.Call(rws:::r_rws_new_env_without_enclosure), error = function(e) NULL)
+  skip_if(is.null(env) || !is.null(parent.env(env)), "this R makes no environment without an enclosure")
+  assign("value", 1:3, envir = env)
+
+  # the empty environment from R 4.5 on, and the base environment before
+  read_by_r <- unserialize(serialize(env, NULL))
+  expect_true(is.environment(parent.env(read_by_r)))
+
+  for (compress in c("none", "fast", "balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(env, compress))
+    expect_true(same_object(parent.env(out), parent.env(read_by_r)))
+    expect_identical(out$value, 1:3)
+  }
+
+  # what could be saved and then not loaded
+  workspace <- new.env()
+  workspace$graph <- list(10, FALSE, env)
+  workspace$letters <- letters
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+
+  target <- new.env()
+  expect_setequal(rws_load(file, target), c("graph", "letters"))
+  expect_true(same_object(parent.env(target$graph[[3L]]), parent.env(read_by_r)))
+  expect_identical(target$graph[[3L]]$value, 1:3)
+})
+
+test_that("NULL for the enclosure of an environment is read as unserialize() reads it", {
+  # R's own serialization, with NULL (254) where the empty environment (242) was
+  written_by_r <- serialize(new.env(parent = emptyenv()), NULL, xdr = TRUE)
+  empty <- as.raw(c(0, 0, 0, 242))
+  at <- Filter(function(i) identical(written_by_r[i + 0:3], empty), seq_len(length(written_by_r) - 3L))
+  expect_identical(length(at), 1L)
+  written_by_r[at + 3L] <- as.raw(254)
+  read_by_r <- unserialize(written_by_r)
+
+  # an environment with or without an id, then its parent
+  bytes <- rws_serialize(new.env(parent = emptyenv()), compress = FALSE)
+  at <- length(file_header(bytes)) + 1L
+  expect_identical(bytes[at] & as.raw(0x1f), as.raw(21))
+  expect_identical(bytes[at + 1L], as.raw(5))
+  bytes[at + 1L] <- as.raw(0)
+
+  out <- rws_unserialize(redigest(bytes))
+  expect_true(same_object(parent.env(out), parent.env(read_by_r)))
+
+  # what is not an environment is still not one: the missing argument
+  bytes[at + 1L] <- as.raw(2)
+  expect_error(rws_unserialize(redigest(bytes)), "invalid parent environment")
+})
+
+test_that("NULL for the environment of a function or of a promise is read as the base environment", {
+  header <- file_header(rws_serialize(1, compress = FALSE))
+  item <- function(...) with_digest(c(header, as.raw(c(...)), as.raw(0x1f)))
+
+  # a function without flags, formals or body, and NULL for its environment
+  f <- rws_unserialize(item(0x14, 0x00, 0x00, 0x00, 0x00))
+  expect_identical(typeof(f), "closure")
+  expect_true(same_object(environment(f), baseenv()))
+  expect_error(rws_unserialize(item(0x14, 0x00, 0x00, 0x00, 0x02)), "invalid closure environment")
+
+  # A promise that the empty environment could not evaluate. Its environment
+  # is the only 5 after the header.
+  e <- new.env(parent = globalenv())
+  delayedAssign("x", 1 + 1, eval.env = emptyenv(), assign.env = e)
+  bytes <- rws_serialize(e, compress = FALSE)
+  expect_error(rws_unserialize(bytes)$x, "could not find function")
+
+  at <- which(bytes == as.raw(5))
+  at <- at[at > length(header)]
+  expect_identical(length(at), 1L)
+  bytes[at] <- as.raw(0)
+  expect_identical(rws_unserialize(redigest(bytes))$x, 2)
+
+  bytes[at] <- as.raw(2)
+  expect_error(rws_unserialize(redigest(bytes)), "invalid promise environment")
+})
+
 test_that("promises given their value by dispatch round-trip as they are", {
   # dispatch from a primitive gives the promise for the object its value
   # without forcing it, which leaves it its environment, and the method's
