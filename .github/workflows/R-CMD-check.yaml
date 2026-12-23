@@ -582,3 +582,18 @@ jobs:
             findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
           )
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
+
+      # R's own compiler builds the package in the jobs above, and nothing
+      # else here builds with it through CMake, whose build has tests of its
+      # own. Neither R has a library to link against, so this links against
+      # R.dll itself. The compiler is the one of the newest Rtools, whose
+      # program does not share a C runtime with the oldest R.
+      - name: Build the embedding test with R's compiler and test it under both
+        shell: cmd
+        run: |
+          for /d %%d in (C:\rtools4*) do set "RTOOLS=%%d"
+          if not exist "%RTOOLS%\x86_64-w64-mingw32.static.posix\bin\gcc.exe" (echo No gcc under "%RTOOLS%" & exit /b 1)
+          set "PATH=%RTOOLS%\x86_64-w64-mingw32.static.posix\bin;%PATH%"
+          cmake -S . -B "%RUNNER_TEMP%\rws-gcc" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
+          cmake --build "%RUNNER_TEMP%\rws-gcc" || exit /b 1
+          ctest --test-dir "%RUNNER_TEMP%\rws-gcc" --output-on-failure || exit /b 1

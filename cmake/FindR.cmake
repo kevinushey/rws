@@ -125,8 +125,19 @@ if(R_EXECUTABLE)
 
     # R for Windows comes as R.dll, with no library to link against it
     # with. The GNU linker that R is built with links against the DLL
-    # itself, which is what is found above. Microsoft's needs an import
-    # library, which is made here from the names that the DLL exports.
+    # itself, which CMake does not look for as a library. Microsoft's
+    # needs an import library, which is made here from the names that the
+    # DLL exports.
+    if(WIN32 AND NOT MSVC AND NOT R_LIBRARY)
+      find_file(
+        R_LIBRARY
+        NAMES R.dll
+        HINTS "${R_HOME}/bin/x64" "${R_HOME}/bin"
+        NO_DEFAULT_PATH
+        DOC "The R shared library"
+      )
+    endif()
+
     if(MSVC AND NOT R_LIBRARY)
       find_file(
         _r_dll
