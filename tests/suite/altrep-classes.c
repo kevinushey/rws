@@ -157,9 +157,49 @@ static SEXP changing_state(SEXP env)
   return R_new_altrep(changing_state_class, env, R_NilValue);
 }
 
+/*
+ * An ALTREP integer vector of no elements that holds a vector of doubles.
+ * Its Serialized_state method sets element 100 of them to -1: what a
+ * package's method could do to a vector that a save has yet to write, or
+ * has compared with another. Its state is a number, so a load hands
+ * nothing that it has read to the Unserialize method.
+ */
+static R_altrep_class_t changing_when_written_class;
+
+static SEXP changing_when_written_serialized_state(SEXP x)
+{
+  REAL(R_altrep_data1(x))[99] = -1;
+
+  return Rf_ScalarInteger(0);
+}
+
+static SEXP changing_when_written_unserialize(SEXP class, SEXP state)
+{
+  return Rf_allocVector(INTSXP, 0);
+}
+
+static void init_changing_when_written_class(DllInfo* dll)
+{
+  changing_when_written_class = R_make_altinteger_class("changing_when_written", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Serialized_state_method(changing_when_written_class, changing_when_written_serialized_state);
+  R_set_altrep_Unserialize_method(changing_when_written_class, changing_when_written_unserialize);
+  R_set_altrep_Length_method(changing_when_written_class, changing_state_length);
+  R_set_altvec_Dataptr_method(changing_when_written_class, changing_state_dataptr);
+}
+
+static SEXP changing_when_written(SEXP value)
+{
+  if (TYPEOF(value) != REALSXP || XLENGTH(value) < 100)
+    Rf_error("'value' must be at least 100 doubles");
+
+  return R_new_altrep(changing_when_written_class, value, R_NilValue);
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
   { "changing_state", (DL_FUNC) &changing_state, 1 },
+  { "changing_when_written", (DL_FUNC) &changing_when_written, 1 },
   { NULL, NULL, 0 }
 };
 
@@ -172,4 +212,5 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
 
   init_fresh_state_class(dll);
   init_changing_state_class(dll);
+  init_changing_when_written_class(dll);
 }

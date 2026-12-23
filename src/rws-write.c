@@ -11,6 +11,7 @@
 
 static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
 static bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
+static bool fit_unchanged(rws_writer* w, rws_fit* fit, SEXP x);
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   return write_value(w, x, force_shared, 0);
@@ -462,6 +463,8 @@ typedef struct atomic_vector {
   unsigned width; /* for block compression */
   uint8_t kind;
   uint32_t rows;
+  const rws_fit* fit; /* the list that this is the effects or the residuals of, or NULL */
+  bool residuals;
 } atomic_vector;
 
 /* QR and context trials keep their plans in the writer while a dictionary
@@ -482,6 +485,15 @@ static rws_layout plan_literal(
   const void* data = v->data;
   size_t n = v->n, rows = v->rows;
   unsigned width = v->width;
+
+  /* What a replay takes is known, so the blocks are measured only as far
+     as that: a vector of one value takes less. */
+  if (v->fit != NULL) {
+    size_t replay = rws_fit_size(v->fit, v->residuals);
+    if (rws_payload_cost(w, data, v->size, width, replay) > replay)
+      return RWS_LAYOUT_FIT;
+  }
+
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
 
@@ -545,6 +557,9 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
   case RWS_LAYOUT_QR:
     rws_write_qr(w, v->data, v->n, v->rows);
     break;
+  case RWS_LAYOUT_FIT:
+    rws_write_fit(w, v->fit, v->residuals, v->data, v->n);
+    break;
   case RWS_LAYOUT_MASK:
     rws_write_masked(w, v->data, v->width, plan.mask);
     break;
@@ -562,6 +577,35 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
     rws_error("rws: internal error: unexpected reference in a literal");
   }
   rws_forget_measured(w);
+}
+
+/* A shorter fit saves too little to ask a reader for the feature. */
+#define FIT_MIN_ROWS 1024
+
+/*
+ * The effects and the residuals of a fit are replayed from other vectors
+ * (see plan_fit()), which a reader has as they went out. One that went
+ * out before the fit is reached can have been changed since, by R code
+ * that ran in between. So what each one that has an id went out with is
+ * kept, as a hash: 'size' bytes at 'data' are about to be written for 'x',
+ * and nothing runs before they are.
+ */
+static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size)
+{
+  bool inserted;
+  uint32_t* at = rws_table_insert(&w->fit_sources, x, &inserted);
+  if (inserted) {
+    *at = (uint32_t) (w->fit_sources.count - 1);
+    if (w->fit_sources.count > w->fit_hashes_capacity) {
+      size_t capacity = w->fit_hashes_capacity == 0 ? 64 : 2 * w->fit_hashes_capacity;
+      uint64_t* hashes = realloc(w->fit_hashes, capacity * sizeof(uint64_t));
+      if (hashes == NULL)
+        rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(uint64_t)));
+      w->fit_hashes = hashes;
+      w->fit_hashes_capacity = capacity;
+    }
+  }
+  w->fit_hashes[*at] = rws_hash_bytes(data, size);
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
@@ -605,6 +649,9 @@ static void write_atomic(
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
   bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
+  if (w->policy.try_fit && (tag & RWS_FLAG_SHARED) && elements == x && (kind == RWS_REAL || kind == RWS_INT) &&
+      n >= FIT_MIN_ROWS)
+    note_fit_source(w, x, data, size);
   if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n, track_payload);
     if (strides)
@@ -635,7 +682,12 @@ static void write_atomic(
       if (selects && size <= RWS_DERIVED_BUDGET)
         w->histories.row_maps = true;
       selects = selects && (w->histories.row_maps || w->histories.derive);
-      atomic_vector vector = { data, (size_t) n, size, width, kind, rows };
+      atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false };
+      rws_fit* fit = w->fit;
+      if (fit != NULL && fit->writing == x && elements == x && fit_unchanged(w, fit, x)) {
+        vector.fit = fit;
+        vector.residuals = x == fit->residuals;
+      }
       write_literal(w, &vector, column, selects, tables);
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
@@ -1931,6 +1983,342 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
 }
 
+/* ---- fits ---- */
+
+/* A vector that can be written as a replay: what a reader gets for it has
+   these bytes, which is not known of one that a class wrapper writes.
+   Nothing here runs package code. */
+static bool fit_vector(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
+{
+  return x != NULL && TYPEOF(x) == type && !ALTREP(x) && (size_t) XLENGTH(x) == n && !has_class_wrapper(w, x, true);
+}
+
+/* The vector that holds what a reader gets as the element 'x', if a replay
+   can be computed from it: 'x', or the vector inside a wrapper that
+   write_held() writes as that vector, with nothing else to share it with.
+   lm.fit() names the columns of a pivoted matrix, which wraps it. NULL for
+   any other element. Nothing here runs package code. */
+static SEXP fit_source(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
+{
+  if (x == NULL || (SEXPTYPE) TYPEOF(x) != type)
+    return NULL;
+
+  SEXP data = x;
+  if (ALTREP(x)) {
+    data = R_altrep_data1(x);
+    /* before is_wrapper(), which would ready the writer for package code */
+    if (ALTREP(data) || !is_wrapper(w, x, type) || !plain_wrapper(x) || rws_maybe_shared(data))
+      return NULL;
+  }
+
+  return (size_t) XLENGTH(data) == n && !has_class_wrapper(w, x, true) ? data : NULL;
+}
+
+
+/* The names of a list on the way to such a vector, or NULL if it has no
+   name for each element. A list that a class wrapper writes is asked for
+   separately. */
+static SEXP fit_names(SEXP x)
+{
+  if (TYPEOF(x) != VECSXP || ALTREP(x))
+    return NULL;
+
+  SEXP names = rws_map_attributes(x, find_attribute, R_NamesSymbol);
+  if (names == NULL || TYPEOF(names) != STRSXP || ALTREP(names) || XLENGTH(names) != XLENGTH(x))
+    return NULL;
+  return names;
+}
+
+static R_xlen_t fit_position(SEXP names, const char* name)
+{
+  for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
+    if (strcmp(CHAR(STRING_ELT(names, i)), name) == 0)
+      return i;
+  }
+  return -1;
+}
+
+static void fit_place(rws_fit* fit, int part, SEXP element, SEXP data, R_xlen_t outer, R_xlen_t inner)
+{
+  fit->elements[part] = element;
+  fit->parts[part] = data;
+  fit->places[part].depth = inner < 0 ? 1 : 2;
+  fit->places[part].at[0] = (uint32_t) outer;
+  fit->places[part].at[1] = inner < 0 ? 0 : (uint32_t) inner;
+}
+
+static uint64_t fit_hash(SEXP x)
+{
+  size_t width = TYPEOF(x) == INTSXP ? sizeof(int) : sizeof(double);
+  return rws_hash_bytes(DATAPTR_RO(x), (size_t) XLENGTH(x) * width);
+}
+
+static bool fit_written(rws_writer* w, SEXP x)
+{
+  uint32_t id;
+  return rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id);
+}
+
+/* Whether a wrapper that fit_source() looked through went out as the
+   'data' it has. One whose vector came to be shared since then is written
+   with an id for that vector, to be read as a wrapper or to have one read
+   around it. */
+static bool fit_wrapper_kept(rws_writer* w, SEXP wrapper, SEXP data)
+{
+  return ALTREP(wrapper) && R_altrep_data1(wrapper) == data && !fit_written(w, data);
+}
+
+/* Whether a vector with 'hash' that has gone out already went out with
+   what it has now: see note_fit_source(). */
+static bool fit_source_kept(rws_writer* w, SEXP x, uint64_t hash)
+{
+  if (!fit_written(w, x))
+    return true;
+
+  uint32_t at;
+  return rws_table_get(&w->fit_sources, x, &at) && w->fit_hashes[at] == hash;
+}
+
+/* The element of the list that a place leads to, or NULL if the lists on
+   the way are no longer what they were. */
+static SEXP fit_element(SEXP list, const rws_fit_place* place)
+{
+  SEXP x = list;
+  for (unsigned i = 0; i < place->depth; i++) {
+    if (TYPEOF(x) != VECSXP || ALTREP(x) || (R_xlen_t) place->at[i] >= XLENGTH(x))
+      return NULL;
+    x = VECTOR_ELT(x, (R_xlen_t) place->at[i]);
+  }
+  return x;
+}
+
+/*
+ * Whether 'x', which is the effects or the residuals of 'fit', and the
+ * vectors it is replayed from are as the trial compared them. Each of
+ * those has gone out since, or before under fit_source_kept(), and a
+ * reader has what went out. R code that ran in between can have changed
+ * any of them, or put another vector in its place: then the places lead
+ * elsewhere, or a hash differs, and 'x' is written as it is. Nothing runs
+ * from here until the literal ends.
+ *
+ * A reader replays 'x' from what it has read, which no other code can
+ * reach until the reader gives that code something it has read: see
+ * before_handover() in rws-read.c. That code can change a vector that it
+ * reaches, and what it changed would not replay, so after an item that a
+ * reader hands to an unwrap method, or to the method of an ALTREP class,
+ * 'x' is written as it is too. What R reads compiled code from is not
+ * counted, which a session that keeps the source of its functions has in
+ * most of them: R runs no code of a package on it, unless a constant of
+ * the code is itself a vector of a package's ALTREP class whose state
+ * leads to what the reader has made.
+ */
+static bool fit_unchanged(rws_writer* w, rws_fit* fit, SEXP x)
+{
+  if (w->handed_over)
+    return false;
+  if (fit->callbacks == w->callbacks)
+    return true;
+
+  for (int part = 0; part < RWS_FIT_PARTS; part++) {
+    SEXP source = fit->parts[part];
+    if (source == NULL)
+      continue;
+    SEXP element = fit_element(fit->list, &fit->places[part]);
+    if (element != fit->elements[part] || (element != source && !fit_wrapper_kept(w, element, source)))
+      return false;
+    if (fit_hash(source) != fit->hashes[part])
+      return false;
+  }
+  if (fit_hash(x) != (x == fit->residuals ? fit->residuals_hash : fit->effects_hash))
+    return false;
+
+  /* the other of the two is compared with its own hash */
+  if (fit->effects == NULL || fit->residuals == NULL || x == fit->residuals)
+    fit->callbacks = w->callbacks;
+  return true;
+}
+
+/* Room for 'count' more scalars after those of the fits being written. */
+static double* fit_scalars(rws_writer* w, size_t count)
+{
+  size_t needed = w->n_fit_scalars + count;
+  if (needed > w->fit_scalars_capacity) {
+    double* scalars = realloc(w->fit_scalars, needed * sizeof(double));
+    if (scalars == NULL)
+      rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (needed * sizeof(double)));
+    w->fit_scalars = scalars;
+    w->fit_scalars_capacity = needed;
+  }
+  return w->fit_scalars + w->n_fit_scalars;
+}
+
+/*
+ * Whether the list 'x' holds a fit as lm() returns one, whose effects or
+ * residuals follow from its other elements (see rws-qr.c): then 'fit' has
+ * what writes them, and 'order' puts every element that they follow from
+ * ahead of them. A reader computes them from the elements it has read, so
+ * one that comes after what it follows from in neither order is written as
+ * it is. The elements are found by name, and nothing is asked of the class.
+ * Out of line, to keep it out of the way of every other list.
+ */
+static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xlen_t n, rws_fit* fit,
+                                  rws_column_order* order)
+{
+  SEXP names = w->handed_over ? NULL : fit_names(x);
+  if (names == NULL)
+    return false;
+
+  R_xlen_t at_qr = -1, at_effects = -1, at_residuals = -1, at_model = -1, at_y = -1, at_weights = -1, at_offset = -1;
+  for (R_xlen_t i = 0; i < n; i++) {
+    const char* name = CHAR(STRING_ELT(names, i));
+    if (strcmp(name, "qr") == 0)
+      at_qr = i;
+    else if (strcmp(name, "effects") == 0)
+      at_effects = i;
+    else if (strcmp(name, "residuals") == 0)
+      at_residuals = i;
+    else if (strcmp(name, "model") == 0)
+      at_model = i;
+    else if (strcmp(name, "y") == 0)
+      at_y = i;
+    else if (strcmp(name, "weights") == 0)
+      at_weights = i;
+    else if (strcmp(name, "offset") == 0)
+      at_offset = i;
+  }
+  if (at_qr < 0 || (at_effects < 0 && at_residuals < 0) || (at_model < 0 && at_y < 0))
+    return false;
+
+  /* asked of the few lists that have the names */
+  if (has_class_wrapper(w, x, true))
+    return false;
+
+  memset(fit, 0, sizeof(*fit));
+
+  /* the matrix, what dqrdc2 kept of each reflection, and the rank */
+  SEXP qr = items[at_qr];
+  SEXP qr_names = has_class_wrapper(w, qr, true) ? NULL : fit_names(qr);
+  if (qr_names == NULL)
+    return false;
+  R_xlen_t at_matrix = fit_position(qr_names, "qr");
+  R_xlen_t at_aux = fit_position(qr_names, "qraux");
+  R_xlen_t at_rank = fit_position(qr_names, "rank");
+  if (at_matrix < 0 || at_aux < 0 || at_rank < 0)
+    return false;
+
+  SEXP matrix = VECTOR_ELT(qr, at_matrix);
+  SEXP rank = VECTOR_ELT(qr, at_rank);
+  SEXP dim = TYPEOF(matrix) == REALSXP ? rws_map_attributes(matrix, find_attribute, R_DimSymbol) : NULL;
+  if (!readable_dim(dim) || XLENGTH(dim) != 2 || TYPEOF(rank) != INTSXP || ALTREP(rank) || XLENGTH(rank) != 1)
+    return false;
+  int rows = INTEGER_ELT(dim, 0), columns = INTEGER_ELT(dim, 1), steps = INTEGER(rank)[0];
+  if (rows < FIT_MIN_ROWS || columns < 1 || steps < 1 || steps > columns || steps > RWS_QR_MAX_COLUMNS ||
+      steps >= rows)
+    return false;
+  size_t rows_ = (size_t) rows;
+  SEXP aux = VECTOR_ELT(qr, at_aux);
+  SEXP matrix_data = fit_source(w, matrix, REALSXP, rows_ * (size_t) columns);
+  SEXP aux_data = fit_source(w, aux, REALSXP, (size_t) columns);
+  if (matrix_data == NULL || aux_data == NULL)
+    return false;
+  fit_place(fit, RWS_FIT_QR, matrix, matrix_data, at_qr, at_matrix);
+  fit_place(fit, RWS_FIT_AUX, aux, aux_data, at_qr, at_aux);
+  fit->rows = rows_;
+  fit->steps = (size_t) steps;
+
+  /* the response: kept by itself, or the first column of the model frame */
+  R_xlen_t at_response = at_y, in_model = -1;
+  SEXP response = at_y >= 0 ? items[at_y] : NULL;
+  if (at_y < 0) {
+    SEXP model = items[at_model];
+    if (TYPEOF(model) != VECSXP || ALTREP(model) || XLENGTH(model) < 1 || has_class_wrapper(w, model, true))
+      return false;
+    response = VECTOR_ELT(model, 0);
+    at_response = at_model;
+    in_model = 0;
+  }
+  SEXP response_data = fit_source(w, response, REALSXP, rows_);
+  if (response_data == NULL)
+    response_data = fit_source(w, response, INTSXP, rows_);
+  if (response_data == NULL)
+    return false;
+  fit_place(fit, RWS_FIT_RESPONSE, response, response_data, at_response, in_model);
+
+  /* a fit that has either was computed with it */
+  if (at_weights >= 0) {
+    SEXP data = fit_source(w, items[at_weights], REALSXP, rows_);
+    if (data == NULL)
+      return false;
+    fit_place(fit, RWS_FIT_WEIGHTS, items[at_weights], data, at_weights, -1);
+  }
+  if (at_offset >= 0) {
+    SEXP data = fit_source(w, items[at_offset], REALSXP, rows_);
+    if (data == NULL)
+      return false;
+    fit_place(fit, RWS_FIT_OFFSETS, items[at_offset], data, at_offset, -1);
+  }
+
+  /* A list on the way that has gone out is what a reader has it as only
+     if no R code has run since. */
+  if (w->callbacks > 0 && (fit_written(w, qr) || (at_y < 0 && fit_written(w, items[at_model]))))
+    return false;
+  for (int part = 0; part < RWS_FIT_PARTS; part++) {
+    SEXP source = fit->parts[part];
+    if (source == NULL)
+      continue;
+    fit->hashes[part] = fit_hash(source);
+    if (!fit_source_kept(w, fit->elements[part], fit->hashes[part]))
+      return false;
+  }
+
+  SEXP effects = at_effects >= 0 ? items[at_effects] : NULL;
+  SEXP residuals = at_residuals >= 0 ? items[at_residuals] : NULL;
+  if (!fit_vector(w, effects, REALSXP, rows_))
+    effects = NULL;
+  if (!fit_vector(w, residuals, REALSXP, rows_) || residuals == effects)
+    residuals = NULL;
+  if (effects == NULL && residuals == NULL)
+    return false;
+
+  /* Every element that the vectors follow from goes ahead of the first of
+     them: those after it, from the nearest one on. */
+  R_xlen_t sources[] = { at_qr, at_response, at_weights, at_offset };
+  R_xlen_t first = effects == NULL || (residuals != NULL && at_residuals < at_effects) ? at_residuals : at_effects;
+  R_xlen_t middle = n;
+  for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+    if (sources[i] > first && sources[i] < middle)
+      middle = sources[i];
+  }
+  if (effects != NULL && at_effects > middle)
+    effects = NULL;
+  if (residuals != NULL && at_residuals > middle)
+    residuals = NULL;
+
+  double* scalars = fit_scalars(w, 2 * fit->steps);
+  unsigned found = rws_plan_fit(
+    w,
+    fit,
+    effects != NULL ? DATAPTR_RO(effects) : NULL,
+    residuals != NULL ? DATAPTR_RO(residuals) : NULL,
+    scalars
+  );
+  if (found == 0)
+    return false;
+
+  fit->list = x;
+  fit->effects = found & RWS_FIT_HAS_EFFECTS ? effects : NULL;
+  fit->residuals = found & RWS_FIT_HAS_RESIDUALS ? residuals : NULL;
+  if (fit->effects != NULL)
+    fit->effects_hash = fit_hash(effects);
+  if (fit->residuals != NULL)
+    fit->residuals_hash = fit_hash(residuals);
+  fit->scalars = w->n_fit_scalars;
+  fit->callbacks = w->callbacks;
+  if (middle < n)
+    *order = (rws_column_order) { (unsigned) first, (unsigned) middle, (unsigned) n };
+  return true;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -1962,6 +2350,17 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (table && w->policy.try_column_order && !w->in_data_table && elements == x && !ALTREP(x) &&
       (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
+
+  /* a reader takes another order only for a list with attributes */
+  rws_fit fit;
+  bool fitted = !table && w->policy.try_fit && !w->in_data_table && elements == x && !ALTREP(x) &&
+    tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 3 && n <= 256 &&
+    plan_fit(w, x, items, n, &fit, &order);
+  if (fitted) {
+    w->n_fit_scalars += 2 * fit.steps;
+    fit.outer = w->fit;
+    w->fit = &fit;
+  }
 
   if (order.end) {
     w->versions |= RWS_VERSION_COLUMN_ORDER;
@@ -2000,10 +2399,16 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
+    if (fitted)
+      fit.writing = items[i] == fit.effects || items[i] == fit.residuals ? items[i] : NULL;
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
+  if (fitted) {
+    w->fit = fit.outer;
+    w->n_fit_scalars = fit.scalars;
+  }
 
   if (names != NULL) {
     rws_end_plan(w->histories.derived);
@@ -3367,6 +3772,11 @@ static void write_native(rws_writer* w, SEXP x)
     write_item(w, object, stand_in);
   }
 
+  /* A reader gives these to R's unserialization here, which gives them to
+     the Unserialize method of the class of an ALTREP vector. */
+  if (out.n_hooks > 0 && ALTREP(x))
+    w->handed_over = true;
+
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);
     rws_category(w, RWS_STAT_native);
@@ -3842,6 +4252,9 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   write_string(w, name);
   write_string(w, STRING_ELT(package, 0));
   write_item(w, value, false);
+
+  /* a reader gives it to the unwrap method here */
+  w->handed_over = true;
 
   /* Writing the representation may have grown the table. */
   if (w->n_objects == UINT32_MAX)

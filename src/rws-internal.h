@@ -306,6 +306,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(lookup_rows_skipped) \
   X(sorted_rows) \
   X(qr_steps) \
+  X(fit_effects) \
+  X(fit_residuals) \
   X(contexts) \
   X(context_steps) \
   X(context_differences) \
@@ -609,7 +611,8 @@ typedef enum rws_layout {
   RWS_LAYOUT_ROW_MAP,
   RWS_LAYOUT_MASK,
   RWS_LAYOUT_CONTEXT,
-  RWS_LAYOUT_QR
+  RWS_LAYOUT_QR,
+  RWS_LAYOUT_FIT
 } rws_layout;
 
 /* ---- writer ---- */
@@ -710,6 +713,7 @@ typedef struct rws_compression_policy {
   rws_search try_matrix_rows;
   bool try_shared_dictionaries;
   bool try_qr;
+  bool try_fit;
   bool try_masks;
   bool try_group_lookup;
   bool try_linear;
@@ -874,6 +878,48 @@ typedef struct rws_in_progress {
   struct rws_in_progress* outer;
 } rws_in_progress;
 
+/* The elements of a list that the effects and the residuals of a fit are
+   replayed from; see rws-qr.c. */
+enum {
+  RWS_FIT_QR,
+  RWS_FIT_AUX,
+  RWS_FIT_RESPONSE,
+  RWS_FIT_WEIGHTS,
+  RWS_FIT_OFFSETS,
+  RWS_FIT_PARTS
+};
+
+/* Where an element is from a list: 'depth' positions, the first in that
+   list and each later one in the list that the one before it led to. */
+typedef struct rws_fit_place {
+  uint8_t depth;
+  uint32_t at[RWS_FIT_DEPTH];
+} rws_fit_place;
+
+/* A list that holds a fit, while its elements are written. */
+typedef struct rws_fit {
+  SEXP list;
+  SEXP parts[RWS_FIT_PARTS];    /* vectors; NULL for weights or an offset that the fit has none of */
+  SEXP elements[RWS_FIT_PARTS]; /* the elements that have them: the same, or wrappers of them */
+  rws_fit_place places[RWS_FIT_PARTS];
+  SEXP effects;   /* the elements to write as replays, or NULL */
+  SEXP residuals;
+  size_t rows;
+  size_t steps;
+  bool fused;
+  size_t scalars;      /* where its scalars start in the writer's 'fit_scalars' */
+
+  /* What says that the vectors are still as the trial compared them; see
+     fit_unchanged(). */
+  uint64_t callbacks;  /* the writer's count when they last were */
+  uint64_t hashes[RWS_FIT_PARTS];
+  uint64_t effects_hash;
+  uint64_t residuals_hash;
+
+  SEXP writing;        /* the element that the list is writing now, if it is one of the two */
+  struct rws_fit* outer;
+} rws_fit;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   /* What blocks of a dictionary's index are searched with; see
@@ -957,6 +1003,21 @@ typedef struct rws_writer {
   unsigned wrapper_flags;   /* RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
+  rws_fit* fit;                      /* the innermost of them that holds a fit to replay */
+  double* fit_scalars;               /* the scalars of every fit in 'fit', outermost first */
+  size_t n_fit_scalars;
+  size_t fit_scalars_capacity;
+  uint64_t callbacks;                /* how often rws_writer_before_callback() has run */
+  /* Whether a reader has given other code something it read by the time
+     it reads what is written next: see fit_unchanged(). */
+  bool handed_over;
+
+  /* The XXH64 of what each vector that a fit can be replayed from had in
+     it as it went out, by where the vector is in 'fit_sources'; see
+     note_fit_source(). */
+  rws_table fit_sources;
+  uint64_t* fit_hashes;
+  size_t fit_hashes_capacity;
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -1291,6 +1352,20 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost);
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
+/*
+ * Whether the effects and the residuals of 'fit' follow from its parts, of
+ * which 'effects' and 'residuals' are the data, or NULL for one that the
+ * list does not have: sets 'fused' and leaves the scalars in 'scalars',
+ * which has room for two for each step. Returns RWS_FIT_HAS_EFFECTS and
+ * RWS_FIT_HAS_RESIDUALS for those that do.
+ */
+#define RWS_FIT_HAS_EFFECTS 0x01
+#define RWS_FIT_HAS_RESIDUALS 0x02
+unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const double* residuals, double* scalars);
+/* The bytes that rws_write_fit() writes. */
+size_t rws_fit_size(const rws_fit* fit, bool residuals);
+void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const double* data, size_t n);
+
 /* Whether the steps of a replay that round once ('fused') or twice round
    here, and now, as a file says they do: neither side writes or reads a
    replayed matrix of steps rounded that way otherwise. */
@@ -1544,6 +1619,7 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
 void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows);
+void rws_read_fit(rws_reader* r, double* data, size_t n);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);

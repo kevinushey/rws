@@ -196,6 +196,13 @@ changing_state <- function(env) {
   .Call(altrep_routines()$changing_state, env)
 }
 
+# An ALTREP vector that holds the doubles 'value', and sets element 100 of
+# them to -1 when R's serialization writes it. Nothing that it writes is an
+# object that a reader hands to other code.
+changing_when_written <- function(value) {
+  .Call(altrep_routines()$changing_when_written, value)
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.
@@ -349,7 +356,7 @@ feature_bits <- c(
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
-  column_order = 49L, timestamps = 50L
+  column_order = 49L, timestamps = 50L, fit = 51L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.

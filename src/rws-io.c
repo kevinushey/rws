@@ -701,6 +701,9 @@ static void hold_in_progress(rws_writer* w)
    for later comparisons, and every mode can borrow bytes. */
 void rws_writer_before_callback(rws_writer* w)
 {
+  /* a fit's replays were compared with vectors as they were until now */
+  w->callbacks++;
+
   hold_in_progress(w);
   pin(&w->pinned_objects);
   pin_strings(w);
@@ -1041,6 +1044,9 @@ void rws_writer_close(rws_writer* w)
   free(w->records);
   free(w->scratch);
   free(w->plan);
+  free(w->fit_scalars);
+  free(w->fit_hashes);
+  rws_table_free(&w->fit_sources);
   free(w->prefix.bytes);
   free(w->output);
   free(w->borrowed);
