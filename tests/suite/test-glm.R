@@ -603,6 +603,28 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
   skip_if_not(own_blas() && replays_qr())
   expect_identical(glm_records(probit)[1:4], c(product = 1, weights = 1, fitted = 0, residuals = 0))
   expect_true(has_glm(rws_serialize(probit, "balanced")))
+
+  # The two have gone out before the fit, which refers to them: the
+  # matrix keeps nothing for a reference.
+  before <- list(probit$linear.predictors, probit$weights, probit)
+  expect_identical(glm_records(before)[1:4], none)
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_glm(before, mode)
+    expect_false(has_glm(bytes$with))
+    expect_identical(bytes$with, bytes$without)
+    expect_true(same_fit(rws_unserialize(bytes$with), before))
+  }
+
+  # nor is the list written in another order for vectors that are
+  # references
+  logit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  before <- list(logit$fitted.values, logit$residuals, logit)
+  expect_identical(glm_records(before)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(before, mode)
+    expect_false(has_feature(bytes, "column_order"))
+    expect_true(same_fit(rws_unserialize(bytes), before))
+  }
 })
 
 test_that("a list that is a fit of lm() and one of glm() is written as the first", {
@@ -714,7 +736,9 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(fits, mode)
     expect_true(same_fit(rws_unserialize(bytes), fits))
-    if (!computes_fits())
+    # R wraps the vectors of these fits, and before R 4.0 nothing says
+    # that a wrapper's data is its own
+    if (getRversion() < "4.0.0")
       expect_false(has_glm(bytes))
   }
 
@@ -1147,7 +1171,8 @@ test_that("a processor without FMA instructions writes and reads the same vector
 
 test_that("a machine whose fused steps round twice computes no exponential", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  # without the QR matrices, whose replay such a machine refuses first
+  scope_envvars(compression_switches, RWS_QR = 0)
   fits <- fixture_glm_native()
   written <- rws_serialize(fits, "compact")
   expect_identical(glm_records(fits)[c("fitted", "residuals")], c(fitted = 2, residuals = 2))
@@ -1169,6 +1194,9 @@ test_that("a machine whose fused steps round twice computes no exponential", {
 
 test_that("the vectors of a fit require exact arithmetic", {
   skip_if(computes_glm())
+  # the exponential may be all that is missing, and the QR matrix still
+  # gives the linear predictors and the weights
+  scope_envvars(compression_switches, RWS_QR = 0)
   fit <- fixture_glm_native()$logit
   expect_false(has_glm(rws_serialize(fit, "compact")))
   expect_true(same_fit(rws_unserialize(rws_serialize(fit, "compact")), fit))

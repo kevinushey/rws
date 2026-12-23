@@ -2468,6 +2468,14 @@ const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size
   return glm_held(fit, fit->weights.element, fit->weights.data, &fit->weights.place);
 }
 
+/* Whether 'element' of a fit, with its data in 'data', is still to go out
+   as a vector: one that has gone out, or whose data has, is written as a
+   reference, and nothing is computed for it. */
+static bool glm_to_write(rws_writer* w, SEXP element, SEXP data)
+{
+  return !fit_written(w, element) && (element == data || !fit_written(w, data));
+}
+
 /* The QR matrix of a fit and what it was pivoted by, from its 'qr', which
    is element 'at' of its list. */
 static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
@@ -2590,12 +2598,12 @@ static RWS_NOINLINE bool plan_glm(
     }
     SEXP weights = at[WEIGHTS] >= 0 && items[at[WEIGHTS]] != eta ? items[at[WEIGHTS]] : NULL;
     fit->weights.data = fit_source(w, weights, REALSXP, rows);
-    if (fit->weights.data != NULL) {
+    if (fit->weights.data != NULL && glm_to_write(w, weights, fit->weights.data)) {
       fit->weights.element = weights;
       fit->weights.place = (rws_fit_place) { 1, { (uint32_t) at[WEIGHTS] } };
       fit->at[RWS_GLM_WEIGHTS] = (unsigned) at[WEIGHTS];
     }
-    if (fit->coefficients.data != NULL && fit->pivot.data != NULL && !fit->offset)
+    if (fit->coefficients.data != NULL && fit->pivot.data != NULL && !fit->offset && glm_to_write(w, eta, eta_data))
       fit->at[RWS_GLM_PRODUCT] = (unsigned) at[ETA];
   }
 
@@ -2607,11 +2615,13 @@ static RWS_NOINLINE bool plan_glm(
   if (response_data == NULL)
     response_data = fit_source(w, response, INTSXP, rows);
   SEXP fitted = at[FITTED] >= 0 ? items[at[FITTED]] : NULL;
-  if (w->handed_over || fitted == eta || fit_source(w, fitted, REALSXP, rows) == NULL)
+  SEXP fitted_data = fit_source(w, fitted, REALSXP, rows);
+  if (w->handed_over || fitted == eta || fitted_data == NULL || !glm_to_write(w, fitted, fitted_data))
     fitted = NULL;
   SEXP residuals = at[RESIDUALS] >= 0 ? items[at[RESIDUALS]] : NULL;
+  SEXP residuals_data = fit_source(w, residuals, REALSXP, rows);
   if (w->handed_over || response_data == NULL || residuals == eta || residuals == response || residuals == fitted ||
-      fit_source(w, residuals, REALSXP, rows) == NULL)
+      residuals_data == NULL || !glm_to_write(w, residuals, residuals_data))
     residuals = NULL;
 
   /* One that has gone out already is what a reader has only if it went
@@ -2639,9 +2649,9 @@ static RWS_NOINLINE bool plan_glm(
 
   /* Not with a link function that a reader does not have, for which the
      order of the list is then left as it is. */
-  if (fitted != NULL && !rws_glm_has_link(fit, false, DATAPTR_RO(fit_source(w, fitted, REALSXP, rows))))
+  if (fitted != NULL && !rws_glm_has_link(fit, false, DATAPTR_RO(fitted_data)))
     fitted = NULL;
-  if (residuals != NULL && !rws_glm_has_link(fit, true, DATAPTR_RO(fit_source(w, residuals, REALSXP, rows))))
+  if (residuals != NULL && !rws_glm_has_link(fit, true, DATAPTR_RO(residuals_data)))
     residuals = NULL;
 
   /* In a fit the two are next to one another, ahead of what they are
