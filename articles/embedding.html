@@ -275,6 +275,29 @@ library, or from calling it before that, are plain R errors. The <a href="https:
 header</a> has the details under “Errors”.</p>
 </div>
 <div class="section level3">
+<h3 id="describe-a-file-before-loading-it">Describe a file before loading it<a class="anchor" aria-label="anchor" href="#describe-a-file-before-loading-it"></a>
+</h3>
+<p><code><a href="../reference/rws_info.html">rws_info()</a></code> reads the header of a file and reports what
+it says: whether the file holds a workspace or a single object, whether
+it is compressed, and which versions of rws and R wrote it. It restores
+no objects and runs no R code.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>rws_file_info info <span class="op">=</span> RWS_FILE_INFO_INIT<span class="op">;</span></span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>rws_info<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>info<span class="op">);</span></span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>info<span class="op">.</span>content <span class="op">==</span> RWS_INFO_WORKSPACE<span class="op">)</span></span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span></code></pre></div>
+<p>What <code><a href="../reference/rws_info.html">rws_info()</a></code> reports depends on the file alone, not
+on what your build of the library can read. A file written by a later
+release can require a feature that your build lacks.
+<code><a href="../reference/rws_info.html">rws_info()</a></code> describes it like any other file, and loading it
+fails before any binding is assigned. <code><a href="../reference/rws_info.html">rws_info()</a></code> also does
+not check the rest of the file, so a file that it describes can still
+fail to load.</p>
+<p>Start from <code>RWS_FILE_INFO_INIT</code>, which records the size of
+the structure. A later release can add fields at its end, and the
+library writes no further than the size it is given. In R,
+<code><a href="../reference/rws_info.html">rws_info()</a></code> returns the same fields as a list.</p>
+</div>
+<div class="section level3">
 <h3 id="load-r-at-run-time">Load R at run time<a class="anchor" aria-label="anchor" href="#load-r-at-run-time"></a>
 </h3>
 <p>The library itself includes none of R’s headers and links against
@@ -282,19 +305,19 @@ none of R’s symbols. If your program loads R’s library at run time, call
 <code>rws_init_with()</code> and pass a function that looks up a name in
 that library. For example, on Unix you can pass the handle returned by
 <code>dlopen()</code> to this function.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="pp">#define RWS_NO_R_HEADERS</span></span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;dlfcn.h&gt;</span></span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a></span>
-<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a><span class="dt">static</span> <span class="dt">void</span><span class="op">*</span> lookup<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="dt">void</span><span class="op">*</span> data<span class="op">)</span></span>
-<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>  <span class="cf">return</span> dlsym<span class="op">(</span>data<span class="op">,</span> name<span class="op">);</span></span>
-<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a></span>
-<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="dt">void</span> initialize<span class="op">(</span><span class="dt">void</span><span class="op">*</span> r_library<span class="op">)</span></span>
-<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a>  rws_init_with<span class="op">(</span>lookup<span class="op">,</span> r_library<span class="op">);</span></span>
-<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="pp">#define RWS_NO_R_HEADERS</span></span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;dlfcn.h&gt;</span></span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a></span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="dt">static</span> <span class="dt">void</span><span class="op">*</span> lookup<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="dt">void</span><span class="op">*</span> data<span class="op">)</span></span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>  <span class="cf">return</span> dlsym<span class="op">(</span>data<span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a></span>
+<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a><span class="dt">void</span> initialize<span class="op">(</span><span class="dt">void</span><span class="op">*</span> r_library<span class="op">)</span></span>
+<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a>  rws_init_with<span class="op">(</span>lookup<span class="op">,</span> r_library<span class="op">);</span></span>
+<span id="cb6-13"><a href="#cb6-13" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Define <code>RWS_NO_R_HEADERS</code> before including
 <code>rws.h</code> if you build your program without R’s headers. The
 header then includes none of them and declares <code>SEXP</code> itself,
@@ -309,8 +332,8 @@ doesn’t.</p>
 </h3>
 <p>If the rws source is in a subdirectory named <code>rws</code>, link
 your application to <code>rws::rws</code>.</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="kw">add_subdirectory</span>(rws)</span>
-<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">app</span> <span class="ot">PRIVATE</span> <span class="bn">rws::rws</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="kw">add_subdirectory</span>(rws)</span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">app</span> <span class="ot">PRIVATE</span> <span class="bn">rws::rws</span>)</span></code></pre></div>
 <p>With Microsoft’s compiler, C code must include <code>rws.h</code>
 before any of R’s own headers, which that compiler does not otherwise
 accept as C. C++ code can include them in any order.</p>
@@ -345,30 +368,30 @@ Windows.</p>
 library from source. Building the crate requires a C compiler. You can
 build and link without installing R.</p>
 <p>This example uses the development version from GitHub.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode toml"><code class="sourceCode toml"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="kw">[dependencies]</span></span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="op">{ </span><span class="dt">git</span><span class="op"> =</span> <span class="st">"https://github.com/kevinushey/rws"</span><span class="op"> }</span></span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a><span class="dt">libloading</span> <span class="op">=</span> <span class="st">"0.8"</span></span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a></span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="co"># Optimize the C library even in debug builds.</span></span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a><span class="kw">[profile.dev.package.rws-sys]</span></span>
-<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="dt">opt-level</span> <span class="op">=</span> <span class="dv">3</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode toml"><code class="sourceCode toml"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="kw">[dependencies]</span></span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="dt">rws-sys</span> <span class="op">=</span> <span class="op">{ </span><span class="dt">git</span><span class="op"> =</span> <span class="st">"https://github.com/kevinushey/rws"</span><span class="op"> }</span></span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a><span class="dt">libloading</span> <span class="op">=</span> <span class="st">"0.8"</span></span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a></span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a><span class="co"># Optimize the C library even in debug builds.</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a><span class="kw">[profile.dev.package.rws-sys]</span></span>
+<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a><span class="dt">opt-level</span> <span class="op">=</span> <span class="dv">3</span></span></code></pre></div>
 <p>If you opened R’s library with <a href="https://docs.rs/libloading/" class="external-link">libloading</a>, pass it to
 <code>initialize()</code> once R is running.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="kw">use</span> <span class="pp">libloading::</span>Library<span class="op">;</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="kw">use</span> <span class="pp">std::ffi::</span><span class="op">{</span><span class="dt">c_char</span><span class="op">,</span> <span class="dt">c_void</span><span class="op">,</span> CStr<span class="op">};</span></span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a></span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="kw">unsafe</span> <span class="kw">extern</span> <span class="st">"C"</span> <span class="kw">fn</span> lookup(name<span class="op">:</span> <span class="op">*</span><span class="kw">const</span> <span class="dt">c_char</span><span class="op">,</span> data<span class="op">:</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span>) <span class="op">-&gt;</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span> <span class="op">{</span></span>
-<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>    <span class="kw">let</span> library <span class="op">=</span> <span class="kw">unsafe</span> <span class="op">{</span> <span class="op">&amp;*</span>data<span class="op">.</span><span class="pp">cast::</span><span class="op">&lt;</span>Library<span class="op">&gt;</span>() <span class="op">};</span></span>
-<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>    <span class="kw">let</span> name <span class="op">=</span> <span class="kw">unsafe</span> <span class="op">{</span> <span class="pp">CStr::</span>from_ptr(name) <span class="op">};</span></span>
-<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a>    <span class="cf">match</span> <span class="kw">unsafe</span> <span class="op">{</span> library<span class="op">.</span><span class="pp">get::</span><span class="op">&lt;*</span><span class="kw">mut</span> <span class="dt">c_void</span><span class="op">&gt;</span>(name<span class="op">.</span>to_bytes_with_nul()) <span class="op">}</span> <span class="op">{</span></span>
-<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a>        <span class="cn">Ok</span>(symbol) <span class="op">=&gt;</span> <span class="op">*</span>symbol<span class="op">,</span></span>
-<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a>        <span class="cn">Err</span>(_) <span class="op">=&gt;</span> <span class="pp">std::ptr::</span>null_mut()<span class="op">,</span></span>
-<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb8-11"><a href="#cb8-11" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-12"><a href="#cb8-12" tabindex="-1"></a></span>
-<span id="cb8-13"><a href="#cb8-13" tabindex="-1"></a><span class="kw">unsafe</span> <span class="kw">fn</span> initialize(r<span class="op">:</span> <span class="op">&amp;</span>Library) <span class="op">{</span></span>
-<span id="cb8-14"><a href="#cb8-14" tabindex="-1"></a>    <span class="kw">unsafe</span> <span class="op">{</span> <span class="pp">rws_sys::</span>rws_init_with(lookup<span class="op">,</span> (r <span class="kw">as</span> <span class="op">*</span><span class="kw">const</span> Library)<span class="op">.</span>cast_mut()<span class="op">.</span>cast()) <span class="op">}</span></span>
-<span id="cb8-15"><a href="#cb8-15" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="kw">use</span> <span class="pp">libloading::</span>Library<span class="op">;</span></span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="kw">use</span> <span class="pp">std::ffi::</span><span class="op">{</span><span class="dt">c_char</span><span class="op">,</span> <span class="dt">c_void</span><span class="op">,</span> CStr<span class="op">};</span></span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a></span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a><span class="kw">unsafe</span> <span class="kw">extern</span> <span class="st">"C"</span> <span class="kw">fn</span> lookup(name<span class="op">:</span> <span class="op">*</span><span class="kw">const</span> <span class="dt">c_char</span><span class="op">,</span> data<span class="op">:</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span>) <span class="op">-&gt;</span> <span class="op">*</span><span class="kw">mut</span> <span class="dt">c_void</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>    <span class="kw">let</span> library <span class="op">=</span> <span class="kw">unsafe</span> <span class="op">{</span> <span class="op">&amp;*</span>data<span class="op">.</span><span class="pp">cast::</span><span class="op">&lt;</span>Library<span class="op">&gt;</span>() <span class="op">};</span></span>
+<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>    <span class="kw">let</span> name <span class="op">=</span> <span class="kw">unsafe</span> <span class="op">{</span> <span class="pp">CStr::</span>from_ptr(name) <span class="op">};</span></span>
+<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a>    <span class="cf">match</span> <span class="kw">unsafe</span> <span class="op">{</span> library<span class="op">.</span><span class="pp">get::</span><span class="op">&lt;*</span><span class="kw">mut</span> <span class="dt">c_void</span><span class="op">&gt;</span>(name<span class="op">.</span>to_bytes_with_nul()) <span class="op">}</span> <span class="op">{</span></span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a>        <span class="cn">Ok</span>(symbol) <span class="op">=&gt;</span> <span class="op">*</span>symbol<span class="op">,</span></span>
+<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a>        <span class="cn">Err</span>(_) <span class="op">=&gt;</span> <span class="pp">std::ptr::</span>null_mut()<span class="op">,</span></span>
+<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a></span>
+<span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a><span class="kw">unsafe</span> <span class="kw">fn</span> initialize(r<span class="op">:</span> <span class="op">&amp;</span>Library) <span class="op">{</span></span>
+<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a>    <span class="kw">unsafe</span> <span class="op">{</span> <span class="pp">rws_sys::</span>rws_init_with(lookup<span class="op">,</span> (r <span class="kw">as</span> <span class="op">*</span><span class="kw">const</span> Library)<span class="op">.</span>cast_mut()<span class="op">.</span>cast()) <span class="op">}</span></span>
+<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Keep R loaded for as long as you use rws. The functions match the C
 API, for example <code>rws_sys::rws_save(env, path, options)</code>. The
 <a href="https://github.com/kevinushey/rws/blob/main/rust/README.md" class="external-link">crate

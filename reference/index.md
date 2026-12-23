@@ -2,6 +2,8 @@
 
 ## All functions
 
+- [`rws_info()`](https://kevinushey.github.io/rws/reference/rws_info.md)
+  : Describe a file without loading it
 - [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
   [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
   : Save and load a workspace
