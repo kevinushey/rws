@@ -190,6 +190,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: Rscript tools/test-header-dependencies.R
 
+      - name: Check that the embedding vignette's C examples compile
+        if: runner.os == 'Linux' && matrix.config.r == 'release'
+        run: Rscript tools/test-vignette-examples.R
+
       - name: Test the script that compares two builds
         if: runner.os == 'Linux' && matrix.config.r == 'release'
         run: Rscript tools/test-compare-builds.R
