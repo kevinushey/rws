@@ -2462,7 +2462,8 @@ bool rws_glm_multipliers(rws_writer* w, const double* qr, size_t rows, size_t co
 const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size_t columns)
 {
   const rws_glm* fit = w->glm;
-  if (fit == NULL || fit->qr != qr || fit->rows != rows || fit->columns != columns)
+  if (fit == NULL || fit->qr != qr || fit->rows != rows || fit->columns != columns ||
+      fit->at[RWS_GLM_WEIGHTS] == UINT_MAX)
     return NULL;
   return glm_held(fit, fit->weights.element, fit->weights.data, &fit->weights.place);
 }
@@ -2673,6 +2674,13 @@ static RWS_NOINLINE bool plan_glm(
         written[e] = i;
     }
   }
+  /* A reader keeps for a vector what its QR matrix gives only if the
+     vector comes after the matrix. */
+  if (fit->qr != NULL && written[ETA] < written[QR])
+    fit->at[RWS_GLM_PRODUCT] = UINT_MAX;
+  if (fit->qr != NULL && fit->at[RWS_GLM_WEIGHTS] != UINT_MAX && written[WEIGHTS] < written[QR])
+    fit->at[RWS_GLM_WEIGHTS] = UINT_MAX;
+
   if (fitted != NULL && written[FITTED] > written[ETA])
     fit->at[RWS_GLM_FITTED] = (unsigned) at[FITTED];
   if (residuals != NULL && written[RESIDUALS] > written[ETA] && written[RESIDUALS] > written[RESPONSE])

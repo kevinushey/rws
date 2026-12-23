@@ -349,7 +349,10 @@ test_that("vectors that fits share, and copies of them, come back as they were",
   # a reader has the fit's as vectors that share the data of the copies,
   # and computes the other two from them.
   copies <- list(fit$linear.predictors + 0, fit$y + 0L, fit)
-  expect_identical(glm_records(copies)[1:4], c(product = 0, weights = 1, fitted = 1, residuals = 1)[1:4])
+  records <- glm_records(copies)
+  expect_identical(records[c("product", "fitted", "residuals")], c(product = 0, fitted = 1, residuals = 1))
+  if (own_blas() && replays_qr())
+    expect_identical(records[["weights"]], 1)
   bytes <- rws_serialize(copies, "compact")
   first <- length(rws_serialize(copies[1:2], "compact"))
   expect_lt(length(bytes), alone + first + 2000L)
@@ -576,6 +579,100 @@ test_that("a list that only looks like a fit is written as any list is", {
     expect_identical(glm_records(frame)[1:4], none)
   }
   Sys.unsetenv("RWS_CONTEXTS")
+})
+
+test_that("a fit whose vectors come before its QR matrix asks nothing of the matrix", {
+  skip_if_not(computes_fits())
+  scope_envvars(compression_switches)
+  none <- c(product = 0, weights = 0, fitted = 0, residuals = 0)
+
+  # No vector of a reversed fit with a link that is not computed has
+  # anything to take, and the file is what it is without the switch.
+  probit <- with_data(glm_data(), glm(late ~ group + count + price, binomial("probit"), d))
+  reversed <- rev(unclass(probit))
+  expect_lt(match("linear.predictors", names(reversed)), match("qr", names(reversed)))
+  expect_identical(glm_records(reversed)[1:4], none)
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_glm(reversed, mode)
+    expect_false(has_glm(bytes$with))
+    expect_identical(bytes$with, bytes$without)
+    expect_true(same_fit(rws_unserialize(bytes$with), reversed))
+  }
+
+  # in its own order the two of the matrix are computed
+  skip_if_not(own_blas() && replays_qr())
+  expect_identical(glm_records(probit)[1:4], c(product = 1, weights = 1, fitted = 0, residuals = 0))
+  expect_true(has_glm(rws_serialize(probit, "balanced")))
+})
+
+test_that("the order that a fit of lm() takes stands for a list that is both", {
+  skip_if_not(computes_glm() && replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+  n <- length(fit$y)
+  eta <- (fixture_keys(n) %% 97L + 3) / 8
+  both <- c(
+    list(fitted.values = 1 / eta),
+    fit[c("effects", "residuals", "qr", "y", "rank", "df.residual")],
+    list(linear.predictors = eta),
+    setNames(as.list(seq_len(8L)), sprintf("x%d", 1:8))
+  )
+  replays <- function(x) as.integer(compact_trials(x)[c("fit_effects", "fit_residuals")])
+
+  # The effects and the residuals go behind the matrix. The fitted values
+  # would go behind the linear predictors, which is another order: they
+  # stay ahead, and are written as they are.
+  expect_identical(replays(both), c(1L, 1L))
+  expect_identical(glm_records(both)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(both, mode)
+    expect_true(has_feature(bytes, "column_order"))
+    expect_true(has_feature(bytes, "fit"))
+    expect_true(same_fit(rws_unserialize(bytes), both))
+  }
+
+  # without the first of the two, the order is the second's
+  scope_envvars(RWS_FIT = 0)
+  expect_identical(replays(both), c(0L, 0L))
+  expect_identical(glm_records(both)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(both, mode)
+    expect_true(has_feature(bytes, "column_order"))
+    expect_true(has_glm(bytes))
+    expect_true(same_fit(rws_unserialize(bytes), both))
+  }
+})
+
+test_that("a write looks for an interrupt after computed vectors as after written ones", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches)
+  # The linear predictors' 5.6 MiB and the counts' 2.8 MiB are written.
+  # The fitted values and the residuals are computed, and their 11.2 MiB
+  # take the write past the 16 MiB that a look comes after.
+  n <- 733184L
+  keys <- as.integer((seq_len(n) * 7919) %% 1021)
+  eta <- (keys %% 97L + 3) / 8
+  y <- keys %% 13L
+  fitted <- 1 / eta
+  x <- c(
+    list(linear.predictors = eta, y = y, fitted.values = fitted, residuals = (y - fitted) / -(1 / (eta * eta))),
+    setNames(as.list(seq_len(12L)), sprintf("x%d", 1:12))
+  )
+  expect_identical(glm_records(x)[c("fitted", "residuals", "corrections")], c(fitted = 1, residuals = 1, corrections = 0))
+
+  for (mode in c("balanced", "compact")) {
+    taken <- 0
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, x, mode, FALSE),
+      interrupt = function(condition) {
+        taken <<- taken + 1
+        invokeRestart("resume")
+      }
+    )
+    expect_identical(taken, 1)
+    expect_false(result[[2L]])
+    expect_true(same_fit(rws_unserialize(result[[1L]]), x))
+  }
 })
 
 test_that("the fits of glm() come back as they were under every R, whatever is computed", {
