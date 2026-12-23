@@ -49,4 +49,4 @@ timestamps.rws	99b72ef	compact	c65528c9284c3fa487138121a2a2cd88	Fixed-width time
 adjacent.rws	99b72ef	compact	b6da02b8a3a9c416b8c501beea3483eb	Adjacent integer columns with corrections, missing counts and differences beyond the signed range
 decimal-prediction.rws	99b72ef	balanced	94cb120cbdbc5dba3b84811de10ba17b	Adjacent prices at scale two with repeated missing values
 fit.rws	6587c4f	compact	51536c29484f206821be9e621ee78b59	The effects and residuals of fits replayed from their other elements: steps rounded once and twice, a response in integers, weights and an offset, with the order of the elements restored on read
-glm.rws	f2ba989	compact	f5ca6c01ef34d1526b48961b866e6f09	Four vectors of glm fits computed from a replayed QR matrix, the linear predictors and the response, with each link, an integer response and corrections
+glm.rws	b2dc7d5	compact	3c4a3d003a64de79c3cbf11f56e5aea5	Four vectors of glm fits computed from a replayed QR matrix, the linear predictors and the response, with each link, an integer response and corrections
