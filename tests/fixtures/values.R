@@ -576,11 +576,15 @@ fixture_reflect <- function(x, qr, steps) {
 #   plain     of a response in doubles that the fit keeps by itself
 #   weighted  of a response in integers that is the first column of the
 #             model frame, with weights and an offset
-fixture_fit <- function() {
+#
+# The fixture has the weights below; a test gives others.
+fixture_fit <- function(weights = NULL) {
   x <- fixture_model_matrix()[, 1:5]
   n <- nrow(x)
   p <- ncol(x)
   keys <- fixture_keys(n)
+  if (is.null(weights))
+    weights <- (keys %% 7L + 1) / 4
   fit <- function(y, weights = NULL, offset = NULL) {
     roots <- if (is.null(weights)) 1 else fixture_sqrt(weights)
     qr <- fixture_householder(x * roots, aux = TRUE)
@@ -595,7 +599,7 @@ fixture_fit <- function() {
   plain <- fit(y)
   plain$y <- y
   counts <- keys %% 4093L
-  weighted <- fit(counts, (keys %% 7L + 1) / 4, (keys %% 13L) / 8)
+  weighted <- fit(counts, weights, (keys %% 13L) / 8)
   weighted$model <- data.frame(counts = counts, visits = x[, 4L])
   list(plain = plain[lengths(plain) > 0L], weighted = weighted)
 }

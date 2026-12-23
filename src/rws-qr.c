@@ -2764,6 +2764,25 @@ typedef struct fit_matrix {
   size_t steps;
 } fit_matrix;
 
+/* The square root that IEEE 754 defines, which lm.wfit() scaled the rows
+   by wherever R's sqrt() gives it. A C library's need not: the one that R
+   for Windows is built with before R 4.6 is one off in the last place for
+   an argument in some thousands (issue #627), and a compiler calls it
+   where it does not use the instruction. A reader that took another root
+   than the writer could not read the file. */
+#if defined(__x86_64__) || defined(_M_X64)
+# include <emmintrin.h>
+static inline double fit_root(double x)
+{
+  return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(x)));
+}
+#else
+static inline double fit_root(double x)
+{
+  return sqrt(x);
+}
+#endif
+
 /* What the steps start from. Each operation is in a loop of its own, so
    that no compiler makes one of two. */
 static void fit_start(double* x, size_t n, SEXP response, const double* offset, const double* weights)
@@ -2782,14 +2801,14 @@ static void fit_start(double* x, size_t n, SEXP response, const double* offset, 
   }
   if (weights != NULL) {
     for (size_t i = 0; i < n; i++)
-      x[i] *= sqrt(weights[i]);
+      x[i] *= fit_root(weights[i]);
   }
 }
 
 static void fit_unweight(double* x, size_t n, const double* weights)
 {
   for (size_t i = 0; i < n; i++)
-    x[i] /= sqrt(weights[i]);
+    x[i] /= fit_root(weights[i]);
 }
 
 /* Step j on the rows from 'first' up to 'end', of those it works on. */

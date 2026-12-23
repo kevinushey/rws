@@ -597,26 +597,33 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
  * are computed from others (see plan_glm()), which a reader has as they
  * went out. One that went
  * out before the fit is reached can have been changed since, by R code
- * that ran in between. So what each one that has an id went out with is
- * kept, as a hash: 'size' bytes at 'data' are about to be written for 'x',
- * and nothing runs before they are.
+ * that ran in between. So each one that has an id is kept as it goes out,
+ * and the next callback takes the hash of what it has, which is what it
+ * went out with: see rws_writer_before_callback(). A save that runs no R
+ * code takes no hash. 'size' bytes at 'data' are about to be written for
+ * 'x', and nothing runs before they are.
  */
 static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size)
 {
   bool inserted;
   uint32_t* at = rws_table_insert(&w->fit_sources, x, &inserted);
-  if (inserted) {
-    *at = (uint32_t) (w->fit_sources.count - 1);
-    if (w->fit_sources.count > w->fit_hashes_capacity) {
-      size_t capacity = w->fit_hashes_capacity == 0 ? 64 : 2 * w->fit_hashes_capacity;
-      uint64_t* hashes = realloc(w->fit_hashes, capacity * sizeof(uint64_t));
-      if (hashes == NULL)
-        rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(uint64_t)));
-      w->fit_hashes = hashes;
-      w->fit_hashes_capacity = capacity;
-    }
+  if (!inserted) {
+    /* written again, after a callback or not */
+    if (*at < w->fit_hashed)
+      w->fit_kept[*at].hash = rws_hash_bytes(data, size);
+    return;
   }
-  w->fit_hashes[*at] = rws_hash_bytes(data, size);
+
+  *at = (uint32_t) (w->fit_sources.count - 1);
+  if (w->fit_sources.count > w->fit_kept_capacity) {
+    size_t capacity = w->fit_kept_capacity == 0 ? 64 : 2 * w->fit_kept_capacity;
+    rws_fit_source* kept = realloc(w->fit_kept, capacity * sizeof(rws_fit_source));
+    if (kept == NULL)
+      rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(rws_fit_source)));
+    w->fit_kept = kept;
+    w->fit_kept_capacity = capacity;
+  }
+  w->fit_kept[*at] = (rws_fit_source) { x, 0 };
 }
 
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
@@ -660,7 +667,7 @@ static void write_atomic(
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
   bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
-  if ((w->policy.try_fit || w->policy.try_glm) && (tag & RWS_FLAG_SHARED) && elements == x &&
+  if ((w->policy.try_fit || w->policy.try_glm) && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) &&
       (kind == RWS_REAL || kind == RWS_INT) && n >= FIT_MIN_ROWS)
     note_fit_source(w, x, data, size);
   if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
@@ -2103,7 +2110,10 @@ static bool fit_source_kept(rws_writer* w, SEXP x, uint64_t hash)
     return true;
 
   uint32_t at;
-  return rws_table_get(&w->fit_sources, x, &at) && w->fit_hashes[at] == hash;
+  if (!rws_table_get(&w->fit_sources, x, &at))
+    return false;
+  /* no callback since it went out, or the same after those there were */
+  return at >= w->fit_hashed || w->fit_kept[at].hash == hash;
 }
 
 /* The element of the list that a place leads to, or NULL if the lists on
@@ -2192,6 +2202,18 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
 {
   SEXP names = w->handed_over ? NULL : fit_names(x);
   if (names == NULL)
+    return false;
+
+  /* Every list with names comes here, and a workspace can be made of
+     those. R keeps one string of a name that is in ASCII, so most are
+     turned away without reading a name. */
+  if (w->fit_qr_name == NULL)
+    w->fit_qr_name = PRINTNAME(Rf_install("qr"));
+  const SEXP* strings = STRING_PTR_RO(names);
+  R_xlen_t named_qr = 0;
+  while (named_qr < n && strings[named_qr] != w->fit_qr_name)
+    named_qr++;
+  if (named_qr == n)
     return false;
 
   R_xlen_t at_qr = -1, at_effects = -1, at_residuals = -1, at_model = -1, at_y = -1, at_weights = -1, at_offset = -1;
@@ -2507,14 +2529,15 @@ static RWS_NOINLINE bool plan_glm(
     return false;
 
   /* Every named list of this size comes here, and parsed JSON is made of
-     them: all but a fit are sent back for the length of each name. */
-  static const char eta_name[] = "linear.predictors";
-  bool has_eta = false;
-  for (R_xlen_t i = 0; i < n && !has_eta; i++) {
-    SEXP name = STRING_ELT(names, i);
-    has_eta = LENGTH(name) == (int) sizeof(eta_name) - 1 && memcmp(CHAR(name), eta_name, sizeof(eta_name) - 1) == 0;
-  }
-  if (!has_eta)
+     them: all but a fit are turned away by the string of a name, as
+     plan_fit() turns them away. */
+  if (w->glm_eta_name == NULL)
+    w->glm_eta_name = PRINTNAME(Rf_install("linear.predictors"));
+  const SEXP* strings = STRING_PTR_RO(names);
+  R_xlen_t named_eta = 0;
+  while (named_eta < n && strings[named_eta] != w->glm_eta_name)
+    named_eta++;
+  if (named_eta == n)
     return false;
 
   /* A data frame is no fit, whatever its columns are called, and its
@@ -2524,7 +2547,7 @@ static RWS_NOINLINE bool plan_glm(
 
   enum { QR, COEFFICIENTS, ETA, WEIGHTS, FITTED, RESIDUALS, RESPONSE, OFFSET, ELEMENTS };
   static const char* const element_names[ELEMENTS] = {
-    "qr", "coefficients", eta_name, "weights", "fitted.values", "residuals", "y", "offset"
+    "qr", "coefficients", "linear.predictors", "weights", "fitted.values", "residuals", "y", "offset"
   };
   R_xlen_t at[ELEMENTS];
   for (int element = 0; element < ELEMENTS; element++)
