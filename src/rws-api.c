@@ -329,6 +329,52 @@ void rws_save_to(
   UNPROTECT(2);
 }
 
+/* A field added to one of these has to leave it without padding: a byte
+   that belongs to no field is one that a caller need not have set, and
+   that copy_options() would take for a request. */
+typedef char rws_write_options_have_no_padding[
+  sizeof(rws_write_options) == 2 * sizeof(unsigned) + 2 * sizeof(int) + sizeof(int*) ? 1 : -1
+];
+typedef char rws_read_options_have_no_padding[sizeof(rws_read_options) == 2 * sizeof(unsigned) ? 1 : -1];
+
+/*
+ * Copy the options that a caller gave to 'known', a structure of
+ * 'known_size' bytes as this library has it, with zeros for what the
+ * caller's structure is too short to hold. Returns false if the caller's
+ * is the longer one and asks for something past the end of 'known'.
+ * See "Options" in rws.h.
+ */
+static bool copy_options(void* known, size_t known_size, const void* given, const char* kind)
+{
+  memset(known, 0, known_size);
+  if (given == NULL)
+    return true;
+
+  unsigned size;
+  memcpy(&size, given, sizeof(size));
+  if (size < sizeof(size))
+    Rf_error("rws: the size of the %s options is not set: see \"Options\" in rws.h", kind);
+  memcpy(known, given, size < known_size ? size : known_size);
+
+  const unsigned char* bytes = given;
+  for (size_t i = known_size; i < size; i++) {
+    if (bytes[i] != 0)
+      return false;
+  }
+  return true;
+}
+
+static void unsupported_options(const char* kind)
+{
+  Rf_error(
+    "rws: the %s options ask for something that rws %d.%d.%d does not have",
+    kind,
+    RWS_VERSION_MAJOR,
+    RWS_VERSION_MINOR,
+    RWS_VERSION_PATCH
+  );
+}
+
 typedef struct read_call {
   rws_reader reader;
   SEXP env;         /* NULL to read an object */
@@ -382,14 +428,17 @@ static void read_cleanup(void* data, Rboolean jump)
     R_LockBinding(unlocked, call->env);
 }
 
-static SEXP read_from(SEXP env, const char* path, const void* data, size_t size, unsigned flags)
+static SEXP read_from(SEXP env, const char* path, const void* data, size_t size, const rws_read_options* given)
 {
-  if (flags & ~RWS_NO_UNWRAP)
+  rws_read_options options;
+  if (!copy_options(&options, sizeof(options), given, "read"))
+    unsupported_options("read");
+  if (options.flags & ~RWS_NO_UNWRAP)
     Rf_error("rws: unknown read flags");
 
   read_call call;
   memset(&call, 0, sizeof(call));
-  call.reader.no_unwrap = (flags & RWS_NO_UNWRAP) != 0;
+  call.reader.no_unwrap = (options.flags & RWS_NO_UNWRAP) != 0;
   call.env = env;
   call.path = path;
   call.data = data;
@@ -411,7 +460,7 @@ static SEXP read_from(SEXP env, const char* path, const void* data, size_t size,
 
 /* The public values are not the internal ones: 1 meant balanced before
    the C API had other modes, and has to keep meaning it. */
-static rws_compression compression_mode(const rws_options* options)
+static rws_compression compression_mode(int compress)
 {
   static const rws_compression modes[] = {
     [RWS_COMPRESS_NONE] = RWS_NONE,
@@ -420,7 +469,6 @@ static rws_compression compression_mode(const rws_options* options)
     [RWS_COMPRESS_COMPACT] = RWS_COMPACT,
   };
 
-  int compress = options != NULL ? options->compress : RWS_COMPRESS_NONE;
   if (compress < 0 || (size_t) compress >= sizeof(modes) / sizeof(modes[0]))
     Rf_error("rws: %d is not a compression mode", compress);
 
@@ -430,90 +478,77 @@ static rws_compression compression_mode(const rws_options* options)
 /* Only the in-memory entry points may pass a NULL path to the helpers. */
 static void check_path(const char* path)
 {
-  rws_require_init();
   if (path == NULL)
     Rf_error("rws: path must not be NULL");
 }
 
-static void check_write_flags(unsigned flags)
+/* What the caller asked for, checked. A caller that writes a file learns
+   that nothing was replaced even from a call that fails for its other
+   options. */
+static rws_write_options write_options(const rws_write_options* given, bool to_file)
 {
-  if (flags & ~(RWS_PACKAGE_WRAPPERS_ONLY | RWS_NO_WRAP))
+  rws_require_init();
+
+  rws_write_options options;
+  bool supported = copy_options(&options, sizeof(options), given, "write");
+  if (!to_file)
+    options.committed = NULL;
+  if (options.committed != NULL)
+    *options.committed = 0;
+
+  if (!supported)
+    unsupported_options("write");
+  if (options.flags & ~(RWS_PACKAGE_WRAPPERS_ONLY | RWS_NO_WRAP))
     Rf_error("rws: unknown write flags");
+
+  return options;
 }
 
-static void check_write(const char* path, unsigned flags, int* committed)
+void rws_save(SEXP env, const char* path, const rws_write_options* given)
 {
-  if (committed != NULL)
-    *committed = 0;
+  rws_write_options options = write_options(given, true);
   check_path(path);
-  check_write_flags(flags);
+  rws_save_to(
+    env,
+    path,
+    compression_mode(options.compress),
+    false,
+    options.force != 0,
+    options.flags,
+    options.committed
+  );
 }
 
-void rws_save(SEXP env, const char* path, const rws_options* options)
+SEXP rws_load(const char* path, SEXP env, const rws_read_options* options)
 {
-  rws_save_ex(env, path, options, 0, NULL);
-}
-
-void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigned flags, int* committed)
-{
-  check_write(path, flags, committed);
-  rws_save_to(env, path, compression_mode(options), false, options != NULL && options->force != 0, flags, committed);
-}
-
-SEXP rws_load(const char* path, SEXP env)
-{
-  return rws_load_ex(path, env, 0);
-}
-
-SEXP rws_load_ex(const char* path, SEXP env, unsigned flags)
-{
+  rws_require_init();
   check_path(path);
   check_env(env);
-  return read_from(env, path, NULL, 0, flags);
+  return read_from(env, path, NULL, 0, options);
 }
 
-void rws_write(SEXP object, const char* path, const rws_options* options)
+void rws_write(SEXP object, const char* path, const rws_write_options* given)
 {
-  rws_write_ex(object, path, options, 0, NULL);
-}
-
-void rws_write_ex(SEXP object, const char* path, const rws_options* options, unsigned flags, int* committed)
-{
-  check_write(path, flags, committed);
-  rws_write_to(object, path, compression_mode(options), false, flags, committed);
-}
-
-SEXP rws_read(const char* path)
-{
-  return rws_read_ex(path, 0);
-}
-
-SEXP rws_read_ex(const char* path, unsigned flags)
-{
+  rws_write_options options = write_options(given, true);
   check_path(path);
-  return read_from(NULL, path, NULL, 0, flags);
+  rws_write_to(object, path, compression_mode(options.compress), false, options.flags, options.committed);
 }
 
-SEXP rws_serialize(SEXP object, const rws_options* options)
-{
-  return rws_serialize_ex(object, options, 0);
-}
-
-SEXP rws_serialize_ex(SEXP object, const rws_options* options, unsigned flags)
-{
-  /* before compression_mode(), which can signal an error */
-  rws_require_init();
-  check_write_flags(flags);
-  return rws_write_to(object, NULL, compression_mode(options), false, flags, NULL);
-}
-
-SEXP rws_unserialize(const void* data, size_t size)
-{
-  return rws_unserialize_ex(data, size, 0);
-}
-
-SEXP rws_unserialize_ex(const void* data, size_t size, unsigned flags)
+SEXP rws_read(const char* path, const rws_read_options* options)
 {
   rws_require_init();
-  return read_from(NULL, NULL, data, size, flags);
+  check_path(path);
+  return read_from(NULL, path, NULL, 0, options);
+}
+
+SEXP rws_serialize(SEXP object, const rws_write_options* given)
+{
+  rws_write_options options = write_options(given, false);
+  return rws_write_to(object, NULL, compression_mode(options.compress), false, options.flags, NULL);
+}
+
+SEXP rws_unserialize(const void* data, size_t size, const rws_read_options* options)
+{
+  rws_require_init();
+  return read_from(NULL, NULL, data, size, options);
 }
