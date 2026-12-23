@@ -448,6 +448,21 @@ test_that("a product checks its feature bit, type, flags, source, shape, factor 
   expect_error(rws_unserialize(stream(columns = 2L, flags = 8L, terms = as.raw(1))), "invalid matrix product factor")
   # a product that is not what was saved, and one cut short
   expect_error(rws_unserialize(stream(result = m %*% factor + 1)), "was not restored as it was saved")
+  # A file is compared with its checksum before the reader says so: damage
+  # is the likelier cause. With the checksum of its bytes, it is the
+  # arithmetic.
+  changed <- stream(result = m %*% factor + 1)
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  writeBin(c(changed[seq_len(length(changed) - digest_size)], tail(stream(), digest_size)), file)
+  damaged <- tryCatch(rws_read(file), error = identity)
+  expect_true(inherits(damaged, "rws_corrupt_error"))
+  expect_match(conditionMessage(damaged), "checksum mismatch")
+  writeBin(changed, file)
+  inexact <- tryCatch(rws_read(file), error = identity)
+  expect_true(inherits(inexact, "rws_error"))
+  expect_false(inherits(inexact, "rws_corrupt_error"))
+  expect_match(conditionMessage(inexact), "was not restored as it was saved")
   expect_error(rws_unserialize(stream(terms = doubles(factor)[-1L])))
   # a product with no literal before it has no history to look in
   alone <- c(as.raw(c(17, 1, 13)), product_marker, varints(c(32, 2)), as.raw(c(0, 0)), doubles(factor), hash(1), as.raw(31))
@@ -521,6 +536,26 @@ test_that("a reader computes the steps of a product as the stream says they were
   bytes <- rws_serialize(list(x, factor, once), "compact")
   expect_false(has_product(bytes))
   expect_true(same_bits(rws_unserialize(bytes)[[3L]], once))
+})
+
+test_that("a factor that costs more than the blocks is passed over for one that costs less", {
+  skip_if_not(replays_qr())
+  # The first rows of the counts are zeros, as are those of the result,
+  # which any factor gives. The draws would take more to carry than the
+  # result takes as blocks, and the weights take less.
+  set.seed(652)
+  n <- 1100L
+  counts <- matrix(0L, n, 8L)
+  at <- 17:n
+  counts[at, ] <- sample(0:3, length(at) * 8L, TRUE, prob = c(0.994, 0.002, 0.002, 0.002))
+  draws <- matrix(rnorm(8L * 64L), 8L)
+  weights <- matrix(as.double(sample(-2:2, 8L * 64L, TRUE)), 8L)
+  v <- list(counts, draws, weights, reference_product(counts, weights))
+
+  bytes <- with_and_without_products(v, "compact")
+  expect_true(has_product(bytes$with))
+  expect_lt(length(bytes$with), length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), v))
 })
 
 test_that("a list of more than 64 elements is not searched for a factor", {

@@ -210,7 +210,7 @@ local(envir = compare_builds, {
 
       for (j in seq_along(items))
         if (j != i && typeof(items[[j]]) == "double" && !build$is_altrep(items[[j]]) &&
-            length(items[[j]]) == terms * dim[[2]])
+            length(items[[j]]) == as.double(terms) * dim[[2]])
           return(TRUE)
     }
     FALSE

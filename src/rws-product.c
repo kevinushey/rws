@@ -175,10 +175,12 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
    so a wider result would take more working space than it is worth. */
 #define MAX_COLUMNS 4096
 
-/* The rows that a candidate is first tried on: each takes a step for
-   every element of the factor, and a matrix that is not the product
-   differs from it in nearly every element. */
+/* The rows that a candidate is first tried on, and the columns of those
+   that are computed before the others: each row takes a step for every
+   element of the factor, and a matrix that is not the product differs
+   from it in nearly every element. */
 #define SAMPLE_ROWS 16
+#define SAMPLE_COLUMNS 2
 
 /* Factors that are tried for one source, sources that have a factor to
    try, and vectors of the list that are tried as a center or a scale:
@@ -210,16 +212,24 @@ static double* trial_space(rws_writer* w, size_t columns)
   return rws_writer_scratch(w, (band_rows(columns) * columns + RWS_PRODUCT_WORK) * sizeof(double));
 }
 
-/* Whether rows 'first' to 'first + count' of the product are those of the
-   matrix: at most a band of them. */
-static bool same_rows(rws_writer* w, const rws_product* m, const double* data, size_t first, size_t count)
-{
-  double* space = trial_space(w, m->columns);
-  double* work = space + count * m->columns;
-  if (!rws_product_rows(m, first, count, space, count, work))
+/* Whether rows 'first' to 'first + count' of the first 'columns' columns
+   of the product are those of the matrix: at most a band of them. */
+static bool same_rows(
+  rws_writer* w,
+  const rws_product* m,
+  size_t columns,
+  const double* data,
+  size_t first,
+  size_t count
+) {
+  rws_product part = *m;
+  part.columns = columns;
+  double* space = trial_space(w, columns);
+  double* work = space + count * columns;
+  if (!rws_product_rows(&part, first, count, space, count, work))
     return false;
 
-  for (size_t j = 0; j < m->columns; j++) {
+  for (size_t j = 0; j < columns; j++) {
     if (!same_doubles(space + j * count, data + j * m->rows + first, count))
       return false;
   }
@@ -309,39 +319,73 @@ static size_t carried_cost(rws_writer* w, const rws_product_plan* plan)
 typedef enum trial {
   DIFFERS,    /* another candidate may still be the product */
   REPLAYS,
-  LOSES,      /* the product it is, or seems to be, takes no less than the blocks */
+  LOSES,      /* it takes no less than the blocks, and one that carries less may take less */
   INTERRUPTED
 } trial;
 
+/* What the trials have learnt of what the matrix takes as blocks: more
+   than 'above', and 'exact' once they were measured whole. */
+typedef struct blocks_cost {
+  size_t above;
+  size_t exact; /* or SIZE_MAX */
+} blocks_cost;
+
+/* Whether the blocks take more than 'cost'. They are measured with the
+   predictors they would be written with, only until they are the larger,
+   and not again for a candidate that an earlier measurement decides. */
+static bool blocks_exceed(rws_writer* w, blocks_cost* known, const double* data, size_t n, size_t cost)
+{
+  if (known->exact != SIZE_MAX)
+    return known->exact > cost;
+  if (cost <= known->above)
+    return true;
+
+  size_t blocks = rws_payload_cost(w, (const uint8_t*) data, n * sizeof(double), 8, cost);
+  if (blocks <= cost) {
+    known->exact = blocks;
+    return false;
+  }
+  known->above = cost;
+  return true;
+}
+
 /*
  * Whether the matrix is the product that 'plan' names, rounded one way or
- * the other, and takes less written as one. The first rows say whether it
- * can be, at next to no cost, and the blocks are measured before the rest
- * of the rows are computed, which takes as long as reading them will. An
- * interrupt ends the trial: the literal takes no look for one until it is
- * written, and a large product takes seconds.
+ * the other, and takes less written as one. Two columns of the first rows
+ * say whether it can be, at next to no cost, and then the others of those
+ * rows. The blocks are measured before the rest of the rows are computed,
+ * which takes as long as reading them will. An interrupt ends the trial:
+ * the literal takes no look for one until it is written, and a large
+ * product takes seconds.
  */
-static trial replays(rws_writer* w, rws_product_plan* plan, const double* data, const bool* exact)
-{
+static trial replays(
+  rws_writer* w,
+  rws_product_plan* plan,
+  const double* data,
+  const bool* exact,
+  blocks_cost* blocks
+) {
   rws_product* m = &plan->product;
   size_t rows = m->rows, columns = m->columns;
   size_t sample = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
+  size_t screen = columns < SAMPLE_COLUMNS ? columns : SAMPLE_COLUMNS;
   size_t band = band_rows(columns);
   size_t cost = SIZE_MAX;
+  if (rws_interrupt_noted())
+    return INTERRUPTED;
 
   for (int fused = 1; fused >= 0; fused--) {
     m->fused = fused != 0;
-    if (!exact[fused] || !same_rows(w, m, data, 0, sample))
+    if (!exact[fused] || !same_rows(w, m, screen, data, 0, sample) || !same_rows(w, m, columns, data, 0, sample))
       continue;
 
-    /* The terms and the hash, against the ordinary blocks with the
-       predictors they would be written with, and only until they are the
-       larger. Neither depends on how the steps round. */
+    /* The terms and the hash, against the ordinary blocks. Neither
+       depends on how the steps round. */
     if (cost == SIZE_MAX) {
       rws_prediction saved = rws_suspend_prediction(w);
       cost = 2 * RWS_VARINT_MAX + 4 + sizeof(uint64_t) + carried_cost(w, plan);
       w->prediction = saved;
-      if (rws_payload_cost(w, (const uint8_t*) data, rows * columns * 8, 8, cost) <= cost)
+      if (!blocks_exceed(w, blocks, data, rows * columns, cost))
         return LOSES;
     }
 
@@ -351,7 +395,7 @@ static trial replays(rws_writer* w, rws_product_plan* plan, const double* data, 
         return INTERRUPTED;
 
       size_t count = rows - first < band ? rows - first : band;
-      same = same_rows(w, m, data, first, count);
+      same = same_rows(w, m, columns, data, first, count);
     }
     if (same)
       return REPLAYS;
@@ -381,6 +425,7 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
   if (!exact[0] && !exact[1])
     return false;
 
+  blocks_cost blocks = { 0, SIZE_MAX };
   unsigned tried = 0;
   for (unsigned slot = 0; slot < h->kept && tried < SOURCE_TRIES; slot++) {
     const rws_source* source = &h->keys[slot];
@@ -425,16 +470,16 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
           .factor = found[f].slot
         };
 
-        trial result = replays(w, plan, data, exact);
+        trial result = replays(w, plan, data, exact, &blocks);
         if (result == REPLAYS)
           return true;
 
         /* The literal has yet to ask for a look if it is a small one, and
            takes the interrupt once it is written. */
-        if (result == INTERRUPTED)
+        if (result == INTERRUPTED) {
           rws_writer_poll(w);
-        if (result != DIFFERS)
           return false;
+        }
       }
     }
   }

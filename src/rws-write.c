@@ -2604,7 +2604,6 @@ typedef struct ranked_name {
   bool moved;
   R_xlen_t original;
   SEXP value; /* what the binding holds, or NULL if that takes evaluation to see */
-  bool holder; /* a list that could hold a product; see holds_long_matrix() */
 } ranked_name;
 
 static int compare_ranked(const void* a, const void* b)
@@ -2636,8 +2635,11 @@ static int compare_ranked(const void* a, const void* b)
 static SEXP tables_first(SEXP env, SEXP names, bool products)
 {
   R_xlen_t n = XLENGTH(names);
-  SEXP space = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(ranked_name)));
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) (sizeof(ranked_name) + sizeof(R_xlen_t))));
   ranked_name* ranks = (ranked_name*) RAW(space);
+  /* the lists that could hold a product and have yet to be moved */
+  R_xlen_t* holders = (R_xlen_t*) (ranks + n);
+  R_xlen_t n_holders = 0;
   bool any = false;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
@@ -2646,25 +2648,31 @@ static SEXP tables_first(SEXP env, SEXP names, bool products)
     /* a forced promise holds its value, which takes no evaluation to see */
     bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
     ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i, false, i, held ? binding.value : NULL };
-    ranks[i].holder = products && held && ranks[i].rows == 0 && holds_long_matrix(binding.value);
+    if (products && held && ranks[i].rows == 0 && holds_long_matrix(binding.value))
+      holders[n_holders++] = i;
     any = any || ranks[i].rows != 0;
   }
 
   /* The bindings hold the values, and nothing here runs code that could
      change one. The last matrix that a list could hold a product of, so
      that the list follows each of them. */
-  for (R_xlen_t j = n - 1; products && j > 0; j--) {
+  for (R_xlen_t j = n - 1; n_holders > 0 && j > 0; j--) {
     R_xlen_t rows, terms;
     if (ranks[j].value == NULL || !long_matrix(ranks[j].value, INTSXP, &rows, &terms))
       continue;
 
-    for (R_xlen_t i = 0; i < j; i++) {
-      if (!ranks[i].holder || ranks[i].moved || !holds_product(ranks[i].value, rows, terms))
+    R_xlen_t left = 0;
+    for (R_xlen_t k = 0; k < n_holders; k++) {
+      R_xlen_t i = holders[k];
+      if (i >= j || !holds_product(ranks[i].value, rows, terms)) {
+        holders[left++] = i;
         continue;
+      }
       ranks[i].position = j;
       ranks[i].moved = true;
       any = true;
     }
+    n_holders = left;
   }
 
   SEXP ordered = names;

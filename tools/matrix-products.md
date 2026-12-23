@@ -85,10 +85,12 @@ than 65,536 times what the writer has sent on its way so far. Scores
 are no wider than their data and stay far below that. The product of
 two constant matrices can exceed it, and is written as blocks.
 
-Each candidate is first computed for 16 rows, which rules out an
-unrelated matrix at next to no cost. For one that passes, the ordinary
-blocks are measured with the predictors they would be written with,
-and only until they exceed what the product writes. Then every row is
+Each candidate is first computed for two columns of 16 rows, and then
+for the other columns of those rows, which rules out an unrelated matrix
+at next to no cost. For one that passes, the ordinary blocks are
+measured with the predictors they would be written with, and only until
+they exceed what the product writes. A candidate that takes more than
+the blocks is passed over for the next one, which may carry less. Then every row is
 computed, in bands of at most 1,024 rows, and compared in every bit:
 fused steps first, then steps that round twice. A product replaces the
 matrix only if all of it matches. It carries no corrections, as a
@@ -166,7 +168,8 @@ writer has only the first 24 MiB of a key, so a larger source or factor
 is none from then on.
 
 The writer's trial takes scratch space for one band of the result and
-the working space: at most 1 MiB and 32 KiB. Peak resident memory of a
+the working space: at most 2 MiB, for a result of 4,096 columns, and
+32 KiB. Peak resident memory of a
 fresh R process that builds and saves the digits workspace stayed at
 439 MiB in balanced mode, and that of one that loads it at 221 MiB.
 
@@ -266,10 +269,16 @@ of that data, a 100 by 20 matrix and 30 matrices of 8,000 by 20:
 | Unrelated normal draws | 39,615,101 | 38 → 39 | 86 → 83 |
 | The product of the first two, with its last element changed | 6,866,150 | 51 → 107 | 88 → 145 |
 
-Unrelated matrices fail in their first 16 rows. The others match until
-the last row, so each is computed whole and then written as it was:
-1.9 ms for a matrix of 1.3 MB, which is the most a matrix can cost
-for one candidate.
+Unrelated matrices fail in two columns of their first 16 rows. Five
+square ones of 1,024 rows beside four vectors of 1,024 elements, where
+each matrix could be the source and the factor of every other with any
+of the vectors as a center and a scale, took 27 → 55 ms in balanced
+mode and 285 → 293 in compact mode.
+
+Near misses cost more. The matrices of the second row match until the
+last row, so each is computed whole and then written as it was: 1.9 ms
+for a matrix of 1.3 MB, which is the most a matrix can cost for one
+candidate.
 
 ## Other BLAS
 

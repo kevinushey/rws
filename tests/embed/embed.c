@@ -1487,12 +1487,15 @@ static SEXP unserialize_bytes(void* data)
 }
 
 /* The handler of an error of a read: 1 if it refuses arithmetic that is
-   not exact, and 2 if it is any other. */
+   not exact, and 2 if it is any other, such as that of a result which
+   does not match its hash. */
 static SEXP note_refusal(SEXP condition, void* data)
 {
   SEXP call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
   SEXP message = PROTECT(Rf_eval(call, R_BaseEnv));
-  *(int*) data = strstr(CHAR(STRING_ELT(message, 0)), "cannot be read exactly") != NULL ? 1 : 2;
+  int refusal = Rf_inherits(condition, "rws_unsupported_error") &&
+    strstr(CHAR(STRING_ELT(message, 0)), "cannot be read exactly") != NULL;
+  *(int*) data = refusal ? 1 : 2;
   UNPROTECT(2);
   return R_NilValue;
 }
