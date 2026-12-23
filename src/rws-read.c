@@ -429,11 +429,30 @@ static inline SEXP referenced_object(rws_reader* r, uint64_t id)
   return x;
 }
 
+/* For an object left packed, the class or failure note kept by
+   note_unrestored(). Otherwise NULL. */
+static SEXP unrestored_detail(const rws_reader* r, R_xlen_t id)
+{
+  size_t low = 0;
+  size_t high = r->n_unrestored;
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    if (r->unrestored[middle].id < id)
+      low = middle + 1;
+    else
+      high = middle;
+  }
+
+  bool found = low < r->n_unrestored && r->unrestored[low].id == id;
+  return found ? r->unrestored[low].detail : NULL;
+}
+
 static SEXP read_ref(rws_reader* r)
 {
   uint64_t id = rws_get_varint(r);
   if (id >= (uint64_t) r->objects.count)
     rws_corrupt("reference to an unknown object");
+  r->item_id = (R_xlen_t) id;
 
   R_xlen_t highest = reached(r, (R_xlen_t) id);
   if (RWS_UNLIKELY(highest >= 0)) {
@@ -1442,6 +1461,66 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* ---- where R needs the object itself ---- */
+
+/*
+ * A skipped or failed unwrap leaves the packed value in place. A variable,
+ * list element or attribute can hold that value. Some positions require
+ * the original object, such as the environment of a function or promise, the
+ * parent of an environment, the function of an active binding, the formals
+ * of a function, or what R's own serialization of compiled code or of an
+ * ALTREP vector refers to. Use read_required() for those positions so
+ * the error names the role the object plays.
+ *
+ * Do not put something else in its place. An empty environment for the
+ * lost one, or an ordinary binding for the active one, gives a workspace
+ * whose functions run and return something else. Each such place also took
+ * code of its own to keep every reference to the object the same, through
+ * R's own serialization and across a second load. See "When a wrapper
+ * fails" in vignettes/implementation.Rmd.
+ *
+ * Go by the id and not by the type: an object can be wrapped as a value of
+ * the type that is needed, and different objects as the same value.
+ */
+static SEXP read_required(rws_reader* r, const char* role)
+{
+  if (r->cur == r->end)
+    rws_reader_fill(r, 1);
+  uint8_t kind = *r->cur & RWS_KIND_MASK;
+
+  SEXP x = read_item(r);
+  SEXP detail = kind == RWS_REF || kind == RWS_CUSTOM ? unrestored_detail(r, r->item_id) : NULL;
+  if (detail != NULL) {
+    if (r->no_unwrap) {
+      if (r->variable != NULL)
+        Rf_error(
+          "rws: cannot load '%s' with unwrapping disabled: class '%s' is needed as %s",
+          r->variable, CHAR(detail), role
+        );
+      Rf_error(
+        "rws: cannot read with unwrapping disabled: class '%s' is needed as %s",
+        CHAR(detail), role
+      );
+    }
+    Rf_error(
+      "rws: cannot load '%s', which needs an object of class '%s' as %s, and it could not be unwrapped: %s",
+      r->variable != NULL ? r->variable : CHAR(STRING_ELT(detail, 0)),
+      CHAR(STRING_ELT(detail, 1)),
+      role,
+      CHAR(STRING_ELT(detail, 2))
+    );
+  }
+  return x;
+}
+
+static SEXP read_environment(rws_reader* r, const char* problem)
+{
+  SEXP x = read_required(r, "an environment");
+  if (TYPEOF(x) != ENVSXP)
+    rws_corrupt(problem);
+  return x;
+}
+
 /* ---- promises ---- */
 
 static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
@@ -1471,11 +1550,8 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
     promise.value = read_item(r);
     keep(r, promise.value);
   }
-  if (!forced || (flags & RWS_PROMISE_ENV)) {
-    promise.env = read_item(r);
-    if (TYPEOF(promise.env) != ENVSXP)
-      rws_corrupt("invalid promise environment");
-  }
+  if (!forced || (flags & RWS_PROMISE_ENV))
+    promise.env = read_environment(r, "invalid promise environment");
   close_objects(r, mark);
 
   rws_set_promise(x, &promise);
@@ -1520,17 +1596,15 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid closure flags");
 
   size_t reach = r->reach.n_pending;
-  SEXP formals = read_item(r);
+  SEXP formals = read_required(r, "the formals of a function");
   keep(r, formals);
   SEXP body = read_item(r);
   keep(r, body);
-  SEXP env = read_item(r);
+  SEXP env = read_environment(r, "invalid closure environment");
   keep(r, env);
 
   if (!valid_formals(formals))
     rws_corrupt("invalid closure formals");
-  if (TYPEOF(env) != ENVSXP)
-    rws_corrupt("invalid closure environment");
 
   SEXP x;
   if (!read_postorder_marker(r, tag, &x)) {
@@ -1990,9 +2064,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       code = read_item(r);
       keep(r, code);
       kept = 1;
-      eval_env = read_item(r);
-      if (TYPEOF(eval_env) != ENVSXP)
-        rws_corrupt("invalid promise environment");
+      eval_env = read_environment(r, "invalid promise environment");
       break;
     case RWS_BINDING_FORCED:
       code = read_item(r);
@@ -2000,14 +2072,11 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       x = read_item(r);
       keep(r, x);
       kept = 2;
-      if (flags & RWS_BINDING_PROMISE_ENV) {
-        eval_env = read_item(r);
-        if (TYPEOF(eval_env) != ENVSXP)
-          rws_corrupt("invalid promise environment");
-      }
+      if (flags & RWS_BINDING_PROMISE_ENV)
+        eval_env = read_environment(r, "invalid promise environment");
       break;
     case RWS_BINDING_ACTIVE:
-      x = read_item(r);
+      x = read_required(r, "the function of an active binding");
       if (!Rf_isFunction(x))
         rws_corrupt("active binding is not a function");
       break;
@@ -2204,8 +2273,9 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
     if (sym != R_NilValue && (TYPEOF(sym) != SYMSXP || sym == R_MissingArg))
       rws_corrupt("invalid frame tag");
     SET_TAG(cell, sym);
-    SEXP value = read_item(r);
-    if (flags & RWS_FRAME_ACTIVE) {
+    bool active = (flags & RWS_FRAME_ACTIVE) != 0;
+    SEXP value = active ? read_required(r, "the function of an active binding") : read_item(r);
+    if (active) {
       if (sym == R_NilValue || !Rf_isFunction(value))
         rws_corrupt("invalid active binding");
     } else if (flags & RWS_FRAME_LOCKED) {
@@ -2292,10 +2362,8 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
 
 static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 {
-  SEXP parent = read_item(r);
+  SEXP parent = read_environment(r, "invalid parent environment");
   keep(r, parent);
-  if (TYPEOF(parent) != ENVSXP)
-    rws_corrupt("invalid parent environment");
 
   SEXP x;
   if (read_postorder_marker(r, tag, &x)) {
@@ -2605,8 +2673,12 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
   R_xlen_t n = rws_get_count(r, 1);
   in.hooks = Rf_allocVector(VECSXP, n);
   keep(r, in.hooks);
+  /* R takes each for the environment or other reference object that it
+     wrote the name of, and does not check. An attribute of an ALTREP
+     vector comes this way too, where any value would do, but the file does
+     not tell the two apart: see native_subject() in rws-write.c. */
   for (R_xlen_t i = 0; i < n; i++)
-    SET_VECTOR_ELT(in.hooks, i, read_item(r));
+    SET_VECTOR_ELT(in.hooks, i, read_required(r, "a part of compiled code or of an ALTREP vector"));
 
   SEXP x;
   if (read_postorder_marker(r, RWS_FLAG_SHARED, &x)) {
@@ -2644,23 +2716,58 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
 
 /* ---- class-specific representations ---- */
 
-static void init_wrappers(rws_reader* r)
-{
-  SEXP package = PROTECT(Rf_mkString("rws"));
-  SEXP call = PROTECT(Rf_lang2(Rf_install("getNamespace"), package));
-  SEXP ns = PROTECT(Rf_eval(call, R_BaseEnv));
-  SEXP sym = Rf_install("find_unwrap");
-  if (!rws_has_binding(sym, ns))
-    Rf_error("rws: reading wrapped objects requires a newer version of the rws package");
+typedef struct unwrap_call {
+  SEXP class;
+  SEXP package;
+  SEXP method;
+  SEXP value;
+  SEXP failure; /* what rws_note_failure() made of it, or NULL */
+} unwrap_call;
 
-  r->find_unwrap = Rf_eval(sym, ns);
-  keep(r, r->find_unwrap);
-  UNPROTECT(3);
+static SEXP find_unwrap(void* data)
+{
+  unwrap_call* call = data;
+  return rws_find_unwrap(call->class, call->package);
+}
+
+static SEXP call_unwrap(void* data)
+{
+  unwrap_call* call = data;
+  return rws_call_method(call->method, call->value);
+}
+
+/* What 'fn' returns, or NULL if it fails and the object is to be read as
+   what its wrapper made of it: see rws_note_failure(). */
+static SEXP try_unwrap(rws_reader* r, SEXP (*fn)(void*), unwrap_call* call)
+{
+  if (r->wrapper_failures == NULL)
+    return fn(call);
+
+  bool failed;
+  SEXP value = rws_try(fn, call, &failed);
+  if (!failed)
+    return value;
+
+  PROTECT(value);
+  call->failure = rws_note_failure(r->wrapper_failures, r->variable, call->class, value);
+  UNPROTECT(1);
+  return NULL;
+}
+
+/* Note that the last object is only what its wrapper made of it. The ids
+   of these come in order: each has its own once it is complete. */
+static void note_unrestored(rws_reader* r, SEXP detail)
+{
+  if (r->n_unrestored == r->unrestored_capacity)
+    r->unrestored = grow_array(r->unrestored, &r->unrestored_capacity, sizeof(*r->unrestored));
+
+  rws_unrestored entry = { r->objects.count - 1, detail };
+  r->unrestored[r->n_unrestored++] = entry;
 }
 
 static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
 {
-  if (r->find_unwrap == NULL || tag != (RWS_CUSTOM | RWS_FLAG_SHARED))
+  if (!r->custom || tag != (RWS_CUSTOM | RWS_FLAG_SHARED))
     rws_corrupt("invalid wrapped object");
 
   SEXP name = read_string(r);
@@ -2668,21 +2775,33 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   if (name == NA_STRING || LENGTH(name) == 0 || package == NA_STRING)
     rws_corrupt("invalid wrapper name");
 
-  /* Resolve the method before reading its representation, which may
-     itself need the package. Only the registered method is called. */
-  SEXP cls = PROTECT(Rf_ScalarString(name));
-  SEXP pkg = PROTECT(Rf_ScalarString(package));
-  SEXP call = PROTECT(Rf_lang3(r->find_unwrap, cls, pkg));
-  SEXP method = Rf_eval(call, R_BaseEnv);
-  keep(r, method);
-  UNPROTECT(3);
+  /* Lookup can load a package. Skip it entirely when reading packed
+     values. Otherwise resolve the method before reading its data. */
+  unwrap_call call = { name, package, R_NilValue, R_NilValue, NULL };
+  SEXP method = r->no_unwrap ? NULL : try_unwrap(r, find_unwrap, &call);
+  call.method = method != NULL ? method : R_NilValue;
+  keep(r, call.method);
 
-  /* what the method returns can hold any part of its argument */
+  /* What the method returns can hold any part of its argument. */
   size_t reach = r->reach.n_pending;
   SEXP value = PROTECT(read_item(r));
-  before_handover(r);
-  SEXP x = PROTECT(rws_call_method(method, value));
+  /* Try the outer method even if an inner object is still wrapped.
+     Skipping it on failures seen by read_item() would make the result
+     depend on whether a shared list was read here or in an earlier binding. */
+  SEXP x = NULL;
+  if (method != NULL) {
+    before_handover(r);
+    call.value = value;
+    x = try_unwrap(r, call_unwrap, &call);
+  }
+  bool restored = x != NULL;
+  if (!restored)
+    x = value;
+  PROTECT(x);
   register_object(r, x);
+  if (!restored)
+    note_unrestored(r, r->no_unwrap ? name : call.failure);
+  r->item_id = r->objects.count - 1;
   settle_reach(r, r->objects.count - 1, reach);
   UNPROTECT(2);
   release(r, 1);
@@ -2902,8 +3021,7 @@ uint8_t rws_read_header(rws_reader* r)
     set_translation(r);
   }
 
-  if (flags & RWS_HEADER_CUSTOM)
-    init_wrappers(r);
+  r->custom = (flags & RWS_HEADER_CUSTOM) != 0;
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 

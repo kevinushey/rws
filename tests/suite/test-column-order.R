@@ -128,7 +128,7 @@ test_that("a frame of references has no columns left to code", {
     expect_true(same_object(out[[i]], out[[5L]][[i]]))
 })
 
-test_that("columns with nested attributes or registered wrappers keep their order", {
+test_that("columns with nested attributes or class wrappers keep their order", {
   scope_envvars(compression_switches)
   check <- function(x) {
     bytes <- rws_serialize(x, "compact")
@@ -145,8 +145,7 @@ test_that("columns with nested attributes or registered wrappers keep their orde
     unclass(x)
   }
   restore <- function(x) structure(x, class = "rws_schedule")
-  rws_register_wrapper("rws_schedule", wrap, restore)
-  on.exit(rws_unregister_wrapper("rws_schedule"), add = TRUE)
+  set_wrapper("rws_schedule", wrap, restore)
   x <- fixture_column_order()
   class(x$planned) <- "rws_schedule"
   check(x)

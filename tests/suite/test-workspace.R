@@ -97,9 +97,9 @@ test_that("searching compiled constants stops at the C stack limit", {
 
   # The global environment at the end of the constant makes the writer
   # write the expression if the search finishes. A wrapper at the front
-  # stops it before it could overflow while writing the list instead.
-  rws_register_wrapper("rws_search", function(x) stop("finished the search"), identity)
-  on.exit(rws_unregister_wrapper("rws_search"))
+  # stops it before it could overflow while writing the list instead. An
+  # error there would not: the object would be saved as it is.
+  set_wrapper("rws_search", function(x) invokeRestart("finished"), identity)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   save <- function(x) {
@@ -108,10 +108,13 @@ test_that("searching compiled constants stops at the C stack limit", {
     assign("f", f, globalenv())
     on.exit(rm(f, envir = globalenv()))
     # A stack overflow can bypass the calling handlers in expect_error().
-    tryCatch(rws_save(file, globalenv()), error = conditionMessage)
+    tryCatch(
+      withRestarts(rws_save(file, globalenv()), finished = function() "finished the search"),
+      error = conditionMessage
+    )
   }
 
-  expect_match(save(list()), "finished the search")
+  expect_identical(save(list()), "finished the search")
   x <- NULL
   for (i in seq_len(depth))
     x <- list(x)
@@ -290,8 +293,7 @@ test_that("a locked workspace name stops the load before reading its value or la
     calls <<- calls + 1L
     x
   }
-  rws_register_wrapper("after_lock", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("after_lock"))
+  set_wrapper("after_lock", unclass, unwrap)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   wrapped <- structure(2, class = "after_lock")
@@ -320,30 +322,31 @@ test_that("a locked replacement is decoded before unlocking and locked again imm
   workspace$c <- workspace$b
   workspace$c$second <- TRUE
   lockBinding("b", workspace)
-  fail <- FALSE
+  abandon <- FALSE
   unwrap <- function(x) {
     expect_true(bindingIsLocked("b", x$root))
-    if (fail)
-      stop("unwrap failed")
+    if (abandon)
+      invokeRestart("abandoned")
     if (isTRUE(x$second))
       x$root$b
     else
       x$root$a
   }
-  rws_register_wrapper("check_lock", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("check_lock"), add = TRUE)
+  set_wrapper("check_lock", unclass, unwrap)
   rws_save(file, workspace)
 
   target <- list2env(list(a = 10, b = 20))
   lockBinding("b", target)
-  fail <- TRUE
-  expect_error(rws_load(file, target), "unwrap failed")
+  # an error would only leave the object wrapped, but an interrupt or a
+  # restart ends the load
+  abandon <- TRUE
+  expect_identical(withRestarts(rws_load(file, target), abandoned = function() "abandoned"), "abandoned")
   expect_identical(target$a, 10)
   expect_identical(target$b, 20)
   expect_true(bindingIsLocked("b", target))
 
   # The methods see the destination as it was before the load.
-  fail <- FALSE
+  abandon <- FALSE
   rws_load(file, target)
   expect_identical(target$a, 1)
   expect_identical(target$b, 10)
@@ -425,8 +428,7 @@ test_that("a method that changes the destination while reading stops the load be
     lockBinding("b", target)
     unclass(x)
   }
-  rws_register_wrapper("lock_destination", unclass, unwrap)
-  on.exit(rws_unregister_wrapper("lock_destination"), add = TRUE)
+  set_wrapper("lock_destination", unclass, unwrap)
 
   # 'b' can be replaced when its name is read, but not once 'c' is read,
   # and 'a' is assigned before it.

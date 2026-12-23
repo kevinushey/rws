@@ -449,7 +449,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
     expect_identical(rws_unserialize(bytes), input)
   }
 
-  # Nor for a column that a registered wrapper writes, whether or not it
+  # Nor for a column that a class wrapper writes, whether or not it
   # wrote the same vector before.
   store <- new.env()
   keep <- function(x) {
@@ -470,7 +470,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   })
   expect_false(any(vapply(c(kept, unmarked), is_altrep, logical(1))))
   score <- rnorm(length(odd))
-  rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
+  set_wrapper("rws_kept", keep, function(key) get(key, envir = store))
   tryCatch(
     for (columns in list(kept, unmarked)) {
       table <- table_of(c(list(score = score), columns))
@@ -484,7 +484,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
         expect_identical(rws_unserialize(bytes), input)
       }
     },
-    finally = rws_unregister_wrapper("rws_kept")
+    finally = set_wrapper("rws_kept")
   )
 
   # A written column frees only its own source. Its name can be that of
@@ -558,7 +558,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
   # wrapper writes holds as well: that column writes none of them. A
   # new column ahead of either pins the sources. A class vector that is
   # ALTREP is not looked at before the column is written, so such a
-  # column might be written by a registered wrapper too.
+  # column might be written by a class wrapper too.
   kept_view <- wrap(picked$a1)
   class(kept_view) <- "rws_kept"
   altrep_view <- wrap(picked$a1)
@@ -571,7 +571,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
     table_of(c(list(view = kept_view, score = rnorm(small)), picked)),
     table_of(c(list(view = altrep_view, score = rnorm(small)), picked))
   )
-  rws_register_wrapper("rws_kept", keep, function(key) get(key, envir = store))
+  set_wrapper("rws_kept", keep, function(key) get(key, envir = store))
   tryCatch(
     for (table in tables) {
       input <- list(near, fill(30L), table)
@@ -581,7 +581,7 @@ test_that("pins keep a selection's sources from its own new columns until it end
       expect_identical(sum(written_blocks(bytes)$size == small * 8L), 1L)
       expect_identical(rws_unserialize(bytes), input)
     },
-    finally = rws_unregister_wrapper("rws_kept")
+    finally = set_wrapper("rws_kept")
   )
 
   # Nor when the columns before a new one were written as references,
@@ -883,8 +883,7 @@ test_that("a wrapper column detached by a callback is checked as it is written",
     gc()
     unclass(x)
   }
-  rws_register_wrapper("rws_detach", detach, identity)
-  on.exit(rws_unregister_wrapper("rws_detach"), add = TRUE)
+  set_wrapper("rws_detach", detach, identity)
   trigger <- structure(rnorm(length(rows)), class = "rws_detach")
   selection <- table_of(list(trigger = trigger, a = views[[2]], b = b[rows]))
   input <- list(source, selection)

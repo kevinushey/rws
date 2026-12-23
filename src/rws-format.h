@@ -105,9 +105,10 @@
  * byte there saying whether a child already defined the object (see
  * write_postorder_marker()).
  *
- * RWS_CUSTOM stores the class and package of a registered wrapper and one
- * item for the representation it returned. The restored object takes the
- * next id after that item. A representation cannot refer back to it.
+ * RWS_CUSTOM stores the class and package of a wrapper (an empty package
+ * for the session option, "rws" for a built-in) and one item for the
+ * representation it returned. The restored object takes the next id after
+ * that item. A representation cannot refer back to it. See rws-wrappers.c.
  *
  * RWS_SAME_DATA is a vector with the contents of the object with the given
  * id, sharing its data, and attributes of its own: what was a vector and a

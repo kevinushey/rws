@@ -439,8 +439,7 @@ test_that("a wrapper changing a compression switch affects only subsequent write
     Sys.setenv(RWS_PALETTE = "0")
     NULL
   }
-  rws_register_wrapper("change_palette", wrap, identity)
-  on.exit(rws_unregister_wrapper("change_palette"), add = TRUE)
+  set_wrapper("change_palette", wrap, identity)
 
   set.seed(27)
   x <- list(structure(list(), class = "change_palette"), sample(runif(1000L), 32768L, TRUE))

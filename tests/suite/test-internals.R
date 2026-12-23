@@ -189,8 +189,7 @@ test_that("repeated or NULL attributes need SET_ATTRIB", {
   # R's setters replace the value of a name the object has already, and
   # drop an attribute set to NULL, which a wrapper can read back
   repeated <- unserialize(rename_tag(serialize(structure(1L, NOTE = 1, note = 2), NULL), "NOTE", "note"))
-  rws_register_wrapper("rws_gone", function(x) 0, function(x) NULL)
-  on.exit(rws_unregister_wrapper("rws_gone"))
+  set_wrapper("rws_gone", function(x) 0, function(x) NULL)
   gone <- structure(1L, note = structure(1, class = "rws_gone"), last = 2)
   bytes <- list(rws_serialize(repeated), rws_serialize(gone))
   expect_serialized_alike(rws_unserialize(bytes[[1]]), repeated)
@@ -597,8 +596,7 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   # The view of a list whose class has a wrapper is written first, around
   # the list's elements, and reached again from one of them. It must not
   # be written then as a wrapper around the elements written so far.
-  rws_register_wrapper("rws_held", function(x) NULL, function(x) new.env(parent = emptyenv()))
-  on.exit(rws_unregister_wrapper("rws_held"))
+  set_wrapper("rws_held", function(x) NULL, function(x) new.env(parent = emptyenv()))
   scope <- new.env(parent = emptyenv())
   data <- c(list(scope), lapply(1:99, function(i) runif(3)))
   class(data) <- "rws_held"
@@ -616,19 +614,15 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   expect_identical(unclass(out)[2:100], unclass(data)[2:100])
 })
 
-test_that("a view whose attributes lead back is read without R_tryWrap when its list's class is registered mid-write", {
-  # An element registers a wrapper for the class of the list it is in, and
+test_that("a view whose attributes lead back is read without R_tryWrap when its list gains a wrapper mid-write", {
+  # An element adds a wrapper for the class of the list it is in, and
   # a later one holds a view of the list. The view is written around a twin,
   # not the list, whose elements are still being written.
   trigger <- function(x) {
-    rws_register_wrapper("rws_late_list", function(x) NULL, function(x) new.env(parent = emptyenv()))
+    set_wrapper("rws_late_list", function(x) NULL, function(x) new.env(parent = emptyenv()))
     NULL
   }
-  rws_register_wrapper("rws_trigger", trigger, identity)
-  on.exit({
-    rws_unregister_wrapper("rws_trigger")
-    rws_unregister_wrapper("rws_late_list")
-  })
+  set_wrapper("rws_trigger", trigger, identity)
   holder <- new.env(parent = emptyenv())
   data <- c(list(structure(1, class = "rws_trigger"), holder), lapply(1:98, function(i) runif(3)))
   class(data) <- "rws_late_list"
@@ -637,7 +631,7 @@ test_that("a view whose attributes lead back is read without R_tryWrap when its 
   skip_if_not(is_altrep(view) && same_object(altrep_data1(view), data))
   holder$view <- view
   bytes <- rws_serialize(data)
-  rws_unregister_wrapper("rws_late_list")
+  set_wrapper("rws_late_list")
 
   hide_internals("R_tryWrap")
   on.exit(restore_internals("R_tryWrap"), add = TRUE)

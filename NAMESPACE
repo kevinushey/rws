@@ -2,10 +2,8 @@
 
 export(rws_load)
 export(rws_read)
-export(rws_register_wrapper)
 export(rws_save)
 export(rws_serialize)
-export(rws_unregister_wrapper)
 export(rws_unserialize)
 export(rws_write)
 useDynLib(rws, .registration = TRUE)

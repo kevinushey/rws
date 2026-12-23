@@ -168,6 +168,7 @@ struct R_inpstream_st {
   /* objects of any type */                                                       \
   X(int, TYPEOF, (SEXP))                                                          \
   X(void, MARK_NOT_MUTABLE, (SEXP))                                               \
+  X(SEXP, Rf_GetOption1, (SEXP))                                                  \
   X(SEXP, Rf_getAttrib, (SEXP, SEXP))                                             \
   X(SEXP, Rf_setAttrib, (SEXP, SEXP, SEXP))                                       \
   X(SEXP, Rf_coerceVector, (SEXP, SEXPTYPE))                                      \
@@ -362,6 +363,7 @@ struct R_inpstream_st {
  */
 # define TYPEOF rws_r.r_TYPEOF
 # define MARK_NOT_MUTABLE rws_r.r_MARK_NOT_MUTABLE
+# define Rf_GetOption1 rws_r.r_Rf_GetOption1
 # define Rf_getAttrib rws_r.r_Rf_getAttrib
 # define Rf_setAttrib rws_r.r_Rf_setAttrib
 # define Rf_coerceVector rws_r.r_Rf_coerceVector

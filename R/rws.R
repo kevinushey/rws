@@ -61,14 +61,58 @@
 #' `rws_load()` stops without assigning anything.
 #'
 #' @section Class-specific serialization:
-#' rws automatically wraps terra rasters, vectors, extents, raster
-#' datasets and collections. Save raster layer units and custom R
-#' attributes separately if you need them, as terra can omit them
-#' when packing the raster. Without a wrapper, external pointers are
-#' restored as null pointers.
-#' See [rws_register_wrapper()] for details and how to supply methods
-#' for other classes. Reading a wrapped object can load a package and
-#' run its method. Only read files and raw vectors you trust.
+#' A wrapper has two methods. `wrap` converts an object to data that
+#' rws can save. `unwrap` rebuilds the object on read. Without a wrapper,
+#' external pointers come back as null pointers. Packages can declare
+#' wrappers for their classes. See [rws_wrappers] to supply your own.
+#'
+#' By default, rws wraps terra rasters, vectors, extents, raster
+#' datasets and collections when the terra namespace is loaded. Save
+#' raster layer units and custom R attributes separately if you need
+#' them, as terra can omit them when packing the raster.
+#'
+#' Set `wrap = FALSE` to skip all wrappers for one write, including
+#' built-in wrappers. This can lose data behind external pointers.
+#' Objects written this way are read back without calling `unwrap`.
+#'
+#' Set `unwrap = FALSE` to inspect the values returned by `wrap`, including
+#' nested values. rws skips method lookup without warning. If R needs
+#' the original object, for example as a function's enclosing environment,
+#' the read stops before assigning any workspace bindings.
+#'
+#' Even with `unwrap = FALSE`, reading other parts of the data can load
+#' packages and run code. Only read files and raw vectors you trust.
+#'
+#' @section When a wrapper fails:
+#' * If `wrap` fails, `rws_save()` saves the object without its wrapper.
+#'   Data behind an external pointer can be lost. Fix the problem and
+#'   save again while you still have the original object.
+#' * If `unwrap` is missing or fails, `rws_load()` usually leaves the
+#'   object wrapped. You get the value returned by `wrap`. Keep the
+#'   original file. Saving again writes the packed value as an ordinary
+#'   object. Once the method is available, reload the original file or
+#'   call the method yourself, for example with `terra::unwrap()`.
+#'
+#' In both cases rws warns after saving the file or assigning the
+#' bindings. The warning names the variable and the object's class.
+#' With `options(warn = 2)`, the warning becomes an error after the
+#' save or load has taken effect.
+#'
+#' The single-object functions [rws_write()], [rws_read()],
+#' [rws_serialize()] and [rws_unserialize()] stop on wrapper errors.
+#'
+#' If one wrapped object contains another, `rws_load()` tries to unwrap
+#' each object independently. If the inner method fails, the outer
+#' `unwrap` receives the inner object in its packed form. If the outer
+#' method also fails, both objects stay packed and rws warns about each.
+#'
+#' Some parts of a workspace require the original object. These include
+#' the environment of a function or promise, the parent of an environment,
+#' the function of an active binding, a function's formal arguments and
+#' references that R's own serializer writes for compiled code and some
+#' ALTREP vectors. If rws cannot unwrap such an object, `rws_load()`
+#' stops before assigning any bindings. The error names the variable
+#' and class. Once the wrapper works, reload the original file.
 #'
 #' @section What is not kept:
 #' R's own serialization writes compiled code. A vector inside the code is
@@ -110,8 +154,9 @@
 #' `rws_load()` reads the whole file before it assigns anything to
 #' `envir`, and then checks that it can assign every binding. If reading
 #' or a check fails, `envir` is left as it was. Reading can still load
-#' packages and run the methods of registered wrappers, and what they do
-#' is not undone. Those methods see `envir` as it was before the load.
+#' packages and run wrapper methods. The methods see `envir` as it was
+#' before the load, and rws cannot undo their side effects. See
+#' "When a wrapper fails" above.
 #'
 #' After the checks, two things can still stop the assignments partway
 #' and leave the bindings assigned before the error. One is running out
@@ -149,8 +194,8 @@
 #' Compression needs some memory of its own. If rws fails to allocate
 #' it, `rws_save()` and `rws_write()` start again without compression,
 #' with the same file as their destination, and warn once the file is in
-#' place. Methods registered with [rws_register_wrapper()] can then run
-#' twice. `rws_serialize()` does not start again. Zstandard can also lack
+#' place. A wrapper's `wrap` method can then run twice.
+#' `rws_serialize()` does not start again. Zstandard can also lack
 #' memory for a block, which is then stored as it is, without a warning.
 #'
 #' An error from R's own allocations, such as reaching [mem.maxVSize()],
@@ -164,8 +209,8 @@
 #' be readable by every release after the one that wrote them. This
 #' covers restored values and documented sharing and binding behavior on
 #' supported platforms. Objects that rely on R's own serialization,
-#' packages or registered wrappers still require compatible versions of
-#' those dependencies.
+#' packages or wrappers still require compatible versions of those
+#' dependencies.
 #'
 #' The guarantee excludes development builds. A build older than 0.3.0
 #' wrote a format that this one may not read: files and raw vectors from
@@ -252,12 +297,11 @@
 #' loading a file that refers beyond the first 24 MiB of a vector.
 #' rws copies this extra history only when other code could change the
 #' vectors it refers to. A save copies it only for columns written before
-#' it runs other code, such as a method registered with
-#' [rws_register_wrapper()] or R's own serialization of a compiled
-#' function. A load copies it only from where it first gives something it
-#' has read to other code, such as an unwrap method or R's own
-#' unserialization of an object that refers to others, as a compiled
-#' function can.
+#' it runs other code, such as a [wrapper][rws_wrappers] or R's own
+#' serialization of a compiled function. A load copies it only from
+#' where it first gives something it has read to other code, such as
+#' an `unwrap` method or R's own unserialization of an object that refers
+#' to others, as a compiled function can.
 #'
 #' Compact mode can also code a column of a data frame from the columns
 #' before it. For that it copies recent vectors as it writes them, up to
@@ -278,6 +322,10 @@
 #'   or `"compact"`. See Compression for the trade-offs.
 #' @param force Whether to evaluate the promises bound in `envir` before
 #'   saving them. See Promises and active bindings.
+#' @param wrap Whether to call class-specific `wrap` methods when writing.
+#'   See Class-specific serialization.
+#' @param unwrap Whether to call `unwrap` methods when reading. Set to
+#'   `FALSE` to leave wrapped objects in their packed form.
 #'
 #' @return `rws_save()` returns `NULL`, invisibly. `rws_load()` returns the
 #'   names of the bindings it loaded, invisibly.
@@ -297,14 +345,20 @@
 #' unlink(file)
 #'
 #' @export
-rws_save <- function(file = "workspace.rws", envir = globalenv(), compress = TRUE, force = TRUE) {
-  invisible(.Call(r_rws_save, envir, rws_path(file), compress, force))
+rws_save <- function(
+  file = "workspace.rws",
+  envir = globalenv(),
+  compress = TRUE,
+  force = TRUE,
+  wrap = TRUE
+) {
+  invisible(.Call(r_rws_save, envir, rws_path(file), compress, force, wrap))
 }
 
 #' @rdname rws_save
 #' @export
-rws_load <- function(file = "workspace.rws", envir = globalenv()) {
-  invisible(.Call(r_rws_load, rws_path(file), envir))
+rws_load <- function(file = "workspace.rws", envir = globalenv(), unwrap = TRUE) {
+  invisible(.Call(r_rws_load, rws_path(file), envir, unwrap))
 }
 
 #' Write and read a single object
@@ -313,6 +367,10 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' `rws_serialize()` and `rws_unserialize()` convert between an object and a
 #' raw vector. Sharing within the object is preserved, as it is for
 #' [rws_save()].
+#'
+#' By default, all four stop with an error if a wrapper fails or a required
+#' method is missing, even for an object nested inside a list. See
+#' [rws_save()] for how workspace saves and loads handle wrapper failures.
 #'
 #' @param x An R object.
 #' @param file The path of the file to write or read.
@@ -337,26 +395,26 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #'
 #' @export
-rws_write <- function(x, file, compress = TRUE) {
-  invisible(.Call(r_rws_write, x, rws_path(file), compress))
+rws_write <- function(x, file, compress = TRUE, wrap = TRUE) {
+  invisible(.Call(r_rws_write, x, rws_path(file), compress, wrap))
 }
 
 #' @rdname rws_write
 #' @export
-rws_read <- function(file) {
-  .Call(r_rws_read, rws_path(file))
+rws_read <- function(file, unwrap = TRUE) {
+  .Call(r_rws_read, rws_path(file), unwrap)
 }
 
 #' @rdname rws_write
 #' @export
-rws_serialize <- function(x, compress = TRUE) {
-  .Call(r_rws_serialize, x, compress)
+rws_serialize <- function(x, compress = TRUE, wrap = TRUE) {
+  .Call(r_rws_serialize, x, compress, wrap)
 }
 
 #' @rdname rws_write
 #' @export
-rws_unserialize <- function(bytes) {
-  .Call(r_rws_unserialize, bytes)
+rws_unserialize <- function(bytes, unwrap = TRUE) {
+  .Call(r_rws_unserialize, bytes, unwrap)
 }
 
 rws_path <- function(file) {

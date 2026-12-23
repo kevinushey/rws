@@ -1,13 +1,3 @@
-# The value of 'expr', and the message of each warning it gives, in order.
-with_warnings <- function(expr) {
-  messages <- character()
-  value <- withCallingHandlers(expr, warning = function(cnd) {
-    messages <<- c(messages, conditionMessage(cnd))
-    invokeRestart("muffleWarning")
-  })
-  list(value = value, warnings = messages)
-}
-
 test_that("a workspace is saved with the values of its promises", {
   file <- tempfile()
   on.exit(unlink(file))

@@ -213,13 +213,23 @@ local(envir = compare_builds, {
       libs <- file.path(libs, .Platform$r_arch)
 
     dll <- dyn.load(file.path(libs, paste0("rws", .Platform$dynlib.ext)), local = TRUE, now = TRUE)
-    serialize_address <- getNativeSymbolInfo("r_rws_serialize", dll)$address
-    unserialize_address <- getNativeSymbolInfo("r_rws_unserialize", dll)$address
+    # Older builds lack the trailing wrap and unwrap arguments.
+    writer <- getNativeSymbolInfo("r_rws_serialize", dll)
+    reader <- getNativeSymbolInfo("r_rws_unserialize", dll)
+    serialize_address <- writer$address
+    unserialize_address <- reader$address
+    if (writer$numParameters == 2L) {
+      write <- function(x, mode) .Call(serialize_address, x, mode)
+      read <- function(bytes) .Call(unserialize_address, bytes)
+    } else {
+      write <- function(x, mode) .Call(serialize_address, x, mode, TRUE)
+      read <- function(bytes) .Call(unserialize_address, bytes, TRUE)
+    }
     # R has no function for this
     is_altrep_address <- getNativeSymbolInfo("r_rws_is_altrep", dll)$address
     list(
-      serialize = function(x, mode) .Call(serialize_address, x, mode),
-      unserialize = function(bytes) .Call(unserialize_address, bytes),
+      serialize = write,
+      unserialize = read,
       is_altrep = function(x) .Call(is_altrep_address, x)
     )
   }

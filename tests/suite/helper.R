@@ -67,6 +67,20 @@ hex_keys <- function(n) {
   ifelse(sample(c(TRUE, FALSE), n, replace = TRUE), id, uuid)
 }
 
+# Set one session wrapper, or remove it when only the class is given.
+# Match names as R strings, even when the native locale can't encode them.
+set_wrapper <- function(class, wrap, unwrap) {
+  config <- getOption("rws", list())
+  wrappers <- config$wrappers
+  wrappers <- wrappers[!names(wrappers) %in% class]
+  if (!missing(wrap)) {
+    pair <- list(wrap = wrap, unwrap = unwrap)
+    wrappers <- c(wrappers, setNames(list(pair), class))
+  }
+  config$wrappers <- wrappers
+  options(rws = config)
+}
+
 has_row_map <- function(bytes) has_feature(bytes, "row_maps")
 
 roundtrip <- function(x) {
@@ -123,6 +137,27 @@ serialize_collecting <- function(x, compress = FALSE) {
   on.exit(gctorture(old))
 
   rws_serialize(x, compress = compress)
+}
+
+# The value of 'expr', and the message of each warning it gives, in order.
+with_warnings <- function(expr) {
+  messages <- character()
+  value <- withCallingHandlers(expr, warning = function(cnd) {
+    messages <<- c(messages, conditionMessage(cnd))
+    invokeRestart("muffleWarning")
+  })
+  list(value = value, warnings = messages)
+}
+
+# Runs 'code' in a new R process that has 'file' and the libraries 'libs',
+# to keep the other packages and hooks of the test process out of it.
+in_fresh_session <- function(code, file = tempfile(), libs = .libPaths()) {
+  script <- tempfile(fileext = ".R")
+  on.exit(unlink(script))
+  setup <- c("args <- commandArgs(TRUE)", ".libPaths(args[-1])", "file <- args[[1]]")
+  writeLines(c(setup, deparse(substitute(code))), script)
+  args <- c("--vanilla", shQuote(c(script, file, libs)))
+  expect_identical(system2(file.path(R.home("bin"), "Rscript"), args), 0L)
 }
 
 # A function whose environment is the global environment rather than the

@@ -33,7 +33,7 @@ calls <- getDLLRegisteredRoutines(dyn.load("rws.so"))$.Call
 set.seed(1)
 x <- list(rep(0.3, 10000), c(0.3, sample.int(9L, 9999L, TRUE) / 10, 0.3))
 saveRDS(x, "expected.rds")
-.Call(calls$r_rws_write, x, "decimal.rws", TRUE)
+.Call(calls$r_rws_write, x, "decimal.rws", TRUE, TRUE)
 # The constant block decodes just one element. The second must exercise
 # the vector loop and a scalar tail, with 3 / 10 in both.
 blocks <- written_blocks(readBin("decimal.rws", "raw", file.size("decimal.rws")))
@@ -43,7 +43,7 @@ stopifnot(
   all(packed$exponent == 1), all(packed$special == 0),
   packed$bits[1] == 0, packed$bits[2] > 0
 )
-stopifnot(identical(.Call(calls$r_rws_read, "decimal.rws"), x, num.eq = FALSE))
+stopifnot(identical(.Call(calls$r_rws_read, "decimal.rws", TRUE), x, num.eq = FALSE))
 RS
 
 mkdir reciprocal
@@ -56,7 +56,7 @@ if (is.character(dll)) {
   stopifnot(grepl("decimal decoding is inexact", dll, fixed = TRUE))
 } else {
   calls <- getDLLRegisteredRoutines(dll)$.Call
-  x <- .Call(calls$r_rws_read, "decimal.rws")
+  x <- .Call(calls$r_rws_read, "decimal.rws", TRUE)
   stopifnot(identical(x, readRDS("expected.rds"), num.eq = FALSE))
 }
 RS

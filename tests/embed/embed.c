@@ -1570,7 +1570,7 @@ static SEXP save_with_package_wrappers(void* data)
   return R_NilValue;
 }
 
-/* The session-only registration for rws_nested matters only when used.
+/* The session wrapper for rws_nested matters only when used.
    A package method that discards the class makes it clear that the writer
    used the method rather than saving the object as it was. */
 static int package_wrappers_fail(SEXP env)
@@ -1579,7 +1579,11 @@ static int package_wrappers_fail(SEXP env)
   SEXP file = Rf_eval(Rf_install("path"), env);
   file_call call = { saved, CHAR(STRING_ELT(file, 0)), -1 };
   evaluate(
-    "evalq(rws_register_wrapper('rws_owned', unclass, identity), asNamespace('rws'));"
+    "local({"
+    "  ns <- new.env(parent = baseenv());"
+    "  ns$.rws <- list(wrappers = list(rws_owned = list(wrap = unclass, unwrap = identity)));"
+    "  .Internal(registerNamespace('rwsowned', ns))"
+    "});"
     "value <- structure(42, class = 'rws_owned')",
     saved
   );
@@ -1596,7 +1600,7 @@ static int package_wrappers_fail(SEXP env)
   SEXP value = Rf_eval(Rf_install("value"), loaded);
   if (call.committed != 1 || !R_compute_identical(value, expected, 0))
     failed = 1;
-  evaluate("rws::rws_unregister_wrapper('rws_owned'); unlink(path)", env);
+  evaluate(".Internal(unregisterNamespace('rwsowned')); unlink(path)", env);
 
   /* Both entry points must reject the matching wrapper before it can
      write the inner file. An unrelated error must not pass the test. */
@@ -1606,13 +1610,139 @@ static int package_wrappers_fail(SEXP env)
     char message[256] = "";
     call.committed = -1;
     R_tryCatchError(writers[i], &call, note_message, message);
-    if (strcmp(message, "rws: wrapper for class 'rws_nested' was registered outside a package") ||
+    if (strcmp(message, "rws: wrapper for class 'rws_nested' comes from the 'rws' option") ||
         call.committed != 0 || Rf_asLogical(evaluate("file.exists(path)", env)))
       failed = 1;
   }
   UNPROTECT(4);
   if (failed)
     printf("FAILED: selection of package wrappers for a portable write\n");
+  return failed;
+}
+
+static SEXP invalid_write_flags(void* data)
+{
+  return rws_serialize_ex(R_NilValue, NULL, RWS_NO_UNWRAP);
+}
+
+static SEXP invalid_read_flags(void* data)
+{
+  return rws_unserialize_ex(NULL, 0, RWS_NO_WRAP);
+}
+
+/* The reader can return the packed values even when the methods are
+   available. A write with RWS_NO_WRAP needs no methods on read. */
+static int wrapper_flags_fail(file_call* call, SEXP loaded)
+{
+  SEXP nested = Rf_eval(Rf_install("nested"), call->env);
+  SEXP packed = PROTECT(evaluate("list('a', 'b')", R_BaseEnv));
+  int failed = 0;
+
+  rws_save(call->env, call->path, NULL);
+  rws_load_ex(call->path, loaded, RWS_NO_UNWRAP);
+  if (!R_compute_identical(Rf_eval(Rf_install("nested"), loaded), packed, 0))
+    failed = 1;
+  rws_save_ex(call->env, call->path, NULL, RWS_NO_WRAP, &call->committed);
+  rws_load(call->path, loaded);
+  if (call->committed != 1 || !R_compute_identical(Rf_eval(Rf_install("nested"), loaded), nested, 0))
+    failed = 1;
+
+  rws_write(nested, call->path, NULL);
+  SEXP value = PROTECT(rws_read_ex(call->path, RWS_NO_UNWRAP));
+  if (!R_compute_identical(value, packed, 0))
+    failed = 1;
+  rws_write_ex(nested, call->path, NULL, RWS_NO_WRAP | RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  SEXP plain = PROTECT(rws_read(call->path));
+  if (call->committed != 1 || !R_compute_identical(plain, nested, 0))
+    failed = 1;
+  remove(call->path);
+
+  SEXP bytes = PROTECT(rws_serialize_ex(nested, NULL, 0));
+  SEXP read = PROTECT(rws_unserialize_ex(RAW(bytes), (size_t) XLENGTH(bytes), RWS_NO_UNWRAP));
+  if (!R_compute_identical(read, packed, 0))
+    failed = 1;
+  SEXP raw = PROTECT(rws_serialize_ex(nested, NULL, RWS_NO_WRAP));
+  SEXP back = PROTECT(rws_unserialize_ex(RAW(raw), (size_t) XLENGTH(raw), 0));
+  if (!R_compute_identical(back, nested, 0))
+    failed = 1;
+  UNPROTECT(7);
+
+  char message[256] = "";
+  R_tryCatchError(invalid_write_flags, NULL, note_message, message);
+  if (strcmp(message, "rws: unknown write flags"))
+    failed = 1;
+  R_tryCatchError(invalid_read_flags, NULL, note_message, message);
+  if (strcmp(message, "rws: unknown read flags"))
+    failed = 1;
+  if (failed)
+    printf("FAILED: per-call wrap and unwrap flags\n");
+  return failed;
+}
+
+/* A program needs neither the rws R package nor code of its own for the
+   wrappers that rws has for terra, and those that a package declares. The
+   namespaces here stand in for terra and such a package. */
+static int packageless_wrappers_fail(void)
+{
+  SEXP saved = PROTECT(new_workspace());
+  evaluate(
+    /* promises, as lazy loading leaves them */
+    "register <- function(name, values) {"
+    "  ns <- new.env(parent = baseenv());"
+    "  lapply(names(values), function(name)"
+    "    delayedAssign(name, values[[name]], environment(), ns));"
+    "  info <- new.env(parent = baseenv());"
+    "  info$spec <- c(name = name, version = '1.0');"
+    "  ns$.__NAMESPACE__. <- info;"
+    "  .Internal(registerNamespace(name, ns))"
+    "};"
+    "wrap <- function(x) unclass(x)[[1L]];"
+    "register('terra', list(wrap = wrap, unwrap = function(x) c('terra', x)));"
+    "pair <- list(wrap = wrap, unwrap = function(x) c('declared', x));"
+    "register('rwsembed', list(.rws = list(wrappers = list(rws_declared = pair))));"
+    "rm(register, wrap, pair);"
+    "raster <- structure(list('a'), class = 'SpatRaster');"
+    "nested <- list(raster, structure(list('b'), class = 'rws_declared'))",
+    saved
+  );
+
+  SEXP file = PROTECT(evaluate("tempfile()", R_BaseEnv));
+  file_call call = { saved, CHAR(STRING_ELT(file, 0)), -1 };
+  save_with_package_wrappers(&call);
+  SEXP loaded = PROTECT(new_workspace());
+  rws_load(call.path, loaded);
+  remove(call.path);
+
+  SEXP right = evaluate(
+    "!'rws' %in% loadedNamespaces() &&"
+    "  identical(raster, c('terra', 'a')) &&"
+    "  identical(nested, list(c('terra', 'a'), c('declared', 'b')))",
+    loaded
+  );
+  int failed = call.committed != 1 || Rf_asLogical(right) != TRUE;
+
+  /* The standalone library can also use a session override. */
+  evaluate(
+    "pair <- list(wrap = function(x) x[[1L]], unwrap = function(x) c('option', x));"
+    "old <- options(rws = list(wrappers = list(rws_declared = pair)))",
+    loaded
+  );
+  failed |= wrapper_flags_fail(&call, loaded);
+  rws_save(saved, call.path, NULL);
+  rws_load(call.path, loaded);
+  remove(call.path);
+  right = evaluate(
+    "options(old);"
+    "!'rws' %in% loadedNamespaces() &&"
+    "  identical(nested, list(c('terra', 'a'), c('option', 'b')))",
+    loaded
+  );
+  if (Rf_asLogical(right) != TRUE)
+    failed = 1;
+  evaluate(".Internal(unregisterNamespace('terra')); .Internal(unregisterNamespace('rwsembed'))", loaded);
+  UNPROTECT(3);
+  if (failed)
+    printf("FAILED: wrappers without the rws R package\n");
   return failed;
 }
 
@@ -1632,16 +1762,16 @@ static int nested_write_fails(void)
     "  rws::rws_write('inner', path);"
     "  NULL"
     "};"
-    "rws::rws_register_wrapper('rws_nested', wrap, identity)",
+    "old <- options(rws = list(wrappers = list(rws_nested = list(wrap = wrap, unwrap = identity))))",
     env
   );
   int failed = package_wrappers_fail(env);
 
-  /* An ordinary write can still use the session-only registration. */
+  /* An ordinary write can still use the session wrapper. */
   int caught = 0;
   R_tryCatchError(outer_write, env, note_error, &caught);
   int intact = Rf_asLogical(evaluate(
-    "rws::rws_unregister_wrapper('rws_nested');"
+    "options(old);"
     "identical(try(rws::rws_read(path), silent = TRUE), 'inner')",
     env
   ));
@@ -1792,7 +1922,7 @@ static void run_without(void* data)
     printf("FAILED: initializing without %s: '%s'\n", hidden, message);
     *failed = 1;
   } else {
-    if (plain_data_fails()) {
+    if (plain_data_fails() || packageless_wrappers_fail()) {
       printf("FAILED: plain data without %s\n", hidden);
       *failed = 1;
     }
@@ -1859,7 +1989,9 @@ static void run(void* data)
     R_BaseEnv
   );
   rws_options compressed = { 1 };
-  *failed = !refused || wrong_r || null_path_fails() || round_trip_fails(saved, NULL)
+  /* the one without the R package is before those that load it */
+  *failed = !refused || wrong_r || null_path_fails() || packageless_wrappers_fail()
+    || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
     || force_fails() || commit_status_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)

@@ -9,9 +9,12 @@
 //!   while it runs can link it: hand [`rws_init_with`] a function that
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
-//! - Before saving objects that need serialization wrappers, load the
-//!   rws R namespace and register the wrappers in the embedded session.
-//!   Without a wrapper, external pointers come back as null pointers.
+//! - External pointers come back as null pointers unless a wrapper rebuilds
+//!   them. The writer checks the object's classes in order. For each class
+//!   it checks the `rws` option, then `.rws` in loaded namespaces, then the
+//!   built-in wrappers for terra. The reader uses only the source recorded
+//!   in the file, which can require loading a package and running its code.
+//!   All three sources work without the rws R package.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
@@ -64,8 +67,18 @@ pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression tries additional encodings to reduce file size.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
 
-/// Reject a wrapper registered outside a package before calling the method.
+/// If the writer selects a wrapper from the `rws` option, raise an R error
+/// before calling it, even if a package supplies a wrapper for the same class.
 pub const RWS_PACKAGE_WRAPPERS_ONLY: c_uint = 1;
+
+/// Skip all class wrappers when writing, including built-ins. This takes
+/// precedence over [`RWS_PACKAGE_WRAPPERS_ONLY`]. External pointers may lose data.
+pub const RWS_NO_WRAP: c_uint = 2;
+
+/// Read packed values without looking up or calling `unwrap`. Skipped methods
+/// do not warn. A read that needs the original object, such as a function's
+/// enclosing environment, fails before assigning workspace bindings.
+pub const RWS_NO_UNWRAP: c_uint = 4;
 
 /// How to write. A function that takes options accepts a null pointer for
 /// the defaults, which are also what [`Default`] gives.
@@ -73,7 +86,7 @@ pub const RWS_PACKAGE_WRAPPERS_ONLY: c_uint = 1;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct rws_options {
     /// One of the `RWS_COMPRESS_` values; any other is an R error.
-    /// Reading needs no option.
+    /// Readers detect compression automatically.
     pub compress: c_int,
     /// In [`rws_save`] and [`rws_save_ex`], a nonzero value evaluates each
     /// promise bound in `env` before saving it. One that fails is saved
@@ -99,9 +112,13 @@ extern "C-unwind" {
 
     /// Save every binding of the environment `env` to the file at `path`.
     /// Promises are saved unevaluated unless [`rws_options::force`] is set.
+    /// If `wrap` fails, save the object without its wrapper and warn once the
+    /// file is in place. [`rws_write`] and [`rws_serialize`] raise an R error
+    /// on wrapper failure.
     pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
 
-    /// As [`rws_save`], with `flags` zero or [`RWS_PACKAGE_WRAPPERS_ONLY`].
+    /// As [`rws_save`], with `flags` zero or a combination of [`RWS_NO_WRAP`]
+    /// and [`RWS_PACKAGE_WRAPPERS_ONLY`].
     /// The optional output is set to one once the file is replaced, even
     /// if a later warning becomes an error.
     pub fn rws_save_ex(
@@ -113,20 +130,30 @@ extern "C-unwind" {
     );
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
-    /// character vector naming the bindings that were created. The whole
-    /// stream is read, trailing bytes and a checksum mismatch rejected and
-    /// every binding checked before any is assigned: if reading or a check
-    /// fails, `env` is left as it was. What R code run while reading does,
-    /// such as loading a package or a wrapper method, is not undone. After
-    /// the checks, two things can still stop the load with some bindings
-    /// assigned: running out of memory, and in R 3.6, R code run by the
-    /// `rm()` that removes a binding to make way for one of the other kind.
+    /// character vector naming the bindings it loaded. The reader rejects
+    /// trailing bytes and checksum mismatches and checks every binding
+    /// before assigning anything to `env`. It cannot undo side effects of
+    /// loading packages or running wrapper methods.
+    ///
+    /// After the checks, two things can still stop the load with some
+    /// bindings assigned. One is running out of memory. The other, in R 3.6,
+    /// is R code run by `rm()` when switching between active and ordinary
+    /// bindings.
+    ///
+    /// If `unwrap` is missing or fails, keep the value returned by `wrap`
+    /// and warn after assigning the bindings. If R needs the original object,
+    /// for example as a function's enclosing environment, raise an R error
+    /// before assigning any bindings. [`rws_read`] and [`rws_unserialize`]
+    /// raise an R error on any wrapper failure.
     pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
+
+    /// As [`rws_load`], with `flags` zero or [`RWS_NO_UNWRAP`].
+    pub fn rws_load_ex(path: *const c_char, env: SEXP, flags: c_uint) -> SEXP;
 
     /// Write a single object to the file at `path`.
     pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
 
-    /// As [`rws_write`], with `flags` zero or [`RWS_PACKAGE_WRAPPERS_ONLY`].
+    /// As [`rws_write`], with the same flags as [`rws_save_ex`].
     /// The optional output is set to one once the file is replaced, even
     /// if a later warning becomes an error.
     pub fn rws_write_ex(
@@ -141,10 +168,19 @@ extern "C-unwind" {
     /// a checksum mismatch.
     pub fn rws_read(path: *const c_char) -> SEXP;
 
+    /// As [`rws_read`], with `flags` zero or [`RWS_NO_UNWRAP`].
+    pub fn rws_read_ex(path: *const c_char, flags: c_uint) -> SEXP;
+
     /// Serialize a single object to a raw vector.
     pub fn rws_serialize(object: SEXP, options: *const rws_options) -> SEXP;
+
+    /// As [`rws_serialize`], with the same flags as [`rws_save_ex`].
+    pub fn rws_serialize_ex(object: SEXP, options: *const rws_options, flags: c_uint) -> SEXP;
 
     /// Reconstruct an object from exactly the bytes produced by [`rws_serialize`].
     /// Their checksum is verified before anything is decoded.
     pub fn rws_unserialize(data: *const c_void, size: usize) -> SEXP;
+
+    /// As [`rws_unserialize`], with `flags` zero or [`RWS_NO_UNWRAP`].
+    pub fn rws_unserialize_ex(data: *const c_void, size: usize, flags: c_uint) -> SEXP;
 }

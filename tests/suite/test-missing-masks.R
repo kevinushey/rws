@@ -135,8 +135,7 @@ test_that("a callback cannot mutate missing positions retained from a column", {
     data.table::set(dt, i = 100L, j = "a", value = -1L)
     NULL
   }
-  rws_register_wrapper("change_missing_row", wrap, identity)
-  on.exit(rws_unregister_wrapper("change_missing_row"), add = TRUE)
+  set_wrapper("change_missing_row", wrap, identity)
   for (write in list(rws_serialize, written_bytes)) {
     dt <- data.table::data.table(a = original[])
     bytes <- write(list(dt$a, trigger, target), "compact")

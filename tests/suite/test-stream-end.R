@@ -116,8 +116,7 @@ test_that("a damaged raw vector is rejected before any unwrap callback runs", {
     unwrapped <<- unwrapped + 1L
     structure(list(value = value), class = "rws_counted")
   }
-  rws_register_wrapper("rws_counted", function(x) x$value, unwrap)
-  on.exit(rws_unregister_wrapper("rws_counted"))
+  set_wrapper("rws_counted", function(x) x$value, unwrap)
 
   x <- structure(list(value = 1:10), class = "rws_counted")
   for (mode in c("none", "balanced")) {
@@ -146,11 +145,8 @@ test_that("a file that changes size while it is read is rejected", {
 
     structure(list(value = value), class = "rws_resized")
   }
-  rws_register_wrapper("rws_resized", function(x) x$value, unwrap)
-  on.exit({
-    rws_unregister_wrapper("rws_resized")
-    unlink(file)
-  })
+  set_wrapper("rws_resized", function(x) x$value, unwrap)
+  on.exit(unlink(file))
 
   # The reader takes the size of the file when it opens it, and reads up
   # to the digest. Only reading the digest and looking for the end of the

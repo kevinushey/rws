@@ -7,13 +7,13 @@
 \alias{rws_unserialize}
 \title{Write and read a single object}
 \usage{
-rws_write(x, file, compress = TRUE)
+rws_write(x, file, compress = TRUE, wrap = TRUE)
 
-rws_read(file)
+rws_read(file, unwrap = TRUE)
 
-rws_serialize(x, compress = TRUE)
+rws_serialize(x, compress = TRUE, wrap = TRUE)
 
-rws_unserialize(bytes)
+rws_unserialize(bytes, unwrap = TRUE)
 }
 \arguments{
 \item{x}{An R object.}
@@ -22,6 +22,12 @@ rws_unserialize(bytes)
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}
+
+\item{wrap}{Whether to call class-specific \code{wrap} methods when writing.
+See Class-specific serialization.}
+
+\item{unwrap}{Whether to call \code{unwrap} methods when reading. Set to
+\code{FALSE} to leave wrapped objects in their packed form.}
 
 \item{bytes}{A raw vector produced by \code{rws_serialize()}.}
 }
@@ -35,16 +41,34 @@ raw vector. \code{rws_read()} and \code{rws_unserialize()} return the object.
 raw vector. Sharing within the object is preserved, as it is for
 \code{\link[=rws_save]{rws_save()}}.
 }
+\details{
+By default, all four stop with an error if a wrapper fails or a required
+method is missing, even for an object nested inside a list. See
+\code{\link[=rws_save]{rws_save()}} for how workspace saves and loads handle wrapper failures.
+}
 \section{Class-specific serialization}{
 
-rws automatically wraps terra rasters, vectors, extents, raster
-datasets and collections. Save raster layer units and custom R
-attributes separately if you need them, as terra can omit them
-when packing the raster. Without a wrapper, external pointers are
-restored as null pointers.
-See \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} for details and how to supply methods
-for other classes. Reading a wrapped object can load a package and
-run its method. Only read files and raw vectors you trust.
+A wrapper has two methods. \code{wrap} converts an object to data that
+rws can save. \code{unwrap} rebuilds the object on read. Without a wrapper,
+external pointers come back as null pointers. Packages can declare
+wrappers for their classes. See \link{rws_wrappers} to supply your own.
+
+By default, rws wraps terra rasters, vectors, extents, raster
+datasets and collections when the terra namespace is loaded. Save
+raster layer units and custom R attributes separately if you need
+them, as terra can omit them when packing the raster.
+
+Set \code{wrap = FALSE} to skip all wrappers for one write, including
+built-in wrappers. This can lose data behind external pointers.
+Objects written this way are read back without calling \code{unwrap}.
+
+Set \code{unwrap = FALSE} to inspect the values returned by \code{wrap}, including
+nested values. rws skips method lookup without warning. If R needs
+the original object, for example as a function's enclosing environment,
+the read stops before assigning any workspace bindings.
+
+Even with \code{unwrap = FALSE}, reading other parts of the data can load
+packages and run code. Only read files and raw vectors you trust.
 }
 
 \section{Replacing files}{
@@ -79,8 +103,8 @@ access control list. Linux links to open file descriptors, such as
 Compression needs some memory of its own. If rws fails to allocate
 it, \code{rws_save()} and \code{rws_write()} start again without compression,
 with the same file as their destination, and warn once the file is in
-place. Methods registered with \code{\link[=rws_register_wrapper]{rws_register_wrapper()}} can then run
-twice. \code{rws_serialize()} does not start again. Zstandard can also lack
+place. A wrapper's \code{wrap} method can then run twice.
+\code{rws_serialize()} does not start again. Zstandard can also lack
 memory for a block, which is then stored as it is, without a warning.
 
 An error from R's own allocations, such as reaching \code{\link[=mem.maxVSize]{mem.maxVSize()}},
@@ -96,8 +120,8 @@ written by rws 0.3.0 or a later release, in any compression mode, will
 be readable by every release after the one that wrote them. This
 covers restored values and documented sharing and binding behavior on
 supported platforms. Objects that rely on R's own serialization,
-packages or registered wrappers still require compatible versions of
-those dependencies.
+packages or wrappers still require compatible versions of those
+dependencies.
 
 The guarantee excludes development builds. A build older than 0.3.0
 wrote a format that this one may not read: files and raw vectors from
@@ -187,12 +211,11 @@ and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
 rws copies this extra history only when other code could change the
 vectors it refers to. A save copies it only for columns written before
-it runs other code, such as a method registered with
-\code{\link[=rws_register_wrapper]{rws_register_wrapper()}} or R's own serialization of a compiled
-function. A load copies it only from where it first gives something it
-has read to other code, such as an unwrap method or R's own
-unserialization of an object that refers to others, as a compiled
-function can.
+it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
+serialization of a compiled function. A load copies it only from
+where it first gives something it has read to other code, such as
+an \code{unwrap} method or R's own unserialization of an object that refers
+to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
 before it. For that it copies recent vectors as it writes them, up to

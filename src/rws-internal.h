@@ -371,6 +371,24 @@ void rws_unpack(
   uint8_t* restrict dest
 );
 
+/* ---- wrappers: see rws-wrappers.c ---- */
+
+/* A wrapper is a list of these. */
+#define RWS_WRAPPER_PACKAGE 0
+#define RWS_WRAPPER_WRAP 1
+#define RWS_WRAPPER_UNWRAP 2
+
+/* A wrap method can set options or load a namespace. */
+SEXP rws_user_wrappers(void);
+SEXP rws_loaded_namespaces(void);
+
+/* Keep 'previous' in order, then add wrappers for new classes from the
+   option, the loaded namespaces and the built-ins. */
+SEXP rws_collect_wrappers(SEXP previous, SEXP user, SEXP namespaces);
+
+/* Look up unwrap in the source recorded in the file. */
+SEXP rws_find_unwrap(SEXP class, SEXP package);
+
 /* A method takes one value. A call or a symbol is data too. */
 static inline SEXP rws_call_method(SEXP method, SEXP value)
 {
@@ -608,6 +626,20 @@ typedef enum rws_search {
   RWS_SAMPLE,
   RWS_FULL
 } rws_search;
+
+/* What 'fn' returns, or the condition if an error ends it. */
+SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed);
+
+/*
+ * One object that a wrapper fails for does not cost a workspace the rest
+ * of its variables. Such an object is written as it is, or read as what
+ * its wrapper made of it, and added to 'failures', a pairlist after a cell
+ * of its own. The caller warns of each once the file or the variables are
+ * in place, since options(warn = 2) makes errors of warnings.
+ *
+ * Returns the note that it made: the variable, the class and the message.
+ */
+SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition);
 
 /* Write one object, to memory if 'path' is NULL. With 'retry', a compressed
    write to a file that C cannot allocate memory for is made again without
@@ -917,10 +949,12 @@ typedef struct rws_writer {
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
 
-  SEXP wrapper_registry; /* the R package's registry, when wrappers are in use */
-  SEXP wrapper_source;   /* the last method list seen there */
-  SEXP wrappers;         /* methods for this write, or NULL */
-  bool package_wrappers_only; /* require a package to load on read */
+  SEXP wrappers;            /* by class, for this write, or NULL if there are none */
+  SEXP wrapper_user;        /* what 'wrappers' was last collected from */
+  SEXP wrapper_namespaces;
+  SEXP wrapper_failures;    /* see rws_note_failure(), or NULL to signal errors */
+  const char* variable;     /* the one of a workspace being written, for a message */
+  unsigned wrapper_flags;   /* RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
@@ -1369,6 +1403,12 @@ typedef struct rws_reach {
 
 #define RWS_READER_TABLES 5
 
+/* An object left packed, by request or after an error. See read_required(). */
+typedef struct rws_unrestored {
+  R_xlen_t id;
+  SEXP detail; /* class in the string table if skipped, otherwise its failure note */
+} rws_unrestored;
+
 typedef struct rws_reader {
   const uint8_t* cur;
   const uint8_t* end;
@@ -1412,7 +1452,13 @@ typedef struct rws_reader {
   bool chunks;       /* zero-size marker for a chunked dictionary */
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
-  SEXP find_unwrap;  /* NULL unless the header allows RWS_CUSTOM */
+  bool custom;       /* RWS_CUSTOM is allowed */
+  bool no_unwrap;    /* keep the saved values without looking up methods */
+  SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
+  rws_unrestored* unrestored;
+  size_t n_unrestored;
+  size_t unrestored_capacity;
+  R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM read */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

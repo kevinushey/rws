@@ -29,13 +29,22 @@ Call `rws_init_from` with the address of any function or variable in the
 running R library. If your program loads R itself, you can instead pass
 a symbol lookup function to `rws_init_with`.
 
-If an object needs a serialization wrapper, load the rws R package
-and register the wrapper **before saving**. If a package registers
-it, load that package too. For the built-in terra wrappers, run
-`loadNamespace("rws")` and `loadNamespace("terra")` in
-the embedded R session before saving a `SpatRaster`. Otherwise the
-save can succeed but leave you with a null pointer on read. Check
-the restored raster with `terra::values()` in a fresh session. See
+The library finds serialization wrappers without the rws R package.
+For each class, the writer checks the `rws` option, then loaded packages'
+`.rws` lists, then the built-in wrappers for terra. For example, when
+terra is loaded, its built-in wrapper packs a `SpatRaster` so the next
+session can recover the data behind the external pointer.
+
+The reader uses only the source recorded in the file. It loads a
+package if needed. For a session wrapper, set the `rws` option again
+before reading in the new session.
+
+Each operation also has an `_ex` form that accepts flags. Pass
+`RWS_NO_UNWRAP` to a reader to inspect packed values without looking up
+methods. The read still fails if R needs the original object, such as a
+function's enclosing environment. Pass `RWS_NO_WRAP` to a writer to
+skip all wrappers, including built-ins. This can lose data behind
+external pointers. See
 [Objects from R packages](https://kevinushey.github.io/rws/articles/embedding.html#objects-from-r-packages).
 
 This example uses [libloading](https://docs.rs/libloading/) to look up

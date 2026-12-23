@@ -19,6 +19,7 @@ typedef struct write_call {
   unsigned flags;
   uint8_t content;
   SEXP failures; /* see force_promises(), or NULL to leave promises alone */
+  SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
   bool retry;   /* without compression, if there is no memory for it */
   bool retried;
   SEXP result;
@@ -29,7 +30,13 @@ static SEXP write_items(void* data)
   write_call* call = data;
   rws_writer* w = &call->writer;
 
-  w->package_wrappers_only = (call->flags & RWS_PACKAGE_WRAPPERS_ONLY) != 0;
+  w->wrapper_flags = call->flags;
+  if (call->wrapper_failures != NULL) {
+    /* those of a write that ran out of memory are noted again */
+    SETCAR(call->wrapper_failures, R_NilValue);
+    SETCDR(call->wrapper_failures, R_NilValue);
+    w->wrapper_failures = call->wrapper_failures;
+  }
   rws_write_header(w, call->content);
   if (call->content == RWS_CONTENT_WORKSPACE) {
     w->root_env = call->target;
@@ -58,6 +65,29 @@ static SEXP catch_error(SEXP (*fn)(void*), void* data, const char* class)
   SEXP result = R_tryCatch(fn, data, classes, return_condition, NULL, NULL, NULL);
   UNPROTECT(1);
   return result;
+}
+
+typedef struct try_call {
+  SEXP (*fn)(void*);
+  void* data;
+  bool done;
+} try_call;
+
+/* 'fn' can return a condition that is no error of its own */
+static SEXP run_try(void* data)
+{
+  try_call* call = data;
+  SEXP value = call->fn(call->data);
+  call->done = true;
+  return value;
+}
+
+SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed)
+{
+  try_call call = { fn, data, false };
+  SEXP value = catch_error(run_try, &call, "error");
+  *failed = !call.done;
+  return value;
 }
 
 /* The handler changes the call that an error made under it reports, so
@@ -94,6 +124,25 @@ static SEXP condition_message(void* data)
   SEXP message = Rf_eval(call, R_BaseEnv);
   UNPROTECT(1);
   return message;
+}
+
+/* Each is a character vector of the variable, the class and the message.
+   The first cell has the last one as its value, as there can be many. */
+SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition)
+{
+  SEXP failure = PROTECT(Rf_allocVector(STRSXP, 3));
+  SET_STRING_ELT(failure, 0, STRING_ELT(PROTECT(Rf_mkString(variable != NULL ? variable : "")), 0));
+  SET_STRING_ELT(failure, 1, class);
+  SEXP message = PROTECT(catch_error(condition_message, condition, "error"));
+  bool any = TYPEOF(message) == STRSXP && XLENGTH(message) > 0;
+  SET_STRING_ELT(failure, 2, any ? STRING_ELT(message, 0) : NA_STRING);
+
+  SEXP last = CAR(failures) != R_NilValue ? CAR(failures) : failures;
+  SEXP cell = Rf_cons(failure, R_NilValue);
+  SETCDR(last, cell);
+  SETCAR(failures, cell);
+  UNPROTECT(3);
+  return failure;
 }
 
 /*
@@ -209,17 +258,40 @@ SEXP rws_write_to(
   return run_write(&call, compression);
 }
 
+/* Translating a bytes string would turn a warning about a completed save
+   or load into an error. */
+static const char* message_text(SEXP message)
+{
+  bool usable = message != NA_STRING && Rf_getCharCE(message) != CE_BYTES;
+  return usable ? Rf_translateChar(message) : "the error has no message";
+}
+
 static void warn_unevaluated(SEXP sym, SEXP message)
 {
-  /* Translating a bytes string would turn a warning about a completed
-     save into an error. */
-  bool usable = TYPEOF(message) == STRSXP && XLENGTH(message) > 0 &&
-    STRING_ELT(message, 0) != NA_STRING && Rf_getCharCE(STRING_ELT(message, 0)) != CE_BYTES;
+  bool any = TYPEOF(message) == STRSXP && XLENGTH(message) > 0;
   Rf_warning(
     "rws: cannot evaluate '%s', so it was saved unevaluated: %s",
     CHAR(PRINTNAME(sym)),
-    usable ? Rf_translateChar(STRING_ELT(message, 0)) : "the error has no message"
+    message_text(any ? STRING_ELT(message, 0) : NA_STRING)
   );
+}
+
+/* A variable's object can be the one that failed, or hold it. */
+static void warn_failures(SEXP failures, bool saved)
+{
+  for (SEXP cell = CDR(failures); cell != R_NilValue; cell = CDR(cell)) {
+    SEXP failure = CAR(cell);
+    const char* variable = CHAR(STRING_ELT(failure, 0));
+    const char* class = CHAR(STRING_ELT(failure, 1));
+    const char* message = message_text(STRING_ELT(failure, 2));
+    Rf_warning(
+      saved ? "rws: cannot wrap an object of class '%s' in '%s', so it was saved as it is: %s"
+            : "rws: cannot unwrap an object of class '%s' in '%s', so it was loaded still wrapped: %s",
+      class,
+      variable,
+      message
+    );
+  }
 }
 
 void rws_save_to(
@@ -235,6 +307,7 @@ void rws_save_to(
   rws_require_init();
   check_env(env);
   SEXP failures = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+  SEXP wrapper_failures = PROTECT(Rf_cons(R_NilValue, R_NilValue));
 
   write_call call;
   memset(&call, 0, sizeof(call));
@@ -244,6 +317,7 @@ void rws_save_to(
   call.flags = flags;
   call.content = RWS_CONTENT_WORKSPACE;
   call.failures = force ? failures : NULL;
+  call.wrapper_failures = wrapper_failures;
   call.retry = retry;
   run_write(&call, compression);
 
@@ -251,7 +325,8 @@ void rws_save_to(
      errors of warnings */
   for (SEXP cell = CDR(failures); cell != R_NilValue; cell = CDR(cell))
     warn_unevaluated(TAG(cell), CAR(cell));
-  UNPROTECT(1);
+  warn_failures(wrapper_failures, true);
+  UNPROTECT(2);
 }
 
 typedef struct read_call {
@@ -307,17 +382,30 @@ static void read_cleanup(void* data, Rboolean jump)
     R_LockBinding(unlocked, call->env);
 }
 
-static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
+static SEXP read_from(SEXP env, const char* path, const void* data, size_t size, unsigned flags)
 {
+  if (flags & ~RWS_NO_UNWRAP)
+    Rf_error("rws: unknown read flags");
+
   read_call call;
   memset(&call, 0, sizeof(call));
+  call.reader.no_unwrap = (flags & RWS_NO_UNWRAP) != 0;
   call.env = env;
   call.path = path;
   call.data = data;
   call.size = size;
   call.result = R_NilValue;
 
+  SEXP failures = PROTECT(env != NULL ? Rf_cons(R_NilValue, R_NilValue) : R_NilValue);
+  call.reader.wrapper_failures = env != NULL ? failures : NULL;
   R_UnwindProtect(read_body, &call, read_cleanup, &call, NULL);
+
+  if (env != NULL) {
+    PROTECT(call.result);
+    warn_failures(failures, false);
+    UNPROTECT(1);
+  }
+  UNPROTECT(1);
   return call.result;
 }
 
@@ -347,13 +435,18 @@ static void check_path(const char* path)
     Rf_error("rws: path must not be NULL");
 }
 
+static void check_write_flags(unsigned flags)
+{
+  if (flags & ~(RWS_PACKAGE_WRAPPERS_ONLY | RWS_NO_WRAP))
+    Rf_error("rws: unknown write flags");
+}
+
 static void check_write(const char* path, unsigned flags, int* committed)
 {
   if (committed != NULL)
     *committed = 0;
   check_path(path);
-  if (flags & ~RWS_PACKAGE_WRAPPERS_ONLY)
-    Rf_error("rws: unknown write flags");
+  check_write_flags(flags);
 }
 
 void rws_save(SEXP env, const char* path, const rws_options* options)
@@ -369,9 +462,14 @@ void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigne
 
 SEXP rws_load(const char* path, SEXP env)
 {
+  return rws_load_ex(path, env, 0);
+}
+
+SEXP rws_load_ex(const char* path, SEXP env, unsigned flags)
+{
   check_path(path);
   check_env(env);
-  return read_from(env, path, NULL, 0);
+  return read_from(env, path, NULL, 0, flags);
 }
 
 void rws_write(SEXP object, const char* path, const rws_options* options)
@@ -387,20 +485,35 @@ void rws_write_ex(SEXP object, const char* path, const rws_options* options, uns
 
 SEXP rws_read(const char* path)
 {
+  return rws_read_ex(path, 0);
+}
+
+SEXP rws_read_ex(const char* path, unsigned flags)
+{
   check_path(path);
-  return read_from(NULL, path, NULL, 0);
+  return read_from(NULL, path, NULL, 0, flags);
 }
 
 SEXP rws_serialize(SEXP object, const rws_options* options)
 {
+  return rws_serialize_ex(object, options, 0);
+}
+
+SEXP rws_serialize_ex(SEXP object, const rws_options* options, unsigned flags)
+{
   /* before compression_mode(), which can signal an error */
   rws_require_init();
-  return rws_write_to(object, NULL, compression_mode(options), false, 0, NULL);
+  check_write_flags(flags);
+  return rws_write_to(object, NULL, compression_mode(options), false, flags, NULL);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)
 {
-  rws_require_init();
+  return rws_unserialize_ex(data, size, 0);
+}
 
-  return read_from(NULL, NULL, data, size);
+SEXP rws_unserialize_ex(const void* data, size_t size, unsigned flags)
+{
+  rws_require_init();
+  return read_from(NULL, NULL, data, size, flags);
 }

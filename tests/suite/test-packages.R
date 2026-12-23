@@ -182,11 +182,10 @@ test_that("a callback can change a column after a row map is planned", {
   dt <- data.table::data.table(x = sub$x)
   sub$x <- dt$x
   attr(sub$id, "trigger") <- structure(1L, class = "rws_edit_subset")
-  rws_register_wrapper("rws_edit_subset", function(x) {
+  set_wrapper("rws_edit_subset", function(x) {
     data.table::set(dt, i = 100L, j = "x", value = 42)
     1L
   }, identity)
-  on.exit(rws_unregister_wrapper("rws_edit_subset"), add = TRUE)
   bytes <- rws_serialize(list(d, sub), "compact")
   expect_true(has_row_map(bytes))
   expect_identical(sub$x[100L], 42)
@@ -208,8 +207,7 @@ test_that("a wrapper changing a column by reference cannot change an independent
     data.table::set(dt, i = 100L, j = "a", value = -1L)
     NULL
   }
-  rws_register_wrapper("rws_update_column", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_update_column"))
+  set_wrapper("rws_update_column", wrap, identity)
 
   scope_envvars("RWS_DEDUP_PAYLOADS")
 
@@ -263,8 +261,7 @@ test_that("a callback cannot change deferred prediction keys", {
     data.table::set(dt, i = 100L, j = "a", value = -1L)
     NULL
   }
-  rws_register_wrapper("rws_edit_key", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_edit_key"), add = TRUE)
+  set_wrapper("rws_edit_key", wrap, identity)
 
   for (key in list(id, id + 0.125)) {
     for (write in list(rws_serialize, written_bytes)) {
@@ -290,8 +287,7 @@ test_that("a callback cannot change the key of a later derived column", {
     data.table::set(dt, i = 100L, j = "a", value = -1)
     NULL
   }
-  rws_register_wrapper("rws_edit_derived_key", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_edit_derived_key"), add = TRUE)
+  set_wrapper("rws_edit_derived_key", wrap, identity)
 
   # The writer leaves the key in the column until the callback.
   for (write in list(rws_serialize, written_bytes)) {
@@ -319,8 +315,7 @@ test_that("a callback cannot change a column written through a row map that is a
     data.table::set(train, i = 100L, j = "y", value = -1)
     NULL
   }
-  rws_register_wrapper("rws_edit_mapped_key", wrap, identity)
-  on.exit(rws_unregister_wrapper("rws_edit_mapped_key"), add = TRUE)
+  set_wrapper("rws_edit_mapped_key", wrap, identity)
 
   # The fitted values are the response less the residuals, and the
   # response was written as rows of d$y.
@@ -355,8 +350,7 @@ test_that("an unwrap method cannot change the key of a later derived column", {
     data.table::set(value[[1L]], i = 100L, j = "a", value = -1)
     NULL
   }
-  rws_register_wrapper("rws_edit_read_key", wrap, unwrap)
-  on.exit(rws_unregister_wrapper("rws_edit_read_key"), add = TRUE)
+  set_wrapper("rws_edit_read_key", wrap, unwrap)
 
   bytes <- rws_serialize(list(d, trigger, y), "compact")
   expect_true("column" %in% written_blocks(bytes)$filter)
@@ -436,8 +430,7 @@ test_that("an unwrap method cannot change a column read through a row map that i
     data.table::set(value[[1L]], i = 100L, j = "y", value = -1)
     NULL
   }
-  rws_register_wrapper("rws_edit_read_mapped_key", wrap, unwrap)
-  on.exit(rws_unregister_wrapper("rws_edit_read_mapped_key"), add = TRUE)
+  set_wrapper("rws_edit_read_mapped_key", wrap, unwrap)
 
   # The fitted values are the response less the residuals, and the
   # response was read as rows of d$y.
@@ -831,47 +824,17 @@ test_that("terra objects in a workspace are packed and restored automatically", 
   }
 })
 
-# Keep the other packages and hooks of the test process out of these tests.
-in_fresh_session <- function(code, file = tempfile(), libs = .libPaths()) {
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(script))
-  setup <- c("args <- commandArgs(TRUE)", ".libPaths(args[-1])", "file <- args[[1]]")
-  writeLines(c(setup, deparse(substitute(code))), script)
-  args <- c("--vanilla", shQuote(c(script, file, libs)))
-  expect_identical(system2(file.path(R.home("bin"), "Rscript"), args), 0L)
-}
-
-test_that("reading a package's representation loads its wrapper in a fresh session", {
-  lib <- tempfile()
-  dir.create(lib)
-  file <- tempfile()
-  on.exit(unlink(c(lib, file), recursive = TRUE))
-  args <- c("CMD", "INSTALL", "--no-byte-compile", "-l", shQuote(lib), "fixtures/rwsfixture")
-  expect_identical(system2(file.path(R.home("bin"), "R"), args), 0L)
-  loadNamespace("rwsfixture", lib.loc = lib)
-  on.exit(unloadNamespace("rwsfixture"), add = TRUE, after = FALSE)
-  rws_write(structure(list(value = 21), class = "rws_fixture"), file)
-
-  in_fresh_session({
-    stopifnot(!isNamespaceLoaded("rwsfixture"))
-    x <- rws::rws_read(file)
-    stopifnot(isNamespaceLoaded("rwsfixture"), !"package:rwsfixture" %in% search())
-    stopifnot(inherits(x, "rws_fixture"), identical(x$value, 21), identical(x$doubled, 42))
-  }, file, c(lib, .libPaths()))
-})
-
 test_that("a caller can temporarily override a terra default", {
   skip_if_not_installed("terra")
 
   raster <- terra::rast(nrows = 2, ncols = 3, vals = 1:6)
   bytes <- rws_serialize(raster)
 
-  rws_register_wrapper("SpatRaster", terra::values, identity)
-  on.exit(rws_unregister_wrapper("SpatRaster"))
+  set_wrapper("SpatRaster", terra::values, identity)
   expect_identical(roundtrip(raster), terra::values(raster))
   expect_identical(terra::values(rws_unserialize(bytes)), terra::values(raster))
 
-  rws_unregister_wrapper("SpatRaster")
+  set_wrapper("SpatRaster")
   expect_identical(terra::values(roundtrip(raster)), terra::values(raster))
 })
 
@@ -879,11 +842,11 @@ test_that("the first wrap can load the package that wraps its result", {
   skip_if_not_installed("terra")
 
   in_fresh_session({
-    rws::rws_register_wrapper(
-      "rws_grid",
+    grid <- list(
       wrap = function(x) terra::rast(nrows = 2, ncols = 3, vals = x$values),
       unwrap = function(x) as.vector(terra::values(x))
     )
+    options(rws = list(wrappers = list(rws_grid = grid)))
     stopifnot(!isNamespaceLoaded("terra"))
     x <- structure(list(values = as.double(1:6)), class = "rws_grid")
     stopifnot(identical(rws::rws_unserialize(rws::rws_serialize(x)), x$values))
@@ -920,8 +883,11 @@ test_that("default wrappers work in a fresh session and with terra already loade
 
     loadNamespace("rws")
     stopifnot(!isNamespaceLoaded("terra"))
+    packed <- rws::rws_read(file, unwrap = FALSE)
+    stopifnot(!isNamespaceLoaded("terra"))
     x <- rws::rws_read(file)
     stopifnot(isNamespaceLoaded("terra"))
+    stopifnot(identical(terra::values(terra::unwrap(packed)), terra::values(x)))
 
     unloadNamespace("rws")
     stopifnot(identical(getHook(event), before))

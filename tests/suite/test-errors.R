@@ -5,6 +5,20 @@ test_that("arguments are checked", {
   expect_error(rws_save(tempfile(), list()), "environment")
   expect_error(rws_load(tempfile(), "a"), "environment")
   expect_error(rws_unserialize("a"), "raw vector")
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  for (invalid in list(NULL, NA, 0, "TRUE", logical(), c(TRUE, FALSE))) {
+    write <- "'wrap' must be TRUE or FALSE"
+    read <- "'unwrap' must be TRUE or FALSE"
+    expect_error(rws_save(file, new.env(), wrap = invalid), write)
+    expect_error(rws_write(1, file, wrap = invalid), write)
+    expect_error(rws_serialize(1, wrap = invalid), write)
+    expect_error(rws_load(file, new.env(), unwrap = invalid), read)
+    expect_error(rws_read(file, unwrap = invalid), read)
+    expect_error(rws_unserialize(raw(), unwrap = invalid), read)
+  }
+  expect_false(file.exists(file))
 })
 
 test_that("files that cannot be opened are reported", {
@@ -143,8 +157,7 @@ test_that("a wrapper cannot redirect a replacement or its cleanup through a dire
       stop("wrapper failed")
     unclass(x)
   }
-  rws_register_wrapper("move_directory_link", wrap, identity)
-  on.exit(rws_unregister_wrapper("move_directory_link"), add = TRUE)
+  set_wrapper("move_directory_link", wrap, identity)
   x <- structure(42, class = "move_directory_link")
   temp <- file.path(b, sprintf("object.%d.0.tmp", Sys.getpid()))
   for (fail in c(TRUE, FALSE)) {
@@ -174,8 +187,7 @@ test_that("a save respects permissions changed by a wrapper", {
     Sys.chmod(file, mode, use_umask = FALSE)
     unclass(x)
   }
-  rws_register_wrapper("change_mode", wrap, identity)
-  on.exit(rws_unregister_wrapper("change_mode"), add = TRUE)
+  set_wrapper("change_mode", wrap, identity)
   x <- structure(1, class = "change_mode")
   rws_write(0, file)
   Sys.chmod(file, "644", use_umask = FALSE)
@@ -266,8 +278,7 @@ test_that("a directory that cannot be synced leaves the previous file intact", {
     Sys.chmod(dir, "300")
     unclass(x)
   }
-  rws_register_wrapper("remove_directory_read", wrap, identity)
-  on.exit(rws_unregister_wrapper("remove_directory_read"), add = TRUE)
+  set_wrapper("remove_directory_read", wrap, identity)
 
   for (compress in c(FALSE, TRUE)) {
     Sys.chmod(dir, "700")
@@ -739,8 +750,7 @@ test_that("an object read inside an environment cannot then hold what holds it d
 
   # What an unwrap method returns can hold what it was given: here a list
   # (id three) of the outer list, under a header that allows the method.
-  rws_register_wrapper("rws_held", unclass, function(x) list(x))
-  on.exit(rws_unregister_wrapper("rws_held"))
+  set_wrapper("rws_held", unclass, function(x) list(x))
   custom_header <- file_header(rws_serialize(structure(1, class = "rws_held"), compress = FALSE))
   held <- c(0x9e, 0x42, as.integer(charToRaw("rws_held")), 0x02, back)
   out <- rws_unserialize(with_digest(c(custom_header, as.raw(c(0x91, 2, env(held), 0, 0x1f)))))
@@ -1248,8 +1258,7 @@ test_that("a declared workspace binding count cannot enlarge what is staged past
 
 # Wraps objects of class rws_short by failing to allocate, 'times' times,
 # and then with 1.
-register_short <- function(times) {
-  rws_unregister_wrapper("rws_short")
+set_short_wrapper <- function(times) {
   wrap <- function(x) {
     if (times > 0) {
       times <<- times - 1
@@ -1257,22 +1266,19 @@ register_short <- function(times) {
     }
     1
   }
-  rws_register_wrapper("rws_short", wrap, identity)
+  set_wrapper("rws_short", wrap, identity)
 }
 
 test_that("a file is written without compression when memory for compressing runs out", {
   dir <- tempfile()
   dir.create(dir)
   file <- file.path(dir, "object.rws")
-  on.exit({
-    rws_unregister_wrapper("rws_short")
-    unlink(dir, recursive = TRUE)
-  })
+  on.exit(unlink(dir, recursive = TRUE))
   x <- list(a = rep("value", 1e4), b = structure(list(), class = "rws_short"))
   plain <- list(a = x$a, b = 1)
 
   for (compress in list(TRUE, "fast", "balanced", "compact")) {
-    register_short(1)
+    set_short_wrapper(1)
     expect_warning(
       result <- rws_write(x, file, compress),
       "not enough memory to compress '.*', so it was saved without compression"
@@ -1281,7 +1287,7 @@ test_that("a file is written without compression when memory for compressing run
     expect_identical(rws_read(file), plain)
     expect_false(has_feature(readBin(file, "raw", 100), "blocks"))
 
-    register_short(1)
+    set_short_wrapper(1)
     expect_warning(rws_save(file, list2env(x), compress), "without compression")
     expect_false(has_feature(readBin(file, "raw", 100), "blocks"))
     env <- new.env()
@@ -1291,20 +1297,46 @@ test_that("a file is written without compression when memory for compressing run
   }
 })
 
+test_that("a save that starts again warns only of the wrappers that failed in the end", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  failed <- FALSE
+  wrap <- function(x) {
+    if (!failed) {
+      failed <<- TRUE
+      stop("only the first time")
+    }
+    "wrapped"
+  }
+  set_wrapper("rws_once", wrap, function(value) paste(value, "and back"))
+  set_short_wrapper(1)
+
+  # 'a' is written first, so its failure is noted before 'b' runs out of memory
+  workspace <- list2env(list(
+    a = structure(list(), class = "rws_once"),
+    b = structure(list(), class = "rws_short")
+  ))
+  result <- with_warnings(rws_save(file, workspace, "balanced"))
+  expect_true(failed)
+  expect_identical(length(result$warnings), 1L)
+  expect_match(result$warnings, "without compression")
+
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(as.list(target, sorted = TRUE), list(a = "wrapped and back", b = 1))
+})
+
 test_that("a write that runs out of memory without compression leaves the file alone", {
   dir <- tempfile()
   dir.create(dir)
   file <- file.path(dir, "object.rws")
-  on.exit({
-    rws_unregister_wrapper("rws_short")
-    unlink(dir, recursive = TRUE)
-  })
+  on.exit(unlink(dir, recursive = TRUE))
   rws_write("before", file)
   x <- structure(list(), class = "rws_short")
 
   for (compress in list("none", FALSE, TRUE)) {
     # once is enough where there is no second attempt
-    register_short(if (isTRUE(compress)) 2 else 1)
+    set_short_wrapper(if (isTRUE(compress)) 2 else 1)
     condition <- tryCatch(rws_write(x, file, compress), error = identity)
     expect_s3_class(condition, "rws_memory_error")
     expect_match(conditionMessage(condition), "cannot allocate memory for a test")
@@ -1313,16 +1345,13 @@ test_that("a write that runs out of memory without compression leaves the file a
   }
 
   # the result would not be what was asked for
-  register_short(1)
+  set_short_wrapper(1)
   expect_error(rws_serialize(x), "cannot allocate memory for a test")
 })
 
 test_that("strings that a callback drops keep their ids, however many there are", {
   file <- tempfile()
-  on.exit({
-    rws_unregister_wrapper("rws_dropping")
-    unlink(file)
-  })
+  on.exit(unlink(file))
 
   # The writer lists up to 4,096 new strings, or a sixteenth of its table's
   # slots if more, and looks for a longer run of them in the table.
@@ -1333,8 +1362,7 @@ test_that("strings that a callback drops keep their ids, however many there are"
       gc()
       sprintf("new-%d-%d", n, seq_len(n))
     }
-    rws_unregister_wrapper("rws_dropping")
-    rws_register_wrapper("rws_dropping", wrap, identity)
+    set_wrapper("rws_dropping", wrap, identity)
 
     for (compress in c("none", "balanced")) {
       env$a <- sprintf("old-%d-%d", n, seq_len(n))
@@ -1363,7 +1391,6 @@ test_that("trying again without compression cannot write to another file", {
   dir.create(b)
   on.exit({
     setwd(old)
-    rws_unregister_wrapper("rws_redirect")
     unlink(c(link, a, b), recursive = TRUE)
   })
 
@@ -1378,7 +1405,7 @@ test_that("trying again without compression cannot write to another file", {
     }
     "after"
   }
-  rws_register_wrapper("rws_redirect", wrap, identity)
+  set_wrapper("rws_redirect", wrap, identity)
   x <- structure(list(), class = "rws_redirect")
   before <- function() {
     failed <<- FALSE
@@ -1447,10 +1474,7 @@ test_that("trying again without compression cannot write to another file", {
 
 test_that("the warning of a second attempt comes once the file is in place", {
   file <- tempfile()
-  on.exit({
-    rws_unregister_wrapper("rws_short")
-    unlink(file)
-  })
+  on.exit(unlink(file))
   x <- structure(list(), class = "rws_short")
   warnings <- 0
   write <- function() {
@@ -1462,12 +1486,12 @@ test_that("the warning of a second attempt comes once the file is in place", {
   }
 
   rws_write("before", file)
-  register_short(1)
+  set_short_wrapper(1)
   write()
   expect_identical(warnings, 1)
 
   rws_write("before", file)
-  register_short(2)
+  set_short_wrapper(2)
   expect_error(write(), "cannot allocate memory for a test")
   expect_identical(warnings, 1)
   expect_identical(rws_read(file), "before")
@@ -1475,11 +1499,7 @@ test_that("the warning of a second attempt comes once the file is in place", {
 
 test_that("nothing of the first attempt is left in the file", {
   file <- tempfile()
-  on.exit({
-    rws_unregister_wrapper("rws_short")
-    rws_unregister_wrapper("rws_shrinking")
-    unlink(file)
-  })
+  on.exit(unlink(file))
 
   # The first attempt writes a megabyte that does not compress before it
   # fails, and the second a few bytes.
@@ -1489,8 +1509,8 @@ test_that("nothing of the first attempt is left in the file", {
     first <<- FALSE
     as.raw(sample.int(256L, size, replace = TRUE) - 1L)
   }
-  rws_register_wrapper("rws_shrinking", shrink, length)
-  register_short(1)
+  set_wrapper("rws_shrinking", shrink, length)
+  set_short_wrapper(1)
   x <- list(
     structure(list(), class = "rws_shrinking"),
     structure(list(), class = "rws_short")
@@ -1507,10 +1527,9 @@ test_that("arguments that change the directory do so for both attempts", {
   dir.create(dir)
   on.exit({
     setwd(old)
-    rws_unregister_wrapper("rws_short")
     unlink(dir, recursive = TRUE)
   })
-  register_short(1)
+  set_short_wrapper(1)
   x <- structure(list(), class = "rws_short")
   expect_warning(rws_write({ setwd(dir); x }, "object"), "without compression")
   expect_identical(rws_read(file.path(dir, "object")), 1)
