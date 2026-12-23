@@ -132,48 +132,68 @@ The return value is a character vector of the names loaded into
 <span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="op">{</span></span>
 <span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>  rws_init<span class="op">();</span></span>
 <span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a></span>
-<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>  rws_options options <span class="op">=</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">};</span></span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>  rws_write_options options <span class="op">=</span> RWS_WRITE_OPTIONS_INIT<span class="op">;</span></span>
 <span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>  options<span class="op">.</span>compress <span class="op">=</span> RWS_COMPRESS_BALANCED<span class="op">;</span></span>
 <span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a>  options<span class="op">.</span>force <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
 <span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a>  rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span>
-<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">,</span> NULL<span class="op">);</span></span>
 <span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Pass <code>NULL</code> in place of <code>&amp;options</code> for
-uncompressed output with promises left unevaluated, as a zeroed
-structure also gives. The other values of <code>compress</code> are
-<code>RWS_COMPRESS_NONE</code>, <code>RWS_COMPRESS_FAST</code> and
-<code>RWS_COMPRESS_COMPACT</code>, matching the modes of
-<code><a href="../reference/rws_save.html">rws_save()</a></code> in R. The library signals failures as R errors.
-See the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public
+uncompressed output with promises left unevaluated. The other values of
+<code>compress</code> are <code>RWS_COMPRESS_NONE</code>,
+<code>RWS_COMPRESS_FAST</code> and <code>RWS_COMPRESS_COMPACT</code>,
+matching the modes of <code><a href="../reference/rws_save.html">rws_save()</a></code> in R. The library signals
+failures as R errors. See the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public
 header</a> for the full C API.</p>
+<div class="section level3">
+<h3 id="options">Options<a class="anchor" aria-label="anchor" href="#options"></a>
+</h3>
+<p>The three writers take a pointer to <code>rws_write_options</code>,
+and the three readers a pointer to <code>rws_read_options</code>. Start
+from <code>RWS_WRITE_OPTIONS_INIT</code> or
+<code>RWS_READ_OPTIONS_INIT</code>. Each sets the structure’s
+<code>size</code> field and leaves every other field zero, which asks
+for the default. Options without a size, such as a structure that was
+only zeroed, are an R error.</p>
+<p>The size lets later releases add fields without breaking your
+program. A newer library gives a program built with an older header the
+defaults for the fields it doesn’t have. A program built with a newer
+header can use an older library, unless it sets a field or a flag that
+the library doesn’t have. The call then fails with an R error rather
+than ignoring the request.</p>
+</div>
 <div class="section level3">
 <h3 id="skip-wrappers-for-one-call">Skip wrappers for one call<a class="anchor" aria-label="anchor" href="#skip-wrappers-for-one-call"></a>
 </h3>
-<p>All six operations have an <code>_ex</code> form in C and Rust. Pass
-zero for the usual behavior. To inspect a workspace without looking up
-or calling <code>unwrap</code> methods, use
-<code>RWS_NO_UNWRAP</code>.</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>rws_load_ex<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">,</span> RWS_NO_UNWRAP<span class="op">);</span></span></code></pre></div>
-<p><code>rws_read_ex()</code> and <code>rws_unserialize_ex()</code>
-accept the same flag. Wrapped objects stay packed without a warning. The
-read still fails if R needs the original object, for example as a
-function’s enclosing environment.</p>
-<p>Pass <code>RWS_NO_WRAP</code> to <code>rws_save_ex()</code>,
-<code>rws_write_ex()</code> or <code>rws_serialize_ex()</code> to skip
-all wrappers, including built-ins. Data behind external pointers can be
-lost. This flag takes precedence over
-<code>RWS_PACKAGE_WRAPPERS_ONLY</code>.</p>
+<p>To inspect a workspace without looking up or calling
+<code>unwrap</code> methods, set the <code>RWS_NO_UNWRAP</code>
+flag.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>rws_read_options options <span class="op">=</span> RWS_READ_OPTIONS_INIT<span class="op">;</span></span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>options<span class="op">.</span>flags <span class="op">=</span> RWS_NO_UNWRAP<span class="op">;</span></span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span></code></pre></div>
+<p><code><a href="../reference/rws_write.html">rws_read()</a></code> and <code><a href="../reference/rws_write.html">rws_unserialize()</a></code> accept the
+same flag. Wrapped objects stay packed without a warning. The read still
+fails if R needs the original object, for example as a function’s
+enclosing environment.</p>
+<p>Set <code>RWS_NO_WRAP</code> in the options of
+<code><a href="../reference/rws_save.html">rws_save()</a></code>, <code><a href="../reference/rws_write.html">rws_write()</a></code> or
+<code><a href="../reference/rws_write.html">rws_serialize()</a></code> to skip all wrappers, including built-ins.
+Data behind external pointers can be lost. This flag takes precedence
+over <code>RWS_PACKAGE_WRAPPERS_ONLY</code>.</p>
 </div>
 <div class="section level3">
 <h3 id="retry-a-failed-save">Retry a failed save<a class="anchor" aria-label="anchor" href="#retry-a-failed-save"></a>
 </h3>
 <p>A save writes a new file and then moves it over the old one. A
 warning raised after that, for example about a promise, can become an R
-error even though the new file is in place. <code>rws_save_ex()</code>
-and <code>rws_write_ex()</code> report which side of that step an error
-came from.</p>
+error even though the new file is in place. <code><a href="../reference/rws_save.html">rws_save()</a></code> and
+<code><a href="../reference/rws_write.html">rws_write()</a></code> report which side of that step an error came
+from.</p>
 <div class="sourceCode" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="dt">int</span> committed <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>rws_save_ex<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">,</span> RWS_PACKAGE_WRAPPERS_ONLY<span class="op">,</span> <span class="op">&amp;</span>committed<span class="op">);</span></span></code></pre></div>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>rws_write_options options <span class="op">=</span> RWS_WRITE_OPTIONS_INIT<span class="op">;</span></span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>options<span class="op">.</span>flags <span class="op">=</span> RWS_PACKAGE_WRAPPERS_ONLY<span class="op">;</span></span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>options<span class="op">.</span>committed <span class="op">=</span> <span class="op">&amp;</span>committed<span class="op">;</span></span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span></code></pre></div>
 <p><code>committed</code> is set to 1 as soon as the new file is in
 place. If the call fails, retry only while <code>committed</code> is
 still 0. Since the error jumps out of the function that made the call,
@@ -182,9 +202,8 @@ read it.</p>
 <p>Use <code>RWS_PACKAGE_WRAPPERS_ONLY</code> to avoid writing files
 that require a session option. If the writer selects a session wrapper,
 it raises an error before calling it, even if a package supplies a
-wrapper for the same class. Pass 0 to allow session wrappers, as
-<code><a href="../reference/rws_save.html">rws_save()</a></code> and <code><a href="../reference/rws_write.html">rws_write()</a></code> do. Pass
-<code>NULL</code> in place of <code>&amp;committed</code> if you don’t
+wrapper for the same class. Leave the flag out to allow session
+wrappers. Leave <code>committed</code> as <code>NULL</code> if you don’t
 need the report.</p>
 </div>
 <div class="section level3">

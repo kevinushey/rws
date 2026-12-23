@@ -76,52 +76,82 @@ SEXP save_and_load(SEXP target)
 {
   rws_init();
 
-  rws_options options = { 0 };
+  rws_write_options options = RWS_WRITE_OPTIONS_INIT;
   options.compress = RWS_COMPRESS_BALANCED;
   options.force = 1;
   rws_save(R_GlobalEnv, "workspace.rws", &options);
-  return rws_load("workspace.rws", target);
+  return rws_load("workspace.rws", target, NULL);
 }
 ```
 
 Pass `NULL` in place of `&options` for uncompressed output with promises
-left unevaluated, as a zeroed structure also gives. The other values of
-`compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
-`RWS_COMPRESS_COMPACT`, matching the modes of
+left unevaluated. The other values of `compress` are
+`RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and `RWS_COMPRESS_COMPACT`,
+matching the modes of
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 in R. The library signals failures as R errors. See the [public
 header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
 
+### Options
+
+The three writers take a pointer to `rws_write_options`, and the three
+readers a pointer to `rws_read_options`. Start from
+`RWS_WRITE_OPTIONS_INIT` or `RWS_READ_OPTIONS_INIT`. Each sets the
+structure’s `size` field and leaves every other field zero, which asks
+for the default. Options without a size, such as a structure that was
+only zeroed, are an R error.
+
+The size lets later releases add fields without breaking your program. A
+newer library gives a program built with an older header the defaults
+for the fields it doesn’t have. A program built with a newer header can
+use an older library, unless it sets a field or a flag that the library
+doesn’t have. The call then fails with an R error rather than ignoring
+the request.
+
 ### Skip wrappers for one call
 
-All six operations have an `_ex` form in C and Rust. Pass zero for the
-usual behavior. To inspect a workspace without looking up or calling
-`unwrap` methods, use `RWS_NO_UNWRAP`.
+To inspect a workspace without looking up or calling `unwrap` methods,
+set the `RWS_NO_UNWRAP` flag.
 
 ``` c
-rws_load_ex("workspace.rws", target, RWS_NO_UNWRAP);
+rws_read_options options = RWS_READ_OPTIONS_INIT;
+options.flags = RWS_NO_UNWRAP;
+rws_load("workspace.rws", target, &options);
 ```
 
-`rws_read_ex()` and `rws_unserialize_ex()` accept the same flag. Wrapped
-objects stay packed without a warning. The read still fails if R needs
-the original object, for example as a function’s enclosing environment.
+[`rws_read()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+and
+[`rws_unserialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+accept the same flag. Wrapped objects stay packed without a warning. The
+read still fails if R needs the original object, for example as a
+function’s enclosing environment.
 
-Pass `RWS_NO_WRAP` to `rws_save_ex()`, `rws_write_ex()` or
-`rws_serialize_ex()` to skip all wrappers, including built-ins. Data
-behind external pointers can be lost. This flag takes precedence over
+Set `RWS_NO_WRAP` in the options of
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md),
+[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+or
+[`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+to skip all wrappers, including built-ins. Data behind external pointers
+can be lost. This flag takes precedence over
 `RWS_PACKAGE_WRAPPERS_ONLY`.
 
 ### Retry a failed save
 
 A save writes a new file and then moves it over the old one. A warning
 raised after that, for example about a promise, can become an R error
-even though the new file is in place. `rws_save_ex()` and
-`rws_write_ex()` report which side of that step an error came from.
+even though the new file is in place.
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+and
+[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+report which side of that step an error came from.
 
 ``` c
 int committed = 0;
-rws_save_ex(R_GlobalEnv, "workspace.rws", &options, RWS_PACKAGE_WRAPPERS_ONLY, &committed);
+rws_write_options options = RWS_WRITE_OPTIONS_INIT;
+options.flags = RWS_PACKAGE_WRAPPERS_ONLY;
+options.committed = &committed;
+rws_save(R_GlobalEnv, "workspace.rws", &options);
 ```
 
 `committed` is set to 1 as soon as the new file is in place. If the call
@@ -132,11 +162,8 @@ that catches the error can read it.
 Use `RWS_PACKAGE_WRAPPERS_ONLY` to avoid writing files that require a
 session option. If the writer selects a session wrapper, it raises an
 error before calling it, even if a package supplies a wrapper for the
-same class. Pass 0 to allow session wrappers, as
-[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
-and
-[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
-do. Pass `NULL` in place of `&committed` if you don’t need the report.
+same class. Leave the flag out to allow session wrappers. Leave
+`committed` as `NULL` if you don’t need the report.
 
 ### Load R at run time
 
