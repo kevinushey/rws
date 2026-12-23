@@ -1813,6 +1813,8 @@ static int flushed_subnormal_keys_fail(void)
     "target <- key %/% 100; target[c(100, 200)] <- NA; list(key, target) })",
     R_BaseEnv
   ));
+  set_switch("RWS_DERIVED", NULL);
+  set_switch("RWS_MISSING_TERMS", NULL);
 
   int failed = 0;
   for (int flushed_writer = 0; flushed_writer < 2; flushed_writer++) {

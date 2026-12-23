@@ -112,7 +112,7 @@ test_that("a correction that is the marker, or stands for NA, keeps its bits", {
   }
 })
 
-test_that("fits, digits and recycled tables take a fill too", {
+test_that("fits and recycled tables take a fill too", {
   scope_compression_test(on = c("RWS_DERIVED", "RWS_MISSING_TERMS"))
   skip_if_not(packs_decimals())
   set.seed(655)
@@ -120,17 +120,21 @@ test_that("fits, digits and recycled tables take a fill too", {
   fahrenheit <- replace(x * 1.8 + 32, is.na(x), NA_real_)
   expect_identical(fills(list(x, fahrenheit)), 0x24L)
 
-  time <- sample.int(2359L, 20000L, TRUE)
-  # their sample allows two misses, and a missing target is one
-  time[seq(2L, 20000L, 200L)] <- NA
-  expect_identical(fills(list(time, time %/% 100L)), 0x25L)
-  expect_identical(fills(list(time, time %% 100L)), 0x26L)
-
   m <- matrix(x, 2000L)
   swept <- sweep(m, 2L, runif(10L), "/")
   swept[is.na(m)] <- NA_real_
   expect_identical(fills(list(m, swept)), 0x29L)
   expect_lt(last_bytes(list(m, swept)), 300L)
+})
+
+test_that("whole-number quotients and remainders take a fill in any build", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_MISSING_TERMS"))
+  set.seed(655)
+  time <- sample.int(2359L, 20000L, TRUE)
+  # their sample allows two misses, and a missing target is one
+  time[seq(2L, 20000L, 200L)] <- NA
+  expect_identical(fills(list(time, time %/% 100L)), 0x25L)
+  expect_identical(fills(list(time, time %% 100L)), 0x26L)
 })
 
 test_that("a zero divisor takes the fill of a missing term", {

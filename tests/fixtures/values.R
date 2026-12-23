@@ -597,7 +597,7 @@ fixture_missing_terms <- function() {
     a, b, x,
     finish(total, NA_integer_, bitwXor(total[1024L], 16777216L)),
     finish(ratio, quiet, marked),
-    finish(x * 1.5 + 2, 0, NaN)
+    finish(x * 1.5 + 2, 0, fixture_nan)
   )
 }
 
