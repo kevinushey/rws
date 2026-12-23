@@ -1205,6 +1205,36 @@ test_that("a reader keeps the product and the scales of a QR matrix for one vect
   expect_error(rws_unserialize(stream(matrix = glm_matrix(16))), "invalid QR matrix flags")
 })
 
+# The MD5 of the bytes of rws_exp() for 2.2 million arguments, which are
+# the same doubles wherever they are made: integers times powers of two,
+# and for the first of them one product more. They cover the range of the
+# function evenly, the arguments from -32 to 32 where the logit link has
+# its cutoffs more closely, every exponent from -60 to 8, and what is
+# around the logarithm of .Machine$double.eps, where the log link has its
+# floor.
+exp_digest <- function() {
+  k <- seq_len(2^20) - 2^19
+  mantissas <- 1 + (0:1023) / 1024
+  small <- as.vector(outer(mantissas, 2^(-60:8)))
+  x <- c(k * (700 / 2^19), k / 2^14, small, -small, -36 - (45000:46100) / 2^20)
+  stopifnot(length(x) == 2239565L, !anyNA(x), abs(x) <= 700)
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  writeBin(.Call(rws:::r_rws_exp, x), file, endian = "little")
+  unname(tools::md5sum(file))
+}
+
+test_that("the exponential is the same doubles from every compiler and processor", {
+  # a build that computes otherwise finds that out, and computes no vector
+  skip_if_not(packs_decimals() && .Call(rws:::r_rws_exp_exact))
+  expect_identical(exp_digest(), "016b147f300286bd47efffc7bea5328b")
+
+  # with the fused step in software, as on a processor that has none
+  scope_fused_steps("without_fma")
+  expect_identical(exp_digest(), "016b147f300286bd47efffc7bea5328b")
+})
+
 test_that("the exponential that a reader computes is the correctly rounded one", {
   # its steps are those of doubles, which a build that computes in more
   # places does not take, and such a build computes no vector with it
