@@ -389,11 +389,12 @@ test_that("a forced promise keeps its environment, or the lack of one", {
   expect_serialized_alike(roundtrip(read_by_r), read_by_r)
 })
 
-# R has no environment without an enclosure, and no function or promise to
-# be evaluated without an environment: new.env(), `parent.env<-` and
-# `environment<-` refuse NULL. C code can leave NULL there all the same, as
-# igraph 1.5.0 did in every graph, and a writer writes what it finds.
-# unserialize() puts an environment there, and so does a reader.
+# R has no environment without an enclosure but the empty one, and no
+# closure or promise to be evaluated without an environment: new.env(),
+# `parent.env<-` and `environment<-` refuse NULL. C code can leave NULL
+# there all the same, as igraph 1.5.0 did in every graph, and a writer
+# writes what it finds. unserialize() puts an environment there, and so
+# does a reader.
 test_that("an environment that C code left without an enclosure is read as unserialize() reads it", {
   env <- tryCatch(.Call(rws:::r_rws_new_env_without_enclosure), error = function(e) NULL)
   skip_if(is.null(env) || !is.null(parent.env(env)), "this R makes no environment without an enclosure")
@@ -457,21 +458,35 @@ test_that("NULL for the environment of a function or of a promise is read as the
   expect_true(same_object(environment(f), baseenv()))
   expect_error(rws_unserialize(item(0x14, 0x00, 0x00, 0x00, 0x02)), "invalid closure environment")
 
-  # A promise that the empty environment could not evaluate. Its environment
-  # is the only 5 after the header.
-  e <- new.env(parent = globalenv())
-  delayedAssign("x", 1 + 1, eval.env = emptyenv(), assign.env = e)
-  bytes <- rws_serialize(e, compress = FALSE)
-  expect_error(rws_unserialize(bytes)$x, "could not find function")
+  # A promise that the empty environment cannot evaluate, and that tells
+  # where it was evaluated: as a delayed binding, and as an argument in
+  # dots. Its environment is the only 5 after the header.
+  delayed <- new.env(parent = baseenv())
+  delayedAssign("x", environment(), eval.env = emptyenv(), assign.env = delayed)
 
-  at <- which(bytes == as.raw(5))
-  at <- at[at > length(header)]
-  expect_identical(length(at), 1L)
-  bytes[at] <- as.raw(0)
-  expect_identical(rws_unserialize(redigest(bytes))$x, 2)
+  f <- function(...) environment()
+  environment(f) <- baseenv()
+  dots <- do.call(f, list(quote(environment())), envir = emptyenv())
 
-  bytes[at] <- as.raw(2)
-  expect_error(rws_unserialize(redigest(bytes)), "invalid promise environment")
+  cases <- list(
+    list(env = delayed, promise = quote(x)),
+    list(env = dots, promise = quote(..1))
+  )
+  for (case in cases) {
+    bytes <- rws_serialize(case$env, compress = FALSE)
+    expect_error(eval(case$promise, rws_unserialize(bytes)), "could not find function")
+
+    at <- which(without_digest(bytes) == as.raw(5))
+    at <- at[at > length(header)]
+    expect_identical(length(at), 1L)
+
+    bytes[at] <- as.raw(0)
+    out <- rws_unserialize(redigest(bytes))
+    expect_true(same_object(eval(case$promise, out), baseenv()))
+
+    bytes[at] <- as.raw(2)
+    expect_error(rws_unserialize(redigest(bytes)), "invalid promise environment")
+  }
 })
 
 test_that("promises given their value by dispatch round-trip as they are", {

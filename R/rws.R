@@ -144,15 +144,15 @@
 #' that is a value, such as the result of `compiler::compile()`, stays
 #' compiled and keeps referring to the environment of that name.
 #'
-#' Every environment has an enclosing environment, and every function and
-#' unevaluated promise has an environment to be evaluated in. R makes no
-#' object without one, but the C code of a package can, by allocating the
-#' object and leaving `NULL` there. Such an object is not a valid one: R
-#' fails when it looks for a variable beyond it. It is saved as it is and
-#' loaded as [unserialize()] loads it, with an environment in place of the
-#' `NULL`. For the parent of an environment that is the empty environment,
-#' or the base environment before R 4.5, and for a function or a promise
-#' it is the base environment.
+#' Every environment but the empty one has an enclosing environment, and
+#' every closure and unevaluated promise has an environment to be
+#' evaluated in. R makes no such object without one, but the C code of a
+#' package can, by allocating the object and leaving `NULL` there. That
+#' object is not a valid one: R fails when it looks for a variable beyond
+#' it. It is saved as it is and loaded as [unserialize()] loads it, with an
+#' environment in place of the `NULL`. For the parent of an environment
+#' that is the empty environment, or the base environment before R 4.5,
+#' and for a closure or a promise it is the base environment.
 #'
 #' The reader gives an environment a hash table sized for its bindings if
 #' the saved table has a single chain or is larger than its share of a

@@ -662,7 +662,13 @@ test_that("a single object can also require the original value when unwrapping i
 
 test_that("a damaged file is told from an object that could not be unwrapped", {
   # NULL is what the closure below gets for its environment as well
-  local_namespace("rwsalpha", declare(function(x) NULL, function(value) stop("not now")))
+  unwrapped <- FALSE
+  unwrap <- function(value) {
+    if (!unwrapped)
+      stop("not now")
+    NULL
+  }
+  local_namespace("rwsalpha", declare(function(x) NULL, unwrap))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   rws_save(file, list2env(list(a = item(1), f = as.function(alist(NULL), globalenv()))), "none")
@@ -698,6 +704,11 @@ test_that("a damaged file is told from an object that could not be unwrapped", {
   rws_save(file, list2env(list(f = eval(quote(function() x), e))), "none")
   target <- new.env()
   expect_error(rws_load(file, target), "needs an object of class 'rws_item' as .*: not now")
+  expect_identical(ls(target), character())
+
+  # and NULL that it is unwrapped as is no environment either
+  unwrapped <- TRUE
+  expect_error(rws_load(file, target), "invalid closure environment")
   expect_identical(ls(target), character())
 })
 

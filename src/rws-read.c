@@ -1523,11 +1523,11 @@ static SEXP read_environment(rws_reader* r, const char* problem)
 
 /*
  * An environment, or 'absent' where the stream has NULL for one. R has no
- * environment without an enclosure, and no function or promise to be
- * evaluated without an environment, but C code can leave NULL there, with
- * Rf_allocSExp() and no more, and a writer writes what it finds.
- * unserialize() puts an environment in its place, and 'absent' is the one
- * that it puts there.
+ * environment without an enclosure but the empty one, and no closure or
+ * promise to be evaluated without an environment, but C code can leave
+ * NULL there, with Rf_allocSExp() and no more, and a writer writes what
+ * it finds. unserialize() puts an environment in its place, and 'absent'
+ * is the one that it puts there.
  *
  * Go by the item and not by the value, as read_required() does: an object
  * that was wrapped as NULL, or unwrapped as NULL, is not one of these.
