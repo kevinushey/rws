@@ -2350,13 +2350,18 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
     return false;
 
   /* Every element that the vectors follow from goes ahead of the first of
-     them: those after it, from the nearest one on. */
+     them: those after it, from the nearest one on to the last. What
+     follows the last stays where it is: a reader that hands one of those
+     to other code has read the vectors by then, as in the fit's own
+     order. */
   R_xlen_t sources[] = { at_qr, at_response, at_weights, at_offset };
   R_xlen_t first = effects == NULL || (residuals != NULL && at_residuals < at_effects) ? at_residuals : at_effects;
-  R_xlen_t middle = n;
+  R_xlen_t middle = n, last = -1;
   for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
     if (sources[i] > first && sources[i] < middle)
       middle = sources[i];
+    if (sources[i] > last)
+      last = sources[i];
   }
   if (effects != NULL && at_effects > middle)
     effects = NULL;
@@ -2386,7 +2391,7 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
   fit->scalars = w->n_fit_scalars;
   fit->callbacks = w->callbacks;
   if (middle < n)
-    *order = (rws_column_order) { (unsigned) first, (unsigned) middle, (unsigned) n };
+    *order = (rws_column_order) { (unsigned) first, (unsigned) middle, (unsigned) last + 1 };
   return true;
 }
 
@@ -3919,8 +3924,10 @@ static void write_native(rws_writer* w, SEXP x)
      to: R's serialization runs it, and so does writing what that found. */
   bool reads_altrep = false;
   if (w->policy.try_fit && !w->handed_over) {
+    /* what R is given to write: a stand-in is in place of what the
+       writer writes itself, which is asked about when it is written */
     int budget = RWS_NATIVE_WALK;
-    reads_altrep = reads_package_altrep(x, &budget);
+    reads_altrep = reads_package_altrep(subject, &budget);
   }
 
   struct R_outpstream_st stream;

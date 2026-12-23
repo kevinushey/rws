@@ -293,10 +293,20 @@ test_that("a fit that follows an object that a reader hands to other code is wri
   expect_false(has_feature(bytes, "fit"))
   expect_true(same_bits(rws_unserialize(bytes), list(handed, fit)))
 
-  # from inside the fit, ahead of the vectors
-  inside <- c(fit, list(handed = handed))
+  # from inside the fit, among what goes ahead of the vectors
+  inside <- append(fit, list(handed = handed), after = match("qr", names(fit)))
+  expect_lt(match("handed", names(inside)), match("y", names(inside)))
   bytes <- rws_serialize(inside, "compact")
   expect_false(has_feature(bytes, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes), inside))
+
+  # After the last element that the vectors follow from, it stays where it
+  # is: the reader has the vectors when it hands the object over, as it
+  # would without a replay.
+  inside <- c(fit, list(handed = handed))
+  bytes <- rws_serialize(inside, "compact")
+  expect_true(has_feature(bytes, "fit"))
+  expect_identical(replays(inside), c(1L, 1L))
   expect_true(same_bits(rws_unserialize(bytes), inside))
 })
 
@@ -346,6 +356,25 @@ test_that("a fit that follows what R reads through a package's ALTREP class is w
   expect_changed_read(list(state, strings, fit), 3L)
   state$value <- fit$y
   expect_changed_read(list(state, list(structure(1:3, strings = strings)), fit), 3L)
+
+  # The same as an attribute of strings that R has yet to format, which
+  # the writer writes itself, with a stand-in for it in what R is given.
+  # An attribute of a package's class that reads nothing of the kind is no
+  # reason to leave the fit as it is.
+  noted <- as.character(seq_len(1000L) + 0.5)
+  attr(noted, "note") <- changing_state(state)
+  expect_true(is_altrep(noted))
+  state$value <- fit$y
+  expect_changed_read(list(state, noted, fit), 3L)
+
+  noted <- as.character(seq_len(1000L) + 0.5)
+  attr(noted, "note") <- changing_when_written(numeric(100L))
+  expect_true(is_altrep(noted))
+  input <- list(noted, fit)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "fit"))
+  expect_identical(lengths(rws_unserialize(bytes)), lengths(input))
+  expect_true(same_bits(rws_unserialize(bytes)[[2L]], fit))
 
   # the same as a constant of compiled code, which R's serialization
   # writes as it does the vector
@@ -492,8 +521,10 @@ test_that("either vector that other code changes after the trial is written as i
       fit <- fit[c(order, setdiff(names(fit), order))]
       expect_identical(replays(fit), c(1L, 1L))
 
-      # the other of the two is still what a reader computes
-      input <- c(fit, list(changing = changing_when_written(fit[[changed]])))
+      # The other of the two is still what a reader computes. The element
+      # that changes one is among those that go ahead of the two.
+      input <- append(fit, list(changing = changing_when_written(fit[[changed]])), after = match("qr", names(fit)))
+      expect_lt(match("changing", names(input)), match("y", names(input)))
       bytes <- rws_serialize(input, "compact")
       expect_identical(fit[[changed]][100L], -1)
       expect_true(has_feature(bytes, "fit"))
