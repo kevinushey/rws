@@ -809,8 +809,13 @@ static void check_seed(const char* path, bool fixture, size_t longest, size_t* b
     return;
   }
   size_t size = fread(seed_bytes, 1, sizeof(seed_bytes), file);
+  bool read = !ferror(file);
   fclose(file);
 
+  if (!read) {
+    wrong(path, "cannot be read");
+    return;
+  }
   if (size > longest) {
     wrong(path, "is longer than max_len in the fuzzer's options, so the fuzzer would start from a part of it");
     return;
