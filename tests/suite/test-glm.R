@@ -501,6 +501,30 @@ test_that("a vector that other code changes while the fit is written is not comp
   expect_identical(out$fitted.values, fit$fitted.values)
 })
 
+test_that("a vector that other code takes out of the fit and puts back is not computed from", {
+  skip_if_not(computes_fits())
+  scope_envvars(compression_switches, RWS_QR = 0)
+  fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  expect_identical(match(c("rank", "linear.predictors", "deviance"), names(fit)), c(6L, 9L, 10L))
+
+  # The element before the linear predictors takes them out of the list
+  # when it is written, and the one after them puts them back: the list
+  # is as the plan found it by the time the fitted values go out, and a
+  # reader has NULL where they would be computed from.
+  input <- unclass(fit)
+  eta <- input$linear.predictors
+  place_when_written(input, 6L, 9L, NULL)
+  place_when_written(input, 10L, 9L, eta)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(same_object(input$linear.predictors, eta))
+  expect_false(has_glm(bytes))
+  out <- rws_unserialize(bytes)
+  expect_null(out[[9L]])
+  expect_identical(out$fitted.values, fit$fitted.values)
+  expect_identical(out$residuals, fit$residuals)
+  expect_identical(out$y, fit$y)
+})
+
 test_that("a fit of lm() and one of glm() are each written in their own way", {
   skip_if_not(computes_fits() && replays_qr())
   scope_envvars(compression_switches)

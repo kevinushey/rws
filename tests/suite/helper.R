@@ -203,6 +203,13 @@ changing_when_written <- function(value) {
   .Call(altrep_routines()$changing_when_written, value)
 }
 
+# Puts at position 'at' of 'list', as it is and without a copy, an ALTREP
+# vector that puts 'value' at 'position' of the list when R's
+# serialization writes it.
+place_when_written <- function(list, at, position, value) {
+  invisible(.Call(altrep_routines()$place_when_written, list, at, position, value))
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.

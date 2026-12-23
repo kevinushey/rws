@@ -2425,6 +2425,25 @@ static bool glm_unchanged(rws_writer* w, const rws_glm* fit)
   return true;
 }
 
+/* Element 'at' of the list of 'fit' goes out now, and a reader computes
+   from what goes out of a place. What the plan found there counts only if
+   it is there now, as it was: R code that ran since can have put another
+   in its place, and can put it back before what is computed from it goes
+   out, where glm_unchanged() looks again. */
+static void glm_sends(rws_writer* w, rws_glm* fit, R_xlen_t at, SEXP element)
+{
+  for (int part = 0; part < RWS_GLM_PARTS; part++) {
+    SEXP source = fit->parts[part];
+    if (source == NULL || fit->places[part].at[0] != (uint32_t) at)
+      continue;
+
+    bool same = element == fit->elements[part] &&
+      (fit->callbacks == w->callbacks || fit_hash(source) == fit->hashes[part]);
+    if (!same)
+      fit->parts[part] = NULL;
+  }
+}
+
 /* The data of an element that 'fit' found at 'place', if its list still
    has the element there, with the vector that had its data: C code that
    ran at a look for an interrupt can have put another in its place, and
@@ -2829,6 +2848,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
           glm.kind = kind;
         }
       }
+      glm_sends(w, &glm, i, items[i]);
     }
     looked_up = write_value(w, items[i], filling.ids, name);
   }

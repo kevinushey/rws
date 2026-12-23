@@ -196,10 +196,56 @@ static SEXP changing_when_written(SEXP value)
   return R_new_altrep(changing_when_written_class, value, R_NilValue);
 }
 
+/*
+ * An ALTREP integer vector of no elements that holds a list, a position
+ * in it and a value. Its Serialized_state method puts the value at that
+ * position of the list, as it is: what a package's method could do to a
+ * list that a save is writing, and undo before the save ends.
+ */
+static R_altrep_class_t placing_when_written_class;
+
+static SEXP placing_when_written_serialized_state(SEXP x)
+{
+  SEXP held = R_altrep_data1(x);
+  SET_VECTOR_ELT(VECTOR_ELT(held, 0), Rf_asInteger(R_altrep_data2(x)) - 1, VECTOR_ELT(held, 1));
+
+  return Rf_ScalarInteger(0);
+}
+
+static void init_placing_when_written_class(DllInfo* dll)
+{
+  placing_when_written_class = R_make_altinteger_class("placing_when_written", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Serialized_state_method(placing_when_written_class, placing_when_written_serialized_state);
+  R_set_altrep_Unserialize_method(placing_when_written_class, changing_when_written_unserialize);
+  R_set_altrep_Length_method(placing_when_written_class, changing_state_length);
+  R_set_altvec_Dataptr_method(placing_when_written_class, changing_state_dataptr);
+}
+
+/* Puts such a vector at position 'at' of 'list', as it is, for 'value' at
+   'position'. */
+static SEXP place_when_written(SEXP list, SEXP at, SEXP position, SEXP value)
+{
+  int n = TYPEOF(list) == VECSXP ? (int) XLENGTH(list) : 0;
+  int here = Rf_asInteger(at);
+  int there = Rf_asInteger(position);
+  if (here < 1 || here > n || there < 1 || there > n)
+    Rf_error("'at' and 'position' must be positions in a list");
+
+  SEXP held = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(held, 0, list);
+  SET_VECTOR_ELT(held, 1, value);
+  SET_VECTOR_ELT(list, here - 1, R_new_altrep(placing_when_written_class, held, Rf_ScalarInteger(there)));
+  UNPROTECT(1);
+
+  return R_NilValue;
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 1 },
+  { "place_when_written", (DL_FUNC) &place_when_written, 4 },
   { NULL, NULL, 0 }
 };
 
@@ -213,4 +259,5 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_fresh_state_class(dll);
   init_changing_state_class(dll);
   init_changing_when_written_class(dll);
+  init_placing_when_written_class(dll);
 }
