@@ -167,6 +167,7 @@ that library. For example, on Unix you can pass the handle returned
 by `dlopen()` to this function.
 
 ```c
+#define RWS_NO_R_HEADERS
 #include <rws.h>
 #include <dlfcn.h>
 
@@ -180,6 +181,16 @@ void initialize(void* r_library)
   rws_init_with(lookup, r_library);
 }
 ```
+
+Define `RWS_NO_R_HEADERS` before including `rws.h` if you build your
+program without R's headers. The header then includes none of them and
+declares `SEXP` itself, as R does. It leaves out `rws_init()`, which
+needs one of R's variables. Leave the macro out if your program has R's
+headers.
+
+A file that defines the macro can still include R's headers. In C99,
+include them before `rws.h`. After it they declare `SEXP` a second time,
+which C11 and C++ allow and C99 doesn't.
 
 ### Link with CMake
 

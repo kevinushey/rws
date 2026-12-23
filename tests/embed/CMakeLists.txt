@@ -1,4 +1,10 @@
-add_executable(rws-embed embed.c lookup.c)
+# What the program does without R's headers is compiled without them: in
+# a target of its own, which R's include directories do not reach as they
+# reach what links to the library. See no-r-headers.c.
+add_library(rws-embed-no-r-headers OBJECT no-r-headers.c)
+target_include_directories(rws-embed-no-r-headers PRIVATE "${rws_SOURCE_DIR}/inst/include")
+
+add_executable(rws-embed embed.c $<TARGET_OBJECTS:rws-embed-no-r-headers>)
 target_link_libraries(rws-embed PRIVATE rws::rws ${CMAKE_DL_LIBS})
 
 # Let the test environment select R.

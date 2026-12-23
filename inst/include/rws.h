@@ -30,14 +30,42 @@
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
- * that does not have R's headers either can declare the functions here
- * itself, with SEXP as a pointer to an incomplete type.
+ * that does not have R's headers either defines RWS_NO_R_HEADERS: see
+ * below.
  */
 
 #include <stddef.h>
 
-/* The library's own sources declare what they use of R: see src/rws-r.h. */
-#ifndef RWS_R_H
+/*
+ * R's headers
+ *
+ * The functions here take and return SEXP, R's pointer to an object, and
+ * this header includes R's <Rinternals.h> for it. A program that is built
+ * without R's headers, as one that loads R's library while it runs can
+ * be, defines RWS_NO_R_HEADERS before it includes this header:
+ *
+ *   #define RWS_NO_R_HEADERS
+ *   #include <rws.h>
+ *
+ * The header then includes nothing of R's. It declares SEXP as R does, as
+ * a pointer to a structure that is left incomplete, and leaves out
+ * rws_init(), which refers to a variable of R's: such a program has
+ * rws_init_with() and rws_init_from(). Everything else is the same. The
+ * library's own sources are built this way.
+ *
+ * A file that defines RWS_NO_R_HEADERS can include R's headers as well.
+ * Ahead of this header, they declare SEXP, and this header does not.
+ * After it, they declare SEXP again, which C11 and C++ allow and C99 does
+ * not: include them first in a file that is compiled as C99.
+ */
+#ifdef RWS_NO_R_HEADERS
+
+/* R_INTERNALS_H_ is the include guard of R's <Rinternals.h>. */
+# ifndef R_INTERNALS_H_
+typedef struct SEXPREC* SEXP;
+# endif
+
+#else
 
 /*
  * Microsoft's C compiler rejects R's headers in two places: Rcomplex is a
@@ -237,7 +265,7 @@ RWS_EXPORT void rws_init_with(rws_lookup_fn lookup, void* data);
  */
 RWS_EXPORT void rws_init_from(const void* address);
 
-#ifndef RWS_R_H
+#ifndef RWS_NO_R_HEADERS
 
 /*
  * As rws_init_with(), for a program that is linked against R: names are
