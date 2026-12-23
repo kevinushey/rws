@@ -1415,7 +1415,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   p->key = key;
   size_t most = n / DISTINCT_SHARE;
   if (transform == VALUES && n >= MANY_MIN_ROWS)
-    most = n - most;
+    most = n * (DISTINCT_SHARE - 1) / DISTINCT_SHARE;
   p->distinct = number_values(h, numbers, n, width, most);
   if (p->distinct < 2)
     return SIZE_MAX;

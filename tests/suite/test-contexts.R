@@ -103,8 +103,13 @@ test_that("a long numeric column is coded with up to three quarters as many valu
   value <- stats::runif(most + 1L)
   row <- c(sample.int(most), sample.int(most, rows - most, TRUE))
   expect_identical(coded_columns(data.frame(row = row, value = value[row])), 1)
-  row[rows] <- most + 1L
-  expect_identical(coded_columns(data.frame(row = row, value = value[row])), 0)
+  more <- c(row, 1L) # three quarters of these rows round down to as many
+  expect_identical(coded_columns(data.frame(row = more, value = value[more])), 1)
+  for (last in c(rows, rows + 1L)) {
+    over <- more[seq_len(last)]
+    over[last] <- most + 1L
+    expect_identical(coded_columns(data.frame(row = over, value = value[over])), 0)
+  }
 
   # labels keep the lower limit
   x <- data.frame(stop = stop, spot = as.character(spot), stringsAsFactors = FALSE)
