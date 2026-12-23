@@ -138,6 +138,17 @@ rws_write(c(fixture_qr(), list(native = native)), path("qr"), "compact")
 bytes <- tempfile()
 writeBin(as.vector(native), bytes)
 cat("md5 of the native QR matrix:", tools::md5sum(bytes), "\n")
+
+# The vectors of a fit as this platform's glm.fit() leaves them come back
+# only as these bytes say, so the test has their checksums to go by.
+native <- fixture_glm_native()
+rws_write(c(fixture_glm(), native), path("glm"), "compact")
+for (name in names(native)) {
+  for (element in c("linear.predictors", "weights", "fitted.values", "residuals")) {
+    writeBin(as.vector(native[[name]][[element]]), bytes)
+    cat("md5 of", element, "of the native", name, "fit:", tools::md5sum(bytes), "\n")
+  }
+}
 unlink(bytes)
 
 # A derived difference displaces the difference of two prediction keys,
