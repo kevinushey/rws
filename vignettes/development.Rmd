@@ -187,7 +187,7 @@ version are independent.
 The suite reads format 1 files in `tests/fixtures/v1/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The
 manifest records each file's writer commit and checksum. `99b72ef`,
-the commit that set the version to 0.3.0, wrote all of them with
+the commit that set the version to 0.3.0, wrote the original ones with
 R 4.6.1, `aarch64-apple-darwin23` and `en_US.UTF-8`.
 
 Never regenerate a checked-in file: it is what rws 0.3.0 wrote, and
