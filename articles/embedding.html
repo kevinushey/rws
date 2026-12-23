@@ -73,7 +73,9 @@ supported versions of R. You’ll need R 3.6 or later on a little-endian
 platform at run time.</p>
 <p>Initialize rws after starting R, with floating-point rounding set to
 nearest. Make all calls on the thread running R. The R package handles
-initialization automatically.</p>
+initialization automatically. Only <code>rws_version()</code> and
+<code>rws_format_version()</code> don’t use R, so neither rule applies
+to them.</p>
 <p>Your application can use fast-math in its own sources. The CMake and
 Cargo builds disable it for rws. If you build the C sources yourself,
 use standard IEEE 754 arithmetic (<code>-fno-fast-math</code> with GCC
@@ -161,6 +163,16 @@ defaults for the fields it doesn’t have. A program built with a newer
 header can use an older library, unless it sets a field or a flag that
 the library doesn’t have. The call then fails with an R error rather
 than ignoring the request.</p>
+<p>To learn which library your program runs with before it makes such a
+call, use <code>rws_version()</code>. It returns major × 10000 + minor ×
+100 + patch, so 300 for rws 0.3.0. <code>rws_format_version()</code>
+returns the newest file format that the library reads and writes. The
+<code>RWS_VERSION</code> and <code>RWS_FORMAT_VERSION</code> macros give
+the same two numbers for the header your program was compiled with, so
+<code>rws_version() &lt; RWS_VERSION</code> means the library is older
+than the header. Neither function needs R, so you can call both before
+<code>rws_init()</code>, from any thread, and without catching R
+errors.</p>
 </div>
 <div class="section level3">
 <h3 id="skip-wrappers-for-one-call">Skip wrappers for one call<a class="anchor" aria-label="anchor" href="#skip-wrappers-for-one-call"></a>
