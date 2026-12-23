@@ -1483,7 +1483,6 @@ static int fit_poll_fails(void)
     "c(stats::lm.fit(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100), y), list(y = y)) })",
     R_BaseEnv
   ));
-  rws_write_options compact = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_COMPACT };
   SEXP replayed = PROTECT(rws_serialize(x, &compact));
   /* a machine whose steps do not round as they should runs no trial */
   if (!(header_features(replayed) >> 51 & 1)) {
