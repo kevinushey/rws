@@ -228,7 +228,7 @@ R code.
 rws_file_info info = RWS_FILE_INFO_INIT;
 rws_info("workspace.rws", &info);
 if (info.content == RWS_INFO_WORKSPACE)
-  rws_load("workspace.rws", target);
+  rws_load("workspace.rws", target, NULL);
 ```
 
 What

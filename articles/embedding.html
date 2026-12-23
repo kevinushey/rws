@@ -284,7 +284,7 @@ no objects and runs no R code.</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>rws_file_info info <span class="op">=</span> RWS_FILE_INFO_INIT<span class="op">;</span></span>
 <span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>rws_info<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>info<span class="op">);</span></span>
 <span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>info<span class="op">.</span>content <span class="op">==</span> RWS_INFO_WORKSPACE<span class="op">)</span></span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span></code></pre></div>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">,</span> NULL<span class="op">);</span></span></code></pre></div>
 <p>What <code><a href="../reference/rws_info.html">rws_info()</a></code> reports depends on the file alone, not
 on what your build of the library can read. A file written by a later
 release can require a feature that your build lacks.
