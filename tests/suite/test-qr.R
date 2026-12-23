@@ -724,6 +724,15 @@ test_that("the trial of a QR matrix gives way to an interrupt", {
     expect_true(result[[2L]])
     expect_true(identical(result[[1L]], bytes$with))
   }
+
+  # Under an R whose interrupt flags rws cannot find, a trial cannot tell
+  # whether there is one without running R code, and runs.
+  replayed <- rws_serialize(m, "compact")
+  expect_true(has_replay(replayed))
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_hide_internals, flags)
+  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
+  expect_true(identical(rws_serialize(m, "compact"), replayed))
 })
 
 test_that("an interrupt ends the search for the scalars of a matrix", {
@@ -759,12 +768,13 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
   '
   started <- tempfile()
   begun <- tempfile()
-  on.exit(unlink(c(started, begun)))
+  on.exit(unlink(c(started, begun)), add = TRUE)
 
   # An interrupt that R takes before the write begins, or that comes once
-  # the search is over, cuts nothing short: the write is tried again. One
-  # that has not come when the write ends is waited for, so that none is
-  # left for later.
+  # the search is over, cuts nothing short, and one that comes before the
+  # search begins does not show that the search looks: the write is tried
+  # again. One that has not come when the write ends is waited for, so
+  # that none is left for later.
   spent <- whole
   for (attempt in 1:3) {
     unlink(c(started, begun))
@@ -795,11 +805,12 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
       },
       interrupt = function(condition) NULL
     )
-    if (spent < whole)
+    if (spent > 0 && spent < whole)
       break
   }
 
   # A search that did not look would have spent all that it may.
+  expect_gt(spent, 0)
   expect_lt(spent, whole)
 })
 
