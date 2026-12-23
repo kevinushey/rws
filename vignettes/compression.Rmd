@@ -183,10 +183,11 @@ seconds took 9 seconds to save. Interrupting the save ends the search. Set
 the environment variable `RWS_QR=0` to skip it.
 
 A fit of `lm()` also keeps its effects and residuals, which R computed
-from the response and the QR matrix. Both modes can store the scalars
+from the response and the QR matrix. Compact mode can store the scalars
 of that computation, one for each coefficient, and compute the two
 vectors again when reading. If R used OpenBLAS or Accelerate for the
-fit, only the effects are stored this way. Set `RWS_FIT=0` to skip it.
+fit, only the effects are stored this way. Set `RWS_FIT=0` to skip it,
+or `RWS_FIT=1` to have balanced mode do the same.
 
 ## Measure file size and time
 

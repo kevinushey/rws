@@ -112,7 +112,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
-| Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51 |
+| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51 |
 
 A few switches depend on others.
 
