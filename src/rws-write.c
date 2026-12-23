@@ -2000,7 +2000,8 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
    Nothing here runs package code. */
 static bool fit_vector(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
 {
-  return x != NULL && TYPEOF(x) == type && !ALTREP(x) && (size_t) XLENGTH(x) == n && !has_class_wrapper(w, x, true);
+  return x != NULL && (SEXPTYPE) TYPEOF(x) == type && !ALTREP(x) && (size_t) XLENGTH(x) == n &&
+    !has_class_wrapper(w, x, true);
 }
 
 /* The vector that holds what a reader gets as the element 'x', if a replay
@@ -2023,7 +2024,6 @@ static SEXP fit_source(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
 
   return (size_t) XLENGTH(data) == n && !has_class_wrapper(w, x, true) ? data : NULL;
 }
-
 
 /* The names of a list on the way to such a vector, or NULL if it has no
    name for each element. A list that a class wrapper writes is asked for
