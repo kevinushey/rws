@@ -832,26 +832,16 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
     { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
+    { "fit_effects", stats.values[RWS_STAT_fit_effects] },
+    { "fit_residuals", stats.values[RWS_STAT_fit_residuals] },
+    { "glm_product", stats.values[RWS_STAT_glm_product] },
+    { "glm_weights", stats.values[RWS_STAT_glm_weights] },
+    { "glm_fitted", stats.values[RWS_STAT_glm_fitted] },
+    { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
+    { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
     { "single_key_trials", (double) stats.single_key_trials }
   };
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
-}
-
-/* How many vectors of each kind rws_serialize() computes from the rest of
-   a glm() fit, and how many of their elements it writes as they are; see
-   src/rws-glm.c. */
-static SEXP r_rws_glm_records(SEXP object, SEXP compress)
-{
-  rws_diagnostics stats = { 0 };
-  collect_diagnostics(object, as_compression(compress), &stats);
-  const diagnostic records[] = {
-    { "product", stats.values[RWS_STAT_glm_product] },
-    { "weights", stats.values[RWS_STAT_glm_weights] },
-    { "fitted", stats.values[RWS_STAT_glm_fitted] },
-    { "residuals", stats.values[RWS_STAT_glm_residuals] },
-    { "corrections", stats.values[RWS_STAT_glm_corrections] }
-  };
-  return named_diagnostics(records, sizeof(records) / sizeof(records[0]));
 }
 
 static SEXP r_rws_diagnostics(SEXP object)
@@ -1136,7 +1126,6 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_qr_fma", (DL_FUNC) &r_rws_qr_fma, 3 },
   { "r_rws_exp", (DL_FUNC) &r_rws_exp, 1 },
   { "r_rws_exp_exact", (DL_FUNC) &r_rws_exp_exact, 0 },
-  { "r_rws_glm_records", (DL_FUNC) &r_rws_glm_records, 2 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },

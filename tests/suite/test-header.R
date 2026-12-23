@@ -238,8 +238,8 @@ test_that("a vector computed from a fit requires its feature and a double vector
   predictors <- c(as.raw(c(17, 2, 13, 2)), writeBin(c(1, 2), raw()))
   object <- function(tag = 13, before = predictors) {
     # The fitted values of the identity link: two of them, from the
-    # element at position 0, without corrections, and their hash.
-    record <- c(as.raw(tag), marker, as.raw(c(2, 2, 0, 0, 0)), .Call(rws:::r_rws_qr_hash, c(1, 2)))
+    # element one position deep at 0, without corrections, and their hash.
+    record <- c(as.raw(tag), marker, as.raw(c(2, 2, 0, 1, 0, 0)), .Call(rws:::r_rws_qr_hash, c(1, 2)))
     data <- c(before, record, as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
@@ -249,7 +249,7 @@ test_that("a vector computed from a fit requires its feature and a double vector
   expect_error(rws_unserialize(unmarked), "invalid glm vector")
   for (tag in c(12, 14, 0x8c))
     expect_error(rws_unserialize(object(tag)), "invalid")
-  expect_error(rws_unserialize(object(before = raw())), "invalid glm vector")
+  expect_error(rws_unserialize(object(before = raw())), "invalid fit element")
 })
 
 test_that("a timestamp marker requires its feature and a plain integer item", {

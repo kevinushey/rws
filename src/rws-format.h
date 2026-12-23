@@ -256,7 +256,8 @@ typedef struct rws_header {
 #define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
 /* Character vectors of wall-clock timestamps at whole seconds. */
 #define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
-/* Bit 51 is the vectors of an lm() fit (issue #642). */
+/* Vectors replayed from other elements of the list that holds them. */
+#define RWS_VERSION_FIT RWS_FEATURE(51)
 /* Vectors of a glm() fit computed from other elements of its list, and
    what a replayed QR matrix keeps for them. */
 #define RWS_VERSION_GLM RWS_FEATURE(52)
@@ -275,7 +276,7 @@ typedef struct rws_header {
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS | RWS_VERSION_GLM \
+  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -411,8 +412,10 @@ enum {
  *
  * MATRIX stores a row dictionary, WIDE the dimensions and row-major
  * data (rws-matrix.c). QR stores a model matrix and the data needed to
- * replay its factorization (rws-qr.c). GLM stores what computes a vector
- * of a glm() fit from other elements of its list (rws-glm.c).
+ * replay its factorization (rws-qr.c). FIT stores what replays the
+ * effects or the residuals of a fit from other elements of its list.
+ * GLM stores what computes a vector of a glm() fit from other elements
+ * of its list (rws-glm.c).
  *
  * STRING_DELTA precedes the length of an RWS_STR. References are zigzag
  * differences from the last non-missing string id, initially zero.
@@ -455,17 +458,35 @@ enum {
 #define RWS_TIMESTAMP_MAX (1024 * 1024)
 #define RWS_TIMESTAMP_MARKER (UINT64_MAX - 13)
 
-/* UINT64_MAX - 14 is the vectors of an lm() fit (issue #642). */
+/*
+ * In place of the length of an RWS_REAL that is an element of a list:
+ * that length, a byte of RWS_FIT_*, the number of steps, the places of
+ * the QR matrix, of its auxiliary vector, of the response and, with their
+ * flags, of the weights and of the offset, the scalars of the steps as
+ * doubles, as many again with RWS_FIT_RESIDUALS, and the XXH64 of the
+ * bytes of the vector, with seed 0.
+ *
+ * A place is a count from 1 to RWS_FIT_DEPTH and that many varint
+ * positions: the first in the list whose elements are being read, which
+ * has that element already, and each later one in the list that the one
+ * before it led to. See rws-qr.c.
+ */
+#define RWS_FIT_MARKER (UINT64_MAX - 14)
+#define RWS_FIT_FUSED 0x01
+#define RWS_FIT_RESIDUALS 0x02
+#define RWS_FIT_WEIGHTED 0x04
+#define RWS_FIT_OFFSET 0x08
+#define RWS_FIT_DEPTH 4
 
 /*
  * In place of the length of an RWS_REAL that is an element of a list:
  * that length, a byte of RWS_GLM_*, and
  *
  *   for RWS_GLM_FITTED and RWS_GLM_RESIDUALS, a byte of RWS_LINK_* and
- *     the position in the list being read of its linear predictors, as a
- *     varint; for RWS_GLM_RESIDUALS, the position of the response too.
- *     Each is a vector of that length that the list has by then: of
- *     doubles, or for the response of doubles or integers
+ *     the place of its linear predictors, as for RWS_FIT_MARKER; for
+ *     RWS_GLM_RESIDUALS, the place of the response too. Each leads to a
+ *     vector of that length: of doubles, or for the response of doubles
+ *     or integers
  *   a varint count of corrections and, for each, the varint distance in
  *     elements from the one before it (from the first element for the
  *     first) and the 8 bytes of the element

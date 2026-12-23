@@ -151,6 +151,17 @@ for (name in names(native)) {
 }
 unlink(bytes)
 
+# The same for the effects and the residuals of a fit as this platform's
+# lm.fit() leaves them.
+native <- fixture_fit_native()
+rws_write(c(fixture_fit(), list(native = native)), path("fit"), "compact")
+for (name in c("effects", "residuals")) {
+  bytes <- tempfile()
+  writeBin(as.vector(native[[name]]), bytes)
+  cat("md5 of the native", name, "of a fit:", tools::md5sum(bytes), "\n")
+  unlink(bytes)
+}
+
 # A derived difference displaces the difference of two prediction keys,
 # which no other file has. derived.rws has the quotient instead.
 Sys.setenv(RWS_DERIVED = 0)

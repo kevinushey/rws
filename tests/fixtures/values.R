@@ -485,9 +485,11 @@ fixture_dot_lanes <- function(a, b) {
   (sums[1L] + sums[2L]) + (sums[3L] + sums[4L])
 }
 
-fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
+# With 'aux', also what dqrdc2 keeps of each reflection beside the matrix.
+fixture_householder <- function(x, off = NULL, dot = fixture_dot, aux = FALSE) {
   n <- nrow(x)
   p <- ncol(x)
+  qraux <- numeric(p)
   for (l in seq_len(p)) {
     rows <- l:n
     norm <- fixture_sqrt(dot(x[rows, l], x[rows, l]))
@@ -498,13 +500,14 @@ fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
       x[off[1L], l] <- x[off[1L], l] * (1 + 2^-52)
 
     x[l, l] <- 1 + x[l, l]
+    qraux[l] <- x[l, l]
     for (j in seq_len(p - l) + l) {
       t <- -dot(x[rows, l], x[rows, j]) / x[l, l]
       x[rows, j] <- x[rows, j] + t * x[rows, l]
     }
     x[l, l] <- -norm
   }
-  x
+  if (aux) list(qr = x, qraux = qraux) else x
 }
 
 # The model matrix of a fit: an intercept, indicators, whole numbers and
@@ -549,6 +552,60 @@ fixture_qr <- function() {
 fixture_qr_native <- function() {
   b <- as.integer((seq_len(1100L)^2 * 107) %% 65521)
   qr(cbind(1, b %% 3L, b %% 61L, (b %% 1000L) / 100))$qr
+}
+
+# The steps of dqrsl that lm.fit() has it take: the reflections of 'qr' go
+# over 'x' in order, which leaves the effects, and over the effects without
+# those of the coefficients in reverse, which leaves the residuals. Each
+# step rounds twice, as R's own BLAS rounds one on x86-64.
+fixture_reflect <- function(x, qr, steps) {
+  n <- length(x)
+  for (j in steps) {
+    rows <- j:n
+    v <- qr$qr[rows, j]
+    v[1L] <- qr$qraux[j]
+    t <- -fixture_dot(v, x[rows]) / qr$qraux[j]
+    x[rows] <- x[rows] + t * v
+  }
+  x
+}
+
+# Fits as lm() keeps them, with their elements in the order it has them in,
+# and without those that say nothing of the numbers:
+#
+#   plain     of a response in doubles that the fit keeps by itself
+#   weighted  of a response in integers that is the first column of the
+#             model frame, with weights and an offset
+fixture_fit <- function() {
+  x <- fixture_model_matrix()[, 1:5]
+  n <- nrow(x)
+  p <- ncol(x)
+  keys <- fixture_keys(n)
+  fit <- function(y, weights = NULL, offset = NULL) {
+    roots <- if (is.null(weights)) 1 else fixture_sqrt(weights)
+    qr <- fixture_householder(x * roots, aux = TRUE)
+    start <- (if (is.null(offset)) y else y - offset) * roots
+    effects <- fixture_reflect(start, qr, seq_len(p))
+    residuals <- fixture_reflect(replace(effects, seq_len(p), 0), qr, rev(seq_len(p))) / roots
+    qr <- structure(c(qr, list(pivot = seq_len(p), tol = 1e-07, rank = p)), class = "qr")
+    list(residuals = residuals, effects = effects, weights = weights, rank = p, qr = qr, df.residual = n - p, offset = offset)
+  }
+
+  y <- (keys %% 4093L) / 16
+  plain <- fit(y)
+  plain$y <- y
+  counts <- keys %% 4093L
+  weighted <- fit(counts, (keys %% 7L + 1) / 4, (keys %% 13L) / 8)
+  weighted$model <- data.frame(counts = counts, visits = x[, 4L])
+  list(plain = plain[lengths(plain) > 0L], weighted = weighted)
+}
+
+# A fit as lm.fit() computes it, with its response, as for
+# fixture_qr_native(): the fixture's only where the steps are fused.
+fixture_fit_native <- function() {
+  b <- as.integer((seq_len(1100L)^2 * 113) %% 65521)
+  y <- (b %% 4093L) / 16
+  c(lm.fit(cbind(1, b %% 5L, b %% 67L, (b %% 1000L) / 100), y), list(y = y))
 }
 
 # A list of the names that glm() gives a fit, in its order, with stand-ins

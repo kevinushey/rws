@@ -80,8 +80,8 @@ saveRDS(fits, "glm.rds")
 bytes <- readBin("glm.rws", "raw", file.size("glm.rws"))
 stopifnot(has_feature(bytes, "glm"), has_feature(bytes, "column_order"))
 stopifnot(identical(.Call(calls$r_rws_read, "glm.rws", TRUE), fits, num.eq = FALSE))
-records <- .Call(calls$r_rws_glm_records, fits, "compact")
-stopifnot(records[c("product", "weights", "fitted", "residuals")] > 0)
+records <- .Call(calls$r_rws_compact_trials, fits)[paste0("glm_", c("product", "weights", "fitted", "residuals", "corrections"))]
+stopifnot(records[1:4] > 0)
 saveRDS(records, "glm-records.rds")
 RS
 
@@ -123,8 +123,9 @@ stopifnot(identical(.Call(calls$r_rws_read, "regrouped.rws", TRUE), fit, num.eq 
 source(commandArgs(TRUE)[2])
 fits <- c(fixture_glm(), fixture_glm_native())
 stopifnot(identical(fits, readRDS("glm.rds"), num.eq = FALSE))
+records <- readRDS("glm-records.rds")
 stopifnot(identical(.Call(calls$r_rws_read, "glm.rws", TRUE), fits, num.eq = FALSE))
-stopifnot(identical(.Call(calls$r_rws_glm_records, fits, "compact"), readRDS("glm-records.rds")))
+stopifnot(identical(.Call(calls$r_rws_compact_trials, fits)[names(records)], records))
 .Call(calls$r_rws_write, fits, "regrouped-glm.rws", "compact", TRUE)
 stopifnot(identical(.Call(calls$r_rws_read, "regrouped-glm.rws", TRUE), fits, num.eq = FALSE))
 RS

@@ -5,7 +5,9 @@ has_glm <- function(bytes) has_feature(bytes, "glm")
 # How many vectors of each kind a mode computes from the rest of the fits
 # in 'x', and how many of their elements it writes as they are.
 glm_records <- function(x, mode = "compact") {
-  .Call(rws:::r_rws_glm_records, x, mode)
+  counts <- if (mode == "compact") compact_trials(x) else .Call(rws:::r_rws_diagnostics, x)
+  kinds <- c("product", "weights", "fitted", "residuals", "corrections")
+  setNames(counts[paste0("glm_", kinds)], kinds)
 }
 
 # What a mode makes of 'x' with and without those vectors computed.
@@ -216,10 +218,8 @@ test_that("the vectors are written as before without the switches and in the oth
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   none <- c(product = 0, weights = 0, fitted = 0, residuals = 0, corrections = 0)
 
-  for (mode in c("none", "fast")) {
+  for (mode in c("none", "fast"))
     expect_false(has_glm(rws_serialize(fit, mode)))
-    expect_identical(glm_records(fit, mode), none)
-  }
 
   scope_envvars(RWS_GLM = 0)
   expect_identical(glm_records(fit), none)
@@ -330,11 +330,14 @@ test_that("vectors that fits share, and copies of them, come back as they were",
   expect_lt(length(bytes), alone + first + 2000L)
   expect_true(same_fit(rws_unserialize(bytes), copies))
 
-  # The same two vectors before the fit, which then refers to them. What
-  # they were when they were written is not the writer's to compare the
-  # other two with, so those are written as they are.
+  # The same two vectors before the fit, which then refers to them. The
+  # writer has kept what the linear predictors were when they were
+  # written, and they are that still. R wrapped the counts to name them,
+  # and what a reader has for a wrapper that went out before the fit is
+  # not kept, so the residuals are written as they are.
   same <- list(fit$linear.predictors, fit$y, fit)
-  expect_identical(glm_records(same)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+  expect_true(is_altrep(fit$y))
+  expect_identical(glm_records(same)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
   out <- rws_unserialize(rws_serialize(same, "compact"))
   expect_true(same_fit(out, same))
   expect_true(same_object(out[[1L]], out[[3L]]$linear.predictors))
@@ -350,6 +353,127 @@ test_that("vectors that fits share, and copies of them, come back as they were",
   into <- new.env(parent = emptyenv())
   rws_load(file, into)
   expect_true(same_fit(mget(sort(names(into)), into), mget(sort(names(env)), env)))
+})
+
+test_that("a fit that follows an object that a reader hands to other code keeps two vectors", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches)
+  fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  set_wrapper("rws_handed", unclass, function(x) structure(x, class = "rws_handed"))
+  on.exit(set_wrapper("rws_handed"))
+  handed <- structure(list(1), class = "rws_handed")
+
+  # the writer of the counts has no wrappers, so what it counts is what
+  # the size says
+  alone <- length(rws_serialize(fit, "compact"))
+  Sys.setenv(RWS_QR = 0)
+  from_list <- alone - length(rws_serialize(fit, "compact"))
+  Sys.unsetenv("RWS_QR")
+
+  after <- list(fit, handed)
+  bytes <- rws_serialize(after, "compact")
+  expect_lt(length(bytes), alone + 200L)
+  expect_true(same_fit(rws_unserialize(bytes), after))
+
+  # The fitted values and the residuals are computed from vectors that a
+  # reader has made, which the unwrap method could have changed by then.
+  # The linear predictors and the weights are computed from the stream.
+  before <- list(handed, fit)
+  bytes <- rws_serialize(before, "compact")
+  expect_true(same_fit(rws_unserialize(bytes), before))
+  expect_gt(length(bytes), alone + 40000L)
+  Sys.setenv(RWS_QR = 0)
+  expect_false(has_glm(rws_serialize(before, "compact")))
+  Sys.unsetenv("RWS_QR")
+  if (own_blas() && replays_qr()) {
+    expect_true(has_glm(bytes))
+    expect_lt(from_list, 0)
+  }
+
+  # from inside the fit, ahead of the vectors
+  inside <- fit
+  inside$aic <- handed
+  Sys.setenv(RWS_QR = 0)
+  bytes <- rws_serialize(inside, "compact")
+  Sys.unsetenv("RWS_QR")
+  expect_false(has_glm(bytes))
+  expect_true(same_fit(rws_unserialize(bytes), inside))
+
+  # linear predictors that a class wrapper writes are no vector to compute
+  # from, as a reader gets whatever its unwrap method returns
+  wrapped <- fit
+  class(wrapped$linear.predictors) <- "rws_handed"
+  Sys.setenv(RWS_QR = 0)
+  bytes <- rws_serialize(wrapped, "compact")
+  Sys.unsetenv("RWS_QR")
+  expect_false(has_glm(bytes))
+  expect_true(same_fit(rws_unserialize(bytes), wrapped))
+})
+
+test_that("a vector that other code changes while the fit is written is not computed from", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches)
+  fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  expect_identical(match(c("linear.predictors", "aic", "y"), names(fit)), c(9L, 11L, 18L))
+  expect_false(is_altrep(fit$y))
+
+  # R's serialization of an element between the linear predictors and the
+  # response runs code. Where it changes nothing of the fit, what the
+  # other vectors are computed from is compared again.
+  input <- fit
+  input$aic <- changing_when_written(numeric(100L))
+  expect_identical(glm_records(input)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+  expect_true(same_fit(rws_unserialize(rws_serialize(input, "compact")), input))
+
+  # Where it changes the response, which has not gone out yet, the
+  # residuals are no longer computed from it, and the fitted values still
+  # are from the linear predictors.
+  input <- fit
+  input$y <- fit$y + 0
+  input$aic <- changing_when_written(input$y)
+  residuals <- input$residuals + 0
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(input$y[[100L]], -1)
+  out <- rws_unserialize(bytes)
+  expect_identical(out$y, input$y)
+  expect_identical(out$residuals, residuals)
+  expect_identical(out$fitted.values, fit$fitted.values)
+  expect_identical(glm_records(input)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+
+  # The linear predictors have gone out by then: a reader has them as
+  # they were, and what they are now is not what went out, so neither of
+  # the two is computed.
+  input$y[100L] <- fit$y[100L]
+  input$linear.predictors <- fit$linear.predictors + 0
+  input$aic <- changing_when_written(input$linear.predictors)
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(input$linear.predictors[[100L]], -1)
+  out <- rws_unserialize(bytes)
+  expect_identical(out$linear.predictors, fit$linear.predictors)
+  expect_identical(out$residuals, residuals)
+  expect_identical(out$fitted.values, fit$fitted.values)
+})
+
+test_that("a fit of lm() and one of glm() are each written in their own way", {
+  skip_if_not(computes_glm() && replays_qr())
+  scope_envvars(compression_switches)
+  fits <- with_data(glm_data(), list(
+    lm = lm(cost ~ group + count + price, d),
+    glm = glm(late ~ group + count + price, binomial, d)
+  ))
+  bytes <- rws_serialize(fits, "compact")
+  expect_true(has_glm(bytes))
+  expect_identical(has_feature(bytes, "fit"), own_blas())
+  expect_true(same_fit(rws_unserialize(bytes), fits))
+  expect_identical(glm_records(fits)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+
+  # the list of a fit takes one order, whichever of the two chose it
+  Sys.setenv(RWS_FIT = 0)
+  without_fit <- rws_serialize(fits, "compact")
+  Sys.unsetenv("RWS_FIT")
+  expect_true(has_glm(without_fit))
+  expect_false(has_feature(without_fit, "fit"))
+  expect_true(same_fit(rws_unserialize(without_fit), fits))
 })
 
 test_that("a list that only looks like a fit is written as any list is", {
@@ -424,7 +548,9 @@ stored_vector <- function(x) {
 glm_record <- function(kind, result, link = NULL, positions = NULL, corrections = as.raw(0), n = length(result),
                        tag = 13, hash = .Call(rws:::r_rws_qr_hash, as.double(result))) {
   marker <- as.raw(c(240, rep(255, 8), 1))
-  c(as.raw(tag), marker, varints(n), as.raw(c(kind, link)), varints(positions), corrections, hash)
+  # each is a place: how many positions lead to the element, and those
+  places <- unlist(lapply(positions, function(place) c(as.raw(length(place)), varints(place))))
+  c(as.raw(tag), marker, varints(n), as.raw(c(kind, link)), places, corrections, hash)
 }
 
 # A stream of these items in one block that is stored as it is.
@@ -518,7 +644,7 @@ test_that("the kind, link, positions, corrections and hash of a computed vector 
   # a list
   for (tag in c(12, 14))
     expect_error(rws_unserialize(glm_stream(glm_record(2, fitted, 3, 0, tag = tag))), "invalid")
-  expect_error(rws_unserialize(stored_stream(glm_record(2, fitted, 3, 0))), "invalid glm vector")
+  expect_error(rws_unserialize(stored_stream(glm_record(2, fitted, 3, 0))), "invalid fit element")
   expect_error(rws_unserialize(glm_stream(glm_record(2, numeric(), 3, 0))), "invalid glm vector")
 
   expect_error(rws_unserialize(glm_stream(glm_record(4, fitted, 3, 0))), "invalid glm vector")
@@ -529,9 +655,23 @@ test_that("the kind, link, positions, corrections and hash of a computed vector 
   # Itself, an element that the list has not, and one past its end; then
   # vectors of another length and of other types. Only the response can
   # be integers.
-  for (at in c(2, 3, 2000000))
-    expect_error(rws_unserialize(glm_stream(glm_record(2, fitted, 3, at))), "invalid glm vector")
+  expect_error(rws_unserialize(glm_stream(glm_record(2, fitted, 3, 2))), "invalid glm vector")
+  for (at in c(3, 2000000))
+    expect_error(rws_unserialize(glm_stream(glm_record(2, fitted, 3, at))), "invalid fit element")
   expect_error(rws_unserialize(glm_stream(glm_record(3, fitted, 3, c(0, 2)))), "invalid glm vector")
+
+  # A place is one to four positions, each in the list that the one before
+  # it led to: the linear predictors can be inside an element.
+  nested <- function(place) {
+    inner <- c(as.raw(c(17, 1)), stored_vector(c(0.5, 1, 2, 4)))
+    stored_stream(c(as.raw(c(17, 2)), inner, glm_record(2, fitted, 3, list(place))))
+  }
+  expect_identical(rws_unserialize(nested(c(0, 0)))[[2L]], fitted)
+  expect_error(rws_unserialize(nested(c(0, 1))), "invalid fit element")
+  expect_error(rws_unserialize(nested(c(0, 0, 0))), "invalid fit element")
+  expect_error(rws_unserialize(nested(integer())), "invalid fit element")
+  expect_error(rws_unserialize(nested(c(0, 0, 0, 0, 0))), "invalid fit element")
+  expect_error(rws_unserialize(nested(0)), "invalid glm vector")
   expect_error(rws_unserialize(glm_stream(glm_record(2, fitted, 3, 1), y = 1:4)), "invalid glm vector")
   expect_error(rws_unserialize(glm_stream(glm_record(2, fitted, 3, 1), y = c(1, 2, 3))), "invalid glm vector")
   expect_error(rws_unserialize(glm_stream(glm_record(3, fitted, 3, c(0, 1)), y = 1:5)), "invalid glm vector")

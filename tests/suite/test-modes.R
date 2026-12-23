@@ -395,6 +395,7 @@ test_that("compact enables every size optimization by default", {
     RWS_SHARED_DICTIONARIES = list(sample(rep(noise[1:4096], 4)), sample(rep(noise[1:4096], 4))),
     RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
     RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
+    RWS_FIT = fixture_fit()$plain,
     RWS_GLM = fixture_glm()$inverse,
     RWS_CONTEXTS = data.frame(test = key %% 40L, unit = ifelse(noise < 0.9, key %% 40L %% 7L, key %% 7L)),
     RWS_CONTEXT_STEPS = data.frame(start = 1.7e9 + cumsum(60 * (key %% 7L)), end = 1.7e9 + cumsum(60 * (key %% 7L)) + key %% 300L),
@@ -407,6 +408,8 @@ test_that("compact enables every size optimization by default", {
     cases$RWS_SCALES <- NULL
   if (!replays_qr() || !own_blas())
     cases$RWS_QR <- NULL
+  if (!replays_qr())
+    cases$RWS_FIT <- NULL
   if (!computes_glm())
     cases$RWS_GLM <- NULL
   # A one-column row dictionary finds these values too, since they
