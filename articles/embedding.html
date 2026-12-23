@@ -226,18 +226,27 @@ none of R’s symbols. If your program loads R’s library at run time, call
 <code>rws_init_with()</code> and pass a function that looks up a name in
 that library. For example, on Unix you can pass the handle returned by
 <code>dlopen()</code> to this function.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;dlfcn.h&gt;</span></span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a></span>
-<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="dt">static</span> <span class="dt">void</span><span class="op">*</span> lookup<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="dt">void</span><span class="op">*</span> data<span class="op">)</span></span>
-<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a>  <span class="cf">return</span> dlsym<span class="op">(</span>data<span class="op">,</span> name<span class="op">);</span></span>
-<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a></span>
-<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a><span class="dt">void</span> initialize<span class="op">(</span><span class="dt">void</span><span class="op">*</span> r_library<span class="op">)</span></span>
-<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>  rws_init_with<span class="op">(</span>lookup<span class="op">,</span> r_library<span class="op">);</span></span>
-<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="pp">#define RWS_NO_R_HEADERS</span></span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;dlfcn.h&gt;</span></span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="dt">static</span> <span class="dt">void</span><span class="op">*</span> lookup<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="dt">void</span><span class="op">*</span> data<span class="op">)</span></span>
+<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a>  <span class="cf">return</span> dlsym<span class="op">(</span>data<span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a></span>
+<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a><span class="dt">void</span> initialize<span class="op">(</span><span class="dt">void</span><span class="op">*</span> r_library<span class="op">)</span></span>
+<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a>  rws_init_with<span class="op">(</span>lookup<span class="op">,</span> r_library<span class="op">);</span></span>
+<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Define <code>RWS_NO_R_HEADERS</code> before including
+<code>rws.h</code> if you build your program without R’s headers. The
+header then includes none of them and declares <code>SEXP</code> itself,
+as R does. It leaves out <code>rws_init()</code>, which needs one of R’s
+variables.</p>
+<p>Leave the macro out of any file that includes R’s headers. With both,
+<code>SEXP</code> is declared twice, which C11 and C++ allow and C99
+doesn’t.</p>
 </div>
 <div class="section level3">
 <h3 id="link-with-cmake">Link with CMake<a class="anchor" aria-label="anchor" href="#link-with-cmake"></a>
