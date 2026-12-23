@@ -1770,11 +1770,6 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes);
    its data: see write_custom(). Nothing here may run package code, so a
    class vector that is ALTREP is not looked at, and 'unknown' is the
    answer for it. */
-bool rws_has_class(SEXP x)
-{
-  return rws_map_attributes(x, find_attribute, R_ClassSymbol) != NULL;
-}
-
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown)
 {
   /* The class decides, with or without the object bit: see maybe_wrapped(). */
@@ -2603,8 +2598,9 @@ static bool holds_product(SEXP x, R_xlen_t rows, R_xlen_t terms)
     if (!long_matrix(items[i], REALSXP, &held_rows, &held_columns) || held_rows != rows)
       continue;
 
-    for (R_xlen_t j = 0; j < n; j++) {
-      SEXP factor = j != i ? rws_plain_data(items[j]) : NULL;
+    /* a product carries only what its list wrote before it */
+    for (R_xlen_t j = 0; j < i; j++) {
+      SEXP factor = rws_plain_data(items[j]);
       if (factor != NULL && TYPEOF(factor) == REALSXP &&
           (uint64_t) XLENGTH(factor) == (uint64_t) terms * (uint64_t) held_columns)
         return true;

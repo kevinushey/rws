@@ -326,13 +326,14 @@ test_that("a matrix that is not the product is written as before", {
   expect_as_before(list(x[1:1000, ], rotation, p[1:1000, ]))
   expect_as_before(list(x, matrix(0, 20L, 60L), matrix(0, n, 60L)))
 
-  # The source is a matrix written before the product, and the factor was
-  # written before it too or is beside it in its list, where the product
-  # carries it.
+  # The source is a matrix written before the product, and so is the
+  # factor: as a key, or in the list of the product, which then carries
+  # it.
   expect_as_before(list(rotation, p, x))
   expect_as_before(list(as.vector(x), rotation, p))
-  expect_true(has_product(rws_serialize(list(x, p, rotation), "compact")))
+  expect_as_before(list(x, p, rotation))
   expect_true(has_product(rws_serialize(list(x, list(rotation = rotation[, 1:3], x = p[, 1:3])), "compact")))
+  expect_as_before(list(x, list(x = p[, 1:3], rotation = rotation[, 1:3])))
   expect_as_before(list(x, rotation[, 1:3], list(x = p[, 1:3])))
 
   # A data.table's columns are neither a source nor a product, with no
@@ -594,13 +595,13 @@ test_that("a factor that costs more than the blocks is passed over for one that 
 test_that("a matrix of few rows takes a dictionary of them where that is less than a product", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
-  # The rotation follows the scores, so a product would carry it: 4 KB of
-  # draws, against the eight rows that the scores have.
+  # The rotation is too short for a key, so a product would carry it:
+  # 4 KB of draws, against the eight rows that the scores have.
   set.seed(653)
   distinct <- matrix(sample.int(100L, 8L * 16L, TRUE), 8L)
   x <- distinct[sample.int(8L, 2048L, TRUE), ]
   rotation <- matrix(rnorm(16L * 32L), 16L)
-  v <- list(x, reference_product(x, rotation), rotation)
+  v <- list(x, rotation, reference_product(x, rotation))
 
   for (mode in c("balanced", "compact")) {
     bytes <- with_and_without_products(v, mode)
@@ -614,15 +615,17 @@ test_that("a matrix of few rows takes a dictionary of them where that is less th
 test_that("a matrix of equal columns takes rows where those are less than a product", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
-  # One column of the source is not zero, and its row of the factor is one
-  # value: 16,384 draws to carry, for columns that are all the same.
+  # One row of the factor is not zero and is one value, so the columns
+  # of the product are all the same, and what the other rows add to them
+  # is zero. A product would carry the center: 2,048 draws.
   set.seed(654)
-  x <- matrix(0L, 1024L, 16L)
+  x <- matrix(0L, 1024L, 2048L)
   x[, 1L] <- sample.int(2^30, 1024L)
-  factor <- matrix(rnorm(16L * 1024L), 16L)
+  center <- rnorm(2048L)
+  factor <- matrix(0, 2048L, 1024L)
   factor[1L, ] <- 1.37
-  scores <- matrix(x[, 1L] * 1.37, 1024L, 1024L)
-  v <- list(x, scores, factor)
+  scores <- matrix((x[, 1L] - center[1L]) * 1.37, 1024L, 1024L)
+  v <- list(x, center, factor, scores)
 
   bytes <- with_and_without_products(v, "compact")
   expect_true(has_feature(bytes$without, "wide"))
@@ -655,8 +658,8 @@ test_that("a vector whose class has a wrapper is no part of a product", {
   expect_identical(rws_unserialize(bytes), replace(kept, "rotation", list(NULL)))
 
   # A wrapper can set another as it is called, for the class of a vector
-  # that follows the product. One with a class before it is as it was
-  # written, and one without a class has no wrapper to come.
+  # that follows the product. A product carries no vector that its list
+  # has yet to write, with a class or without one.
   set_wrapper("rws_kept_out")
   setter <- function(x) {
     set_wrapper("rws_kept_out", function(x) "elsewhere", function(x) NULL)
@@ -682,6 +685,7 @@ test_that("a vector whose class has a wrapper is no part of a product", {
   expect_false(has_product(bytes))
   expect_identical(rws_unserialize(bytes), replace(met, c("setter", "center"), list(NULL)))
 
+  # one with a class that has no wrapper counts once it is written
   set_wrapper("rws_kept_out")
   class(late$center) <- "rws_other"
   expect_false(has_product(rws_serialize(late, "compact")))
@@ -689,7 +693,7 @@ test_that("a vector whose class has a wrapper is no part of a product", {
   expect_true(has_product(rws_serialize(late[c(1L, 4L, 5L, 2L, 3L)], "compact")))
   late$center <- unclass(center)
   set_wrapper("rws_kept_out")
-  expect_true(has_product(rws_serialize(late, "compact")))
+  expect_false(has_product(rws_serialize(late, "compact")))
 })
 
 test_that("a square matrix times itself refers to it twice", {

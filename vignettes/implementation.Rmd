@@ -951,9 +951,9 @@ skip this search.
 
 In the same modes, a double matrix of at least 1,024 rows can be the
 product of an earlier matrix with as many rows, among the same keys,
-and a factor: another key, or a vector of the list that holds the
-matrix, as the rotation of a `prcomp()` fit is beside its scores. Up
-to four vectors of that list are tried as a center and a scale for
+and a factor: another key, or a vector that the list of the matrix
+wrote before it, as a `prcomp()` fit has its rotation before its
+scores. Up to four such vectors are tried as a center and a scale for
 the columns of the earlier matrix. The writer computes 16 rows of each
 candidate in the order of the reference BLAS, with fused steps and
 with steps that round twice, two columns first. For one that matches,

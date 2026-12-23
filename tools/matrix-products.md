@@ -62,28 +62,29 @@ looks for three things.
   kept whole. The newest four that have a factor are tried.
 - **The factor** has a row for each column of the source and the columns
   of the result. It is one of the three newest double literals of that
-  length in the same history, or else a double vector of that length in
-  the list that the matrix is an element of, which the product then
+  length in the same history, or else a double vector of that length
+  that the list of the matrix wrote before it, which the product then
   carries. `prcomp()` returns the rotation just before the scores, so it
   is a key if it has 1,024 elements, and is carried if it has fewer. A
   square source can be its own factor.
-- **A center and a scale** are double vectors of the same list with an
-  element for each column of the source. Up to four are tried in every
+- **A center and a scale** are double vectors with an element for each
+  column of the source, written before the matrix in the same list. Up
+  to four are tried in every
   pairing, starting with neither, since `prcomp()` keeps its standard
   deviations in a vector of that length too. The product carries the
   ones it uses.
 
-A vector of the list counts if it is not ALTREP, or is one of R's own
-wrappers around such a vector: `princomp()` returns its loadings in
-one. A vector whose class has a [wrapper](../man/rws_wrappers.Rd) does
-not count: the file holds what the wrapper returns of it, and a product
-would carry its values. Nor does a vector with a class that the list
-has yet to write, since a wrapper for its class can still be set before
-it is written. `prcomp()` and `princomp()` return everything
-that their scores need before the scores. Nothing in the search runs R
-code. A list of more than 64 elements
-is not looked at: a fit is a short list, and every matrix of a long one
-would look at all of it.
+What a product carries is a copy of what the file already holds. Only
+the elements that the list has written count, and `prcomp()` and
+`princomp()` return everything that their scores need before the
+scores. A vector whose class has a [wrapper](../man/rws_wrappers.Rd)
+does not count: the file holds what the wrapper returned of it. One
+that is yet to be written could still get a wrapper, so the rule needs
+no look at its class. A vector counts if it is not ALTREP, or is one of
+R's own wrappers around such a vector: `princomp()` returns its
+loadings in one. Nothing in the search runs R code. A list of more than
+64 elements is not looked at: a fit is a short list, and every matrix
+of a long one would look at all of it.
 
 A reader refuses a vector of more bytes than its input can expand to,
 which is 65,536 times its size, and a product takes the same few bytes
@@ -119,7 +120,7 @@ written as it is.
 A source has to be written before its product. `rws_save()` writes
 bindings in the order of their names, [tables first](row-maps.md#order-of-a-workspace),
 and `pca` sorts before the `x` it was computed from. So a list that
-holds a double matrix beside a double vector that could be its factor,
+holds a double matrix after a double vector that could be its factor,
 for a top-level matrix with as many rows, is written right behind that
 matrix. Both matrices have at least two columns, as a source and a
 product do. Nothing else moves, and `rws_load()` returns the names in the
@@ -199,6 +200,8 @@ fresh R process that builds and saves the digits workspace stayed at
   removed before the save.
 - Scores in a list written before their data. `rws_save()` moves a
   top-level list only.
+- Scores that come before their rotation, center or scale in their
+  list.
 - A result of one column, such as `prcomp(x, rank. = 1)$x`, or the
   linear predictor of a model. R computes those with `dgemv`, in the same
   order, and the kernel computes them, but a vector has no rows to find
@@ -282,10 +285,10 @@ of that data, a 100 by 20 matrix and 30 matrices of 8,000 by 20:
 | The product of the first two, with its last element changed | 6,866,150 | 51 → 107 | 88 → 145 |
 
 Unrelated matrices fail in two columns of their first 16 rows. Five
-square ones of 1,024 rows beside four vectors of 1,024 elements, where
-each matrix could be the source and the factor of every other with any
-of the vectors as a center and a scale, took 27 → 55 ms in balanced
-mode and 285 → 293 in compact mode.
+square ones of 1,024 rows after four vectors of 1,024 elements, where
+each matrix could be the source and the factor of every later one with
+any of the vectors as a center and a scale, took 26 → 36 ms in balanced
+mode and 267 → 278 in compact mode.
 
 Near misses cost more. The matrices of the second row match until the
 last row, so each is computed whole and then written as it was: 1.9 ms

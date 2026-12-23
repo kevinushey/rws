@@ -236,16 +236,16 @@ static bool same_rows(
   return true;
 }
 
-/* The double vectors of the list being written that have 'n' elements,
-   but for the matrix itself: at most 'limit' of them, in order. A list
-   that is ALTREP could run code to show its elements, and so could such an
-   element, unless it is a wrapper of R's: princomp() returns its loadings
-   in one.
+/* The double vectors of 'n' elements that the list being written has
+   written already: at most 'limit' of them, in order. What a product
+   carries is then a copy of what the file holds, and of nothing that a
+   wrapper kept out of it: a vector whose class has a wrapper was written
+   as what that returned, and one that is yet to be written can still get
+   a wrapper. prcomp() and princomp() return their scores last.
 
-   A vector whose class has a wrapper is written as what that returns, and
-   the file is to hold nothing else of it. One that has yet to be written
-   can still get a wrapper for its class: the wrapper of an element before
-   it can set one as it is called. */
+   A list that is ALTREP could run code to show its elements, and so could
+   such an element, unless it is a wrapper of R's: princomp() returns its
+   loadings in one. */
 static unsigned siblings(rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
 {
   if (w->filling == NULL || ALTREP(w->filling->list) || XLENGTH(w->filling->list) > RWS_PRODUCT_LIST)
@@ -253,13 +253,11 @@ static unsigned siblings(rws_writer* w, const double* data, size_t n, const doub
 
   SEXP list = w->filling->list;
   const SEXP* items = DATAPTR_RO(list);
-  R_xlen_t written = w->filling->written;
   unsigned count = 0;
-  for (R_xlen_t i = 0; i < XLENGTH(list) && count < limit; i++) {
+  for (R_xlen_t i = 0; i < w->filling->written && count < limit; i++) {
     SEXP item = rws_plain_data(items[i]);
-    if (item == NULL || TYPEOF(item) != REALSXP || (size_t) XLENGTH(item) != n)
-      continue;
-    if (rws_has_class_wrapper(w, items[i], true) || (i >= written && rws_has_class(items[i])))
+    if (item == NULL || TYPEOF(item) != REALSXP || (size_t) XLENGTH(item) != n ||
+        rws_has_class_wrapper(w, items[i], true))
       continue;
 
     const double* values = DATAPTR_RO(item);

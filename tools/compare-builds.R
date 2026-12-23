@@ -194,7 +194,7 @@ local(envir = compare_builds, {
     dim
   }
 
-  # Whether a list holds a double matrix of that many rows beside a double
+  # Whether a list holds a double matrix of that many rows after a double
   # vector with an element for each of its columns and each of 'terms', as
   # holds_product() in src/rws-write.c asks. That also counts a vector in
   # one of R's wrappers, which nothing here can see into.
@@ -208,8 +208,8 @@ local(envir = compare_builds, {
       if (is.null(dim) || dim[[1]] != rows)
         next
 
-      for (j in seq_along(items))
-        if (j != i && typeof(items[[j]]) == "double" && !build$is_altrep(items[[j]]) &&
+      for (j in seq_len(i - 1L))
+        if (typeof(items[[j]]) == "double" && !build$is_altrep(items[[j]]) &&
             length(items[[j]]) == as.double(terms) * dim[[2]])
           return(TRUE)
     }
