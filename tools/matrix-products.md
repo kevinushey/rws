@@ -2,11 +2,12 @@
 
 The scores of a principal component analysis are the data times the
 rotation, and a workspace that keeps a `prcomp()` fit usually keeps the
-data too. Balanced and compact modes can write such a matrix as the
-product it is, which the reader computes again
+data too. Compact mode can write such a matrix as the product it is,
+which the reader computes again
 ([#644](https://github.com/kevinushey/rws/issues/644)). Set
-`RWS_PRODUCTS=0` to skip the search. Fast and uncompressed writes skip
-it.
+`RWS_PRODUCTS=0` to skip the search, and `RWS_PRODUCTS=1` to search in
+balanced mode too: [the measurements](#measurements) say why it does
+not by itself. Fast and uncompressed writes never search.
 Readers need no switch. A file sets feature bit 53 only when it contains
 a product, so older readers reject such a file before restoring any
 bindings. A product of a source or a factor over 24 MiB sets bit 31 as
@@ -227,8 +228,8 @@ genes: its scores are 8 by 8, and its 1.4 MB are the rotation.
 
 | Mode | Before | After | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced | 10,331,247 | 7,517,880 | 27.2% | 125 → 150 | 34 → 62 |
-| Compact | 8,925,159 | 6,111,752 | 31.5% | 341 → 365 | 16 → 42 |
+| Balanced | 10,331,247 | 7,517,880 | 27.2% | 127 → 153 | 35 → 60 |
+| Compact | 8,925,159 | 6,111,752 | 31.5% | 346 → 368 | 16 → 43 |
 
 The script writes one list for both builds, in the order of the newer
 one. The files that each build's `rws_save()` wrote of the workspace,
@@ -243,18 +244,19 @@ workspaces:
 
 | Mode | Saved | Cost (ms/MiB) | Save p95 | Load |
 | --- | ---: | ---: | ---: | ---: |
-| Balanced | 1.47% | 21.8 | 2.1% | 3.6% |
-| Compact | 1.80% | 14.0 | 2.0% | 0.9% |
+| Balanced | 1.47% | 14.9 | 2.7% | 2.4% |
+| Compact | 1.80% | −26.4 | 1.1% | −0.6% |
 
 The cost is the extra time of one save and one load of every workspace
 for each MiB saved, and the save is the 95th percentile over the 28
 workspaces that keep their bytes, which do nothing new past a look at
 the keys of the history: both include the noise of 58 measurements.
-Only digits has work to do: 9.5 and 9.1 ms for each MiB it saves. Its
-load takes 26 to 28 ms longer, which is the product: 82% of what it
-took in balanced mode, and 159% in compact mode. Balanced mode stays
-within its limits of 25 ms/MiB and 5%, with less room than compact mode
-has. An earlier run of five gave 19.4 and 3.8 ms/MiB.
+Only digits has work to do: 19 and 18 ms for each MiB it saves, half of
+it in the save and half in the load. Its load takes 25 to 27 ms longer,
+which is the product: 72% of what it took in balanced mode, and 168% in
+compact mode. Balanced mode stays within its limits of 25 ms/MiB, 3%
+and 5%, with less room than compact mode has. Earlier runs gave 21.8
+and 14.0 ms/MiB, and 19.4 and 3.8.
 
 Other fits, as a list of the data and the fit. The data is 8,000 by 100
 doubles of eight factors and noise unless the row says otherwise.
@@ -312,7 +314,15 @@ and `predict()` on new rows.
 | R's own, macOS arm64 | fused | all 17 |
 | R's own, Windows x86-64 | rounded twice | all 17 |
 | Accelerate, macOS arm64 | fused | all 16 that `dgemm` computed; `dgemv` differs in 55 of 8,000 |
-| OpenBLAS 0.3.34, macOS arm64 | fused | data of up to 100 columns; nearly every element differs at 784 and 3,000 |
+| OpenBLAS 0.3.34, macOS arm64 | fused | data of up to 512 columns; nine elements in ten differ from 513 |
+
+OpenBLAS adds the columns of the data in blocks, 512 of them for this
+processor, and sums each block from zero before it adds it to the
+result. Within one block that is the reference order. The rows and the
+columns of the result make no difference: a direct call of its `dgemm`
+with 2,000 rows matched in every element for 64 to 512 columns of data
+and 2 to 512 of the result, and differed at 513 and 784. The block is
+chosen for each processor, and x86-64 is not measured here.
 
 Where the order differs, the scores take the bytes they took before,
 and the tests that count on a size run only with R's own BLAS.

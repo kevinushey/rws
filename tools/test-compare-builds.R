@@ -183,6 +183,32 @@ for (altrep_part in altrep_parts) {
   tool$remove_workspace(before)
 }
 
+# In compact mode a list that may hold a product of a later matrix goes
+# right behind that matrix, as rws_save() writes it there. One without a
+# vector before its scores that could be their factor stays, and so does
+# every list in the other modes.
+fits <- list(code = quote({
+  a_fit <- list(rotation = matrix(0.5, 3, 2), x = matrix(0.5, 1024, 2))
+  b_other <- 1:10
+  c_late <- list(x = matrix(0.5, 1024, 2), rotation = matrix(0.5, 3, 2))
+  d_data <- matrix(1L, 1024, 3)
+  e_table <- data.frame(x = seq_len(2000), y = 1)
+  f_last <- 1
+}))
+before <- ls(globalenv(), all.names = TRUE)
+ordered <- tool$build_workspace(fits, data, plain)
+by_name <- c("e_table", "a_fit", "b_other", "c_late", "d_data", "f_last")
+stopifnot(
+  identical(names(ordered), by_name),
+  identical(names(tool$write_order(ordered, "balanced", plain)), by_name),
+  identical(names(tool$write_order(ordered, "fast", plain)), by_name),
+  identical(
+    names(tool$write_order(ordered, "compact", plain)),
+    c("e_table", "b_other", "c_late", "d_data", "a_fit", "f_last")
+  )
+)
+tool$remove_workspace(before)
+
 # Round trips --------------------------------------------------------------
 
 original <- list(x = c(1, NA, NaN), f = local(y ~ x))

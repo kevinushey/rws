@@ -48,8 +48,11 @@ steps_fused <- function(bytes) {
 }
 
 # What 'x' is written as with the trial and without it, where the caller
-# has scoped the switches.
+# has scoped the switches. Balanced mode has the trial only where the
+# switch asks for it.
 with_and_without_products <- function(x, mode = "compact") {
+  if (mode == "balanced")
+    scope_envvars(RWS_PRODUCTS = "1")
   with <- rws_serialize(x, mode)
   scope_envvars(RWS_PRODUCTS = "0")
   list(with = with, without = rws_serialize(x, mode))
@@ -164,6 +167,23 @@ test_that("the scores of prcomp() and princomp() are a product of the data they 
   }
 })
 
+test_that("only compact mode tries a product unasked", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  set.seed(653)
+  x <- matrix(rnorm(8192L), 2048L)
+  rotation <- matrix(rnorm(16L), 4L)
+  v <- list(x, rotation, reference_product(x, rotation))
+
+  expect_true(has_product(rws_serialize(v, "compact")))
+  expect_false(has_product(rws_serialize(v, "balanced")))
+  expect_false(has_product(rws_serialize(v, "fast")))
+
+  scope_envvars(RWS_PRODUCTS = "1")
+  expect_true(has_product(rws_serialize(v, "balanced")))
+  expect_false(has_product(rws_serialize(v, "fast")))
+})
+
 test_that("a workspace writes a model after the matrix it was fitted to", {
   skip_if_not(qr_roundings()[["twice"]])
   file <- tempfile(fileext = ".rws")
@@ -181,7 +201,16 @@ test_that("a workspace writes a model after the matrix it was fitted to", {
   # the model sorts before its data, and the table is written before both
   workspace <- list2env(list(a_fit = fit, data = x, table = d, z = 1:10), parent = baseenv())
   for (mode in c("balanced", "compact")) {
+    # Balanced mode neither tries a product nor moves a model for one,
+    # unless the switch asks for it.
+    Sys.setenv(RWS_PRODUCTS = 0)
+    without <- saved_bytes(file, workspace, mode)
+    Sys.unsetenv("RWS_PRODUCTS")
+    expect_identical(identical(saved_bytes(file, workspace, mode), without), mode == "balanced")
+    if (mode == "balanced")
+      Sys.setenv(RWS_PRODUCTS = 1)
     expect_true(has_product(saved_bytes(file, workspace, mode)))
+    Sys.unsetenv("RWS_PRODUCTS")
 
     target <- new.env(parent = baseenv())
     expect_identical(rws_load(file, target), c("a_fit", "data", "table", "z"))
@@ -207,22 +236,28 @@ test_that("a workspace writes a model after the matrix it was fitted to", {
 
   # Nor is one column a product, or more than 4,096 of them: a model
   # whose scores are that narrow or that wide is written in the order it
-  # had, as is one whose list has no factor for the matrix. Those are the
-  # bytes that the workspace is without the trial.
+  # had, as is one whose list has no factor for the matrix, or only one
+  # that a wrapper keeps out of the file. Those are the bytes that the
+  # workspace is without the trial.
   one <- fit
   one$rotation <- rotation[, 1L, drop = FALSE]
   one$x <- fit$x[, 1L, drop = FALSE]
   narrow <- list2env(list(a_fit = one, data = x, table = d), parent = baseenv())
   broad <- list(rotation = numeric(8L * 4097L), x = matrix(0, n, 4097L))
   wide <- list2env(list(a_fit = broad, data = x), parent = baseenv())
+  kept <- fit
+  class(kept$rotation) <- "rws_kept_out"
+  set_wrapper("rws_kept_out", function(x) "elsewhere", function(x) NULL)
+  wrapped <- list2env(list(a_fit = kept, data = x, table = d), parent = baseenv())
   fit$rotation <- NULL
   other <- list2env(list(a_fit = fit, data = x, table = d), parent = baseenv())
-  with <- lapply(list(narrow, wide, other), saved_bytes, file = file, mode = "compact")
+  with <- lapply(list(narrow, wide, wrapped, other), saved_bytes, file = file, mode = "compact")
   Sys.setenv(RWS_PRODUCTS = 0)
   expect_false(has_product(saved_bytes(file, workspace, "compact")))
   expect_identical(saved_bytes(file, narrow, "compact"), with[[1L]])
   expect_identical(saved_bytes(file, wide, "compact"), with[[2L]])
-  expect_identical(saved_bytes(file, other, "compact"), with[[3L]])
+  expect_identical(saved_bytes(file, wrapped, "compact"), with[[3L]])
+  expect_identical(saved_bytes(file, other, "compact"), with[[4L]])
 })
 
 test_that("a product keeps its own attributes and aliases, and is a literal to what follows", {
@@ -822,39 +857,38 @@ test_that("the trial of a product gives way to an interrupt", {
     invokeRestart("resume")
   }
 
-  for (mode in c("balanced", "compact")) {
-    bytes <- with_and_without_products(v, mode)
-    expect_true(has_product(bytes$with))
+  mode <- "compact"
+  bytes <- with_and_without_products(v, mode)
+  expect_true(has_product(bytes$with))
 
-    # R looks for an interrupt too, and where it takes this one before the
-    # write comes to the matrix, the trial sees none and the product is
-    # written: only then is the write tried again.
-    for (attempt in 1:5) {
-      # A collection while the writer readies itself for the handler takes
-      # the interrupt as well (#639), so none is to be due then.
-      gc()
-      taken <- 0
-      result <- withCallingHandlers(
-        .Call(rws:::r_rws_serialize_interrupted, v, mode, FALSE),
-        interrupt = resume
-      )
-      early <- taken == 1 && !result[[2L]] && identical(result[[1L]], bytes$with)
-      if (!early)
-        break
-    }
-    expect_identical(taken, 1)
-    expect_false(result[[2L]])
-    expect_true(identical(result[[1L]], bytes$without))
-
-    # While R holds interrupts off there is none to take, and the trial
-    # runs.
+  # R looks for an interrupt too, and where it takes this one before the
+  # write comes to the matrix, the trial sees none and the product is
+  # written: only then is the write tried again.
+  for (attempt in 1:5) {
+    # A collection while the writer readies itself for the handler takes
+    # the interrupt as well (#639), so none is to be due then.
+    gc()
     taken <- 0
     result <- withCallingHandlers(
-      .Call(rws:::r_rws_serialize_interrupted, v, mode, TRUE),
+      .Call(rws:::r_rws_serialize_interrupted, v, mode, FALSE),
       interrupt = resume
     )
-    expect_identical(taken, 0)
-    expect_true(result[[2L]])
-    expect_true(identical(result[[1L]], bytes$with))
+    early <- taken == 1 && !result[[2L]] && identical(result[[1L]], bytes$with)
+    if (!early)
+      break
   }
+  expect_identical(taken, 1)
+  expect_false(result[[2L]])
+  expect_true(identical(result[[1L]], bytes$without))
+
+  # While R holds interrupts off there is none to take, and the trial
+  # runs.
+  taken <- 0
+  result <- withCallingHandlers(
+    .Call(rws:::r_rws_serialize_interrupted, v, mode, TRUE),
+    interrupt = resume
+  )
+  expect_identical(taken, 0)
+  expect_true(result[[2L]])
+  expect_true(identical(result[[1L]], bytes$with))
 })

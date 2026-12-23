@@ -183,7 +183,7 @@ seconds took 9 seconds to save. Interrupting the save ends the search. Set
 the environment variable `RWS_QR=0` to skip it.
 
 The scores of a principal component analysis are computed from the
-data in the same sense. Both modes can store the `x` of a `prcomp()`
+data in the same sense. Compact mode can store the `x` of a `prcomp()`
 fit, or the `scores` of a `princomp()` fit, as the product of the data
 and the rotation, and multiply again when reading. The data has to be
 a matrix that is saved with the fit and written before it: in a list,
@@ -197,7 +197,8 @@ sizes(list(pca, measures))
 ```
 
 The reader does the multiplication again, which takes about as long
-as it took R. Set `RWS_PRODUCTS=0` to store the scores as they are.
+as it took R, so balanced mode stores the scores as they are. Set
+`RWS_PRODUCTS=0` to do so in compact mode too.
 
 ## Measure file size and time
 

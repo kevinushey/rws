@@ -107,7 +107,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
-| Matrix products | — | yes | yes | `RWS_PRODUCTS` | 31, 53 |
+| Matrix products | — | — | yes | `RWS_PRODUCTS` | 31, 53 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
@@ -528,8 +528,8 @@ another order stay as they were. The data has to be a matrix written
 before the scores and still in the history of row maps, so
 `rws_save()` writes a model after a matrix that it may have been
 fitted to. On the handwritten digits of the benchmark, the scores took
-27% off the balanced file and 32% off the compact one, and loading
-them took about 27 ms longer
+32% off the compact file, and loading them took 27 ms longer, which is
+why balanced mode leaves them as they are unless `RWS_PRODUCTS=1` asks
 ([matrix-products.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall
