@@ -438,7 +438,7 @@ typedef struct input {
 static SEXP read_input(void* data)
 {
   input* in = data;
-  return rws_unserialize(in->data, in->size);
+  return rws_unserialize(in->data, in->size, NULL);
 }
 
 /* R returns this through a closure, so it has to be an R object. */

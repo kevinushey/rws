@@ -569,8 +569,6 @@ jobs:
           for %%f in (
             rws_init_with rws_init_from rws_save rws_load rws_write rws_read
             rws_serialize rws_unserialize
-            rws_save_ex rws_load_ex rws_write_ex rws_read_ex
-            rws_serialize_ex rws_unserialize_ex
           ) do (
             findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
           )
