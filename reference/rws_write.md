@@ -84,6 +84,38 @@ read stops before assigning any workspace bindings.
 Even with `unwrap = FALSE`, reading other parts of the data can load
 packages and run code. Only read files and raw vectors you trust.
 
+## Errors
+
+Every error that rws signals has the class `rws_error`, so
+`tryCatch(rws_load(file), rws_error = ...)` handles a load that rws
+could not complete. Four kinds of failure have a class of their own
+ahead of that one:
+
+- `rws_corrupt_error`: the input is not a file or raw vector that rws
+  wrote, or is not all of one. This covers a file that was cut short, a
+  file that does not match its checksum and contents that do not decode.
+
+- `rws_unsupported_error`: the input needs something that this version
+  of rws, this platform or the running version of R does not have, such
+  as a newer format.
+
+- `rws_io_error`: a file could not be opened, read, written or put in
+  place.
+
+- `rws_memory_error`: rws could not allocate memory. See "Running out of
+  memory" below.
+
+Tell failures apart by these classes rather than by the messages, whose
+wording can change. A later release can add classes, and can give one to
+an error that has only `rws_error` now.
+
+Errors that rws does not signal itself keep their own classes. These are
+the errors of R code that rws runs, such as a wrapper or a promise, and
+R's own, such as when R cannot allocate memory. An argument that is not
+what the function takes, such as a `file` that is not a string or a
+`compress` that names no mode, is an ordinary error and need not be an
+`rws_error`.
+
 ## Replacing files
 
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)

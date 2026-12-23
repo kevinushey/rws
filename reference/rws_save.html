@@ -270,6 +270,34 @@ replace. R code run by that call can change <code>envir</code> so that a later
 binding can no longer be assigned.</p>
     </div>
     <div class="section level2">
+    <h2 id="errors">Errors<a class="anchor" aria-label="anchor" href="#errors"></a></h2>
+
+
+<p>Every error that rws signals has the class <code>rws_error</code>, so
+<code>tryCatch(rws_load(file), rws_error = ...)</code> handles a load that rws
+could not complete. Four kinds of failure have a class of their own
+ahead of that one:</p><ul><li><p><code>rws_corrupt_error</code>: the input is not a file or raw vector that rws
+wrote, or is not all of one. This covers a file that was cut short,
+a file that does not match its checksum and contents that do not
+decode.</p></li>
+<li><p><code>rws_unsupported_error</code>: the input needs something that this version
+of rws, this platform or the running version of R does not have, such
+as a newer format.</p></li>
+<li><p><code>rws_io_error</code>: a file could not be opened, read, written or put in
+place.</p></li>
+<li><p><code>rws_memory_error</code>: rws could not allocate memory. See "Running out
+of memory" below.</p></li>
+</ul><p>Tell failures apart by these classes rather than by the messages, whose
+wording can change. A later release can add classes, and can give one
+to an error that has only <code>rws_error</code> now.</p>
+<p>Errors that rws does not signal itself keep their own classes. These
+are the errors of R code that rws runs, such as a wrapper or a promise,
+and R's own, such as when R cannot allocate memory. An argument that
+is not what the function takes, such as a <code>file</code> that is not a string or
+a <code>compress</code> that names no mode, is an ordinary error and need not be an
+<code>rws_error</code>.</p>
+    </div>
+    <div class="section level2">
     <h2 id="replacing-files">Replacing files<a class="anchor" aria-label="anchor" href="#replacing-files"></a></h2>
 
 
