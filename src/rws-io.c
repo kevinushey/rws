@@ -1041,6 +1041,7 @@ void rws_writer_close(rws_writer* w)
   free(w->records);
   free(w->scratch);
   free(w->plan);
+  rws_free_kept_qr(&w->kept_qr);
   free(w->prefix.bytes);
   free(w->output);
   free(w->borrowed);
@@ -1217,6 +1218,7 @@ void rws_reader_close(rws_reader* r)
   free(r->rest);
   rws_hash_free(r->rest_hash);
   free(r->scratch);
+  rws_free_kept_qr(&r->kept_qr);
   free(r->decoded);
   free(r->records);
   free(r->prefix.bytes);

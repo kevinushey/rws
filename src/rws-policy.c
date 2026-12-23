@@ -69,6 +69,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);
   policy.try_shared_dictionaries = policy.try_matrix_rows && enabled("RWS_SHARED_DICTIONARIES");
   policy.try_qr = search_method(mode, "RWS_QR", RWS_FULL) == RWS_FULL;
+  policy.try_glm = search_method(mode, "RWS_GLM", RWS_FULL) == RWS_FULL;
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
   policy.try_decimal_prediction = mode != RWS_FAST && enabled("RWS_DECIMAL_PREDICTION");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
@@ -82,6 +83,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
   policy.try_column_order = mode == RWS_COMPACT && policy.try_contexts && enabled("RWS_COLUMN_ORDER");
+  policy.try_glm_order = policy.try_glm && enabled("RWS_COLUMN_ORDER");
   policy.try_timestamps = mode != RWS_FAST && enabled("RWS_TIMESTAMPS");
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);

@@ -482,6 +482,8 @@ static rws_layout plan_literal(
   const void* data = v->data;
   size_t n = v->n, rows = v->rows;
   unsigned width = v->width;
+  if (w->glm != NULL && v->kind == RWS_REAL && rws_plan_glm(w, data, n) != SIZE_MAX)
+    return RWS_LAYOUT_GLM;
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
 
@@ -545,6 +547,9 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
   case RWS_LAYOUT_QR:
     rws_write_qr(w, v->data, v->n, v->rows);
     break;
+  case RWS_LAYOUT_GLM:
+    rws_write_glm(w, v->data, v->n);
+    break;
   case RWS_LAYOUT_MASK:
     rws_write_masked(w, v->data, v->width, plan.mask);
     break;
@@ -605,6 +610,9 @@ static void write_atomic(
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
   bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
+  /* a reference too leaves a reader these bytes */
+  if (w->glm != NULL && (kind == RWS_REAL || kind == RWS_INT))
+    rws_glm_written(w, data, (size_t) n);
   if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n, track_payload);
     if (strides)
@@ -1724,6 +1732,17 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
 static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type);
 static bool plain_wrapper(SEXP x);
 
+SEXP rws_plain_elements(rws_writer* w, SEXP x)
+{
+  if (!ALTREP(x))
+    return x;
+
+  /* before is_wrapper(), which would ready the writer for package code */
+  if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
+    return NULL;
+  return R_altrep_data1(x);
+}
+
 /* The vector that holds the bytes of a column of a table, if the column
    can take part in row maps: the column, or the vector inside a wrapper
    that write_held() writes as that vector. Asking such a wrapper for its
@@ -1733,13 +1752,9 @@ static bool plain_wrapper(SEXP x);
    frame. Nothing here runs package code. */
 SEXP rws_row_column(rws_writer* w, SEXP x)
 {
-  SEXP elements = x;
-  if (ALTREP(x)) {
-    /* before is_wrapper(), which would ready the writer for package code */
-    if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
-      return NULL;
-    elements = R_altrep_data1(x);
-  }
+  SEXP elements = rws_plain_elements(w, x);
+  if (elements == NULL)
+    return NULL;
 
   bool numeric = TYPEOF(elements) == INTSXP || TYPEOF(elements) == REALSXP;
   return numeric && rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL ? elements : NULL;
@@ -1963,6 +1978,12 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
 
+  rws_glm fit;
+  rws_glm* outer_fit = w->glm;
+  bool fitted = !table && w->policy.try_glm && !w->in_data_table && elements == x && !ALTREP(x) &&
+                tag == (RWS_LIST | (tag & RWS_FLAG_SHARED) | RWS_FLAG_ATTR) &&
+                rws_glm_find(w, x, items, n, w->policy.try_glm_order, &fit, &order);
+
   if (order.end) {
     w->versions |= RWS_VERSION_COLUMN_ORDER;
     rws_put_varint(w, RWS_COLUMN_ORDER_MARKER);
@@ -1980,6 +2001,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
+  if (fitted) {
+    fit.filling = &filling;
+    w->glm = &fit;
+  }
   for (R_xlen_t pos = 0; pos < n; pos++) {
     R_xlen_t i = rws_column_at(order, pos);
     if (pos + RWS_PREFETCH_AHEAD < n) {
@@ -2000,9 +2025,14 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
+    if (fitted) {
+      fit.at = (unsigned) i;
+      fit.current = rws_glm_element(w, items[i]);
+    }
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
+  w->glm = outer_fit;
   rws_end_pins(w->histories.derived, &filling);
 
   if (names != NULL) {

@@ -609,7 +609,8 @@ typedef enum rws_layout {
   RWS_LAYOUT_ROW_MAP,
   RWS_LAYOUT_MASK,
   RWS_LAYOUT_CONTEXT,
-  RWS_LAYOUT_QR
+  RWS_LAYOUT_QR,
+  RWS_LAYOUT_GLM
 } rws_layout;
 
 /* ---- writer ---- */
@@ -710,6 +711,8 @@ typedef struct rws_compression_policy {
   rws_search try_matrix_rows;
   bool try_shared_dictionaries;
   bool try_qr;
+  bool try_glm;
+  bool try_glm_order; /* a fit's elements may be written in another order */
   bool try_masks;
   bool try_group_lookup;
   bool try_linear;
@@ -874,6 +877,52 @@ typedef struct rws_in_progress {
   struct rws_in_progress* outer;
 } rws_in_progress;
 
+/*
+ * What a replayed QR matrix keeps for vectors of the glm() fit that it is
+ * of: the product of the columns of its model matrix with their
+ * multipliers, and the scales of its rows below the first p. Each is NULL
+ * once a vector has taken it. See rws-glm.c.
+ */
+typedef struct rws_kept_qr {
+  double* product;     /* 'rows' doubles */
+  double* scales;      /* 'rows' - 'columns' doubles */
+  size_t rows, columns;
+  const double* owner; /* writer: the matrix that they were kept from */
+} rws_kept_qr;
+
+/* Makes room for what is asked of the two, and frees what was kept. */
+void rws_keep_qr(rws_kept_qr* kept, size_t rows, size_t columns, bool product, bool scales);
+void rws_free_kept_qr(rws_kept_qr* kept);
+
+/* A list that holds a glm() fit, while its elements are written: the
+   vectors that others are computed from, or NULL, and the ones to compute.
+   See rws-glm.c. */
+typedef struct rws_glm {
+  const struct rws_filling* filling; /* of the list */
+  const void* current;        /* the data of the element that the list is writing, or NULL */
+  unsigned at;                /* the position of that element */
+  size_t rows, columns;
+  const double* qr;           /* the QR matrix */
+  const double* coefficients; /* in the order of the model matrix */
+  const int* pivot;           /* the column of the model matrix that each column of 'qr' is */
+  const double* eta;
+  const double* weights;
+  const double* fitted;
+  const double* residuals;
+  const void* response;       /* doubles, or integers if 'counts' */
+  bool counts;
+  bool offset;                /* the linear predictors are then not the product */
+  /* positions in the list */
+  unsigned eta_at, response_at, weights_at, coefficients_at, fitted_at, residuals_at;
+  /* What the stream holds of each, once it is written from the list: the
+     hash of its bytes then. A reader computes from those. */
+  bool eta_written, response_written;
+  uint64_t eta_hash, response_hash;
+  /* what rws_plan_glm() last found */
+  unsigned planned, planned_link;
+  size_t planned_wrong;
+} rws_glm;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   /* What blocks of a dictionary's index are searched with; see
@@ -957,6 +1006,8 @@ typedef struct rws_writer {
   unsigned wrapper_flags;   /* RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
+  rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
+  rws_kept_qr kept_qr;               /* what a reader has kept at this point of the stream */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -1138,6 +1189,12 @@ static inline void rws_writer_track(rws_writer* w, SEXP key)
 void rws_writer_reserve(rws_writer* w, size_t n);
 void rws_put_bytes(rws_writer* w, const void* data, size_t n);
 
+/* The vector that holds the elements of 'x' as they are written: 'x', or
+   the vector inside a wrapper that knows nothing about it, which is
+   written as that vector. NULL for any other ALTREP object. Asking such a
+   wrapper for its data would make it copy what it shares, as of R 4.6.2.
+   Nothing here runs package code. */
+SEXP rws_plain_elements(rws_writer* w, SEXP x);
 /*
  * Write the data of a vector: 'n' bytes holding 32-bit integers if 'width'
  * is 4, doubles if it is 8, and plain bytes if it is 1. The width only
@@ -1295,6 +1352,49 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
    here, and now, as a file says they do: neither side writes or reads a
    replayed matrix of steps rounded that way otherwise. */
 bool rws_qr_exact(bool fused);
+/* fma() as the fused steps compute it: an instruction, or in software
+   where the processor has none. */
+double rws_fma(double x, double y, double z);
+
+/* The correctly rounded exponential of a double of at most this size, and
+   NaN for any other; see rws-exp.c. */
+#define RWS_EXP_MAX 700.0
+double rws_exp(double x);
+/* Whether rws_exp() rounds here, and now, as it does everywhere. */
+bool rws_exp_exact(void);
+
+/*
+ * The vectors of a glm() fit; see rws-glm.c. rws_glm_find() says whether
+ * the list 'x' of 'n' elements holds a fit that has any to compute, fills
+ * in 'fit' and gives the order to write its elements in: the one that they
+ * have unless 'reorder' allows another. The writer then has 'fit' in 'glm'
+ * while it writes them, with the element that it is writing in 'current'.
+ * rws_glm_written() is told of each double vector that is written,
+ * and rws_plan_glm() returns the size of the record that computes one, for
+ * rws_write_glm() to write, or SIZE_MAX.
+ */
+bool rws_glm_find(
+  rws_writer* w,
+  SEXP x,
+  const SEXP* items,
+  R_xlen_t n,
+  bool reorder,
+  rws_glm* fit,
+  rws_column_order* order
+);
+/* The data of 'x' as the element of a fit's list that is written next, or
+   NULL if it is no vector that another is computed from or as. */
+const void* rws_glm_element(rws_writer* w, SEXP x);
+void rws_glm_written(rws_writer* w, const void* data, size_t n);
+size_t rws_plan_glm(rws_writer* w, const double* data, size_t n);
+void rws_write_glm(rws_writer* w, const double* data, size_t n);
+/* The multipliers of the columns of the QR matrix 'qr' if it is the one
+   of the fit being written and its linear predictors may be their
+   product: 'out' has room for one a column. */
+bool rws_glm_multipliers(rws_writer* w, const double* qr, size_t rows, size_t columns, double* out);
+/* The weights of the fit being written if 'qr' is its matrix, or NULL:
+   they may be the squares of its scales. */
+const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size_t columns);
 /* For tests: the machine that fused steps are computed as on, this one,
    one whose processor has no FMA instructions, one whose fma() rounds
    twice, or one whose loops of four steps round the other way. */
@@ -1496,6 +1596,7 @@ typedef struct rws_reader {
   SEXP unlocked;    /* workspace binding to lock again if assignment fails */
   SEXP target_names; /* NULL until shadowed_by_name() lists them */
   struct rws_filling* filling;       /* lists whose elements are being read; see read_list() */
+  rws_kept_qr kept_qr;               /* of the last replayed QR matrix that kept anything */
 
 
   /* The variable of a workspace that is being read, for a message. */
@@ -1544,6 +1645,10 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
 void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows);
+/* The length of a vector of a glm() fit, after RWS_GLM_MARKER, and the
+   vector itself. */
+uint64_t rws_glm_shape(rws_reader* r);
+void rws_read_glm(rws_reader* r, double* data, size_t n);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind);
