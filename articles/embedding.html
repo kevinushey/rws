@@ -259,7 +259,15 @@ your application to <code>rws::rws</code>.</p>
 before any of R’s own headers, which that compiler does not otherwise
 accept as C. C++ code can include them in any order.</p>
 <p>The target is static by default and supplies R’s headers and shared
-library when available. <a href="https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake" class="external-link">FindR.cmake</a>
+library when available. With <code>-DBUILD_SHARED_LIBS=ON</code> it is a
+shared library that exports the functions of <code>rws.h</code> and
+nothing else. On Linux and macOS, the name that your program records for
+it ends in the part of the version that an incompatible change to
+<code>rws.h</code> raises: <code>librws.so.0.3</code> for rws 0.3.0, and
+the major version alone from 1.0 on. A DLL has the same name in every
+version. The R package has a copy of the library of its own, which it
+keeps to itself, so a session can load the package next to your
+program’s copy of any version. <a href="https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake" class="external-link">FindR.cmake</a>
 uses the R whose home the <code>R_HOME</code> CMake variable names, and
 fails if it finds none there. Without that variable, it checks the
 <code>R_HOME</code> environment variable, then <code>PATH</code>. To
