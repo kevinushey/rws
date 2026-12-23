@@ -539,9 +539,16 @@ jobs:
         with:
           r-version: '3.6'
 
-      - name: Note where the oldest version is
-        shell: cmd
-        run: Rscript -e "cat('R_OLDEST=', R.home(), '\n', sep = '', file = Sys.getenv('GITHUB_ENV'), append = TRUE)"
+      # Each version is installed into the same directory, so the oldest
+      # is moved out of the way of the newest, which would replace it.
+      - name: Keep the oldest version apart from the newest
+        shell: pwsh
+        run: |
+          $installed = Rscript -e "cat(R.home())"
+          $oldest = "$installed-oldest"
+          Move-Item -LiteralPath $installed -Destination $oldest
+          "R_OLDEST=$oldest" >> $env:GITHUB_ENV
+          & "$oldest/bin/Rscript" -e "stopifnot(getRversion() < '4.0.0')"
 
       - uses: r-lib/actions/setup-r@v2
         with:
