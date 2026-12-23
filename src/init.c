@@ -6,6 +6,7 @@
 #include <Rinternals.h>
 #include <R_ext/Altrep.h>
 #include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
 
 #include "rws.h"
 #include "rws-internal.h"
@@ -1093,7 +1094,8 @@ static const R_CallMethodDef call_methods[] = {
   { NULL, NULL, 0 }
 };
 
-void R_init_rws(DllInfo* dll)
+/* What R looks up by name when it loads the package: see src/Makevars. */
+attribute_visible void R_init_rws(DllInfo* dll)
 {
   R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);

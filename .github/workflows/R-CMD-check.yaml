@@ -370,12 +370,13 @@ jobs:
           R -d "valgrind --tool=memcheck --leak-check=full --track-origins=yes --error-exitcode=1" --vanilla -f run.R
 
   # The package build leaves out the CMake build of the static library and
-  # its tests: a program that embeds R, and a check that the bundled
-  # Zstandard exports nothing under its own names. The library is built
-  # against the oldest version of R as a static library, and against the
-  # newest as a shared one, and the program is then run under every
-  # version each time: nothing in the library may depend on the version of
-  # R that it was built with.
+  # its tests: a program that embeds R, a check that the bundled Zstandard
+  # exports nothing under its own names, and a check that a shared library
+  # exports only the public API. The library is built against the oldest
+  # version of R as a static library, and against the newest as a shared
+  # one, and the program is then run under every version each time:
+  # nothing in the library may depend on the version of R that it was
+  # built with.
   one-build:
     runs-on: ubuntu-latest
 
@@ -422,6 +423,9 @@ jobs:
           export RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library"
           mkdir -p "$RWS_TEST_PACKAGE"
           /opt/R/devel/lib/R/bin/R CMD INSTALL -l "$RWS_TEST_PACKAGE" .
+          # The package's copy of the library must stay out of its exports,
+          # or its calls would go to the program's shared library instead.
+          cmake -DNM=nm "-DLIBRARY=$RWS_TEST_PACKAGE/rws/libs/rws.so" -DEXPECTED=R_init_rws -P tests/embed/check-exports.cmake
           ctest --test-dir "$RUNNER_TEMP/rws-shared" --output-on-failure -R '^rws-embed$'
 
       # Ignore SIGXFSZ so an oversized write returns an error, including

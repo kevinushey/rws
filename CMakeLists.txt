@@ -58,12 +58,28 @@ if(UNIX)
   target_link_libraries(rws PUBLIC m)
 endif()
 
+# The name that a program records for a shared library, and looks for when
+# it starts, ends in the part of the version that an incompatible change
+# to inst/include/rws.h has to raise: the minor version before 1.0, and
+# the major version from then on. A DLL has the same name in every version.
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+  set(_rws_soversion "0.${PROJECT_VERSION_MINOR}")
+else()
+  set(_rws_soversion "${PROJECT_VERSION_MAJOR}")
+endif()
+
+# A shared library exports what rws.h marks with RWS_EXPORT, and keeps the
+# rest to itself. A static library keeps all of it out of the exports of
+# what it is linked into. The 'rws-exports' test checks the former.
 set_target_properties(
   rws
   PROPERTIES
     C_STANDARD 99
     C_STANDARD_REQUIRED ON
+    C_VISIBILITY_PRESET hidden
     POSITION_INDEPENDENT_CODE ON
+    VERSION "${PROJECT_VERSION}"
+    SOVERSION "${_rws_soversion}"
 )
 
 # An embedding application can use fast-math in its own sources.
