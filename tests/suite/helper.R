@@ -142,14 +142,24 @@ unbind_cell <- function(env, name) {
 # failed.
 native_library <- new.env(parent = emptyenv())
 
+# Where suite/helper.c is, found as this file is sourced: from tests/, as
+# the suite runs, or from the directory above, as the scripts in tools/ do.
+# A caller can be in another directory by the time it asks for a routine.
+native_source <- file.path(c("suite", file.path("tests", "suite")), "helper.c")
+native_source <- normalizePath(native_source[file.exists(native_source)], winslash = "/")
+
 # The routines of the library, which is built and loaded the first time
 # that a test in this process asks for them.
 native_routines <- function() {
   if (length(ls(native_library)) == 0L)
     load_native_library()
 
-  if (!is.null(native_library$skip))
+  # skip() is the harness's: a script in tools/ has none, and stops
+  if (!is.null(native_library$skip) && exists("skip", mode = "function"))
     skip(native_library$skip)
+
+  if (!is.null(native_library$skip))
+    stop(native_library$skip)
 
   if (!is.null(native_library$error))
     stop(native_library$error)
@@ -159,17 +169,13 @@ native_routines <- function() {
 
 # Builds the library in a directory of its own under the session's
 # temporary one, so that nothing is left where the tests are, and loads it.
-# The working directory is tests/, as it is when the suite runs, or the
-# one above it, which the scripts in tools/ are run from.
 load_native_library <- function() {
-  sources <- file.path(c("suite", file.path("tests", "suite")), "helper.c")
-  source <- sources[file.exists(sources)]
-  if (length(source) != 1L)
-    stop("suite/helper.c is not under ", getwd(), " or its tests/")
+  if (length(native_source) != 1L)
+    stop("suite/helper.c was not found from where suite/helper.R was sourced")
 
   dir <- tempfile("rws-native-")
   dir.create(dir)
-  stopifnot(file.copy(source, dir))
+  stopifnot(file.copy(native_source, dir))
 
   # make is given these paths, and takes a backslash for an escape
   dir <- normalizePath(dir, winslash = "/")
