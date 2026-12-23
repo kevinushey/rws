@@ -625,15 +625,15 @@ test_that("a user-defined database is refused as what it is", {
   on.exit(unlink(file))
   holder <- new.env()
   holder$db <- db
-  listings <- .Call(rws:::r_rws_database_listings)
+  listings <- database_listings()
   expect_error(rws_save(file, holder), refused)
   expect_error(rws_save(file, db), refused)
   expect_error(rws_save(file, db, force = FALSE), refused)
   expect_error(rws_write(db, file), refused)
   expect_false(file.exists(file))
-  expect_identical(.Call(rws:::r_rws_database_listings), listings)
+  expect_identical(database_listings(), listings)
   expect_identical(ls(db), character())
-  expect_identical(.Call(rws:::r_rws_database_listings), listings + 1L)
+  expect_identical(database_listings(), listings + 1L)
 })
 
 test_that("a user-defined database is refused as a workspace without HASHTAB", {

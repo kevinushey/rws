@@ -1,6 +1,5 @@
 /* Glue between the rws library and the R package; not part of the library. */
 
-#include <locale.h>
 #include <stdlib.h>
 
 #include <Rinternals.h>
@@ -144,11 +143,6 @@ static SEXP r_rws_find_unwrap(SEXP class, SEXP package)
 
 /* ---- helpers for the package's tests ---- */
 
-static SEXP r_rws_same_object(SEXP x, SEXP y)
-{
-  return Rf_ScalarLogical(x == y);
-}
-
 static SEXP r_rws_maybe_shared(SEXP x)
 {
   return Rf_ScalarLogical(rws_known_shared(x));
@@ -161,56 +155,6 @@ static SEXP r_rws_same_promise(SEXP name, SEXP x, SEXP y)
   SEXP promise = rws_binding_promise(sym, x);
 
   return Rf_ScalarLogical(promise != NULL && promise == rws_binding_promise(sym, y));
-}
-
-static SEXP r_rws_is_altrep(SEXP x)
-{
-  return Rf_ScalarLogical(ALTREP(x));
-}
-
-static SEXP r_rws_altrep_data1(SEXP x)
-{
-  return ALTREP(x) ? R_altrep_data1(x) : R_NilValue;
-}
-
-static SEXP r_rws_new_extptr(SEXP tag, SEXP prot)
-{
-  static int target;
-  return R_MakeExternalPtr(&target, tag, prot);
-}
-
-static SEXP r_rws_extptr_is_null(SEXP x)
-{
-  return Rf_ScalarLogical(R_ExternalPtrAddr(x) == NULL);
-}
-
-static SEXP r_rws_new_weakref(SEXP key, SEXP value)
-{
-  return R_MakeWeakRef(key, value, R_NilValue, FALSE);
-}
-
-static SEXP r_rws_cons(SEXP car, SEXP cdr, SEXP call)
-{
-  return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
-}
-
-static SEXP r_rws_car(SEXP x)
-{
-  return TYPEOF(x) == LISTSXP ? CAR(x) : R_NilValue;
-}
-
-static SEXP r_rws_force_strings(SEXP x)
-{
-  if (TYPEOF(x) != STRSXP)
-    Rf_error("'x' must be a character vector");
-
-  (void) DATAPTR_RO(x);
-  return R_NilValue;
-}
-
-static SEXP r_rws_cdr(SEXP x)
-{
-  return CDR(x);
 }
 
 /* The compatibility suite compares these bits with the union of the
@@ -394,97 +338,6 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
 static SEXP r_rws_no_memory(void)
 {
   rws_no_memory("rws: cannot allocate %s", "memory for a test");
-}
-
-/* An object of type "object" without the S4 bit, as S7 creates. */
-static SEXP r_rws_bare_object(void)
-{
-  return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
-}
-
-/*
- * R's R_ObjectTable, the functions that find the variables of a
- * user-defined database. R_ext/Callbacks.h declares it up to R 4.5, and
- * R_ext/ObjectTable.h does from then on.
- */
-typedef struct database_table database_table;
-struct database_table {
-  int type;
-  char** cached_names;
-  Rboolean active;
-  Rboolean (*exists)(const char* name, Rboolean* can_cache, database_table* table);
-  SEXP (*get)(const char* name, Rboolean* can_cache, database_table* table);
-  int (*remove)(const char* name, database_table* table);
-  SEXP (*assign)(const char* name, SEXP value, database_table* table);
-  SEXP (*objects)(database_table* table);
-  Rboolean (*can_cache)(const char* name, database_table* table);
-  void (*on_detach)(database_table* table);
-  void (*on_attach)(database_table* table);
-  void* private_data;
-};
-
-static Rboolean database_exists(const char* name, Rboolean* can_cache, database_table* table)
-{
-  return FALSE;
-}
-
-static SEXP database_get(const char* name, Rboolean* can_cache, database_table* table)
-{
-  return rws_r.r_R_UnboundValue;
-}
-
-static int database_remove(const char* name, database_table* table)
-{
-  return 0;
-}
-
-static SEXP database_assign(const char* name, SEXP value, database_table* table)
-{
-  return value;
-}
-
-/* How often the database was asked for its variables, which attach() and
-   detach() do, and a save that is refused does not. */
-static int database_listings;
-
-static SEXP database_objects(database_table* table)
-{
-  database_listings++;
-  return Rf_allocVector(STRSXP, 0);
-}
-
-static SEXP r_rws_database_listings(void)
-{
-  return Rf_ScalarInteger(database_listings);
-}
-
-static Rboolean database_can_cache(const char* name, database_table* table)
-{
-  return FALSE;
-}
-
-/* What attach() makes a user-defined database of: one with no variables. */
-static SEXP r_rws_database(void)
-{
-  static database_table table = {
-    0,
-    NULL,
-    TRUE,
-    database_exists,
-    database_get,
-    database_remove,
-    database_assign,
-    database_objects,
-    database_can_cache,
-    NULL,
-    NULL,
-    NULL
-  };
-
-  SEXP pointer = PROTECT(R_MakeExternalPtr(&table, R_NilValue, R_NilValue));
-  Rf_setAttrib(pointer, R_ClassSymbol, Rf_mkString("UserDefinedDatabase"));
-  UNPROTECT(1);
-  return pointer;
 }
 
 /* Leave the variable 'name' of 'env' with a cell that holds no value, as
@@ -1026,17 +879,6 @@ static SEXP r_rws_native_encoding(SEXP size)
 }
 
 /*
- * Change the locale that says what characters are the way a C library or
- * a program that embeds R does: R is not told, and goes by the locale
- * before until Sys.setlocale() is next called. Returns whether there is
- * such a locale.
- */
-static SEXP r_rws_c_setlocale(SEXP name)
-{
-  return Rf_ScalarLogical(setlocale(LC_CTYPE, CHAR(STRING_ELT(name, 0))) != NULL);
-}
-
-/*
  * The frame that Zstandard makes of 'bytes', or the frame that holds them
  * as they are if 'raw' says so, which is no bytes where the library writes
  * no such frame.
@@ -1077,18 +919,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_info", (DL_FUNC) &r_rws_info, 1 },
   { "r_rws_wrappers", (DL_FUNC) &r_rws_wrappers, 0 },
   { "r_rws_find_unwrap", (DL_FUNC) &r_rws_find_unwrap, 2 },
-  { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
   { "r_rws_maybe_shared", (DL_FUNC) &r_rws_maybe_shared, 1 },
   { "r_rws_same_promise", (DL_FUNC) &r_rws_same_promise, 3 },
-  { "r_rws_is_altrep", (DL_FUNC) &r_rws_is_altrep, 1 },
-  { "r_rws_altrep_data1", (DL_FUNC) &r_rws_altrep_data1, 1 },
-  { "r_rws_new_extptr", (DL_FUNC) &r_rws_new_extptr, 2 },
-  { "r_rws_extptr_is_null", (DL_FUNC) &r_rws_extptr_is_null, 1 },
-  { "r_rws_new_weakref", (DL_FUNC) &r_rws_new_weakref, 2 },
-  { "r_rws_cons", (DL_FUNC) &r_rws_cons, 3 },
-  { "r_rws_car", (DL_FUNC) &r_rws_car, 1 },
-  { "r_rws_force_strings", (DL_FUNC) &r_rws_force_strings, 1 },
-  { "r_rws_cdr", (DL_FUNC) &r_rws_cdr, 1 },
   { "r_rws_format_features", (DL_FUNC) &r_rws_format_features, 0 },
   { "r_rws_digest", (DL_FUNC) &r_rws_digest, 1 },
   { "r_rws_qr_hash", (DL_FUNC) &r_rws_qr_hash, 1 },
@@ -1101,9 +933,6 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
-  { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
-  { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },
-  { "r_rws_database_listings", (DL_FUNC) &r_rws_database_listings, 0 },
   { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
@@ -1121,7 +950,6 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
   { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
-  { "r_rws_c_setlocale", (DL_FUNC) &r_rws_c_setlocale, 1 },
   { NULL, NULL, 0 }
 };
 
