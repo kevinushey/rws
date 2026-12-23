@@ -678,8 +678,18 @@ a column directly when replaying it would cost too much. The reader
 can then reconstruct the matrix without fitting the model again. A
 checksum of the original matrix tells it whether it got the same bits.
 
+**Replayed fit vectors** (`RWS_FIT`) continue from there. With the
+matrix in hand, R computes two more results that have a value for each
+observation: the *effects* and the *residuals* of the fit. It starts
+from the response and again adds a multiple of one column of the
+matrix at each step. The file already holds the response and the
+matrix, so rws stores one multiplier per step, and the reader repeats
+the arithmetic.
+
 On the flight analysis described in
 [Encodings and what they save](https://kevinushey.github.io/rws/articles/encodings.html#whole-vectors),
-one model's QR matrix went from 11.4 MB to 0.9 MB. The same question
-that helped with a single meter reading applies to a whole model.
-Given what the reader can work out, how much is left to write down?
+one model's QR matrix went from 11.4 MB to 0.9 MB, and replaying the
+effects and residuals of its models took the file from 8.1 MB to
+2.7 MB. The same question that helped with a single meter reading
+applies to a whole model. Given what the reader can work out, how much
+is left to write down?
