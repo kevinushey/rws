@@ -54,6 +54,21 @@ static SEXP evaluate(const char* code, SEXP env)
 static SEXP note_error(SEXP condition, void* data);
 static SEXP note_message(SEXP condition, void* data);
 
+typedef struct class_check {
+  const char* class;
+  int caught;
+  int inherited;
+} class_check;
+
+/* The handler of an error that is to be of a class, and an rws_error. */
+static SEXP check_class(SEXP condition, void* data)
+{
+  class_check* check = data;
+  check->caught = 1;
+  check->inherited = Rf_inherits(condition, check->class) && Rf_inherits(condition, "rws_error");
+  return R_NilValue;
+}
+
 typedef struct file_call {
   SEXP env;
   const char* path;
@@ -157,15 +172,17 @@ static int sync_failure_fails(void)
       sync_path = call.path;
       fail_sync_call = failure;
       call.committed = -1;
-      int caught = 0;
-      R_tryCatchError(write_with_sync_failure, &call, note_error, &caught);
+      class_check sync = { "rws_io_error", 0, 0 };
+      R_tryCatchError(write_with_sync_failure, &call, check_class, &sync);
+      int caught = sync.caught;
       fail_sync_call = 0;
       sync_path = NULL;
 
       int replaced = failure != 1;
       int calls = replaced ? 2 : 1;
       SEXP written = PROTECT(rws_read(call.path, NULL));
-      if (caught != (failure != 0) || call.committed != replaced ||
+      /* the warning about a directory is R's error once warn = 2 makes it one */
+      if (caught != (failure != 0) || sync.inherited != (failure == 1) || call.committed != replaced ||
           sync_calls != calls || sync_stage != calls || !sync_order_ok ||
           !R_compute_identical(written, replaced ? new_value : old_value, 0))
         failed = 1;
@@ -392,7 +409,8 @@ static SEXP mode_error(SEXP condition, void* data)
 
   SEXP code = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
   SEXP message = PROTECT(Rf_eval(code, R_BaseEnv));
-  call->refused = !strcmp(CHAR(STRING_ELT(message, 0)), expected);
+  call->refused = !strcmp(CHAR(STRING_ELT(message, 0)), expected) &&
+    Rf_inherits(condition, "rws_unsupported_error");
   UNPROTECT(2);
   return R_NilValue;
 }
@@ -486,16 +504,29 @@ static SEXP use_options(void* data)
 }
 
 /* 'expected' is the message of the error that the call is to end with,
-   or "" if it is to succeed. */
+   or "" if it is to succeed. Options without a size are a mistake of the
+   caller's; any other error is of a request that the library lacks. */
 static int options_message_fails(const void* options, SEXP bytes, const char* path, const char* expected)
 {
   options_call call = { options, bytes, path };
   char message[256] = "";
   R_tryCatchError(use_options, &call, note_message, message);
-  if (!strcmp(message, expected))
+  if (strcmp(message, expected)) {
+    printf("FAILED: options gave '%s', not '%s'\n", message, expected);
+    return 1;
+  }
+  if (expected[0] == '\0')
     return 0;
 
-  printf("FAILED: options gave '%s', not '%s'\n", message, expected);
+  int unsized = strstr(expected, "is not set") != NULL;
+  class_check any = { "rws_error", 0, 0 };
+  class_check lacking = { "rws_unsupported_error", 0, 0 };
+  R_tryCatchError(use_options, &call, check_class, &any);
+  R_tryCatchError(use_options, &call, check_class, &lacking);
+  if (any.inherited && lacking.inherited == !unsized)
+    return 0;
+
+  printf("FAILED: the error '%s' is not of the class for it\n", expected);
   return 1;
 }
 
@@ -1517,6 +1548,7 @@ static int null_path_fails(void)
 static const char* const error_classes[] = {
   "rws_corrupt_error",
   "rws_unsupported_error",
+  "rws_unsupported_error",
   "rws_io_error",
   "rws_error"
 };
@@ -1524,30 +1556,18 @@ static const char* const error_classes[] = {
 static SEXP fail_as_class(void* data)
 {
   static const char other[] = "bytes that rws did not write, and more of them than its header has";
-  rws_write_options flags = RWS_WRITE_OPTIONS_INIT;
-  flags.flags = RWS_NO_UNWRAP;
+  rws_write_options write_flags = RWS_WRITE_OPTIONS_INIT;
+  write_flags.flags = RWS_NO_UNWRAP;
+  rws_read_options read_flags = RWS_READ_OPTIONS_INIT;
+  read_flags.flags = RWS_NO_WRAP;
 
   switch (*(int*) data) {
   case 0: return rws_unserialize(other, sizeof(other), NULL);
-  case 1: return rws_serialize(R_NilValue, &flags);
-  case 2: return rws_read("rws-embed-no-such-directory/object.rws", NULL);
-  case 3: rws_save(R_NilValue, "rws-embed-not-written.rws", NULL); break;
+  case 1: return rws_serialize(R_NilValue, &write_flags);
+  case 2: return rws_unserialize(other, sizeof(other), &read_flags);
+  case 3: return rws_read("rws-embed-no-such-directory/object.rws", NULL);
+  case 4: rws_save(R_NilValue, "rws-embed-not-written.rws", NULL); break;
   }
-  return R_NilValue;
-}
-
-typedef struct class_check {
-  const char* class;
-  int caught;
-  int inherited;
-} class_check;
-
-/* The handler of an error that is to be of a class, and an rws_error. */
-static SEXP check_class(SEXP condition, void* data)
-{
-  class_check* check = data;
-  check->caught = 1;
-  check->inherited = Rf_inherits(condition, check->class) && Rf_inherits(condition, "rws_error");
   return R_NilValue;
 }
 
