@@ -144,6 +144,9 @@ load_altrep_library <- function() {
   dir.create(dir)
   stopifnot(file.copy(file.path("suite", "altrep-classes.c"), dir))
 
+  # make is given these paths, and takes a backslash for an escape
+  dir <- normalizePath(dir, winslash = "/")
+
   path <- file.path(dir, paste0("rwstests", .Platform$dynlib.ext))
   args <- c("CMD", "SHLIB", "-o", shQuote(path), shQuote(file.path(dir, "altrep-classes.c")))
   output <- suppressWarnings(system2(file.path(R.home("bin"), "R"), args, stdout = TRUE, stderr = TRUE))

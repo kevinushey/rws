@@ -14,6 +14,7 @@
 #include <Rversion.h>
 #include <R_ext/Altrep.h>
 #include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
 
 #define CLASS_PACKAGE "rws tests"
 
@@ -162,9 +163,9 @@ static const R_CallMethodDef call_methods[] = {
   { NULL, NULL, 0 }
 };
 
-/* What R looks up by the name of the library when it loads it: helper.R
-   builds this file as 'rwstests'. */
-void R_init_rwstests(DllInfo* dll)
+/* What R looks up by the name of the library when it loads it, whatever
+   the compiler was told to hide: helper.R builds this file as 'rwstests'. */
+attribute_visible void R_init_rwstests(DllInfo* dll)
 {
   R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
