@@ -75,9 +75,9 @@ test_that("rws_info() describes a file that this build cannot read like any othe
   saved <- readBin(file, "raw", file.size(file))
   expected <- rws_info(file)
 
-  # Bit 55 is unassigned, and so is every bit of a longer bitmap.
+  # Bit 54 is unassigned, and so is every bit of a longer bitmap.
   for (n in c(7L, 8L, 9L, 255L)) {
-    bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
+    bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x40))
     writeBin(with_bitmap(saved, bits), file)
     expect_identical(rws_info(file), expected)
     expect_error(rws_load(file, new.env()), "unsupported")

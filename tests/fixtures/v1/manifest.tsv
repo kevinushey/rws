@@ -46,5 +46,6 @@ shared-dictionaries.rws	99b72ef	balanced	726738ccfd6d2cce4c5ce45f80ac7f98	One-co
 reference-contexts.rws	99b72ef	compact	aee38625b5956c0a4ebac03211f49eea	A column coded from the context of a payload reference to a key that 24 vectors had taken out of the context history
 column-order.rws	99b72ef	compact	02acb65d24fa1a893614dd31d94505d1	A schedule and delay before the actual value they predict, with the column order restored on read
 timestamps.rws	99b72ef	compact	c65528c9284c3fa487138121a2a2cd88	Fixed-width timestamps in integer seconds
+dates.rws	b977967	compact	1044b75d7d42b52ac0d162883e21c75b	Dates as years and days, with repeats and missing values
 adjacent.rws	99b72ef	compact	b6da02b8a3a9c416b8c501beea3483eb	Adjacent integer columns with corrections, missing counts and differences beyond the signed range
 decimal-prediction.rws	99b72ef	balanced	94cb120cbdbc5dba3b84811de10ba17b	Adjacent prices at scale two with repeated missing values
