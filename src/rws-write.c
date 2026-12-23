@@ -1931,6 +1931,8 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
 }
 
+static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
@@ -1951,16 +1953,18 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      single map to the enclosing selection until its last column, so a
      nested plan cannot replace either its pending or emitted index. */
   bool available = !w->histories.derived || !w->histories.derived->map.rows;
-  SEXP names = w->policy.try_row_maps && available && !w->in_data_table ? frame_names(x, n) : NULL;
+  SEXP owner = table_owner(w, x, elements);
+  SEXP names = w->policy.try_row_maps && available && !w->in_data_table ? frame_names(owner, n) : NULL;
   if (names != NULL) {
     PROTECT(names);
     w->histories.row_maps = true;
     rws_plan_rows(w, names, items, (size_t) n);
   }
-  bool table = w->policy.try_contexts && n >= 2 && is_table(x);
+  bool table = w->policy.try_contexts && n >= 2 && is_table(owner);
   rws_column_order order = { 0 };
-  if (table && w->policy.try_column_order && !w->in_data_table && elements == x && !ALTREP(x) &&
-      (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
+  /* The reader takes an order only for a list with attributes of its own. */
+  if (table && (tag & RWS_FLAG_ATTR) && w->policy.try_column_order && !w->in_data_table && elements == x &&
+      !ALTREP(x) && (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
 
   if (order.end) {
@@ -2943,6 +2947,22 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   w->pending = pending.previous;
   register_data(w, data, twin);
   UNPROTECT(1);
+}
+
+/* What tells whether the list 'x' is a table, and names its columns: 'x', or
+   the wrapper that write_wrapper_data() is writing the data of, as 'x' then
+   has none of the wrapper's attributes. 'elements' as for write_atomic(). */
+static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements)
+{
+  const rws_pending* p = w->pending;
+  if (p == NULL || rws_has_attributes(x))
+    return x;
+
+  if (p->twin == x)
+    p = p->previous;
+  if (p == NULL || p->twin != NULL || TYPEOF(p->object) != VECSXP || !ALTREP(p->object))
+    return x;
+  return R_altrep_data1(p->object) == elements ? p->object : x;
 }
 
 static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
@@ -3999,7 +4019,8 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      that vector, unless they are plain values. Otherwise the wrapper stays
      one, around an item that has the data without them: see
      write_wrapper_data(). That reads back as ALTREP, and the item's
-     encodings do not see the wrapper's dimensions or class.
+     encodings do not see the wrapper's dimensions or class, except that
+     a list is still written as the columns of a table: see table_owner().
 
      A wrapper takes its id after what it wraps, so one reached again while
      that is written could not be referred to, and would be written around
