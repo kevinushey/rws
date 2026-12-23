@@ -24,6 +24,9 @@
 //!   in the C header.
 //! - [`SEXP`] is a type of this crate. It is a pointer to R's `SEXPREC`
 //!   like any other crate's, and can be cast to and from theirs.
+//! - [`rws_version`] and [`rws_format_version`] are the exceptions to the
+//!   above. They need no R: they can be called before the library is
+//!   initialized and from any thread, and they signal no errors.
 //!
 //! ```no_run
 //! # #[cfg(unix)]
@@ -155,9 +158,24 @@ const _: () = assert!(size_of::<rws_read_options>() == 2 * size_of::<c_uint>());
 /// was given.
 pub type rws_lookup_fn = unsafe extern "C" fn(name: *const c_char, data: *mut c_void) -> *mut c_void;
 
+extern "C" {
+    /// The version of the library: major * 10000 + minor * 100 + patch.
+    /// This crate builds the library from its own sources, so it is the
+    /// version of the crate unless the program links another build.
+    ///
+    /// This needs no R: it can be called before the library is
+    /// initialized and from any thread, and it signals no errors.
+    pub fn rws_version() -> c_int;
+
+    /// The newest on-disk format that the library reads and writes.
+    /// As [`rws_version`], this needs no R.
+    pub fn rws_format_version() -> c_int;
+}
+
 extern "C-unwind" {
     /// Initialize the library, finding R's entry points with `lookup`.
-    /// Call this once R is initialized, and before any other function.
+    /// Call this once R is initialized, and before any other function
+    /// that uses R.
     /// Calling it again does nothing.
     pub fn rws_init_with(lookup: rws_lookup_fn, data: *mut c_void);
 

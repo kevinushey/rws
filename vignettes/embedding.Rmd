@@ -19,7 +19,8 @@ platform at run time.
 
 Initialize rws after starting R, with floating-point rounding set to
 nearest. Make all calls on the thread running R. The R package handles
-initialization automatically.
+initialization automatically. Only `rws_version()` and
+`rws_format_version()` don't use R, so neither rule applies to them.
 
 Your application can use fast-math in its own sources. The CMake and
 Cargo builds disable it for rws. If you build the C sources yourself,
@@ -112,6 +113,16 @@ for the fields it doesn't have. A program built with a newer header can
 use an older library, unless it sets a field or a flag that the library
 doesn't have. The call then fails with an R error rather than ignoring
 the request.
+
+To learn which library your program runs with before it makes such a
+call, use `rws_version()`. It returns major × 10000 + minor × 100 +
+patch, so 300 for rws 0.3.0. `rws_format_version()` returns the newest
+file format that the library reads and writes. The `RWS_VERSION` and
+`RWS_FORMAT_VERSION` macros give the same two numbers for the header
+your program was compiled with, so `rws_version() < RWS_VERSION` means
+the library is older than the header. Neither function needs R, so you
+can call both before `rws_init()`, from any thread, and without
+catching R errors.
 
 ### Skip wrappers for one call
 
@@ -206,6 +217,7 @@ that library. For example, on Unix you can pass the handle returned
 by `dlopen()` to this function.
 
 ```c
+#define RWS_NO_R_HEADERS
 #include <rws.h>
 #include <dlfcn.h>
 
@@ -219,6 +231,14 @@ void initialize(void* r_library)
   rws_init_with(lookup, r_library);
 }
 ```
+
+Define `RWS_NO_R_HEADERS` before including `rws.h` if you build your
+program without R's headers. The header then includes none of them and
+declares `SEXP` itself, as R does. It leaves out `rws_init()`, which
+needs one of R's variables.
+
+Leave the macro out of any file that includes R's headers. With both,
+`SEXP` is declared twice, which C11 and C++ allow and C99 doesn't.
 
 ### Link with CMake
 
@@ -235,7 +255,14 @@ own headers, which that compiler does not otherwise accept as C. C++ code
 can include them in any order.
 
 The target is static by default and supplies R's headers and shared
-library when available.
+library when available. With `-DBUILD_SHARED_LIBS=ON` it is a shared
+library that exports the functions of `rws.h` and nothing else. On Linux
+and macOS, the name that your program records for it ends in the part of
+the version that an incompatible change to `rws.h` raises: `librws.so.0.3`
+for rws 0.3.0, and the major version alone from 1.0 on. A DLL has the
+same name in every version. The R package has a copy of the library of
+its own, which it keeps to itself, so a session can load the package next
+to your program's copy of any version.
 [FindR.cmake](https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake)
 uses the R whose home the `R_HOME` CMake variable names, and fails if it
 finds none there. Without that variable, it checks the `R_HOME`

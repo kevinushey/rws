@@ -1,5 +1,11 @@
 PKG_CPPFLAGS = -I../inst/include -DRWS_R_PACKAGE
 
+# The shared object exports R_init_rws() and nothing else. A process that
+# has another copy of the library, of whatever version, would otherwise
+# have this one call into that. R leaves this empty for a compiler that
+# cannot hide symbols.
+PKG_CFLAGS = $(C_VISIBILITY)
+
 # R runs make without a goal, and so the first target here would be the
 # only one built.
 all: $(SHLIB)
