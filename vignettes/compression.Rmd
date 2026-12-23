@@ -174,8 +174,9 @@ identical(rws_unserialize(rws_serialize(priced)), priced)
 ```
 
 Finding the steps again can take many times as long as factoring the
-model matrix did, so saving a workspace with large fits takes longer. The
-search is limited to 64 times the arithmetic of the factorization, and a
+model matrix did, so saving a workspace with large fits takes longer. Most
+of that time goes to trying other values for the scalars of the steps,
+which is limited to 64 times the arithmetic of the factorization. A
 weighted fit or a `glm()` fit with many columns can use all of that: a
 weighted fit of 20,000 rows and 250 columns that `lm()` computed in 0.7
 seconds took 9 seconds to save. Interrupting the save ends the search. Set
