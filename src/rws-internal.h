@@ -1256,7 +1256,15 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
-bool rws_plan_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost);
+bool rws_plan_wide(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t* cost,
+  size_t rival
+);
 void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
 
 typedef struct rws_matrix_plan {
@@ -1371,6 +1379,7 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
    wrappers, which has the attributes that 'x' was given, and NULL
    otherwise. */
 SEXP rws_plain_data(SEXP x);
+bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);

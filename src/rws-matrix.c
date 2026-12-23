@@ -580,15 +580,26 @@ static size_t extend_dictionary(
   return added;
 }
 
-bool rws_plan_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows, size_t* cost)
-{
+bool rws_plan_wide(
+  rws_writer* w,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t rows,
+  size_t* cost,
+  size_t rival
+) {
   size_t columns = n / rows;
   if (!wide_shape(rows, columns, width) || w->policy.try_matrix_rows != RWS_FULL ||
       n * width < RWS_BLOCK_SIZE || columns < 1024)
     return false;
 
-  size_t literal = rws_matrix_cost(w, data, n * width, width);
-  *cost = literal;
+  /* a rival has beaten the literal, which is then not measured again */
+  size_t literal = rival;
+  if (rival == SIZE_MAX) {
+    literal = rws_matrix_cost(w, data, n * width, width);
+    *cost = literal;
+  }
   rws_prediction saved = rws_suspend_prediction(w);
   uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
   size_t size = wide_blocks(w, data, rows, columns, width, block, MEASURE_ROWS, literal);

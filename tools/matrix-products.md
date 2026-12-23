@@ -65,7 +65,8 @@ looks for three things.
   length in the same history, or else a double vector of that length in
   the list that the matrix is an element of, which the product then
   carries. `prcomp()` returns the rotation just before the scores, so it
-  is a key if it has 1,024 elements, and is carried if it has fewer.
+  is a key if it has 1,024 elements, and is carried if it has fewer. A
+  square source can be its own factor.
 - **A center and a scale** are double vectors of the same list with an
   element for each column of the source. Up to four are tried in every
   pairing, starting with neither, since `prcomp()` keeps its standard
@@ -74,7 +75,9 @@ looks for three things.
 
 A vector of the list counts if it is not ALTREP, or is one of R's own
 wrappers around such a vector: `princomp()` returns its loadings in
-one. Nothing in the search runs R code. A list of more than 64 elements
+one. A vector whose class has a [wrapper](../man/rws_wrappers.Rd) does
+not count: the file holds what the wrapper returns of it, and a product
+would carry its values. Nothing in the search runs R code. A list of more than 64 elements
 is not looked at: a fit is a short list, and every matrix of a long one
 would look at all of it.
 
@@ -91,10 +94,10 @@ at next to no cost. For one that passes, the ordinary blocks are
 measured with the predictors they would be written with, and only until
 they exceed what the product writes. A candidate that takes more than
 the blocks is passed over for the next one, which may carry less.
-A product that is found is then the rival of the
-[row dictionaries](matrix-rows.md), as a replayed QR matrix is: scores
-with a few distinct rows can take less as a dictionary of them than a
-product that carries its factor. Then every row is
+A product that is found is then the rival of the wide layout and of
+the [row dictionaries](matrix-rows.md), as a replayed QR matrix is of
+the dictionaries: scores with equal columns or a few distinct rows can
+take less that way than a product that carries its factor. Then every row is
 computed, in bands of at most 1,024 rows, and compared in every bit:
 fused steps first, then steps that round twice. A product replaces the
 matrix only if all of it matches. It carries no corrections, as a

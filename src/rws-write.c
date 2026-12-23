@@ -501,10 +501,11 @@ static rws_layout plan_literal(
   else if (rows && v->kind == RWS_REAL && w->policy.try_qr)
     replay = rws_plan_qr(w, data, n, rows, &cost);
 
-  /* A wide layout competes only with the literal. A matrix that skips
-     or loses that trial can still use a row dictionary. */
+  /* A wide layout competes with the literal or with a product, and is
+     no shape that a QR matrix has. A matrix that skips or loses that
+     trial can still use a row dictionary. */
   if (rows && w->policy.try_matrix_rows) {
-    if (replay == SIZE_MAX && rws_plan_wide(w, data, n, width, rows, &cost))
+    if ((multiplied || replay == SIZE_MAX) && rws_plan_wide(w, data, n, width, rows, &cost, replay))
       return RWS_LAYOUT_WIDE;
     if (rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix))
       return RWS_LAYOUT_MATRIX;
@@ -1769,7 +1770,7 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes);
    its data: see write_custom(). Nothing here may run package code, so a
    class vector that is ALTREP is not looked at, and 'unknown' is the
    answer for it. */
-static bool has_class_wrapper(rws_writer* w, SEXP x, bool unknown)
+bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown)
 {
   /* The class decides, with or without the object bit: see maybe_wrapped(). */
   if (w->wrappers == NULL)
@@ -1803,12 +1804,12 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
       (rws_table_get(&w->table, elements, &id) || rws_table_get(&w->data_written, elements, &id)))
     return true;
   /* Where the class cannot be looked at, keep the pin. */
-  if (has_class_wrapper(w, x, false))
+  if (rws_has_class_wrapper(w, x, false))
     return true;
   for (size_t k = 0; k < i; k++) {
     if (items[k] == x)
       return true;
-    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !has_class_wrapper(w, items[k], true))
+    if ((items[k] == elements || rws_row_column(w, items[k]) == elements) && !rws_has_class_wrapper(w, items[k], true))
       return true;
   }
 
@@ -1917,7 +1918,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
     R_xlen_t rows = XLENGTH(x);
     if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
       return false;
-    if (rws_has_attributes(x) && (has_class_wrapper(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
+    if (rws_has_attributes(x) && (rws_has_class_wrapper(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
   }
   return true;

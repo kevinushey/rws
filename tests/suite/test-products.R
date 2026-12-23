@@ -261,8 +261,10 @@ test_that("a product keeps its own attributes and aliases, and is a literal to w
   expect_true(same_bits(rws_unserialize(bytes), v))
 
   # A callback makes the writer copy the source and the factor, and the
-  # product of the copies is the same.
-  v <- list(x, rotation, base::sum, p)
+  # product of the copies is the same. The list of the product has no
+  # factor that it could carry.
+  long <- matrix(rnorm(1200L), 30L)
+  v <- list(x, long, base::sum, list(reference_product(x, long)))
   bytes <- rws_serialize(v, "compact")
   expect_true(has_product(bytes))
   expect_true(same_bits(rws_unserialize(bytes), v))
@@ -333,7 +335,9 @@ test_that("a matrix that is not the product is written as before", {
   expect_true(has_product(rws_serialize(list(x, list(rotation = rotation[, 1:3], x = p[, 1:3])), "compact")))
   expect_as_before(list(x, rotation[, 1:3], list(x = p[, 1:3])))
 
-  # A data.table's columns are neither a source nor a product.
+  # A data.table's columns are neither a source nor a product, with no
+  # other trial to say that it is one.
+  scope_compression_test(RWS_PRODUCTS = "1")
   table <- structure(list(a = x, b = p), class = c("data.table", "data.frame"), row.names = 1:2)
   plain <- structure(list(a = x, b = p), class = "data.frame", row.names = 1:2)
   expect_false(has_product(rws_serialize(list(rotation, table), "compact")))
@@ -605,6 +609,81 @@ test_that("a matrix of few rows takes a dictionary of them where that is less th
     expect_lte(length(bytes$with), length(bytes$without))
     expect_true(same_bits(rws_unserialize(bytes$with), v))
   }
+})
+
+test_that("a matrix of equal columns takes rows where those are less than a product", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # One column of the source is not zero, and its row of the factor is one
+  # value: 16,384 draws to carry, for columns that are all the same.
+  set.seed(654)
+  x <- matrix(0L, 1024L, 16L)
+  x[, 1L] <- sample.int(2^30, 1024L)
+  factor <- matrix(rnorm(16L * 1024L), 16L)
+  factor[1L, ] <- 1.37
+  scores <- matrix(x[, 1L] * 1.37, 1024L, 1024L)
+  v <- list(x, scores, factor)
+
+  bytes <- with_and_without_products(v, "compact")
+  expect_true(has_feature(bytes$without, "wide"))
+  expect_identical(bytes$with, bytes$without)
+  expect_true(same_bits(rws_unserialize(bytes$with), v))
+})
+
+test_that("a vector whose class has a wrapper is no part of a product", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  set.seed(655)
+  x <- matrix(sample.int(1000L, 1100L * 4L, TRUE), 1100L)
+  rotation <- matrix(rnorm(8L), 4L)
+  center <- structure(runif(4L), class = "rws_kept_out")
+  v <- list(x = x, center = center, rotation = rotation, scores = reference_product(x, rotation, center))
+  expect_true(has_product(rws_serialize(v, "compact")))
+
+  # The file is to hold what the wrapper returns, and not the values that
+  # a product would carry.
+  set_wrapper("rws_kept_out", function(x) "elsewhere", function(x) NULL)
+  on.exit(set_wrapper("rws_kept_out"))
+  bytes <- rws_serialize(v, "compact")
+  expect_false(has_product(bytes))
+  expect_identical(rws_unserialize(bytes), replace(v, "center", list(NULL)))
+
+  kept <- v
+  kept$center <- unclass(center)
+  class(kept$rotation) <- "rws_kept_out"
+  bytes <- rws_serialize(kept, "compact")
+  expect_false(has_product(bytes))
+  expect_identical(rws_unserialize(bytes), replace(kept, "rotation", list(NULL)))
+})
+
+test_that("a square matrix times itself refers to it twice", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # Eight columns are not zero, and a zero adds nothing to a column of
+  # the product.
+  set.seed(656)
+  s <- matrix(0, 1024L, 1024L)
+  s[, sample.int(1024L, 8L)] <- rnorm(8L * 1024L)
+  at <- which(s != 0, arr.ind = TRUE)
+  squared <- matrix(0, 1024L, 1024L)
+  for (k in seq_len(nrow(at))) {
+    l <- at[k, 1L]
+    j <- at[k, 2L]
+    squared[, j] <- squared[, j] + s[l, j] * s[, l]
+  }
+
+  # In a list of its own the square has no factor to carry, and beside
+  # the matrix it carries none.
+  for (v in list(list(s, list(squared)), list(s, squared))) {
+    bytes <- with_and_without_products(v, "compact")
+    expect_true(has_product(bytes$with))
+    expect_lt(length(bytes$with), length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), v))
+  }
+  expect_lte(
+    length(rws_serialize(list(s, squared), "compact")),
+    length(rws_serialize(list(s, list(squared)), "compact"))
+  )
 })
 
 test_that("a list of more than 64 elements is not searched for a factor", {

@@ -240,8 +240,9 @@ static bool same_rows(
    but for the matrix itself: at most 'limit' of them, in order. A list
    that is ALTREP could run code to show its elements, and so could such an
    element, unless it is a wrapper of R's: princomp() returns its loadings
-   in one. */
-static unsigned siblings(const rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
+   in one. A vector whose class has a wrapper is written as what that
+   returns, and the file is to hold nothing else of it. */
+static unsigned siblings(rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
 {
   if (w->filling == NULL || ALTREP(w->filling->list) || XLENGTH(w->filling->list) > RWS_PRODUCT_LIST)
     return 0;
@@ -251,7 +252,8 @@ static unsigned siblings(const rws_writer* w, const double* data, size_t n, cons
   unsigned count = 0;
   for (R_xlen_t i = 0; i < XLENGTH(list) && count < limit; i++) {
     SEXP item = rws_plain_data(items[i]);
-    if (item == NULL || TYPEOF(item) != REALSXP || (size_t) XLENGTH(item) != n)
+    if (item == NULL || TYPEOF(item) != REALSXP || (size_t) XLENGTH(item) != n ||
+        rws_has_class_wrapper(w, items[i], true))
       continue;
 
     const double* values = DATAPTR_RO(item);
@@ -272,10 +274,10 @@ typedef struct candidate {
  * history that have as many elements, newest first, and then the vectors
  * of the list being written that do, which the product has to carry. A
  * rotation is written just before its scores, and is a key unless it is
- * too short for one.
+ * too short for one. A square matrix can be its own factor.
  */
 static unsigned factors(
-  const rws_writer* w,
+  rws_writer* w,
   const rws_source* source,
   const double* data,
   size_t size,
@@ -285,7 +287,7 @@ static unsigned factors(
   unsigned count = 0;
   for (unsigned k = 0; k < h->kept && count < FACTOR_TRIES; k++) {
     const rws_source* key = &h->keys[k];
-    if (key != source && key->width == 8 && whole_key(key) && key->rows == size)
+    if (key->width == 8 && whole_key(key) && key->rows == size)
       found[count++] = (candidate) { (const double*) key->data, (int) k };
   }
 
