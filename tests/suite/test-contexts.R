@@ -110,8 +110,11 @@ test_that("the columns of a table that R wrapped are coded, whatever its attribu
     expect_true(same_bits(out, view))
   }
 
-  # A list inside the wrapper's own attributes is not its data.
-  attr(renamed, "scope") <- list(new.env(parent = emptyenv()), as.list(fixture_contexts()))
+  # A list in the wrapper's attributes is not its data. Without names it
+  # has no attributes either, and more rows make its columns new payloads.
+  other <- unname(as.list(fixture_contexts(4096L)))
+  expect_null(attributes(other))
+  attr(renamed, "scope") <- list(new.env(parent = emptyenv()), other)
   expect_identical(coded_columns(renamed), coded)
 })
 
