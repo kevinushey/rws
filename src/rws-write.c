@@ -2589,19 +2589,22 @@ static bool holds_long_matrix(SEXP x)
    double vector with an element for each of its columns and each of
    'terms': scores beside their rotation, as prcomp() returns them, if a
    matrix of 'rows' by 'terms' is what it was given. Keep in step with
-   siblings() in rws-product.c. */
-static bool holds_product(rws_writer* w, SEXP x, R_xlen_t rows, R_xlen_t terms)
+   siblings() in rws-product.c. Each vector looked at takes one of
+   'steps', and with none left the answer is no. */
+static bool holds_product(rws_writer* w, SEXP x, R_xlen_t rows, R_xlen_t terms, uint64_t* steps)
 {
   const SEXP* items = DATAPTR_RO(x);
   R_xlen_t n = XLENGTH(x);
-  for (R_xlen_t i = 0; i < n; i++) {
+  for (R_xlen_t i = 0; i < n && *steps > 0; i++) {
+    (*steps)--;
     R_xlen_t held_rows, held_columns;
     if (!long_matrix(items[i], REALSXP, &held_rows, &held_columns) || held_rows != rows ||
         held_columns > RWS_PRODUCT_MAX_COLUMNS)
       continue;
 
     /* a product carries only what its list wrote before it */
-    for (R_xlen_t j = 0; j < i; j++) {
+    for (R_xlen_t j = 0; j < i && *steps > 0; j++) {
+      (*steps)--;
       SEXP factor = rws_plain_data(items[j]);
       if (factor != NULL && TYPEOF(factor) == REALSXP &&
           (uint64_t) XLENGTH(factor) == (uint64_t) terms * (uint64_t) held_columns &&
@@ -2611,6 +2614,13 @@ static bool holds_product(rws_writer* w, SEXP x, R_xlen_t rows, R_xlen_t terms)
   }
   return false;
 }
+
+/* The vectors that tables_first() looks at in the lists of a workspace
+   for the matrices they may hold a product of. Every such list is looked
+   at for every matrix, with no look for an interrupt: past this many,
+   which take some tens of milliseconds, the lists that have yet to move
+   stay where their names put them. */
+#define ORDER_STEPS ((uint64_t) 1 << 24)
 
 typedef struct ranked_name {
   R_xlen_t rows;
@@ -2672,9 +2682,13 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
   /* The bindings hold the values, and nothing here runs code that could
      change one. The last matrix that a list could hold a product of, so
      that the list follows each of them. */
-  for (R_xlen_t j = n - 1; n_holders > 0 && j > 0; j--) {
+  uint64_t steps = ORDER_STEPS;
+  for (R_xlen_t j = n - 1; n_holders > 0 && steps > 0 && j > 0; j--) {
     R_xlen_t rows, terms;
     if (ranks[j].value == NULL || !long_matrix(ranks[j].value, INTSXP, &rows, &terms))
+      continue;
+    /* written as what its wrapper returns, which is no source */
+    if (rws_has_class_wrapper(w, ranks[j].value, true))
       continue;
     /* too large for a source: see write_atomic() */
     if ((uint64_t) XLENGTH(ranks[j].value) * (TYPEOF(ranks[j].value) == INTSXP ? 4 : 8) > RWS_DERIVED_KEY_MAX)
@@ -2688,7 +2702,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     R_xlen_t left = 0;
     for (R_xlen_t k = 0; k < n_holders; k++) {
       R_xlen_t i = holders[k];
-      if (!holds_product(w, ranks[i].value, rows, terms)) {
+      if (!holds_product(w, ranks[i].value, rows, terms, &steps)) {
         holders[left++] = i;
         continue;
       }

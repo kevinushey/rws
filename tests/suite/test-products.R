@@ -228,11 +228,26 @@ test_that("a workspace writes a model after the matrix it was fitted to", {
   far <- list2env(c(list(a_fit = ranked, data = x, z_column = column), fillers), parent = baseenv())
   expect_true(has_product(saved_bytes(file, far, "compact")))
 
+  # Nor is a matrix that a wrapper writes as something else.
+  set_wrapper("rws_kept_out", function(x) "elsewhere", function(x) NULL)
+  kept_out <- structure(x + 1L, class = "rws_kept_out")
+  far <- list2env(c(list(a_fit = fit, data = x, f33 = rep(33, 1024L), z_kept = kept_out), fillers), parent = baseenv())
+  expect_true(has_product(saved_bytes(file, far, "compact")))
+
   # Nor is a matrix of over 64 MiB, for a model with a vector of the
   # length that a factor for its 7,000 columns would have.
   ranked$sdev <- numeric(21000L)
   far <- list2env(c(list(a_fit = ranked, data = x, z_large = matrix(0, n, 7000L)), fillers), parent = baseenv())
   expect_true(has_product(saved_bytes(file, far, "compact")))
+
+  # A workspace of many such lists, and many matrices to hold each against,
+  # looks at 2^24 of their vectors, from the last name on, and leaves the
+  # lists it has not come to where their names put them.
+  held <- rep(list(rep(list(matrix(0.5, n, 2L)), 64L)), 120L)
+  sources <- rep(list(matrix(1L, n, 3L)), 120L)
+  crowd <- c(setNames(held, sprintf("m%03d", 1:120)), setNames(sources, sprintf("s%03d", 1:120)))
+  expect_false(has_product(saved_bytes(file, list2env(c(list(a_fit = fit, data = x), crowd), parent = baseenv()), "compact")))
+  expect_true(has_product(saved_bytes(file, list2env(list(a_fit = fit, data = x), parent = baseenv()), "compact")))
 
   # Nor is one column a product, or more than 4,096 of them: a model
   # whose scores are that narrow or that wide is written in the order it

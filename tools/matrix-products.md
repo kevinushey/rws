@@ -125,10 +125,15 @@ holds a double matrix after a double vector that could be its factor,
 for a top-level matrix with as many rows, is written right behind that
 matrix. Both matrices have at least two columns, as a source and a
 product do. Nothing else moves, and `rws_load()` returns the names in the
-order it always did. With `RWS_PRODUCTS=0` the order is the one it was.
+order it always did. With `RWS_PRODUCTS=0`, and in the modes that do
+not search, the order is the one it was.
 Only lists of at most 64 elements that hold a double matrix of 1,024
 rows or more are held against the matrices, so the look costs a
-workspace of many variables next to nothing.
+workspace of many variables next to nothing. A matrix whose class has a
+wrapper is no source, as a vector with one is no factor. A workspace of
+many such lists and many matrices looks at 2^24 of their vectors, from
+the last name on, and leaves the lists it has not come to in the order
+of their names.
 
 Inside a list, `rws_write()` and `rws_serialize()` keep the order of the
 elements, so the data has to come before the fit.
@@ -184,8 +189,9 @@ is none from then on.
 The writer's trial takes scratch space for one band of the result and
 the working space: at most 2 MiB, for a result of 4,096 columns, and
 32 KiB. Peak resident memory of a
-fresh R process that builds and saves the digits workspace stayed at
-439 MiB in balanced mode, and that of one that loads it at 221 MiB.
+fresh R process that builds and saves the digits workspace in compact
+mode stayed at 462 MiB, and that of one that loads it went from 222 to
+223 MiB.
 
 ## What it does not find
 
@@ -217,24 +223,23 @@ fresh R process that builds and saves the digits workspace stayed at
 
 ## Measurements
 
-Main at `e0632a9c` and this trial, alternated in one process by
+Main at `cab96e49` and this trial, alternated in one process by
 `tools/compare-builds.R` on Apple silicon (M4 Pro) with R 4.6.1 and its
 own BLAS. Times are the fastest of seven runs in milliseconds.
 
-Of the 29 workspaces of `tools/workspaces.R`, digits changes. The other
-28 keep their bytes in both modes, and the round trip of each is
-identical. rna_seq also has a `prcomp()` fit, of 8 samples by 22,369
-genes: its scores are 8 by 8, and its 1.4 MB are the rotation.
+Of the 29 workspaces of `tools/workspaces.R`, digits changes in compact
+mode. The other 28 keep their bytes there, all 29 keep them in balanced
+mode, and the round trip of each is identical. rna_seq also has a
+`prcomp()` fit, of 8 samples by 22,369 genes: its scores are 8 by 8, and
+its 1.4 MB are the rotation.
 
-| Mode | Before | After | Saved | Save ms | Load ms |
+| digits | Before | After | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced | 10,331,247 | 7,517,880 | 27.2% | 127 → 153 | 35 → 60 |
-| Compact | 8,925,159 | 6,111,752 | 31.5% | 346 → 368 | 16 → 43 |
+| Compact | 8,925,160 | 6,111,752 | 31.5% | 345 → 369 | 16 → 42 |
 
 The script writes one list for both builds, in the order of the newer
 one. The files that each build's `rws_save()` wrote of the workspace,
-each in its own order, went from 10,328,645 to 7,515,280 bytes in
-balanced mode and from 8,922,558 to 6,109,152 in compact mode.
+each in its own order, went from 8,922,558 to 6,109,152 bytes.
 
 `pca$x` is 8,000 by 50, from 784 columns of pixels: 314 million steps,
 which take 25 ms. `prcomp()` itself took 7.6 seconds.
@@ -242,21 +247,35 @@ which take 25 ms. `prcomp()` itself took 7.6 seconds.
 Against the limits of the [scorecard](codec-scorecard.md), over all 29
 workspaces:
 
-| Mode | Saved | Cost (ms/MiB) | Save p95 | Load |
-| --- | ---: | ---: | ---: | ---: |
-| Balanced | 1.47% | 14.9 | 2.7% | 2.4% |
-| Compact | 1.80% | −26.4 | 1.1% | −0.6% |
+| Mode | Saved | Cost (ms/MiB) | Save p95 | Load | Limits |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Compact | 1.80% | 29.1 | 1.9% | 2.6% | 250 ms/MiB, 5%, 25% |
+| Balanced | none | | 1.6% | 0.0% | |
 
 The cost is the extra time of one save and one load of every workspace
-for each MiB saved, and the save is the 95th percentile over the 28
+for each MiB saved, and the save is the 95th percentile over the
 workspaces that keep their bytes, which do nothing new past a look at
-the keys of the history: both include the noise of 58 measurements.
-Only digits has work to do: 19 and 18 ms for each MiB it saves, half of
-it in the save and half in the load. Its load takes 25 to 27 ms longer,
-which is the product: 72% of what it took in balanced mode, and 168% in
-compact mode. Balanced mode stays within its limits of 25 ms/MiB, 3%
-and 5%, with less room than compact mode has. Earlier runs gave 21.8
-and 14.0 ms/MiB, and 19.4 and 3.8.
+the keys of the history: both include the noise of 58 measurements,
+and balanced mode has only that. Digits alone costs 19 ms for each MiB
+it saves, half of it in the save and half in the load.
+
+### Why balanced mode does not search
+
+A run of an earlier build of this trial (`2e1dc05b`, against main at
+`e0632a9c`), which searched in both modes and ordered a workspace for a
+product in both, gave for digits in balanced mode:
+
+| digits | Before | After | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Balanced, searching | 10,331,247 | 7,517,880 | 27.2% | 127 → 153 | 35 → 60 |
+
+Over the 29 workspaces that was 1.47% saved at 14.9 ms/MiB, 21.8 and
+19.4 in two earlier runs, with a save percentile of 2.7% and loads 2.4%
+longer, against limits of 25 ms/MiB, 3% and 5%. The 19 ms/MiB of the one
+workspace with a product leave little room under 25, and its load took
+72% longer, for a kind of fit that few workspaces have. Compact mode
+allows 250 ms/MiB and loads 25% longer. `RWS_PRODUCTS=1` gives balanced
+mode the search and the order.
 
 Other fits, as a list of the data and the fit. The data is 8,000 by 100
 doubles of eight factors and noise unless the row says otherwise.
@@ -272,8 +291,9 @@ Compact mode, fastest of nine:
 | 8,000 by 40 integer counts | 2,472,200 | 193,858 | 92.2% | 13 → 11 | 1.1 → 1.6 |
 | 200,000 by 10 doubles | 28,241,273 | 14,122,145 | 50.0% | 46 → 28 | 8.8 → 7.8 |
 
-Balanced mode wrote the same bytes to within 100, and its saves took
-from 5 ms less to 4 ms more. The scores of `princomp(x)` and of
+Balanced mode with `RWS_PRODUCTS=1` wrote the same bytes to within 100,
+and its saves took from 5 ms less to 4 ms more. The scores of
+`princomp(x)` and of
 `princomp(x, cor = TRUE)` on 4,000 by 40 decimals took a list of the
 data and the fit from 1,408,656 to 272,890 bytes and from 1,402,619 to
 273,459.
@@ -281,16 +301,16 @@ data and the fit from 1,408,656 to 272,890 bytes and from 1,402,619 to
 Every double matrix of 1,024 rows or more pays for the search. A list
 of that data, a 100 by 20 matrix and 30 matrices of 8,000 by 20:
 
-| Matrices | Bytes | Balanced save ms | Compact save ms |
+| Matrices | Bytes | Compact save ms | Balanced save ms, searching |
 | --- | ---: | ---: | ---: |
-| Unrelated normal draws | 39,615,101 | 38 → 39 | 86 → 83 |
-| The product of the first two, with its last element changed | 6,866,150 | 51 → 107 | 88 → 145 |
+| Unrelated normal draws | 39,615,101 | 86 → 83 | 38 → 39 |
+| The product of the first two, with its last element changed | 6,866,150 | 88 → 145 | 51 → 107 |
 
 Unrelated matrices fail in two columns of their first 16 rows. Five
 square ones of 1,024 rows after four vectors of 1,024 elements, where
 each matrix could be the source and the factor of every later one with
-any of the vectors as a center and a scale, took 26 → 36 ms in balanced
-mode and 267 → 278 in compact mode.
+any of the vectors as a center and a scale, took 267 → 278 ms in
+compact mode, and 26 → 36 in balanced mode with the search.
 
 Near misses cost more. The matrices of the second row match until the
 last row, so each is computed whole and then written as it was: 1.9 ms
