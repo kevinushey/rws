@@ -306,6 +306,11 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(lookup_rows_skipped) \
   X(sorted_rows) \
   X(qr_steps) \
+  X(glm_product) \
+  X(glm_weights) \
+  X(glm_fitted) \
+  X(glm_residuals) \
+  X(glm_corrections) \
   X(contexts) \
   X(context_steps) \
   X(context_differences) \

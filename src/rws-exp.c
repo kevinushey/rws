@@ -59,6 +59,11 @@ SOFTWARE.
 
 #include "rws-internal.h"
 
+/* as in rws-qr.c: no sum or product here may be regrouped */
+#if defined(__clang__) && __clang_major__ >= 13
+# pragma clang fp reassociate(off)
+#endif
+
 #if defined(__clang__)
 # pragma clang fp contract(off)
 #elif defined(_MSC_VER)

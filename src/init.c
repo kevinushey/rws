@@ -297,6 +297,27 @@ static SEXP r_rws_qr_fma(SEXP x, SEXP y, SEXP z)
   return out;
 }
 
+/* exp() of each element as a reader of a glm() fit computes it: see
+   src/rws-exp.c. */
+static SEXP r_rws_exp(SEXP x)
+{
+  if (TYPEOF(x) != REALSXP)
+    Rf_error("'x' must be a double vector");
+
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
+  for (R_xlen_t i = 0; i < XLENGTH(x); i++)
+    REAL(out)[i] = rws_exp(REAL(x)[i]);
+  UNPROTECT(1);
+  return out;
+}
+
+/* Whether this build computes that exp() exactly now, and so writes and
+   reads the vectors of a fit that need it. */
+static SEXP r_rws_exp_exact(void)
+{
+  return Rf_ScalarLogical(rws_exp_exact());
+}
+
 /* The names of the internals of R's that rws can do without. */
 static SEXP r_rws_optional_internals(void)
 {
@@ -816,6 +837,23 @@ static SEXP r_rws_compact_trials(SEXP object)
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
 }
 
+/* How many vectors of each kind rws_serialize() computes from the rest of
+   a glm() fit, and how many of their elements it writes as they are; see
+   src/rws-glm.c. */
+static SEXP r_rws_glm_records(SEXP object, SEXP compress)
+{
+  rws_diagnostics stats = { 0 };
+  collect_diagnostics(object, as_compression(compress), &stats);
+  const diagnostic records[] = {
+    { "product", stats.values[RWS_STAT_glm_product] },
+    { "weights", stats.values[RWS_STAT_glm_weights] },
+    { "fitted", stats.values[RWS_STAT_glm_fitted] },
+    { "residuals", stats.values[RWS_STAT_glm_residuals] },
+    { "corrections", stats.values[RWS_STAT_glm_corrections] }
+  };
+  return named_diagnostics(records, sizeof(records) / sizeof(records[0]));
+}
+
 static SEXP r_rws_diagnostics(SEXP object)
 {
   rws_diagnostics stats = { 0 };
@@ -1096,6 +1134,9 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_qr_exact", (DL_FUNC) &r_rws_qr_exact, 0 },
   { "r_rws_qr_test_machine", (DL_FUNC) &r_rws_qr_test_machine, 1 },
   { "r_rws_qr_fma", (DL_FUNC) &r_rws_qr_fma, 3 },
+  { "r_rws_exp", (DL_FUNC) &r_rws_exp, 1 },
+  { "r_rws_exp_exact", (DL_FUNC) &r_rws_exp_exact, 0 },
+  { "r_rws_glm_records", (DL_FUNC) &r_rws_glm_records, 2 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },

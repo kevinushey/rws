@@ -231,6 +231,27 @@ test_that("only an attributed list can carry two nonempty spans in its column or
     expect_error(rws_unserialize(bad), "invalid column order")
 })
 
+test_that("a vector computed from a fit requires its feature and a double vector in a list", {
+  skip_if_not(packs_decimals())
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "glm")
+  marker <- as.raw(c(240, rep(255, 8), 1))
+  predictors <- c(as.raw(c(17, 2, 13, 2)), writeBin(c(1, 2), raw()))
+  object <- function(tag = 13, before = predictors) {
+    # The fitted values of the identity link: two of them, from the
+    # element at position 0, without corrections, and their hash.
+    record <- c(as.raw(tag), marker, as.raw(c(2, 2, 0, 0, 0)), .Call(rws:::r_rws_qr_hash, c(1, 2)))
+    data <- c(before, record, as.raw(31))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  bytes <- object()
+  expect_identical(rws_unserialize(bytes), list(c(1, 2), c(1, 2)))
+  unmarked <- redigest(set_features(bytes, "glm", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "invalid glm vector")
+  for (tag in c(12, 14, 0x8c))
+    expect_error(rws_unserialize(object(tag)), "invalid")
+  expect_error(rws_unserialize(object(before = raw())), "invalid glm vector")
+})
+
 test_that("a timestamp marker requires its feature and a plain integer item", {
   header <- set_features(file_header(rws_serialize(1L, "compact")), "timestamps")
   marker <- as.raw(c(242, rep(255, 8), 1))

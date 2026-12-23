@@ -4,6 +4,11 @@
 
 #include "rws-internal.h"
 
+/* as in rws-qr.c: no sum or product here may be regrouped */
+#if defined(__clang__) && __clang_major__ >= 13
+# pragma clang fp reassociate(off)
+#endif
+
 /*
  * Four vectors of a glm() fit, computed from other elements of its list.
  *
@@ -429,6 +434,29 @@ static void find_qr(rws_writer* w, SEXP qr, rws_glm* fit)
     fit->pivot = elements(w, pivot, INTSXP, (size_t) columns);
 }
 
+/* The link function that gives the most of the leading elements, or
+   RWS_LINKS if none gives most of them. */
+static unsigned find_link(glm_source* s, const double* data, size_t n)
+{
+  size_t sample = n < LINK_SAMPLE ? n : LINK_SAMPLE;
+  unsigned best = RWS_LINKS;
+  size_t fewest = sample / CORRECTION_SHARE;
+  for (unsigned link = 0; link < RWS_LINKS; link++) {
+    s->link = link;
+    if (!exact(s))
+      continue;
+
+    size_t wrong = differing(s, data, sample, fewest);
+    if (wrong <= fewest) {
+      best = link;
+      fewest = wrong == 0 ? 0 : wrong - 1;
+      if (wrong == 0)
+        break;
+    }
+  }
+  return best;
+}
+
 bool rws_glm_find(
   rws_writer* w,
   SEXP x,
@@ -499,6 +527,20 @@ bool rws_glm_find(
     fit->residuals = elements(w, items[at[RESIDUALS]], REALSXP, rows);
     fit->residuals_at = (unsigned) at[RESIDUALS];
   }
+
+  /* Not with a link function that this file does not have, for which the
+     order of the list is then left as it is. */
+  glm_source source = { .eta = fit->eta };
+  if (fit->counts)
+    source.counts = fit->response;
+  else
+    source.response = fit->response;
+  source.kind = RWS_GLM_FITTED;
+  if (fit->fitted != NULL && find_link(&source, fit->fitted, rows) == RWS_LINKS)
+    fit->fitted = NULL;
+  source.kind = RWS_GLM_RESIDUALS;
+  if (fit->residuals != NULL && find_link(&source, fit->residuals, rows) == RWS_LINKS)
+    fit->residuals = NULL;
 
   /* The fitted values and the residuals are written after what they are
      computed from. In a fit they come before it, next to one another:
@@ -606,29 +648,6 @@ void rws_glm_written(rws_writer* w, const void* data, size_t n)
     fit->response_written = true;
     fit->response_hash = rws_hash_bytes(data, response_size(fit));
   }
-}
-
-/* The link function that gives the most of the leading elements, or
-   RWS_LINKS if none gives most of them. */
-static unsigned find_link(glm_source* s, const double* data, size_t n)
-{
-  size_t sample = n < LINK_SAMPLE ? n : LINK_SAMPLE;
-  unsigned best = RWS_LINKS;
-  size_t fewest = sample / CORRECTION_SHARE;
-  for (unsigned link = 0; link < RWS_LINKS; link++) {
-    s->link = link;
-    if (!exact(s))
-      continue;
-
-    size_t wrong = differing(s, data, sample, fewest);
-    if (wrong <= fewest) {
-      best = link;
-      fewest = wrong == 0 ? 0 : wrong - 1;
-      if (wrong == 0)
-        break;
-    }
-  }
-  return best;
 }
 
 /* What computes 'data', the element that the fit's list is writing, from
@@ -767,6 +786,16 @@ void rws_write_glm(rws_writer* w, const double* data, size_t n)
   }
   if (wrong != fit->planned_wrong)
     rws_error("rws: internal error: a vector of a model changed while it was written");
+  if (w->stats != NULL) {
+    static const unsigned records[RWS_GLM_KINDS] = {
+      [RWS_GLM_PRODUCT] = RWS_STAT_glm_product,
+      [RWS_GLM_WEIGHTS] = RWS_STAT_glm_weights,
+      [RWS_GLM_FITTED] = RWS_STAT_glm_fitted,
+      [RWS_GLM_RESIDUALS] = RWS_STAT_glm_residuals
+    };
+    w->stats->values[records[source.kind]]++;
+    w->stats->values[RWS_STAT_glm_corrections] += (double) wrong;
+  }
 
   /* as a reader gives up what it kept: see rws_read_glm() */
   if (source.kind == RWS_GLM_PRODUCT) {

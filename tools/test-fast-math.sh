@@ -29,6 +29,11 @@ clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-filter.c -o "$dir/re
 # covers what they do to the steps of a QR replay.
 clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
   -c src/rws-qr.c -o "$dir/regrouped.o"
+# nor what they do to the vectors that are computed from a glm() fit
+clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
+  -c src/rws-glm.c -o "$dir/regrouped-glm.o"
+clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
+  -c src/rws-exp.c -o "$dir/regrouped-exp.o"
 helper="$PWD/tests/suite/helper.R"
 fixtures="$PWD/tests/fixtures/values.R"
 exports="$PWD/tests/embed/check-exports.cmake"
@@ -65,6 +70,19 @@ saveRDS(fit, "qr.rds")
 bytes <- readBin("qr.rws", "raw", file.size("qr.rws"))
 stopifnot(ncol(fit) == 5, all_replayed(bytes, nrow(fit), ncol(fit)))
 stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE))
+
+# Fits whose vectors a reader computes: with the links that only divide,
+# from R's arithmetic, and with those that take an exponential, as
+# glm.fit() computed them here.
+fits <- c(fixture_glm(), fixture_glm_native())
+saveRDS(fits, "glm.rds")
+.Call(calls$r_rws_write, fits, "glm.rws", "compact", TRUE)
+bytes <- readBin("glm.rws", "raw", file.size("glm.rws"))
+stopifnot(has_feature(bytes, "glm"), has_feature(bytes, "column_order"))
+stopifnot(identical(.Call(calls$r_rws_read, "glm.rws", TRUE), fits, num.eq = FALSE))
+records <- .Call(calls$r_rws_glm_records, fits, "compact")
+stopifnot(records[c("product", "weights", "fitted", "residuals")] > 0)
+saveRDS(records, "glm-records.rds")
 RS
 
 mkdir reciprocal
@@ -83,8 +101,8 @@ if (is.character(dll)) {
 RS
 
 mkdir regrouped
-R CMD SHLIB -o regrouped/rws.so init.o regrouped.o librws.a
-Rscript --vanilla - "$helper" <<'RS'
+R CMD SHLIB -o regrouped/rws.so init.o regrouped.o regrouped-glm.o regrouped-exp.o librws.a
+Rscript --vanilla - "$helper" "$fixtures" <<'RS'
 # Clang may regroup the sums and products of rws-qr.c. The file turns that
 # off for itself, so a replayed matrix comes back to the bit: the one that
 # the build above wrote, and the one that this build writes, which is
@@ -97,4 +115,16 @@ stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE
 bytes <- readBin("regrouped.rws", "raw", file.size("regrouped.rws"))
 stopifnot(all_replayed(bytes, nrow(fit), ncol(fit)))
 stopifnot(identical(.Call(calls$r_rws_read, "regrouped.rws", TRUE), fit, num.eq = FALSE))
+
+# rws-glm.c and rws-exp.c turn the regrouping off as well: the vectors of
+# the fits come back to the bit, and this build computes the same ones
+# with as many corrections. The fits are made again, as a file of R's has
+# a copy of a vector for each list that shared it.
+source(commandArgs(TRUE)[2])
+fits <- c(fixture_glm(), fixture_glm_native())
+stopifnot(identical(fits, readRDS("glm.rds"), num.eq = FALSE))
+stopifnot(identical(.Call(calls$r_rws_read, "glm.rws", TRUE), fits, num.eq = FALSE))
+stopifnot(identical(.Call(calls$r_rws_glm_records, fits, "compact"), readRDS("glm-records.rds")))
+.Call(calls$r_rws_write, fits, "regrouped-glm.rws", "compact", TRUE)
+stopifnot(identical(.Call(calls$r_rws_read, "regrouped-glm.rws", TRUE), fits, num.eq = FALSE))
 RS

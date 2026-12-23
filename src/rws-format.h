@@ -463,7 +463,9 @@ enum {
  *
  *   for RWS_GLM_FITTED and RWS_GLM_RESIDUALS, a byte of RWS_LINK_* and
  *     the position in the list being read of its linear predictors, as a
- *     varint; for RWS_GLM_RESIDUALS, the position of the response too
+ *     varint; for RWS_GLM_RESIDUALS, the position of the response too.
+ *     Each is a vector of that length that the list has by then: of
+ *     doubles, or for the response of doubles or integers
  *   a varint count of corrections and, for each, the varint distance in
  *     elements from the one before it (from the first element for the
  *     first) and the 8 bytes of the element
