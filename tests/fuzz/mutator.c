@@ -317,22 +317,27 @@ typedef struct target {
   size_t first; /* where the stream's first block starts */
 } target;
 
-/* Which of the blocks that can be rewritten to take: one at random, each
-   as likely as another, or with no 'random' the one at 'index'. */
+/* Which block to take: one of those that can be rewritten at random, each
+   as likely as another, or with no 'random' the one at 'index' of those
+   that hold no others, whether it can be rewritten or not. */
 typedef struct choice {
   uint64_t* random;
   size_t index;
-  size_t seen;
+  size_t found; /* blocks that hold no others */
+  size_t seen;  /* those of them that can be rewritten */
   target chosen;
 } choice;
 
 static void offer(const block* b, const block* holder, choice* c)
 {
-  if (!can_rewrite(b))
-    return;
+  bool take = c->found++ == c->index;
+  if (c->random != NULL) {
+    if (!can_rewrite(b))
+      return;
+    take = next_random(c->random) % (c->seen + 1) == 0;
+    c->seen++;
+  }
 
-  bool take = c->random != NULL ? next_random(c->random) % (c->seen + 1) == 0 : c->seen == c->index;
-  c->seen++;
   if (take) {
     c->chosen.b = *b;
     c->chosen.inside = holder != NULL;
@@ -341,10 +346,11 @@ static void offer(const block* b, const block* holder, choice* c)
   }
 }
 
-/* Offers each block of the stream that can be rewritten, and returns
+/* Offers each block of the stream that holds no others, and returns
    whether the blocks were found up to the digest, where they end. */
 static bool find_blocks(const uint8_t* data, size_t size, choice* c)
 {
+  c->found = 0;
   c->seen = 0;
   if (size < RWS_DIGEST_SIZE)
     return false;
@@ -355,6 +361,7 @@ static bool find_blocks(const uint8_t* data, size_t size, choice* c)
     return false;
 
   c->chosen.first = pos;
+  bool all = true;
   block b;
   while (pos < end && parse_block(data, end, pos, &b)) {
     size_t inner;
@@ -364,12 +371,13 @@ static bool find_blocks(const uint8_t* data, size_t size, choice* c)
         offer(&held, &b, c);
         inner = held.end;
       }
+      all = all && inner == b.end;
     } else {
       offer(&b, NULL, c);
     }
     pos = b.end;
   }
-  return pos == end;
+  return all && pos == end;
 }
 
 /* The most that Zstandard makes of a block's bytes, with room to spare. */
@@ -551,6 +559,10 @@ static size_t rewrite_whole(const uint8_t* data, const block* b, uint64_t* rando
  * One time in four, and whenever there are no frames to find, mutate the
  * bytes that are not compressed instead. Neither changes a length that
  * the block's own header gives.
+ *
+ * Packed elements are stored without a byte count, in as many bytes as
+ * their packing says, so no frames are looked for in those: bytes that
+ * happen to end like a frame could not be given another length.
  */
 static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* random)
 {
@@ -558,7 +570,8 @@ static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* rand
   size_t length = b->end - b->data;
   size_t at = 0;
   size_t n = 0;
-  bool framed = find_frames(stored, length, &at, &n);
+  bool counted = b->codec != RWS_CODEC_STORED || b->layout == SIZED;
+  bool framed = counted && find_frames(stored, length, &at, &n);
 
   size_t plain = framed ? at : b->codec == RWS_CODEC_STORED ? length : 0;
   if (plain != 0 && (!framed || next_random(random) % 4 == 0)) {
@@ -589,13 +602,13 @@ static uint8_t window[RWS_PREFIX_SIZE + RWS_BLOCK_SIZE];
  * The 'length' bytes that a prefix block at 'limit' refers to, as
  * rws_read_block_data() in src/rws-decompress.c keeps them: the end of
  * what the unfiltered blocks before it decode to, back to the last one
- * shorter than RWS_PREFIX_MIN_SIZE. NULL if they are not known, which
- * they are not after a block of a codec that this does not decode.
+ * shorter than RWS_PREFIX_MIN_SIZE. NULL if they are not all known. A
+ * block of a codec that this does not decode leaves nothing known, and
+ * the blocks after it are known again.
  */
 static const uint8_t* prefix_before(const uint8_t* data, size_t pos, size_t limit, size_t length)
 {
   size_t kept = 0;
-  bool known = true;
   block b;
   while (pos < limit && parse_block(data, limit, pos, &b)) {
     pos = b.end;
@@ -604,26 +617,24 @@ static const uint8_t* prefix_before(const uint8_t* data, size_t pos, size_t limi
 
     if (b.size < RWS_PREFIX_MIN_SIZE) {
       kept = 0;
-      known = true;
       continue;
     }
-    if (!known)
-      continue;
 
     uint8_t* dest = window + kept;
     const uint8_t* stored = data + b.data;
     size_t stored_size = b.end - b.data;
     uint32_t back;
+    bool known = false;
     switch (b.codec) {
     case RWS_CODEC_STORED:
       memcpy(dest, stored, b.size);
+      known = true;
       break;
     case RWS_CODEC_ZSTD:
       known = rws_zstd_decompress(decoder, stored, stored_size, dest, b.size);
       break;
     case RWS_CODEC_PREFIX:
-      known = stored_size > sizeof(back);
-      if (known) {
+      if (stored_size > sizeof(back)) {
         memcpy(&back, stored, sizeof(back));
         known = back <= kept &&
                 rws_zstd_unprefix(
@@ -638,11 +649,12 @@ static const uint8_t* prefix_before(const uint8_t* data, size_t pos, size_t limi
       }
       break;
     default:
-      known = false;
       break;
     }
-    if (!known)
+    if (!known) {
+      kept = 0;
       continue;
+    }
 
     kept += b.size;
     if (kept > RWS_PREFIX_SIZE) {
@@ -651,7 +663,7 @@ static const uint8_t* prefix_before(const uint8_t* data, size_t pos, size_t limi
     }
   }
 
-  return pos == limit && known && length <= kept ? window + kept - length : NULL;
+  return pos == limit && length <= kept ? window + kept - length : NULL;
 }
 
 /*
@@ -781,7 +793,7 @@ size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int
   uint64_t random = seed;
   size_t mutated = 0;
   if (next_random(&random) % 2 == 0) {
-    choice c = { &random, 0, 0, { 0 } };
+    choice c = { &random, 0, 0, 0, { 0 } };
     find_blocks(data, size, &c);
     if (c.seen > 0)
       mutated = rewrite_block(data, size, max_size, &c.chosen, &random);
@@ -795,19 +807,29 @@ size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int
 
 size_t rws_fuzz_blocks(const uint8_t* data, size_t size, bool* all)
 {
-  choice c = { NULL, SIZE_MAX, 0, { 0 } };
+  choice c = { NULL, SIZE_MAX, 0, 0, { 0 } };
   *all = find_blocks(data, size, &c);
-  return c.seen;
+  return c.found;
 }
 
-size_t rws_fuzz_rewrite(uint8_t* data, size_t size, size_t max_size, size_t index, unsigned int seed, uint8_t* method)
-{
+size_t rws_fuzz_rewrite(
+  uint8_t* data,
+  size_t size,
+  size_t max_size,
+  size_t index,
+  unsigned int seed,
+  rws_fuzz_block* found
+) {
   uint64_t random = seed;
-  choice c = { NULL, index, 0, { 0 } };
+  choice c = { NULL, index, 0, 0, { 0 } };
   find_blocks(data, size, &c);
-  if (index >= c.seen)
+  if (index >= c.found)
     return 0;
-  *method = c.chosen.b.method;
+
+  const block* b = &c.chosen.b;
+  *found = (rws_fuzz_block) { b->method, b->data, b->end - b->data, b->filtered };
+  if (!can_rewrite(b))
+    return 0;
 
   size_t rewritten_size = rewrite_block(data, size, max_size, &c.chosen, &random);
   if (rewritten_size != 0)

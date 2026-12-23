@@ -97,7 +97,8 @@ enum { OUTSIDE = -1, LEAF = -1, SHORTEST = 0 };
  * hex and string-planes codecs do: that many bytes as they are, and then
  * 'frames' Zstandard frames, which together decode to 'size' bytes of its
  * own. What the block itself would decode to is 'decoded', which nothing
- * here decodes it to.
+ * here decodes it to. Packed elements are stored without a byte count, in
+ * 'head' bytes in all: a frame at the end of those is not one to rewrite.
  */
 typedef struct spec {
   uint8_t method;
@@ -112,6 +113,9 @@ typedef struct spec {
 
 /* How many bytes of the block before it a prefix block names. */
 #define PREFIX_LENGTH 4096
+
+/* The bits that each element of the packed block is stored in. */
+#define PACKED_BITS 8
 
 static const spec specs[] = {
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 4096, OUTSIDE, LEAF, 0, 0, 0, 0 },
@@ -161,6 +165,13 @@ static const spec specs[] = {
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_HEX), 512, OUTSIDE, LEAF, 0, 8 + 16, 1, 4096 },
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_STRING_PLANES), 4096, OUTSIDE, LEAF, 0, 1, 1, 4096 },
   { METHOD(RWS_FILTER_SHUFFLE8, RWS_CODEC_ZSTD), 1024, OUTSIDE, LEAF, 0, 0, 0, 0 },
+  /* A prefix block that names the block before it alone. What the hex
+     and string-planes blocks further back decode to is not known to the
+     mutator, and it does not need it. */
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 4096, OUTSIDE, LEAF, 0, 0, 0, 0 },
+  { METHOD(RWS_FILTER_NONE, RWS_CODEC_PREFIX), 4096, OUTSIDE, LEAF, 0, 0, 0, 0 },
+  /* 1024 elements packed in a byte each, whose bytes end like a frame. */
+  { METHOD(RWS_FILTER_PACK4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 4096 / 4 * PACKED_BITS / 8, 1, 4096 },
 };
 
 enum { BLOCKS = sizeof(specs) / sizeof(specs[0]) };
@@ -189,6 +200,11 @@ static bool is_prefixed(int b)
   return (specs[b].method & RWS_CODEC_MASK) == RWS_CODEC_PREFIX;
 }
 
+static bool is_packed(int b)
+{
+  return specs[b].method >> 4 == RWS_FILTER_PACK4;
+}
+
 static uint8_t head_byte(size_t i)
 {
   return (uint8_t) (0xb0 + i % 16);
@@ -210,23 +226,34 @@ static size_t write_leaf(uint8_t* out, int b)
   uint8_t encoded[4096 + 64];
   size_t m = 0;
   if (s->head != 0) {
-    /* bytes of its own, and then its frames */
-    for (size_t i = 0; i < s->head; i++)
-      encoded[m++] = head_byte(i);
+    uint8_t frames[4096 + 64];
+    size_t framed = 0;
     for (int k = 0; k < s->frames; k++) {
       size_t part = s->size / (size_t) s->frames;
       const uint8_t* from = payloads[b] + (size_t) k * part;
-      size_t frame = rws_zstd_compress(encoder, from, part, encoded + m, sizeof(encoded) - m);
+      size_t frame = rws_zstd_compress(encoder, from, part, frames + framed, sizeof(frames) - framed);
       if (frame == 0)
         cannot_write(b);
-      m += frame;
+      framed += frame;
     }
+
+    /* bytes of its own, and then its frames */
+    size_t own = is_packed(b) ? s->head - framed : s->head;
+    for (size_t i = 0; i < own; i++)
+      encoded[m++] = head_byte(i);
+    memcpy(encoded + m, frames, framed);
+    m += framed;
     if (m >= s->decoded)
       cannot_write(b);
 
     size_t n = put_varint(out, s->decoded);
     out[n++] = s->method;
-    n += put_varint(out + n, m);
+    if (is_packed(b)) {
+      out[n++] = PACKED_BITS;
+      n += put_varint(out + n, 0);
+    } else {
+      n += put_varint(out + n, m);
+    }
     memcpy(out + n, encoded, m);
     return n + m;
   }
@@ -363,6 +390,14 @@ static size_t decode_block(
   const spec* s = &specs[b];
   size_t size = (size_t) get_varint(out, &pos);
   *method = out[pos++];
+  if (is_packed(b)) {
+    if (size != s->decoded || *method != s->method || out[pos] != PACKED_BITS || out[pos + 1] != 0)
+      return 0;
+
+    *own = out + pos + 2;
+    return pos + 2 + s->head;
+  }
+
   if (s->head != 0) {
     size_t stored = (size_t) get_varint(out, &pos);
     if (size != s->decoded || *method != s->method || stored < s->head || stored >= size)
@@ -430,6 +465,14 @@ static size_t check_leaf(const uint8_t* out, size_t pos, size_t limit, int b, un
 
   uint8_t expected[4096];
   memcpy(expected, payloads[b], s->size);
+
+  if (is_packed(b)) {
+    const uint8_t* was = stream + block_end[b] - s->head;
+    o->head = true;
+    check(own[0] == (uint8_t) (was[0] ^ 0xff) && memcmp(own + 1, was + 1, s->head - 1) == 0,
+          "packed elements are not their mutation", seed);
+    return end;
+  }
 
   if (s->head != 0) {
     /* either the first of the bytes that are not compressed, or what the
@@ -553,6 +596,16 @@ static int check_stream(void)
   size_t found = rws_fuzz_blocks(stream, stream_size, &all);
   check(found == (size_t) leaves && all, "the mutator does not find every block", 0);
 
+  /* With a codec that there is not, the second block inside the first
+     holder ends the blocks that are found there. */
+  static uint8_t broken[sizeof(stream)];
+  memcpy(broken, stream, stream_size);
+  size_t at = block_start[5];
+  get_varint(broken, &at);
+  broken[at] |= RWS_CODEC_MASK;
+  found = rws_fuzz_blocks(broken, stream_size, &all);
+  check(found == (size_t) leaves - 1 && !all, "a block that is not found inside another goes unnoticed", 0);
+
   int fallbacks = 0;
   int stores = 0;
   int longer = 0;
@@ -592,7 +645,9 @@ static int check_stream(void)
   for (int b = 0; b < BLOCKS; b++) {
     if (specs[b].header != LEAF)
       continue;
-    if (specs[b].frames != 0 || specs[b].head == 0)
+    if (is_packed(b))
+      check(rewrites[b] == 0, "the bytes of packed elements were taken for a frame", (unsigned) b);
+    else if (specs[b].frames != 0 || specs[b].head == 0)
       check(rewrites[b] > 0, "what a block decodes to was never mutated", (unsigned) b);
     if (specs[b].head != 0)
       check(heads[b] > 0, "a block's own bytes were never mutated", (unsigned) b);
@@ -648,7 +703,7 @@ static size_t longest_input(const char* path)
 
 /* More than a seed can be and still be read whole: see longest_input(). */
 static uint8_t seed_bytes[1 << 20];
-static uint8_t rewritten[sizeof(seed_bytes) + RWS_BLOCK_SIZE];
+static uint8_t rewritten[sizeof(seed_bytes)];
 
 static void wrong(const char* path, const char* what)
 {
@@ -656,26 +711,39 @@ static void wrong(const char* path, const char* what)
   failures++;
 }
 
-/* Whether a rewrite of the block may fail. One frame is put in place of
-   the frames a compressed block had, and shuffled elements cannot be
-   stored as they are when that frame is not smaller than they are; the
-   writer may have made one frame of each byte plane. */
-static bool may_refuse(uint8_t method)
+/*
+ * Whether a rewrite of the block may fail. A block that stores nothing,
+ * as elements packed in no bits do, has nothing to mutate. One frame is
+ * put in place of the frames a compressed block had, and shuffled elements
+ * cannot be stored as they are when that frame is not smaller than they
+ * are; the writer may have made one frame of each byte plane.
+ */
+static bool may_refuse(const rws_fuzz_block* b)
 {
-  unsigned filter = method >> 4;
+  if (b->stored == 0)
+    return true;
+
+  unsigned filter = b->method >> 4;
   bool shuffled = filter == RWS_FILTER_SHUFFLE4 || filter == RWS_FILTER_SHUFFLE8;
-  return shuffled && (method & RWS_CODEC_MASK) == RWS_CODEC_ZSTD;
+  if (!shuffled || (b->method & RWS_CODEC_MASK) != RWS_CODEC_ZSTD || b->filtered > RWS_BLOCK_SIZE)
+    return false;
+
+  static uint8_t elements[RWS_BLOCK_SIZE];
+  static uint8_t frame[RWS_BLOCK_SIZE];
+  return rws_zstd_decompress(decoder, seed_bytes + b->data, b->stored, elements, b->filtered) &&
+         rws_zstd_compress(encoder, elements, b->filtered, frame, b->filtered - 1) == 0;
 }
 
 /*
  * A file that the fuzzer starts from is no longer than its longest input.
  * In a format fixture, which a writer made, the mutator finds every block
- * and rewrites each one that stores anything, however its random numbers
- * fall. With a mutation that changes nothing, the stream then has as many
- * blocks as before, and the digest of what it holds; that it reads as
- * before takes a reader, which this does not have.
+ * and rewrites each one that stores anything, within the fuzzer's longest
+ * input and however its random numbers fall. With a mutation that changes
+ * nothing, the stream then has as many blocks as before, and the digest
+ * of what it holds; that it reads as before takes a reader, which this
+ * does not have.
  */
-static void check_seed(const char* path, bool fixture, size_t longest, size_t* blocks, size_t* refused)
+static void check_seed(const char* path, bool fixture, size_t longest, size_t* blocks, size_t* empty, size_t* refused)
 {
   FILE* file = fopen(path, "rb");
   if (file == NULL) {
@@ -685,9 +753,11 @@ static void check_seed(const char* path, bool fixture, size_t longest, size_t* b
   size_t size = fread(seed_bytes, 1, sizeof(seed_bytes), file);
   fclose(file);
 
-  if (size > longest)
+  if (size > longest) {
     wrong(path, "is longer than max_len in the fuzzer's options, so the fuzzer would start from a part of it");
-  if (!fixture || size <= RWS_BITMAP_OFFSET + (size_t) RWS_DIGEST_SIZE || size == sizeof(seed_bytes))
+    return;
+  }
+  if (!fixture || size <= RWS_BITMAP_OFFSET + (size_t) RWS_DIGEST_SIZE)
     return;
 
   bool all;
@@ -703,12 +773,13 @@ static void check_seed(const char* path, bool fixture, size_t longest, size_t* b
   }
 
   size_t header = RWS_BITMAP_OFFSET + (size_t) seed_bytes[RWS_LENGTH_OFFSET];
+  size_t room = longest < sizeof(rewritten) ? longest : sizeof(rewritten);
   for (size_t i = 0; i < n; i++) {
     bool done = false;
-    uint8_t method = 0;
+    rws_fuzz_block found = { 0, 0, 0, 0 };
     for (unsigned seed = 0; seed < 8; seed++) {
       memcpy(rewritten, seed_bytes, size);
-      size_t m = rws_fuzz_rewrite(rewritten, size, sizeof(rewritten), i, seed, &method);
+      size_t m = rws_fuzz_rewrite(rewritten, size, room, i, seed, &found);
       if (m == 0)
         continue;
 
@@ -721,9 +792,10 @@ static void check_seed(const char* path, bool fixture, size_t longest, size_t* b
       }
     }
 
-    *refused += !done;
-    if (!done && !may_refuse(method)) {
-      fprintf(stderr, "%s: block %lu, of method 0x%02x, is never rewritten\n", path, (unsigned long) i, method);
+    *empty += found.stored == 0;
+    *refused += !done && found.stored != 0;
+    if (!done && !may_refuse(&found)) {
+      fprintf(stderr, "%s: block %lu, of method 0x%02x, is never rewritten\n", path, (unsigned long) i, found.method);
       failures++;
     }
   }
@@ -735,10 +807,18 @@ static int check_seeds(int argc, char** argv)
   size_t longest = longest_input(argv[1]);
   flips = false;
 
+  encoder = rws_zstd_encoder_create();
+  decoder = rws_zstd_decoder_create();
+  if (encoder == NULL || decoder == NULL) {
+    fprintf(stderr, "cannot make a Zstandard context\n");
+    return 1;
+  }
+
   bool fixture = false;
   size_t files = 0;
   size_t fixtures = 0;
   size_t blocks = 0;
+  size_t empty = 0;
   size_t refused = 0;
   for (int i = 2; i < argc; i++) {
     if (strcmp(argv[i], "--fixtures") == 0) {
@@ -746,7 +826,7 @@ static int check_seeds(int argc, char** argv)
     } else if (strcmp(argv[i], "--seeds") == 0) {
       fixture = false;
     } else {
-      check_seed(argv[i], fixture, longest, &blocks, &refused);
+      check_seed(argv[i], fixture, longest, &blocks, &empty, &refused);
       files++;
       fixtures += fixture;
     }
@@ -760,11 +840,12 @@ static int check_seeds(int argc, char** argv)
     return 1;
 
   printf(
-    "%lu files of at most %lu bytes; %lu blocks of %lu fixtures, of which %lu compressed blocks were not rewritten\n",
+    "%lu files of at most %lu bytes; %lu blocks of %lu fixtures: %lu store nothing, %lu not rewritten\n",
     (unsigned long) files,
     (unsigned long) longest,
     (unsigned long) blocks,
     (unsigned long) fixtures,
+    (unsigned long) empty,
     (unsigned long) refused
   );
   return 0;

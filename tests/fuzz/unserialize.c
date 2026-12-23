@@ -96,6 +96,23 @@ static void setup(void* unused)
   );
 }
 
+/* Makes an empty file, puts its name in 'name', which has room for
+   PATH_MAX bytes, and returns its descriptor. */
+static int temporary_file(char* name)
+{
+  const char* directory = getenv("TMPDIR");
+  if (directory == NULL || directory[0] == '\0')
+    directory = "/tmp";
+
+  snprintf(name, PATH_MAX, "%s/rws-fuzz-XXXXXX", directory);
+  int file = mkstemp(name);
+  if (file < 0) {
+    fprintf(stderr, "rws-fuzz: cannot make a file at '%s'\n", name);
+    abort();
+  }
+  return file;
+}
+
 /*
  * rws.h loads a workspace from a file and from nothing else, so one that
  * an input holds is written to this file first. It has no name of its own
@@ -107,30 +124,13 @@ static char workspace_path[32];
 
 static void open_workspace_file(void)
 {
-  const char* directory = getenv("TMPDIR");
-  if (directory == NULL || directory[0] == '\0')
-    directory = "/tmp";
-
   char name[PATH_MAX];
-  snprintf(name, sizeof(name), "%s/rws-fuzz-XXXXXX", directory);
-
-  workspace_file = mkstemp(name);
-  if (workspace_file < 0) {
-    fprintf(stderr, "rws-fuzz: cannot make a file for workspaces at '%s'\n", name);
-    abort();
-  }
+  workspace_file = temporary_file(name);
   unlink(name);
   snprintf(workspace_path, sizeof(workspace_path), "/dev/fd/%d", workspace_file);
-
-  /* Without this, every workspace would be rejected as a file that
-     cannot be opened, and nothing would show that none was loaded. */
-  FILE* again = fopen(workspace_path, "rb");
-  if (again == NULL) {
-    fprintf(stderr, "rws-fuzz: cannot open '%s', the file for workspaces\n", workspace_path);
-    abort();
-  }
-  fclose(again);
 }
+
+static void check_workspaces_load(void);
 
 int LLVMFuzzerInitialize(int* argc, char*** argv)
 {
@@ -164,6 +164,7 @@ int LLVMFuzzerInitialize(int* argc, char*** argv)
     fprintf(stderr, "rws-fuzz: cannot initialize rws\n");
     abort();
   }
+  check_workspaces_load();
 
   return 0;
 }
@@ -376,6 +377,14 @@ static int is_namespace(SEXP env)
   return spec != NULL && TYPEOF(spec) == STRSXP && XLENGTH(spec) > 0;
 }
 
+static void keep_reference(SEXP x)
+{
+  set_colour(x, BLACK);
+  if (pending_used == pending_size)
+    pending = grow(pending, &pending_size, sizeof(SEXP));
+  pending[pending_used++] = x;
+}
+
 /* R's own environments are left out: their contents are not the input's. */
 static void note_reference(SEXP x)
 {
@@ -386,10 +395,7 @@ static void note_reference(SEXP x)
        is_namespace(x) || R_IsPackageEnv(x)))
     return;
 
-  set_colour(x, BLACK);
-  if (pending_used == pending_size)
-    pending = grow(pending, &pending_size, sizeof(SEXP));
-  pending[pending_used++] = x;
+  keep_reference(x);
 }
 
 static void report_cycle(SEXP x)
@@ -447,7 +453,7 @@ static void walk(SEXP root)
   }
 }
 
-static void check_result(SEXP x)
+static void start_walks(void)
 {
   if (++generation == 0) {
     memset(table, 0, table_size * sizeof(entry));
@@ -457,15 +463,33 @@ static void check_result(SEXP x)
   if (table == NULL)
     rehash();
   pending_used = 0;
+}
 
-  walk(x);
-
+static void walk_references(void)
+{
   while (pending_used > 0) {
     SEXP next = pending[--pending_used];
     SEXP c;
     for (R_xlen_t i = 0; (c = child(next, i)) != NULL; i++)
       walk(c);
   }
+}
+
+static void check_result(SEXP x)
+{
+  start_walks();
+  walk(x);
+  walk_references();
+}
+
+/* The environment that a workspace was loaded into is the input's, even
+   with the bindings that make it look like a namespace to
+   note_reference(). */
+static void check_loaded(SEXP env)
+{
+  start_walks();
+  keep_reference(env);
+  walk_references();
 }
 
 /* ---- inputs ---- */
@@ -534,25 +558,65 @@ static void write_workspace(const uint8_t* data, size_t size)
  * what that left there: the first load only ever adds a binding, and the
  * second has to put each one in place of another of its name, which a
  * lock, an active binding or a shadowed binding can stand in the way of.
+ * Returns how many of the two loads were not rejected.
  */
-static void load_workspace(const uint8_t* data, size_t size)
+static int load_workspace(const uint8_t* data, size_t size)
 {
   input in = { data, size, R_NilValue };
   int rejected = 0;
   in.env = PROTECT(R_tryCatchError(new_environment, NULL, reject, &rejected));
   if (rejected) {
     UNPROTECT(1);
-    return;
+    return 0;
   }
 
   write_workspace(data, size);
   R_tryCatchError(load_input, &in, reject, &rejected);
-  if (!rejected) {
-    int again = 0;
-    R_tryCatchError(load_input, &in, reject, &again);
-    check_result(in.env);
+  if (rejected) {
+    UNPROTECT(1);
+    return 0;
   }
+
+  int again = 0;
+  R_tryCatchError(load_input, &in, reject, &again);
+  check_loaded(in.env);
   UNPROTECT(1);
+  return again ? 1 : 2;
+}
+
+static SEXP save_sample(void* data)
+{
+  SEXP env = PROTECT(R_NewEnv(R_GlobalEnv, TRUE, 29));
+  Rf_defineVar(Rf_install("x"), Rf_ScalarInteger(1), env);
+  rws_save(env, data, NULL);
+  UNPROTECT(1);
+  return R_NilValue;
+}
+
+/*
+ * A workspace that is rejected is not a finding, so nothing else would
+ * show that none is ever loaded: not if the file for workspaces cannot be
+ * opened by its path here, and not if no input is taken for a workspace.
+ * So one that rws writes has to be taken for one and loaded both times.
+ */
+static void check_workspaces_load(void)
+{
+  char name[PATH_MAX];
+  close(temporary_file(name));
+  int failed = 0;
+  R_tryCatchError(save_sample, name, reject, &failed);
+
+  static uint8_t bytes[4096];
+  FILE* file = failed ? NULL : fopen(name, "rb");
+  size_t size = file != NULL ? fread(bytes, 1, sizeof(bytes), file) : 0;
+  if (file != NULL)
+    fclose(file);
+  unlink(name);
+
+  if (size == sizeof(bytes) || !holds_workspace(bytes, size) || load_workspace(bytes, size) != 2) {
+    fprintf(stderr, "rws-fuzz: a workspace that rws wrote was not loaded twice\n");
+    abort();
+  }
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)

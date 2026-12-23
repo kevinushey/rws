@@ -277,8 +277,10 @@ read safely. `tests/fuzz/unserialize.c` is a
 each input to `rws_unserialize()`, or to `rws_load()` if its header says
 that it holds a workspace. A workspace is loaded into a new environment
 and then once more into the same one, so that its variables are also
-put in place of ones that are already there. An R error is a clean
-rejection. A crash, a hang, running out of memory, a leak or a report
+put in place of ones that are already there. When it starts, the fuzzer
+saves a workspace of its own and stops unless that loads both times,
+since a workspace that is rejected looks like any other input. An R
+error is a clean rejection. A crash, a hang, running out of memory, a leak or a report
 from AddressSanitizer or UndefinedBehaviorSanitizer is a failure. So is
 an object that contains itself other than through an environment,
 external pointer or weak reference. So is an input that takes R past
