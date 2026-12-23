@@ -240,6 +240,81 @@ rather than return it.
   element of the fitted values or the residuals as eight bytes of a
   block.
 
+## Measurements
+
+[Issue #643](https://github.com/kevinushey/rws/issues/643), on R 4.6.1,
+macOS arm64 (Apple M4 Pro), bundled Zstandard. `tools/compare-builds.R`
+compared commit `8afa103`, which has the replayed fit vectors of
+[`lm()` fits](fit-replay.md) that this builds on, with commit `125999b`
+on the 29 workspaces of `tools/workspaces.R`. Bytes are of the whole
+workspace. Times are the fastest of nine in-memory writes and reads.
+
+Compact mode, which computes the vectors by default:
+
+| Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `flight_models` | 8,217,531 | 5,387,113 | 34.4% | 1,427 → 1,438 | 245 → 249 |
+| `census_income` | 2,349,693 | 1,687,744 | 28.2% | 524 → 499 | 25 → 24 |
+| `health_survey` | 2,589,166 | 2,514,160 | 2.9% | 1,163 → 1,160 | 47 → 47 |
+| `rna_seq` | 17,663,647 | 17,659,445 | 0.0% | 567 → 571 | 159 → 157 |
+
+Balanced mode with `RWS_GLM=1`, which the first build does not read:
+
+| Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `flight_models` | 11,788,714 | 8,824,190 | 25.1% | 395 → 370 | 82 → 73 |
+| `census_income` | 2,618,717 | 1,956,787 | 25.3% | 302 → 295 | 16 → 17 |
+| `health_survey` | 3,427,173 | 3,332,889 | 2.8% | 129 → 129 | 10 → 10 |
+| `rna_seq` | 18,054,890 | 18,050,683 | 0.0% | 183 → 175 | 168 → 172 |
+
+The other 25 workspaces came to the same bytes with both builds, and
+every workspace came back as it was. Over all 29, compact mode went
+from 148,431,968 to 144,860,393 bytes, 2.4% less, and balanced mode
+with the switch from 183,965,392 to 180,240,447, 2.0% less. Balanced
+mode without the switch wrote the same bytes with both builds for all
+29. Against the limits of the [scorecard](codec-scorecard.md):
+
+| | Compact | Limit | Balanced, `RWS_GLM=1` | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| Save time, 95th percentile of the workspaces that save under 1% | +1.0% | 5% | +1.7% | 3% |
+| Load time, all workspaces | 0.0% | 25% | +1.6% | 5% |
+| Extra save and load time per MiB saved | −9 ms | 250 ms | −8 ms | 25 ms |
+
+Balanced mode without the switch, where a list is only asked for its
+names: +1.3% in the first row and −1.4% in the second, which is what
+two runs of one build differ by on this machine.
+
+Commit `6aaa330` merges later commits of the fit replay, which made it
+compact mode's alone. One run of each build at `c715cab`, the tip that
+was merged, and at `6aaa330`: 148,431,915 and 144,860,340 bytes in
+compact mode, with the four workspaces of the first table as they are
+there, and 192,008,259 with both in balanced mode.
+
+Fits of 4,000 rows and four predictors, written by themselves in compact
+mode: without the computed vectors, as `glm()` returned them, and after
+`summary()` had looked at them (see [Limits](#limits)).
+
+| Fit | Bytes without | As returned | After `summary()` |
+| --- | ---: | ---: | ---: |
+| `binomial`, logit | 245,066 | 138,650 | 138,650 |
+| `poisson`, log | 246,364 | 139,505 | 139,505 |
+| `Gamma`, inverse | 248,029 | 140,109 | 140,109 |
+| `Gamma`, log | 194,520 | 139,837 | 113,376 |
+| `gaussian`, identity | 139,594 | 113,258 | 112,417 |
+| `gaussian`, log | 247,765 | 194,040 | 139,589 |
+| `quasibinomial`, logit | 242,975 | 136,559 | 136,559 |
+| `quasipoisson`, log | 245,859 | 166,016 | 138,989 |
+| `binomial`, logit, prior weights | 247,462 | 140,347 | 140,347 |
+| `binomial`, logit, a response of proportions | 248,295 | 141,535 | 141,535 |
+
+Peak resident memory of a fresh process, the median of three, for two
+fits of 300,000 rows (logit and log), in MiB without and with the
+computed vectors: 316 and 280 to save in balanced mode, 397 and 364 in
+compact; 255 and 239 to load in balanced mode, 337 and 321 in compact.
+A reader keeps `n` doubles for the product and `n - p` for the scales,
+each from the QR record until the vector that takes it, and frees what
+no vector took at the next record or when it closes.
+
 ## Other BLAS
 
 The linear predictors depend on the BLAS that R was using when the
