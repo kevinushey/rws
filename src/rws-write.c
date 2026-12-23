@@ -2105,12 +2105,11 @@ static SEXP fit_element(SEXP list, const rws_fit_place* place)
  * reach until the reader gives that code something it has read: see
  * before_handover() in rws-read.c. That code can change a vector that it
  * reaches, and what it changed would not replay, so after an item that a
- * reader hands to an unwrap method, or to the method of an ALTREP class,
- * 'x' is written as it is too. What R reads compiled code from is not
- * counted, which a session that keeps the source of its functions has in
- * most of them: R runs no code of a package on it, unless a constant of
- * the code is itself a vector of a package's ALTREP class whose state
- * leads to what the reader has made.
+ * reader hands to an unwrap method, or to R's unserialization of what
+ * has a vector of a package's ALTREP class in it, 'x' is written as it is
+ * too: see reads_package_altrep(). What R reads other compiled code from
+ * is not counted, which a session that keeps the source of its functions
+ * has in most of them: R runs no code of a package on it.
  */
 static bool fit_unchanged(rws_writer* w, rws_fit* fit, SEXP x)
 {
@@ -3725,6 +3724,95 @@ static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
   return twin;
 }
 
+static bool known_altrep(SEXP x, SEXP* wrapped);
+
+/* How many objects reads_package_altrep() looks at before it gives up. */
+#define RWS_NATIVE_WALK 65536
+
+static bool reads_package_altrep(SEXP x, int* budget);
+
+static SEXP attribute_reads_altrep(SEXP name, SEXP value, void* data)
+{
+  return reads_package_altrep(value, data) ? value : NULL;
+}
+
+/*
+ * Whether R's unserialization of what its serialization wrote for 'x'
+ * may call the Unserialize method of an ALTREP class that is not one of
+ * R's own, which gets what the reader made for native_persistent_name()
+ * if the state of the vector leads there. R's serialization stops at what
+ * it asks that hook about. Says yes once it has looked at '*budget'
+ * objects, counting one again for each way to it.
+ */
+static bool reads_package_altrep(SEXP x, int* budget)
+{
+  R_CheckStack();
+
+  /* a loop for the cells of a list, of which there can be many */
+  for (;;) {
+    if (--*budget < 0)
+      return true;
+
+    switch (TYPEOF(x)) {
+    case NILSXP:
+    case SYMSXP:
+    case CHARSXP:
+    case SPECIALSXP:
+    case BUILTINSXP:
+    case ENVSXP:
+    case EXTPTRSXP:
+    case WEAKREFSXP:
+      return false;
+    default:
+      break;
+    }
+
+    if (ALTREP(x)) {
+      SEXP wrapped;
+      if (!known_altrep(x, &wrapped) || (wrapped != NULL && reads_package_altrep(wrapped, budget)))
+        return true;
+    }
+    if (rws_has_attributes(x) && rws_map_attributes(x, attribute_reads_altrep, budget) != NULL)
+      return true;
+
+    switch (TYPEOF(x)) {
+    case LISTSXP:
+    case LANGSXP:
+    case DOTSXP:
+      if (reads_package_altrep(CAR(x), budget))
+        return true;
+      x = CDR(x);
+      break;
+    case BCODESXP:
+      x = rws_bytecode_constants(x);
+      break;
+    case CLOSXP:
+      if (reads_package_altrep(rws_closure_formals(x), budget))
+        return true;
+      x = rws_closure_body(x);
+      break;
+    case PROMSXP: {
+      rws_binding promise;
+      rws_promise_binding(x, &promise);
+      if (promise.type == RWS_BINDING_FORCED && reads_package_altrep(promise.value, budget))
+        return true;
+      x = promise.code;
+      break;
+    }
+    case VECSXP:
+    case EXPRSXP:
+      /* not ALTREP: known_altrep() knows no list */
+      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+        if (reads_package_altrep(VECTOR_ELT(x, i), budget))
+          return true;
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+}
+
 /*
  * Bytecode, builtins and ALTREP objects other than wrappers are written
  * with R's own serialization. Only vectors passed through the hook, such
@@ -3772,10 +3860,12 @@ static void write_native(rws_writer* w, SEXP x)
     write_item(w, object, stand_in);
   }
 
-  /* A reader gives these to R's unserialization here, which gives them to
-     the Unserialize method of the class of an ALTREP vector. */
-  if (out.n_hooks > 0 && ALTREP(x))
-    w->handed_over = true;
+  /* A reader gives these to R's unserialization here: see fit_unchanged().
+     Only a writer that replays fits asks what that leads to. */
+  if (out.n_hooks > 0 && w->policy.try_fit && !w->handed_over) {
+    int budget = RWS_NATIVE_WALK;
+    w->handed_over = reads_package_altrep(x, &budget);
+  }
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);

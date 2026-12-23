@@ -253,6 +253,58 @@ test_that("a fit that follows an object that a reader hands to other code is wri
   expect_true(same_bits(rws_unserialize(bytes), inside))
 })
 
+test_that("compiled code that keeps its source is no object that a reader hands to other code", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # R reads the code with the environment of its source file, which the
+  # reader has made
+  code <- eval(parse(text = "function(x) {\n  x + 1\n}", keep.source = TRUE), globalenv())
+  code <- compiler::cmpfun(code)
+  expect_true(is.environment(attr(attr(code, "srcref"), "srcfile")))
+
+  input <- list(code, fit)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "fit"))
+  expect_identical(replays(input), c(1L, 1L))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out[[2L]], fit))
+  expect_identical(out[[1L]](1), 2)
+})
+
+test_that("a fit that follows what R reads through a package's ALTREP class is written as it is", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # The class's Unserialize method is given the response that the reader
+  # has made by then, and changes it: see test-packages.R. The effects and
+  # the residuals do not follow from what it left.
+  state <- new.env(parent = emptyenv())
+  state$value <- fit$y
+  changing <- changing_state(state)
+  expect_changed_read <- function(input, at) {
+    bytes <- rws_serialize(input, "compact")
+    expect_false(has_feature(bytes, "fit"))
+    out <- rws_unserialize(bytes)[[at]]
+    expect_identical(out$y[100L], -1)
+    expect_true(same_bits(out[names(out) != "y"], fit[names(fit) != "y"]))
+  }
+  expect_changed_read(list(state, changing, fit), 3L)
+
+  # the same as a constant of compiled code, which R's serialization
+  # writes as it does the vector
+  code <- function() NULL
+  body(code) <- bquote(length(.(changing)))
+  environment(code) <- globalenv()
+  code <- compiler::cmpfun(code)
+  expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
+  expect_changed_read(list(state, code, fit), 3L)
+
+  expect_false(fit$y[100L] == -1)
+})
+
 test_that("a vector that other code changes while the fit is written is written as it is", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
