@@ -1,5 +1,5 @@
 # By design a stream can decode to 65536 times its size (#317), so the
 # longest input bounds how long one can take.
 [libfuzzer]
-max_len = 32768
+max_len = 49152
 dict = unserialize.dict

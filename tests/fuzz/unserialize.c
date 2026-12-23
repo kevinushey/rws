@@ -1,14 +1,16 @@
 /*
- * A libFuzzer target for rws_unserialize(). .clusterfuzzlite/build.sh
- * builds it, and "Fuzz the reader" in vignettes/development.Rmd says how
- * to run it.
+ * A libFuzzer target for the reader: rws_unserialize() for an input whose
+ * header says that it holds an object, and rws_load() for one that says
+ * it holds a workspace. .clusterfuzzlite/build.sh builds it, and "Fuzz
+ * the reader" in vignettes/development.Rmd says how to run it.
  *
  * An R error is a clean rejection of the input. A crash, a hang, a
  * sanitizer report or a leak is a finding, and so is
  *
- * - an object returned that contains itself other than through an
- *   environment, external pointer or weak reference, which R's own
- *   functions recurse into without end (#318, #339), and
+ * - an object returned, or bound by a workspace, that contains itself
+ *   other than through an environment, external pointer or weak
+ *   reference, which R's own functions recurse into without end (#318,
+ *   #339), and
  * - reaching the limit on cons cells set below.
  */
 
@@ -20,6 +22,7 @@
 #include <unistd.h>
 
 #include "rws.h"
+#include "rws-format.h"
 
 #include <Rembedded.h>
 #include <Rinternals.h>
@@ -93,12 +96,49 @@ static void setup(void* unused)
   );
 }
 
+/*
+ * rws.h loads a workspace from a file and from nothing else, so one that
+ * an input holds is written to this file first. It has no name of its own
+ * to leave behind when the fuzzer stops at a finding: it is opened again
+ * through its descriptor.
+ */
+static int workspace_file = -1;
+static char workspace_path[32];
+
+static void open_workspace_file(void)
+{
+  const char* directory = getenv("TMPDIR");
+  if (directory == NULL || directory[0] == '\0')
+    directory = "/tmp";
+
+  char name[PATH_MAX];
+  snprintf(name, sizeof(name), "%s/rws-fuzz-XXXXXX", directory);
+
+  workspace_file = mkstemp(name);
+  if (workspace_file < 0) {
+    fprintf(stderr, "rws-fuzz: cannot make a file for workspaces at '%s'\n", name);
+    abort();
+  }
+  unlink(name);
+  snprintf(workspace_path, sizeof(workspace_path), "/dev/fd/%d", workspace_file);
+
+  /* Without this, every workspace would be rejected as a file that
+     cannot be opened, and nothing would show that none was loaded. */
+  FILE* again = fopen(workspace_path, "rb");
+  if (again == NULL) {
+    fprintf(stderr, "rws-fuzz: cannot open '%s', the file for workspaces\n", workspace_path);
+    abort();
+  }
+  fclose(again);
+}
+
 int LLVMFuzzerInitialize(int* argc, char*** argv)
 {
   (void) argc;
   (void) argv;
 
   set_r_home();
+  open_workspace_file();
 
   /* By design a stream may ask for a vector 65536 times its own size
      (#317). A cap makes the largest of those a clean rejection rather
@@ -356,7 +396,7 @@ static void report_cycle(SEXP x)
 {
   fprintf(
     stderr,
-    "rws-fuzz: rws_unserialize() returned an object that contains itself: "
+    "rws-fuzz: the reader made an object that contains itself: "
     "a %s is reached again from inside itself\n",
     Rf_type2char(TYPEOF(x))
   );
@@ -433,12 +473,25 @@ static void check_result(SEXP x)
 typedef struct input {
   const uint8_t* data;
   size_t size;
+  SEXP env; /* where a workspace is loaded */
 } input;
 
 static SEXP read_input(void* data)
 {
   input* in = data;
   return rws_unserialize(in->data, in->size, NULL);
+}
+
+static SEXP new_environment(void* data)
+{
+  (void) data;
+  return R_NewEnv(R_GlobalEnv, TRUE, 29);
+}
+
+static SEXP load_input(void* data)
+{
+  input* in = data;
+  return rws_load(workspace_path, in->env, NULL);
 }
 
 /* R returns this through a closure, so it has to be an R object. */
@@ -460,9 +513,56 @@ static SEXP reject(SEXP condition, void* data)
   return R_NilValue;
 }
 
+/* Either reader starts with the header, and rejects whatever else is
+   wrong with it in the same way. */
+static int holds_workspace(const uint8_t* data, size_t size)
+{
+  return size > RWS_CONTENT_OFFSET && data[RWS_CONTENT_OFFSET] == RWS_CONTENT_WORKSPACE;
+}
+
+static void write_workspace(const uint8_t* data, size_t size)
+{
+  if (ftruncate(workspace_file, 0) != 0 || pwrite(workspace_file, data, size, 0) != (ssize_t) size ||
+      lseek(workspace_file, 0, SEEK_SET) != 0) {
+    fprintf(stderr, "rws-fuzz: cannot write the input to the file for workspaces\n");
+    abort();
+  }
+}
+
+/*
+ * Loads the workspace into a new environment, and then once more into
+ * what that left there: the first load only ever adds a binding, and the
+ * second has to put each one in place of another of its name, which a
+ * lock, an active binding or a shadowed binding can stand in the way of.
+ */
+static void load_workspace(const uint8_t* data, size_t size)
+{
+  input in = { data, size, R_NilValue };
+  int rejected = 0;
+  in.env = PROTECT(R_tryCatchError(new_environment, NULL, reject, &rejected));
+  if (rejected) {
+    UNPROTECT(1);
+    return;
+  }
+
+  write_workspace(data, size);
+  R_tryCatchError(load_input, &in, reject, &rejected);
+  if (!rejected) {
+    int again = 0;
+    R_tryCatchError(load_input, &in, reject, &again);
+    check_result(in.env);
+  }
+  UNPROTECT(1);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 {
-  input in = { data, size };
+  if (holds_workspace(data, size)) {
+    load_workspace(data, size);
+    return 0;
+  }
+
+  input in = { data, size, R_NilValue };
   int rejected = 0;
   SEXP result = PROTECT(R_tryCatchError(read_input, &in, reject, &rejected));
   if (!rejected)

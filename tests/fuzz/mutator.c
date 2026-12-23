@@ -4,10 +4,19 @@
  * the mutation reaches the decoders behind Zstandard; mutated compressed
  * bytes are mostly rejected by Zstandard itself. Blocks are found as
  * rws_read_block_header() in src/rws-format.c finds them, and so are the
- * two blocks inside a DOMINANT, RLE or changes block, whose byte count
- * follows what they become. A stream that does not parse is mutated as
- * plain bytes, as it would be without this. Either way, the stream is
- * then given the digest of what it holds.
+ * blocks inside a DOMINANT, RLE, changes or record block, whose byte count
+ * follows what they become.
+ *
+ * What a filter or a codec stores of its own is not taken apart here. Its
+ * layouts are the decoders' to know, and they all end the same way: with
+ * the Zstandard frames, if there are any. So those are looked for at the
+ * end of the block, and what they decode to is mutated at the length it
+ * has. Bytes that are not compressed are mutated where they are, at the
+ * length they have, which their filter fixes.
+ *
+ * A stream that does not parse is mutated as plain bytes, as it would be
+ * without this. Either way, the stream is then given the digest of what
+ * it holds.
  */
 
 #include <stdbool.h>
@@ -244,37 +253,60 @@ static uint64_t next_random(uint64_t* state)
 /*
  * DOMINANT and RLE blocks hold two blocks after a header of their own, as
  * do COLUMNS blocks of changes to a key: see rws_decode_exceptions() and
- * decode_runs() in src/rws-decompress.c. Says where the first of them
- * starts. Such a block is stored, so its byte count is the varint between
- * its packing and its data.
+ * decode_runs() in src/rws-decompress.c. A record block holds one block
+ * for each stream that its first byte names: see read_records() there.
+ * Says where the first of the blocks starts. The byte count of such a
+ * block is the varint between its packing and its data.
  */
 static bool holds_blocks(const uint8_t* data, const block* b, size_t* first)
 {
-  if (b->codec != RWS_CODEC_STORED)
-    return false;
-
   size_t header;
-  switch (b->filter) {
-  case RWS_FILTER_RLE4:
-  case RWS_FILTER_RLE8:
-    header = 0;
-    break;
-  case RWS_FILTER_DOMINANT4:
-  case RWS_FILTER_DOMINANT8:
-    header = b->width + 2; /* the dominant element and the exception count */
-    break;
-  case RWS_FILTER_COLUMNS4:
-  case RWS_FILTER_COLUMNS8:
-    if (data[b->data] != RWS_CHANGES_FIRST)
-      return false;
-    header = 8;
-    break;
-  default:
+  if (b->codec == RWS_CODEC_RECORDS) {
+    header = 1;
+  } else if (b->codec != RWS_CODEC_STORED) {
     return false;
+  } else {
+    switch (b->filter) {
+    case RWS_FILTER_RLE4:
+    case RWS_FILTER_RLE8:
+      header = 0;
+      break;
+    case RWS_FILTER_DOMINANT4:
+    case RWS_FILTER_DOMINANT8:
+      header = b->width + 2; /* the dominant element and the exception count */
+      break;
+    case RWS_FILTER_COLUMNS4:
+    case RWS_FILTER_COLUMNS8:
+      if (data[b->data] != RWS_CHANGES_FIRST)
+        return false;
+      header = 8;
+      break;
+    default:
+      return false;
+    }
   }
 
   *first = b->data + header;
   return true;
+}
+
+/* Whether rewrite_block() has a way to rewrite the block, which is not
+   one that holds others. No reader takes a compressed block of a sized
+   filter, and elements packed in no bits store nothing to mutate. */
+static bool can_rewrite(const block* b)
+{
+  switch (b->codec) {
+  case RWS_CODEC_ZSTD:
+    return b->layout != SIZED;
+  case RWS_CODEC_STORED:
+    return b->end > b->data;
+  case RWS_CODEC_HEX:
+  case RWS_CODEC_STRING_PLANES:
+  case RWS_CODEC_PREFIX:
+    return true;
+  default:
+    return false;
+  }
 }
 
 /* A block to rewrite, and the block that holds it if one does. */
@@ -282,25 +314,38 @@ typedef struct target {
   block b;
   bool inside;
   block holder;
+  size_t first; /* where the stream's first block starts */
 } target;
 
-/* Each block offered that this can rewrite is equally likely to end up
-   in 'chosen'. */
-static void offer(const block* b, const block* holder, uint64_t* random, uint64_t* seen, target* chosen)
+/* Which of the blocks that can be rewritten to take: one at random, each
+   as likely as another, or with no 'random' the one at 'index'. */
+typedef struct choice {
+  uint64_t* random;
+  size_t index;
+  size_t seen;
+  target chosen;
+} choice;
+
+static void offer(const block* b, const block* holder, choice* c)
 {
-  bool zstd = b->codec == RWS_CODEC_ZSTD && b->layout != SIZED;
-  bool plain = b->codec == RWS_CODEC_STORED && b->layout == UNFILTERED;
-  if ((zstd || plain) && next_random(random) % ++*seen == 0) {
-    chosen->b = *b;
-    chosen->inside = holder != NULL;
+  if (!can_rewrite(b))
+    return;
+
+  bool take = c->random != NULL ? next_random(c->random) % (c->seen + 1) == 0 : c->seen == c->index;
+  c->seen++;
+  if (take) {
+    c->chosen.b = *b;
+    c->chosen.inside = holder != NULL;
     if (holder != NULL)
-      chosen->holder = *holder;
+      c->chosen.holder = *holder;
   }
 }
 
-/* The blocks end where the digest starts. */
-static bool choose_block(const uint8_t* data, size_t size, uint64_t* random, target* chosen)
+/* Offers each block of the stream that can be rewritten, and returns
+   whether the blocks were found up to the digest, where they end. */
+static bool find_blocks(const uint8_t* data, size_t size, choice* c)
 {
+  c->seen = 0;
   if (size < RWS_DIGEST_SIZE)
     return false;
 
@@ -309,76 +354,140 @@ static bool choose_block(const uint8_t* data, size_t size, uint64_t* random, tar
   if (pos == 0)
     return false;
 
-  uint64_t seen = 0;
+  c->chosen.first = pos;
   block b;
   while (pos < end && parse_block(data, end, pos, &b)) {
-    offer(&b, NULL, random, &seen, chosen);
-
     size_t inner;
     if (holds_blocks(data, &b, &inner)) {
-      block c;
-      while (inner < b.end && parse_block(data, b.end, inner, &c)) {
-        offer(&c, &b, random, &seen, chosen);
-        inner = c.end;
+      block held;
+      while (inner < b.end && parse_block(data, b.end, inner, &held)) {
+        offer(&held, &b, c);
+        inner = held.end;
       }
+    } else {
+      offer(&b, NULL, c);
     }
     pos = b.end;
   }
-  return seen > 0;
+  return pos == end;
 }
 
+/* The most that Zstandard makes of a block's bytes, with room to spare. */
+#define FRAME_MAX (RWS_BLOCK_SIZE + RWS_BLOCK_SIZE / 128 + 1024)
+
 static uint8_t decoded[RWS_BLOCK_SIZE];
-static uint8_t encoded[RWS_BLOCK_SIZE];
+static uint8_t encoded[FRAME_MAX];
+static uint8_t rewritten[RWS_BLOCK_HEADER_MAX + RWS_BLOCK_SIZE];
 static rws_zstd_decoder* decoder;
 static rws_zstd_encoder* encoder;
 
-/* Gives the 'old' bytes at 'at' a length of 'n', moving what follows, and
-   returns the stream's new size. */
-static size_t resize(uint8_t* data, size_t size, size_t at, size_t old, size_t n)
+/*
+ * Where the Zstandard frame at 'data' ends, and how many bytes its header
+ * says that it decodes to; 0 if it is not a frame that says. This reads
+ * only as much of the frame as RFC 8878 needs to step over its blocks:
+ * whether it is one that decodes is for Zstandard to say.
+ */
+static size_t frame_end(const uint8_t* data, size_t size, uint64_t* content)
 {
-  memmove(data + at + n, data + at + old, size - at - old);
-  return size - old + n;
+  if (size < 5 || memcmp(data, "\x28\xb5\x2f\xfd", 4) != 0)
+    return 0;
+
+  uint8_t descriptor = data[4];
+  unsigned size_flag = descriptor >> 6;
+  bool one_segment = (descriptor & 0x20) != 0;
+  bool checksum = (descriptor & 0x04) != 0;
+  unsigned dictionary = descriptor & 0x03;
+
+  size_t field = size_flag == 0 ? (one_segment ? 1 : 0) : (size_t) 1 << size_flag;
+  size_t pos = 5 + (one_segment ? 0 : 1) + (dictionary == 3 ? 4 : dictionary);
+  if (field == 0 || pos > size || size - pos < field)
+    return 0;
+
+  *content = 0;
+  for (size_t i = 0; i < field; i++)
+    *content |= (uint64_t) data[pos + i] << (8 * i);
+  if (field == 2)
+    *content += 256;
+  pos += field;
+
+  bool last = false;
+  while (!last) {
+    if (size - pos < 3)
+      return 0;
+
+    uint32_t header = data[pos] | (uint32_t) data[pos + 1] << 8 | (uint32_t) data[pos + 2] << 16;
+    pos += 3;
+    last = (header & 1) != 0;
+    unsigned type = (header >> 1) & 3;
+    size_t length = type == 1 ? 1 : header >> 3; /* a repeated byte is there once */
+    if (type == 3 || size - pos < length)
+      return 0;
+    pos += length;
+  }
+
+  if (checksum) {
+    if (size - pos < 4)
+      return 0;
+    pos += 4;
+  }
+  return pos;
 }
 
 /*
- * Decode the block, mutate what it decodes to, and encode it again in
- * its place: compressed if that makes it smaller, and stored otherwise.
- * One time in four, a compressed block is stored as it is instead, after
- * which ordinary mutations reach its contents directly. Returns 0 if
- * the block cannot be rewritten so.
+ * Looks for the frames that the 'size' bytes at 'data' end with, and
+ * decodes them into 'decoded'. Says where the first of them starts and
+ * how many bytes they decode to together.
  */
-static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const target* t, uint64_t* random)
+static bool find_frames(const uint8_t* data, size_t size, size_t* at, size_t* n)
 {
-  const block* b = &t->b;
-  const block* holder = t->inside ? &t->holder : NULL;
-  if (decoder == NULL)
-    decoder = rws_zstd_decoder_create();
-  if (encoder == NULL)
-    encoder = rws_zstd_encoder_create();
-  if (decoder == NULL || encoder == NULL)
-    return 0;
+  for (size_t start = 0; start + 4 < size; start++) {
+    size_t pos = start;
+    uint64_t total = 0;
+    while (pos < size) {
+      uint64_t content;
+      size_t length = frame_end(data + pos, size - pos, &content);
+      if (length == 0 || content > sizeof(decoded) - total)
+        break;
+      total += content;
+      pos += length;
+    }
 
-  size_t n = b->filtered;
-  if (b->codec == RWS_CODEC_ZSTD) {
-    if (!rws_zstd_decompress(decoder, data + b->data, b->end - b->data, decoded, n))
-      return 0;
-  } else {
-    memcpy(decoded, data + b->data, n);
+    if (pos == size && total > 0 && total <= sizeof(decoded) &&
+        rws_zstd_decompress(decoder, data + start, size - start, decoded, (size_t) total)) {
+      *at = start;
+      *n = (size_t) total;
+      return true;
+    }
   }
+  return false;
+}
 
-  bool store = b->codec == RWS_CODEC_ZSTD && b->layout != ZSTD_ONLY && next_random(random) % 4 == 0;
-  if (!store) {
-    /* A filter fixes the size of what the codec is given. */
-    size_t limit = b->layout == UNFILTERED ? sizeof(decoded) : n;
-    size_t m = LLVMFuzzerMutate(decoded, n, limit);
-    if (m < n && b->layout != UNFILTERED)
-      memset(decoded + m, 0, n - m);
-    else
-      n = m;
-  }
-  if (n == 0)
-    return 0;
+/* The block's header: 'size' bytes decoded, its method byte, its packing
+   as it was, and a byte count if it has one. */
+static size_t put_header(uint8_t* out, const uint8_t* data, const block* b, size_t size, uint8_t method, size_t count)
+{
+  size_t h = put_varint(out, size);
+  out[h++] = method;
+  memcpy(out + h, data + b->packing, b->packing_end - b->packing);
+  h += b->packing_end - b->packing;
+  if (count != 0)
+    h += put_varint(out + h, count);
+  return h;
+}
 
+/* Mutates 'n' bytes that have to stay as many. */
+static void mutate_fixed(uint8_t* bytes, size_t n)
+{
+  size_t m = LLVMFuzzerMutate(bytes, n, n);
+  if (m < n)
+    memset(bytes + m, 0, n - m);
+}
+
+/* Writes the block again around the 'n' bytes in 'decoded', which its
+   codec is given: compressed if that makes them fewer and 'store' does
+   not say otherwise, and stored if not. Returns its length. */
+static size_t encode_block(const uint8_t* data, const block* b, size_t n, bool store)
+{
   unsigned codec = RWS_CODEC_STORED;
   const uint8_t* payload = decoded;
   size_t stored = n;
@@ -393,16 +502,229 @@ static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const t
   if (codec == RWS_CODEC_STORED && b->layout == ZSTD_ONLY)
     return 0;
 
-  uint8_t header[RWS_BLOCK_HEADER_MAX];
-  size_t h = put_varint(header, b->layout == UNFILTERED ? n : b->size);
-  header[h++] = (uint8_t) ((b->method & ~RWS_CODEC_MASK) | codec);
-  memcpy(header + h, data + b->packing, b->packing_end - b->packing);
-  h += b->packing_end - b->packing;
-  if (codec != RWS_CODEC_STORED)
-    h += put_varint(header + h, stored);
+  uint8_t method = (uint8_t) ((b->method & ~RWS_CODEC_MASK) | codec);
+  size_t h = put_header(
+    rewritten,
+    data,
+    b,
+    b->layout == UNFILTERED ? n : b->size,
+    method,
+    codec == RWS_CODEC_STORED ? 0 : stored
+  );
+  memcpy(rewritten + h, payload, stored);
+  return h + stored;
+}
+
+/*
+ * A compressed block, or a stored one without a filter: decode it, mutate
+ * what it decodes to, and encode it again. One time in four, a compressed
+ * block is stored as it is instead, after which ordinary mutations reach
+ * its contents directly.
+ */
+static size_t rewrite_whole(const uint8_t* data, const block* b, uint64_t* random)
+{
+  size_t n = b->filtered;
+  if (b->codec == RWS_CODEC_ZSTD) {
+    if (!rws_zstd_decompress(decoder, data + b->data, b->end - b->data, decoded, n))
+      return 0;
+  } else {
+    memcpy(decoded, data + b->data, n);
+  }
+
+  bool store = b->codec == RWS_CODEC_ZSTD && b->layout != ZSTD_ONLY && next_random(random) % 4 == 0;
+  if (!store) {
+    /* A filter fixes the size of what the codec is given. */
+    if (b->layout == UNFILTERED)
+      n = LLVMFuzzerMutate(decoded, n, sizeof(decoded));
+    else
+      mutate_fixed(decoded, n);
+  }
+  if (n == 0)
+    return 0;
+
+  return encode_block(data, b, n, store);
+}
+
+/*
+ * What a filter stored, or a hex or string-planes codec: if it ends with
+ * frames, mutate what they decode to and put one frame in their place.
+ * One time in four, and whenever there are no frames to find, mutate the
+ * bytes that are not compressed instead. Neither changes a length that
+ * the block's own header gives.
+ */
+static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* random)
+{
+  const uint8_t* stored = data + b->data;
+  size_t length = b->end - b->data;
+  size_t at = 0;
+  size_t n = 0;
+  bool framed = find_frames(stored, length, &at, &n);
+
+  size_t plain = framed ? at : b->codec == RWS_CODEC_STORED ? length : 0;
+  if (plain != 0 && (!framed || next_random(random) % 4 == 0)) {
+    size_t h = b->data - b->start;
+    memcpy(rewritten, data + b->start, h + length);
+    mutate_fixed(rewritten + h, plain);
+    return h + length;
+  }
+  if (!framed)
+    return 0;
+
+  mutate_fixed(decoded, n);
+  size_t frame = rws_zstd_compress(encoder, decoded, n, encoded, sizeof(encoded));
+  if (frame == 0 || at + frame >= b->size)
+    return 0;
+
+  size_t h = put_header(rewritten, data, b, b->size, b->method, at + frame);
+  memcpy(rewritten + h, stored, at);
+  memcpy(rewritten + h + at, encoded, frame);
+  return h + at + frame;
+}
+
+/* What a run of unfiltered blocks has decoded to, of which a prefix block
+   names the end. */
+static uint8_t window[RWS_PREFIX_SIZE + RWS_BLOCK_SIZE];
+
+/*
+ * The 'length' bytes that a prefix block at 'limit' refers to, as
+ * rws_read_block_data() in src/rws-decompress.c keeps them: the end of
+ * what the unfiltered blocks before it decode to, back to the last one
+ * shorter than RWS_PREFIX_MIN_SIZE. NULL if they are not known, which
+ * they are not after a block of a codec that this does not decode.
+ */
+static const uint8_t* prefix_before(const uint8_t* data, size_t pos, size_t limit, size_t length)
+{
+  size_t kept = 0;
+  bool known = true;
+  block b;
+  while (pos < limit && parse_block(data, limit, pos, &b)) {
+    pos = b.end;
+    if (b.filter != RWS_FILTER_NONE)
+      continue;
+
+    if (b.size < RWS_PREFIX_MIN_SIZE) {
+      kept = 0;
+      known = true;
+      continue;
+    }
+    if (!known)
+      continue;
+
+    uint8_t* dest = window + kept;
+    const uint8_t* stored = data + b.data;
+    size_t stored_size = b.end - b.data;
+    uint32_t back;
+    switch (b.codec) {
+    case RWS_CODEC_STORED:
+      memcpy(dest, stored, b.size);
+      break;
+    case RWS_CODEC_ZSTD:
+      known = rws_zstd_decompress(decoder, stored, stored_size, dest, b.size);
+      break;
+    case RWS_CODEC_PREFIX:
+      known = stored_size > sizeof(back);
+      if (known) {
+        memcpy(&back, stored, sizeof(back));
+        known = back <= kept &&
+                rws_zstd_unprefix(
+                  decoder,
+                  stored + sizeof(back),
+                  stored_size - sizeof(back),
+                  dest - back,
+                  back,
+                  dest,
+                  b.size
+                );
+      }
+      break;
+    default:
+      known = false;
+      break;
+    }
+    if (!known)
+      continue;
+
+    kept += b.size;
+    if (kept > RWS_PREFIX_SIZE) {
+      memmove(window, window + kept - RWS_PREFIX_SIZE, RWS_PREFIX_SIZE);
+      kept = RWS_PREFIX_SIZE;
+    }
+  }
+
+  return pos == limit && known && length <= kept ? window + kept - length : NULL;
+}
+
+/*
+ * A prefix block: decode it with the bytes that it refers to, mutate what
+ * it decodes to, and compress it again with the same bytes. It becomes an
+ * ordinary block if that does not make it smaller.
+ */
+static size_t rewrite_prefixed(const uint8_t* data, const target* t)
+{
+  const block* b = &t->b;
+  const uint8_t* stored = data + b->data;
+  size_t stored_size = b->end - b->data;
+  uint32_t back;
+  if (stored_size <= sizeof(back))
+    return 0;
+  memcpy(&back, stored, sizeof(back));
+
+  const uint8_t* prefix = prefix_before(data, t->first, b->start, back);
+  if (prefix == NULL ||
+      !rws_zstd_unprefix(decoder, stored + sizeof(back), stored_size - sizeof(back), prefix, back, decoded, b->size))
+    return 0;
+
+  size_t n = LLVMFuzzerMutate(decoded, b->size, sizeof(decoded));
+  if (n == 0)
+    return 0;
+
+  /* stored in fewer bytes than it decodes to, with its prefix length */
+  size_t room = n > sizeof(back) + 1 ? n - sizeof(back) - 1 : 0;
+  size_t frame = rws_zstd_prefix(encoder, decoded, n, prefix, back, encoded, room);
+  if (frame == 0)
+    return encode_block(data, b, n, false);
+
+  size_t h = put_header(rewritten, data, b, n, b->method, sizeof(back) + frame);
+  memcpy(rewritten + h, &back, sizeof(back));
+  memcpy(rewritten + h + sizeof(back), encoded, frame);
+  return h + sizeof(back) + frame;
+}
+
+/* Gives the 'old' bytes at 'at' a length of 'n', moving what follows, and
+   returns the stream's new size. */
+static size_t resize(uint8_t* data, size_t size, size_t at, size_t old, size_t n)
+{
+  memmove(data + at + n, data + at + old, size - at - old);
+  return size - old + n;
+}
+
+/*
+ * Rewrite the block in its place, in the way there is for its kind: see
+ * rewrite_whole(), rewrite_stored() and rewrite_prefixed(). Returns 0 if
+ * the block cannot be rewritten so.
+ */
+static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const target* t, uint64_t* random)
+{
+  const block* b = &t->b;
+  const block* holder = t->inside ? &t->holder : NULL;
+  if (decoder == NULL)
+    decoder = rws_zstd_decoder_create();
+  if (encoder == NULL)
+    encoder = rws_zstd_encoder_create();
+  if (decoder == NULL || encoder == NULL)
+    return 0;
+
+  size_t new_size;
+  if (b->codec == RWS_CODEC_PREFIX)
+    new_size = rewrite_prefixed(data, t);
+  else if (b->codec == RWS_CODEC_ZSTD || (b->codec == RWS_CODEC_STORED && b->layout == UNFILTERED))
+    new_size = rewrite_whole(data, b, random);
+  else
+    new_size = rewrite_stored(data, b, random);
+  if (new_size == 0)
+    return 0;
 
   size_t old_size = b->end - b->start;
-  size_t new_size = h + stored;
 
   /* A block inside another changes that block's byte count, which the
      reader refuses once it reaches the size that block decodes to. */
@@ -410,7 +732,7 @@ static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const t
   size_t old_count = 0;
   size_t new_count = 0;
   if (holder != NULL) {
-    size_t held = holder->filtered - old_size + new_size;
+    size_t held = holder->end - holder->data - old_size + new_size;
     if (held >= holder->size)
       return 0;
     old_count = holder->data - holder->packing_end;
@@ -427,8 +749,7 @@ static size_t rewrite_block(uint8_t* data, size_t size, size_t max_size, const t
   /* The count comes before the block, so the block goes in first, where
      it was found. */
   size = resize(data, size, b->start, old_size, new_size);
-  memcpy(data + b->start, header, h);
-  memcpy(data + b->start + h, payload, stored);
+  memcpy(data + b->start, rewritten, new_size);
   if (holder != NULL) {
     size = resize(data, size, holder->packing_end, old_count, new_count);
     memcpy(data + holder->packing_end, count, new_count);
@@ -458,13 +779,38 @@ static void set_digest(uint8_t* data, size_t size)
 size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int seed)
 {
   uint64_t random = seed;
-  target t;
   size_t mutated = 0;
-  if (next_random(&random) % 2 == 0 && choose_block(data, size, &random, &t))
-    mutated = rewrite_block(data, size, max_size, &t, &random);
+  if (next_random(&random) % 2 == 0) {
+    choice c = { &random, 0, 0, { 0 } };
+    find_blocks(data, size, &c);
+    if (c.seen > 0)
+      mutated = rewrite_block(data, size, max_size, &c.chosen, &random);
+  }
   if (mutated == 0)
     mutated = LLVMFuzzerMutate(data, size, max_size);
 
   set_digest(data, mutated);
   return mutated;
+}
+
+size_t rws_fuzz_blocks(const uint8_t* data, size_t size, bool* all)
+{
+  choice c = { NULL, SIZE_MAX, 0, { 0 } };
+  *all = find_blocks(data, size, &c);
+  return c.seen;
+}
+
+size_t rws_fuzz_rewrite(uint8_t* data, size_t size, size_t max_size, size_t index, unsigned int seed, uint8_t* method)
+{
+  uint64_t random = seed;
+  choice c = { NULL, index, 0, { 0 } };
+  find_blocks(data, size, &c);
+  if (index >= c.seen)
+    return 0;
+  *method = c.chosen.b.method;
+
+  size_t rewritten_size = rewrite_block(data, size, max_size, &c.chosen, &random);
+  if (rewritten_size != 0)
+    set_digest(data, rewritten_size);
+  return rewritten_size;
 }
