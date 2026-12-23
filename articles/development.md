@@ -274,16 +274,33 @@ Workspaces get shared, so the reader has to reject whatever it cannot
 read safely. `tests/fuzz/unserialize.c` is a
 [libFuzzer](https://llvm.org/docs/LibFuzzer.html) target that passes
 each input to
-[`rws_unserialize()`](https://kevinushey.github.io/rws/reference/rws_write.md).
-An R error is a clean rejection. A crash, a hang, running out of memory,
-a leak or a report from AddressSanitizer or UndefinedBehaviorSanitizer
-is a failure. So is an object that contains itself other than through an
-environment, external pointer or weak reference. So is an input that
-takes R past 4 million cons cells (`CONS_LIMIT` in the fuzzer), as a
-reader that allocates cells before reading them does (#340). The mutator
-in `tests/fuzz/mutator.c` also changes what a compressed block decodes
-to and compresses the block again, so that mutations get past Zstandard
-to the decoders behind it.
+[`rws_unserialize()`](https://kevinushey.github.io/rws/reference/rws_write.md),
+or to
+[`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+if its header says that it holds a workspace. A workspace is loaded into
+a new environment and then once more into the same one, so that its
+variables are also put in place of ones that are already there. When it
+starts, the fuzzer saves a workspace of its own and stops unless that
+loads both times, since a workspace that is rejected looks like any
+other input. An R error is a clean rejection. A crash, a hang, running
+out of memory, a leak or a report from AddressSanitizer or
+UndefinedBehaviorSanitizer is a failure. So is an object that contains
+itself other than through an environment, external pointer or weak
+reference. So is an input that takes R past 4 million cons cells
+(`CONS_LIMIT` in the fuzzer), as a reader that allocates cells before
+reading them does (#340).
+
+Flipped bytes in a Zstandard frame mostly fail in Zstandard, so the
+mutator in `tests/fuzz/mutator.c` also changes what a block’s frames
+decode to and compresses that again, and mutations reach the decoders
+behind them. It does this for every kind of block that a writer makes,
+including the blocks inside another block. A block added to the format
+needs a way to be rewritten there. The `rws-fuzz-seeds` test of the
+CMake build fails if a format fixture has a block that the mutator does
+not find or cannot rewrite. It also fails if a file that the fuzzer
+starts from is longer than `max_len` in
+`tests/fuzz/unserialize.options`: libFuzzer would start from the
+beginning of such a file alone.
 
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) runs the
 fuzzer under each sanitizer for an hour every day
@@ -327,12 +344,12 @@ both directories before anything else, so the same mistake would fail at
 once.
 
 `tests/suite/test-fuzz-findings.R` checks that the reader rejects each
-input of the first kind and reads each of the second. An input of the
-first kind must end with the digest of its own bytes, or the reader
-would reject it before reaching the bug it was made for. These inputs
-are bytes of the format as it was when they were added. If the format
-changes, the test names the ones to write again, as it did when the
-digest changed.
+input of the first kind and reads each of the second, loading an input
+that holds a workspace as the fuzzer does. An input of the first kind
+must end with the digest of its own bytes, or the reader would reject it
+before reaching the bug it was made for. These inputs are bytes of the
+format as it was when they were added. If the format changes, the test
+names the ones to write again, as it did when the digest changed.
 
 rws reads some objects with R’s own serializer, so the fuzzer also
 reaches bugs in R. A finding whose stack is in R’s code below
