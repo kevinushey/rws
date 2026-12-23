@@ -25,8 +25,12 @@ read -ra includes <<< "$(R CMD config --cppflags)"
 clang -fPIC -Iinst/include "${includes[@]}" -c src/init.c -o "$dir/init.o"
 clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-filter.c -o "$dir/reciprocal.o"
 helper="$PWD/tests/suite/helper.R"
+exports="$PWD/tests/embed/check-exports.cmake"
 cd "$dir"
 R CMD SHLIB -o rws.so init.o librws.a
+
+# What links the static library does not export the library's symbols.
+cmake -DNM=nm -DLIBRARY=rws.so -DEXPECTED=R_init_rws -P "$exports"
 Rscript --vanilla - "$helper" <<'RS'
 source(commandArgs(TRUE)[1])
 calls <- getDLLRegisteredRoutines(dyn.load("rws.so"))$.Call

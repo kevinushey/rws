@@ -61,7 +61,7 @@ endif()
 # The name that a program records for a shared library, and looks for when
 # it starts, ends in the part of the version that an incompatible change
 # to inst/include/rws.h has to raise: the minor version before 1.0, and
-# the major version from then on.
+# the major version from then on. A DLL has the same name in every version.
 if(PROJECT_VERSION_MAJOR EQUAL 0)
   set(_rws_soversion "0.${PROJECT_VERSION_MINOR}")
 else()

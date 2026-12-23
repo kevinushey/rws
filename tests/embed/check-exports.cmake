@@ -10,7 +10,9 @@
 #
 #   cmake -DNM=<nm> -DLIBRARY=<rws.so> -DEXPECTED=R_init_rws -P check-exports.cmake
 
+set(hint "")
 if(DEFINED HEADER)
+  set(hint " Only a function that ${HEADER} declares with RWS_EXPORT is exported.")
   file(STRINGS "${HEADER}" declarations REGEX "^RWS_EXPORT ")
   set(EXPECTED "")
   foreach(declaration IN LISTS declarations)
@@ -71,8 +73,7 @@ if(unexpected)
   message("${unexpected}")
   message(
     FATAL_ERROR
-    "${LIBRARY} exports the ${count} symbols above, which it is to keep to itself. "
-    "Only a function that inst/include/rws.h declares with RWS_EXPORT is exported."
+    "${LIBRARY} exports the ${count} symbols above, which it is to keep to itself.${hint}"
   )
 endif()
 
