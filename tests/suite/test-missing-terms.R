@@ -198,6 +198,8 @@ test_that("fills have decoding examples and check their headers", {
 
   # The marker is NA wherever that is not what the block predicts.
   marks <- rep(as.raw(marker$double), 16)
+  # A block without a fill has no marker, whatever the file says.
+  expect_true(same_bits(last(0x07, marks), flip(rep(c(3, 0, 0, 0), 4), marker$double)))
   expect_true(same_bits(last(0x17, marks), rep(NA_real_, 16)))
   expect_true(same_bits(last(0x37, marks), rep(NA_real_, 16)))
   flipped <- flip(NA_real_, marker$double)
