@@ -213,10 +213,36 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
   return at + n;
 }
 
+/*
+ * Whether one of the frames of 'source' is of the kind that a decoder
+ * skips. Such a frame holds anything, of any size, and adds nothing to the
+ * output, so a stream with one would read as the stream without it. The
+ * library writes none. Frames with data can be several: a block's planes
+ * each have their own. What else is wrong with them is the decoder's to
+ * find.
+ */
+static bool has_skippable_frame(const void* source, size_t size)
+{
+  const unsigned char* at = source;
+  while (size > 0) {
+    if (ZSTD_isSkippableFrame(at, size))
+      return true;
+
+    size_t frame = ZSTD_findFrameCompressedSize(at, size);
+    if (ZSTD_isError(frame) || frame == 0 || frame > size)
+      return false;
+
+    at += frame;
+    size -= frame;
+  }
+  return false;
+}
+
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)
 {
   /* an error is a size that no output has */
-  return ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
+  return !has_skippable_frame(source, source_size) &&
+         ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
 }
 
 /* The public decoder accepts either a trained dictionary or raw bytes.
@@ -264,7 +290,7 @@ bool rws_zstd_unprefix(
   size_t n
 )
 {
-  return raw_prefix(prefix, length) &&
+  return raw_prefix(prefix, length) && !has_skippable_frame(source, size) &&
          ZSTD_decompress_usingDict((ZSTD_DCtx*) decoder, dest, n, source, size, prefix, length) == n;
 }
 

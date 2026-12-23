@@ -549,8 +549,9 @@ static SEXP use_options(void* data)
 }
 
 /* 'expected' is the message of the error that the call is to end with,
-   or "" if it is to succeed. Options without a size are a mistake of the
-   caller's; any other error is of a request that the library lacks. */
+   or "" if it is to succeed. Options without a size, or with one that no
+   structure has, are a mistake of the caller's; any other error is of a
+   request that the library lacks. */
 static int options_message_fails(const void* options, SEXP bytes, const char* path, const char* expected)
 {
   options_call call = { options, bytes, path };
@@ -563,12 +564,12 @@ static int options_message_fails(const void* options, SEXP bytes, const char* pa
   if (expected[0] == '\0')
     return 0;
 
-  int unsized = strstr(expected, "is not set") != NULL;
+  int mistaken = strstr(expected, "is not set") != NULL || strstr(expected, "inside a field") != NULL;
   class_check any = { "rws_error", 0, 0 };
   class_check lacking = { "rws_unsupported_error", 0, 0 };
   R_tryCatchError(use_options, &call, check_class, &any);
   R_tryCatchError(use_options, &call, check_class, &lacking);
-  if (any.inherited && lacking.inherited == !unsized)
+  if (any.inherited && lacking.inherited == !mistaken)
     return 0;
 
   printf("FAILED: the error '%s' is not of the class for it\n", expected);
@@ -634,6 +635,35 @@ static int option_sizes_fail(void)
   rws_read_options unflagged = reading(RWS_NO_WRAP);
   unflagged.size = offsetof(rws_read_options, flags);
   failed |= options_message_fails(&unflagged, bytes, NULL, "");
+
+  /* A size that ends inside a field is no structure's, and part of a
+     field is not a value: the library would write through the half of
+     'committed' that it was given. */
+  const char* inside_write = "rws: the size of the write options ends inside a field: see \"Options\" in rws.h";
+  const char* inside_read = "rws: the size of the read options ends inside a field: see \"Options\" in rws.h";
+  const size_t inside[] = {
+    offsetof(rws_write_options, flags) + 1,
+    offsetof(rws_write_options, compress) + 2,
+    offsetof(rws_write_options, force) + 3,
+    offsetof(rws_write_options, committed) + 1,
+    offsetof(rws_write_options, committed) + sizeof(int*) / 2,
+    sizeof(rws_write_options) - 1
+  };
+  committed = -1;
+  rws_write_options partial = writing(RWS_COMPRESS_NONE, 0, &committed);
+  for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); i++) {
+    partial.size = (unsigned) inside[i];
+    failed |= options_message_fails(&partial, NULL, path, inside_write);
+    failed |= options_message_fails(&partial, NULL, NULL, inside_write);
+  }
+  if (committed != -1) {
+    printf("FAILED: a field that the size of the options ends inside was used\n");
+    failed = 1;
+  }
+  partial.size = offsetof(rws_write_options, committed);
+  failed |= options_message_fails(&partial, NULL, path, "");
+  unflagged.size = offsetof(rws_read_options, flags) + 1;
+  failed |= options_message_fails(&unflagged, bytes, NULL, inside_read);
 
   /* With nothing after them at all, a read past the size that the caller
      gave is one that AddressSanitizer reports. */
@@ -1398,6 +1428,50 @@ static int poll_kinds_fail(void)
   return failed || fast_poll_fails() || fast_file_poll_fails(0) || fast_file_poll_fails(1);
 }
 
+static void change_double(void)
+{
+  if (!event_called) {
+    event_called = 1;
+    REAL(event_target)[99] += 1;
+  }
+}
+
+/* The trial of a QR matrix ends when it sees an interrupt, and leaves it
+   to be taken once the matrix is written: R code that ran in the trial
+   could change the matrix under the columns found so far. A matrix this
+   small does not bring the write to look by itself, so without the trial's
+   look the interrupt is not taken at all. */
+static int qr_poll_fails(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ k <- seq_len(4000L); qr(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100))$qr })",
+    R_BaseEnv
+  ));
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
+  SEXP replayed = PROTECT(rws_serialize(x, &balanced));
+  /* a machine whose steps do not round as they should runs no trial */
+  if (!(header_features(replayed) >> 42 & 1)) {
+    UNPROTECT(2);
+    return 0;
+  }
+
+  double before = REAL(x)[99];
+  event_target = x;
+  event_called = 0;
+  start_hook(change_double);
+  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
+  stop_hook();
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+  int failed = !event_called || REAL(out)[99] != before || (header_features(bytes) >> 42 & 1);
+  if (failed)
+    printf("FAILED: an interrupt was not left until a QR matrix was written without its trial\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
 static void round_down_at_look(void)
 {
@@ -1521,6 +1595,7 @@ static int poll_fails(void)
   int failed = poll_kinds_fail();
   failed |= qr_rounding_fails();
   failed |= coded_read_poll_fails();
+  failed |= qr_poll_fails();
 
   evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
   UNPROTECT(1);

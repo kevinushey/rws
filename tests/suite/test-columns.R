@@ -461,6 +461,8 @@ test_that("column blocks have independent decoding examples and validate their h
   expect_error(rws_unserialize(block(3, keys, list(as.double(a), b))), "unavailable column key")
   expect_error(rws_unserialize(block(1, frame = raw())), "short column header")
   expect_error(rws_unserialize(block(1, frame = raw(6))), "invalid column frame")
+  skipped <- c(skippable_frame(as.raw(1:4)), zstd_frame(raw(64)))
+  expect_error(rws_unserialize(block(1, frame = skipped)), "invalid column frame")
   frame <- zstd_frame(c(as.raw(1), raw(63)))
   expect_error(rws_unserialize(block(1, frame = frame)), "mixed-radix value out of range")
   too_many <- block(0, c(1, 0), list(a), TRUE, slope = 1L, exceptions = 3L)

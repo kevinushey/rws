@@ -337,15 +337,32 @@ typedef char rws_write_options_have_no_padding[
 ];
 typedef char rws_read_options_have_no_padding[sizeof(rws_read_options) == 2 * sizeof(unsigned) ? 1 : -1];
 
+/* Where each field of the options ends, the last one at the size of the
+   structure: the sizes that a caller compiled with this header, or with
+   an earlier one, can give. */
+static const size_t write_option_ends[] = {
+  offsetof(rws_write_options, flags),
+  offsetof(rws_write_options, compress),
+  offsetof(rws_write_options, force),
+  offsetof(rws_write_options, committed),
+  sizeof(rws_write_options)
+};
+
+static const size_t read_option_ends[] = {
+  offsetof(rws_read_options, flags),
+  sizeof(rws_read_options)
+};
+
 /*
- * Copy the options that a caller gave to 'known', a structure of
- * 'known_size' bytes as this library has it, with zeros for what the
- * caller's structure is too short to hold. Returns false if the caller's
- * is the longer one and asks for something past the end of 'known'.
- * See "Options" in rws.h.
+ * Copy the options that a caller gave to 'known', a structure as this
+ * library has it, with zeros for what the caller's structure is too short
+ * to hold. 'ends' is where each of its 'fields' ends, in order. Returns
+ * false if the caller's is the longer one and asks for something past the
+ * end of 'known'. See "Options" in rws.h.
  */
-static bool copy_options(void* known, size_t known_size, const void* given, const char* kind)
+static bool copy_options(void* known, const size_t* ends, size_t fields, const void* given, const char* kind)
 {
+  size_t known_size = ends[fields - 1];
   memset(known, 0, known_size);
   if (given == NULL)
     return true;
@@ -354,6 +371,15 @@ static bool copy_options(void* known, size_t known_size, const void* given, cons
   memcpy(&size, given, sizeof(size));
   if (size < sizeof(size))
     rws_error("rws: the size of the %s options is not set: see \"Options\" in rws.h", kind);
+
+  /* Part of a field is not a value: half of a pointer is nowhere to
+     report to. */
+  bool whole = size >= known_size;
+  for (size_t i = 0; i < fields && !whole; i++)
+    whole = size == ends[i];
+  if (!whole)
+    rws_error("rws: the size of the %s options ends inside a field: see \"Options\" in rws.h", kind);
+
   memcpy(known, given, size < known_size ? size : known_size);
 
   const unsigned char* bytes = given;
@@ -434,7 +460,8 @@ static void read_cleanup(void* data, Rboolean jump)
 static SEXP read_from(SEXP env, const char* path, const void* data, size_t size, const rws_read_options* given)
 {
   rws_read_options options;
-  if (!copy_options(&options, sizeof(options), given, "read"))
+  size_t fields = sizeof(read_option_ends) / sizeof(read_option_ends[0]);
+  if (!copy_options(&options, read_option_ends, fields, given, "read"))
     unsupported_options("read");
   if (options.flags & ~RWS_NO_UNWRAP)
     rws_unsupported("rws: unknown read flags");
@@ -493,7 +520,8 @@ static rws_write_options write_options(const rws_write_options* given, bool to_f
   rws_require_init();
 
   rws_write_options options;
-  bool supported = copy_options(&options, sizeof(options), given, "write");
+  size_t fields = sizeof(write_option_ends) / sizeof(write_option_ends[0]);
+  bool supported = copy_options(&options, write_option_ends, fields, given, "write");
   if (!to_file)
     options.committed = NULL;
   if (options.committed != NULL)

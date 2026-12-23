@@ -457,9 +457,12 @@ test_that("promises and lists that make no sense are rejected", {
     expect_error(rws_unserialize(item(0x9c, flags, 0x00, 0x05)), "invalid promise flags")
   header <- set_features(header, "promise_state", value = FALSE)
 
-  # a promise without a value, to be evaluated in NULL, and one with a
-  # value that still has NULL to be evaluated in
-  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x00)), "invalid promise environment")
+  # A promise without a value, to be evaluated in the missing argument, and
+  # one with a value that still has NULL to be evaluated in. Without a
+  # value, NULL is what rws 0.3.0 wrote for a promise that C code had made
+  # without an environment, and is read as the base environment.
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x02)), "invalid promise environment")
+  expect_error(rws_unserialize(item(0x9c, 0x00, 0x00, 0x00)), NA)
   expect_error(rws_unserialize(item(0x9c, 0x03, 0x00, 0x00, 0x00)), "invalid promise environment")
 
   # a list of one cell: a kind of list that there is not, and a kind
@@ -998,6 +1001,15 @@ test_that("an encoding name that is not one is rejected", {
   expect_error(rws_unserialize(with_digest(c(header, as.raw(0x40), rep(charToRaw("A"), 64), rest))), "invalid encoding name")
   expect_error(rws_unserialize(with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest))), "invalid encoding name")
   expect_error(rws_unserialize(with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest))), "invalid encoding name")
+
+  # a name is printed, in the warning for one that cannot be converted
+  # from, so every character of it prints: the first and the last that do
+  # are fine, and those on either side of them are not
+  named <- function(byte) with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, byte, 0x2d, 0x38)), rest))
+  expect_identical(rws_unserialize(named(0x20)), 1)
+  expect_identical(rws_unserialize(named(0x7e)), 1)
+  for (byte in c(0x01, 0x0a, 0x1b, 0x1f, 0x7f))
+    expect_error(rws_unserialize(named(byte)), "invalid encoding name")
 })
 
 test_that("flags of closures, environments and wrappers that are not known are rejected", {

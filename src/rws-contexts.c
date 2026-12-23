@@ -588,8 +588,9 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
    256. What follows adds less than 'range' to it, so that it can still
    carry into the bytes, which are all in h->out until a column is done.
    The decoder has only the difference between the number it reads and the
-   encoder's: 'code', which is below 'range' unless the bytes are corrupt.
-   Both add a digit whenever 'range' has room for one. */
+   encoder's: 'code', which is below 'range' in the bytes of an encoder,
+   and narrow_by() refuses any others. Both add a digit whenever 'range'
+   has room for one. */
 #define DIGIT_ROOM (UINT64_C(1) << 56)
 
 enum { COUNT, ENCODE, DECODE };
@@ -659,15 +660,19 @@ static RWS_NOINLINE void carry(rws_contexts* h)
 static ALWAYS_INLINE void narrow_by(rws_contexts* h, coder* c, int mode, uint64_t start, uint64_t size, uint64_t unit)
 {
   uint64_t below = start * unit;
+  c->range = size * unit;
   if (mode == ENCODE) {
     c->low += below;
     if (c->low < below)
       carry(h);
   } else {
+    /* What 'code' is over the range by would leave it with the digits
+       that follow, and the bytes read as an encoder's of this part. */
     c->code -= below;
+    if (c->code >= c->range)
+      rws_corrupt("invalid coded column");
   }
 
-  c->range = size * unit;
   while (c->range < DIGIT_ROOM) {
     if (mode == ENCODE) {
       put(h, (uint8_t) (c->low >> 56));
@@ -700,7 +705,10 @@ static ALWAYS_INLINE void narrow(rws_contexts* h, coder* c, int mode, uint64_t s
   narrow_by(h, c, mode, start, size, c->range / total);
 }
 
-/* Where the decoder is in a total whose share of the range is 'unit'. */
+/* Where the decoder is in a total whose share of the range is 'unit'.
+   The range can have a little left past the total, which no encoder
+   uses: a number there counts as in the last part, and narrow_by()
+   refuses it as past that. */
 static ALWAYS_INLINE uint64_t target(const coder* c, uint64_t total, uint64_t unit)
 {
   uint64_t t = c->code / unit;
@@ -809,8 +817,10 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     for (unsigned j = 0; j < levels; j++)
       chain[j] = index[j] == UINT32_MAX ? NULL : &h->contexts[index[j]];
 
-    /* where each context from the one that coded the number up has it */
-    uint32_t found[RWS_CONTEXT_LEVELS];
+    /* Where each context from the one that coded the number up has it.
+       Each one that is read below was set in the loop that follows, which
+       gcc 10 to 13 do not see: they warn without the zeros. */
+    uint32_t found[RWS_CONTEXT_LEVELS] = { 0 };
 
     /* the level that coded the number, zero for the counts with no
        context, and -1 for a new number */

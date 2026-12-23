@@ -115,18 +115,85 @@ unexpanded_sequence <- function(x) {
   is_altrep(x) && grepl("(compact)", capture.output(.Internal(inspect(x)))[1L], fixed = TRUE)
 }
 
+# An environment that is a user-defined database with no variables: what
+# attach() makes of a table of functions that C code gives it.
+database_env <- function() {
+  attach(.Call(rws:::r_rws_database), name = "rws:database", warn.conflicts = FALSE)
+  on.exit(detach("rws:database"))
+
+  as.environment("rws:database")
+}
+
+# Leave the variable 'name' of 'env' with a cell that holds no value, which
+# R code cannot do: ls() still lists it, and get() finds no such object.
+unbind_cell <- function(env, name) {
+  invisible(.Call(rws:::r_rws_unbind_cell, env, name))
+}
+
+# The suite's ALTREP classes are in a library of their own, which the
+# package knows nothing of: see suite/altrep-classes.c. What is kept of it
+# here is its routines once it is loaded, or else why it is not: 'skip'
+# where there is nothing to build it with, 'error' where the build failed.
+altrep_library <- new.env(parent = emptyenv())
+
+# The routines of the library, which is built and loaded the first time
+# that a test in this process asks for them.
+altrep_routines <- function() {
+  if (length(ls(altrep_library)) == 0L)
+    load_altrep_library()
+
+  if (!is.null(altrep_library$skip))
+    skip(altrep_library$skip)
+
+  if (!is.null(altrep_library$error))
+    stop(altrep_library$error)
+
+  altrep_library$routines
+}
+
+# Builds the library in a directory of its own under the session's
+# temporary one, so that nothing is left where the tests are, and loads it.
+# The working directory is tests/, as it is when the suite runs.
+load_altrep_library <- function() {
+  dir <- tempfile("rws-altrep-")
+  dir.create(dir)
+  stopifnot(file.copy(file.path("suite", "altrep-classes.c"), dir))
+
+  # make is given these paths, and takes a backslash for an escape
+  dir <- normalizePath(dir, winslash = "/")
+
+  path <- file.path(dir, paste0("rwstests", .Platform$dynlib.ext))
+  args <- c("CMD", "SHLIB", "-o", shQuote(path), shQuote(file.path(dir, "altrep-classes.c")))
+  output <- suppressWarnings(system2(file.path(R.home("bin"), "R"), args, stdout = TRUE, stderr = TRUE))
+
+  if (is.null(attr(output, "status")) && file.exists(path)) {
+    altrep_library$routines <- getDLLRegisteredRoutines(dyn.load(path))$.Call
+    return(invisible())
+  }
+
+  # An R whose packages were installed from binaries may have nothing to
+  # build with, and the tests that need the classes are skipped. Where
+  # there is a make to run, the build itself failed, and so do they.
+  if (nzchar(Sys.which("make")))
+    altrep_library$error <- paste(c("the suite's ALTREP classes were not built:", output), collapse = "\n")
+  else
+    altrep_library$skip <- "there is no make to build the suite's ALTREP classes with"
+
+  invisible()
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.
 fresh_state <- function(x) {
-  .Call(rws:::r_rws_fresh_state, x)
+  .Call(altrep_routines()$fresh_state, x)
 }
 
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
 # class sets element 100 of the doubles in 'env$value' to -1.
 changing_state <- function(env) {
-  .Call(rws:::r_rws_changing_state, env)
+  .Call(altrep_routines()$changing_state, env)
 }
 
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
@@ -190,6 +257,15 @@ capture <- function(value) {
 }
 environment(capture) <- globalenv()
 
+# An environment, a closure, or a promise of 'code' that is yet to be
+# evaluated, with NULL where its environment goes. Only C code makes these:
+# igraph 1.5.0 kept such an environment in every graph. A promise comes in
+# a list, since R evaluates one that a variable is bound to.
+without_environment <- function(type, code = NULL) {
+  made <- list(.Call(rws:::r_rws_without_environment, type, code))
+  if (type == "promise") made else made[[1L]]
+}
+
 # A copy of an environment that holds the promises of the original, and
 # not promises like them: attach() makes one.
 attached_copy <- function(env) {
@@ -220,16 +296,44 @@ compression_ratio <- function(x) {
 # with the same four bytes, which the objects of the tests that count do
 # not produce anywhere else.
 zstd_frames <- function(x) {
-  bytes <- rws_serialize(x, compress = TRUE)
+  length(frame_starts(rws_serialize(x, compress = TRUE)))
+}
+
+# Where those frames start in 'bytes'.
+frame_starts <- function(bytes) {
   magic <- as.raw(c(0x28, 0xb5, 0x2f, 0xfd))
   starts <- seq_len(length(bytes) - 3L)
 
-  sum(
+  which(
     bytes[starts] == magic[[1]] &
       bytes[starts + 1L] == magic[[2]] &
       bytes[starts + 2L] == magic[[3]] &
       bytes[starts + 3L] == magic[[4]]
   )
+}
+
+# A frame that a Zstandard decoder skips, whatever it holds.
+skippable_frame <- function(held) {
+  c(as.raw(c(0x50, 0x2a, 0x4d, 0x18)), writeBin(length(held), raw(), size = 4L), held)
+}
+
+# 'bytes' with 'extra' ahead of the byte at 'at', which is in what block
+# number 'block' stores, or just after it. The size that the block gives
+# for that grows by as much. See written_blocks().
+grown_block <- function(bytes, block, at, extra) {
+  blocks <- written_blocks(bytes)
+  payload <- blocks$payload[[block]]
+  start <- length(file_header(bytes)) + 1L + sum(blocks$written[seq_len(block - 1L)])
+  stored <- start + blocks$written[[block]] - payload
+  stream <- without_digest(bytes)
+
+  with_digest(c(
+    stream[seq_len(payload - length(varints(stored)) - 1L)],
+    varints(stored + length(extra)),
+    stream[payload - 1L + seq_len(at - payload)],
+    extra,
+    stream[at - 1L + seq_len(length(stream) - at + 1L)]
+  ))
 }
 
 # Check the wire assignments independently of the C reader and writer.
@@ -316,6 +420,24 @@ file_header <- function(bytes) {
 # ten; see RWS_EXACT_DIVISION.
 packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
+}
+
+# Whether 'bytes' has one replayed matrix of 'rows' rows whose columns are
+# of 'kinds': 1 for one that is replayed, 0 for one written as it is. The
+# marker, the dimensions, the flags and a byte per column are in a block
+# that is stored as it is.
+replayed_as <- function(bytes, rows, kinds) {
+  marker <- as.raw(c(245, rep(255, 8), 1))
+  found <- 0L
+  for (flags in 0:3) {
+    layout <- c(marker, varints(c(rows, length(kinds))), as.raw(c(flags, kinds)))
+    found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+  }
+  found == 1L
+}
+
+all_replayed <- function(bytes, rows, columns) {
+  replayed_as(bytes, rows, rep(1, columns))
 }
 
 # Whether this build replays QR matrices whose steps round twice, and

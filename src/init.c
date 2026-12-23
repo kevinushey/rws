@@ -403,122 +403,123 @@ static SEXP r_rws_bare_object(void)
 }
 
 /*
- * An ALTREP integer vector that has R's serialization write an environment
- * with a copy of its elements in it. Both are made each time they are asked
- * for, and nothing refers to them once they have been written.
+ * R's R_ObjectTable, the functions that find the variables of a
+ * user-defined database. R_ext/Callbacks.h declares it up to R 4.5, and
+ * R_ext/ObjectTable.h does from then on.
  */
-static R_altrep_class_t fresh_state_class;
+typedef struct database_table database_table;
+struct database_table {
+  int type;
+  char** cached_names;
+  Rboolean active;
+  Rboolean (*exists)(const char* name, Rboolean* can_cache, database_table* table);
+  SEXP (*get)(const char* name, Rboolean* can_cache, database_table* table);
+  int (*remove)(const char* name, database_table* table);
+  SEXP (*assign)(const char* name, SEXP value, database_table* table);
+  SEXP (*objects)(database_table* table);
+  Rboolean (*can_cache)(const char* name, database_table* table);
+  void (*on_detach)(database_table* table);
+  void (*on_attach)(database_table* table);
+  void* private_data;
+};
 
-static SEXP fresh_state_serialized_state(SEXP x)
+static Rboolean database_exists(const char* name, Rboolean* can_cache, database_table* table)
 {
-  SEXP env = PROTECT(rws_new_env(R_EmptyEnv, false, 0));
-  SEXP value = PROTECT(Rf_duplicate(R_altrep_data1(x)));
-  Rf_defineVar(Rf_install("value"), value, env);
-  UNPROTECT(2);
-
-  return env;
+  return FALSE;
 }
 
-static SEXP fresh_state_unserialize(SEXP class, SEXP state)
+static SEXP database_get(const char* name, Rboolean* can_cache, database_table* table)
 {
-  rws_binding binding;
-  rws_get_binding(Rf_install("value"), state, &binding);
-
-  return R_new_altrep(fresh_state_class, binding.value, R_NilValue);
+  return rws_r.r_R_UnboundValue;
 }
 
-static R_xlen_t fresh_state_length(SEXP x)
-{
-  return XLENGTH(R_altrep_data1(x));
-}
-
-static void* fresh_state_dataptr(SEXP x, Rboolean writeable)
-{
-  return INTEGER(R_altrep_data1(x));
-}
-
-static const void* fresh_state_dataptr_or_null(SEXP x)
-{
-  return INTEGER(R_altrep_data1(x));
-}
-
-static int fresh_state_elt(SEXP x, R_xlen_t i)
-{
-  return INTEGER(R_altrep_data1(x))[i];
-}
-
-static void init_fresh_state_class(DllInfo* dll)
-{
-  fresh_state_class = R_make_altinteger_class("fresh_state", "rws", dll);
-
-  R_set_altrep_Serialized_state_method(fresh_state_class, fresh_state_serialized_state);
-  R_set_altrep_Unserialize_method(fresh_state_class, fresh_state_unserialize);
-  R_set_altrep_Length_method(fresh_state_class, fresh_state_length);
-  R_set_altvec_Dataptr_method(fresh_state_class, fresh_state_dataptr);
-  R_set_altvec_Dataptr_or_null_method(fresh_state_class, fresh_state_dataptr_or_null);
-  R_set_altinteger_Elt_method(fresh_state_class, fresh_state_elt);
-}
-
-static SEXP r_rws_fresh_state(SEXP x)
-{
-  if (TYPEOF(x) != INTSXP)
-    Rf_error("'x' must be an integer vector");
-
-  return R_new_altrep(fresh_state_class, x, R_NilValue);
-}
-
-/*
- * An ALTREP integer vector of no elements whose state is an environment.
- * Its Unserialize method sets element 100 of the doubles in the variable
- * 'value' to -1: what a package's method could do to a vector that a load
- * has made and hands to it.
- */
-static R_altrep_class_t changing_state_class;
-
-static SEXP changing_state_serialized_state(SEXP x)
-{
-  return R_altrep_data1(x);
-}
-
-static SEXP changing_state_unserialize(SEXP class, SEXP state)
-{
-  rws_binding binding;
-  rws_get_binding(Rf_install("value"), state, &binding);
-  if (TYPEOF(binding.value) != REALSXP || XLENGTH(binding.value) < 100)
-    Rf_error("'value' must be at least 100 doubles");
-
-  REAL(binding.value)[99] = -1;
-
-  return R_new_altrep(changing_state_class, state, R_NilValue);
-}
-
-static R_xlen_t changing_state_length(SEXP x)
+static int database_remove(const char* name, database_table* table)
 {
   return 0;
 }
 
-static void* changing_state_dataptr(SEXP x, Rboolean writeable)
+static SEXP database_assign(const char* name, SEXP value, database_table* table)
 {
-  static int none;
-  return &none;
+  return value;
 }
 
-static void init_changing_state_class(DllInfo* dll)
-{
-  changing_state_class = R_make_altinteger_class("changing_state", "rws", dll);
+/* How often the database was asked for its variables, which attach() and
+   detach() do, and a save that is refused does not. */
+static int database_listings;
 
-  R_set_altrep_Serialized_state_method(changing_state_class, changing_state_serialized_state);
-  R_set_altrep_Unserialize_method(changing_state_class, changing_state_unserialize);
-  R_set_altrep_Length_method(changing_state_class, changing_state_length);
-  R_set_altvec_Dataptr_method(changing_state_class, changing_state_dataptr);
+static SEXP database_objects(database_table* table)
+{
+  database_listings++;
+  return Rf_allocVector(STRSXP, 0);
 }
 
-static SEXP r_rws_changing_state(SEXP env)
+static SEXP r_rws_database_listings(void)
 {
-  if (TYPEOF(env) != ENVSXP)
-    Rf_error("'env' must be an environment");
+  return Rf_ScalarInteger(database_listings);
+}
 
-  return R_new_altrep(changing_state_class, env, R_NilValue);
+static Rboolean database_can_cache(const char* name, database_table* table)
+{
+  return FALSE;
+}
+
+/* What attach() makes a user-defined database of: one with no variables. */
+static SEXP r_rws_database(void)
+{
+  static database_table table = {
+    0,
+    NULL,
+    TRUE,
+    database_exists,
+    database_get,
+    database_remove,
+    database_assign,
+    database_objects,
+    database_can_cache,
+    NULL,
+    NULL,
+    NULL
+  };
+
+  SEXP pointer = PROTECT(R_MakeExternalPtr(&table, R_NilValue, R_NilValue));
+  Rf_setAttrib(pointer, R_ClassSymbol, Rf_mkString("UserDefinedDatabase"));
+  UNPROTECT(1);
+  return pointer;
+}
+
+/* Leave the variable 'name' of 'env' with a cell that holds no value, as
+   only C code can. */
+static SEXP r_rws_unbind_cell(SEXP env, SEXP name)
+{
+  SEXP sym = Rf_installTrChar(STRING_ELT(name, 0));
+  SEXP cell = rws_binding_cell(sym, env, RWS_USE_FRAME_CELLS);
+  if (cell == NULL)
+    Rf_error("'%s' has no cell in 'env'", CHAR(PRINTNAME(sym)));
+
+  SETCAR(cell, rws_r.r_R_UnboundValue);
+  return R_NilValue;
+}
+
+/*
+ * An environment, a closure, or a promise of 'code' that is yet to be
+ * evaluated, with R_NilValue where its environment goes. Rf_allocSExp()
+ * leaves them so, and R code cannot make them.
+ */
+static SEXP r_rws_without_environment(SEXP type, SEXP code)
+{
+  SEXPTYPE made = Rf_str2type(CHAR(STRING_ELT(type, 0)));
+  if (made == ENVSXP)
+    return rws_alloc_sexp(ENVSXP, RWS_USE_ENVIRONMENTS);
+  if (made == CLOSXP)
+    return rws_alloc_sexp(CLOSXP, RWS_USE_CLOSURES);
+  if (made != PROMSXP)
+    Rf_error("'type' must be \"environment\", \"closure\" or \"promise\"");
+
+  SEXP promise = PROTECT(rws_new_promise());
+  rws_set_prcode(promise, code);
+  UNPROTECT(1);
+
+  return promise;
 }
 
 typedef struct borrowed_call {
@@ -1101,8 +1102,10 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
-  { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
-  { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
+  { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },
+  { "r_rws_database_listings", (DL_FUNC) &r_rws_database_listings, 0 },
+  { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
+  { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
@@ -1129,6 +1132,4 @@ attribute_visible void R_init_rws(DllInfo* dll)
   R_useDynamicSymbols(dll, FALSE);
 
   rws_init();
-  init_fresh_state_class(dll);
-  init_changing_state_class(dll);
 }

@@ -2111,6 +2111,26 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
   write_item(w, tail, false);
 }
 
+/*
+ * The enclosure of an environment, or the environment of a closure or of
+ * a promise that is yet to be evaluated. C code can leave R_NilValue
+ * there, as Rf_allocSExp() does, which R's serialization writes and
+ * then reads as 'if_null'. Write that instead: R_NilValue is not an
+ * environment to give back to R, and rws 0.3.0, which wrote it, refuses
+ * to read it.
+ */
+static void write_environment(rws_writer* w, SEXP env, SEXP if_null)
+{
+  if (env != R_NilValue) {
+    write_item(w, env, false);
+    return;
+  }
+
+  /* Not as an item: where the base environment is the workspace that is
+     saved, it would be written as wherever the file is loaded into. */
+  rws_put_u8(w, if_null == R_EmptyEnv ? RWS_EMPTY_ENV : RWS_BASE_ENV);
+}
+
 /* ---- promises ---- */
 
 /*
@@ -2153,7 +2173,7 @@ static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
     if (flags & RWS_PROMISE_ENV)
       write_item(w, promise.env, false);
   } else {
-    write_item(w, promise.env, false);
+    write_environment(w, promise.env, R_BaseEnv);
   }
 
   if (tag & RWS_FLAG_ATTR)
@@ -2178,7 +2198,7 @@ static void write_closure(rws_writer* w, SEXP x, uint8_t tag)
      R's serialization writes it and has the expression inside it */
   write_item(w, rws_closure_formals(x), false);
   write_code(w, rws_closure_body(x));
-  write_item(w, rws_closure_env(x), false);
+  write_environment(w, rws_closure_env(x), R_BaseEnv);
   if (write_postorder_marker(w, x, tag & RWS_FLAG_SHARED))
     return;
 
@@ -2466,7 +2486,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       break;
     case RWS_BINDING_DELAYED:
       write_code(w, binding.code);
-      write_item(w, binding.env, false);
+      write_environment(w, binding.env, R_BaseEnv);
       break;
     case RWS_BINDING_FORCED:
       write_code(w, binding.code);
@@ -2560,8 +2580,23 @@ static SEXP tables_first(SEXP env, SEXP names)
   return ordered;
 }
 
+/* The variables of a user-defined database are not in the environment,
+   and what R's serialize() writes of one cannot be used once it is read:
+   the table that finds them does not come back. */
+static void refuse_database(SEXP env, bool by_class)
+{
+  if (rws_env_is_database(env) || (by_class && Rf_inherits(env, "UserDefinedDatabase")))
+    rws_error("rws: cannot save a user-defined database environment");
+}
+
 SEXP rws_workspace_names(SEXP env)
 {
+  /* Before the database is asked for its variables. R goes by the class,
+     which is all that an R without HASHTAB shows of one. A class can be
+     ALTREP and run code when it is read, so only here, where the writer
+     has nothing in progress: write_env() cannot do without HASHTAB. */
+  refuse_database(env, true);
+
   /* A workspace restores named variables into an existing environment.
      A hashed one has no frame. Under an R without FRAME, R_lsInternal3()
      below fails on an unnamed binding instead, as save() does. */
@@ -2659,8 +2694,9 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
 
 static void write_env(rws_writer* w, SEXP x, uint8_t tag)
 {
+  refuse_database(x, false);
   rws_put_u8(w, tag);
-  write_item(w, rws_env_parent(x), false);
+  write_environment(w, rws_env_parent(x), rws_default_enclosure());
   if (write_postorder_marker(w, x, true))
     return;
 

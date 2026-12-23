@@ -5,6 +5,20 @@
 #include "rws-internal.h"
 
 /*
+ * Every sum and product in this file is the one that is written. A
+ * compiler that was told it may regroup them (-fassociative-math, which
+ * needs -fno-signed-zeros and -fno-trapping-math to take effect) adds the
+ * products of four steps to one another first, and divides by the
+ * diagonal where a column's last step multiplies by its reciprocal.
+ * rws-internal.h refuses such a build where a macro shows it, which GCC
+ * defines and clang does not. clang takes the pragma from version 11,
+ * and Apple's versions are numbered ahead of those.
+ */
+#if defined(__clang__) && __clang_major__ >= 13
+# pragma clang fp reassociate(off)
+#endif
+
+/*
  * The QR matrix that lm() and glm() keep, replayed from the model matrix
  * it was computed from.
  *
@@ -730,7 +744,8 @@ static bool exact_steps(axpy_fn axpy, bool fused)
 }
 
 /* Whether each of the four steps of 'axpy4' rounds as exact_steps() asks
-   one to. The other three add zero. */
+   one to, while the other three add zero, and whether the four are taken
+   one after the other. */
 static bool exact_four_steps(axpy4_fn axpy4, bool fused)
 {
   enum { count = 35 };
@@ -751,6 +766,24 @@ static bool exact_four_steps(axpy4_fn axpy4, bool fused)
       if (y[i] != expected)
         return false;
     }
+  }
+
+  /* A compiler that was told it may regroup sums can add the products to
+     one another before it adds them to 'y', and clang defines no macro
+     that says it was told so. These products are exact, fused or not, and
+     added to 1 in this order they give 1 + 2e, 1 + 3e, 1 + 2e and 1 + e
+     for e = DBL_EPSILON. No other order or grouping of the four additions
+     ends on 1 + e. */
+  const double in_order[4] = { 1.5, 0.75, -1.5, -1 };
+  for (size_t i = 0; i < 4 * count; i++)
+    x[i] = DBL_EPSILON;
+  for (size_t i = 0; i < count; i++)
+    y[i] = 1;
+
+  steps(y, x, count, in_order, count);
+  for (size_t i = 0; i < count; i++) {
+    if (y[i] != 1 + DBL_EPSILON)
+      return false;
   }
   return true;
 }
@@ -1463,7 +1496,23 @@ typedef struct qr_work {
   double* state;        /* 2 * SETTLE_ROWS: the column before a step */
   double* target;       /* 2 * SETTLE_ROWS */
   double steps_left;    /* of SETTLE_WORK */
+  bool interrupted;     /* see interrupted() */
 } qr_work;
+
+/*
+ * Whether to give the trial up for an interrupt. A trial runs inside a
+ * literal, where the look that takes an interrupt waits for the literal to
+ * end (see begin_literal()), and the search for the scalars of a large fit
+ * takes seconds. Without the trial, what is left of the literal takes
+ * about as long as writing its bytes does. Asked wherever the search is
+ * charged for steps, and once a column.
+ */
+static bool interrupted(qr_work* work)
+{
+  if (!work->interrupted)
+    work->interrupted = rws_interrupt_noted();
+  return work->interrupted;
+}
 
 static size_t sample_rows(size_t below, size_t columns)
 {
@@ -1621,7 +1670,7 @@ static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops,
 
     for (size_t l = 0; l < k && wrong > 0; l++) {
       double steps = 2.0 * SETTLE_ULPS * (double) count * (double) (k - l);
-      if (steps > work->steps_left)
+      if (steps > work->steps_left || interrupted(work))
         return;
 
       work->steps_left -= steps;
@@ -1836,7 +1885,7 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
           double value = from_ordinal(ordinal(from) + side * distance);
           if (value < work->first[m] || value > work->last[m])
             continue;
-          if (steps > work->steps_left)
+          if (steps > work->steps_left || interrupted(work))
             return wrong;
 
           work->steps_left -= steps;
@@ -2282,7 +2331,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
     work->n_kept[0] = work->n_kept[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
-      if (k >= LEADING_COLUMNS && replayed == 0)
+      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0))
         return SIZE_MAX;
       if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
         continue;
@@ -2341,6 +2390,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
     for (size_t k = 0; k < columns; k++) {
       if (plan->kinds[k] != RWS_QR_REPLAYED)
         continue;
+      if (interrupted(work))
+        return SIZE_MAX;
 
       size_t wrong = SIZE_MAX;
       if (model_column(work, plan, k, scales))
@@ -2438,6 +2489,14 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   work_at(&work, w, &matrix, qr, rows, columns, true);
   size_t known = plan_qr(plan, &work, exact);
   w->prediction = matrix;
+
+  /* An interrupt ends the trial wherever it was seen. The literal has yet
+     to ask for a look if it is a small one, and takes the interrupt once
+     it is written. */
+  if (work.interrupted) {
+    rws_writer_poll(w);
+    return SIZE_MAX;
+  }
   if (known == SIZE_MAX)
     return SIZE_MAX;
 

@@ -1124,7 +1124,8 @@ void rws_reader_open_file(rws_reader* r, const char* path)
   /* Read up to the end of the bitmap on its own, so that the rest is hashed
      as it is read. What is wrong with the header is for rws_decode_header()
      to find, even in a file too short to have a digest after it: such a
-     file is reported as not being rws's, if it is not. */
+     file is reported as not being rws's, if it is not and has the bytes
+     that rws_scan_header() reads before it looks. */
   size_t n = read_before(r, r->buffer, RWS_BITMAP_OFFSET, r->raw_size);
   if (n == RWS_BITMAP_OFFSET)
     n += read_before(r, r->buffer + n, r->buffer[RWS_LENGTH_OFFSET], r->raw_size);

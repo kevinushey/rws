@@ -163,7 +163,8 @@ RWS_EXPORT int rws_format_version(void);
  *   the library does not have. rws_version() tells such a caller which
  *   library it has before it asks.
  * - A 'size' that does not reach the end of 'size' itself is an R error,
- *   as for a structure that was only filled with zeros.
+ *   as for a structure that was only filled with zeros. So is one that
+ *   ends inside a field that the library has.
  *
  * The structures have no padding, so that every byte of one belongs to a
  * field. A field added later has to keep it so.
