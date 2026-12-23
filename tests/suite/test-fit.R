@@ -360,6 +360,13 @@ test_that("a response that went out before the fit is one that it is replayed fr
   expect_identical(replays(input), c(1L, 1L))
   expect_true(same_bits(rws_unserialize(rws_serialize(input, "compact"))[[3L]], fit))
 
+  # no matrix is kept for a fit that comes later
+  input <- list(fit$qr$qr, fit)
+  expect_identical(replays(input), c(0L, 0L))
+  out <- rws_unserialize(rws_serialize(input, "compact"))
+  expect_true(same_bits(out, input))
+  expect_true(same_object(out[[1L]], out[[2L]]$qr$qr))
+
   # R's serialization of the second element changes the response after it
   # went out, to the one that the vectors of this fit follow from. A
   # reader has the response as it went out, which they do not follow from.
