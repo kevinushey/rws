@@ -559,10 +559,10 @@ jobs:
           cl /nologo /std:c11 /fp:fast /Zs /Iinst/include src/rws-api.c > "%RUNNER_TEMP%\fast-math.log" 2>&1
           if not errorlevel 1 exit /b 1
           findstr /L /C:"rws requires IEEE 754" "%RUNNER_TEMP%\fast-math.log" || (type "%RUNNER_TEMP%\fast-math.log" & exit /b 1)
-          cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
-          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DBUILD_SHARED_LIBS=ON -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DBUILD_SHARED_LIBS=ON -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
           rem The embedding program does not call every public function.
           link /dump /nologo /exports "%RUNNER_TEMP%\rws-newest\rws.dll" > "%RUNNER_TEMP%\exports.txt" || exit /b 1

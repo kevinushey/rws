@@ -82,13 +82,13 @@ static bool valid_shape(uint64_t rows, uint64_t columns)
    the loops over rows take this many at a time, and the rest one by one. */
 #define LANES 4
 
-typedef void (*axpy_fn)(double* y, const double* x, double t, size_t n);
+typedef void (*axpy_fn)(double* restrict y, const double* restrict x, double t, size_t n);
 
 /* Four steps in a row, on columns 'stride' doubles apart. A step works on
    each row by itself, so taking a row through all four before the next one
    gives the bits that one step at a time does, and reads and writes 'y'
    once and not four times. */
-typedef void (*axpy4_fn)(double* y, const double* x, size_t stride, const double* t, size_t n);
+typedef void (*axpy4_fn)(double* restrict y, const double* x, size_t stride, const double* t, size_t n);
 
 /* 'four' is NULL where steps are only taken one at a time. */
 typedef struct step_loops {
@@ -490,7 +490,7 @@ static double soft_fma(double x, double y, double z)
 }
 
 SOFT_APART
-static void axpy_fused_soft(double* y, const double* x, double t, size_t n)
+static void axpy_fused_soft(double* restrict y, const double* restrict x, double t, size_t n)
 {
   for (size_t i = 0; i < n; i++)
     y[i] = soft_fma(t, x[i], y[i]);
