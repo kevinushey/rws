@@ -978,7 +978,7 @@ typedef struct rws_glm {
   SEXP elements[RWS_GLM_PARTS]; /* the elements that have them: the same, or wrappers of them */
   rws_fit_place places[RWS_GLM_PARTS];
   uint64_t hashes[RWS_GLM_PARTS];
-  uint64_t callbacks;
+  uint64_t callbacks;     /* the writer's count when the hashes were taken */
 
   /* The position in the list of each vector to compute, by RWS_GLM_*, or
      UINT_MAX for one that is written as it is. */

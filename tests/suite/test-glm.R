@@ -437,7 +437,9 @@ test_that("a fit that follows an object that a reader hands to other code keeps 
 
 test_that("a vector that other code changes while the fit is written is not computed from", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  # without the QR matrix, the feature says whether the fitted values or
+  # the residuals were computed in the write that the code ran in
+  scope_envvars(compression_switches, RWS_QR = 0)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   expect_identical(match(c("linear.predictors", "aic", "y"), names(fit)), c(9L, 11L, 18L))
   expect_false(is_altrep(fit$y))
@@ -459,10 +461,13 @@ test_that("a vector that other code changes while the fit is written is not comp
   residuals <- input$residuals + 0
   bytes <- rws_serialize(input, "compact")
   expect_identical(input$y[[100L]], -1)
+  expect_true(has_glm(bytes))
   out <- rws_unserialize(bytes)
   expect_identical(out$y, input$y)
   expect_identical(out$residuals, residuals)
   expect_identical(out$fitted.values, fit$fitted.values)
+  # written again, the residuals are computed from the response as it is
+  # now, but for the one that it no longer gives
   expect_identical(glm_records(input)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
 
   # The linear predictors have gone out by then: a reader has them as
@@ -473,6 +478,7 @@ test_that("a vector that other code changes while the fit is written is not comp
   input$aic <- changing_when_written(input$linear.predictors)
   bytes <- rws_serialize(input, "compact")
   expect_identical(input$linear.predictors[[100L]], -1)
+  expect_false(has_glm(bytes))
   out <- rws_unserialize(bytes)
   expect_identical(out$linear.predictors, fit$linear.predictors)
   expect_identical(out$residuals, residuals)
@@ -599,6 +605,39 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
   }
   # the fitted values of the second are its linear predictors
   expect_identical(glm_records(made)[c("fitted", "residuals")], c(fitted = 1, residuals = 2))
+})
+
+test_that("a vector whose data a wrapper lent before it is not computed from", {
+  skip_if_not(computes_fits())
+  scope_envvars(compression_switches, RWS_QR = 0)
+  fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  fit$linear.predictors <- plain(fit$linear.predictors)
+  fit$y <- plain(fit$y)
+  expect_false(is_altrep(fit$linear.predictors) || is_altrep(fit$y))
+  expect_identical(glm_records(fit)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+
+  # The wrapper comes before the response in the list, so the response
+  # goes out as a reference to the data that the wrapper went out with,
+  # and a reader has it as a wrapper of that data.
+  lent <- fit
+  lent$rank <- .Internal(wrap_meta(lent$y, NA_integer_, 0L))
+  skip_if_not(is_altrep(lent$rank))
+  expect_true(same_object(altrep_data1(lent$rank), lent$y))
+  expect_identical(glm_records(lent)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(lent, mode))
+    expect_true(same_fit(out, lent))
+  }
+
+  # the same of the linear predictors, which both vectors need
+  lent <- fit
+  lent$rank <- .Internal(wrap_meta(lent$linear.predictors, NA_integer_, 0L))
+  expect_true(same_object(altrep_data1(lent$rank), lent$linear.predictors))
+  expect_identical(glm_records(lent)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(lent, mode))
+    expect_true(same_fit(out, lent))
+  }
 })
 
 test_that("a fit that follows what R reads through a package's ALTREP class keeps two vectors", {

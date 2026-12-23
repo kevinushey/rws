@@ -13,7 +13,7 @@
 static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
 static bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
 static bool fit_unchanged(rws_writer* w, rws_fit* fit, SEXP x);
-static bool glm_unchanged(rws_writer* w, rws_glm* fit);
+static bool glm_unchanged(rws_writer* w, const rws_glm* fit);
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   return write_value(w, x, force_shared, 0);
@@ -2358,30 +2358,43 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
  * are computed from what the stream holds of a QR matrix, whatever has
  * run. The fitted values and the residuals are computed from vectors that
  * a reader has in memory, as the effects of a fit are replayed: see
- * fit_unchanged(), whose reasons all hold here. What is computed is
- * compared with the element as it is when it goes out, so only what it is
- * computed from is looked at.
+ * fit_unchanged(), whose reasons all hold here.
+ *
+ * Each of those vectors has gone out by now, and is asked how. One whose
+ * data a wrapper had lent before it went out as a reference to that data,
+ * which a reader has as a wrapper too, and not as a vector to compute
+ * from: that needs no R code to have run, so it is asked every time.
+ *
+ * What is computed is compared with the element as it is when it goes
+ * out, so only what it is computed from is looked at, and the fitted
+ * values are not asked about the response.
  */
-static bool glm_unchanged(rws_writer* w, rws_glm* fit)
+static bool glm_unchanged(rws_writer* w, const rws_glm* fit)
 {
   if (fit->kind < RWS_GLM_FITTED)
     return true;
   if (w->handed_over)
     return false;
-  if (fit->callbacks == w->callbacks)
-    return true;
 
-  for (int part = 0; part < RWS_GLM_PARTS; part++) {
+  int parts = fit->kind == RWS_GLM_RESIDUALS ? RWS_GLM_PARTS : RWS_GLM_ETA + 1;
+  for (int part = 0; part < parts; part++) {
     SEXP source = fit->parts[part];
     if (source == NULL)
-      continue;
-    SEXP element = fit_element(fit->list, &fit->places[part]);
-    if (element != fit->elements[part] || (element != source && !fit_wrapper_kept(w, element, source)))
       return false;
-    if (fit_hash(source) != fit->hashes[part])
+
+    SEXP element = fit_element(fit->list, &fit->places[part]);
+    if (element != fit->elements[part])
+      return false;
+
+    /* a wrapper went out as the vector inside it, unless that went out
+       by itself */
+    bool kept = element != source ? fit_wrapper_kept(w, element, source)
+                                  : fit_source_kept(w, element, fit->hashes[part]);
+    if (!kept)
+      return false;
+    if (fit->callbacks != w->callbacks && fit_hash(source) != fit->hashes[part])
       return false;
   }
-  fit->callbacks = w->callbacks;
   return true;
 }
 

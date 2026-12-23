@@ -127,6 +127,10 @@ makes a place safe to compute from is the same:
   column of a data frame, is used only if the hash that was taken when
   it went out is the one it has now. Wrappers that went out before the
   fit keep no hash, and are not computed from.
+- Each is asked again how it went out when a vector that needs it is
+  written. If a wrapper earlier in the list had lent its data, the
+  vector went out as a reference to that data, and a reader has it as a
+  wrapper. The vector that needs it is then written as it is.
 - A reader computes from vectors in memory. Once it has handed something
   that it read to other code, which an unwrap method or a package's
   ALTREP class is, that code can have changed them. No fitted values or
