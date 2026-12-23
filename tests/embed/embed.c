@@ -559,6 +559,24 @@ static int option_sizes_fail(void)
   unflagged.size = offsetof(rws_read_options, flags);
   failed |= options_message_fails(&unflagged, bytes, NULL, "");
 
+  /* With nothing after them at all, a read past the size that the caller
+     gave is one that AddressSanitizer reports. */
+  unsigned* sized = malloc(sizeof(unsigned));
+  unsigned* flagged = malloc(2 * sizeof(unsigned));
+  if (sized == NULL || flagged == NULL) {
+    printf("FAILED: no memory for the shortest options\n");
+    failed = 1;
+  } else {
+    sized[0] = (unsigned) sizeof(unsigned);
+    flagged[0] = (unsigned) (2 * sizeof(unsigned));
+    flagged[1] = 0;
+    failed |= options_message_fails(sized, NULL, NULL, "");
+    failed |= options_message_fails(sized, bytes, NULL, "");
+    failed |= options_message_fails(flagged, NULL, NULL, "");
+  }
+  free(sized);
+  free(flagged);
+
   /* A caller compiled with a later header has a longer one, which is
      fine as long as it asks for nothing in the rest of it. */
   later_write_options later_write;
@@ -577,7 +595,7 @@ static int option_sizes_fail(void)
   remove(path);
   committed = -1;
   later_write.known.compress = RWS_COMPRESS_BALANCED;
-  later_write.limit = (size_t) 1 << 40;
+  later_write.limit = 1;
   failed |= options_message_fails(&later_write, NULL, path, unsupported_write);
   FILE* written = fopen(path, "rb");
   if (committed != 0 || written != NULL) {
