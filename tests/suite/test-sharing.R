@@ -152,10 +152,11 @@ test_that("wrappers around a vector that is not written share their data", {
   w <- structure(y, note = "b")
   skip_if_not(is_altrep(w) && same_object(altrep_data1(w), x))
 
-  # and the names of the vector are not written at all
+  # and the names of the vector are not written at all; the header is as
+  # long as the name of the native encoding makes it
   l <- list(y = y, w = w)
   bytes <- rws_serialize(l, compress = FALSE)
-  expect_lt(length(bytes), 1.01 * 8 * length(x))
+  expect_lt(length(bytes) - length(file_header(bytes)), 1.01 * 8 * length(x))
 
   out <- rws_unserialize(bytes)
   expect_true(same_object(altrep_data1(out$w), out$y))
