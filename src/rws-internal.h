@@ -1166,8 +1166,9 @@ size_t rws_string_planes(
 );
 bool rws_timestamp(SEXP string, int* seconds);
 SEXP rws_timestamp_string(int seconds);
-/* A date as its year and its day within the year from zero, or NA_INTEGER
-   for both. */
+/* A date as its year and its day within the year from zero. The year is
+   NA_INTEGER for a missing string, whose day is too, and for an empty one,
+   as read.csv() reads a missing date, whose day is zero. */
 typedef struct rws_day {
   int year;
   int day;

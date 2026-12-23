@@ -454,8 +454,9 @@ enum {
 
 /* In place of a STR length, two unshared INT items of the same length
    without attributes: years from 0 to 9999, and days within them from
-   zero. NA_INTEGER in both stands for NA_STRING. The result uses the
-   native ASCII spelling YYYY-MM-DD. Each date takes a string id where the
+   zero. NA_INTEGER in both stands for NA_STRING, and in the year alone,
+   with a day of zero, for an empty string. The result uses the native
+   ASCII spelling YYYY-MM-DD. Each date takes a string id where the
    vector first has it, even if an earlier vector had the string. No more
    than RWS_TIMESTAMP_MAX elements. */
 #define RWS_DATE_MARKER (UINT64_MAX - 18)

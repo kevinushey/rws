@@ -44,7 +44,7 @@ test_that("even one string that is not a date keeps the ordinary string encoding
     "2100-02-29", "2023-04-31", "2023-00-01", "2023-13-01", "2023-01-00",
     "2023-01-32", "2023/01/01", "01/02/2023", "20230101", "2023-01-01T",
     "2023-01-01 12:00:00", "-023-01-01", "2023-01-0x", " 023-01-01",
-    "10000-01-01", "", "NA", "other"
+    "10000-01-01", " ", "NA", "other"
   )
   x <- fixture_dates()
   for (s in bad) {
@@ -76,6 +76,50 @@ test_that("dates that a dictionary could hold are left to it", {
   check(rep(NA_character_, 8192L), FALSE)
 })
 
+test_that("empty strings are missing dates, as read.csv() reads them", {
+  scope_envvars(compression_switches)
+  x <- fixture_dates()
+  x[seq.int(3L, length(x), 7L)] <- ""
+  for (missing in c(NA, "")) {
+    x[seq.int(5L, length(x), 11L)] <- missing
+    # The empty string has an id before the column, and after it.
+    y <- list(c("", "a"), x, c("b", "", x[1:100], NA, ""))
+    for (value in list(x, y, y[-1L])) {
+      bytes <- rws_serialize(value, "compact")
+      expect_true(has_feature(bytes, "dates"))
+      expect_identical(rws_unserialize(bytes), value)
+    }
+  }
+})
+
+test_that("at least eight of the sampled strings must be dates", {
+  scope_envvars(compression_switches)
+  x <- fixture_dates()
+  for (missing in c(NA, "")) {
+    for (k in 24:25) {
+      at <- seq.int(1L, by = 256L, length.out = k)
+      input <- replace(x, at, missing)
+      bytes <- rws_serialize(input, "compact")
+      expect_identical(has_feature(bytes, "dates"), k == 24L)
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  }
+})
+
+test_that("dates that cost more than string deltas stay as they are", {
+  scope_envvars(compression_switches)
+  x <- unique(fixture_dates())
+  x <- x[!is.na(x)]
+  # The extra string keeps the first vector in the ordinary format, and
+  # the second then refers to its strings in order.
+  value <- list(c(x, "other"), x)
+  bytes <- rws_serialize(value, "compact")
+  expect_true(has_feature(bytes, "string_deltas"))
+  Sys.setenv(RWS_DATES = 0)
+  expect_identical(bytes, rws_serialize(value, "compact"))
+  expect_identical(rws_unserialize(bytes), value)
+})
+
 test_that("later references to dates stay cheap", {
   scope_envvars(compression_switches)
   x <- fixture_dates()
@@ -102,7 +146,7 @@ test_that("years and days share the numeric payload history", {
   x <- fixture_dates()
   date <- as.POSIXlt(as.Date(x))
   year <- as.integer(date$year) + 1900L
-  day <- as.integer(date$yday)
+  day <- replace(as.integer(date$yday), which(x == ""), 0L)
   for (value in list(list(x, year, day), list(day, x), list(year, day, x))) {
     bytes <- rws_serialize(value, "compact")
     expect_true(has_feature(bytes, "dates"))

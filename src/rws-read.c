@@ -1300,15 +1300,26 @@ static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
   if (size)
     memset(known, 0, size);
 
+  SEXP empty = NULL;
   for (R_xlen_t i = 0; i < n; i++) {
     if (i % 4096 == 0) {
       r->unpolled += 10 * 4096;
       rws_reader_poll(r);
     }
-    if (year[i] == NA_INTEGER) {
-      if (day[i] != NA_INTEGER)
-        rws_corrupt("invalid date");
+    if (year[i] == NA_INTEGER && day[i] == NA_INTEGER) {
       SET_STRING_ELT(x, i, NA_STRING);
+      continue;
+    }
+    if (year[i] == NA_INTEGER) {
+      if (day[i] != 0)
+        rws_corrupt("invalid date");
+      if (empty == NULL) {
+        empty = Rf_mkCharLenCE("", 0, CE_NATIVE);
+        SET_STRING_ELT(x, i, empty);
+        remember_string(r, empty, NULL);
+      } else {
+        SET_STRING_ELT(x, i, empty);
+      }
       continue;
     }
     if (day[i] < 0 || day[i] >= 366)

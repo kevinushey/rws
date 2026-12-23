@@ -40,7 +40,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(9, 0, "unknown content type")
   check(9, charToRaw("W"), "unknown content type")
   # Reject the content byte before a feature bit that is unknown too.
-  check(c(9, flags_byte + 6L), c(0, 0x80), "unknown content type")
+  check(c(9, flags_byte + 6L), c(0, 0x40), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, writer_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
@@ -276,6 +276,8 @@ test_that("a date marker requires its feature and two plain integer items", {
   expect_date(2000L, 365L, "2000-12-31")
   expect_date(1900L, 59L, "1900-03-01")
   expect_date(NA_integer_, NA_integer_, NA_character_)
+  expect_date(NA_integer_, 0L, "")
+  expect_date(c(NA, 2024L, NA, NA), c(0L, 59L, 0L, NA), c("", "2024-02-29", "", NA))
   expect_date(integer(), integer(), character())
   expect_date(c(2024L, NA, 2024L), c(59L, NA, 59L), c("2024-02-29", NA, "2024-02-29"))
 
@@ -292,7 +294,8 @@ test_that("a date marker requires its feature and two plain integer items", {
     expect_error(rws_unserialize(object(year, 0L)), "invalid date\\)")
   for (day in c(-1L, 365L, 366L, .Machine$integer.max, -.Machine$integer.max))
     expect_error(rws_unserialize(object(1900L, day)), "invalid date\\)")
-  expect_error(rws_unserialize(object(NA_integer_, 0L)), "invalid date\\)")
+  for (day in c(-1L, 1L, 365L))
+    expect_error(rws_unserialize(object(NA_integer_, day)), "invalid date\\)")
   expect_error(rws_unserialize(object(1970L, NA_integer_)), "invalid date\\)")
 
   # Sixteen constant blocks of 65,536 numbers reach the vector limit.

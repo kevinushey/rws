@@ -539,6 +539,7 @@ have: a few years that come up again and again, and a season that every
 year shares. Compact mode tries this on columns with too many different
 dates for a dictionary. A partial date such as `2014-01` or one that
 doesn't exist, such as `2023-02-29`, keeps the whole column as strings.
+A missing or empty string doesn't.
 
 ### Group similar bytes
 

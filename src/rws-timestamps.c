@@ -63,6 +63,11 @@ bool rws_date(SEXP string, rws_day* day)
     day->year = day->day = NA_INTEGER;
     return true;
   }
+  if (LENGTH(string) == 0) {
+    day->year = NA_INTEGER;
+    day->day = 0;
+    return true;
+  }
   if (LENGTH(string) != 10 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
