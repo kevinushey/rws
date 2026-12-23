@@ -263,17 +263,21 @@ static const void* vector_of(SEXP x, size_t n, bool* integers)
 
 void rws_read_glm(rws_reader* r, double* data, size_t n)
 {
+  /* Each is an element of a list, as a writer has them. The two that are
+     computed from other elements find that out by looking for those. */
+  bool listed = r->filling != NULL && TYPEOF(r->filling->list) == VECSXP;
+
   rws_kept_qr* kept = &r->kept_qr;
   glm_source source = { 0 };
   source.kind = rws_get_u8(r);
   switch (source.kind) {
   case RWS_GLM_PRODUCT:
-    if (kept->product == NULL || kept->rows != n)
+    if (!listed || kept->product == NULL || kept->rows != n)
       rws_corrupt("invalid glm vector");
     source.kept = kept->product;
     break;
   case RWS_GLM_WEIGHTS:
-    if (kept->scales == NULL || kept->rows != n)
+    if (!listed || kept->scales == NULL || kept->rows != n)
       rws_corrupt("invalid glm vector");
     source.kept = kept->scales;
     source.columns = kept->columns;

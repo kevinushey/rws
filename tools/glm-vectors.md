@@ -141,9 +141,10 @@ makes a place safe to compute from is the same:
 - A list whose class has a wrapper is written as it is, and so is a
   vector that has one.
 
-A list has one order. Where the trial of #642 chose it, for an `lm()`
-fit, that order stays, and the two vectors are computed only if it
-happens to leave them behind what they need.
+A list is one kind of fit. One whose effects or residuals are replayed
+as those of an `lm()` fit ([fit-replay.md](fit-replay.md)) is that
+one's alone, in whatever order: none of these vectors is computed in
+it.
 
 ## Stream layout
 

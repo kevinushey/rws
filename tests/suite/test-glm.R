@@ -1075,6 +1075,16 @@ test_that("a reader keeps the product and the scales of a QR matrix for one vect
   out <- rws_unserialize(stream(glm_record(1, weights, corrections = corrected), glm_record(0, qr$product)))
   expect_identical(out, list(qr$matrix, weights, qr$product))
 
+  # only as elements of a list, which an expression vector is not
+  for (record in list(glm_record(0, qr$product), glm_record(1, qr$weights))) {
+    expression <- stored_stream(c(as.raw(c(18, 2)), qr$item, record), c("qr", "glm"))
+    expect_error(rws_unserialize(expression), "invalid glm vector")
+  }
+  expect_identical(
+    rws_unserialize(stored_stream(c(as.raw(c(18, 1)), qr$item), c("qr", "glm"))),
+    as.expression(list(qr$matrix))
+  )
+
   # each once, of the length of the matrix's rows, and only if it was kept
   expect_error(
     rws_unserialize(stream(glm_record(0, qr$product), glm_record(0, qr$product))),
