@@ -1058,14 +1058,19 @@ static RWS_NORETURN void read_failed(void)
   rws_io_error("rws: cannot read the input: %s", strerror(errno));
 }
 
-/* Read what there is of the file before 'limit', up to 'n' bytes. */
-static size_t read_before(rws_reader* r, uint8_t* data, size_t n, uint64_t limit)
+/* Read what there is of the file before 'limit', up to 'n' bytes. A read
+   that fails is an error here, where every byte of a file comes in, so
+   that nothing is made of the bytes it did read. */
+static size_t read_before(rws_reader* r, void* data, size_t n, uint64_t limit)
 {
   uint64_t left = limit > r->offset ? limit - r->offset : 0;
   if (n > left)
     n = (size_t) left;
 
   size_t count = fread(data, 1, n, r->file);
+  if (count < n && ferror(r->file))
+    read_failed();
+
   r->offset += count;
   return count;
 }
@@ -1106,8 +1111,6 @@ void rws_reader_open_file(rws_reader* r, const char* path)
   size_t n = read_before(r, r->buffer, RWS_BITMAP_OFFSET, r->raw_size);
   if (n == RWS_BITMAP_OFFSET)
     n += read_before(r, r->buffer + n, r->buffer[RWS_LENGTH_OFFSET], r->raw_size);
-  if (ferror(r->file))
-    read_failed();
 
   memcpy(r->header, r->buffer, n);
   r->header_size = n;
@@ -1175,12 +1178,8 @@ void rws_reader_close(rws_reader* r)
 
 static void reader_read(rws_reader* r, void* data, size_t n)
 {
-  if (read_hashed(r, data, n) == n)
-    return;
-
-  if (ferror(r->file))
-    read_failed();
-  rws_corrupt("unexpected end of input");
+  if (read_hashed(r, data, n) != n)
+    rws_corrupt("unexpected end of input");
 }
 
 /* ---- reader: blocks ---- */
@@ -1230,9 +1229,6 @@ bool rws_raw_fill(rws_reader* r, size_t n)
     available += count;
   }
   r->raw_end = r->buffer + available;
-
-  if (available < n && ferror(r->file))
-    read_failed();
 
   return available >= n;
 }
@@ -1312,12 +1308,12 @@ void rws_reader_check_end(rws_reader* r)
 
   /* The size of the file was taken when it was opened. */
   uint64_t digest;
-  size_t count = fread(&digest, 1, sizeof(digest), r->file);
-  int byte = count == sizeof(digest) ? fgetc(r->file) : EOF;
-  if (ferror(r->file))
-    read_failed();
-  if (count != sizeof(digest))
+  if (read_before(r, &digest, sizeof(digest), r->raw_size) != sizeof(digest))
     rws_corrupt("unexpected end of input");
+
+  int byte = fgetc(r->file);
+  if (byte == EOF && ferror(r->file))
+    read_failed();
   if (byte != EOF)
     rws_corrupt("trailing data after end marker");
 
@@ -1343,8 +1339,6 @@ void rws_reader_fill(rws_reader* r, size_t n)
 
   while (available < n) {
     size_t count = read_hashed(r, r->buffer + available, RWS_INPUT_BUFFER_SIZE - available);
-    if (count == 0 && ferror(r->file))
-      read_failed();
     if (count == 0)
       rws_corrupt("unexpected end of input");
 
