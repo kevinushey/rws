@@ -705,10 +705,20 @@ test_that("the trial of a QR matrix gives way to an interrupt", {
     bytes <- with_and_without_replay(m, mode)
     expect_true(has_replay(bytes$with))
 
-    result <- withCallingHandlers(
-      .Call(rws:::r_rws_serialize_interrupted, m, mode, FALSE),
-      interrupt = resume
-    )
+    # R looks for an interrupt too, every thousand or so evaluations and
+    # at the end of a collection, and a write runs R code and allocates
+    # before it comes to the matrix. Where R takes this one first, about
+    # once in 400 writes, the trial sees none, and the write is tried
+    # again.
+    for (attempt in 1:5) {
+      taken <- 0
+      result <- withCallingHandlers(
+        .Call(rws:::r_rws_serialize_interrupted, m, mode, FALSE),
+        interrupt = resume
+      )
+      if (taken == 1 && identical(result[[1L]], bytes$without))
+        break
+    }
     expect_identical(taken, 1)
     expect_false(result[[2L]])
     expect_true(identical(result[[1L]], bytes$without))
