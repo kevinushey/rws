@@ -379,6 +379,7 @@ test_that("compact enables every size optimization by default", {
     RWS_ALIGN = as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536L, TRUE)),
     RWS_LINEAR = list(key, as.double(2L * key)),
     RWS_DERIVED = list(key, key %% 100L),
+    RWS_MISSING_TERMS = list(replace(noise, noise < 0.25, NA_real_), key, replace(noise, noise < 0.25, NA_real_) - key),
     RWS_CHANGES = list(noise, replace(noise, noise > 0.99, NA_real_)),
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),

@@ -36,7 +36,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(sort(unname(feature_bits)), 0:50)
+  expect_identical(sort(unname(feature_bits)), c(0:50, 58L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
@@ -61,7 +61,9 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
-  expect_setequal(columns, 0:11)    # Column transforms 0..3 and derived columns 4..11
+  # The high nibble is what a derived block predicts for a missing term.
+  expect_setequal(columns %% 16L, 0:11)  # Column transforms 0..3 and derived columns 4..11
+  expect_setequal(columns %/% 16L, 0:3)
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
 
@@ -402,6 +404,7 @@ if (packs_decimals()) {
   check_fixture("sums", fixture_sums())
   check_fixture("decimal-prediction", fixture_decimal_prediction())
   check_fixture("quotients", fixture_quotients())
+  check_fixture("missing-terms", fixture_missing_terms())
   check_fixture("mapped-keys", fixture_mapped_keys())
   check_fixture("recycled", fixture_recycled())
   check_fixture("long-keys", fixture_long_keys())
@@ -420,6 +423,7 @@ if (packs_decimals()) {
   test_that("sums, differences and quotients require exact arithmetic", {
     expect_error(rws_read(fixture_path("sums")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("quotients")), "cannot be read exactly")
+    expect_error(rws_read(fixture_path("missing-terms")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("mapped-keys")), "cannot be read exactly")
   })
   test_that("recycled tables require exact arithmetic", {
