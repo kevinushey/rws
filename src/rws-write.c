@@ -2493,9 +2493,20 @@ static RWS_NOINLINE bool plan_glm(
   if (names == NULL)
     return false;
 
+  /* Every named list of this size comes here, and parsed JSON is made of
+     them: all but a fit are sent back for the length of each name. */
+  static const char eta_name[] = "linear.predictors";
+  bool has_eta = false;
+  for (R_xlen_t i = 0; i < n && !has_eta; i++) {
+    SEXP name = STRING_ELT(names, i);
+    has_eta = LENGTH(name) == (int) sizeof(eta_name) - 1 && memcmp(CHAR(name), eta_name, sizeof(eta_name) - 1) == 0;
+  }
+  if (!has_eta)
+    return false;
+
   enum { QR, COEFFICIENTS, ETA, WEIGHTS, FITTED, RESIDUALS, RESPONSE, OFFSET, ELEMENTS };
   static const char* const element_names[ELEMENTS] = {
-    "qr", "coefficients", "linear.predictors", "weights", "fitted.values", "residuals", "y", "offset"
+    "qr", "coefficients", eta_name, "weights", "fitted.values", "residuals", "y", "offset"
   };
   R_xlen_t at[ELEMENTS];
   for (int element = 0; element < ELEMENTS; element++)
