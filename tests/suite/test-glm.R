@@ -894,6 +894,19 @@ test_that("a fit that follows what R reads through a package's ALTREP class keep
   expect_identical(out$fitted.values, fit$fitted.values)
   expect_identical(out$residuals, fit$residuals)
   expect_false(fit$linear.predictors[[100L]] == -1)
+
+  # What a reader hands over before the fit, with a state of its own,
+  # leaves the two vectors that are computed from the stream.
+  Sys.unsetenv("RWS_QR")
+  if (own_blas() && replays_qr()) {
+    other <- new.env(parent = emptyenv())
+    other$value <- as.double(1:200)
+    before <- list(changing_state(other), fit)
+    expect_identical(glm_records(fit)[1:4], c(product = 1, weights = 1, fitted = 1, residuals = 1))
+    expect_identical(glm_records(before)[1:4], c(product = 1, weights = 1, fitted = 0, residuals = 0))
+    out <- rws_unserialize(rws_serialize(before, "compact"))[[2L]]
+    expect_true(same_fit(out, fit))
+  }
 })
 
 # The bytes of doubles or integers as a stream has them.
