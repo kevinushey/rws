@@ -729,6 +729,12 @@ test_that("a reader runs the steps of a fit as the stream says they were rounded
   expect_fit_read(c(1 + 2 * e, 2.5 + 2 * e))
   expect_fit_read(c(1 + 3 * e, 2.5 + 2 * e), flags = 1)
 
+  # a step whose scalar is zero is not taken, as daxpy() takes none: the
+  # sum of a negative zero and the zero of the step would be positive
+  zero <- c(fixture_negative_zero, 0.5)
+  expect_fit_read(zero, scalars = 0, response = zero)
+  expect_fit_read(zero, flags = 1, scalars = 0, response = zero)
+
   # the residuals: the first row is cleared, and the step is taken again
   expect_fit_read(c(-2 * (1 + e), 2.5 + 2 * e - 4), flags = 2, scalars = c(1 + e, -2))
 
