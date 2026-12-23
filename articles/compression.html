@@ -223,7 +223,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640445    44202     4949     4880</span></span></code></pre>
+<span><span class="co">##   640445    44725     4949     4880</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -236,36 +236,37 @@ a matrix with one column: each distinct value once, and an index.</p>
 <span><span class="va">outcome</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">dose</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">dose</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">outcome</span> <span class="op">~</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">dose</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   800273   347881   181068   172506</span></span></code></pre>
+<span><span class="co">##   800273   344271   178816   170748</span></span></code></pre>
 <p>Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
 Balanced mode skips sorting when ordinary compression already uses less
 than two bits per value.</p>
-<p>When predictors differ from one observation to the next, no rows of
-the QR matrix repeat. Both modes can then store the model matrix that R
-computed the QR matrix from, and compute it again when reading. Each
-step of that computation works on one row at a time, so the reader gets
-the same bits. Predictors are mostly whole numbers and decimals, which
-take far less space than the matrix does.</p>
+<p>When few rows repeat, balanced and compact modes can still save
+space. In the next example, the group indicators, visit counts and
+prices compress much better than the entries of the QR matrix. rws can
+save those predictors and the multipliers used at each step of the QR
+calculation. The reader can then <a href="https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer">recover
+the exact QR matrix on another computer</a> without fitting the model
+again.</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">visits</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample.int</a></span><span class="op">(</span><span class="fl">60</span>, <span class="fl">10000</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="va">price</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="fl">10000</span>, <span class="fl">1</span>, <span class="fl">90</span><span class="op">)</span>, <span class="fl">2</span><span class="op">)</span></span>
 <span><span class="va">priced</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">response</span> <span class="op">~</span> <span class="va">group</span> <span class="op">+</span> <span class="va">visits</span> <span class="op">+</span> <span class="va">price</span><span class="op">)</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">priced</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   800466   140459    31961    31741</span></span></code></pre>
+<span><span class="co">##   800466   140952    31963    31743</span></span></code></pre>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">priced</span><span class="op">)</span><span class="op">)</span>, <span class="va">priced</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
-<p>Finding the steps again can take many times as long as factoring the
-model matrix did, so saving a workspace with large fits takes longer.
-Most of that time goes to trying other values for the scalars of the
-steps, which is limited to 64 times the arithmetic of the factorization.
-A weighted fit or a <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit with many columns can use all
-of that: a weighted fit of 20,000 rows and 250 columns that
-<code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> computed in 0.7 seconds took 9 seconds to save.
-Interrupting the save ends the search. Set the environment variable
-<code>RWS_QR=0</code> to skip it.</p>
+<p>Working out how to rebuild the matrix can take much longer than
+fitting the model. For example, <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> took 0.7 seconds to
+fit a weighted model with 20,000 rows and 250 columns. Saving it took 9
+seconds. Most of that time went into trying different multipliers for
+each step. rws limits this search to 64 times the number of arithmetic
+operations in the QR factorization. Weighted fits and <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code>
+fits with many columns can reach that limit. Interrupting the save ends
+the search. Set the environment variable <code>RWS_QR=0</code> to skip
+it.</p>
 </div>
 <div class="section level2">
 <h2 id="measure-file-size-and-time">Measure file size and time<a class="anchor" aria-label="anchor" href="#measure-file-size-and-time"></a>
@@ -327,6 +328,58 @@ nearest. Use <code>compress = FALSE</code> to exchange files with a
 build that evaluates expressions in extended precision. Compile rws
 without fast-math in all cases. See <a href="https://kevinushey.github.io/rws/articles/development.html">Building
 and testing rws</a> for compiler options.</p>
+</div>
+<div class="section level2">
+<h2 id="reading-a-file-on-another-computer">Reading a file on another computer<a class="anchor" aria-label="anchor" href="#reading-a-file-on-another-computer"></a>
+</h2>
+<p>Suppose you send a fitted model to a colleague who uses a different
+processor or linear algebra library (BLAS). If they run
+<code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> on the same data, the last few bits of their QR matrix
+may differ from yours. How can rws rebuild your matrix bit for bit on
+their computer?</p>
+<p>Consider two ways to calculate three tenths. R normally prints both
+results as <code>0.3</code>. Printing more digits reveals the
+difference.</p>
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">3</span> <span class="op">/</span> <span class="fl">10</span>, <span class="fl">3</span> <span class="op">*</span> <span class="fl">0.1</span><span class="op">)</span></span>
+<span><span class="va">x</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] 0.3 0.3</span></span></code></pre>
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, digits <span class="op">=</span> <span class="fl">17</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] 0.29999999999999999 0.30000000000000004</span></span></code></pre>
+<p>In the second calculation, R rounds <code>0.1</code> to a double
+before multiplying by 3. That extra rounding changes the result.</p>
+<p><strong>When you save the file</strong>, rws tries the calculation
+the reader would use and compares the result with the original bits. It
+can store the first value as three tenths because <code>3 / 10</code>
+reproduces it exactly. The second value needs a different
+representation.</p>
+<p>The same check applies when rws stores a column as the difference of
+two others or replays the steps that produced a QR matrix. The writer
+records corrections wherever the bits differ. If too many entries need
+corrections, it can store the column directly. This is why the BLAS you
+used to fit the model can affect the file size.</p>
+<p><strong>When your colleague reads the file</strong>, rws repeats the
+calculation and applies the corrections. The format fixes the order of
+operations, and IEEE 754 specifies how to round each result. For these
+calculations rws uses its own arithmetic, independent of R’s BLAS. It
+avoids functions such as <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp()</a></code> and <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log()</a></code> that
+can vary across libraries.</p>
+<p>Rounding matters in a QR step such as <code>a + b * c</code>, too.
+Separate operations round the product and then the sum. A fused
+multiply-add rounds only once, at the end. The file tells the reader
+which rule to use. If the processor lacks a fused multiply-add
+instruction, rws can perform it in software.</p>
+<p><strong>What if a computer can’t round as required?</strong> The
+writer skips encodings that depend on that rounding rule. The reader
+stops with an error if it can’t use a rule the file requires. For
+example, rws tests <code>3 / 10</code> at startup on builds that support
+decimal packing and checks the rounding of each QR column before
+replaying it.</p>
+<p>As a final check, the writer saves a checksum of the original QR
+matrix. After applying all corrections, the reader computes the checksum
+of the restored matrix. If the two checksums differ, the reader stops
+with an error.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>
