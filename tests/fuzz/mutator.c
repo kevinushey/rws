@@ -8,11 +8,11 @@
  * follows what they become.
  *
  * What a filter or a codec stores of its own is not taken apart here. Its
- * layouts are the decoders' to know, and they all end the same way: with
- * the Zstandard frames, if there are any. So those are looked for at the
- * end of the block, and what they decode to is mutated at the length it
- * has. Bytes that are not compressed are mutated where they are, at the
- * length they have, which their filter fixes.
+ * layouts are the decoders' to know, and those that have Zstandard frames
+ * all end with them. So the frames are looked for at the end of such a
+ * block, and what they decode to is mutated at the length it has. Bytes
+ * that are not compressed are mutated where they are, at the length they
+ * have, which their filter fixes.
  *
  * A stream that does not parse is mutated as plain bytes, as it would be
  * without this. Either way, the stream is then given the digest of what
@@ -470,6 +470,32 @@ static bool find_frames(const uint8_t* data, size_t size, size_t* at, size_t* n)
   return false;
 }
 
+/*
+ * Whether what the block stores ends with Zstandard frames, as its decoder
+ * reads it: rws_decode_float32(), rws_decode_prediction(),
+ * rws_decode_columns() and rws_decode_scales(), and read_hex() and the
+ * string planes in src/rws-decompress.c. The other filters store bytes at
+ * lengths that their own headers or their packing fix, and bytes that
+ * happen to end like a frame could not be given another length.
+ */
+static bool stores_frames(const block* b)
+{
+  if (b->codec == RWS_CODEC_HEX || b->codec == RWS_CODEC_STRING_PLANES)
+    return true;
+
+  switch (b->filter) {
+  case RWS_FILTER_FLOAT32:
+  case RWS_FILTER_PREDICT4:
+  case RWS_FILTER_PREDICT8:
+  case RWS_FILTER_COLUMNS4:
+  case RWS_FILTER_COLUMNS8:
+  case RWS_FILTER_SCALES8:
+    return b->codec == RWS_CODEC_STORED;
+  default:
+    return false;
+  }
+}
+
 /* The block's header: 'size' bytes decoded, its method byte, its packing
    as it was, and a byte count if it has one. */
 static size_t put_header(uint8_t* out, const uint8_t* data, const block* b, size_t size, uint8_t method, size_t count)
@@ -556,13 +582,9 @@ static size_t rewrite_whole(const uint8_t* data, const block* b, uint64_t* rando
 /*
  * What a filter stored, or a hex or string-planes codec: if it ends with
  * frames, mutate what they decode to and put one frame in their place.
- * One time in four, and whenever there are no frames to find, mutate the
- * bytes that are not compressed instead. Neither changes a length that
- * the block's own header gives.
- *
- * Packed elements are stored without a byte count, in as many bytes as
- * their packing says, so no frames are looked for in those: bytes that
- * happen to end like a frame could not be given another length.
+ * One time in four, and whenever there are no frames, mutate the bytes
+ * that are not compressed instead. Neither changes a length that the
+ * block's own header gives.
  */
 static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* random)
 {
@@ -570,8 +592,7 @@ static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* rand
   size_t length = b->end - b->data;
   size_t at = 0;
   size_t n = 0;
-  bool counted = b->codec != RWS_CODEC_STORED || b->layout == SIZED;
-  bool framed = counted && find_frames(stored, length, &at, &n);
+  bool framed = stores_frames(b) && find_frames(stored, length, &at, &n);
 
   size_t plain = framed ? at : b->codec == RWS_CODEC_STORED ? length : 0;
   if (plain != 0 && (!framed || next_random(random) % 4 == 0)) {
@@ -793,7 +814,7 @@ size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int
   uint64_t random = seed;
   size_t mutated = 0;
   if (next_random(&random) % 2 == 0) {
-    choice c = { &random, 0, 0, 0, { 0 } };
+    choice c = { .random = &random };
     find_blocks(data, size, &c);
     if (c.seen > 0)
       mutated = rewrite_block(data, size, max_size, &c.chosen, &random);
@@ -807,7 +828,7 @@ size_t rws_fuzz_mutate(uint8_t* data, size_t size, size_t max_size, unsigned int
 
 size_t rws_fuzz_blocks(const uint8_t* data, size_t size, bool* all)
 {
-  choice c = { NULL, SIZE_MAX, 0, 0, { 0 } };
+  choice c = { .index = SIZE_MAX };
   *all = find_blocks(data, size, &c);
   return c.found;
 }
@@ -821,7 +842,7 @@ size_t rws_fuzz_rewrite(
   rws_fuzz_block* found
 ) {
   uint64_t random = seed;
-  choice c = { NULL, index, 0, 0, { 0 } };
+  choice c = { .index = index };
   find_blocks(data, size, &c);
   if (index >= c.found)
     return 0;

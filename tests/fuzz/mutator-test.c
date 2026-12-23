@@ -26,15 +26,20 @@
 
 #include "mutator.h"
 
-/* Flips the first byte, and notes where. For the fuzzer's own files, it
-   changes nothing: what a rewrite makes of a block is then the block. */
+/* Flips the first byte, and notes where and what it was given. For the
+   fuzzer's own files, it changes nothing: what a rewrite makes of a block
+   is then the block. */
 static const uint8_t* mutated;
+static uint8_t given[4096];
+static size_t given_size;
 static bool flips = true;
 
 size_t LLVMFuzzerMutate(uint8_t* data, size_t size, size_t max_size)
 {
   (void) max_size;
   mutated = data;
+  given_size = size;
+  memcpy(given, data, size < sizeof(given) ? size : sizeof(given));
   if (flips)
     data[0] ^= 0xff;
   return size;
@@ -97,8 +102,9 @@ enum { OUTSIDE = -1, LEAF = -1, SHORTEST = 0 };
  * hex and string-planes codecs do: that many bytes as they are, and then
  * 'frames' Zstandard frames, which together decode to 'size' bytes of its
  * own. What the block itself would decode to is 'decoded', which nothing
- * here decodes it to. Packed elements are stored without a byte count, in
- * 'head' bytes in all: a frame at the end of those is not one to rewrite.
+ * here decodes it to. Packed elements and a delta filter's bytes end with
+ * no frames, so a frame at the end of those is not one to rewrite; packed
+ * elements are stored without a byte count, in 'head' bytes in all.
  */
 typedef struct spec {
   uint8_t method;
@@ -170,8 +176,10 @@ static const spec specs[] = {
      mutator, and it does not need it. */
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_ZSTD), 4096, OUTSIDE, LEAF, 0, 0, 0, 0 },
   { METHOD(RWS_FILTER_NONE, RWS_CODEC_PREFIX), 4096, OUTSIDE, LEAF, 0, 0, 0, 0 },
-  /* 1024 elements packed in a byte each, whose bytes end like a frame. */
+  /* 1024 elements packed in a byte each, whose bytes end like a frame,
+     and what a delta filter stored, which does too. */
   { METHOD(RWS_FILTER_PACK4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 4096 / 4 * PACKED_BITS / 8, 1, 4096 },
+  { METHOD(RWS_FILTER_DELTA4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 40, 1, 4096 },
 };
 
 enum { BLOCKS = sizeof(specs) / sizeof(specs[0]) };
@@ -205,6 +213,12 @@ static bool is_packed(int b)
   return specs[b].method >> 4 == RWS_FILTER_PACK4;
 }
 
+/* Whether the block's bytes are all mutated where they are. */
+static bool has_no_frames(int b)
+{
+  return is_packed(b) || specs[b].method >> 4 == RWS_FILTER_DELTA4;
+}
+
 static uint8_t head_byte(size_t i)
 {
   return (uint8_t) (0xb0 + i % 16);
@@ -216,12 +230,36 @@ static void cannot_write(int b)
   exit(1);
 }
 
+/*
+ * What the leaf b decodes to. The block before a prefix block is noise
+ * that comes twice, so that it compresses, and the prefix block is the
+ * same noise from another place in it: next to nothing with its prefix,
+ * and something else with any other.
+ */
+static void make_payload(int b)
+{
+  const spec* s = &specs[b];
+  if (is_prefixed(b)) {
+    for (size_t i = 0; i < s->size; i++)
+      payloads[b][i] = payloads[b - 1][(i + 1000) % specs[b - 1].size];
+  } else if (b + 1 < BLOCKS && is_prefixed(b + 1)) {
+    uint32_t state = (uint32_t) b + 1;
+    size_t half = s->size / 2;
+    for (size_t i = 0; i < half; i++) {
+      state = state * 1664525u + 1013904223u;
+      payloads[b][i] = payloads[b][i + half] = (uint8_t) (state >> 24);
+    }
+  } else {
+    for (size_t i = 0; i < s->size; i++)
+      payloads[b][i] = (uint8_t) ((i * (size_t) (b + 3)) % 11);
+  }
+}
+
 /* Writes the leaf b at 'out', and returns its length. */
 static size_t write_leaf(uint8_t* out, int b)
 {
   const spec* s = &specs[b];
-  for (size_t i = 0; i < s->size; i++)
-    payloads[b][i] = (uint8_t) ((i * (size_t) (b + 3)) % 11);
+  make_payload(b);
 
   uint8_t encoded[4096 + 64];
   size_t m = 0;
@@ -277,6 +315,15 @@ static size_t write_leaf(uint8_t* out, int b)
       encoded + sizeof(back),
       sizeof(encoded) - sizeof(back)
     );
+
+    /* the test is of the prefix that the mutator finds, so the block has
+       to need the one it was given */
+    static const uint8_t other[PREFIX_LENGTH];
+    uint8_t without[4096];
+    if (m != 0 && rws_zstd_unprefix(decoder, encoded + sizeof(back), m, other, back, without, s->size) &&
+        memcmp(without, payloads[b], s->size) == 0)
+      cannot_write(b);
+
     if (m != 0)
       m += sizeof(back);
   } else {
@@ -404,6 +451,8 @@ static size_t decode_block(
       return 0;
 
     *own = out + pos;
+    if (has_no_frames(b))
+      return pos + stored;
     if (s->frames != 0 && !rws_zstd_decompress(decoder, out + pos + s->head, stored - s->head, decoded, s->size))
       return 0;
     return s->frames != 0 || stored == s->head ? pos + stored : 0;
@@ -466,11 +515,13 @@ static size_t check_leaf(const uint8_t* out, size_t pos, size_t limit, int b, un
   uint8_t expected[4096];
   memcpy(expected, payloads[b], s->size);
 
-  if (is_packed(b)) {
-    const uint8_t* was = stream + block_end[b] - s->head;
+  if (has_no_frames(b)) {
+    size_t stored = (size_t) (out + end - own);
+    const uint8_t* was = stream + block_end[b] - stored;
     o->head = true;
-    check(own[0] == (uint8_t) (was[0] ^ 0xff) && memcmp(own + 1, was + 1, s->head - 1) == 0,
-          "packed elements are not their mutation", seed);
+    check(length == block_end[b] - block_start[b] && own[0] == (uint8_t) (was[0] ^ 0xff) &&
+            memcmp(own + 1, was + 1, stored - 1) == 0,
+          "bytes that end with no frames are not their mutation", seed);
     return end;
   }
 
@@ -488,6 +539,9 @@ static size_t check_leaf(const uint8_t* out, size_t pos, size_t limit, int b, un
     else
       expected[0] ^= 0xff;
     check(s->frames != 0 || o->head, "a block without frames changed other than in its own bytes", seed);
+    if (!o->head)
+      check(given_size == s->size && memcmp(given, payloads[b], s->size) == 0,
+            "a block's frames were not decoded to what they hold", seed);
     check(memcmp(decoded, expected, s->frames != 0 ? s->size : 0) == 0,
           "a block's frames do not decode to what they did, or to their mutation", seed);
     return end;
@@ -499,6 +553,10 @@ static size_t check_leaf(const uint8_t* out, size_t pos, size_t limit, int b, un
             memcmp(decoded, payloads[b], s->size) == 0,
           "a block stored as it was does not decode to what it did", seed);
   } else {
+    /* A wrong prefix would go unnoticed in what the block decodes to: put
+       back, it restores what compressing with the wrong one took out. */
+    check(given_size == s->size && memcmp(given, payloads[b], s->size) == 0,
+          "a block was not decoded to what it holds", seed);
     expected[0] ^= 0xff;
     check(memcmp(decoded, expected, s->size) == 0, "a block does not decode to its mutation", seed);
   }
@@ -645,8 +703,8 @@ static int check_stream(void)
   for (int b = 0; b < BLOCKS; b++) {
     if (specs[b].header != LEAF)
       continue;
-    if (is_packed(b))
-      check(rewrites[b] == 0, "the bytes of packed elements were taken for a frame", (unsigned) b);
+    if (has_no_frames(b))
+      check(rewrites[b] == 0, "bytes that end with no frames were taken for a frame", (unsigned) b);
     else if (specs[b].frames != 0 || specs[b].head == 0)
       check(rewrites[b] > 0, "what a block decodes to was never mutated", (unsigned) b);
     if (specs[b].head != 0)

@@ -577,6 +577,9 @@ static int load_workspace(const uint8_t* data, size_t size)
     return 0;
   }
 
+  /* before the second load puts other objects in their place */
+  check_loaded(in.env);
+
   int again = 0;
   R_tryCatchError(load_input, &in, reject, &again);
   check_loaded(in.env);
