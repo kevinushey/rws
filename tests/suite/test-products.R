@@ -199,6 +199,12 @@ test_that("a workspace writes a model after the matrix it was fitted to", {
   far <- list2env(c(list(a_fit = ranked, data = x, z_column = column), fillers), parent = baseenv())
   expect_true(has_product(saved_bytes(file, far, "compact")))
 
+  # Nor is a matrix of over 64 MiB, for a model with a vector of the
+  # length that a factor for its 7,000 columns would have.
+  ranked$sdev <- numeric(21000L)
+  far <- list2env(c(list(a_fit = ranked, data = x, z_large = matrix(0, n, 7000L)), fillers), parent = baseenv())
+  expect_true(has_product(saved_bytes(file, far, "compact")))
+
   # Nor is one column a product: a model whose scores have one is written
   # in the order it had, as is one whose list has no factor for the matrix.
   # Those are the bytes that the workspace is without the trial.
@@ -382,6 +388,25 @@ test_that("a source has to be whole and in the history", {
     if (rows == 2049L) {
       short <- redigest(set_features(bytes, "long_keys", value = FALSE))
       expect_error(rws_unserialize(short), "invalid matrix product source")
+    }
+
+    # The same holds of a factor, here one with two rows that are not
+    # zero. A product this wide is computed a few rows at a time.
+    columns <- if (rows == 2049L) 3073L else 3071L
+    counts <- matrix(sample.int(1000L, 1024L * 1024L, TRUE), 1024L)
+    long <- matrix(0, 1024L, columns)
+    long[1:2, ] <- rnorm(2L * columns)
+    counted <- matrix(0, 1024L, columns)
+    for (l in 1:2)
+      counted <- counted + counts[, l] %o% long[l, ]
+    w <- list(counts, long, list(counted))
+    bytes <- rws_serialize(w, "compact")
+    expect_true(has_product(bytes))
+    expect_identical(has_feature(bytes, "long_keys"), rows == 2049L)
+    expect_true(same_bits(rws_unserialize(bytes), w))
+    if (rows == 2049L) {
+      short <- redigest(set_features(bytes, "long_keys", value = FALSE))
+      expect_error(rws_unserialize(short), "invalid matrix product factor")
     }
 
     # After a callback the writer has only the first 24 MiB of a key.
@@ -793,6 +818,9 @@ test_that("the trial of a product gives way to an interrupt", {
     # write comes to the matrix, the trial sees none and the product is
     # written: only then is the write tried again.
     for (attempt in 1:5) {
+      # A collection while the writer readies itself for the handler takes
+      # the interrupt as well (#639), so none is to be due then.
+      gc()
       taken <- 0
       result <- withCallingHandlers(
         .Call(rws:::r_rws_serialize_interrupted, v, mode, FALSE),

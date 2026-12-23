@@ -2671,6 +2671,9 @@ static SEXP tables_first(SEXP env, SEXP names, bool products)
     R_xlen_t rows, terms;
     if (ranks[j].value == NULL || !long_matrix(ranks[j].value, INTSXP, &rows, &terms))
       continue;
+    /* too large for a source: see write_atomic() */
+    if ((uint64_t) XLENGTH(ranks[j].value) * (TYPEOF(ranks[j].value) == INTSXP ? 4 : 8) > RWS_DERIVED_KEY_MAX)
+      continue;
 
     R_xlen_t left = 0;
     for (R_xlen_t k = 0; k < n_holders; k++) {

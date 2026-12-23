@@ -43,13 +43,21 @@
 
 #define KNOWN_FLAGS (RWS_PRODUCT_FUSED | RWS_PRODUCT_CENTER | RWS_PRODUCT_SCALE | RWS_PRODUCT_FACTOR_KEY)
 
+/* The steps of one call of rws_product_rows(), at most, where it takes
+   more than a row: a look for an interrupt comes between two calls. */
+#define BAND_STEPS ((uint64_t) 1 << 27)
+
 /* The rows that one call of rws_product_rows() takes: fewer where the
    result is wide, so that the block of it that every column of the source
-   is added into stays in the cache. */
-static size_t band_rows(size_t columns)
+   is added into stays in the cache, and fewer where the source is wide
+   too. With no 'terms', the most that a result of 'columns' takes. The
+   result is the same for every number of rows. */
+static size_t band_rows(size_t columns, size_t terms)
 {
   size_t rows = RWS_PRODUCT_ROWS;
   while (rows > 64 && rows * columns > ((size_t) 1 << 17))
+    rows /= 2;
+  while (rows > 1 && (uint64_t) rows * columns * terms > BAND_STEPS)
     rows /= 2;
   return rows;
 }
@@ -141,7 +149,7 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 
   /* The steps are checked for each band, and not once: a look for an
      interrupt runs event handlers, which can change the rounding mode. */
-  size_t band = band_rows(columns);
+  size_t band = band_rows(columns, terms);
   for (size_t first = 0; first < rows; first += band) {
     size_t count = rows - first < band ? rows - first : band;
     if (!rws_product_rows(&m, first, count, data + first, rows, next))
@@ -209,7 +217,7 @@ static bool same_doubles(const double* replayed, const double* stored, size_t n)
    for it: measuring blocks does. */
 static double* trial_space(rws_writer* w, size_t columns)
 {
-  return rws_writer_scratch(w, (band_rows(columns) * columns + RWS_PRODUCT_WORK) * sizeof(double));
+  return rws_writer_scratch(w, (band_rows(columns, 0) * columns + RWS_PRODUCT_WORK) * sizeof(double));
 }
 
 /* Whether rows 'first' to 'first + count' of the first 'columns' columns
@@ -375,7 +383,7 @@ static trial replays(
   size_t rows = m->rows, columns = m->columns;
   size_t sample = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
   size_t screen = columns < SAMPLE_COLUMNS ? columns : SAMPLE_COLUMNS;
-  size_t band = band_rows(columns);
+  size_t band = band_rows(columns, m->terms);
   size_t cost = SIZE_MAX;
   if (rws_interrupt_noted())
     return INTERRUPTED;

@@ -245,6 +245,9 @@ local(envir = compare_builds, {
       dim <- long_matrix(variables[[j]], build)
       if (is.null(dim))
         next
+      # over 64 MiB, a matrix is no source
+      if (length(variables[[j]]) * (if (is.integer(variables[[j]])) 4 else 8) > 64 * 2^20)
+        next
 
       for (i in seq_len(j - 1)) {
         if (rows[[i]] == 0 && !moved[[i]] && holds_product(variables[[i]], dim[[1]], dim[[2]], build)) {
