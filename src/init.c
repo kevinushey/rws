@@ -728,6 +728,8 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
     { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
+    { "fit_effects", stats.values[RWS_STAT_fit_effects] },
+    { "fit_residuals", stats.values[RWS_STAT_fit_residuals] },
     { "single_key_trials", (double) stats.single_key_trials }
   };
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));

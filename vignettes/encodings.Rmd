@@ -113,6 +113,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
+| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51 |
 
 A few switches depend on others.
 
@@ -131,14 +132,16 @@ A few switches depend on others.
 - `RWS_RECORDS=0` turns off both records and adjacent columns.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
-  `RWS_CONTEXTS=1`. Only compact mode tries reordering.
+  `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
+  data frame. The elements of a fit are reordered by `RWS_FIT` alone.
 - `RWS_DERIVED=0` disables differences, missing terms and scattered
   changes. `RWS_MISSING_TERMS=0` disables just missing terms.
   `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1`
   keeps the sample and the balanced mode size estimate.
 
 A build without exact IEEE 754 double division skips decimal
-prediction, the grid, per-element scales and replayed QR matrices.
+prediction, the grid, per-element scales, replayed QR matrices and
+replayed fit vectors.
 
 ## What each encoding saved
 
@@ -409,7 +412,10 @@ a flight's arrival time can be easier to code after its scheduled time
 and delay. A sample can also suggest bringing related columns closer
 together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
-on disk.
+on disk. That is the order of the columns of a data frame. Replayed fit
+vectors write the elements of a fit in another order with the same
+marker, whatever these two settings are, and `RWS_FIT=0` keeps the fit
+in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
@@ -551,6 +557,18 @@ Finding the multipliers can take many times as long as the original
 factorization. Interrupting the save ends the search
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
 
+**Replayed fit vectors** store the `effects` and the `residuals` of an
+`lm()` fit as a scalar for each step of the computation that R made
+them with, from the response and the QR matrix of the same fit. Each
+names those by where they are in the fit, and the writer puts them
+ahead of the two vectors, as it moves the columns of a data frame (bit
+49). The reader runs the steps again and checks a hash of each vector.
+On the flight analysis in the benchmark, the four vectors of its two
+linear models were most of what compact mode had left: the file went
+from 8.1 MB to 2.7 MB. Where OpenBLAS or Accelerate computed the fit,
+only the effects are replayed
+([fit-replay.md](https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md)).
+
 ## Measuring an encoding on your own data
 
 The writer reads the switches at the start of each write. This helper
@@ -645,6 +663,7 @@ which we haven't found a paper to cite.
 | Shared numeric dictionaries | Dictionary sharing in C3 (Glas 2023, section 4.2.6) |
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R's `dqrdc2` adapts, run again from its input |
+| Replayed fit vectors | LINPACK's `dqrsl` (Dongarra et al. 1979), which applies that factorization to a response, run again from its input |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Adjacent columns | Horizontal differencing in [TIFF 6.0, §14](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64) and [Polypress column groups](https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794) |
 | Hexadecimal keys | The binary form of a UUID (Davis, Peabody and Leach 2024) |
