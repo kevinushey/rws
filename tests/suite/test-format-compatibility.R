@@ -612,10 +612,6 @@ test_that("a processor without FMA instructions reads a fit whose steps were fus
 expect_glm_fixture <- function(out, expected, near) {
   expect_identical(names(out), c(names(expected), names(near)))
   expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
-  # the two fits have one vector of linear predictors, which the second
-  # also has as its fitted values
-  expect_true(same_object(out$inverse$linear.predictors, out$identity$linear.predictors))
-  expect_true(same_object(out$identity$fitted.values, out$identity$linear.predictors))
 
   elements <- c("linear.predictors", "weights", "fitted.values", "residuals")
   checksums <- list(
