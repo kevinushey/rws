@@ -96,6 +96,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Large dictionaries | — | opt-in | yes | `RWS_LARGE_DICTIONARIES` | 2, 4 |
 | String deltas | sampled | sampled | sampled | `RWS_STRING_DELTAS` | 14 |
 | Timestamp strings | — | sampled | sampled | `RWS_TIMESTAMPS` | 50 |
+| Digit strings | — | sampled | sampled | `RWS_DIGITS` | 54 |
 | String planes | — | yes | yes | `RWS_STRING_PLANES` | 12 |
 | Hexadecimal keys | — | yes | yes | `RWS_HEX` | 13 |
 | Zstandard level 6 for text | — | opt-in | yes | `RWS_TEXT_ZSTD` | |
@@ -453,6 +454,14 @@ The writer checks the dates and the range of the integers and tries
 both the seconds and the original strings. A repeated timestamp can
 still be referenced by its string ID
 ([timestamps.md](https://github.com/kevinushey/rws/blob/main/tools/timestamps.md)).
+**Digit strings** spell whole numbers of up to 15 digits, all with the
+same text around them, and are written as an integer or double vector.
+Leading zeros are kept if every string has at least as many digits as
+the longest one that starts with a zero. The numbers can use any encoding
+of a numeric vector. This trial comes before the dictionaries, and
+compares the numbers with an estimate of what references or indices
+would take
+([digits.md](https://github.com/kevinushey/rws/blob/main/tools/digits.md)).
 
 **String planes** shuffle the bytes of a block of new strings that all
 have the same width, such as phone numbers or timestamps
@@ -611,6 +620,7 @@ which we haven't found a paper to cite.
 | Encoding | Published work on the same idea |
 |:---------|:--------------------------------|
 | Timestamp strings | Integer timestamps in [CLP, §2.1](https://www.usenix.org/system/files/osdi21-rodrigues.pdf#page=4) (Rodrigues, Luo and Yuan 2021) |
+| Digit strings | Splitting strings by a common pattern into parts with encodings of their own, in PIDS (Jiang et al. 2020) |
 | Shuffled bytes, string planes | The shuffle filters of HDF5 (HDF Group 2002) and Blosc (Alted 2010) |
 | Packed bits | Frame-of-reference coding (Goldstein et al. 1998) |
 | Outlier plan, patches | Patched frame-of-reference coding (Zukowski et al. 2006; Lemire and Boytsov 2015) |
@@ -717,6 +727,10 @@ encodings themselves:
   OrpheusDB: Bolt-on versioning for relational databases. *Proceedings
   of the VLDB Endowment* 10(10), 1130–1141.
   <https://doi.org/10.14778/3115404.3115417>
+- Jiang, H., Liu, C., Jin, Q., Paparrizos, J. and Elmore, A. J. (2020).
+  PIDS: Attribute decomposition for improved compression and query
+  performance in columnar storage. *Proceedings of the VLDB Endowment*
+  13(6), 925–938. <https://doi.org/10.14778/3380750.3380761>
 - Kuschewski, M., Sauerwein, D., Alhomssi, A. and Leis, V. (2023).
   BtrBlocks: Efficient columnar compression for data lakes. *Proceedings
   of the ACM on Management of Data* 1(2), 1–26.
