@@ -189,9 +189,10 @@
 #'
 #' Errors that rws does not signal itself keep their own classes. These
 #' are the errors of R code that rws runs, such as a wrapper or a promise,
-#' and R's own, such as when R cannot allocate memory. An argument of the
-#' wrong type, such as a `file` that is not a string, is an ordinary error
-#' and need not be an `rws_error`.
+#' and R's own, such as when R cannot allocate memory. An argument that
+#' is not what the function takes, such as a `file` that is not a string or
+#' a `compress` that names no mode, is an ordinary error and need not be an
+#' `rws_error`.
 #'
 #' @section Replacing files:
 #' `rws_save()` and `rws_write()` create a temporary file in the
