@@ -390,6 +390,55 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
   return result;
 }
 
+typedef struct readied_call {
+  rws_writer writer;
+  SEXP object;
+  bool left;
+} readied_call;
+
+static SEXP readied_body(void* data)
+{
+  readied_call* call = data;
+  rws_writer* w = &call->writer;
+
+  rws_writer_open_memory(w);
+  rws_write_header(w, RWS_CONTENT_OBJECT);
+  rws_write_object(w, call->object);
+  if (w->pinned_objects.n_added == 0)
+    Rf_error("rws: the writer has nothing to hold");
+
+  *rws_r.interrupts_pending = 1;
+  rws_writer_before_callback(w);
+  call->left = *rws_r.interrupts_pending != 0;
+
+  return R_NilValue;
+}
+
+static void readied_cleanup(void* data, Rboolean jump)
+{
+  readied_call* call = data;
+  *rws_r.interrupts_pending = 0;
+  rws_writer_close(&call->writer);
+}
+
+/* Whether an interrupt noted where a collection looks for one is still
+   noted once a writer that has written 'object' has readied itself for R
+   code, which is when it holds what it gave ids. Clears it, so that R
+   takes none later. */
+static SEXP r_rws_readied_interrupted(SEXP object, SEXP compress)
+{
+  if (rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
+    Rf_error("rws: R's interrupt flags are not known");
+
+  readied_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(readied_body, &call, readied_cleanup, &call, NULL);
+  return Rf_ScalarLogical(call.left);
+}
+
 /* Fails as an allocation in C does, for a wrapper method to call. */
 static SEXP r_rws_no_memory(void)
 {
@@ -1100,6 +1149,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
+  { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 2 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },

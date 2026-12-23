@@ -701,6 +701,11 @@ static void hold_in_progress(rws_writer* w)
    for later comparisons, and every mode can borrow bytes. */
 void rws_writer_before_callback(rws_writer* w)
 {
+  /* Holding keys allocates. A collection there would run the R code that
+     handles an interrupt before the rest is done, and a look that had seen
+     the interrupt would then take it a second time (#639). */
+  unsigned char suspended = rws_suspend_interrupts();
+
   hold_in_progress(w);
   pin(&w->pinned_objects);
   pin_strings(w);
@@ -715,14 +720,15 @@ void rws_writer_before_callback(rws_writer* w)
     rws_snapshot_derived(&w->histories);
   }
 
-  if (w->n_borrowed == 0)
-    return;
+  if (w->n_borrowed != 0) {
+    /* Match the offsets recorded by rws_writer_borrow(). */
+    if (w->blocks)
+      finish_borrowed(w, &w->output, &w->output_capacity, &w->output_size);
+    else
+      finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
+  }
 
-  /* Match the offsets recorded by rws_writer_borrow(). */
-  if (w->blocks)
-    finish_borrowed(w, &w->output, &w->output_capacity, &w->output_size);
-  else
-    finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
+  rws_resume_interrupts(suspended);
 }
 
 /* Look for an interrupt without running R's event handlers, so that only
