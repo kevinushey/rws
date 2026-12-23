@@ -24,6 +24,11 @@ cmake --build "$dir" --parallel 4
 read -ra includes <<< "$(R CMD config --cppflags)"
 clang -fPIC -Iinst/include "${includes[@]}" -c src/init.c -o "$dir/init.o"
 clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-filter.c -o "$dir/reciprocal.o"
+
+# Clang has no macro for these either, and no check at initialization
+# covers what they do to the steps of a QR replay.
+clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
+  -c src/rws-qr.c -o "$dir/regrouped.o"
 helper="$PWD/tests/suite/helper.R"
 exports="$PWD/tests/embed/check-exports.cmake"
 cd "$dir"
@@ -48,6 +53,20 @@ stopifnot(
   packed$bits[1] == 0, packed$bits[2] > 0
 )
 stopifnot(identical(.Call(calls$r_rws_read, "decimal.rws", TRUE), x, num.eq = FALSE))
+
+# The QR matrix of a fit, replayed where the BLAS that computed it is R's.
+n <- 4000L
+d <- data.frame(
+  group = factor(sample.int(6L, n, TRUE)),
+  count = sample.int(40L, n, TRUE),
+  price = round(runif(n, 1, 90), 2)
+)
+fit <- qr(model.matrix(~ group + count + price, d))$qr
+saveRDS(fit, "qr.rds")
+.Call(calls$r_rws_write, fit, "qr.rws", "compact", TRUE)
+replayed <- has_feature(readBin("qr.rws", "raw", file.size("qr.rws")), "qr")
+stopifnot(replayed || !grepl("Rblas", extSoftVersion()[["BLAS"]], fixed = TRUE))
+stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE))
 RS
 
 mkdir reciprocal
@@ -63,4 +82,17 @@ if (is.character(dll)) {
   x <- .Call(calls$r_rws_read, "decimal.rws", TRUE)
   stopifnot(identical(x, readRDS("expected.rds"), num.eq = FALSE))
 }
+RS
+
+mkdir regrouped
+R CMD SHLIB -o regrouped/rws.so init.o regrouped.o librws.a
+Rscript --vanilla - <<'RS'
+# Clang may regroup the sums and products of rws-qr.c. The file turns that
+# off for itself, so a replayed matrix comes back to the bit: the one that
+# the build above wrote, and the one that this build writes.
+calls <- getDLLRegisteredRoutines(dyn.load("regrouped/rws.so"))$.Call
+fit <- readRDS("qr.rds")
+stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE))
+.Call(calls$r_rws_write, fit, "regrouped.rws", "compact", TRUE)
+stopifnot(identical(.Call(calls$r_rws_read, "regrouped.rws", TRUE), fit, num.eq = FALSE))
 RS
