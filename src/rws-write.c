@@ -2563,16 +2563,19 @@ static SEXP tables_first(SEXP env, SEXP names)
 /* The variables of a user-defined database are not in the environment,
    and what R's serialize() writes of one cannot be used once it is read:
    the table that finds them does not come back. */
-static void refuse_database(SEXP env)
+static void refuse_database(SEXP env, bool by_class)
 {
-  if (rws_env_is_database(env))
+  if (rws_env_is_database(env) || (by_class && Rf_inherits(env, "UserDefinedDatabase")))
     rws_error("rws: cannot save a user-defined database environment");
 }
 
 SEXP rws_workspace_names(SEXP env)
 {
-  /* before the database is asked for its variables */
-  refuse_database(env);
+  /* Before the database is asked for its variables. R goes by the class,
+     which is all that an R without HASHTAB shows of one. A class can be
+     ALTREP and run code when it is read, so only here, where the writer
+     has nothing in progress: write_env() cannot do without HASHTAB. */
+  refuse_database(env, true);
 
   /* A workspace restores named variables into an existing environment.
      A hashed one has no frame. Under an R without FRAME, R_lsInternal3()
@@ -2671,7 +2674,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
 
 static void write_env(rws_writer* w, SEXP x, uint8_t tag)
 {
-  refuse_database(x);
+  refuse_database(x, false);
   rws_put_u8(w, tag);
   write_item(w, rws_env_parent(x), false);
   if (write_postorder_marker(w, x, true))

@@ -512,12 +512,10 @@ static inline void rws_set_closure_jit(SEXP closure, int jit)
 
 /* Whether 'env' is a user-defined database (see R's RObjectTables): it
    has an external pointer to the table of functions that find its
-   variables where another environment has its hash table. R goes by the
-   class, which is all that an R without HASHTAB shows of one. */
+   variables where another environment has its hash table. */
 static inline bool rws_env_is_database(SEXP env)
 {
-  if (Rf_inherits(env, "UserDefinedDatabase"))
-    return true;
+  /* an R without HASHTAB gives nothing a table to take for a list */
   if (rws_r.hashtab == NULL)
     return false;
 
