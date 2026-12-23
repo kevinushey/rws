@@ -63,11 +63,13 @@ test_that("an error that damage can cause is an rws_corrupt_error for a file tha
   check(workspace, "holds a workspace")
 
   # A decomposition is replayed from its matrix, and compared with a hash
-  # of what was saved.
-  qr <- readBin("fixtures/v1/qr.rws", "raw", file.size("fixtures/v1/qr.rws"))
-  at <- length(qr) - digest_size - 100L
-  qr[at] <- xor(qr[at], as.raw(1))
-  check(qr, "QR matrix was not restored")
+  # of what was saved. A build that cannot replay one says so first.
+  if (replays_qr()) {
+    qr <- readBin("fixtures/v1/qr.rws", "raw", file.size("fixtures/v1/qr.rws"))
+    at <- length(qr) - digest_size - 100L
+    qr[at] <- xor(qr[at], as.raw(1))
+    check(qr, "QR matrix was not restored")
+  }
 
   rws_write(1, file)
   bytes <- readBin(file, "raw", file.size(file))

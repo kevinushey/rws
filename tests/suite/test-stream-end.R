@@ -117,7 +117,7 @@ test_that("a damaged file is rejected before R reads what it serialized", {
   # A compact sequence and compiled code are stored as R serializes them.
   # R's unserialize() can crash on bytes that it did not write, or ask for
   # gigabytes, so it is given none of a file that does not match its digest.
-  compiled <- compiler::cmpfun(global_fn(function(a) a + 1L))
+  compiled <- compiler::cmpfun(sourceless_fn())
   expect_true(is_compiled(compiled))
   for (x in list(1:10, compiled)) {
     bytes <- rws_serialize(x, compress = FALSE)
@@ -129,20 +129,17 @@ test_that("a damaged file is rejected before R reads what it serialized", {
     expect_length(serialized, 1L)
 
     # Every bit from there on, the digest included.
-    messages <- character()
+    expected <- "rws: input is corrupt or truncated (checksum mismatch)"
     for (at in serialized:length(bytes)) {
       for (bit in 0:7) {
         changed <- bytes
         changed[at] <- xor(bytes[at], as.raw(2^bit))
         writeBin(changed, file)
         condition <- tryCatch(rws_read(file), error = identity)
-        if (!inherits(condition, "rws_corrupt_error"))
-          messages <- c(messages, sprintf("byte %d, bit %d: %s", at, bit, conditionMessage(condition)))
-        else
-          messages <- c(messages, conditionMessage(condition))
+        if (!inherits(condition, "rws_corrupt_error") || !identical(conditionMessage(condition), expected))
+          expect_identical(c(byte = at, bit = bit, conditionMessage(condition)), expected)
       }
     }
-    expect_identical(unique(messages), "rws: input is corrupt or truncated (checksum mismatch)")
   }
 })
 
@@ -150,28 +147,38 @@ test_that("a file is read on from where it was compared with its digest", {
   file <- tempfile()
   on.exit(unlink(file))
 
+  unwrapped <- 0L
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_counted")
+  }
+  set_wrapper("rws_counted", function(x) x$value, unwrap)
+
   # More follows what R serialized than the reader has read ahead, and the
-  # second such item finds the file compared already.
+  # second such item finds the file compared already. The unwrap method
+  # runs between the two, if the reader gets that far.
   set.seed(621)
-  compiled <- compiler::cmpfun(global_fn(function(a) a + 1L))
-  x <- list(runif(10), 1:10, runif(1e5), letters, compiled, sample(1e5), 2:20)
+  counted <- structure(list(value = letters), class = "rws_counted")
+  x <- list(runif(10), 1:10, counted, runif(1e5), compiler::cmpfun(sourceless_fn()), sample(1e5), 2:20)
   for (mode in c("none", "fast", "balanced", "compact")) {
     rws_write(x, file, mode)
+    unwrapped <- 0L
     expect_identical(rws_read(file), x)
+    expect_identical(unwrapped, 1L)
 
-    rws_save(file, list2env(list(x = x, y = x[[3]])), mode)
+    # A change in the last byte is found before R reads the first item.
+    bytes <- readBin(file, "raw", file.size(file))
+    bytes[length(bytes)] <- xor(bytes[length(bytes)], as.raw(1))
+    writeBin(bytes, file)
+    unwrapped <- 0L
+    expect_error(rws_read(file), "checksum mismatch")
+    expect_identical(unwrapped, 0L)
+
+    rws_save(file, list2env(list(x = x, y = x[[4]])), mode)
     into <- new.env()
     expect_identical(rws_load(file, into), c("x", "y"))
     expect_identical(into$x, x)
-    expect_identical(into$y, x[[3]])
-
-    # A change in the last item is found before R reads the first one.
-    saved <- readBin(file, "raw", file.size(file))
-    at <- length(saved) - digest_size - 1L
-    saved[at] <- xor(saved[at], as.raw(1))
-    writeBin(saved, file)
-    expect_error(rws_load(file, into), if (mode == "none") "checksum mismatch" else "corrupt")
-    expect_identical(into$x, x)
+    expect_identical(into$y, x[[4]])
   }
 })
 
