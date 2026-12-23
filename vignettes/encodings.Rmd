@@ -112,6 +112,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
+| Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51 |
 | Computed vectors of glm fits | — | yes | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
@@ -143,7 +144,7 @@ A few switches depend on others.
 
 A build without exact IEEE 754 double division skips decimal
 prediction, the grid, per-element scales, replayed QR matrices and
-computed vectors of glm fits.
+replayed fit vectors and computed vectors of glm fits.
 
 ## What each encoding saved
 
@@ -549,6 +550,18 @@ went from 11.4 MB to 0.9 MB. The trial can take many times as long as
 the factorization did, and ends when the save is interrupted
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
 
+**Replayed fit vectors** store the `effects` and the `residuals` of an
+`lm()` fit as a scalar for each step of the computation that R made
+them with, from the response and the QR matrix of the same fit. Each
+names those by where they are in the fit, and the writer puts them
+ahead of the two vectors, as it moves the columns of a data frame (bit
+49). The reader runs the steps again and checks a hash of each vector.
+On the flight analysis in the benchmark, the four vectors of its two
+linear models were most of what compact mode had left: the file went
+from 8.1 MB to 2.7 MB. Where OpenBLAS or Accelerate computed the fit,
+only the effects are replayed
+([fit-replay.md](https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md)).
+
 **Computed vectors of glm fits** store four vectors of a `glm()` fit,
 each with a double for every observation, as what follows from the rest
 of the fit. The linear predictors are the model matrix times the
@@ -656,6 +669,7 @@ which we haven't found a paper to cite.
 | Shared numeric dictionaries | Dictionary sharing in C3 (Glas 2023, section 4.2.6) |
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R's `dqrdc2` adapts, run again from its input |
+| Replayed fit vectors | LINPACK's `dqrsl` (Dongarra et al. 1979), which applies that factorization to a response, run again from its input |
 | Computed vectors of glm fits | The last steps of iteratively reweighted least squares, as R's `glm.fit()` takes them, run again from the fit; correctly rounded elementary functions (Sibidanov, Zimmermann and Glondu 2022) |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Adjacent columns | Horizontal differencing in [TIFF 6.0, §14](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64) and [Polypress column groups](https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794) |

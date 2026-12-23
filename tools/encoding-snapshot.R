@@ -65,6 +65,8 @@ labels <- c(
   prices = "three samples from one price list",
   wide = "four rows of 50,000 integers",
   fit = "QR matrix of a model with a factor, a count and a price",
+  model = "residuals, effects, QR matrix and response of such a model",
+  glm = "vectors, QR matrix and response of a logistic model of them",
   selection = "table and a sorted copy",
   split = "matrix, training rows and test rows",
   labs = "units by test and flags by visit",

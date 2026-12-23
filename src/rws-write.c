@@ -667,7 +667,12 @@ static void write_atomic(
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
   bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
+  /* What a fit can have as its response, its weights or its offset, and
+     one of glm() as its linear predictors. Its QR matrix is in the fit: a
+     matrix that is looked for here is not noted, and a fit is not
+     replayed from one that went out before it. */
   if ((w->policy.try_fit || w->policy.try_glm) && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) &&
+      shape == NULL &&
       (kind == RWS_REAL || kind == RWS_INT) && n >= FIT_MIN_ROWS)
     note_fit_source(w, x, data, size);
   if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
@@ -2024,7 +2029,8 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
    Nothing here runs package code. */
 static bool fit_vector(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
 {
-  return x != NULL && TYPEOF(x) == type && !ALTREP(x) && (size_t) XLENGTH(x) == n && !has_class_wrapper(w, x, true);
+  return x != NULL && (SEXPTYPE) TYPEOF(x) == type && !ALTREP(x) && (size_t) XLENGTH(x) == n &&
+    !has_class_wrapper(w, x, true);
 }
 
 /* The vector that holds what a reader gets as the element 'x', if a replay
@@ -2047,7 +2053,6 @@ static SEXP fit_source(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
 
   return (size_t) XLENGTH(data) == n && !has_class_wrapper(w, x, true) ? data : NULL;
 }
-
 
 /* The names of a list on the way to such a vector, or NULL if it has no
    name for each element. A list that a class wrapper writes is asked for

@@ -1,9 +1,10 @@
-# Runs the tests, and measures the QR replay with tools/qr-blas.R, with R
-# loading each of several BLAS libraries. A replayed QR matrix
-# (tools/qr-replay.md) takes more or fewer bytes with the BLAS that
-# computed the fit, and CRAN's additional checks run R with Intel MKL and
-# with ATLAS, which no other job here does. "Other BLAS" in
-# tools/qr-replay.md has what it found.
+# Runs the tests, and measures the QR replay and the fit replay with
+# tools/qr-blas.R, with R loading each of several BLAS libraries. A
+# replayed QR matrix (tools/qr-replay.md) takes more or fewer bytes with
+# the BLAS that computed the fit, the residuals of a fit are replayed
+# only with some (tools/fit-replay.md), and CRAN's additional checks run
+# R with Intel MKL and with ATLAS, which no other job here does. "Other
+# BLAS" in tools/qr-replay.md has what it found.
 #
 # Not run for pull requests or on a schedule: run it by hand before a
 # release, and after a change to src/rws-qr.c or src/rws-glm.c:
@@ -144,7 +145,7 @@ jobs:
             echo "$chosen"
             # the step before ran every test with MKL_CBWR unset
             if test "$mode" != default; then
-              (cd tests && RWS_TESTS='qr|glm' Rscript run.R)
+              (cd tests && RWS_TESTS='qr|fit|glm' Rscript run.R)
             fi
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"

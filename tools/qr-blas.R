@@ -1,12 +1,14 @@
 # Writes the QR matrices of three fits of 60,000 rows in compact mode, with
 # and without the replay, as the BLAS that this R uses computed them: see
-# "Other BLAS" in tools/qr-replay.md. The rws that is measured is the
-# installed one, so install the working tree first.
+# "Other BLAS" in tools/qr-replay.md. Then writes each fit's elements, with
+# and without the replay of its effects and residuals: see "Other BLAS" in
+# tools/fit-replay.md. The rws that is measured is the installed one, so
+# install the working tree first.
 #
 #   Rscript tools/qr-blas.R [results.csv]
 #
 # Writes a row for each fit as CSV, to the named file or to the console,
-# and stops if a matrix does not come back to the bit.
+# and stops if a matrix or a fit does not come back to the bit.
 
 library(rws)
 
@@ -98,6 +100,31 @@ for (name in names(fits)) {
     scaled = if (is.null(header)) NA else bitwAnd(header$flags, 2L) != 0L,
     # the columns written as they are, counted from 1
     raw = if (is.null(header)) NA else paste(which(header$kinds == 0L), collapse = " ")
+  )
+
+  # The fit as a list of its elements, without those that hold the
+  # environment of the formula, which is this script's, or the data.
+  fit <- unclass(fits[[name]])
+  fit <- fit[!names(fit) %in% c("terms", "call", "formula", "model", "family", "data")]
+  fit$y <- fits[[name]]$model[[1L]]
+
+  Sys.setenv(RWS_FIT = 0)
+  without <- rws_serialize(fit, "compact")
+  Sys.unsetenv("RWS_FIT")
+  with <- rws_serialize(fit, "compact")
+  for (bytes in list(without, with)) {
+    if (!identical(rws_unserialize(bytes), fit, num.eq = FALSE, single.NA = FALSE))
+      stop("the ", name, " fit does not come back to the bit")
+  }
+
+  # how many of its vectors of effects and of residuals are replays
+  replayed <- .Call(rws:::r_rws_compact_trials, fit)[c("fit_effects", "fit_residuals")]
+  rows[[name]] <- cbind(
+    rows[[name]],
+    fit_without = length(without),
+    fit_with = length(with),
+    effects = replayed[[1L]] == 1,
+    residuals = replayed[[2L]] == 1
   )
 }
 
