@@ -224,6 +224,16 @@ serialize_collecting <- function(x, compress = FALSE) {
   rws_serialize(x, compress = compress)
 }
 
+# Whether an interrupt is still noted, and whether R's interrupts are
+# suspended, once a writer that has written 'x' has readied itself for R
+# code while R collects at every allocation: see r_rws_readied_interrupted().
+readied_collecting <- function(x, compress, suspend) {
+  old <- gctorture(TRUE)
+  on.exit(gctorture(old))
+
+  .Call(rws:::r_rws_readied_interrupted, x, compress, suspend)
+}
+
 # The value of 'expr', and the message of each warning it gives, in order.
 with_warnings <- function(expr) {
   messages <- character()
