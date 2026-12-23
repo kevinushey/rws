@@ -403,6 +403,104 @@ static SEXP r_rws_bare_object(void)
 }
 
 /*
+ * R's R_ObjectTable, the functions that find the variables of a
+ * user-defined database. R_ext/Callbacks.h declares it up to R 4.5, and
+ * R_ext/ObjectTable.h does from then on.
+ */
+typedef struct database_table database_table;
+struct database_table {
+  int type;
+  char** cached_names;
+  Rboolean active;
+  Rboolean (*exists)(const char* name, Rboolean* can_cache, database_table* table);
+  SEXP (*get)(const char* name, Rboolean* can_cache, database_table* table);
+  int (*remove)(const char* name, database_table* table);
+  SEXP (*assign)(const char* name, SEXP value, database_table* table);
+  SEXP (*objects)(database_table* table);
+  Rboolean (*can_cache)(const char* name, database_table* table);
+  void (*on_detach)(database_table* table);
+  void (*on_attach)(database_table* table);
+  void* private_data;
+};
+
+static Rboolean database_exists(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return FALSE;
+}
+
+static SEXP database_get(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return rws_r.r_R_UnboundValue;
+}
+
+static int database_remove(const char* name, database_table* table)
+{
+  return 0;
+}
+
+static SEXP database_assign(const char* name, SEXP value, database_table* table)
+{
+  return value;
+}
+
+/* How often the database was asked for its variables, which attach() and
+   detach() do, and a save that is refused does not. */
+static int database_listings;
+
+static SEXP database_objects(database_table* table)
+{
+  database_listings++;
+  return Rf_allocVector(STRSXP, 0);
+}
+
+static SEXP r_rws_database_listings(void)
+{
+  return Rf_ScalarInteger(database_listings);
+}
+
+static Rboolean database_can_cache(const char* name, database_table* table)
+{
+  return FALSE;
+}
+
+/* What attach() makes a user-defined database of: one with no variables. */
+static SEXP r_rws_database(void)
+{
+  static database_table table = {
+    0,
+    NULL,
+    TRUE,
+    database_exists,
+    database_get,
+    database_remove,
+    database_assign,
+    database_objects,
+    database_can_cache,
+    NULL,
+    NULL,
+    NULL
+  };
+
+  SEXP pointer = PROTECT(R_MakeExternalPtr(&table, R_NilValue, R_NilValue));
+  Rf_setAttrib(pointer, R_ClassSymbol, Rf_mkString("UserDefinedDatabase"));
+  UNPROTECT(1);
+  return pointer;
+}
+
+/* Leave the variable 'name' of 'env' with a cell that holds no value, as
+   only C code can. */
+static SEXP r_rws_unbind_cell(SEXP env, SEXP name)
+{
+  SEXP sym = Rf_installTrChar(STRING_ELT(name, 0));
+  SEXP cell = rws_binding_cell(sym, env, RWS_USE_FRAME_CELLS);
+  if (cell == NULL)
+    Rf_error("'%s' has no cell in 'env'", CHAR(PRINTNAME(sym)));
+
+  SETCAR(cell, rws_r.r_R_UnboundValue);
+  return R_NilValue;
+}
+
+/*
  * An environment, a closure, or a promise of 'code' that is yet to be
  * evaluated, with R_NilValue where its environment goes. Rf_allocSExp()
  * leaves them so, and R code cannot make them.
@@ -1004,6 +1102,9 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
+  { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },
+  { "r_rws_database_listings", (DL_FUNC) &r_rws_database_listings, 0 },
+  { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },

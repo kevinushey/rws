@@ -604,6 +604,74 @@ test_that("an environment that is made like a namespace is written as one", {
   expect_false(same_object(roundtrip(delayed), asNamespace("stats")))
 })
 
+test_that("a user-defined database is refused as what it is", {
+  db <- database_env()
+  expect_identical(class(db), "UserDefinedDatabase")
+  refused <- "cannot save a user-defined database environment"
+
+  # itself, in a list, as the parent of an environment and as the
+  # environment of a function
+  child <- new.env(parent = db)
+  fn <- function() NULL
+  environment(fn) <- db
+  for (x in list(db, list(1, db), child, fn)) {
+    expect_error(rws_serialize(x), refused)
+    expect_identical(class(tryCatch(rws_serialize(x), error = identity))[[1]], "rws_error")
+  }
+
+  # as a variable of a workspace, and as the workspace, which is not
+  # asked for its variables first
+  file <- tempfile()
+  on.exit(unlink(file))
+  holder <- new.env()
+  holder$db <- db
+  listings <- .Call(rws:::r_rws_database_listings)
+  expect_error(rws_save(file, holder), refused)
+  expect_error(rws_save(file, db), refused)
+  expect_error(rws_save(file, db, force = FALSE), refused)
+  expect_error(rws_write(db, file), refused)
+  expect_false(file.exists(file))
+  expect_identical(.Call(rws:::r_rws_database_listings), listings)
+  expect_identical(ls(db), character())
+  expect_identical(.Call(rws:::r_rws_database_listings), listings + 1L)
+})
+
+test_that("a user-defined database is refused as a workspace without HASHTAB", {
+  .Call(rws:::r_rws_hide_internals, "HASHTAB")
+  on.exit(.Call(rws:::r_rws_restore_internals, "HASHTAB"))
+
+  # under an R that needs HASHTAB, this is the test above once more
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  expect_error(rws_save(file, database_env()), "cannot save a user-defined database environment")
+  expect_false(file.exists(file))
+})
+
+test_that("a variable that C code left without a value is refused by name", {
+  refused <- "no binding for 'b'"
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  for (hash in c(FALSE, TRUE)) {
+    e <- new.env(hash = hash, parent = emptyenv())
+    e$a <- 1
+    e$b <- 2
+    e$c <- 3
+    unbind_cell(e, "b")
+
+    expect_error(rws_serialize(e), refused)
+    expect_error(rws_serialize(list(e)), refused)
+    expect_identical(class(tryCatch(rws_serialize(e), error = identity))[[1]], "rws_error")
+    expect_error(rws_save(file, e), refused)
+    expect_false(file.exists(file))
+  }
+
+  # in a frame that is written cell by cell
+  e <- evalq(environment(), pairlist(a = 1, b = 2, a = 3), globalenv())
+  unbind_cell(e, "b")
+  expect_error(rws_serialize(e), refused)
+})
+
 # What 'x' is bound to in an environment with no other binding: a promise
 # of 'code' that is yet to be evaluated, and has no environment.
 bound_without_environment <- function(code) {

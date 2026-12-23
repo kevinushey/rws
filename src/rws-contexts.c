@@ -817,8 +817,10 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     for (unsigned j = 0; j < levels; j++)
       chain[j] = index[j] == UINT32_MAX ? NULL : &h->contexts[index[j]];
 
-    /* where each context from the one that coded the number up has it */
-    uint32_t found[RWS_CONTEXT_LEVELS];
+    /* Where each context from the one that coded the number up has it.
+       Each one that is read below was set in the loop that follows, which
+       gcc 10 to 13 do not see: they warn without the zeros. */
+    uint32_t found[RWS_CONTEXT_LEVELS] = { 0 };
 
     /* the level that coded the number, zero for the counts with no
        context, and -1 for a new number */

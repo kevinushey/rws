@@ -515,6 +515,19 @@ static inline void rws_set_closure_jit(SEXP closure, int jit)
   rws_setlevels(closure, (levels & ~mask) | (jit & mask), RWS_USE_CLOSURES);
 }
 
+/* Whether 'env' is a user-defined database (see R's RObjectTables): it
+   has an external pointer to the table of functions that find its
+   variables where another environment has its hash table. */
+static inline bool rws_env_is_database(SEXP env)
+{
+  /* an R without HASHTAB gives nothing a table to take for a list */
+  if (rws_r.hashtab == NULL)
+    return false;
+
+  SEXP table = rws_r.hashtab(env);
+  return table != R_NilValue && TYPEOF(table) != VECSXP;
+}
+
 /* The size of the hash table of 'env', or 0 if its frame is a plain list. */
 static inline int rws_env_hash_size(SEXP env)
 {

@@ -5,6 +5,20 @@
 #include "rws-internal.h"
 
 /*
+ * Every sum and product in this file is the one that is written. A
+ * compiler that was told it may regroup them (-fassociative-math, which
+ * needs -fno-signed-zeros and -fno-trapping-math to take effect) adds the
+ * products of four steps to one another first, and divides by the
+ * diagonal where a column's last step multiplies by its reciprocal.
+ * rws-internal.h refuses such a build where a macro shows it, which GCC
+ * defines and clang does not. clang takes the pragma from version 11,
+ * and Apple's versions are numbered ahead of those.
+ */
+#if defined(__clang__) && __clang_major__ >= 13
+# pragma clang fp reassociate(off)
+#endif
+
+/*
  * The QR matrix that lm() and glm() keep, replayed from the model matrix
  * it was computed from.
  *
@@ -730,7 +744,8 @@ static bool exact_steps(axpy_fn axpy, bool fused)
 }
 
 /* Whether each of the four steps of 'axpy4' rounds as exact_steps() asks
-   one to. The other three add zero. */
+   one to, while the other three add zero, and whether the four are taken
+   one after the other. */
 static bool exact_four_steps(axpy4_fn axpy4, bool fused)
 {
   enum { count = 35 };
@@ -751,6 +766,24 @@ static bool exact_four_steps(axpy4_fn axpy4, bool fused)
       if (y[i] != expected)
         return false;
     }
+  }
+
+  /* A compiler that was told it may regroup sums can add the products to
+     one another before it adds them to 'y', and clang defines no macro
+     that says it was told so. These products are exact, fused or not, and
+     added to 1 in this order they give 1 + 2e, 1 + 3e, 1 + 2e and 1 + e
+     for e = DBL_EPSILON. No other order or grouping of the four additions
+     ends on 1 + e. */
+  const double in_order[4] = { 1.5, 0.75, -1.5, -1 };
+  for (size_t i = 0; i < 4 * count; i++)
+    x[i] = DBL_EPSILON;
+  for (size_t i = 0; i < count; i++)
+    y[i] = 1;
+
+  steps(y, x, count, in_order, count);
+  for (size_t i = 0; i < count; i++) {
+    if (y[i] != 1 + DBL_EPSILON)
+      return false;
   }
   return true;
 }

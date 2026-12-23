@@ -115,6 +115,21 @@ unexpanded_sequence <- function(x) {
   is_altrep(x) && grepl("(compact)", capture.output(.Internal(inspect(x)))[1L], fixed = TRUE)
 }
 
+# An environment that is a user-defined database with no variables: what
+# attach() makes of a table of functions that C code gives it.
+database_env <- function() {
+  attach(.Call(rws:::r_rws_database), name = "rws:database", warn.conflicts = FALSE)
+  on.exit(detach("rws:database"))
+
+  as.environment("rws:database")
+}
+
+# Leave the variable 'name' of 'env' with a cell that holds no value, which
+# R code cannot do: ls() still lists it, and get() finds no such object.
+unbind_cell <- function(env, name) {
+  invisible(.Call(rws:::r_rws_unbind_cell, env, name))
+}
+
 # The suite's ALTREP classes are in a library of their own, which the
 # package knows nothing of: see suite/altrep-classes.c. What is kept of it
 # here is its routines once it is loaded, or else why it is not: 'skip'
@@ -281,16 +296,44 @@ compression_ratio <- function(x) {
 # with the same four bytes, which the objects of the tests that count do
 # not produce anywhere else.
 zstd_frames <- function(x) {
-  bytes <- rws_serialize(x, compress = TRUE)
+  length(frame_starts(rws_serialize(x, compress = TRUE)))
+}
+
+# Where those frames start in 'bytes'.
+frame_starts <- function(bytes) {
   magic <- as.raw(c(0x28, 0xb5, 0x2f, 0xfd))
   starts <- seq_len(length(bytes) - 3L)
 
-  sum(
+  which(
     bytes[starts] == magic[[1]] &
       bytes[starts + 1L] == magic[[2]] &
       bytes[starts + 2L] == magic[[3]] &
       bytes[starts + 3L] == magic[[4]]
   )
+}
+
+# A frame that a Zstandard decoder skips, whatever it holds.
+skippable_frame <- function(held) {
+  c(as.raw(c(0x50, 0x2a, 0x4d, 0x18)), writeBin(length(held), raw(), size = 4L), held)
+}
+
+# 'bytes' with 'extra' ahead of the byte at 'at', which is in what block
+# number 'block' stores, or just after it. The size that the block gives
+# for that grows by as much. See written_blocks().
+grown_block <- function(bytes, block, at, extra) {
+  blocks <- written_blocks(bytes)
+  payload <- blocks$payload[[block]]
+  start <- length(file_header(bytes)) + 1L + sum(blocks$written[seq_len(block - 1L)])
+  stored <- start + blocks$written[[block]] - payload
+  stream <- without_digest(bytes)
+
+  with_digest(c(
+    stream[seq_len(payload - length(varints(stored)) - 1L)],
+    varints(stored + length(extra)),
+    stream[payload - 1L + seq_len(at - payload)],
+    extra,
+    stream[at - 1L + seq_len(length(stream) - at + 1L)]
+  ))
 }
 
 # Check the wire assignments independently of the C reader and writer.
@@ -377,6 +420,24 @@ file_header <- function(bytes) {
 # ten; see RWS_EXACT_DIVISION.
 packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
+}
+
+# Whether 'bytes' has one replayed matrix of 'rows' rows whose columns are
+# of 'kinds': 1 for one that is replayed, 0 for one written as it is. The
+# marker, the dimensions, the flags and a byte per column are in a block
+# that is stored as it is.
+replayed_as <- function(bytes, rows, kinds) {
+  marker <- as.raw(c(245, rep(255, 8), 1))
+  found <- 0L
+  for (flags in 0:3) {
+    layout <- c(marker, varints(c(rows, length(kinds))), as.raw(c(flags, kinds)))
+    found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
+  }
+  found == 1L
+}
+
+all_replayed <- function(bytes, rows, columns) {
+  replayed_as(bytes, rows, rep(1, columns))
 }
 
 # Whether this build replays QR matrices whose steps round twice, and

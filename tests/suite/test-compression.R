@@ -1682,6 +1682,40 @@ test_that("a compressed block has to decode to the size it claims", {
   expect_error(rws_unserialize(with_digest(short)), "invalid compressed block")
 })
 
+test_that("a compressed block has no frame that a decoder skips", {
+  x <- strrep("abc", 1000)
+  bytes <- rws_serialize(x, compress = TRUE)
+  at <- length(file_header(bytes))
+  stream <- without_digest(bytes)
+  head <- stream[seq_len(at + 4L)]
+  frame <- stream[-seq_len(at + 4L)]
+
+  # Zstandard decodes the frames around such a frame as if it were not
+  # there, whatever it holds, so the block would read as it did
+  resized <- function(frames) {
+    head[[at + 4L]] <- as.raw(length(frames))
+    with_digest(c(head, frames))
+  }
+  expect_identical(rws_unserialize(resized(frame)), x)
+  for (held in list(raw(), as.raw(1:4), raw(60))) {
+    skipped <- skippable_frame(held)
+    expect_error(rws_unserialize(resized(c(skipped, frame))), "invalid compressed block")
+    expect_error(rws_unserialize(resized(c(frame, skipped))), "invalid compressed block")
+  }
+
+  # between the frames of a block that has one for each byte of an element
+  x <- sin(seq_len(2000))
+  bytes <- rws_serialize(x, compress = TRUE)
+  expect_identical(zstd_frames(x), 8L)
+  blocks <- written_blocks(bytes)
+  block <- which(blocks$size == 16000)
+  second <- frame_starts(bytes)[[2]]
+  expect_true(second > blocks$payload[block])
+  padded <- grown_block(bytes, block, second, skippable_frame(as.raw(1:4)))
+  expect_true(identical(rws_unserialize(grown_block(bytes, block, second, raw())), x))
+  expect_error(rws_unserialize(padded), "invalid compressed block")
+})
+
 test_that("doubles packed as decimals are read where division is exact, and refused elsewhere", {
   plain <- rws_serialize(0.5, compress = FALSE)
   tag <- plain[[length(file_header(plain)) + 1L]]

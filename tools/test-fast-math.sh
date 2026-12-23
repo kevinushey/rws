@@ -24,15 +24,22 @@ cmake --build "$dir" --parallel 4
 read -ra includes <<< "$(R CMD config --cppflags)"
 clang -fPIC -Iinst/include "${includes[@]}" -c src/init.c -o "$dir/init.o"
 clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-filter.c -o "$dir/reciprocal.o"
+
+# Clang has no macro for these either, and no check at initialization
+# covers what they do to the steps of a QR replay.
+clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
+  -c src/rws-qr.c -o "$dir/regrouped.o"
 helper="$PWD/tests/suite/helper.R"
+fixtures="$PWD/tests/fixtures/values.R"
 exports="$PWD/tests/embed/check-exports.cmake"
 cd "$dir"
 R CMD SHLIB -o rws.so init.o librws.a
 
 # What links the static library does not export the library's symbols.
 cmake -DNM=nm -DLIBRARY=rws.so -DEXPECTED=R_init_rws -P "$exports"
-Rscript --vanilla - "$helper" <<'RS'
-source(commandArgs(TRUE)[1])
+Rscript --vanilla - "$helper" "$fixtures" <<'RS'
+for (file in commandArgs(TRUE))
+  source(file)
 calls <- getDLLRegisteredRoutines(dyn.load("rws.so"))$.Call
 set.seed(1)
 x <- list(rep(0.3, 10000), c(0.3, sample.int(9L, 9999L, TRUE) / 10, 0.3))
@@ -48,6 +55,16 @@ stopifnot(
   packed$bits[1] == 0, packed$bits[2] > 0
 )
 stopifnot(identical(.Call(calls$r_rws_read, "decimal.rws", TRUE), x, num.eq = FALSE))
+
+# A QR matrix that R's arithmetic computed, so that every BLAS gives the
+# same one. Its last column takes four steps, which are the ones that go
+# through one loop together.
+fit <- fixture_qr()$weighted
+saveRDS(fit, "qr.rds")
+.Call(calls$r_rws_write, fit, "qr.rws", "compact", TRUE)
+bytes <- readBin("qr.rws", "raw", file.size("qr.rws"))
+stopifnot(ncol(fit) == 5, all_replayed(bytes, nrow(fit), ncol(fit)))
+stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE))
 RS
 
 mkdir reciprocal
@@ -63,4 +80,21 @@ if (is.character(dll)) {
   x <- .Call(calls$r_rws_read, "decimal.rws", TRUE)
   stopifnot(identical(x, readRDS("expected.rds"), num.eq = FALSE))
 }
+RS
+
+mkdir regrouped
+R CMD SHLIB -o regrouped/rws.so init.o regrouped.o librws.a
+Rscript --vanilla - "$helper" <<'RS'
+# Clang may regroup the sums and products of rws-qr.c. The file turns that
+# off for itself, so a replayed matrix comes back to the bit: the one that
+# the build above wrote, and the one that this build writes, which is
+# replayed as well.
+source(commandArgs(TRUE)[1])
+calls <- getDLLRegisteredRoutines(dyn.load("regrouped/rws.so"))$.Call
+fit <- readRDS("qr.rds")
+stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE))
+.Call(calls$r_rws_write, fit, "regrouped.rws", "compact", TRUE)
+bytes <- readBin("regrouped.rws", "raw", file.size("regrouped.rws"))
+stopifnot(all_replayed(bytes, nrow(fit), ncol(fit)))
+stopifnot(identical(.Call(calls$r_rws_read, "regrouped.rws", TRUE), fit, num.eq = FALSE))
 RS

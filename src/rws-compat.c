@@ -251,6 +251,7 @@ static struct {
   /* R 4.6: what describe_binding_by_type() and force_binding_by_api() are made of */
   int (*get_binding_type)(SEXP sym, SEXP env);
   SEXP (*get_var)(SEXP sym, SEXP env, Rboolean inherits);
+  SEXP (*get_var_ex)(SEXP sym, SEXP env, Rboolean inherits, SEXP if_not_found);
   SEXP (*delayed_binding_expression)(SEXP sym, SEXP env);
   SEXP (*delayed_binding_environment)(SEXP sym, SEXP env);
   SEXP (*forced_binding_expression)(SEXP sym, SEXP env);
@@ -450,10 +451,19 @@ static void describe_binding_by_type(SEXP sym, SEXP env, rws_binding* binding)
   int type = parts.get_binding_type(sym, env);
 
   switch (type) {
-  case BINDING_TYPE_VALUE:
+  case BINDING_TYPE_VALUE: {
+    /* C code can leave a cell that holds R_UnboundValue. R says of one
+       that it has a value, and then that there is no such object. */
+    SEXP value = parts.get_var_ex(sym, env, FALSE, R_UnboundValue);
+    if (value == R_UnboundValue) {
+      binding->type = RWS_BINDING_UNBOUND;
+      break;
+    }
+
     binding->type = RWS_BINDING_VALUE;
-    binding->value = parts.get_var(sym, env, FALSE);
+    binding->value = value;
     break;
+  }
   case BINDING_TYPE_MISSING:
     binding->type = RWS_BINDING_MISSING;
     break;
@@ -918,6 +928,7 @@ static void choose_bindings(lookup* l)
 
   if (find(l, &parts.get_binding_type, "R_GetBindingType")) {
     need(l, &parts.get_var, "R_getVar");
+    need(l, &parts.get_var_ex, "R_getVarEx");
     need(l, &parts.delayed_binding_expression, "R_DelayedBindingExpression");
     need(l, &parts.delayed_binding_environment, "R_DelayedBindingEnvironment");
     need(l, &parts.forced_binding_expression, "R_ForcedBindingExpression");
