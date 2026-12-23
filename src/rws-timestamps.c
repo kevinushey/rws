@@ -50,6 +50,37 @@ bool rws_timestamp(SEXP string, int* seconds)
   return true;
 }
 
+/* Unlike seconds, a year is not limited to where every fourth is a leap
+   year. */
+static const int* month_starts(int year)
+{
+  return months[year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)];
+}
+
+bool rws_date(SEXP string, rws_day* day)
+{
+  if (string == NA_STRING) {
+    day->year = day->day = NA_INTEGER;
+    return true;
+  }
+  if (LENGTH(string) != 10 || Rf_getCharCE(string) != CE_NATIVE)
+    return false;
+  const char* s = CHAR(string);
+  if (s[4] != '-' || s[7] != '-')
+    return false;
+
+  int year = pair(s) * 100 + pair(s + 2);
+  int month = pair(s + 5), date = pair(s + 8);
+  if (year >= RWS_DATE_YEARS || month < 1 || month > 12)
+    return false;
+  const int* starts = month_starts(year);
+  if (date < 1 || date > starts[month] - starts[month - 1])
+    return false;
+  day->year = year;
+  day->day = starts[month - 1] + date - 1;
+  return true;
+}
+
 static void digits(char* p, int value)
 {
   p[0] = '0' + value / 10;
@@ -81,4 +112,22 @@ SEXP rws_timestamp_string(int seconds)
   digits(s + 14, time / 60 % 60);
   digits(s + 17, time % 60);
   return Rf_mkCharLenCE(s, 19, CE_NATIVE);
+}
+
+/* NULL if there is no such day. The year is one of RWS_DATE_YEARS. */
+SEXP rws_date_string(rws_day day)
+{
+  const int* starts = month_starts(day.year);
+  if (day.day < 0 || day.day >= starts[12])
+    return NULL;
+  int month = 1;
+  while (day.day >= starts[month])
+    month++;
+
+  char s[] = "0000-00-00";
+  digits(s, day.year / 100);
+  digits(s + 2, day.year % 100);
+  digits(s + 5, month);
+  digits(s + 8, day.day - starts[month - 1] + 1);
+  return Rf_mkCharLenCE(s, 10, CE_NATIVE);
 }

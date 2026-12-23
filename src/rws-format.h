@@ -256,6 +256,8 @@ typedef struct rws_header {
 #define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
 /* Character vectors of wall-clock timestamps at whole seconds. */
 #define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
+/* Character vectors of dates, as years and days within them. */
+#define RWS_VERSION_DATES RWS_FEATURE(55)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -271,7 +273,7 @@ typedef struct rws_header {
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS \
+  RWS_VERSION_TIMESTAMPS | RWS_VERSION_DATES \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -449,6 +451,15 @@ enum {
    string id, even if it repeats an earlier string. */
 #define RWS_TIMESTAMP_MAX (1024 * 1024)
 #define RWS_TIMESTAMP_MARKER (UINT64_MAX - 13)
+
+/* In place of a STR length, two unshared INT items of the same length
+   without attributes: years from 0 to 9999, and days within them from
+   zero. NA_INTEGER in both stands for NA_STRING. The result uses the
+   native ASCII spelling YYYY-MM-DD. Each date takes a string id where the
+   vector first has it, even if an earlier vector had the string. No more
+   than RWS_TIMESTAMP_MAX elements. */
+#define RWS_DATE_MARKER (UINT64_MAX - 18)
+#define RWS_DATE_YEARS 10000
 
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the

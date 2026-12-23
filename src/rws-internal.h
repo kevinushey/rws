@@ -722,6 +722,7 @@ typedef struct rws_compression_policy {
   bool try_context_steps;
   bool try_column_order;
   bool try_timestamps;
+  bool try_dates;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -1165,6 +1166,14 @@ size_t rws_string_planes(
 );
 bool rws_timestamp(SEXP string, int* seconds);
 SEXP rws_timestamp_string(int seconds);
+/* A date as its year and its day within the year from zero, or NA_INTEGER
+   for both. */
+typedef struct rws_day {
+  int year;
+  int day;
+} rws_day;
+bool rws_date(SEXP string, rws_day* day);
+SEXP rws_date_string(rws_day day);
 
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);

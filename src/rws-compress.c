@@ -1596,7 +1596,7 @@ typedef enum block_target {
   EMIT_BINARY     /* no text, and so no text trial, as when measured */
 } block_target;
 
-/* Shared with the trial of fixed-width timestamp strings. */
+/* Shared with the trials of fixed-width timestamp and date strings. */
 size_t rws_string_planes(
   rws_block_workspace* space,
   const uint8_t* data,

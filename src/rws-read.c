@@ -1258,6 +1258,78 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   UNPROTECT(1);
 }
 
+static SEXP read_date_numbers(rws_reader* r)
+{
+  if (rws_get_u8(r) != RWS_INT)
+    rws_corrupt("invalid date vector");
+  return read_atomic(r, RWS_INT, INTSXP, sizeof(int));
+}
+
+static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
+{
+  if (!(r->block_versions & RWS_VERSION_DATES))
+    rws_corrupt("invalid date vector");
+  SEXP years = PROTECT(read_date_numbers(r));
+  SEXP days = PROTECT(read_date_numbers(r));
+  R_xlen_t n = XLENGTH(years);
+  if (n > RWS_TIMESTAMP_MAX || XLENGTH(days) != n)
+    rws_corrupt("invalid date length");
+  SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+  R_xlen_t id = begin(r, x, tag);
+
+  /* Each date is made once, and found here after. The table has a row of
+     days for each year of the vector, 29 MiB if it has all of them. */
+  const int* year = INTEGER(years);
+  const int* day = INTEGER(days);
+  uint16_t rows[RWS_DATE_YEARS] = { 0 };
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (year[i] == NA_INTEGER)
+      continue;
+    if (year[i] < 0 || year[i] >= RWS_DATE_YEARS)
+      rws_corrupt("invalid date");
+    rows[year[i]] = 1;
+  }
+  uint16_t used = 0;
+  for (unsigned i = 0; i < RWS_DATE_YEARS; i++) {
+    if (rows[i])
+      rows[i] = used++;
+  }
+  size_t size = (size_t) used * 366 * sizeof(SEXP);
+  SEXP table = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) size));
+  SEXP* known = (SEXP*) RAW(table);
+  if (size)
+    memset(known, 0, size);
+
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i % 4096 == 0) {
+      r->unpolled += 10 * 4096;
+      rws_reader_poll(r);
+    }
+    if (year[i] == NA_INTEGER) {
+      if (day[i] != NA_INTEGER)
+        rws_corrupt("invalid date");
+      SET_STRING_ELT(x, i, NA_STRING);
+      continue;
+    }
+    if (day[i] < 0 || day[i] >= 366)
+      rws_corrupt("invalid date");
+    SEXP* string = &known[(size_t) rows[year[i]] * 366 + (size_t) day[i]];
+    if (*string == NULL) {
+      *string = rws_date_string((rws_day) { year[i], day[i] });
+      if (*string == NULL)
+        rws_corrupt("invalid date");
+      SET_STRING_ELT(x, i, *string);
+      remember_string(r, *string, NULL);
+    } else {
+      SET_STRING_ELT(x, i, *string);
+    }
+  }
+
+  UNPROTECT(4);
+  finish_leaf(r, x, tag, id);
+  return x;
+}
+
 /* Keep the batch out of the recursive read_item() frame. */
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
@@ -1287,6 +1359,8 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     finish_leaf(r, x, tag, id);
     return x;
   }
+  if (!dictionary && length == RWS_DATE_MARKER)
+    return read_dates(r, tag);
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))

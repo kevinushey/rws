@@ -579,6 +579,16 @@ fixture_timestamps <- function() {
   sprintf("2023-01-%02d %02d:%02d:%02d", 1L + s %/% 86400L, s %/% 3600L %% 24L, s %/% 60L %% 60L, s %% 60L)
 }
 
+# 5,451 of the days from 1871 to 2023, in no order, with a missing date
+# and repeats.
+fixture_dates <- function() {
+  k <- as.integer((seq_len(8192L)^2 * 7919) %% 55883)
+  x <- format(as.Date("1871-01-01") + k)
+  x[c(5L, 4097L)] <- NA
+  x[101:110] <- x[1:10]
+  x
+}
+
 fixture_adjacent <- function() {
   initial <- fixture_keys(83L)
   x <- lapply(1:96, function(i) initial + (initial %% 11L - 2L) * i)

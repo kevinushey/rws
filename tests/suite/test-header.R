@@ -156,10 +156,10 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_identical(class(tryCatch(rws_unserialize(bytes), error = identity))[1:2], c(class, "rws_error"))
   }
 
-  # Bit 55 is unassigned. Check longer bitmaps too.
+  # Bit 54 is unassigned. Check longer bitmaps too.
   for (n in c(7L, 8L, 9L, 255L)) {
-    bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
+    bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x40))
+    message <- if (n == 7L) "format version 1 with unsupported extensions 0x40000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   for (n in 10:14)
@@ -258,6 +258,57 @@ test_that("a timestamp marker requires its feature and a plain integer item", {
   }
   expect_identical(rws_unserialize(limit(0L)), rep("1970-01-01 00:00:00", 2^20))
   expect_error(rws_unserialize(limit(1L)), "invalid timestamp length")
+})
+
+test_that("a date marker requires its feature and two plain integer items", {
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "dates")
+  marker <- as.raw(c(237, rep(255, 8), 1))
+  item <- function(x, tag = 12L) c(as.raw(tag), varints(length(x)), writeBin(x, raw()))
+  object <- function(year, day, tags = c(12L, 12L)) {
+    data <- c(as.raw(16), marker, item(year, tags[[1]]), item(day, tags[[2]]), as.raw(31))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  expect_date <- function(year, day, date)
+    expect_identical(rws_unserialize(object(year, day)), date)
+  expect_date(1970L, 0L, "1970-01-01")
+  expect_date(0L, 0L, "0000-01-01")
+  expect_date(9999L, 364L, "9999-12-31")
+  expect_date(2000L, 365L, "2000-12-31")
+  expect_date(1900L, 59L, "1900-03-01")
+  expect_date(NA_integer_, NA_integer_, NA_character_)
+  expect_date(integer(), integer(), character())
+  expect_date(c(2024L, NA, 2024L), c(59L, NA, 59L), c("2024-02-29", NA, "2024-02-29"))
+
+  bytes <- object(1970L, 0L)
+  unmarked <- redigest(set_features(bytes, "dates", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "invalid date vector")
+  for (tag in c(13, 16, 0x2c, 0x8c)) {
+    expect_error(rws_unserialize(object(1970L, 0L, c(tag, 12))), "invalid date vector")
+    expect_error(rws_unserialize(object(1970L, 0L, c(12, tag))), "invalid date vector")
+  }
+  expect_error(rws_unserialize(object(1970L, 0:1)), "invalid date length")
+  expect_error(rws_unserialize(object(c(1970L, 1971L), 0L)), "invalid date length")
+  for (year in c(-1L, 10000L, .Machine$integer.max, -.Machine$integer.max))
+    expect_error(rws_unserialize(object(year, 0L)), "invalid date\\)")
+  for (day in c(-1L, 365L, 366L, .Machine$integer.max, -.Machine$integer.max))
+    expect_error(rws_unserialize(object(1900L, day)), "invalid date\\)")
+  expect_error(rws_unserialize(object(NA_integer_, 0L)), "invalid date\\)")
+  expect_error(rws_unserialize(object(1970L, NA_integer_)), "invalid date\\)")
+
+  # Sixteen constant blocks of 65,536 numbers reach the vector limit.
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  limit <- function(extra) {
+    zeros <- rep(c(varints(2^18), as.raw(c(48, 0, 0))), 16L)
+    start <- c(as.raw(12), varints(2^20 + extra))
+    with_digest(c(
+      header,
+      stored(c(as.raw(16), marker, start)), zeros,
+      stored(c(raw(4L * extra), start)), zeros,
+      stored(c(raw(4L * extra), as.raw(31)))
+    ))
+  }
+  expect_identical(rws_unserialize(limit(0L)), rep("0000-01-01", 2^20))
+  expect_error(rws_unserialize(limit(1L)), "invalid date length")
 })
 
 test_that("adjacent columns require a marked record block of equal integer vectors", {

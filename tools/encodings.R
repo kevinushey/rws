@@ -275,6 +275,8 @@ inputs$wall_times <- sprintf(
   s %/% 60L %% 60L,
   s %% 60L
 )
+set.seed(649)
+inputs$dates <- format(as.Date("1871-01-01") + sample.int(55883L, n, TRUE) - 1L)
 
 set.seed(17)
 inputs$phones <- sprintf(
@@ -511,6 +513,7 @@ cases <- list(
   case("level 6 text", "compact", "hex", "RWS_TEXT_ZSTD"),
   case("text prefix", "compact", "code", "RWS_TEXT_PREFIX"),
   case("timestamp strings", "balanced", "wall_times", "RWS_TIMESTAMPS"),
+  case("date strings", "compact", "dates", "RWS_DATES"),
   case("string planes", "balanced", "phones", "RWS_STRING_PLANES"),
   case("hexadecimal keys", "balanced", "hex", "RWS_HEX"),
   case("string deltas", "balanced", "subset", "RWS_STRING_DELTAS"),
