@@ -256,6 +256,8 @@ typedef struct rws_header {
 #define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
 /* Character vectors of wall-clock timestamps at whole seconds. */
 #define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
+/* Derived blocks that say what they predict where a term is missing. */
+#define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -271,7 +273,7 @@ typedef struct rws_header {
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS \
+  RWS_VERSION_TIMESTAMPS | RWS_VERSION_MISSING_TERMS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -279,7 +281,7 @@ typedef struct rws_header {
 /* Reserve the same space before and after the last block is flushed.
    A writer with more features can grow the bitmap without moving data
    already written or changing the format version. */
-#define RWS_BITMAP_BYTES 7
+#define RWS_BITMAP_BYTES 8
 #if RWS_KNOWN_FEATURES > (UINT64_MAX >> (64 - 8 * RWS_BITMAP_BYTES))
 # error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
 #endif
@@ -394,6 +396,9 @@ enum {
 #define RWS_RECYCLED_FIRST 9
 #define RWS_RATIO_FIRST 10
 #define RWS_CHANGES_FIRST 11
+/* A derived method is the low nibble of its byte. The high one is zero, or
+   the block's fill with RWS_VERSION_MISSING_TERMS: see rws-derived.c. */
+#define RWS_DERIVED_METHOD 0x0f
 
 /*
  * Vector lengths
