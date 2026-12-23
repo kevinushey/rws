@@ -1650,7 +1650,12 @@ void rws_check_decimal_decoder(void)
   const uint32_t codes[count] = { 0 };
   const rws_packing packing = { .base = 3, .bits = 1, .exponent = 1 };
   uint64_t bits[count];
-  void (*volatile decode)(const uint32_t*, size_t, const rws_packing*, uint8_t*) = doubles_from_codes;
+  void (*volatile decode)(
+    const uint32_t* restrict,
+    size_t,
+    const rws_packing*,
+    uint8_t* restrict
+  ) = doubles_from_codes;
   decode(codes, count, &packing, (uint8_t*) bits);
   for (size_t i = 0; i < count; i++) {
     if (bits[i] != UINT64_C(0x3fd3333333333333))
