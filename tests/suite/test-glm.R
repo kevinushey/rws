@@ -590,12 +590,17 @@ test_that("a list that only looks like a fit is written as any list is", {
   for (name in c("integers", "short", "missing", "unnamed"))
     expect_identical(glm_records(cases[[name]])[1:4], none)
   expect_identical(glm_records(cases$unrelated)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
-  # no product of columns that the pivot does not name, or with a
-  # coefficient that is no number
+  # No product of columns that the pivot does not name, or with a
+  # coefficient that is no number: without the other three vectors, the
+  # QR matrix then keeps nothing, and the fit is written as it was.
   if (own_blas() && replays_qr()) {
-    expect_identical(glm_records(bare)[["product"]], 1)
-    expect_identical(glm_records(cases$wide_pivot)[["product"]], 0)
-    expect_identical(glm_records(cases$coefficients)[["product"]], 0)
+    others <- c("weights", "fitted.values", "residuals")
+    expect_identical(glm_records(bare[setdiff(names(bare), others)])[1:4], replace(none, "product", 1))
+    for (name in c("wide_pivot", "coefficients")) {
+      bytes <- with_and_without_glm(cases[[name]][setdiff(names(bare), others)])
+      expect_false(has_glm(bytes$with))
+      expect_identical(bytes$with, bytes$without)
+    }
   }
 
   # without a response, the fitted values are still what the link gives
@@ -871,15 +876,20 @@ test_that("a fit that follows what R reads through a package's ALTREP class keep
   expect_identical(glm_records(shared)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
   expect_true(same_fit(rws_unserialize(rws_serialize(shared, "compact")), shared))
 
-  # The class's Unserialize method is given the linear predictors that the
-  # reader has made by then, and changes them: see test-packages.R. The
-  # fitted values and the residuals do not follow from what it left.
+  # An element of the fit after its linear predictors, and before the
+  # two vectors in the order that they are written in, is of such a
+  # class. Its Unserialize method is given the linear predictors that
+  # the reader has made by then, and changes them: see test-packages.R.
+  # The fitted values and the residuals do not follow from what it left.
   state <- new.env(parent = emptyenv())
   state$value <- fit$linear.predictors
-  input <- list(state, changing_state(state), fit)
+  input <- fit
+  input$aic <- changing_state(state)
+  expect_true(same_object(input$linear.predictors, state$value))
+  expect_lt(match("linear.predictors", names(input)), match("aic", names(input)))
   bytes <- rws_serialize(input, "compact")
   expect_false(has_glm(bytes))
-  out <- rws_unserialize(bytes)[[3L]]
+  out <- rws_unserialize(bytes)
   expect_identical(out$linear.predictors[[100L]], -1)
   expect_identical(out$fitted.values, fit$fitted.values)
   expect_identical(out$residuals, fit$residuals)
