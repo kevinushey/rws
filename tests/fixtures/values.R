@@ -566,6 +566,41 @@ fixture_runs <- function() {
   list(rep(keys, each = 10L), rep(values, c(5L, 9L, 12L, 16L, keys %% 16L + 5L)))
 }
 
+# A sum, a quotient and an affine column with a missing term in some rows,
+# which predicts NA, the NA that arithmetic leaves, or zero. Every tenth
+# target is missing on its own, and the last row's correction is the one
+# that stands for that.
+fixture_missing_terms <- function() {
+  quiet <- readBin(as.raw(c(0xa2, 7, 0, 0, 0, 0, 0xf8, 0x7f)), "double", 1L, endian = "little")
+  absent <- seq(3L, 1024L, 7L)
+  alone <- seq(10L, 1020L, 10L)
+  finish <- function(y, fill, marked) {
+    y[absent] <- fill
+    y[alone] <- NA
+    y[1024L] <- marked
+    y
+  }
+
+  a <- fixture_keys()
+  b <- as.integer((seq_along(a)^2 * 107) %% 65521)
+  x <- fixture_sqrt(a + 0.5)
+  total <- a + b
+  ratio <- x / b
+  a[absent] <- NA_integer_
+  x[absent] <- NA_real_
+
+  # The marker is 1 in the highest byte.
+  marked <- writeBin(ratio[1024L], raw(), endian = "little")
+  marked[8L] <- xor(marked[8L], as.raw(1))
+  marked <- readBin(marked, "double", 1L, endian = "little")
+  list(
+    a, b, x,
+    finish(total, NA_integer_, bitwXor(total[1024L], 16777216L)),
+    finish(ratio, quiet, marked),
+    finish(x * 1.5 + 2, 0, fixture_nan)
+  )
+}
+
 fixture_changes <- function() {
   x <- fixture_keys()
   y <- as.double(fixture_keys(1025L))

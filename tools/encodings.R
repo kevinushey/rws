@@ -212,6 +212,14 @@ original <- rnorm(n)
 cleaned <- replace(original, sample.int(n, n / 100L), NA_real_)
 inputs$changes <- list(original = original, cleaned = cleaned)
 
+# A change from baseline, which nobody computed for the baseline itself.
+set.seed(16)
+value <- replace(rnorm(n), sample.int(n, n / 20L), NA_real_)
+baseline <- replace(rnorm(n), sample.int(n, n / 50L), NA_real_)
+difference <- value - baseline
+difference[is.na(difference) | runif(n) < 0.1] <- NA_real_
+inputs$change <- data.frame(value, baseline, difference)
+
 # lm.fit() computes the fitted values as y - residuals.
 set.seed(17)
 x <- rnorm(n)
@@ -494,6 +502,7 @@ cases <- list(
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("missing terms", "compact", "change", "RWS_MISSING_TERMS"),
   case("scattered changes", "balanced", "changes", "RWS_CHANGES"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
