@@ -2,7 +2,7 @@
 name = "rws-sys"
 version = "0.3.0"
 edition = "2021"
-rust-version = "1.71"
+rust-version = "1.77"
 description = "Raw bindings to rws, a C library that saves and loads R workspaces"
 license = "MIT AND BSD-3-Clause"
 homepage = "https://kevinushey.github.io/rws/"
