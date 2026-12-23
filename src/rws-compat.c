@@ -786,6 +786,11 @@ bool rws_interrupt_requested(void)
   return *rws_r.interrupts_pending != 0;
 }
 
+bool rws_interrupt_noted(void)
+{
+  return has_interrupt_flags() && rws_interrupt_requested();
+}
+
 void rws_take_interrupt(void)
 {
   if (!has_interrupt_flags()) {

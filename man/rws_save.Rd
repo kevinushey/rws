@@ -393,8 +393,9 @@ time even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value.
 For the QR matrix of a linear model, both modes can instead store the
 predictors it was computed from and repeat the computation when
-reading. Finding the steps of the computation can take several times as
-long as the computation did.
+reading. Finding the steps of the computation can take many times as
+long as the computation did, which is seconds for a large weighted fit
+or \code{glm()} fit with many columns. Interrupting the save ends the search.
 
 Some searches keep a history of earlier columns, which takes memory.
 With the balanced defaults, numeric prediction can use up to 4 MiB of

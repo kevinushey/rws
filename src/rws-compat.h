@@ -420,6 +420,11 @@ static inline bool rws_utf8_locale(void)
 bool rws_interrupt_requested(void);
 void rws_take_interrupt(void);
 
+/* Whether the flags say that an interrupt is waiting to be taken, for code
+   that cannot have R code run where it looks: never, under an R whose
+   flags rws cannot find. */
+bool rws_interrupt_noted(void);
+
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_LOCKED (1 << 14)       /* of a binding cell */
 #define RWS_LEVELS_ACTIVE (1 << 15)
