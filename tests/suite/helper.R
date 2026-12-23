@@ -235,16 +235,44 @@ compression_ratio <- function(x) {
 # with the same four bytes, which the objects of the tests that count do
 # not produce anywhere else.
 zstd_frames <- function(x) {
-  bytes <- rws_serialize(x, compress = TRUE)
+  length(frame_starts(rws_serialize(x, compress = TRUE)))
+}
+
+# Where those frames start in 'bytes'.
+frame_starts <- function(bytes) {
   magic <- as.raw(c(0x28, 0xb5, 0x2f, 0xfd))
   starts <- seq_len(length(bytes) - 3L)
 
-  sum(
+  which(
     bytes[starts] == magic[[1]] &
       bytes[starts + 1L] == magic[[2]] &
       bytes[starts + 2L] == magic[[3]] &
       bytes[starts + 3L] == magic[[4]]
   )
+}
+
+# A frame that a Zstandard decoder skips, whatever it holds.
+skippable_frame <- function(held) {
+  c(as.raw(c(0x50, 0x2a, 0x4d, 0x18)), writeBin(length(held), raw(), size = 4L), held)
+}
+
+# 'bytes' with 'extra' ahead of the byte at 'at', which is in what block
+# number 'block' stores, or just after it. The size that the block gives
+# for that grows by as much. See written_blocks().
+grown_block <- function(bytes, block, at, extra) {
+  blocks <- written_blocks(bytes)
+  payload <- blocks$payload[[block]]
+  start <- length(file_header(bytes)) + 1L + sum(blocks$written[seq_len(block - 1L)])
+  stored <- start + blocks$written[[block]] - payload
+  stream <- without_digest(bytes)
+
+  with_digest(c(
+    stream[seq_len(payload - length(varints(stored)) - 1L)],
+    varints(stored + length(extra)),
+    stream[payload - 1L + seq_len(at - payload)],
+    extra,
+    stream[at - 1L + seq_len(length(stream) - at + 1L)]
+  ))
 }
 
 # Check the wire assignments independently of the C reader and writer.
