@@ -115,18 +115,70 @@ unexpanded_sequence <- function(x) {
   is_altrep(x) && grepl("(compact)", capture.output(.Internal(inspect(x)))[1L], fixed = TRUE)
 }
 
+# The suite's ALTREP classes are in a library of their own, which the
+# package knows nothing of: see suite/altrep-classes.c. What is kept of it
+# here is its routines once it is loaded, or else why it is not: 'skip'
+# where there is nothing to build it with, 'error' where the build failed.
+altrep_library <- new.env(parent = emptyenv())
+
+# The routines of the library, which is built and loaded the first time
+# that a test in this process asks for them.
+altrep_routines <- function() {
+  if (length(ls(altrep_library)) == 0L)
+    load_altrep_library()
+
+  if (!is.null(altrep_library$skip))
+    skip(altrep_library$skip)
+
+  if (!is.null(altrep_library$error))
+    stop(altrep_library$error)
+
+  altrep_library$routines
+}
+
+# Builds the library in a directory of its own under the session's
+# temporary one, so that nothing is left where the tests are, and loads it.
+# The working directory is tests/, as it is when the suite runs.
+load_altrep_library <- function() {
+  dir <- tempfile("rws-altrep-")
+  dir.create(dir)
+  stopifnot(file.copy(file.path("suite", "altrep-classes.c"), dir))
+
+  # make is given these paths, and takes a backslash for an escape
+  dir <- normalizePath(dir, winslash = "/")
+
+  path <- file.path(dir, paste0("rwstests", .Platform$dynlib.ext))
+  args <- c("CMD", "SHLIB", "-o", shQuote(path), shQuote(file.path(dir, "altrep-classes.c")))
+  output <- suppressWarnings(system2(file.path(R.home("bin"), "R"), args, stdout = TRUE, stderr = TRUE))
+
+  if (is.null(attr(output, "status")) && file.exists(path)) {
+    altrep_library$routines <- getDLLRegisteredRoutines(dyn.load(path))$.Call
+    return(invisible())
+  }
+
+  # An R whose packages were installed from binaries may have nothing to
+  # build with, and the tests that need the classes are skipped. Where
+  # there is a make to run, the build itself failed, and so do they.
+  if (nzchar(Sys.which("make")))
+    altrep_library$error <- paste(c("the suite's ALTREP classes were not built:", output), collapse = "\n")
+  else
+    altrep_library$skip <- "there is no make to build the suite's ALTREP classes with"
+
+  invisible()
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.
 fresh_state <- function(x) {
-  .Call(rws:::r_rws_fresh_state, x)
+  .Call(altrep_routines()$fresh_state, x)
 }
 
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
 # class sets element 100 of the doubles in 'env$value' to -1.
 changing_state <- function(env) {
-  .Call(rws:::r_rws_changing_state, env)
+  .Call(altrep_routines()$changing_state, env)
 }
 
 # What rws_serialize() makes of 'x' when R collects at every allocation, so

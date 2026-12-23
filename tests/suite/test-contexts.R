@@ -666,6 +666,31 @@ test_that("a reader refuses coded bytes that decode to a column but are not its 
   expect_error(read_context_stream(symbols, c(5L, 9L), coded = coded), "invalid coded column")
 })
 
+test_that("a reader refuses coded bytes that differ from the encoder's in a digit it has passed", {
+  # The first 300 values are new. A new value is the last part of what
+  # the coder divides, so a number past the encoder's range still falls
+  # in it, and what it is over by leaves with the digits the decoder has
+  # used: the same column, were it read.
+  symbols <- c(0:299, fixture_keys(1700L) %% 300L)
+  values <- 300:1 * 3L
+  for (model in c(0L, 1L, 6L)) {
+    coded <- context_bytes(symbols, 300L, model)
+    expect_identical(read_context_stream(symbols, values, model = model, coded = coded), values[symbols + 1L])
+
+    # each of the first 32 bytes with one bit the other way
+    refused <- 0L
+    for (at in 1:32) {
+      for (bit in 0:7) {
+        altered <- coded
+        altered[at] <- xor(altered[at], as.raw(bitwShiftL(1L, bit)))
+        read <- tryCatch(read_context_stream(symbols, values, model = model, coded = altered), error = conditionMessage)
+        refused <- refused + (is.character(read) && grepl("invalid coded column", read))
+      }
+    }
+    expect_identical(refused, 256L)
+  }
+})
+
 test_that("a model that has made as many contexts as it can makes no more", {
   # Every value of the first 760,000 rows is new, so each row makes three
   # contexts until there are 2^21. Then every other value is one of the
