@@ -1538,12 +1538,15 @@ static SEXP fail_as_class(void* data)
 
 typedef struct class_check {
   const char* class;
+  int caught;
   int inherited;
 } class_check;
 
+/* The handler of an error that is to be of a class, and an rws_error. */
 static SEXP check_class(SEXP condition, void* data)
 {
   class_check* check = data;
+  check->caught = 1;
   check->inherited = Rf_inherits(condition, check->class) && Rf_inherits(condition, "rws_error");
   return R_NilValue;
 }
@@ -1552,7 +1555,7 @@ static int error_classes_fail(void)
 {
   int failed = 0;
   for (int i = 0; i < (int) (sizeof(error_classes) / sizeof(error_classes[0])); i++) {
-    class_check check = { error_classes[i], 0 };
+    class_check check = { error_classes[i], 0, 0 };
     R_tryCatchError(fail_as_class, &i, check_class, &check);
     if (!check.inherited) {
       printf("FAILED: an error that is not an %s\n", check.class);
@@ -1731,8 +1734,9 @@ static int rounding_fails(void)
     for (size_t j = 0; j < sizeof(modes) / sizeof(modes[0]); j++) {
       if (fesetround(modes[j]))
         continue;
-      int caught = 0;
-      SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
+      class_check refusal = { "rws_unsupported_error", 0, 0 };
+      SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, check_class, &refusal));
+      int caught = refusal.caught;
       SEXP directed = PROTECT(rws_serialize(x, &compact));
       if (fegetround() != modes[j])
         failed = 1;
@@ -1740,7 +1744,7 @@ static int rounding_fails(void)
         Rf_error("cannot restore the rounding mode");
       SEXP out = PROTECT(read_under_rounding(directed));
       if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && whole) ||
-          !R_compute_identical(x, out, compare_bits))
+          (caught && !refusal.inherited) || !R_compute_identical(x, out, compare_bits))
         failed = 1;
       UNPROTECT(3);
     }
@@ -2171,12 +2175,19 @@ static void run_without(void* data)
     if (internals[i].object != NULL) {
       SEXP object = PROTECT(evaluate(internals[i].object, R_GlobalEnv));
       R_tryCatchError(write_and_read, object, note_message, message);
+      class_check lacking = { "rws_unsupported_error", 0, 0 };
+      R_tryCatchError(write_and_read, object, check_class, &lacking);
       UNPROTECT(1);
 
       char expected[128];
       snprintf(expected, sizeof(expected), "does not have %s, which rws needs for", hidden);
       if (strstr(message, expected) == NULL) {
         printf("FAILED: without %s: '%s', where an error naming it was expected\n", hidden, message);
+        *failed = 1;
+      }
+
+      if (!lacking.inherited) {
+        printf("FAILED: without %s: an error that is not an rws_unsupported_error\n", hidden);
         *failed = 1;
       }
     }

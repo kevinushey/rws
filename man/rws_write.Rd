@@ -80,7 +80,8 @@ ahead of that one:
 \itemize{
 \item \code{rws_corrupt_error}: the input is not a file or raw vector that rws
 wrote, or is not all of one. This covers a file that was cut short,
-a checksum that does not match and contents that do not decode.
+a file that does not match its checksum and contents that do not
+decode.
 \item \code{rws_unsupported_error}: the input needs something that this version
 of rws, this platform or the running version of R does not have, such
 as a newer format.

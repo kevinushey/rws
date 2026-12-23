@@ -204,8 +204,8 @@ typedef struct rws_read_options {
  *
  *   rws_corrupt_error      The input is not a stream that rws wrote, or
  *                          is not all of one: bytes of something else, a
- *                          file cut short, a checksum that does not
- *                          match, contents that do not decode.
+ *                          file cut short, a stream that does not match
+ *                          its checksum, contents that do not decode.
  *   rws_unsupported_error  The input or the options ask for something
  *                          that this version of the library, this
  *                          platform or the running R does not have: a
@@ -224,6 +224,10 @@ typedef struct rws_read_options {
  * later release can add a class, and can give one to an error that has
  * only "rws_error" now. It will not take a class away from an error that
  * has it.
+ *
+ * An error that can be of two kinds has only "rws_error". One is that of a
+ * QR decomposition that does not come back as it was saved, which damaged
+ * input and the arithmetic of the platform can each be the cause of.
  *
  * Three kinds of error are not the library's to give a class, and reach
  * the caller as they were signalled:
