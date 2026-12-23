@@ -47,6 +47,7 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::marker::{PhantomData, PhantomPinned};
+use core::mem::size_of;
 
 /// What an R object points to. Only R knows what is in one.
 #[repr(C)]
@@ -94,6 +95,57 @@ pub struct rws_options {
     /// this by default. Single-object writes ignore this field.
     pub force: c_int,
 }
+
+/// The bindings of an environment, as [`rws_save`] writes them: a value of
+/// [`rws_file_info::content`].
+pub const RWS_INFO_WORKSPACE: c_int = 1;
+/// A single object, as [`rws_write`] writes it.
+pub const RWS_INFO_OBJECT: c_int = 2;
+
+/// What the header of a file says about it: see [`rws_info`].
+///
+/// Start from [`Default`], which sets `size`. A later release can add
+/// fields at the end, and `size` is how the library tells which fields a
+/// caller has room for: it writes no further. An older library gives zeros
+/// in the fields that it does not have.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rws_file_info {
+    /// The size of this structure in bytes. One that does not reach the
+    /// end of this field is an R error.
+    pub size: c_uint,
+    /// The version of the format that the file is in.
+    pub format: c_int,
+    /// [`RWS_INFO_WORKSPACE`] or [`RWS_INFO_OBJECT`].
+    pub content: c_int,
+    /// Nonzero if the file was written with compression.
+    pub compressed: c_int,
+    /// The version of rws that wrote the file: major, minor and patch.
+    pub rws_version: [c_int; 3],
+    /// The version of R that wrote the file: major, minor and patch.
+    pub r_version: [c_int; 3],
+    /// The name of the native encoding of the session that wrote the
+    /// file, ending with a zero, or empty if the file does not record one.
+    pub encoding: [c_char; 64],
+}
+
+impl Default for rws_file_info {
+    fn default() -> Self {
+        Self {
+            size: size_of::<Self>() as c_uint,
+            format: 0,
+            content: 0,
+            compressed: 0,
+            rws_version: [0; 3],
+            r_version: [0; 3],
+            encoding: [0; 64],
+        }
+    }
+}
+
+// As in the header: a caller with a shorter structure is given a prefix
+// of the library's, byte for byte, so no byte may be padding.
+const _: () = assert!(size_of::<rws_file_info>() == size_of::<c_uint>() + 9 * size_of::<c_int>() + 64);
 
 /// Returns the address of R's entry point or variable of the given name,
 /// or null if the running R has none. `data` is what [`rws_init_with`]
@@ -183,4 +235,16 @@ extern "C-unwind" {
 
     /// As [`rws_unserialize`], with `flags` zero or [`RWS_NO_UNWRAP`].
     pub fn rws_unserialize_ex(data: *const c_void, size: usize, flags: c_uint) -> SEXP;
+
+    /// Describe the file at `path`, which [`rws_save`] or [`rws_write`]
+    /// wrote, in `info`. This reads only the start of the file. It restores
+    /// no object, loads no package and runs no R code, and it does not
+    /// check that the rest of the file is intact.
+    ///
+    /// What this reports depends on the file alone, and not on what the
+    /// library can read: a file that requires a feature the library lacks
+    /// is described like any other, and fails when it is loaded. A file
+    /// that rws did not write, or one in a format version whose header the
+    /// library does not know, is an R error.
+    pub fn rws_info(path: *const c_char, info: *mut rws_file_info);
 }

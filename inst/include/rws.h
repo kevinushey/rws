@@ -266,6 +266,67 @@ RWS_EXPORT SEXP rws_load_ex(const char* path, SEXP env, unsigned flags);
 RWS_EXPORT SEXP rws_read_ex(const char* path, unsigned flags);
 RWS_EXPORT SEXP rws_unserialize_ex(const void* data, size_t size, unsigned flags);
 
+/* Values of rws_file_info.content. */
+#define RWS_INFO_WORKSPACE 1 /* the bindings of an environment: rws_save() */
+#define RWS_INFO_OBJECT 2    /* a single object: rws_write() */
+
+/*
+ * What the header of a file says about it: see rws_info(). Start from the
+ * initializer, which records the size of the structure that the caller
+ * was compiled with:
+ *
+ *   rws_file_info info = RWS_FILE_INFO_INIT;
+ *   rws_info(path, &info);
+ *
+ * A later release can add fields at the end of the structure, and only
+ * there. The library writes no further than 'size', so a caller compiled
+ * with an older, shorter structure gets the fields it has. To a caller
+ * compiled with a newer, longer one, an older library gives zeros in the
+ * fields that it does not have. The structure has no padding, and a field
+ * added later has to keep it so.
+ */
+typedef struct rws_file_info {
+  /* sizeof(rws_file_info), which RWS_FILE_INFO_INIT sets. A size that
+     does not reach the end of 'size' itself is an R error. */
+  unsigned size;
+
+  /* The version of the format that the file is in: RWS_FORMAT_VERSION,
+     as the library reports on no other. */
+  int format;
+
+  /* RWS_INFO_WORKSPACE or RWS_INFO_OBJECT. */
+  int content;
+
+  /* Nonzero if the file was written with compression. */
+  int compressed;
+
+  /* The versions of rws and of R that wrote the file: major, minor and
+     patch. */
+  int rws_version[3];
+  int r_version[3];
+
+  /* The name of the native encoding of the session that wrote the file,
+     or an empty string if the file does not record one. */
+  char encoding[64];
+} rws_file_info;
+
+#define RWS_FILE_INFO_INIT { sizeof(rws_file_info), 0, 0, 0, { 0, 0, 0 }, { 0, 0, 0 }, "" }
+
+/*
+ * Describe the file at 'path', which rws_save() or rws_write() wrote, in
+ * 'info'. This reads only the start of the file. It restores no object,
+ * loads no package and runs no R code, and it does not check that the
+ * rest of the file is intact: a file that this describes can still fail
+ * to load.
+ *
+ * What this reports depends on the file alone, and not on what the
+ * library can read: a file that requires a feature the library lacks is
+ * described like any other, and fails when it is loaded. A file that rws
+ * did not write, or one in a format version whose header the library
+ * does not know, is an R error.
+ */
+RWS_EXPORT void rws_info(const char* path, rws_file_info* info);
+
 #undef RWS_EXPORT
 
 #ifdef __cplusplus

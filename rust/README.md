@@ -97,6 +97,11 @@ unevaluated.
   pointer type used by your R bindings. Follow R's usual rules for
   protecting objects from garbage collection.
 
+`rws_info` describes a file from its header without loading it: what it
+holds, whether it is compressed and which versions of rws and R wrote it.
+Start from `rws_file_info::default()`, which records the size of the
+structure.
+
 Use `rws_write` and `rws_read` for single objects, or `rws_serialize` and
 `rws_unserialize` to work in memory. `rws_save_ex` and `rws_write_ex` also
 report whether the file was replaced before an error, so that you know

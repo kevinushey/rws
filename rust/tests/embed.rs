@@ -98,6 +98,7 @@ mod unix {
         raw: unsafe extern "C-unwind" fn(SEXP) -> *mut u8,
         xlength: unsafe extern "C-unwind" fn(SEXP) -> isize,
         as_logical: unsafe extern "C-unwind" fn(SEXP) -> c_int,
+        as_integer: unsafe extern "C-unwind" fn(SEXP) -> c_int,
         identical: unsafe extern "C-unwind" fn(SEXP, SEXP, c_int) -> c_int,
         global_env: *mut SEXP,
     }
@@ -157,6 +158,32 @@ mod unix {
             return Some("a workspace is not as it was after rws_save() and rws_load()");
         }
 
+        // The versions of the writer are those of this crate and of the
+        // R that is running.
+        let crate_version = [
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+            env!("CARGO_PKG_VERSION_PATCH"),
+        ]
+        .map(|part| part.parse::<c_int>().ok());
+        let r_version = [
+            (r.as_integer)(eval(c"unlist(getRversion())[[1L]]")),
+            (r.as_integer)(eval(c"unlist(getRversion())[[2L]]")),
+            (r.as_integer)(eval(c"unlist(getRversion())[[3L]]")),
+        ];
+        let mut info = rws_file_info::default();
+        rws_info(call.path, &mut info);
+        if info.size as usize != std::mem::size_of::<rws_file_info>()
+            || info.format != 1
+            || info.content != RWS_INFO_WORKSPACE
+            || info.compressed != 1
+            || info.rws_version.map(Some) != crate_version
+            || info.r_version != r_version
+            || !info.encoding.contains(&0)
+        {
+            return Some("rws_info() did not describe the workspace that rws_save() wrote");
+        }
+
         eval(
             c"{
                 count <- 0
@@ -183,6 +210,14 @@ mod unix {
         rws_write(object, call.path, std::ptr::null());
         if !object_matches() {
             return Some("an object is not as it was after rws_write() and rws_read()");
+        }
+
+        // A caller with a shorter structure gets the fields it has room for.
+        let mut info = rws_file_info { compressed: -1, ..Default::default() };
+        info.size = std::mem::offset_of!(rws_file_info, compressed) as std::ffi::c_uint;
+        rws_info(call.path, &mut info);
+        if info.content != RWS_INFO_OBJECT || info.compressed != -1 {
+            return Some("rws_info() did not describe the object that rws_write() wrote");
         }
 
         // Alternate the two kinds of file so an unchanged destination
@@ -323,6 +358,7 @@ mod unix {
                 raw: symbol(library, c"RAW")?,
                 xlength: symbol(library, c"XLENGTH")?,
                 as_logical: symbol(library, c"Rf_asLogical")?,
+                as_integer: symbol(library, c"Rf_asInteger")?,
                 identical: symbol(library, c"R_compute_identical")?,
                 global_env: symbol(library, c"R_GlobalEnv")?,
             };

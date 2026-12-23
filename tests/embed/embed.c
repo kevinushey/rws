@@ -1951,6 +1951,127 @@ static void run_without(void* data)
   );
 }
 
+/* ---- rws_info() ---- */
+
+typedef struct info_call {
+  const char* path;
+  rws_file_info* info;
+} info_call;
+
+static SEXP describe(void* data)
+{
+  info_call* call = data;
+  rws_info(call->path, call->info);
+  return R_NilValue;
+}
+
+/* Whether describing the file at 'path' in 'info' is anything but an R
+   error with 'expected' in its message that leaves 'info' as it was. */
+static int info_error_fails(const char* path, rws_file_info* info, const char* expected)
+{
+  rws_file_info before;
+  if (info != NULL)
+    before = *info;
+
+  info_call call = { path, info };
+  char message[256] = "";
+  R_tryCatchError(describe, &call, note_message, message);
+
+  int changed = info != NULL && memcmp(&before, info, sizeof(before)) != 0;
+  int failed = strstr(message, expected) == NULL || changed;
+  if (failed)
+    printf("FAILED: rws_info() gave '%s', where '%s' was expected\n", message, expected);
+  return failed;
+}
+
+/* What the header of the file at 'path' has after its bitmap, read without
+   the library: the version of R that wrote it, and the name of its
+   encoding. */
+static const char* const header_fields =
+  "local({"
+  "  bytes <- readBin(path, 'raw', 1024L);"
+  "  end <- 11L + as.integer(bytes[11L]);"
+  "  version <- as.integer(bytes[end + 5:7]);"
+  "  end <- end + 1L + as.integer(bytes[end + 1L]);"
+  "  named <- bitwAnd(as.integer(bytes[12L]), 2L) != 0L;"
+  "  size <- if (named) as.integer(bytes[end + 1L]) else 0L;"
+  "  list(version, rawToChar(bytes[end + 1L + seq_len(size)]))"
+  "})";
+
+static int info_fails(void)
+{
+  SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  const char* path = CHAR(STRING_ELT(file, 0));
+  SEXP saved = PROTECT(new_workspace());
+  evaluate("x <- runif(100)", saved);
+
+  rws_save(saved, path, &compact);
+  rws_file_info info = RWS_FILE_INFO_INIT;
+  rws_info(path, &info);
+
+  Rf_defineVar(Rf_install("path"), file, R_GlobalEnv);
+  SEXP fields = PROTECT(evaluate(header_fields, R_GlobalEnv));
+  SEXP running = PROTECT(evaluate("as.integer(unlist(getRversion()))", R_BaseEnv));
+  const int rws_version[3] = { RWS_VERSION_MAJOR, RWS_VERSION_MINOR, RWS_VERSION_PATCH };
+
+  int failed = info.size != sizeof(info) || info.format != RWS_FORMAT_VERSION ||
+               info.content != RWS_INFO_WORKSPACE || info.compressed != 1 ||
+               memcmp(info.rws_version, rws_version, sizeof(rws_version)) != 0 ||
+               memcmp(info.r_version, INTEGER(running), sizeof(info.r_version)) != 0 ||
+               memcmp(info.r_version, INTEGER(VECTOR_ELT(fields, 0)), sizeof(info.r_version)) != 0 ||
+               strcmp(info.encoding, CHAR(STRING_ELT(VECTOR_ELT(fields, 1), 0))) != 0;
+  if (failed)
+    printf("FAILED: rws_info() of a compressed workspace\n");
+
+  rws_write(R_NilValue, path, NULL);
+  rws_file_info object = RWS_FILE_INFO_INIT;
+  rws_info(path, &object);
+  if (object.content != RWS_INFO_OBJECT || object.compressed != 0) {
+    printf("FAILED: rws_info() of an object written without compression\n");
+    failed = 1;
+  }
+
+  /* A caller compiled with a shorter structure gets the fields it has
+     room for, and nothing is written after them. */
+  size_t prefix = offsetof(rws_file_info, compressed);
+  rws_file_info untouched;
+  memset(&untouched, 0x55, sizeof(untouched));
+  rws_file_info shorter = untouched;
+  shorter.size = (unsigned) prefix;
+  rws_info(path, &shorter);
+  if (shorter.size != prefix || shorter.format != RWS_FORMAT_VERSION || shorter.content != RWS_INFO_OBJECT ||
+      memcmp((char*) &shorter + prefix, (char*) &untouched + prefix, sizeof(shorter) - prefix) != 0) {
+    printf("FAILED: rws_info() with a shorter structure\n");
+    failed = 1;
+  }
+
+  /* One compiled with a longer structure gets zeros in what this library
+     does not have. */
+  struct {
+    rws_file_info info;
+    int later[2];
+  } longer;
+  memset(&longer, 0x55, sizeof(longer));
+  longer.info.size = sizeof(longer);
+  rws_info(path, &longer.info);
+  object.size = sizeof(longer);
+  if (memcmp(&longer.info, &object, sizeof(object)) != 0 || longer.later[0] != 0 || longer.later[1] != 0) {
+    printf("FAILED: rws_info() with a longer structure\n");
+    failed = 1;
+  }
+
+  rws_file_info unsized = info;
+  unsized.size = 0;
+  failed |= info_error_fails(NULL, &info, "rws: path must not be NULL");
+  failed |= info_error_fails(path, NULL, "rws: info must not be NULL");
+  failed |= info_error_fails(path, &unsized, "rws: the size of the file info is not set");
+  remove(path);
+  failed |= info_error_fails(path, &info, "rws: cannot open");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 /* Run under R_ToplevelExec(), which is where an R error from the library ends up. */
 static void run(void* data)
 {
@@ -1993,7 +2114,7 @@ static void run(void* data)
   *failed = !refused || wrong_r || null_path_fails() || packageless_wrappers_fail()
     || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || force_fails() || commit_status_fails() || metadata_fails()
+    || force_fails() || commit_status_fails() || info_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif
