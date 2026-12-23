@@ -39,6 +39,31 @@ test_that("a distant key can explain a column across many slow-changing columns"
   expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(29, 1, 26, 27)))
 })
 
+test_that("the list inside a wrapper keeps its order, having no attributes to mark it by", {
+  # The reader takes the marker of an order only with a list that has
+  # attributes, and those of a wrapper are written after its list (#653).
+  scope_envvars(compression_switches)
+  set.seed(44)
+  n <- 65536L
+  key <- sample.int(300L, n, TRUE)
+  x <- data.frame(key)
+  for (j in 1:64)
+    x[[paste0("group", j)]] <- rep(sample.int(32L, n / 128L, TRUE), each = 128L)
+  x$code <- sprintf("label-%d", ifelse(runif(n) < 0.95, key %% 50L, key %% 17L))
+  expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
+
+  bare <- lapply(seq_along(x), function(i) x[[i]])
+  view <- bare
+  names(view) <- names(x)
+  attributes(view) <- c(attributes(x), scope = globalenv())
+  skip_if_not(is_altrep(view))
+  expect_true(same_object(altrep_data1(view), bare))
+  bytes <- rws_serialize(view, "compact")
+  expect_true(has_feature(bytes, "contexts"))
+  expect_false(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), view)
+})
+
 test_that("a difference can be written ahead of the value it predicts", {
   set.seed(44)
   n <- 65536L
