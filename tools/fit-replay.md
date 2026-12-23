@@ -176,6 +176,12 @@ compared. Three things can come between them.
   list that is still being written.
 - A vector of the fit that the workspace holds by itself too, and that
   went out before the fit, is a reference in the fit and no replay.
+- R before 4.0 keeps the `effects` and `residuals` of an `lm()` without
+  weights as ALTREP wrappers of the vectors it computed: `lm.fit()`
+  copies a named response for each, and a shallow copy of a wrapper is a
+  wrapper there. A wrapper is written as it is. Fits with weights, and
+  those of `lm.fit()` called with a response that is no wrapper, are
+  replayed there as under later versions.
 - Every list with attributes is asked for an element named `qr`, by the
   one string that R keeps of a name. In `github_events`, which is parsed
   JSON, that is 1 to 2% of a balanced save with `RWS_FIT=1`.

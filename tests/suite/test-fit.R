@@ -37,7 +37,12 @@ expect_fit_replayed <- function(fit, share) {
   expect_false(has_feature(bytes$without, "fit"))
   expect_model_alike(rws_unserialize(bytes$with), fit)
   expect_model_alike(rws_unserialize(bytes$without), fit)
-  if (!own_blas() || !replays_qr()) {
+
+  # R before 4.0 keeps the vectors of an lm() without weights as wrappers
+  # of what it computed, and a wrapper is written as it is
+  wrapped <- is_altrep(fit[["effects"]]) || is_altrep(fit[["fit"]][["effects"]])
+  expect_identical(wrapped && getRversion() >= "4.0.0", FALSE)
+  if (!own_blas() || !replays_qr() || wrapped) {
     expect_lte(length(bytes$with), length(bytes$without))
     return(invisible(bytes))
   }
