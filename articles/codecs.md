@@ -348,7 +348,9 @@ each time the stations come around. It can also use both the centers and
 scales from R’s [`scale()`](https://rdrr.io/r/base/scale.html). For all
 these calculations the reader repeats the arithmetic and applies the
 recorded bit flips. Even if the predicted and actual numbers differ only
-in the last bit, the original survives.
+in the last bit, the original survives. Where a value needed for the
+calculation is missing, rws can predict a missing result too
+(`RWS_MISSING_TERMS`).
 
 ### Learn what is likely
 

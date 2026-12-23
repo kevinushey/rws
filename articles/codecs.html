@@ -490,7 +490,9 @@ it each time the stations come around. It can also use both the centers
 and scales from R’s <code><a href="https://rdrr.io/r/base/scale.html" class="external-link">scale()</a></code>. For all these calculations the
 reader repeats the arithmetic and applies the recorded bit flips. Even
 if the predicted and actual numbers differ only in the last bit, the
-original survives.</p>
+original survives. Where a value needed for the calculation is missing,
+rws can predict a missing result too
+(<code>RWS_MISSING_TERMS</code>).</p>
 </div>
 <div class="section level3">
 <h3 id="learn-what-is-likely">Learn what is likely<a class="anchor" aria-label="anchor" href="#learn-what-is-likely"></a>

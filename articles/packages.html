@@ -333,7 +333,7 @@ the wrapper to compare file sizes in bytes.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>direct <span class="op">=</span> <span class="va">direct</span>, wrapped <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.size</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##  direct wrapped </span></span>
-<span><span class="co">##     352     175</span></span></code></pre>
+<span><span class="co">##     353     176</span></span></code></pre>
 <p>Both writes use the default compression. Only the first skips the
 wrapper. The wrapper saves space for this mask, but a small mask or one
 with many short runs can take less space when written directly. The two

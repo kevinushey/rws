@@ -73,6 +73,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
+| Missing terms | — | yes | yes | `RWS_MISSING_TERMS` | 25, 58 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
@@ -120,7 +121,8 @@ A few switches depend on others.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
   `RWS_CONTEXTS=1`. Only compact mode tries reordering.
-- `RWS_DERIVED=0` disables differences and scattered changes.
+- `RWS_DERIVED=0` disables differences, missing terms and scattered
+  changes. `RWS_MISSING_TERMS=0` disables just missing terms.
   `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1` keeps
   the sample and the balanced mode size estimate.
 
@@ -368,6 +370,8 @@ equals that array minus, or divided by, a table recycled along it. The
 writer puts the table ahead of the array. Derived columns store the XOR
 of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
+**Missing terms** let such a block predict `NA` where a value it is
+computed from is missing, and mark the rows where only the result is.
 **Scattered changes** use the same history to find an earlier integer or
 double vector that matches most of a block bit for bit. With at most one
 change in three elements, the writer tries storing the positions and
@@ -598,7 +602,7 @@ compare(thirds, "balanced", "RWS_GRID")
 ```
 
     ##     off default 
-    ##  259477  196671
+    ##  259478  196672
 
 For an opt-in encoding, pass `enabled = "1"` to compare off and on.
 Palettes are off by default in balanced mode. Here a column repeats
@@ -612,7 +616,7 @@ compare(repeated, "balanced", "RWS_PALETTE", enabled = "1")
 ```
 
     ##    off     on 
-    ## 139980  97986
+    ## 139981  97987
 
 For some sampled encodings, setting the switch to `1` can also force a
 full trial in balanced mode. If both sizes match, another encoding may

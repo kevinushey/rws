@@ -327,7 +327,7 @@ c(direct = direct, wrapped = file.size(path))
 ```
 
     ##  direct wrapped 
-    ##     352     175
+    ##     353     176
 
 Both writes use the default compression. Only the first skips the
 wrapper. The wrapper saves space for this mask, but a small mask or one

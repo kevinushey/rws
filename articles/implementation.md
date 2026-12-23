@@ -23,7 +23,7 @@ c(once = length(once), shared = length(shared), separate = length(separate))
 ```
 
     ##     once   shared separate 
-    ##   262190   262192   524338
+    ##   262191   262193   524339
 
 The second reference to `x` costs **two bytes** here. Adding zero
 produces a separate vector with the same values, so the third call
@@ -44,7 +44,7 @@ checksum of all the bytes before it ends the stream.
 
 Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves seven
+Bit zero is the low bit of the first byte. The writer reserves eight
 bytes for the bitmap and sets bits only for features the stream uses.
 This lets it finish the header after the last block without moving the
 payload. The versions of rws and R that wrote the stream follow the
@@ -84,7 +84,7 @@ the left column are hexadecimal.
 tail(shared, 11)
 ```
 
-    ##  [1] 01 01 1f 1b 53 26 05 09 54 58 55
+    ##  [1] 01 01 1f 7f d5 d3 16 5d 8c f6 fa
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -646,7 +646,7 @@ c(plain = length(shared), mixed = length(mixed), ordered = length(ordered))
 ```
 
     ##   plain   mixed ordered 
-    ##  262192   16443     111
+    ##  262193   16444     112
 
 ``` r
 
