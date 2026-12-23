@@ -34,6 +34,27 @@ test_that("a shared selection restores independent columns, their aliases and at
   }
 })
 
+test_that("a selection that R wrapped maps, whatever its attributes hold", {
+  # as in test-contexts.R (#653)
+  scope_envvars(compression_switches)
+  set.seed(653)
+  n <- 4096L
+  d <- as.data.frame(replicate(64L, rnorm(n), simplify = FALSE), col.names = sprintf("x%02d", 1:64))
+  sub <- d[sample.int(n, 3000L), ]
+  names(d) <- toupper(names(d))
+  view <- sub
+  attr(view, "scope") <- globalenv()
+  names(view) <- names(d)
+  expect_false(is_altrep(sub))
+  skip_if_not(is_altrep(view))
+
+  bytes <- rws_serialize(list(d, view), "compact")
+  expect_true(has_row_map(bytes))
+  names(sub) <- names(d)
+  expect_lt(length(bytes), length(rws_serialize(list(d, sub), "compact")) + 100)
+  expect_identical(rws_unserialize(bytes), list(d, view))
+})
+
 test_that("unrelated tables, reverse subsets and disabled modes keep the ordinary layout", {
   scope_envvars(compression_switches)
   set.seed(5)

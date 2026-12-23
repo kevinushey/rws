@@ -290,6 +290,11 @@ cons <- function(car, cdr, call = FALSE) {
   .Call(native_routines()$cons, car, cdr, call)
 }
 
+# The pairlist cell 'x' with 'tag' as its tag, which need be no symbol.
+set_tag <- function(x, tag) {
+  .Call(native_routines()$set_tag, x, tag)
+}
+
 # The first value of a pairlist, or NULL for anything else.
 car <- function(x) {
   .Call(native_routines()$car, x)
