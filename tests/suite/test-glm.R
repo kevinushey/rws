@@ -75,7 +75,13 @@ with_data <- function(data, expr) {
 # the feature, and the vectors that are computed. Those that come from the
 # QR matrix are computed only where R's own BLAS made it, and are not
 # counted for a fit whose matrix is 'small' enough to be written as it is.
+#
+# R's own serializer copies the vectors that R counts as shared in a fit
+# that glm() has just made, as summary() does. Which those are depends on
+# the version of R, and they are not computed: see "Limits" in
+# tools/glm-vectors.md.
 expect_computed <- function(fit, product = 1, weights = 1, fitted = 1, residuals = 1, small = FALSE) {
+  serialize(fit, NULL)
   for (mode in c("balanced", "compact")) {
     bytes <- with_and_without_glm(fit, mode)
     expect_true(has_glm(bytes$with))

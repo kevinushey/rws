@@ -75,6 +75,12 @@ replay uses where a processor has none. The elements where the writer's
 R got another double are written as corrections: about one in a
 thousand.
 
+`tests/qr/exp-test.c` and `tests/suite/test-glm.R` hold a hash of what it
+gives for two million fixed arguments, so every compiler and processor
+that CI has, MSVC among them, is held to the same doubles.
+`rws_exp_exact()` checks seven known results before each vector that
+needs them, and a build that gets one wrong computes none.
+
 Whatever else differs is a correction too: the first p weights, whose
 rows have no scale, and a linear predictor whose row of the model
 matrix the QR matrix did not need to the bit, which only the first p
@@ -226,6 +232,11 @@ rather than return it.
   nothing says whether anything else has the data, and a fit that
   `glm()` made there is written as it is. Every R reads what a later
   one wrote.
+- A QR matrix keeps the product before the writer has compared it with
+  the linear predictors. Where another BLAS rounded those otherwise, they
+  are written as they are, and the coefficients that the matrix kept for
+  the product take some 80 bytes for nothing. A fit of which no other
+  vector is computed either is that much larger than without `RWS_GLM`.
 - The `effects` of a `glm()` fit are those of the working response of
   the last iteration, which the fit does not keep. They are written as
   they are.
