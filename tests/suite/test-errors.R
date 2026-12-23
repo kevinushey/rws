@@ -998,6 +998,15 @@ test_that("an encoding name that is not one is rejected", {
   expect_error(rws_unserialize(with_digest(c(header, as.raw(0x40), rep(charToRaw("A"), 64), rest))), "invalid encoding name")
   expect_error(rws_unserialize(with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, 0x00, 0x2d, 0x38)), rest))), "invalid encoding name")
   expect_error(rws_unserialize(with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, 0xe9, 0x2d, 0x38)), rest))), "invalid encoding name")
+
+  # a name is printed, in the warning for one that cannot be converted
+  # from, so every character of it prints: the first and the last that do
+  # are fine, and those on either side of them are not
+  named <- function(byte) with_digest(c(header, as.raw(c(0x05, 0x55, 0x54, byte, 0x2d, 0x38)), rest))
+  expect_identical(rws_unserialize(named(0x20)), 1)
+  expect_identical(rws_unserialize(named(0x7e)), 1)
+  for (byte in c(0x01, 0x0a, 0x1b, 0x1f, 0x7f))
+    expect_error(rws_unserialize(named(byte)), "invalid encoding name")
 })
 
 test_that("flags of closures, environments and wrappers that are not known are rejected", {

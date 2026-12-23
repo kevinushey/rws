@@ -2987,8 +2987,13 @@ void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions)
 
   rws_get_bytes(r, r->encoding, size);
   r->encoding[size] = '\0';
-  if (!is_ascii(r->encoding, size) || strlen(r->encoding) != size)
-    rws_corrupt("invalid encoding name");
+
+  /* The name goes into the text of a warning and into rws_file_info, so
+     it is of characters that print: no encoding has a name with others. */
+  for (size_t i = 0; i < size; i++) {
+    if (r->encoding[i] < 0x20 || r->encoding[i] > 0x7e)
+      rws_corrupt("invalid encoding name");
+  }
 }
 
 uint8_t rws_read_header(rws_reader* r)
