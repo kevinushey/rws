@@ -85,6 +85,8 @@ test_that("a target that is missing on its own takes the marker", {
   # Without a missing target the switch changes nothing.
   y <- whole[[1]] + whole[[2]]
   expect_identical(fills(c(whole, list(y))), 7L)
+  # Nor where only the quiet NA is, which the marker does not stand for.
+  expect_identical(fills(c(whole, list(replace(y, alone, quiet_na)))), 7L)
 })
 
 test_that("a correction that is the marker, or stands for NA, keeps its bits", {
