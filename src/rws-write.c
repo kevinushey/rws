@@ -465,8 +465,8 @@ typedef struct atomic_vector {
 } atomic_vector;
 
 /* QR and context trials keep their plans in the writer while a dictionary
-   tries to beat them. A selection, product, dictionary or mask wins
-   outright. */
+   tries to beat them, and a product keeps its own in plan_literal(). A
+   selection, dictionary or mask wins outright. */
 typedef union literal_plan {
   rws_selection_plan selection;
   rws_product_plan product;
@@ -486,15 +486,19 @@ static rws_layout plan_literal(
   unsigned width = v->width;
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
-  if (rows && v->kind == RWS_REAL && w->policy.try_products && !w->in_data_table &&
-      rws_plan_product(w, data, n, rows, &plan->product))
-    return RWS_LAYOUT_PRODUCT;
 
   /* A losing trial leaves the full cost of ordinary blocks in 'cost'
-     if it measured them all. A rival must be beaten as well. */
+     if it measured them all. A rival must be beaten as well: a product
+     that carries its factor can take more than a dictionary of the few
+     rows that its matrix has. */
   size_t cost = 0;
   size_t replay = SIZE_MAX;
-  if (rows && v->kind == RWS_REAL && w->policy.try_qr)
+  rws_product_plan product;
+  bool multiplied = rows && v->kind == RWS_REAL && w->policy.try_products && !w->in_data_table &&
+    rws_plan_product(w, data, n, rows, &product);
+  if (multiplied)
+    replay = product.cost;
+  else if (rows && v->kind == RWS_REAL && w->policy.try_qr)
     replay = rws_plan_qr(w, data, n, rows, &cost);
 
   /* A wide layout competes only with the literal. A matrix that skips
@@ -517,6 +521,10 @@ static rws_layout plan_literal(
       rws_plan_matrix(w, data, n, width, n, &cost, rival, &plan->matrix))
     return RWS_LAYOUT_MATRIX;
 
+  if (multiplied) {
+    plan->product = product;
+    return RWS_LAYOUT_PRODUCT;
+  }
   if (replay != SIZE_MAX)
     return RWS_LAYOUT_QR;
   if (w->policy.try_masks) {
@@ -2554,7 +2562,7 @@ static bool long_matrix(SEXP x, SEXPTYPE type, R_xlen_t* rows, R_xlen_t* columns
 
   *rows = INTEGER(dim)[0];
   *columns = INTEGER(dim)[1];
-  return *rows >= RWS_KEY_MIN_ROWS && *columns >= 1 && (uint64_t) *rows * (uint64_t) *columns == (uint64_t) XLENGTH(x);
+  return *rows >= RWS_KEY_MIN_ROWS && *columns >= 2 && (uint64_t) *rows * (uint64_t) *columns == (uint64_t) XLENGTH(x);
 }
 
 /* Whether 'x' is a list that could hold a product: one short enough for

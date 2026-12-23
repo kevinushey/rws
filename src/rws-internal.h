@@ -1353,6 +1353,7 @@ typedef struct rws_product_plan {
   rws_product product;
   unsigned source; /* the slot of the source */
   int factor;      /* the slot of the factor, or -1 if the product carries it */
+  size_t cost;     /* what it writes, at most */
 } rws_product_plan;
 
 /* Whether the 'rows' by n / rows doubles of 'data' are such a product of

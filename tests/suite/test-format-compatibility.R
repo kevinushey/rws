@@ -564,7 +564,7 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
 
 test_that("matrix products require exact arithmetic", {
   skip_if(replays_qr())
-  expect_error(rws_read(fixture_path("products")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("products")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("matrix products are replayed with either rounding, a center, a scale and either kind of factor", {
@@ -581,7 +581,7 @@ test_that("matrix products are replayed with either rounding, a center, a scale 
   for (out in read_fixture("products"))
     expect_products_fixture(out)
   scope_fused_steps("rounds_twice")
-  expect_error(rws_read(fixture_path("products")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("products")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {

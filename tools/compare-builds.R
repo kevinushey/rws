@@ -188,7 +188,7 @@ local(envir = compare_builds, {
       return(NULL)
 
     dim <- attr(x, "dim", exact = TRUE)
-    if (typeof(dim) != "integer" || length(dim) != 2 || build$is_altrep(dim) || dim[[1]] < 1024 || dim[[2]] < 1)
+    if (typeof(dim) != "integer" || length(dim) != 2 || build$is_altrep(dim) || dim[[1]] < 1024 || dim[[2]] < 2)
       return(NULL)
 
     dim

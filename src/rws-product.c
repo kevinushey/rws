@@ -385,6 +385,7 @@ static trial replays(
       rws_prediction saved = rws_suspend_prediction(w);
       cost = 2 * RWS_VARINT_MAX + 4 + sizeof(uint64_t) + carried_cost(w, plan);
       w->prediction = saved;
+      plan->cost = cost;
       if (!blocks_exceed(w, blocks, data, rows * columns, cost))
         return LOSES;
     }

@@ -90,7 +90,11 @@ for the other columns of those rows, which rules out an unrelated matrix
 at next to no cost. For one that passes, the ordinary blocks are
 measured with the predictors they would be written with, and only until
 they exceed what the product writes. A candidate that takes more than
-the blocks is passed over for the next one, which may carry less. Then every row is
+the blocks is passed over for the next one, which may carry less.
+A product that is found is then the rival of the
+[row dictionaries](matrix-rows.md), as a replayed QR matrix is: scores
+with a few distinct rows can take less as a dictionary of them than a
+product that carries its factor. Then every row is
 computed, in bands of at most 1,024 rows, and compared in every bit:
 fused steps first, then steps that round twice. A product replaces the
 matrix only if all of it matches. It carries no corrections, as a
@@ -110,7 +114,8 @@ bindings in the order of their names, [tables first](row-maps.md#order-of-a-work
 and `pca` sorts before the `x` it was computed from. So a list that
 holds a double matrix beside a double vector that could be its factor,
 for a top-level matrix with as many rows, is written right behind that
-matrix. Nothing else moves, and `rws_load()` returns the names in the
+matrix. Both matrices have at least two columns, as a source and a
+product do. Nothing else moves, and `rws_load()` returns the names in the
 order it always did. With `RWS_PRODUCTS=0` the order is the one it was.
 Only lists of at most 64 elements that hold a double matrix of 1,024
 rows or more are held against the matrices, so the look costs a

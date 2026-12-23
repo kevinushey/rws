@@ -30,8 +30,12 @@ reference_product <- function(x, factor, center = NULL, scale = NULL, fused = FA
 
 product_marker <- as.raw(c(239, rep(255, 8), 1))
 
+# What a reader says of steps that it cannot compute exactly. A result
+# that does not match its hash is another error, of another class.
+inexact <- "numbers in a form that cannot be read exactly"
+
 # Whether 'bytes' has a product whose steps are fused: a machine whose
-# fma() rounds twice refuses to compute those.
+# fma() rounds twice refuses to compute those, and reads the others.
 steps_fused <- function(bytes) {
   scope_fused_steps("rounds_twice")
   tryCatch(
@@ -39,16 +43,16 @@ steps_fused <- function(bytes) {
       rws_unserialize(bytes)
       FALSE
     },
-    error = function(e) grepl("cannot be read exactly", conditionMessage(e))
+    rws_unsupported_error = function(e) grepl(inexact, conditionMessage(e))
   )
 }
 
+# What 'x' is written as with the trial and without it, where the caller
+# has scoped the switches.
 with_and_without_products <- function(x, mode = "compact") {
-  Sys.setenv(RWS_PRODUCTS = 0)
-  without <- rws_serialize(x, mode)
-  Sys.unsetenv("RWS_PRODUCTS")
-
-  list(with = rws_serialize(x, mode), without = without)
+  with <- rws_serialize(x, mode)
+  scope_envvars(RWS_PRODUCTS = "0")
+  list(with = with, without = rws_serialize(x, mode))
 }
 
 # What rws_save() writes of 'env' to 'file'.
@@ -184,14 +188,31 @@ test_that("a workspace writes a model after the matrix it was fitted to", {
     expect_true(same_bits(as.list(target, sorted = TRUE), as.list(workspace, sorted = TRUE)))
   }
 
-  # A workspace whose list has no factor for the matrix is written in the
-  # order it had: the bytes that it is without the trial.
+  # A matrix of one column is no source, though the model has a vector of
+  # the length that its factor would have: a deviation for each column of
+  # the scores. The model stays behind its data, which the 32 vectors
+  # between that and the column would push out of the history.
+  fillers <- lapply(seq_len(32L), function(i) rep(as.double(i), 1024L))
+  names(fillers) <- sprintf("f%02d", seq_len(32L))
+  column <- matrix(rnorm(n), n)
+  ranked <- replace(fit, "sdev", list(runif(3L)))
+  far <- list2env(c(list(a_fit = ranked, data = x, z_column = column), fillers), parent = baseenv())
+  expect_true(has_product(saved_bytes(file, far, "compact")))
+
+  # Nor is one column a product: a model whose scores have one is written
+  # in the order it had, as is one whose list has no factor for the matrix.
+  # Those are the bytes that the workspace is without the trial.
+  one <- fit
+  one$rotation <- rotation[, 1L, drop = FALSE]
+  one$x <- fit$x[, 1L, drop = FALSE]
+  narrow <- list2env(list(a_fit = one, data = x, table = d), parent = baseenv())
   fit$rotation <- NULL
   other <- list2env(list(a_fit = fit, data = x, table = d), parent = baseenv())
-  with <- saved_bytes(file, other, "compact")
+  with <- list(saved_bytes(file, narrow, "compact"), saved_bytes(file, other, "compact"))
   Sys.setenv(RWS_PRODUCTS = 0)
   expect_false(has_product(saved_bytes(file, workspace, "compact")))
-  expect_identical(saved_bytes(file, other, "compact"), with)
+  expect_identical(saved_bytes(file, narrow, "compact"), with[[1L]])
+  expect_identical(saved_bytes(file, other, "compact"), with[[2L]])
 })
 
 test_that("a product keeps its own attributes and aliases, and is a literal to what follows", {
@@ -350,6 +371,13 @@ test_that("a source has to be whole and in the history", {
     expect_true(has_product(bytes))
     expect_identical(has_feature(bytes, "long_keys"), rows == 2049L)
     expect_true(same_bits(rws_unserialize(bytes), v))
+
+    # A reader that is not told to keep more than 24 MiB of a key has no
+    # whole source for the product.
+    if (rows == 2049L) {
+      short <- redigest(set_features(bytes, "long_keys", value = FALSE))
+      expect_error(rws_unserialize(short), "invalid matrix product source")
+    }
 
     # After a callback the writer has only the first 24 MiB of a key.
     v <- list(large, wide, base::sum, scores)
@@ -532,7 +560,7 @@ test_that("a reader computes the steps of a product as the stream says they were
   expect_identical(qr_roundings(), c(twice = TRUE, once = FALSE))
   expect_identical(rws_serialize(list(x, factor, twice), "compact"), written$twice)
   expect_true(same_bits(rws_unserialize(written$twice)[[3L]], twice))
-  expect_error(rws_unserialize(written$once), "cannot be read exactly")
+  expect_error(rws_unserialize(written$once), inexact)
   bytes <- rws_serialize(list(x, factor, once), "compact")
   expect_false(has_product(bytes))
   expect_true(same_bits(rws_unserialize(bytes)[[3L]], once))
@@ -540,6 +568,7 @@ test_that("a reader computes the steps of a product as the stream says they were
 
 test_that("a factor that costs more than the blocks is passed over for one that costs less", {
   skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
   # The first rows of the counts are zeros, as are those of the result,
   # which any factor gives. The draws would take more to carry than the
   # result takes as blocks, and the weights take less.
@@ -558,8 +587,29 @@ test_that("a factor that costs more than the blocks is passed over for one that 
   expect_true(same_bits(rws_unserialize(bytes$with), v))
 })
 
+test_that("a matrix of few rows takes a dictionary of them where that is less than a product", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # The rotation follows the scores, so a product would carry it: 4 KB of
+  # draws, against the eight rows that the scores have.
+  set.seed(653)
+  distinct <- matrix(sample.int(100L, 8L * 16L, TRUE), 8L)
+  x <- distinct[sample.int(8L, 2048L, TRUE), ]
+  rotation <- matrix(rnorm(16L * 32L), 16L)
+  v <- list(x, reference_product(x, rotation), rotation)
+
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_products(v, mode)
+    expect_false(has_product(bytes$with))
+    expect_true(has_feature(bytes$with, "matrix_rows"))
+    expect_lte(length(bytes$with), length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), v))
+  }
+})
+
 test_that("a list of more than 64 elements is not searched for a factor", {
   skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
   set.seed(651)
   x <- matrix(as.double(sample.int(50L, 2200L, TRUE)), 1100L)
   factor <- matrix(c(1, -2, 3, 5, 4, -1), 2L)
@@ -574,6 +624,7 @@ test_that("a list of more than 64 elements is not searched for a factor", {
 
 test_that("a product that its stream could not expand to is written as blocks", {
   skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
   # Constant matrices take a few bytes, and their product would take no
   # more: fewer than a reader lets 32 MiB come from.
   x <- matrix(0, 2048L, 2L)

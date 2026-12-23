@@ -956,8 +956,9 @@ matrix, as the rotation of a `prcomp()` fit is beside its scores. Up
 to four vectors of that list are tried as a center and a scale for
 the columns of the earlier matrix. The writer computes 16 rows of each
 candidate in the order of the reference BLAS, with fused steps and
-with steps that round twice. For one that matches, it measures the
-ordinary blocks, and then computes and compares every row. It writes
+with steps that round twice, two columns first. For one that matches,
+it measures the ordinary blocks, and then computes and compares every
+row. A row dictionary can still take less. Otherwise the writer writes
 the slot of the source, the factor or its slot, the center, the scale
 and a hash of the result. The reader computes the product in bands
 and checks the hash. A workspace writes a list that may hold such a
