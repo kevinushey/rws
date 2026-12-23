@@ -393,7 +393,10 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
 typedef struct readied_call {
   rws_writer writer;
   SEXP object;
+  bool suspend;
+  unsigned char suspended;
   bool left;
+  bool held;
 } readied_call;
 
 static SEXP readied_body(void* data)
@@ -407,9 +410,12 @@ static SEXP readied_body(void* data)
   if (w->pinned_objects.n_added == 0)
     Rf_error("rws: the writer has nothing to hold");
 
+  if (call->suspend)
+    *rws_r.interrupts_suspended = 1;
   *rws_r.interrupts_pending = 1;
   rws_writer_before_callback(w);
   call->left = *rws_r.interrupts_pending != 0;
+  call->held = *rws_r.interrupts_suspended != 0;
 
   return R_NilValue;
 }
@@ -418,14 +424,17 @@ static void readied_cleanup(void* data, Rboolean jump)
 {
   readied_call* call = data;
   *rws_r.interrupts_pending = 0;
+  *rws_r.interrupts_suspended = call->suspended;
   rws_writer_close(&call->writer);
 }
 
-/* Whether an interrupt noted where a collection looks for one is still
-   noted once a writer that has written 'object' has readied itself for R
-   code, which is when it holds what it gave ids. Clears it, so that R
-   takes none later. */
-static SEXP r_rws_readied_interrupted(SEXP object, SEXP compress)
+/* Has a writer that has written 'object' ready itself for R code, which
+   is when it holds what it gave ids, with an interrupt noted where a
+   collection looks for one, and with R's interrupts suspended if
+   'suspend'. Returns whether the interrupt is still noted and whether
+   interrupts are then suspended. Clears the one and puts the other back,
+   so that R takes no interrupt later. */
+static SEXP r_rws_readied_interrupted(SEXP object, SEXP compress, SEXP suspend)
 {
   if (rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
     Rf_error("rws: R's interrupt flags are not known");
@@ -433,10 +442,16 @@ static SEXP r_rws_readied_interrupted(SEXP object, SEXP compress)
   readied_call call;
   memset(&call, 0, sizeof(call));
   call.object = object;
+  call.suspend = Rf_asLogical(suspend) == TRUE;
+  call.suspended = *rws_r.interrupts_suspended;
   rws_set_policy(&call.writer, as_compression(compress));
 
   R_UnwindProtect(readied_body, &call, readied_cleanup, &call, NULL);
-  return Rf_ScalarLogical(call.left);
+
+  SEXP result = Rf_allocVector(LGLSXP, 2);
+  LOGICAL(result)[0] = call.left;
+  LOGICAL(result)[1] = call.held;
+  return result;
 }
 
 /* Fails as an allocation in C does, for a wrapper method to call. */
@@ -1149,7 +1164,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
-  { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 2 },
+  { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },

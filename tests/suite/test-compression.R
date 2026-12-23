@@ -1517,20 +1517,13 @@ test_that("a collection while the writer readies itself for R code leaves an int
   }
 
   for (mode in c("none", "fast", "balanced", "compact")) {
-    left <- withCallingHandlers(
-      tryCatch(
-        {
-          gctorture(TRUE)
-          .Call(rws:::r_rws_readied_interrupted, x, mode)
-        },
-        finally = gctorture(FALSE)
-      ),
-      interrupt = resume
-    )
-    expect_identical(taken, 0)
-    expect_true(left)
-    taken <- 0
+    for (suspend in c(FALSE, TRUE)) {
+      # the interrupt is still noted, and R holds interrupts off as before
+      result <- withCallingHandlers(readied_collecting(x, mode, suspend), interrupt = resume)
+      expect_identical(result, c(TRUE, suspend))
+    }
   }
+  expect_identical(taken, 0)
 })
 
 test_that("a time limit takes effect once a compressed write is done", {
