@@ -2022,18 +2022,36 @@ static int nested_write_fails(void)
   return failed || !caught || intact != TRUE;
 }
 
+/* ---- calls made without R's headers ---- */
+
+/* Defined in no-r-headers.c, which is built without R's headers. */
+void embed_init_without(const char* hidden);
+SEXP embed_write_and_read(SEXP object, const char* path, int* committed);
+
+/* Whether an object that the code built without R's headers writes and
+   reads comes back as it was, with the file reported as in place. */
+static int no_r_headers_fail(void)
+{
+  /* plain data, which no run that leaves an internal of R's out refuses */
+  SEXP object = PROTECT(evaluate("list(1:3, c(0.5, NA), letters)", R_BaseEnv));
+  SEXP path = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+
+  int committed = -1;
+  SEXP copy = PROTECT(embed_write_and_read(object, CHAR(STRING_ELT(path, 0)), &committed));
+  remove(CHAR(STRING_ELT(path, 0)));
+
+  int fails = committed != 1 || !R_compute_identical(copy, object, 0);
+  if (fails)
+    printf("FAILED: an object written and read without R's headers\n");
+
+  UNPROTECT(3);
+  return fails;
+}
+
 /* ---- an R without some of its internals ---- */
 
-void* embed_r_symbol(const char* name);
-
-/* The internal of R's that the lookup below acts as if R did not have. */
+/* The internal of R's that a run acts as if R did not have. */
 static const char* hidden;
-
-static void* lookup_without(const char* name, void* data)
-{
-  (void) data;
-  return strcmp(name, hidden) == 0 ? NULL : embed_r_symbol(name);
-}
 
 /* An object that needs the internal a run leaves out: the note that 'b'
    was left to its default needs every internal of R's that it names. */
@@ -2074,7 +2092,7 @@ static const struct {
 static SEXP init_without(void* data)
 {
   (void) data;
-  rws_init_with(lookup_without, NULL);
+  embed_init_without(hidden);
   return R_NilValue;
 }
 
@@ -2162,7 +2180,7 @@ static void run_without(void* data)
     printf("FAILED: initializing without %s: '%s'\n", hidden, message);
     *failed = 1;
   } else {
-    if (plain_data_fails() || packageless_wrappers_fail()) {
+    if (plain_data_fails() || packageless_wrappers_fail() || no_r_headers_fail()) {
       printf("FAILED: plain data without %s\n", hidden);
       *failed = 1;
     }
@@ -2238,7 +2256,7 @@ static void run(void* data)
 #ifdef FLUSHES_SUBNORMALS
     || flushed_subnormals_fail()
 #endif
-    || poll_fails() || pairlist_root_fails() || nested_write_fails();
+    || poll_fails() || pairlist_root_fails() || nested_write_fails() || no_r_headers_fail();
 #ifdef RWS_TEST_WRAP_FSYNC
   *failed = *failed || sync_failure_fails();
 #endif

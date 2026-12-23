@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* ahead of rws.h, which then leaves R's headers out; see rws-r.h */
+/* ahead of rws.h, which rws-r.h has leave R's headers out */
 #include "rws-compat.h"
 #include "rws.h"
 #include "rws-zstd.h"

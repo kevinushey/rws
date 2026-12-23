@@ -50,7 +50,13 @@
 # undef TRUE
 typedef enum { FALSE = 0, TRUE } Rboolean;
 
-typedef struct SEXPREC* SEXP;
+/* SEXP is the public header's to declare, for any program that is built
+   without R's headers. */
+# ifndef RWS_NO_R_HEADERS
+#  define RWS_NO_R_HEADERS
+# endif
+# include "rws.h"
+
 typedef unsigned int SEXPTYPE;
 
 # define NILSXP 0
