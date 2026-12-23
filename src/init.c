@@ -51,9 +51,11 @@ static unsigned write_flags(SEXP wrap)
   return as_flag(wrap, "wrap") ? 0 : RWS_NO_WRAP;
 }
 
-static unsigned read_flags(SEXP unwrap)
+static rws_read_options read_options(SEXP unwrap)
 {
-  return as_flag(unwrap, "unwrap") ? 0 : RWS_NO_UNWRAP;
+  rws_read_options options = RWS_READ_OPTIONS_INIT;
+  options.flags = as_flag(unwrap, "unwrap") ? 0 : RWS_NO_UNWRAP;
+  return options;
 }
 
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force, SEXP wrap)
@@ -65,7 +67,8 @@ static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force, SEXP wrap
 
 static SEXP r_rws_load(SEXP path, SEXP env, SEXP unwrap)
 {
-  return rws_load_ex(as_path(path), env, read_flags(unwrap));
+  rws_read_options options = read_options(unwrap);
+  return rws_load(as_path(path), env, &options);
 }
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress, SEXP wrap)
@@ -75,7 +78,8 @@ static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress, SEXP wrap)
 
 static SEXP r_rws_read(SEXP path, SEXP unwrap)
 {
-  return rws_read_ex(as_path(path), read_flags(unwrap));
+  rws_read_options options = read_options(unwrap);
+  return rws_read(as_path(path), &options);
 }
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress, SEXP wrap)
@@ -88,7 +92,8 @@ static SEXP r_rws_unserialize(SEXP bytes, SEXP unwrap)
   if (TYPEOF(bytes) != RAWSXP)
     Rf_error("'bytes' must be a raw vector");
 
-  return rws_unserialize_ex(RAW(bytes), (size_t) XLENGTH(bytes), read_flags(unwrap));
+  rws_read_options options = read_options(unwrap);
+  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), &options);
 }
 
 /* ---- wrappers: see R/wrappers.R ---- */
