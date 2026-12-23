@@ -47,7 +47,10 @@ find_unwrap <- function(class, package) {
 #' ```r
 #' mask_wrapper <- list(
 #'   wrap = function(object) {
-#'     list(dimensions = dim(object), pixels = rle(as.vector(object)))
+#'     list(
+#'       dimensions = dim(object),
+#'       pixels = rle(as.vector(object))
+#'     )
 #'   },
 #'   unwrap = function(object) {
 #'     structure(
@@ -153,7 +156,10 @@ find_unwrap <- function(class, package) {
 #' @examples
 #' mask_wrapper <- list(
 #'   wrap = function(object) {
-#'     list(dimensions = dim(object), pixels = rle(as.vector(object)))
+#'     list(
+#'       dimensions = dim(object),
+#'       pixels = rle(as.vector(object))
+#'     )
 #'   },
 #'   unwrap = function(object) {
 #'     structure(

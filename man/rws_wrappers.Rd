@@ -29,7 +29,10 @@ your package.
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{mask_wrapper <- list(
   wrap = function(object) \{
-    list(dimensions = dim(object), pixels = rle(as.vector(object)))
+    list(
+      dimensions = dim(object),
+      pixels = rle(as.vector(object))
+    )
   \},
   unwrap = function(object) \{
     structure(
@@ -143,7 +146,10 @@ with \code{terra::units(x)} and \code{attr(x, "provenance")}.
 \examples{
 mask_wrapper <- list(
   wrap = function(object) {
-    list(dimensions = dim(object), pixels = rle(as.vector(object)))
+    list(
+      dimensions = dim(object),
+      pixels = rle(as.vector(object))
+    )
   },
   unwrap = function(object) {
     structure(

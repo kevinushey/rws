@@ -193,7 +193,10 @@ defines and supplies two functions, `wrap` and `unwrap`. Other entries in
 ```{r package-wrapper}
 mask_wrapper <- list(
   wrap = function(object) {
-    list(dimensions = dim(object), pixels = rle(as.vector(object)))
+    list(
+      dimensions = dim(object),
+      pixels = rle(as.vector(object))
+    )
   },
   unwrap = function(object) {
     structure(
