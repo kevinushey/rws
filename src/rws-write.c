@@ -3890,6 +3890,9 @@ static bool reads_package_altrep(SEXP x, int* budget)
     case LISTSXP:
     case LANGSXP:
     case DOTSXP:
+      /* R writes a tag that is no symbol as it does any object */
+      if (TAG(x) != R_NilValue && TYPEOF(TAG(x)) != SYMSXP && reads_package_altrep(TAG(x), budget))
+        return true;
       if (reads_package_altrep(CAR(x), budget))
         return true;
       x = CDR(x);

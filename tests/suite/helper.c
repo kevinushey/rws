@@ -290,6 +290,12 @@ static SEXP cons(SEXP car, SEXP cdr, SEXP call)
   return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
 }
 
+static SEXP set_tag(SEXP x, SEXP tag)
+{
+  SET_TAG(x, tag);
+  return x;
+}
+
 static SEXP car(SEXP x)
 {
   return TYPEOF(x) == LISTSXP ? CAR(x) : R_NilValue;
@@ -427,6 +433,7 @@ static const R_CallMethodDef call_methods[] = {
   { "extptr_is_null", (DL_FUNC) &extptr_is_null, 1 },
   { "new_weakref", (DL_FUNC) &new_weakref, 2 },
   { "cons", (DL_FUNC) &cons, 3 },
+  { "set_tag", (DL_FUNC) &set_tag, 2 },
   { "car", (DL_FUNC) &car, 1 },
   { "cdr", (DL_FUNC) &cdr, 1 },
   { "force_strings", (DL_FUNC) &force_strings, 1 },

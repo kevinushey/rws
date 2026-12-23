@@ -265,7 +265,8 @@ test_that("the elements of a fit come back in their places, wherever the vectors
 
   # a fit in a fit, which is written between what the outer one's vectors
   # follow from and those vectors
-  nested <- c(fit, list(inner = fixture_fit()$weighted))
+  nested <- append(fit, list(inner = fixture_fit()$weighted), after = match("qr", names(fit)))
+  expect_lt(match("inner", names(nested)), match("y", names(nested)))
   expect_identical(replays(nested), c(2L, 2L))
   expect_true(same_bits(rws_unserialize(rws_serialize(nested, "compact")), nested))
 
@@ -385,6 +386,14 @@ test_that("a fit that follows what R reads through a package's ALTREP class is w
   expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
   expect_changed_read(list(state, code, fit), 3L)
 
+  # the same as the tag of a pairlist among the constants, which R's
+  # serialization writes whatever it is
+  state$value <- fit$y
+  body(code) <- bquote(length(.(set_tag(cons(1, NULL), changing))))
+  code <- compiler::cmpfun(code)
+  expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
+  expect_changed_read(list(state, code, fit), 3L)
+
   # The same in a list that the compiled code has as a constant. R's
   # serialization writes the vector, and what it found for it is written
   # next: the environment, in which another vector takes the first out of
@@ -435,17 +444,19 @@ test_that("a vector that other code changes while the fit is written is written 
   expect_false(has_feature(bytes, "fit"))
   expect_true(same_bits(rws_unserialize(bytes)[names(fit)], fit))
 
-  # The same with one more element after the response that puts it back:
-  # the response is what the trial computed from once more, and a reader
-  # has what went out in between.
+  # The same with one more element after the response that puts it back,
+  # all of them ahead of the vectors: when those are written the response
+  # is what the trial computed from once more, and a reader has what went
+  # out in between.
   fit <- fixture_fit()$plain
   response <- fit$y + 0
   input <- c(
-    fit[names(fit) != "y"],
     list(changing = changing_when_written(fit$y)),
     fit["y"],
-    list(restoring = changing_when_written(fit$y, response[100L]))
+    list(restoring = changing_when_written(fit$y, response[100L])),
+    fit[names(fit) != "y"]
   )
+  expect_lt(match("restoring", names(input)), match("residuals", names(input)))
   bytes <- rws_serialize(input, "compact")
   expect_true(same_bits(fit$y, response))
   expect_false(has_feature(bytes, "fit"))
@@ -481,20 +492,26 @@ test_that("a list of the fit that other code changes while the fit is written is
   expect_true(same_bits(out$qr$qr, other))
   expect_true(same_bits(out[c(vectors, "y")], fit[c(vectors, "y")]))
 
-  # the same for the list of the fit itself, and its response
+  # The same for the list of the fit itself, and its response, with all
+  # of it ahead of the vectors. The response goes out as it is too, from
+  # another element: what tells is what the fit wrote in its position.
   response <- fit$y
   state <- new.env(parent = emptyenv())
   input <- c(
-    list(replacing = replacing_when_written(state, length(fit) + 1L, response + 1)),
-    fit[names(fit) != "y"],
+    list(replacing = replacing_when_written(state, 3L, response + 1)),
+    list(alias = response),
     fit["y"],
-    list(restoring = replacing_when_written(state, length(fit) + 1L, response))
+    list(restoring = replacing_when_written(state, 3L, response)),
+    fit[names(fit) != "y"]
   )
+  expect_identical(names(input)[3L], "y")
+  expect_lt(match("restoring", names(input)), match("residuals", names(input)))
   state$value <- input
   bytes <- rws_serialize(input, "compact")
   expect_true(same_object(input$y, response))
   expect_false(has_feature(bytes, "fit"))
   out <- rws_unserialize(bytes)
+  expect_true(same_bits(out$alias, response))
   expect_true(same_bits(out$y, response + 1))
   expect_true(same_bits(out[c(vectors, "qr")], fit[c(vectors, "qr")]))
 
