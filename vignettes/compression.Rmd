@@ -162,8 +162,10 @@ When predictors differ from one observation to the next, no rows of
 the QR matrix repeat. Both modes can then store the model matrix that
 R computed the QR matrix from, and compute it again when reading. Each
 step of that computation works on one row at a time, so the reader gets
-the same bits. Predictors are mostly whole numbers and decimals, which
-take far less space than the matrix does.
+the same bits,
+[on any computer](https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer).
+Predictors are mostly whole numbers and decimals, which take far less
+space than the matrix does.
 
 ```{r qr-replay}
 visits <- sample.int(60, 10000, replace = TRUE)
@@ -245,3 +247,38 @@ evaluates expressions in extended precision.
 Compile rws without fast-math in all cases. See
 [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
 for compiler options.
+
+## Reading a file on another computer
+
+Some encodings store a number as the inputs to a calculation: a decimal
+as a whole number and a power of ten, a column as the difference of two
+others, the QR matrix of a model as the predictors it was computed
+from. Floating-point results can differ between processors, compilers
+and numeric libraries. A file still gives the same values wherever you
+read it, for four reasons.
+
+- **The reader does its own arithmetic.** It never calls R's BLAS, nor
+  a library function such as `exp()` or `log()`, whose last bit varies
+  from one library to the next. It uses only operations whose result
+  IEEE 754 defines to the last bit: addition, subtraction,
+  multiplication, division and the fused multiply-add, in an order that
+  the format fixes.
+- **The writer checks before it chooses.** It runs the reader's
+  calculation and compares the result with your data. Where the two
+  differ, it records corrections. When there would be too many, it
+  stores the values as they are. So the computer that produced the
+  data can change how small the file gets, but not what you read back.
+  A model fitted with another BLAS may take more bytes, for example.
+- **Each build checks its own arithmetic.** rws tests its division when
+  it starts, and a reader tests the loop that a QR matrix asks for
+  before running it. A build compiled with fast-math, or a session with
+  another rounding mode, fails these tests. It then doesn't write these
+  encodings, and stops with an error on a file that needs them.
+- **A recomputed QR matrix carries a checksum of the original.** The
+  file records whether each step of the original rounded once, as a
+  fused multiply-add does, or twice. A processor without that
+  instruction uses a slower version in software. If the reader's matrix
+  doesn't match the checksum, it stops with an error.
+
+The worst case on an unusual build is therefore an error, not different
+numbers.

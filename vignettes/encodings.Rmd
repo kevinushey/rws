@@ -534,7 +534,8 @@ this sets bit 40 as well
 as the model matrix it was computed from, a scalar for each step of the
 computation and the first rows of the result. The reader runs the steps
 again and gets the same bits. A hash of the whole matrix follows, and a
-reader whose arithmetic gives any other bits refuses the file. The
+reader whose arithmetic gives any other bits refuses the file
+([Reading a file on another computer](https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer)). The
 model matrix is mostly indicators, whole numbers and decimals, which
 pack far below the 8 bytes that an element of the QR matrix takes. On
 the flight analysis in the benchmark, the QR matrix of the larger model
