@@ -76,6 +76,45 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("the columns of a table that R wrapped are coded, whatever its attributes hold", {
+  # R wraps a list of 64 elements or more, rather than copying it, to
+  # change the attributes of a shared one. An attribute that can lead back
+  # to the list, as an environment can, has the list written inside the
+  # wrapper, without the class that makes it a table (#653).
+  scope_envvars(compression_switches)
+  wide <- fixture_contexts()
+  coded <- coded_columns(wide)
+  wide[sprintf("fill%02d", 1:60)] <- 0L
+  attr(wide, "scope") <- new.env(parent = emptyenv())
+  renamed <- wide
+  names(renamed) <- toupper(names(wide))
+
+  # around a list with no attributes, which is written as it is
+  bare <- lapply(seq_along(wide), function(i) wide[[i]])
+  framed <- bare
+  names(framed) <- names(wide)
+  attributes(framed) <- attributes(wide)
+  skip_if_not(is_altrep(framed))
+  expect_true(same_object(altrep_data1(framed), bare))
+
+  for (view in list(renamed, framed)) {
+    skip_if_not(is_altrep(view))
+    expect_identical(coded_columns(view), coded)
+    bytes <- with_and_without_contexts(view)
+    expect_true(has_contexts(bytes$with))
+    expect_lt(length(bytes$with), 0.8 * length(bytes$without))
+
+    out <- rws_unserialize(bytes$with)
+    expect_true(is.environment(attr(out, "scope")))
+    attr(out, "scope") <- attr(view, "scope")
+    expect_true(same_bits(out, view))
+  }
+
+  # A list inside the wrapper's own attributes is not its data.
+  attr(renamed, "scope") <- list(new.env(parent = emptyenv()), as.list(fixture_contexts()))
+  expect_identical(coded_columns(renamed), coded)
+})
+
 test_that("a coded column is a key for the columns after it, and a mask for the vectors after it", {
   scope_envvars(compression_switches)
   x <- fixture_contexts()
