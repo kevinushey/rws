@@ -1428,6 +1428,50 @@ static int poll_kinds_fail(void)
   return failed || fast_poll_fails() || fast_file_poll_fails(0) || fast_file_poll_fails(1);
 }
 
+static void change_double(void)
+{
+  if (!event_called) {
+    event_called = 1;
+    REAL(event_target)[99] += 1;
+  }
+}
+
+/* The trial of a QR matrix ends when it sees an interrupt, and leaves it
+   to be taken once the matrix is written: R code that ran in the trial
+   could change the matrix under the columns found so far. A matrix this
+   small does not bring the write to look by itself, so without the trial's
+   look the interrupt is not taken at all. */
+static int qr_poll_fails(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ k <- seq_len(4000L); qr(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100))$qr })",
+    R_BaseEnv
+  ));
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
+  SEXP replayed = PROTECT(rws_serialize(x, &balanced));
+  /* a machine whose steps do not round as they should runs no trial */
+  if (!(header_features(replayed) >> 42 & 1)) {
+    UNPROTECT(2);
+    return 0;
+  }
+
+  double before = REAL(x)[99];
+  event_target = x;
+  event_called = 0;
+  start_hook(change_double);
+  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
+  stop_hook();
+  event_target = R_NilValue;
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+  int failed = !event_called || REAL(out)[99] != before || (header_features(bytes) >> 42 & 1);
+  if (failed)
+    printf("FAILED: an interrupt was not left until a QR matrix was written without its trial\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
 static void round_down_at_look(void)
 {
@@ -1551,6 +1595,7 @@ static int poll_fails(void)
   int failed = poll_kinds_fail();
   failed |= qr_rounding_fails();
   failed |= coded_read_poll_fails();
+  failed |= qr_poll_fails();
 
   evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
   UNPROTECT(1);

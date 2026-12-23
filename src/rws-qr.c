@@ -1493,7 +1493,23 @@ typedef struct qr_work {
   double* state;        /* 2 * SETTLE_ROWS: the column before a step */
   double* target;       /* 2 * SETTLE_ROWS */
   double steps_left;    /* of SETTLE_WORK */
+  bool interrupted;     /* see interrupted() */
 } qr_work;
+
+/*
+ * Whether to give the trial up for an interrupt. A trial runs inside a
+ * literal, where the look that takes an interrupt waits for the literal to
+ * end (see begin_literal()), and the search for the scalars of a large fit
+ * takes seconds. Without the trial, what is left of the literal takes
+ * about as long as writing its bytes does. Asked wherever the search is
+ * charged for steps, and once a column.
+ */
+static bool interrupted(qr_work* work)
+{
+  if (!work->interrupted)
+    work->interrupted = rws_interrupt_noted();
+  return work->interrupted;
+}
 
 static size_t sample_rows(size_t below, size_t columns)
 {
@@ -1651,7 +1667,7 @@ static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops,
 
     for (size_t l = 0; l < k && wrong > 0; l++) {
       double steps = 2.0 * SETTLE_ULPS * (double) count * (double) (k - l);
-      if (steps > work->steps_left)
+      if (steps > work->steps_left || interrupted(work))
         return;
 
       work->steps_left -= steps;
@@ -1866,7 +1882,7 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
           double value = from_ordinal(ordinal(from) + side * distance);
           if (value < work->first[m] || value > work->last[m])
             continue;
-          if (steps > work->steps_left)
+          if (steps > work->steps_left || interrupted(work))
             return wrong;
 
           work->steps_left -= steps;
@@ -2312,7 +2328,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
     work->n_kept[0] = work->n_kept[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
-      if (k >= LEADING_COLUMNS && replayed == 0)
+      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0))
         return SIZE_MAX;
       if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
         continue;
@@ -2371,6 +2387,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
     for (size_t k = 0; k < columns; k++) {
       if (plan->kinds[k] != RWS_QR_REPLAYED)
         continue;
+      if (interrupted(work))
+        return SIZE_MAX;
 
       size_t wrong = SIZE_MAX;
       if (model_column(work, plan, k, scales))
@@ -2468,6 +2486,14 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   work_at(&work, w, &matrix, qr, rows, columns, true);
   size_t known = plan_qr(plan, &work, exact);
   w->prediction = matrix;
+
+  /* An interrupt ends the trial wherever it was seen. The literal has yet
+     to ask for a look if it is a small one, and takes the interrupt once
+     it is written. */
+  if (work.interrupted) {
+    rws_writer_poll(w);
+    return SIZE_MAX;
+  }
   if (known == SIZE_MAX)
     return SIZE_MAX;
 

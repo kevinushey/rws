@@ -210,6 +210,16 @@ compiled from, and R compiles it again when it is used. Compiled code
 that is a value, such as the result of \code{compiler::compile()}, stays
 compiled and keeps referring to the environment of that name.
 
+Every environment but the empty one has an enclosing environment, and
+every closure and unevaluated promise has an environment to be
+evaluated in. R makes no such object without one, but the C code of a
+package can, by allocating the object and leaving \code{NULL} there. That
+object is not a valid one: R fails when it looks for a variable beyond
+it. It is saved with an environment in place of the \code{NULL}, the one
+that \code{\link[=unserialize]{unserialize()}} would put there. For the parent of an environment
+that is the empty environment, or the base environment before R 4.5,
+and for a closure or a promise it is the base environment.
+
 The reader gives an environment a hash table sized for its bindings if
 the saved table has a single chain or is larger than its share of a
 per-stream allowance. The allowance is at least a million chains, or
@@ -394,8 +404,9 @@ time even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value.
 For the QR matrix of a linear model, both modes can instead store the
 predictors it was computed from and repeat the computation when
-reading. Finding the steps of the computation can take several times as
-long as the computation did.
+reading. Finding the steps of the computation can take many times as
+long as the computation did, which is seconds for a large weighted fit
+or \code{glm()} fit with many columns. Interrupting the save ends the search.
 
 Some searches keep a history of earlier columns, which takes memory.
 With the balanced defaults, numeric prediction can use up to 4 MiB of

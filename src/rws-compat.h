@@ -420,6 +420,11 @@ static inline bool rws_utf8_locale(void)
 bool rws_interrupt_requested(void);
 void rws_take_interrupt(void);
 
+/* Whether the flags say that an interrupt is waiting to be taken, for code
+   that cannot have R code run where it looks: never, under an R whose
+   flags rws cannot find. */
+bool rws_interrupt_noted(void);
+
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_LOCKED (1 << 14)       /* of a binding cell */
 #define RWS_LEVELS_ACTIVE (1 << 15)
@@ -632,6 +637,17 @@ static inline SEXP rws_new_env(SEXP parent, bool hash, int size)
 static inline SEXP rws_env_parent(SEXP env)
 {
   return rws_r.parent_env(env);
+}
+
+/*
+ * What R's unserialize() makes the enclosure of an environment that it
+ * reads R_NilValue for: SET_ENCLOS() takes R_NilValue for the empty
+ * environment from R 4.5.0, and before that unserialize() put the base
+ * environment there. See write_environment().
+ */
+static inline SEXP rws_default_enclosure(void)
+{
+  return rws_r.version >= RWS_R_VERSION(4, 5, 0) ? R_EmptyEnv : R_BaseEnv;
 }
 
 static inline SEXP rws_closure_formals(SEXP closure)

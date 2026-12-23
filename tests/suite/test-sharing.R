@@ -1091,7 +1091,7 @@ test_that("an ALTREP vector with attributes is read as R's serialization writes 
   expect_true(is_altrep(out))
   expect_serialized_alike(out, data)
 
-  # an ALTREP class of this package, which makes up what is written of it
+  # an ALTREP class of the suite's, which makes up what is written of it
   fresh <- fresh_state(1:5)
   attr(fresh, "note") <- "a note"
   expect_true(is_altrep(fresh))
@@ -1673,11 +1673,6 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   expect_identical(copies(list(x, trigger, y)), 2 * size)
   expect_identical(copies(list(trigger, x, y)), 2 * size)
 
-  # R's unserialization gives the environment that this vector's state is
-  # in to the method of the vector's ALTREP class.
-  state <- list(x, fresh_state(1:3), y)
-  expect_identical(read_copies(rws_serialize(state, "compact")), 2 * size)
-
   # The columns of a table are keys, and so are those of its subset,
   # which are read as rows of the table's, once one of them is the key
   # of a later vector: the fitted values are the response less the
@@ -1695,6 +1690,11 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   expect_identical(copies(model), 0)
   expect_identical(copies(c(model, list(trigger))), keys)
   expect_identical(copies(c(list(trigger), model)), keys)
+
+  # R's unserialization gives the environment that this vector's state is
+  # in to the method of the vector's ALTREP class.
+  state <- list(x, fresh_state(1:3), y)
+  expect_identical(read_copies(rws_serialize(state, "compact")), 2 * size)
 })
 
 test_that("the reader holds a vector for as long as a key points into it", {
