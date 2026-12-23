@@ -15,6 +15,25 @@ fixture_nan <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endi
 # The byte compiler can pool the literals 0 and -0 into one constant.
 fixture_negative_zero <- readBin(as.raw(c(0, 0, 0, 0, 0, 0, 0, 128)), "double", 1L, endian = "little")
 
+# The square root that IEEE 754 asks for, which is the double nearest
+# the root. sqrt() does not give it everywhere: under R before 4.6 on
+# Windows it is a place off for about one argument in 4,000, 53898.25
+# among them (#627). So a step of Newton's method follows it, from an
+# exact remainder: the two halves of the root give the bits that its
+# square rounds away.
+fixture_sqrt <- function(x) {
+  stopifnot(is.finite(x), x > 0)
+
+  root <- sqrt(x)
+  high <- root * (2^27 + 1)
+  high <- high - (high - root)
+  low <- root - high
+  square <- root * root
+  rounded_away <- ((high * high - square) + 2 * high * low) + low * low
+
+  root + ((x - square) - rounded_away) / (2 * root)
+}
+
 fixture_decimal_prediction <- function() {
   steps <- fixture_keys(8192L) %% 9L - 4L
   prices <- (15000L + cumsum(steps)) / 100
@@ -80,8 +99,8 @@ fixture_derived <- function() {
 fixture_sums <- function() {
   a <- fixture_keys()
   b <- as.integer((seq_along(a)^2 * 107) %% 65521)
-  # IEEE 754 rounds square roots exactly, unlike logarithms.
-  y <- sqrt(a + 0.5)
+  # A square root has one right rounding, unlike a logarithm.
+  y <- fixture_sqrt(a + 0.5)
   r <- b / 8192 - 3
   y[5] <- NA_real_
   total <- y + r
@@ -99,9 +118,9 @@ fixture_quotients <- function() {
   a[2] <- NA_integer_
   b[3:4] <- 0L
   a[4] <- 0L
-  # IEEE 754 rounds square roots exactly, unlike logarithms.
-  x <- sqrt(seq_along(a) + 0.5)
-  e <- sqrt(b + 0.25)
+  # A square root has one right rounding, unlike a logarithm.
+  x <- fixture_sqrt(seq_along(a) + 0.5)
+  e <- fixture_sqrt(b + 0.25)
   x[5:6] <- c(fixture_negative_zero, Inf)
   e[7:8] <- c(fixture_negative_zero, fixture_nan)
   # Zero over zero gives a NaN whose sign is the platform's: the snapshot
@@ -116,7 +135,7 @@ fixture_quotients <- function() {
 # A missing term predicts zero.
 fixture_mapped_keys <- function() {
   id <- fixture_keys(2048L)
-  d <- data.frame(id = id, y = sqrt(id + 0.5))
+  d <- data.frame(id = id, y = fixture_sqrt(id + 0.5))
   sub <- d[seq(2L, 2048L, 2L), ]
   row.names(sub) <- NULL
   r <- (sub$id %% 97L) / 64 - 0.75
@@ -130,16 +149,16 @@ fixture_mapped_keys <- function() {
 # values are no table's doing.
 fixture_recycled <- function() {
   a <- array(fixture_keys(4096L) %% 1000L / 8, c(16L, 16L, 16L))
-  # IEEE 754 rounds square roots exactly.
-  swept <- a - sqrt(seq_len(256L) + 0.5)
+  # A square root has one right rounding.
+  swept <- a - fixture_sqrt(seq_len(256L) + 0.5)
   swept[2:4] <- c(fixture_negative_zero, fixture_nan, Inf)
-  divided <- a / rep(sqrt(seq_len(16L) + 0.25), each = 256L)
+  divided <- a / rep(fixture_sqrt(seq_len(16L) + 0.25), each = 256L)
   divided[5] <- NA_real_
 
   k <- matrix(fixture_keys(4096L) %% 512L, 512L, 8L)
   k[9] <- NA_integer_
-  center <- 16 * sqrt(1:8 + 0.5)
-  scale <- sqrt(1:8 + 0.75)
+  center <- 16 * fixture_sqrt(1:8 + 0.5)
+  scale <- fixture_sqrt(1:8 + 0.75)
   z <- (k - rep(center, each = 512L)) / rep(scale, each = 512L)
   attr(z, "scaled:center") <- center
   attr(z, "scaled:scale") <- scale
@@ -471,7 +490,7 @@ fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
   p <- ncol(x)
   for (l in seq_len(p)) {
     rows <- l:n
-    norm <- sqrt(dot(x[rows, l], x[rows, l]))
+    norm <- fixture_sqrt(dot(x[rows, l], x[rows, l]))
     if (x[l, l] < 0)
       norm <- -norm
     x[rows, l] <- x[rows, l] * (1 / norm)
@@ -492,7 +511,7 @@ fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
 # decimals, and a last column that is none of those.
 fixture_model_matrix <- function(n = 1100L) {
   a <- fixture_keys(n)
-  cbind(1, a %% 2L, (a %% 5L == 1L) + 0, a %% 97L, (a %% 1000L) / 100, sqrt(a %% 89L + 1))
+  cbind(1, a %% 2L, (a %% 5L == 1L) + 0, a %% 97L, (a %% 1000L) / 100, fixture_sqrt(a %% 89L + 1))
 }
 
 # QR matrices as lm() and glm() keep them:
@@ -513,9 +532,11 @@ fixture_qr <- function() {
   list(
     plain = fixture_householder(x[, 1:5]),
     off = fixture_householder(x, off = c(700L, 3L)),
-    weighted = fixture_householder(x[, 1:5] * sqrt((fixture_keys(n) %% 7L + 1) / 4)),
+    weighted = fixture_householder(x[, 1:5] * fixture_sqrt((fixture_keys(n) %% 7L + 1) / 4)),
     ramp = fixture_householder(x[, 1:5] * (1 + seq_len(n) / 4096)),
-    repeated = fixture_householder(long[, 1:3] * sqrt(1 + sqrt(fixture_keys(4100L) %% 2050L + 2) / 64))
+    repeated = fixture_householder(
+      long[, 1:3] * fixture_sqrt(1 + fixture_sqrt(fixture_keys(4100L) %% 2050L + 2) / 64)
+    )
   )
 }
 

@@ -205,6 +205,27 @@ test_that("hex blocks keep the original digits, punctuation, references and exce
     expect_identical(out, fixture_hex())
 })
 
+# The values expected of the fixtures below must not depend on the C
+# library, whose sqrt() is a place off under R before 4.6 on Windows for
+# the first argument here (#627). The stand-ins are off for every one.
+test_that("the square roots of expected values are the nearest doubles, whatever sqrt() gives", {
+  x <- c(53898.25, fixture_keys() + 0.5)
+  expected <- fixture_sqrt(x)
+  expect_identical(
+    writeBin(expected[1L], raw(), endian = "big"),
+    as.raw(c(0x40, 0x6d, 0x05, 0x1e, 0x71, 0xdc, 0x63, 0x57))
+  )
+
+  for (scale in c(1 + 2^-52, 1 - 2^-53)) {
+    stand_in <- function(x) base::sqrt(x) * scale
+    expect_false(any(stand_in(x) == base::sqrt(x)))
+
+    off <- fixture_sqrt
+    environment(off) <- list2env(list(sqrt = stand_in), parent = environment(off))
+    expect_identical(off(x), expected)
+  }
+})
+
 check_fixture <- function(name, expected) {
   test_that(paste("restores", name), {
     for (out in read_fixture(name))
