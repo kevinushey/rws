@@ -1091,7 +1091,7 @@ test_that("an ALTREP vector with attributes is read as R's serialization writes 
   expect_true(is_altrep(out))
   expect_serialized_alike(out, data)
 
-  # an ALTREP class of this package, which makes up what is written of it
+  # an ALTREP class of the suite's, which makes up what is written of it
   fresh <- fresh_state(1:5)
   attr(fresh, "note") <- "a note"
   expect_true(is_altrep(fresh))

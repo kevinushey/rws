@@ -67,33 +67,3 @@ test_that("scopes put back what was set and unset what was not, last scope first
   expect_identical(Sys.getenv("RWS_HARNESS_SET"), "before")
   expect_true(is.na(Sys.getenv("RWS_HARNESS_UNSET", NA)))
 })
-
-test_that("R finds the suite's ALTREP classes only in a process that has made a vector of one", {
-  file <- tempfile()
-  on.exit(unlink(file))
-  # R writes the global environment by name: the process that reads the
-  # file hands its own to the class's Unserialize method.
-  saveRDS(list(fresh_state(1:3), changing_state(globalenv())), file)
-  expect_true(is_altrep(unserialize(serialize(fresh_state(1:3), NULL))))
-
-  # R loads the package that a stream names to look for a class, and makes
-  # an empty vector of a class that it does not find. changing_state's
-  # method would have set value[100] to -1.
-  in_fresh_session({
-    value <- as.double(1:200)
-    warnings <- character()
-    x <- withCallingHandlers(readRDS(file), warning = function(cnd) {
-      warnings <<- c(warnings, conditionMessage(cnd))
-      invokeRestart("muffleWarning")
-    })
-
-    stopifnot(
-      isNamespaceLoaded("rws"),
-      identical(x, list(integer(), integer())),
-      identical(value, as.double(1:200)),
-      length(warnings) == 2L,
-      grepl("fresh_state", warnings[1L], fixed = TRUE),
-      grepl("changing_state", warnings[2L], fixed = TRUE)
-    )
-  }, file)
-})

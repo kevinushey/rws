@@ -402,149 +402,6 @@ static SEXP r_rws_bare_object(void)
   return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
 }
 
-/*
- * An ALTREP integer vector that has R's serialization write an environment
- * with a copy of its elements in it. Both are made each time they are asked
- * for, and nothing refers to them once they have been written.
- */
-static R_altrep_class_t fresh_state_class;
-
-static SEXP fresh_state_serialized_state(SEXP x)
-{
-  SEXP env = PROTECT(rws_new_env(R_EmptyEnv, false, 0));
-  SEXP value = PROTECT(Rf_duplicate(R_altrep_data1(x)));
-  Rf_defineVar(Rf_install("value"), value, env);
-  UNPROTECT(2);
-
-  return env;
-}
-
-static SEXP fresh_state_unserialize(SEXP class, SEXP state)
-{
-  rws_binding binding;
-  rws_get_binding(Rf_install("value"), state, &binding);
-
-  return R_new_altrep(fresh_state_class, binding.value, R_NilValue);
-}
-
-static R_xlen_t fresh_state_length(SEXP x)
-{
-  return XLENGTH(R_altrep_data1(x));
-}
-
-static void* fresh_state_dataptr(SEXP x, Rboolean writeable)
-{
-  return INTEGER(R_altrep_data1(x));
-}
-
-static const void* fresh_state_dataptr_or_null(SEXP x)
-{
-  return INTEGER(R_altrep_data1(x));
-}
-
-static int fresh_state_elt(SEXP x, R_xlen_t i)
-{
-  return INTEGER(R_altrep_data1(x))[i];
-}
-
-static void init_fresh_state_class(DllInfo* dll)
-{
-  fresh_state_class = R_make_altinteger_class("fresh_state", "rws", dll);
-
-  R_set_altrep_Serialized_state_method(fresh_state_class, fresh_state_serialized_state);
-  R_set_altrep_Unserialize_method(fresh_state_class, fresh_state_unserialize);
-  R_set_altrep_Length_method(fresh_state_class, fresh_state_length);
-  R_set_altvec_Dataptr_method(fresh_state_class, fresh_state_dataptr);
-  R_set_altvec_Dataptr_or_null_method(fresh_state_class, fresh_state_dataptr_or_null);
-  R_set_altinteger_Elt_method(fresh_state_class, fresh_state_elt);
-}
-
-/*
- * An ALTREP integer vector of no elements whose state is an environment.
- * Its Unserialize method sets element 100 of the doubles in the variable
- * 'value' to -1: what a package's method could do to a vector that a load
- * has made and hands to it.
- */
-static R_altrep_class_t changing_state_class;
-
-static SEXP changing_state_serialized_state(SEXP x)
-{
-  return R_altrep_data1(x);
-}
-
-static SEXP changing_state_unserialize(SEXP class, SEXP state)
-{
-  rws_binding binding;
-  rws_get_binding(Rf_install("value"), state, &binding);
-  if (TYPEOF(binding.value) != REALSXP || XLENGTH(binding.value) < 100)
-    Rf_error("'value' must be at least 100 doubles");
-
-  REAL(binding.value)[99] = -1;
-
-  return R_new_altrep(changing_state_class, state, R_NilValue);
-}
-
-static R_xlen_t changing_state_length(SEXP x)
-{
-  return 0;
-}
-
-static void* changing_state_dataptr(SEXP x, Rboolean writeable)
-{
-  static int none;
-  return &none;
-}
-
-static void init_changing_state_class(DllInfo* dll)
-{
-  changing_state_class = R_make_altinteger_class("changing_state", "rws", dll);
-
-  R_set_altrep_Serialized_state_method(changing_state_class, changing_state_serialized_state);
-  R_set_altrep_Unserialize_method(changing_state_class, changing_state_unserialize);
-  R_set_altrep_Length_method(changing_state_class, changing_state_length);
-  R_set_altvec_Dataptr_method(changing_state_class, changing_state_dataptr);
-}
-
-/*
- * R registers a class under the package's name, and loads the package to
- * look for a class that a stream names. Were these two registered as the
- * package is loaded, R would run their Unserialize methods on what any
- * session with the package installed reads. They are registered when a
- * test first makes a vector of one.
- */
-static DllInfo* package_dll;
-static bool test_classes_registered;
-
-static void register_test_classes(void)
-{
-  if (test_classes_registered)
-    return;
-
-  init_fresh_state_class(package_dll);
-  init_changing_state_class(package_dll);
-  test_classes_registered = true;
-}
-
-static SEXP r_rws_fresh_state(SEXP x)
-{
-  if (TYPEOF(x) != INTSXP)
-    Rf_error("'x' must be an integer vector");
-
-  register_test_classes();
-
-  return R_new_altrep(fresh_state_class, x, R_NilValue);
-}
-
-static SEXP r_rws_changing_state(SEXP env)
-{
-  if (TYPEOF(env) != ENVSXP)
-    Rf_error("'env' must be an environment");
-
-  register_test_classes();
-
-  return R_new_altrep(changing_state_class, env, R_NilValue);
-}
-
 typedef struct borrowed_call {
   rws_writer writer;
   SEXP object;
@@ -1125,8 +982,6 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
-  { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
-  { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
@@ -1153,9 +1008,4 @@ attribute_visible void R_init_rws(DllInfo* dll)
   R_useDynamicSymbols(dll, FALSE);
 
   rws_init();
-
-  /* R can run this again without unloading the library in between, and
-     drops the methods of the classes that the library had registered. */
-  package_dll = dll;
-  test_classes_registered = false;
 }
