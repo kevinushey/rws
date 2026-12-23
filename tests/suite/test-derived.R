@@ -19,6 +19,7 @@ check_derived <- function(x, methods) {
   expect_identical(has_feature(bytes, "ratios"), any(methods == 10))
   expect_identical(has_feature(bytes, "recycled"), any(methods == 9))
   expect_identical(bytes, written_bytes(x, "compact"))
+  expect_false(has_feature(bytes, "missing_terms"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(methods))
   Sys.setenv(RWS_DERIVED = 1)
   expect_identical(rws_serialize(x, "fast"), fast)
