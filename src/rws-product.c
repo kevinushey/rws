@@ -384,12 +384,16 @@ static trial replays(
     sample = band;
   size_t screen = columns < SAMPLE_COLUMNS ? columns : SAMPLE_COLUMNS;
   size_t cost = SIZE_MAX;
-  if (rws_interrupt_noted())
-    return INTERRUPTED;
 
   for (int fused = 1; fused >= 0; fused--) {
     m->fused = fused != 0;
-    if (!exact[fused] || !same_rows(w, m, screen, data, 0, sample) || !same_rows(w, m, columns, data, 0, sample))
+    if (!exact[fused])
+      continue;
+
+    /* before each sample, which is up to a band as well */
+    if (rws_interrupt_noted())
+      return INTERRUPTED;
+    if (!same_rows(w, m, screen, data, 0, sample) || !same_rows(w, m, columns, data, 0, sample))
       continue;
 
     /* The terms and the hash, against the ordinary blocks. Neither

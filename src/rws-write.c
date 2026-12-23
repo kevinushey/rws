@@ -2588,8 +2588,9 @@ static bool holds_long_matrix(SEXP x)
 /* Whether such a list 'x' holds a double matrix of 'rows' rows beside a
    double vector with an element for each of its columns and each of
    'terms': scores beside their rotation, as prcomp() returns them, if a
-   matrix of 'rows' by 'terms' is what it was given. */
-static bool holds_product(SEXP x, R_xlen_t rows, R_xlen_t terms)
+   matrix of 'rows' by 'terms' is what it was given. Keep in step with
+   siblings() in rws-product.c. */
+static bool holds_product(rws_writer* w, SEXP x, R_xlen_t rows, R_xlen_t terms)
 {
   const SEXP* items = DATAPTR_RO(x);
   R_xlen_t n = XLENGTH(x);
@@ -2603,7 +2604,8 @@ static bool holds_product(SEXP x, R_xlen_t rows, R_xlen_t terms)
     for (R_xlen_t j = 0; j < i; j++) {
       SEXP factor = rws_plain_data(items[j]);
       if (factor != NULL && TYPEOF(factor) == REALSXP &&
-          (uint64_t) XLENGTH(factor) == (uint64_t) terms * (uint64_t) held_columns)
+          (uint64_t) XLENGTH(factor) == (uint64_t) terms * (uint64_t) held_columns &&
+          !rws_has_class_wrapper(w, items[j], true))
         return true;
     }
   }
@@ -2639,13 +2641,15 @@ static int compare_ranked(const void* a, const void* b)
  * the table's, does not write those columns first. Shadowed bindings of a
  * name rank as its visible one, and so stay together and in order.
  *
- * A matrix product takes its source from an earlier matrix (#644). With
- * 'products', a list that holds what could be the product of a matrix
- * whose name sorts after the list's goes right behind that matrix: 'pca'
- * comes before the 'x' that it was computed from. Nothing else moves.
+ * A matrix product takes its source from an earlier matrix (#644). Where
+ * the writer tries one, a list that holds what could be the product of a
+ * matrix whose name sorts after the list's goes right behind that matrix:
+ * 'pca' comes before the 'x' that it was computed from. Nothing else
+ * moves.
  */
-static SEXP tables_first(SEXP env, SEXP names, bool products)
+static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
 {
+  bool products = w->policy.try_products;
   R_xlen_t n = XLENGTH(names);
   SEXP space = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) (sizeof(ranked_name) + sizeof(R_xlen_t))));
   ranked_name* ranks = (ranked_name*) RAW(space);
@@ -2684,7 +2688,7 @@ static SEXP tables_first(SEXP env, SEXP names, bool products)
     R_xlen_t left = 0;
     for (R_xlen_t k = 0; k < n_holders; k++) {
       R_xlen_t i = holders[k];
-      if (!holds_product(ranks[i].value, rows, terms)) {
+      if (!holds_product(w, ranks[i].value, rows, terms)) {
         holders[left++] = i;
         continue;
       }
@@ -2741,7 +2745,7 @@ SEXP rws_workspace_names(SEXP env)
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
-  names = PROTECT(tables_first(env, names, w->policy.try_products));
+  names = PROTECT(tables_first(w, env, names));
   write_bindings(w, env, names, false);
   UNPROTECT(2);
 }
