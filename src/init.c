@@ -477,6 +477,19 @@ static SEXP r_rws_database(void)
   return pointer;
 }
 
+/* Leave the variable 'name' of 'env' with a cell that holds no value, as
+   only C code can. */
+static SEXP r_rws_unbind_cell(SEXP env, SEXP name)
+{
+  SEXP sym = Rf_installTrChar(STRING_ELT(name, 0));
+  SEXP cell = rws_binding_cell(sym, env, RWS_USE_FRAME_CELLS);
+  if (cell == NULL)
+    Rf_error("'%s' has no cell in 'env'", CHAR(PRINTNAME(sym)));
+
+  SETCAR(cell, rws_r.r_R_UnboundValue);
+  return R_NilValue;
+}
+
 /*
  * An ALTREP integer vector that has R's serialization write an environment
  * with a copy of its elements in it. Both are made each time they are asked
@@ -1177,6 +1190,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },
+  { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },

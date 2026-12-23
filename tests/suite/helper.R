@@ -124,6 +124,12 @@ database_env <- function() {
   as.environment("rws:database")
 }
 
+# Leave the variable 'name' of 'env' with a cell that holds no value, which
+# R code cannot do: ls() still lists it, and get() finds no such object.
+unbind_cell <- function(env, name) {
+  invisible(.Call(rws:::r_rws_unbind_cell, env, name))
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.

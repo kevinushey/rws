@@ -629,3 +629,28 @@ test_that("a user-defined database is refused as what it is", {
   expect_error(rws_write(db, file), refused)
   expect_false(file.exists(file))
 })
+
+test_that("a variable that C code left without a value is refused by name", {
+  refused <- "no binding for 'b'"
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  for (hash in c(FALSE, TRUE)) {
+    e <- new.env(hash = hash, parent = emptyenv())
+    e$a <- 1
+    e$b <- 2
+    e$c <- 3
+    unbind_cell(e, "b")
+
+    expect_error(rws_serialize(e), refused)
+    expect_error(rws_serialize(list(e)), refused)
+    expect_identical(class(tryCatch(rws_serialize(e), error = identity))[[1]], "rws_error")
+    expect_error(rws_save(file, e), refused)
+    expect_false(file.exists(file))
+  }
+
+  # in a frame that is written cell by cell
+  e <- evalq(environment(), pairlist(a = 1, b = 2, a = 3), globalenv())
+  unbind_cell(e, "b")
+  expect_error(rws_serialize(e), refused)
+})
