@@ -5,7 +5,8 @@
  * rws: fast, sharing-preserving serialization of R workspaces.
  *
  * The library has to be initialized before any other function here is
- * called: see rws_init().
+ * called: see rws_init(). The two that report the library's version are
+ * the exception to this and to the next paragraph: see rws_version().
  *
  * Every function here must be called from the thread running R, and signals
  * failure as an R error (a longjmp). Resources owned by the library (open
@@ -82,6 +83,22 @@ extern "C" {
 #define RWS_FORMAT_VERSION 1
 
 /*
+ * The macros above are fixed when a program is compiled: they describe
+ * this header. The library that the program runs with can be of another
+ * release, if it is a shared library or was built from other sources
+ * than this header. These two ask the library itself.
+ *
+ * Neither needs R. They can be called before the library is initialized
+ * and from any thread, and they signal no errors.
+ */
+
+/* The version of the library: major * 10000 + minor * 100 + patch. */
+RWS_EXPORT int rws_version(void);
+
+/* The newest on-disk format that the library reads and writes. */
+RWS_EXPORT int rws_format_version(void);
+
+/*
  * Values of rws_write_options.compress, the modes of the R functions'
  * compress argument. See ?rws_save in R for what each one tries.
  */
@@ -110,7 +127,8 @@ extern "C" {
  *   library, as long as the fields that the library does not have are
  *   zero. If one is not, the call is an R error: the caller asked for
  *   something that the library cannot do. The same goes for a flag that
- *   the library does not have.
+ *   the library does not have. rws_version() tells such a caller which
+ *   library it has before it asks.
  * - A 'size' that does not reach the end of 'size' itself is an R error,
  *   as for a structure that was only filled with zeros.
  *

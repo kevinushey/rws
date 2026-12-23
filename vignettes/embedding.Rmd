@@ -112,6 +112,14 @@ use an older library, unless it sets a field or a flag that the library
 doesn't have. The call then fails with an R error rather than ignoring
 the request.
 
+To learn which library your program runs with before it makes such a
+call, use `rws_version()`. It returns major × 10000 + minor × 100 +
+patch, so 300 for rws 0.3.0. `rws_format_version()` returns the newest
+file format that the library reads and writes. The `RWS_VERSION_` and
+`RWS_FORMAT_VERSION` macros describe the header your program was
+compiled with instead. Neither function needs R, so you can call both
+before `rws_init()`.
+
 ### Skip wrappers for one call
 
 To inspect a workspace without looking up or calling `unwrap` methods,

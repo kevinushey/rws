@@ -22,6 +22,16 @@ fn main() {
         return;
     }
 
+    // The library is built from the sources of this crate. R is not loaded.
+    let version = [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ]
+    .iter()
+    .fold(0, |version, part| version * 100 + part.parse::<i32>().unwrap());
+    assert_eq!(unsafe { rws_sys::rws_version() }, version);
+
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .arg("--early-read")
         .output()
@@ -204,9 +214,14 @@ mod unix {
 
         let bytes = (r.protect)(rws_serialize(object, &compressed));
         let size = (r.xlength)(bytes) as usize;
+        // the format is the tenth byte of a stream
+        let format = if size > 9 { c_int::from(*(r.raw)(bytes).add(9)) } else { -1 };
         let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size, std::ptr::null()));
         let same = (r.identical)(object, back, IDENTICAL_FLAGS) != 0;
         (r.unprotect)(2);
+        if format != rws_format_version() {
+            return Some("rws_format_version() is not the format that rws_serialize() wrote");
+        }
         if !same {
             return Some("an object is not as it was after rws_serialize() and rws_unserialize()");
         }
