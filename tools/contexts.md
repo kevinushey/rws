@@ -64,6 +64,7 @@ This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer
 skips data tables, active row maps, ALTREP columns, class wrappers
 and columns with attributes more complex than plain character vectors.
+It also skips tables that R has wrapped to change their attributes.
 Set `RWS_COLUMN_ORDER=0` to disable both trials. Disabling contexts
 also disables them.
 
