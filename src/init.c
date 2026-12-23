@@ -443,9 +443,19 @@ static SEXP database_assign(const char* name, SEXP value, database_table* table)
   return value;
 }
 
+/* How often the database was asked for its variables, which attach() and
+   detach() do, and a save that is refused does not. */
+static int database_listings;
+
 static SEXP database_objects(database_table* table)
 {
+  database_listings++;
   return Rf_allocVector(STRSXP, 0);
+}
+
+static SEXP r_rws_database_listings(void)
+{
+  return Rf_ScalarInteger(database_listings);
 }
 
 static Rboolean database_can_cache(const char* name, database_table* table)
@@ -1190,6 +1200,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
   { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },
+  { "r_rws_database_listings", (DL_FUNC) &r_rws_database_listings, 0 },
   { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },

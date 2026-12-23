@@ -619,14 +619,31 @@ test_that("a user-defined database is refused as what it is", {
     expect_identical(class(tryCatch(rws_serialize(x), error = identity))[[1]], "rws_error")
   }
 
-  # as a variable of a workspace, and as the workspace
+  # as a variable of a workspace, and as the workspace, which is not
+  # asked for its variables first
   file <- tempfile()
   on.exit(unlink(file))
   holder <- new.env()
   holder$db <- db
+  listings <- .Call(rws:::r_rws_database_listings)
   expect_error(rws_save(file, holder), refused)
   expect_error(rws_save(file, db), refused)
+  expect_error(rws_save(file, db, force = FALSE), refused)
   expect_error(rws_write(db, file), refused)
+  expect_false(file.exists(file))
+  expect_identical(.Call(rws:::r_rws_database_listings), listings)
+  expect_identical(ls(db), character())
+  expect_identical(.Call(rws:::r_rws_database_listings), listings + 1L)
+})
+
+test_that("a user-defined database is refused as a workspace without HASHTAB", {
+  .Call(rws:::r_rws_hide_internals, "HASHTAB")
+  on.exit(.Call(rws:::r_rws_restore_internals, "HASHTAB"))
+
+  # under an R that needs HASHTAB, this is the test above once more
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  expect_error(rws_save(file, database_env()), "cannot save a user-defined database environment")
   expect_false(file.exists(file))
 })
 

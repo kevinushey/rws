@@ -2560,8 +2560,20 @@ static SEXP tables_first(SEXP env, SEXP names)
   return ordered;
 }
 
+/* The variables of a user-defined database are not in the environment,
+   and what R's serialize() writes of one cannot be used once it is read:
+   the table that finds them does not come back. */
+static void refuse_database(SEXP env)
+{
+  if (rws_env_is_database(env))
+    rws_error("rws: cannot save a user-defined database environment");
+}
+
 SEXP rws_workspace_names(SEXP env)
 {
+  /* before the database is asked for its variables */
+  refuse_database(env);
+
   /* A workspace restores named variables into an existing environment.
      A hashed one has no frame. Under an R without FRAME, R_lsInternal3()
      below fails on an unnamed binding instead, as save() does. */
@@ -2573,20 +2585,10 @@ SEXP rws_workspace_names(SEXP env)
   return R_lsInternal3(env, TRUE, TRUE);
 }
 
-/* The variables of a user-defined database are not in the environment,
-   and what R's serialize() writes of one cannot be used once it is read:
-   the table that finds them does not come back. */
-static void refuse_database(SEXP env)
-{
-  if (rws_env_is_database(env))
-    rws_error("rws: cannot save a user-defined database environment");
-}
-
 /* In the order of their names, which is the order load() and rws_load()
    return them in, except that tables_first() moves long tables ahead. */
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
-  refuse_database(env);
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(env, names));
   write_bindings(w, env, names, false);
