@@ -138,6 +138,12 @@
 #' held by one, its data can be written once for each of the two, which
 #' then come back with equal data that they do not share.
 #'
+#' R keeps sixteen flag bits in every object, and [serialize()] writes
+#' nearly all of them as they are. rws writes the ones that R gives a
+#' meaning, such as the S4 bit, a locked or active binding and the state
+#' of a promise. Any other bit, which only C code can have set, is not
+#' kept.
+#'
 #' R's serialization writes the global environment, and any other that R
 #' knows by name, as that name. Suppose `envir` is such an environment and
 #' compiled code contains a function whose environment is `envir`, rather
