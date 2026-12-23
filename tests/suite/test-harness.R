@@ -67,3 +67,11 @@ test_that("scopes put back what was set and unset what was not, last scope first
   expect_identical(Sys.getenv("RWS_HARNESS_SET"), "before")
   expect_true(is.na(Sys.getenv("RWS_HARNESS_UNSET", NA)))
 })
+
+test_that("the package has none of the routines of the suite's own library", {
+  package <- names(getDLLRegisteredRoutines("rws")$.Call)
+  expect_true(length(package) > 0L)
+
+  # a routine that needs nothing of rws is in suite/helper.c, and not both
+  expect_identical(intersect(sub("^r_rws_", "", package), names(native_routines())), character())
+})

@@ -1472,6 +1472,45 @@ static int qr_poll_fails(void)
   return failed;
 }
 
+/* The trial of a fit ends when it sees an interrupt as well, and the fit
+   is written without a replay. With the trial of its QR matrix off,
+   nothing else brings the write of a fit this small to look. */
+static int fit_poll_fails(void)
+{
+  set_switch("RWS_QR", "0");
+  SEXP x = PROTECT(evaluate(
+    "local({ k <- seq_len(4000L); y <- (k %% 97L) / 8; "
+    "c(stats::lm.fit(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100), y), list(y = y)) })",
+    R_BaseEnv
+  ));
+  rws_write_options compact = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_COMPACT };
+  SEXP replayed = PROTECT(rws_serialize(x, &compact));
+  /* a machine whose steps do not round as they should runs no trial */
+  if (!(header_features(replayed) >> 51 & 1)) {
+    set_switch("RWS_QR", NULL);
+    UNPROTECT(2);
+    return 0;
+  }
+
+  SEXP effects = VECTOR_ELT(x, 2);
+  event_target = effects;
+  event_called = 0;
+  start_hook(change_double);
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  stop_hook();
+  event_target = R_NilValue;
+  set_switch("RWS_QR", NULL);
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+  int failed = !event_called || (header_features(bytes) >> 51 & 1) ||
+    memcmp(REAL(VECTOR_ELT(out, 2)), REAL(effects), (size_t) XLENGTH(effects) * sizeof(double)) != 0;
+  if (failed)
+    printf("FAILED: an interrupt was not taken where it ended the trial of a fit\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
 static void round_down_at_look(void)
 {
@@ -1596,6 +1635,7 @@ static int poll_fails(void)
   failed |= qr_rounding_fails();
   failed |= coded_read_poll_fails();
   failed |= qr_poll_fails();
+  failed |= fit_poll_fails();
 
   evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
   UNPROTECT(1);

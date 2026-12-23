@@ -262,7 +262,7 @@ test_that("S4 generics round-trip", {
 })
 
 test_that("objects without the S4 bit round-trip", {
-  x <- .Call(rws:::r_rws_bare_object)
+  x <- bare_object()
   attr(x, "class") <- "custom"
   attr(x, "field") <- 1:3
 
@@ -303,18 +303,18 @@ test_that("R6 objects round-trip and share their methods", {
 })
 
 test_that("external pointers are read as null pointers", {
-  ptr <- .Call(rws:::r_rws_new_extptr, quote(tag), list(1, "a"))
+  ptr <- new_extptr(quote(tag), list(1, "a"))
   class(ptr) <- "handle"
-  expect_false(.Call(rws:::r_rws_extptr_is_null, ptr))
+  expect_false(extptr_is_null(ptr))
 
   out <- roundtrip(ptr)
   expect_identical(typeof(out), "externalptr")
   expect_identical(class(out), "handle")
-  expect_true(.Call(rws:::r_rws_extptr_is_null, out))
+  expect_true(extptr_is_null(out))
 })
 
 test_that("weak references round-trip", {
-  ref <- .Call(rws:::r_rws_new_weakref, new.env(parent = emptyenv()), 1)
+  ref <- new_weakref(new.env(parent = emptyenv()), 1)
   out <- roundtrip(list(ref, ref))
   expect_identical(typeof(out[[1]]), "weakref")
   expect_true(same_object(out[[1]], out[[2]]))

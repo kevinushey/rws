@@ -75,10 +75,10 @@ In the list that `lm()` returns, `residuals` and `effects` come before
 elements it has read, so the writer puts every element that the vectors
 follow from ahead of them, with the marker that a data frame's moved
 columns have ([feature bit 49](contexts.md#choosing-a-column-order)):
-the elements from the first of those to the end, then the ones from the
-earlier of the two vectors up to there. The list comes back in its own
-order. `RWS_COLUMN_ORDER=0` does not turn this off, and `RWS_FIT=0`
-does.
+the elements from the first of those to the last of them, then the ones
+from the earlier of the two vectors up to there. What follows the last
+of them stays where it is. The list comes back in its own order.
+`RWS_COLUMN_ORDER=0` does not turn this off, and `RWS_FIT=0` does.
 
 ## Stream layout
 
@@ -108,6 +108,11 @@ the type and length it needs that is no ALTREP object, which is how a
 writer's vectors are read. It looks for an interrupt after each vector.
 As for a QR matrix, the vector has a hash of its own: a reader whose
 arithmetic gives another vector refuses it rather than return it.
+
+The writer's trial looks at the flags that R notes an interrupt in
+before each step. One ends the trial: the writer takes it there, and the
+fit is written without a replay if R code that handles it resumes the
+save.
 
 ## What a reader has when it computes
 
@@ -176,6 +181,18 @@ compared. Three things can come between them.
   list that is still being written.
 - A vector of the fit that the workspace holds by itself too, and that
   went out before the fit, is a reference in the fit and no replay.
+- The elements that go ahead of the vectors are read ahead of them. A
+  data frame's columns are moved only if nothing in them can run other
+  code while the table is read; the elements of a fit are whatever the
+  fit has, `terms` and its environment among them. If one of them is
+  handed to other code by a reader (see above), and that code reaches
+  the fit it is in and looks at it, it finds the fit without the vectors
+  and the elements between them, where a read in the fit's own order
+  would have had them. The writer learns of the hand-over when it writes
+  the element, after the order is in the file: the vectors then go out
+  as they are, in the other order all the same. No object tried does
+  this. Ruling it out would take a look through all that such an
+  element leads to, environments included, before the trial.
 - R before 4.0 keeps the `effects` and `residuals` of an `lm()` without
   weights as ALTREP wrappers of the vectors it computed: `lm.fit()`
   copies a named response for each, and a shallow copy of a wrapper is a

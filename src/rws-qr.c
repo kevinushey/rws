@@ -2994,8 +2994,11 @@ static bool fit_same(const double* x, const double* stored, size_t n)
  *
  * A step of the second loop leaves nothing that is stored: the steps after
  * it change its row too. Its scalar is the dot product.
+ *
+ * An interrupt ends the trial with nothing found, as it ends that of a QR
+ * matrix: see interrupted().
  */
-static unsigned fit_try(const fit_trial* f, bool fused, double* t)
+static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interrupted)
 {
   step_loops loops;
   if (!exact_loops(fused, &loops))
@@ -3011,8 +3014,10 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t)
     t[j] = 0;
     if (m->aux[j] == 0)
       continue;
-    if (rws_interrupt_noted())
+    if (rws_interrupt_noted()) {
+      *interrupted = true;
       return 0;
+    }
 
     double want = fit_scalar(x, m, j, n, dot);
     t[j] = want;
@@ -3042,8 +3047,10 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t)
     back[j] = 0;
     if (m->aux[j] == 0)
       continue;
-    if (rws_interrupt_noted())
-      return found;
+    if (rws_interrupt_noted()) {
+      *interrupted = true;
+      return 0;
+    }
 
     back[j] = fit_scalar(x, m, j, n, dot);
     fit_step(x, m, j, back[j], j, n, loops);
@@ -3099,11 +3106,12 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
 
   unsigned wanted = (effects != NULL ? RWS_FIT_HAS_EFFECTS : 0u) | (residuals != NULL ? RWS_FIT_HAS_RESIDUALS : 0u);
   unsigned best = 0;
+  bool interrupted = false;
   double other[2 * RWS_QR_MAX_COLUMNS];
-  for (int way = 0; way < 2 && best != wanted; way++) {
+  for (int way = 0; way < 2 && best != wanted && !interrupted; way++) {
     bool fused = way == 0 ? first : !first;
     double* t = best == 0 ? scalars : other;
-    unsigned found = fit_try(&f, fused, t);
+    unsigned found = fit_try(&f, fused, t, &interrupted);
     if (fit_count(found) <= fit_count(best))
       continue;
 
@@ -3111,6 +3119,14 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
     fit->fused = fused;
     if (t != scalars)
       memcpy(scalars, t, 2 * k * sizeof(double));
+  }
+
+  /* The fit is written without a replay, by a write that may not come
+     to look for the interrupt by itself: a small fit takes it here. R
+     code that handles it can change what the trial went by. */
+  if (interrupted) {
+    rws_writer_poll(w);
+    return 0;
   }
   return best;
 }

@@ -420,6 +420,17 @@ static inline bool rws_utf8_locale(void)
 bool rws_interrupt_requested(void);
 void rws_take_interrupt(void);
 
+/*
+ * Have R leave an interrupt noted, as its BEGIN_SUSPEND_INTERRUPTS does,
+ * until rws_resume_interrupts() is given what this returned. R takes one
+ * that is noted when a collection ends, so without this any allocation of
+ * R's can run the R code that handles it. An error in between needs no
+ * call: R puts its flag back as it was in the context it jumps to. Under an
+ * R whose flags rws cannot find, neither does anything.
+ */
+unsigned char rws_suspend_interrupts(void);
+void rws_resume_interrupts(unsigned char suspended);
+
 /* Whether the flags say that an interrupt is waiting to be taken, for code
    that cannot have R code run where it looks: never, under an R whose
    flags rws cannot find. */
