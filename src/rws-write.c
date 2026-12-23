@@ -2573,10 +2573,20 @@ SEXP rws_workspace_names(SEXP env)
   return R_lsInternal3(env, TRUE, TRUE);
 }
 
+/* The variables of a user-defined database are not in the environment,
+   and what R's serialize() writes of one cannot be used once it is read:
+   the table that finds them does not come back. */
+static void refuse_database(SEXP env)
+{
+  if (rws_env_is_database(env))
+    rws_error("rws: cannot save a user-defined database environment");
+}
+
 /* In the order of their names, which is the order load() and rws_load()
    return them in, except that tables_first() moves long tables ahead. */
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
+  refuse_database(env);
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(env, names));
   write_bindings(w, env, names, false);
@@ -2659,6 +2669,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
 
 static void write_env(rws_writer* w, SEXP x, uint8_t tag)
 {
+  refuse_database(x);
   rws_put_u8(w, tag);
   write_item(w, rws_env_parent(x), false);
   if (write_postorder_marker(w, x, true))

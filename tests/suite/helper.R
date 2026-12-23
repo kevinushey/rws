@@ -115,6 +115,15 @@ unexpanded_sequence <- function(x) {
   is_altrep(x) && grepl("(compact)", capture.output(.Internal(inspect(x)))[1L], fixed = TRUE)
 }
 
+# An environment that is a user-defined database with no variables: what
+# attach() makes of a table of functions that C code gives it.
+database_env <- function() {
+  attach(.Call(rws:::r_rws_database), name = "rws:database", warn.conflicts = FALSE)
+  on.exit(detach("rws:database"))
+
+  as.environment("rws:database")
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.

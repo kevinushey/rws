@@ -603,3 +603,29 @@ test_that("an environment that is made like a namespace is written as one", {
   expect_false(isNamespace(delayed))
   expect_false(same_object(roundtrip(delayed), asNamespace("stats")))
 })
+
+test_that("a user-defined database is refused as what it is", {
+  db <- database_env()
+  expect_identical(class(db), "UserDefinedDatabase")
+  refused <- "cannot save a user-defined database environment"
+
+  # itself, in a list, as the parent of an environment and as the
+  # environment of a function
+  child <- new.env(parent = db)
+  fn <- function() NULL
+  environment(fn) <- db
+  for (x in list(db, list(1, db), child, fn)) {
+    expect_error(rws_serialize(x), refused)
+    expect_identical(class(tryCatch(rws_serialize(x), error = identity))[[1]], "rws_error")
+  }
+
+  # as a variable of a workspace, and as the workspace
+  file <- tempfile()
+  on.exit(unlink(file))
+  holder <- new.env()
+  holder$db <- db
+  expect_error(rws_save(file, holder), refused)
+  expect_error(rws_save(file, db), refused)
+  expect_error(rws_write(db, file), refused)
+  expect_false(file.exists(file))
+})

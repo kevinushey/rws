@@ -403,6 +403,81 @@ static SEXP r_rws_bare_object(void)
 }
 
 /*
+ * R's R_ObjectTable, the functions that find the variables of a
+ * user-defined database. R_ext/Callbacks.h declares it up to R 4.5, and
+ * R_ext/ObjectTable.h does from then on.
+ */
+typedef struct database_table database_table;
+struct database_table {
+  int type;
+  char** cached_names;
+  Rboolean active;
+  Rboolean (*exists)(const char* name, Rboolean* can_cache, database_table* table);
+  SEXP (*get)(const char* name, Rboolean* can_cache, database_table* table);
+  int (*remove)(const char* name, database_table* table);
+  SEXP (*assign)(const char* name, SEXP value, database_table* table);
+  SEXP (*objects)(database_table* table);
+  Rboolean (*can_cache)(const char* name, database_table* table);
+  void (*on_detach)(database_table* table);
+  void (*on_attach)(database_table* table);
+  void* private_data;
+};
+
+static Rboolean database_exists(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return FALSE;
+}
+
+static SEXP database_get(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return rws_r.r_R_UnboundValue;
+}
+
+static int database_remove(const char* name, database_table* table)
+{
+  return 0;
+}
+
+static SEXP database_assign(const char* name, SEXP value, database_table* table)
+{
+  return value;
+}
+
+static SEXP database_objects(database_table* table)
+{
+  return Rf_allocVector(STRSXP, 0);
+}
+
+static Rboolean database_can_cache(const char* name, database_table* table)
+{
+  return FALSE;
+}
+
+/* What attach() makes a user-defined database of: one with no variables. */
+static SEXP r_rws_database(void)
+{
+  static database_table table = {
+    0,
+    NULL,
+    TRUE,
+    database_exists,
+    database_get,
+    database_remove,
+    database_assign,
+    database_objects,
+    database_can_cache,
+    NULL,
+    NULL,
+    NULL
+  };
+
+  SEXP pointer = PROTECT(R_MakeExternalPtr(&table, R_NilValue, R_NilValue));
+  Rf_setAttrib(pointer, R_ClassSymbol, Rf_mkString("UserDefinedDatabase"));
+  UNPROTECT(1);
+  return pointer;
+}
+
+/*
  * An ALTREP integer vector that has R's serialization write an environment
  * with a copy of its elements in it. Both are made each time they are asked
  * for, and nothing refers to them once they have been written.
@@ -1101,6 +1176,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
+  { "r_rws_database", (DL_FUNC) &r_rws_database, 0 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
