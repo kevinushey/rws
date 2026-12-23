@@ -1145,6 +1145,9 @@ test_that("a reader keeps the product and the scales of a QR matrix for one vect
 })
 
 test_that("the exponential that a reader computes is the correctly rounded one", {
+  # its steps are those of doubles, which a build that computes in more
+  # places does not take, and such a build computes no vector with it
+  skip_if_not(packs_decimals())
   # arguments for which the C library of macOS 26 on arm64 is a place off,
   # then others, each with the nearest double to its exponential
   cases <- c(
@@ -1189,7 +1192,7 @@ test_that("the exponential that a reader computes is the correctly rounded one",
   ours <- .Call(rws:::r_rws_exp, x)
   expect_lt(max(abs(ours / exp(x) - 1)), 2.5e-16)
   expect_lt(mean(ours != exp(x)), 0.02)
-  expect_true(.Call(rws:::r_rws_exp_exact) || !packs_decimals() || !replays_qr())
+  expect_true(.Call(rws:::r_rws_exp_exact) || !replays_qr())
 })
 
 test_that("a processor without FMA instructions writes and reads the same vectors", {
