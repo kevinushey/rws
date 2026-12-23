@@ -10,29 +10,22 @@ void rws_encode_header(uint8_t* bytes, const rws_writer* w)
   memcpy(bytes + RWS_BITMAP_OFFSET, &features, RWS_BITMAP_BYTES);
 }
 
-/* The length is bounded by one byte. Check every required bit, including
-   those beyond this build's feature word, before reading the encoding. */
-static rws_features read_bitmap(rws_reader* r)
+/* The length is bounded by one byte. */
+static rws_features read_bitmap(rws_reader* r, unsigned* beyond)
 {
   size_t n = rws_get_u8(r);
   const uint8_t* bytes = rws_get_span(r, n);
   rws_features features = 0;
-  for (size_t i = sizeof(features); i < n; i++) {
-    if (bytes[i]) {
-      rws_unsupported(
-        "rws: input has format version %u with unsupported features in bitmap byte %u",
-        (unsigned) RWS_FORMAT_VERSION,
-        (unsigned) i + 1
-      );
-    }
+  *beyond = 0;
+  for (size_t i = sizeof(features); i < n && *beyond == 0; i++) {
+    if (bytes[i])
+      *beyond = (unsigned) i + 1;
   }
   memcpy(&features, bytes, n < sizeof(features) ? n : sizeof(features));
   return features;
 }
 
-/* Validate the requirements before initializing a decoder or restoring
-   any bindings. */
-rws_header rws_decode_header(rws_reader* r)
+rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond)
 {
   uint8_t bytes[RWS_VERSION_OFFSET + 1];
   rws_get_bytes(r, bytes, sizeof(bytes));
@@ -48,18 +41,36 @@ rws_header rws_decode_header(rws_reader* r)
     );
   }
 
-  uint8_t content = bytes[RWS_CONTENT_OFFSET];
-  if (content != RWS_CONTENT_WORKSPACE && content != RWS_CONTENT_OBJECT)
+  *content = bytes[RWS_CONTENT_OFFSET];
+  if (*content != RWS_CONTENT_WORKSPACE && *content != RWS_CONTENT_OBJECT)
     rws_corrupt("unknown content type");
 
-  rws_features features = read_bitmap(r);
+  return read_bitmap(r, beyond);
+}
+
+/* Validate the requirements before initializing a decoder or restoring
+   any bindings. Check every required bit, including those beyond this
+   build's feature word, before reading the encoding. */
+rws_header rws_decode_header(rws_reader* r)
+{
+  uint8_t content;
+  unsigned beyond;
+  rws_features features = rws_scan_header(r, &content, &beyond);
+  if (beyond != 0) {
+    rws_unsupported(
+      "rws: input has format version %u with unsupported features in bitmap byte %u",
+      (unsigned) RWS_FORMAT_VERSION,
+      beyond
+    );
+  }
+
   uint8_t flags = (uint8_t) features;
   rws_features extensions = features & ~UINT64_C(0xff);
   rws_features unknown = features & ~RWS_KNOWN_FEATURES;
   if (unknown) {
     rws_unsupported(
       "rws: input has format version %u with unsupported extensions 0x%08llx",
-      version,
+      (unsigned) RWS_FORMAT_VERSION,
       (unsigned long long) unknown
     );
   }

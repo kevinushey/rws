@@ -208,6 +208,32 @@ library, or from calling it before that, are plain R errors. The
 [public header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 has the details under "Errors".
 
+### Describe a file before loading it
+
+`rws_info()` reads the header of a file and reports what it says:
+whether the file holds a workspace or a single object, whether it is
+compressed, and which versions of rws and R wrote it. It restores no
+objects and runs no R code.
+
+```c
+rws_file_info info = RWS_FILE_INFO_INIT;
+rws_info("workspace.rws", &info);
+if (info.content == RWS_INFO_WORKSPACE)
+  rws_load("workspace.rws", target);
+```
+
+What `rws_info()` reports depends on the file alone, not on what your
+build of the library can read. A file written by a later release can
+require a feature that your build lacks. `rws_info()` describes it like
+any other file, and loading it fails before any binding is assigned.
+`rws_info()` also does not check the rest of the file, so a file that
+it describes can still fail to load.
+
+Start from `RWS_FILE_INFO_INIT`, which records the size of the
+structure. A later release can add fields at its end, and the library
+writes no further than the size it is given. In R, `rws_info()` returns
+the same fields as a list.
+
 ### Load R at run time
 
 The library itself includes none of R's headers and links against

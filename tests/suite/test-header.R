@@ -80,13 +80,6 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features(large, "blocks", "large_contexts", "contexts")
 })
 
-# Replace just the length-prefixed bitmap. The versions of the writer
-# begin immediately after it, even when the bitmap exceeds a machine word.
-# The digest covers the bitmap, so the stream gets a new one.
-with_bitmap <- function(bytes, bits) {
-  redigest(c(bytes[1:10], as.raw(length(bits)), bits, bytes[-seq_len(bitmap_end(bytes))]))
-}
-
 test_that("the header separates the version from a variable-length feature bitmap", {
   file <- tempfile()
   on.exit(unlink(file))

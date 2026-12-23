@@ -567,3 +567,72 @@ SEXP rws_unserialize(const void* data, size_t size, const rws_read_options* opti
   rws_require_init();
   return read_from(NULL, NULL, data, size, options);
 }
+
+/* A field added to rws_file_info has to leave it without padding: a caller
+   with a shorter structure is given a prefix of this one, byte for byte. */
+typedef char rws_file_info_has_no_padding[
+  sizeof(rws_file_info) == sizeof(unsigned) + 9 * sizeof(int) + RWS_ENCODING_MAX + 1 ? 1 : -1
+];
+
+typedef struct info_call {
+  rws_reader reader;
+  const char* path;
+  rws_file_info info;
+} info_call;
+
+static SEXP info_body(void* data)
+{
+  info_call* call = data;
+  rws_reader* r = &call->reader;
+  rws_file_info* info = &call->info;
+
+  rws_reader_open_file(r, call->path);
+
+  /* without judging whether this build has the features: what is
+     reported is the file's, whoever asks */
+  uint8_t content;
+  unsigned beyond;
+  rws_features features = rws_scan_header(r, &content, &beyond);
+  uint8_t versions[RWS_WRITER_BYTES];
+  rws_read_writer(r, (uint8_t) features, versions);
+
+  /* rws_scan_header() stops at any other */
+  info->format = RWS_FORMAT_VERSION;
+  info->content = content == RWS_CONTENT_WORKSPACE ? RWS_INFO_WORKSPACE : RWS_INFO_OBJECT;
+  info->compressed = (features & RWS_HEADER_BLOCKS) != 0;
+  for (int i = 0; i < 3; i++) {
+    info->rws_version[i] = versions[i];
+    info->r_version[i] = versions[3 + i];
+  }
+  memcpy(info->encoding, r->encoding, sizeof(info->encoding));
+
+  return R_NilValue;
+}
+
+static void info_cleanup(void* data, Rboolean jump)
+{
+  info_call* call = data;
+  rws_reader_close(&call->reader);
+}
+
+void rws_info(const char* path, rws_file_info* info)
+{
+  rws_require_init();
+  check_path(path);
+  if (info == NULL)
+    rws_error("rws: info must not be NULL");
+
+  unsigned size = info->size;
+  if (size < sizeof(size))
+    rws_error("rws: the size of the file info is not set: see rws_file_info in rws.h");
+
+  info_call call;
+  memset(&call, 0, sizeof(call));
+  call.path = path;
+  R_UnwindProtect(info_body, &call, info_cleanup, &call, NULL);
+
+  /* zeros in what a longer structure has past the end of this one */
+  call.info.size = size;
+  memset(info, 0, size);
+  memcpy(info, &call.info, size < sizeof(call.info) ? size : sizeof(call.info));
+}

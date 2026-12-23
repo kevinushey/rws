@@ -290,6 +290,13 @@ redigest <- function(bytes) {
   with_digest(without_digest(bytes))
 }
 
+# Replace just the length-prefixed bitmap. The versions of the writer
+# begin immediately after it, even when the bitmap exceeds a machine word.
+# The digest covers the bitmap, so the stream gets a new one.
+with_bitmap <- function(bytes, bits) {
+  redigest(c(bytes[1:10], as.raw(length(bits)), bits, bytes[-seq_len(bitmap_end(bytes))]))
+}
+
 # The versions of rws and R that wrote a stream follow its bitmap, after
 # their length.
 writer_end <- function(bytes) {

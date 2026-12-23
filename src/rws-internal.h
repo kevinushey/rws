@@ -1509,6 +1509,15 @@ typedef struct rws_reader {
 /* ---- stream and block format ---- */
 
 void rws_encode_header(uint8_t* bytes, const rws_writer* w);
+
+/*
+ * The content byte and the required features of a stream of a format
+ * version that this build reads, whether or not it has the features.
+ * 'beyond' is set to the position, from one, of the first byte of the
+ * bitmap past this build's feature word that requires anything, or to
+ * zero.
+ */
+rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond);
 rws_header rws_decode_header(rws_reader* r);
 
 bool rws_raw_fill(rws_reader* r, size_t n);
@@ -1652,6 +1661,10 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 void rws_read_pins(rws_reader* r);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
+/* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and
+   with RWS_HEADER_ENCODING in 'flags' the name of its encoding, which goes
+   to r->encoding. */
+void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions);
 uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
 /* A workspace is read in full and the end marker checked before any of

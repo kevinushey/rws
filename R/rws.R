@@ -447,6 +447,63 @@ rws_unserialize <- function(bytes, unwrap = TRUE) {
   .Call(r_rws_unserialize, bytes, unwrap)
 }
 
+#' Describe a file without loading it
+#'
+#' `rws_info()` reports what the header of a file says about it: what the
+#' file holds and how it was written. The file is one written by
+#' [rws_save()] or [rws_write()].
+#'
+#' Only the start of the file is read. `rws_info()` restores no objects,
+#' loads no packages and runs no code. It also does not check the rest of
+#' the file: a file that was damaged or cut short after its header is
+#' described as if it were whole, and fails when it is loaded.
+#'
+#' The result depends on the file alone, not on what this version of rws
+#' can read. A file that requires a feature this version lacks, as one
+#' written by a later version can, is described like any other, and fails
+#' when it is loaded.
+#'
+#' A file that rws did not write is an `rws_corrupt_error`. A file in a
+#' format version whose header this version of rws does not know is an
+#' `rws_unsupported_error`, which names the version. See "Errors" in
+#' [rws_save()].
+#'
+#' @param file The path of the file to describe.
+#'
+#' @return A list with these elements:
+#' \describe{
+#'   \item{`content`}{`"workspace"` for a file written by [rws_save()], or
+#'     `"object"` for one written by [rws_write()].}
+#'   \item{`format`}{The version of the file format, an integer.}
+#'   \item{`compressed`}{Whether the file was written with compression.
+#'     The file does not record which mode.}
+#'   \item{`rws_version`}{The version of rws that wrote the file, of the
+#'     class that [packageVersion()] returns.}
+#'   \item{`r_version`}{The version of R that wrote the file, of the class
+#'     that [getRversion()] returns.}
+#'   \item{`encoding`}{The name of the native encoding of the session that
+#'     wrote the file, or `NA` if the file does not record one.}
+#' }
+#'
+#' @seealso "Format compatibility" in [rws_save()].
+#'
+#' @examples
+#' file <- tempfile(fileext = ".rws")
+#' rws_write(mtcars, file)
+#'
+#' info <- rws_info(file)
+#' info$content
+#' info$r_version >= "4.0.0"
+#' unlink(file)
+#'
+#' @export
+rws_info <- function(file = "workspace.rws") {
+  info <- .Call(r_rws_info, rws_path(file))
+  info$rws_version <- package_version(paste(info$rws_version, collapse = "."))
+  info$r_version <- R_system_version(paste(info$r_version, collapse = "."))
+  info
+}
+
 rws_path <- function(file) {
   if (!is.character(file) || length(file) != 1L || is.na(file))
     stop("'file' must be a single string")

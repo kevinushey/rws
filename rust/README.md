@@ -106,6 +106,11 @@ doesn't have. A field left at zero is always accepted.
   and its newest file format. They don't use R, so you can call them
   before initialization, from any thread, and without catching R errors.
 
+`rws_info` describes a file from its header without loading it: what it
+holds, whether it is compressed and which versions of rws and R wrote it.
+Start from `rws_file_info::default()`, which records the size of the
+structure.
+
 Use `rws_write` and `rws_read` for single objects, or `rws_serialize` and
 `rws_unserialize` to work in memory. Set `committed` in the options of
 `rws_save` or `rws_write` to learn whether the file was replaced before

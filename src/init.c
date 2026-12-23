@@ -88,6 +88,33 @@ static SEXP r_rws_serialize(SEXP object, SEXP compress, SEXP wrap)
   return rws_write_to(object, NULL, as_compression(compress), false, write_flags(wrap), NULL);
 }
 
+/* The versions are integers here: rws_info() in R gives them R's classes. */
+static SEXP r_rws_info(SEXP path)
+{
+  rws_file_info info = RWS_FILE_INFO_INIT;
+  rws_info(as_path(path), &info);
+
+  const char* names[] = { "content", "format", "compressed", "rws_version", "r_version", "encoding", "" };
+  SEXP result = PROTECT(Rf_mkNamed(VECSXP, names));
+  SET_VECTOR_ELT(result, 0, Rf_mkString(info.content == RWS_INFO_WORKSPACE ? "workspace" : "object"));
+  SET_VECTOR_ELT(result, 1, Rf_ScalarInteger(info.format));
+  SET_VECTOR_ELT(result, 2, Rf_ScalarLogical(info.compressed != 0));
+
+  SEXP rws_version = Rf_allocVector(INTSXP, 3);
+  SET_VECTOR_ELT(result, 3, rws_version);
+  SEXP r_version = Rf_allocVector(INTSXP, 3);
+  SET_VECTOR_ELT(result, 4, r_version);
+  for (int i = 0; i < 3; i++) {
+    INTEGER(rws_version)[i] = info.rws_version[i];
+    INTEGER(r_version)[i] = info.r_version[i];
+  }
+
+  SET_VECTOR_ELT(result, 5, info.encoding[0] != '\0' ? Rf_mkString(info.encoding) : Rf_ScalarString(NA_STRING));
+
+  UNPROTECT(1);
+  return result;
+}
+
 static SEXP r_rws_unserialize(SEXP bytes, SEXP unwrap)
 {
   if (TYPEOF(bytes) != RAWSXP)
@@ -1046,6 +1073,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_read", (DL_FUNC) &r_rws_read, 2 },
   { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 3 },
   { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 2 },
+  { "r_rws_info", (DL_FUNC) &r_rws_info, 1 },
   { "r_rws_wrappers", (DL_FUNC) &r_rws_wrappers, 0 },
   { "r_rws_find_unwrap", (DL_FUNC) &r_rws_find_unwrap, 2 },
   { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },
