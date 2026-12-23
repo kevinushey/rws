@@ -18,7 +18,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _rws_type STREQUAL "STATIC_LIBRARY")
 endif()
 set(_rws_test_library "")
 if(_rws_type STREQUAL "SHARED_LIBRARY")
-  set(_rws_test_library "-DLIBRARY=$<TARGET_FILE:rws>")
+  # by the name that the program looks for it under: see run-embed.cmake
+  if(WIN32)
+    set(_rws_test_library "-DLIBRARY=$<TARGET_FILE:rws>")
+  else()
+    set(_rws_test_library "-DLIBRARY=$<TARGET_SONAME_FILE:rws>")
+  endif()
   if(UNIX)
     target_link_options(rws-embed PRIVATE "-Wl,-rpath,$<TARGET_FILE_DIR:rws>")
   endif()
@@ -92,6 +97,21 @@ if(CMAKE_NM AND NOT BUILD_SHARED_LIBS AND NOT MSVC)
       "-DNM=${CMAKE_NM}"
       "-DLIBRARY=$<TARGET_FILE:rws>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/check-symbols.cmake"
+  )
+endif()
+
+# A shared library exports the public API and nothing else; see
+# check-exports.cmake. A DLL exports what is marked for it, and has no
+# table that nm lists.
+if(CMAKE_NM AND _rws_type STREQUAL "SHARED_LIBRARY" AND NOT WIN32)
+  add_test(
+    NAME rws-exports
+    COMMAND
+      "${CMAKE_COMMAND}"
+      "-DNM=${CMAKE_NM}"
+      "-DLIBRARY=$<TARGET_FILE:rws>"
+      "-DHEADER=${rws_SOURCE_DIR}/inst/include/rws.h"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/check-exports.cmake"
   )
 endif()
 

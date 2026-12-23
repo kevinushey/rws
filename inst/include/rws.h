@@ -64,10 +64,12 @@
 extern "C" {
 #endif
 
-/* CMake defines rws_EXPORTS while compiling the shared library.
-   MSVC needs to be told which functions to export from its DLL. */
-#if defined(_MSC_VER) && defined(rws_EXPORTS)
+/* CMake defines rws_EXPORTS while compiling the shared library, which
+   exports the functions marked with this and nothing else. */
+#if defined(_WIN32) && defined(rws_EXPORTS)
 # define RWS_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) && defined(rws_EXPORTS)
+# define RWS_EXPORT __attribute__((visibility("default")))
 #else
 # define RWS_EXPORT
 #endif

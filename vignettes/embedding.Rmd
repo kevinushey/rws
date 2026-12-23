@@ -196,7 +196,13 @@ own headers, which that compiler does not otherwise accept as C. C++ code
 can include them in any order.
 
 The target is static by default and supplies R's headers and shared
-library when available.
+library when available. With `-DBUILD_SHARED_LIBS=ON` it is a shared
+library that exports the functions of `rws.h` and nothing else. The name
+that your program records for it ends in the part of the version that an
+incompatible change to `rws.h` raises: `librws.so.0.3` for rws 0.3.0, and
+the major version alone from 1.0 on. The R package has a copy of the
+library of its own, which it keeps to itself, so a session can load the
+package next to your program's copy of any version.
 [FindR.cmake](https://github.com/kevinushey/rws/blob/main/cmake/FindR.cmake)
 uses the R whose home the `R_HOME` CMake variable names, and fails if it
 finds none there. Without that variable, it checks the `R_HOME`
