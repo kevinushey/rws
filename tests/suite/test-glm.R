@@ -683,7 +683,9 @@ test_that("a list that is a fit of lm() and one of glm() is written as the first
   scope_envvars(RWS_FIT = 0)
   expect_identical(replays(both), c(0L, 0L))
   expect_identical(glm_records(both)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
-  expect_identical(glm_records(ahead)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+  # the residuals are in a wrapper, which before R 4.0 is not computed
+  wrappers <- as.double(getRversion() >= "4.0.0")
+  expect_identical(glm_records(ahead)[c("fitted", "residuals")], c(fitted = 1, residuals = wrappers))
   for (x in list(both, ahead)) {
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
