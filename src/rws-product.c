@@ -233,7 +233,7 @@ static bool same_rows(rws_writer* w, const rws_product* m, const double* data, s
    in one. */
 static unsigned siblings(const rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
 {
-  if (w->filling == NULL || ALTREP(w->filling->list))
+  if (w->filling == NULL || ALTREP(w->filling->list) || XLENGTH(w->filling->list) > RWS_PRODUCT_LIST)
     return 0;
 
   SEXP list = w->filling->list;
@@ -364,6 +364,15 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
   const rws_derived* h = w->histories.derived;
   size_t columns = n / rows;
   if (!h || rows < MIN_ROWS || columns > MAX_COLUMNS)
+    return false;
+
+  /* A reader refuses a vector of more bytes than its input expands to,
+     and a product takes the same few bytes however large it is. What has
+     left the writer is the least that the input will be: a product of
+     constant matrices can be larger than that allows, and scores, which
+     are no wider than their data, are not. */
+  uint64_t emitted = (uint64_t) w->output_size + w->borrowed_size;
+  if (emitted < UINT64_MAX / RWS_MAX_EXPANSION && (uint64_t) n * sizeof(double) > emitted * RWS_MAX_EXPANSION)
     return false;
 
   /* Most matrices end here or in the loop below, at a key of another

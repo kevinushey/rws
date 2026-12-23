@@ -74,7 +74,16 @@ looks for three things.
 
 A vector of the list counts if it is not ALTREP, or is one of R's own
 wrappers around such a vector: `princomp()` returns its loadings in
-one. Nothing in the search runs R code.
+one. Nothing in the search runs R code. A list of more than 64 elements
+is not looked at: a fit is a short list, and every matrix of a long one
+would look at all of it.
+
+A reader refuses a vector of more bytes than its input can expand to,
+which is 65,536 times its size, and a product takes the same few bytes
+however large it is. So a matrix is no product if it has more bytes
+than 65,536 times what the writer has sent on its way so far. Scores
+are no wider than their data and stay far below that. The product of
+two constant matrices can exceed it, and is written as blocks.
 
 Each candidate is first computed for 16 rows, which rules out an
 unrelated matrix at next to no cost. For one that passes, the ordinary
@@ -101,6 +110,9 @@ holds a double matrix beside a double vector that could be its factor,
 for a top-level matrix with as many rows, is written right behind that
 matrix. Nothing else moves, and `rws_load()` returns the names in the
 order it always did. With `RWS_PRODUCTS=0` the order is the one it was.
+Only lists of at most 64 elements that hold a double matrix of 1,024
+rows or more are held against the matrices, so the look costs a
+workspace of many variables next to nothing.
 
 Inside a list, `rws_write()` and `rws_serialize()` keep the order of the
 elements, so the data has to come before the fit.
@@ -199,6 +211,11 @@ genes: its scores are 8 by 8, and its 1.4 MB are the rotation.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Balanced | 10,331,247 | 7,517,880 | 27.2% | 125 → 150 | 34 → 62 |
 | Compact | 8,925,159 | 6,111,752 | 31.5% | 341 → 365 | 16 → 42 |
+
+The script writes one list for both builds, in the order of the newer
+one. The files that each build's `rws_save()` wrote of the workspace,
+each in its own order, went from 10,328,645 to 7,515,280 bytes in
+balanced mode and from 8,922,558 to 6,109,152 in compact mode.
 
 `pca$x` is 8,000 by 50, from 784 columns of pixels: 314 million steps,
 which take 25 ms. `prcomp()` itself took 7.6 seconds.

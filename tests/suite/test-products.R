@@ -481,15 +481,33 @@ test_that("a reader computes the steps of a product as the stream says they were
   expect_true(same_bits(rws_unserialize(written$twice)[[3L]], twice))
   expect_true(same_bits(rws_unserialize(written$once)[[3L]], once))
 
+  # Six columns take the loop of four steps at a time, and then two of one.
+  wide <- cbind(x, x[, 2:1] / 3, x * 7)
+  weights <- rbind(factor, factor / 5, factor[2:1, ] * 3)
+  wide_twice <- reference_product(wide, weights)
+  wide_once <- reference_product(wide, weights, fused = TRUE)
+  expect_false(identical(wide_twice, wide_once))
+  written$wide_twice <- rws_serialize(list(wide, weights, wide_twice), "compact")
+  written$wide_once <- rws_serialize(list(wide, weights, wide_once), "compact")
+  expect_true(has_product(written$wide_twice))
+  expect_true(has_product(written$wide_once))
+  expect_false(steps_fused(written$wide_twice))
+  expect_true(steps_fused(written$wide_once))
+
   # A processor without FMA instructions computes fused steps all the
   # same, and one whose loop of four steps rounds otherwise takes one step
   # at a time.
-  for (machine in c("without_fma", "four_otherwise")) {
-    scope_fused_steps(machine)
+  for (machine in c("this", "without_fma", "four_otherwise")) {
+    if (machine != "this")
+      scope_fused_steps(machine)
     expect_identical(rws_serialize(list(x, factor, twice), "compact"), written$twice)
     expect_identical(rws_serialize(list(x, factor, once), "compact"), written$once)
+    expect_identical(rws_serialize(list(wide, weights, wide_twice), "compact"), written$wide_twice)
+    expect_identical(rws_serialize(list(wide, weights, wide_once), "compact"), written$wide_once)
     expect_true(same_bits(rws_unserialize(written$twice)[[3L]], twice))
     expect_true(same_bits(rws_unserialize(written$once)[[3L]], once))
+    expect_true(same_bits(rws_unserialize(written$wide_twice)[[3L]], wide_twice))
+    expect_true(same_bits(rws_unserialize(written$wide_once)[[3L]], wide_once))
   }
 
   # Where fma() rounds twice, only steps that round twice are replayed:
@@ -503,6 +521,34 @@ test_that("a reader computes the steps of a product as the stream says they were
   bytes <- rws_serialize(list(x, factor, once), "compact")
   expect_false(has_product(bytes))
   expect_true(same_bits(rws_unserialize(bytes)[[3L]], once))
+})
+
+test_that("a list of more than 64 elements is not searched for a factor", {
+  skip_if_not(replays_qr())
+  set.seed(651)
+  x <- matrix(as.double(sample.int(50L, 2200L, TRUE)), 1100L)
+  factor <- matrix(c(1, -2, 3, 5, 4, -1), 2L)
+  short <- c(list(x, factor, reference_product(x, factor)), rep(list(NULL), 61L))
+  long <- c(short, list(NULL))
+
+  expect_true(has_product(rws_serialize(short, "compact")))
+  expect_false(has_product(rws_serialize(long, "compact")))
+  expect_true(same_bits(rws_unserialize(rws_serialize(short, "compact")), short))
+  expect_true(same_bits(rws_unserialize(rws_serialize(long, "compact")), long))
+})
+
+test_that("a product that its stream could not expand to is written as blocks", {
+  skip_if_not(replays_qr())
+  # Constant matrices take a few bytes, and their product would take no
+  # more: fewer than a reader lets 32 MiB come from.
+  x <- matrix(0, 2048L, 2L)
+  factor <- matrix(1, 2L, 2048L)
+  v <- list(x, factor, x %*% factor)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(v, mode)
+    expect_false(has_product(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), v))
+  }
 })
 
 test_that("a product requires exact arithmetic", {

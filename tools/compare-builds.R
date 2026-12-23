@@ -36,7 +36,13 @@
 # A workspace is built in the global environment. Each build writes it to
 # memory as a named list of its variables, in the order rws_save() writes
 # them, and reads it back. This leaves out file I/O and the few bytes in
-# which a workspace's bindings differ from a list's names. mget() reads the
+# which a workspace's bindings differ from a list's names. The order is
+# that of the working tree's rws_save() in balanced and compact modes, for
+# both builds and every mode: the two write the same list, so the
+# comparison is of what they make of it. Where a build orders a workspace
+# otherwise, as one from before matrix products does, what the order
+# itself changes is not measured: compare the files that each build's
+# rws_save() writes for that. mget() reads the
 # variables, so a delayed binding, such as data() leaves, or an active one
 # is measured as its value. The rws package
 # itself is not loaded, so no class-specific methods run, not even its
@@ -190,9 +196,10 @@ local(envir = compare_builds, {
 
   # Whether a list holds a double matrix of that many rows beside a double
   # vector with an element for each of its columns and each of 'terms', as
-  # holds_product() in src/rws-write.c asks.
+  # holds_product() in src/rws-write.c asks. That also counts a vector in
+  # one of R's wrappers, which nothing here can see into.
   holds_product <- function(x, rows, terms, build) {
-    if (typeof(x) != "list" || build$is_altrep(x))
+    if (typeof(x) != "list" || build$is_altrep(x) || length(x) > 64)
       return(FALSE)
 
     items <- unclass(x)

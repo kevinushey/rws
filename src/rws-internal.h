@@ -1360,6 +1360,11 @@ typedef struct rws_product_plan {
    one than as blocks. */
 bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, rws_product_plan* plan);
 
+/* The elements of the longest list whose vectors are looked at for the
+   factor, the center and the scale of a product. A fit is a short list,
+   and every matrix of a long one would look at all of it. */
+#define RWS_PRODUCT_LIST 64
+
 /* The vector that holds the data of a vector 'x', where it takes no code
    to see: 'x' if it is not ALTREP, the vector inside one of R's own
    wrappers, which has the attributes that 'x' was given, and NULL

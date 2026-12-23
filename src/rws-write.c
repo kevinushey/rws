@@ -2557,15 +2557,30 @@ static bool long_matrix(SEXP x, SEXPTYPE type, R_xlen_t* rows, R_xlen_t* columns
   return *rows >= RWS_KEY_MIN_ROWS && *columns >= 1 && (uint64_t) *rows * (uint64_t) *columns == (uint64_t) XLENGTH(x);
 }
 
-/* Whether the list 'x' holds a double matrix of 'rows' rows beside a
+/* Whether 'x' is a list that could hold a product: one short enough for
+   the writer to look for a factor in, with a double matrix long enough to
+   be one. Most values of a workspace are not, and are held against no
+   matrix. */
+static bool holds_long_matrix(SEXP x)
+{
+  if (TYPEOF(x) != VECSXP || ALTREP(x) || XLENGTH(x) > RWS_PRODUCT_LIST)
+    return false;
+
+  const SEXP* items = DATAPTR_RO(x);
+  R_xlen_t rows, columns;
+  for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+    if (long_matrix(items[i], REALSXP, &rows, &columns))
+      return true;
+  }
+  return false;
+}
+
+/* Whether such a list 'x' holds a double matrix of 'rows' rows beside a
    double vector with an element for each of its columns and each of
    'terms': scores beside their rotation, as prcomp() returns them, if a
    matrix of 'rows' by 'terms' is what it was given. */
 static bool holds_product(SEXP x, R_xlen_t rows, R_xlen_t terms)
 {
-  if (TYPEOF(x) != VECSXP || ALTREP(x))
-    return false;
-
   const SEXP* items = DATAPTR_RO(x);
   R_xlen_t n = XLENGTH(x);
   for (R_xlen_t i = 0; i < n; i++) {
@@ -2589,6 +2604,7 @@ typedef struct ranked_name {
   bool moved;
   R_xlen_t original;
   SEXP value; /* what the binding holds, or NULL if that takes evaluation to see */
+  bool holder; /* a list that could hold a product; see holds_long_matrix() */
 } ranked_name;
 
 static int compare_ranked(const void* a, const void* b)
@@ -2630,6 +2646,7 @@ static SEXP tables_first(SEXP env, SEXP names, bool products)
     /* a forced promise holds its value, which takes no evaluation to see */
     bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
     ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i, false, i, held ? binding.value : NULL };
+    ranks[i].holder = products && held && ranks[i].rows == 0 && holds_long_matrix(binding.value);
     any = any || ranks[i].rows != 0;
   }
 
@@ -2642,7 +2659,7 @@ static SEXP tables_first(SEXP env, SEXP names, bool products)
       continue;
 
     for (R_xlen_t i = 0; i < j; i++) {
-      if (ranks[i].value == NULL || ranks[i].rows != 0 || ranks[i].moved || !holds_product(ranks[i].value, rows, terms))
+      if (!ranks[i].holder || ranks[i].moved || !holds_product(ranks[i].value, rows, terms))
         continue;
       ranks[i].position = j;
       ranks[i].moved = true;

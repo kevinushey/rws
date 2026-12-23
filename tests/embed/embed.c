@@ -1486,23 +1486,35 @@ static SEXP unserialize_bytes(void* data)
   return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
 }
 
+/* The handler of an error of a read: 1 if it refuses arithmetic that is
+   not exact, and 2 if it is any other. */
+static SEXP note_refusal(SEXP condition, void* data)
+{
+  SEXP call = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
+  SEXP message = PROTECT(Rf_eval(call, R_BaseEnv));
+  *(int*) data = strstr(CHAR(STRING_ELT(message, 0)), "cannot be read exactly") != NULL ? 1 : 2;
+  UNPROTECT(2);
+  return R_NilValue;
+}
+
 /* Whether a read of 'bytes' during which an event handler sets the
-   rounding mode downward gives something other than 'x': it may be
-   refused. */
-static int rounded_down_read_differs(SEXP x, SEXP bytes)
+   rounding mode downward gives something other than 'x'. It may refuse
+   the arithmetic, which '*refused' then says, and nothing else. */
+static int rounded_down_read_differs(SEXP x, SEXP bytes, int* refused)
 {
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = round_down_at_look;
   event_called = 0;
   int caught = 0;
-  SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
+  SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_refusal, &caught));
   ptr_R_ProcessEvents = old_events;
   int changed = event_called && rounding_mode() == FE_DOWNWARD;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
 
-  int differs = !changed || (!caught && !R_compute_identical(x, y, compare_bits));
+  int differs = !changed || caught == 2 || (!caught && !R_compute_identical(x, y, compare_bits));
+  *refused = caught == 1;
   UNPROTECT(1);
   return differs;
 }
@@ -1538,7 +1550,8 @@ static int qr_rounding_fails(void)
   }
 #endif
 
-  if (rounded_down_read_differs(x, bytes)) {
+  int refused;
+  if (rounded_down_read_differs(x, bytes, &refused)) {
     printf("FAILED: a change of rounding mode during a read changed a replayed QR matrix\n");
     failed = 1;
   }
@@ -1547,8 +1560,10 @@ static int qr_rounding_fails(void)
   return failed;
 }
 
-/* A matrix product is such steps too, and its 20 MB take a reader past a
-   look as well. */
+/* A matrix product is such steps too. Its operands are 12 MB, which bring
+   a reader to no look, and its 15 million steps do, with two thirds of its
+   bands still to be computed. The product is made in R arithmetic, whose
+   steps round twice everywhere, so it is replayed whatever BLAS R has. */
 static int product_rounding_fails(void)
 {
   if (rounding_mode() != FE_TONEAREST)
@@ -1556,20 +1571,53 @@ static int product_rounding_fails(void)
 
   set_switch("RWS_PRODUCTS", NULL);
   SEXP x = PROTECT(evaluate(
-    "local({ set.seed(644); k <- seq_len(250000L); "
+    "local({ k <- seq_len(150000L); "
     "x <- cbind(k %% 2L, k %% 3L, k %% 5L, k %% 7L, k %% 11L, k %% 13L, "
     "k %% 17L, k %% 19L, k %% 23L, (k %% 1000L) / 100); "
-    "factor <- matrix(stats::rnorm(100), 10); list(x, factor, x %*% factor) })",
+    "factor <- matrix(((1:100 * 37L) %% 101L - 50) / 7, 10L); "
+    "out <- matrix(0, nrow(x), 10L); "
+    "for (l in 1:10) for (j in 1:10) out[, j] <- out[, j] + factor[l, j] * x[, l]; "
+    "list(x, factor, out) })",
     R_BaseEnv
   ));
   SEXP bytes = PROTECT(rws_serialize(x, &compact));
-  /* Under a BLAS that adds in another order than R's own, the product
-     is not replayed and the read below is of ordinary blocks. */
-  int failed = rounded_down_read_differs(x, bytes);
-  if (failed)
-    printf("FAILED: a change of rounding mode during a read changed a matrix product\n");
+  int failed = 0;
+  int replayed = header_features(bytes) >> 53 & 1;
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
+  if (!replayed) {
+    printf("FAILED: a matrix product was not replayed\n");
+    failed = 1;
+  }
+#endif
 
-  UNPROTECT(2);
+  SEXP operands = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(operands, 0, VECTOR_ELT(x, 0));
+  SET_VECTOR_ELT(operands, 1, VECTOR_ELT(x, 1));
+  SEXP before = PROTECT(rws_serialize(operands, &compact));
+  have_r_look();
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = note_look;
+  looked = 0;
+  rws_unserialize(RAW(before), (size_t) XLENGTH(before), NULL);
+  ptr_R_ProcessEvents = old_events;
+  if (looked) {
+    printf("FAILED: the operands of a matrix product brought a look before it\n");
+    failed = 1;
+  }
+
+  have_r_look();
+  int refused;
+  if (rounded_down_read_differs(x, bytes, &refused)) {
+    printf("FAILED: a change of rounding mode during a read changed a matrix product\n");
+    failed = 1;
+  }
+  /* the bands that were left are not computed with another rounding */
+  if (replayed && !refused) {
+    printf("FAILED: a matrix product was computed after the rounding mode changed\n");
+    failed = 1;
+  }
+
+  UNPROTECT(4);
   return failed;
 }
 #else
