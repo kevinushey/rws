@@ -1,6 +1,6 @@
 test_that("a wrapper can restore a live external pointer", {
   handle <- function(label) {
-    ptr <- .Call(rws:::r_rws_new_extptr, NULL, NULL)
+    ptr <- new_extptr(NULL, NULL)
     structure(ptr, class = "rws_handle", label = label)
   }
   x <- handle("example")
@@ -9,7 +9,7 @@ test_that("a wrapper can restore a live external pointer", {
   set_wrapper("rws_handle", function(x) attr(x, "label"), handle)
 
   # A session wrapper applies only to objects that were written with it.
-  expect_true(.Call(rws:::r_rws_extptr_is_null, rws_unserialize(plain)))
+  expect_true(extptr_is_null(rws_unserialize(plain)))
 
   for (compress in c(FALSE, TRUE)) {
     file <- tempfile()
@@ -19,7 +19,7 @@ test_that("a wrapper can restore a live external pointer", {
 
     expect_s3_class(restored, "rws_handle")
     expect_identical(attr(restored, "label"), "example")
-    expect_false(.Call(rws:::r_rws_extptr_is_null, restored))
+    expect_false(extptr_is_null(restored))
     expect_serialized_as_written(x, compress)
   }
 })
@@ -56,7 +56,7 @@ test_that("a representation is written once and shares data with other objects",
 
 test_that("an unshared pairlist tail uses its wrapper to restore a live pointer", {
   make_tail <- function(value) {
-    ptr <- .Call(rws:::r_rws_new_extptr, NULL, NULL)
+    ptr <- new_extptr(NULL, NULL)
     structure(pairlist(value), class = "rws_tail", handle = ptr)
   }
   wrap <- function(x) {
@@ -82,7 +82,7 @@ test_that("an unshared pairlist tail uses its wrapper to restore a live pointer"
     expect_identical(wrapped, 1L)
     expect_identical(unwrapped, 1L)
     expect_identical(cdr(out)[[1]], 42)
-    expect_false(.Call(rws:::r_rws_extptr_is_null, attr(cdr(out), "handle")))
+    expect_false(extptr_is_null(attr(cdr(out), "handle")))
   }
 })
 
@@ -173,7 +173,7 @@ test_that("the first matching explicit class chooses both methods", {
 # slot<-(check = FALSE) attaches a class without setting the object bit.
 # R code still dispatches on that class, so the wrapper applies (#518).
 test_that("a class without the object bit still chooses its wrapper", {
-  handle <- function() list(.Call(rws:::r_rws_new_extptr, NULL, NULL))
+  handle <- function() list(new_extptr(NULL, NULL))
   wrap <- function(x) {
     wrapped <<- wrapped + 1L
     NULL
@@ -193,7 +193,7 @@ test_that("a class without the object bit still chooses its wrapper", {
       expect_identical(wrapped, 1L)
       expect_identical(unwrapped, 1L)
       expect_true(same_object(out[[1]], out[[2]]))
-      expect_false(.Call(rws:::r_rws_extptr_is_null, out[[1]][[1]]))
+      expect_false(extptr_is_null(out[[1]][[1]]))
     }
   }
 })
@@ -202,7 +202,7 @@ test_that("a pairlist tail with a class but no object bit uses its wrapper", {
   make_tail <- function(value) {
     tail <- pairlist(value)
     methods::slot(tail, "class", check = FALSE) <- "rws_tail"
-    attr(tail, "handle") <- .Call(rws:::r_rws_new_extptr, NULL, NULL)
+    attr(tail, "handle") <- new_extptr(NULL, NULL)
     tail
   }
   wrap <- function(x) {
@@ -221,7 +221,7 @@ test_that("a pairlist tail with a class but no object bit uses its wrapper", {
   expect_identical(wrapped, 1L)
   expect_identical(unwrapped, 1L)
   expect_identical(cdr(out)[[1]], 42)
-  expect_false(.Call(rws:::r_rws_extptr_is_null, attr(cdr(out), "handle")))
+  expect_false(extptr_is_null(attr(cdr(out), "handle")))
 })
 
 test_that("hidden ALTREP data with a class but no object bit is not dispatched", {

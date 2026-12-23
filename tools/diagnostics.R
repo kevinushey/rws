@@ -12,6 +12,8 @@
 library(rws)
 
 source(file.path("tools", "packages.R"))
+# is_altrep() and same_object(), which R has no functions for
+source(file.path("tests", "suite", "helper.R"))
 install_missing(c("bench", "ggplot2", "nycflights13"))
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -42,7 +44,7 @@ equal_bytes <- function(x) {
   values <- unclass(x)
   values <- Filter(function(v) {
     typeof(v) %in% c("integer", "logical", "double", "complex", "raw") &&
-      !is.object(v) && !.Call(rws:::r_rws_is_altrep, v)
+      !is.object(v) && !is_altrep(v)
   }, values)
   if (length(values) > 128)
     return(NA_real_)
@@ -51,7 +53,7 @@ equal_bytes <- function(x) {
   for (i in seq_along(values)) {
     v <- values[[i]]
     earlier <- values[seq_len(i - 1L)]
-    if (any(vapply(earlier, function(y) .Call(rws:::r_rws_same_object, v, y), logical(1))))
+    if (any(vapply(earlier, function(y) same_object(v, y), logical(1))))
       next
     attributes(v) <- NULL
     for (y in earlier) {

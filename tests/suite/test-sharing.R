@@ -937,7 +937,7 @@ carried_property <- function(name) {
 }
 
 carrying_object <- function(class, ...) {
-  object <- .Call(rws:::r_rws_bare_object)
+  object <- bare_object()
   attributes(object) <- c(list(class = attr(class, "name"), S7_class = class), list(...))
   object
 }
@@ -983,7 +983,7 @@ test_that("objects that carry the definition of their class share one copy of it
 
 test_that("objects with identity are read once", {
   e <- new.env(parent = emptyenv())
-  ptr <- .Call(rws:::r_rws_new_extptr, "tag", NULL)
+  ptr <- new_extptr("tag", NULL)
 
   out <- roundtrip(list(e, ptr, list(e, ptr)))
   expect_true(same_object(out[[1]], out[[3]][[1]]))
@@ -1259,9 +1259,9 @@ test_that("the writer lowers the counts of what it keeps, whether or not the wri
 
   x <- wrapped_parts()$list
   skip_if_not(is_altrep(x$a))
-  skip_if(.Call(rws:::r_rws_maybe_shared, .Call(rws:::r_rws_altrep_data1, x$a)))
+  skip_if(.Call(rws:::r_rws_maybe_shared, altrep_data1(x$a)))
   expect_error(rws_serialize(list(x, structure(1, class = "rws_failing"))), "the callback failed")
-  expect_false(.Call(rws:::r_rws_maybe_shared, .Call(rws:::r_rws_altrep_data1, x$a)))
+  expect_false(.Call(rws:::r_rws_maybe_shared, altrep_data1(x$a)))
 })
 
 test_that("sharing is read back from what other versions of R write", {
@@ -1874,7 +1874,7 @@ test_that("deferred strings share their numbers and keep R's formatting state", 
         state <- altrep_data1(out$x)
         if (is.character(state))
           state <- altrep_data1(state)
-        numbers <- .Call(rws:::r_rws_car, state)
+        numbers <- car(state)
         expect_true(same_object(numbers, out$v))
         expect_serialized_alike(out$x, ref)
         expect_identical(out$v, v)
@@ -1896,7 +1896,7 @@ test_that("expanding deferred strings in a callback leaves their borrowed number
   expect_identical(borrowed_size(x, TRUE), 8192)
 
   set_wrapper("rws_expand", function(value) {
-    .Call(rws:::r_rws_force_strings, x)
+    force_strings(x)
     gc()
     integer(2048L)
   }, identity)
