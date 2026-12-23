@@ -215,9 +215,17 @@ rather than return it.
   computed.
 - Vectors of fewer than 1,024 rows are written as they are.
 - R wraps the vectors of a fit to name them, and a wrapper is computed,
-  or computed from, only if nothing else has its data. Before R 4.0
-  nothing says whether that is so, and a fit that `glm()` made there is
-  written as it is. Every R reads what a later one wrote.
+  or computed from, only if nothing else has its data. In a fit that
+  `glm()` has just made, R counts a second reference to the vector
+  inside some of them: the fitted values with the log link under the
+  quasipoisson, Gamma and gaussian families, and the response under
+  gaussian. Those are written as they are, and so are the residuals of
+  a response that is, until R has copied the vector, as `summary()`
+  makes it do, or the fit has been read back from a file. The
+  [measurements](#measurements) have what that costs. Before R 4.0
+  nothing says whether anything else has the data, and a fit that
+  `glm()` made there is written as it is. Every R reads what a later
+  one wrote.
 - The `effects` of a `glm()` fit are those of the working response of
   the last iteration, which the fit does not keep. They are written as
   they are.
