@@ -124,6 +124,7 @@ rws_write(fixture_matrix_selections(), path("matrix-selections"), "compact")
 rws_write(fixture_long_keys(), path("long-keys"), "compact")
 rws_write(fixture_wide_rows(), path("wide-rows"), "compact")
 rws_write(fixture_quotients(), path("quotients"), "compact")
+rws_write(fixture_missing_terms(), path("missing-terms"), "compact")
 rws_write(fixture_column_order(), path("column-order"), "compact")
 rws_write(fixture_timestamps(), path("timestamps"), "compact")
 rws_write(fixture_dates(), path("dates"), "compact")
@@ -140,6 +141,17 @@ bytes <- tempfile()
 writeBin(as.vector(native), bytes)
 cat("md5 of the native QR matrix:", tools::md5sum(bytes), "\n")
 unlink(bytes)
+
+# The same for the effects and the residuals of a fit as this platform's
+# lm.fit() leaves them.
+native <- fixture_fit_native()
+rws_write(c(fixture_fit(), list(native = native)), path("fit"), "compact")
+for (name in c("effects", "residuals")) {
+  bytes <- tempfile()
+  writeBin(as.vector(native[[name]]), bytes)
+  cat("md5 of the native", name, "of a fit:", tools::md5sum(bytes), "\n")
+  unlink(bytes)
+}
 
 # A derived difference displaces the difference of two prediction keys,
 # which no other file has. derived.rws has the quotient instead.

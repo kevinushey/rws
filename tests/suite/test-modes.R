@@ -380,6 +380,7 @@ test_that("compact enables every size optimization by default", {
     RWS_ALIGN = as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 65536L, TRUE)),
     RWS_LINEAR = list(key, as.double(2L * key)),
     RWS_DERIVED = list(key, key %% 100L),
+    RWS_MISSING_TERMS = list(replace(noise, noise < 0.25, NA_real_), key, replace(noise, noise < 0.25, NA_real_) - key),
     RWS_CHANGES = list(noise, replace(noise, noise > 0.99, NA_real_)),
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
@@ -396,6 +397,7 @@ test_that("compact enables every size optimization by default", {
     RWS_SHARED_DICTIONARIES = list(sample(rep(noise[1:4096], 4)), sample(rep(noise[1:4096], 4))),
     RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
     RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
+    RWS_FIT = fixture_fit()$plain,
     RWS_CONTEXTS = data.frame(test = key %% 40L, unit = ifelse(noise < 0.9, key %% 40L %% 7L, key %% 7L)),
     RWS_CONTEXT_STEPS = data.frame(start = 1.7e9 + cumsum(60 * (key %% 7L)), end = 1.7e9 + cumsum(60 * (key %% 7L)) + key %% 300L),
     RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
@@ -407,11 +409,13 @@ test_that("compact enables every size optimization by default", {
     cases$RWS_SCALES <- NULL
   if (!replays_qr() || !own_blas())
     cases$RWS_QR <- NULL
+  if (!replays_qr())
+    cases$RWS_FIT <- NULL
   # A one-column row dictionary finds these values too, since they
   # repeat far apart. Without it, each switch still has to pay.
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
   for (option in names(cases)) {
-    if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION") && !packs_decimals())
+    if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
       next
     if (option %in% overlapping)
       Sys.setenv(RWS_MATRIX_ROWS = 0)

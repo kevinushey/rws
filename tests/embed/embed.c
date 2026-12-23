@@ -1472,6 +1472,44 @@ static int qr_poll_fails(void)
   return failed;
 }
 
+/* The trial of a fit ends when it sees an interrupt as well, and the fit
+   is written without a replay. With the trial of its QR matrix off,
+   nothing else brings the write of a fit this small to look. */
+static int fit_poll_fails(void)
+{
+  set_switch("RWS_QR", "0");
+  SEXP x = PROTECT(evaluate(
+    "local({ k <- seq_len(4000L); y <- (k %% 97L) / 8; "
+    "c(stats::lm.fit(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100), y), list(y = y)) })",
+    R_BaseEnv
+  ));
+  SEXP replayed = PROTECT(rws_serialize(x, &compact));
+  /* a machine whose steps do not round as they should runs no trial */
+  if (!(header_features(replayed) >> 51 & 1)) {
+    set_switch("RWS_QR", NULL);
+    UNPROTECT(2);
+    return 0;
+  }
+
+  SEXP effects = VECTOR_ELT(x, 2);
+  event_target = effects;
+  event_called = 0;
+  start_hook(change_double);
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  stop_hook();
+  event_target = R_NilValue;
+  set_switch("RWS_QR", NULL);
+
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+  int failed = !event_called || (header_features(bytes) >> 51 & 1) ||
+    memcmp(REAL(VECTOR_ELT(out, 2)), REAL(effects), (size_t) XLENGTH(effects) * sizeof(double)) != 0;
+  if (failed)
+    printf("FAILED: an interrupt was not taken where it ended the trial of a fit\n");
+
+  UNPROTECT(4);
+  return failed;
+}
+
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
 static void round_down_at_look(void)
 {
@@ -1596,6 +1634,7 @@ static int poll_fails(void)
   failed |= qr_rounding_fails();
   failed |= coded_read_poll_fails();
   failed |= qr_poll_fails();
+  failed |= fit_poll_fails();
 
   evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
   UNPROTECT(1);
@@ -1800,6 +1839,52 @@ static int flushed_subnormals_fail(void)
   if (failed)
     printf("FAILED: subnormals treated as zero changed a table's doubles\n");
   UNPROTECT(3);
+  return failed;
+}
+
+/* A subnormal key gives no quotient, so its row takes the block's fill,
+   whether or not the writer or the reader sees the key as zero (#652). */
+static int flushed_subnormal_keys_fail(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ set.seed(2); key <- as.double(sample.int(1e6L, 32768L, TRUE)); "
+    "key[c(100, 200, 300)] <- c(2^-1074, -2^-1074, -0); "
+    "target <- key %/% 100; target[c(100, 200)] <- NA; list(key, target) })",
+    R_BaseEnv
+  ));
+  set_switch("RWS_DERIVED", NULL);
+  set_switch("RWS_MISSING_TERMS", NULL);
+
+  int failed = 0;
+  for (int flushed_writer = 0; flushed_writer < 2; flushed_writer++) {
+    uint64_t setting = flush_subnormals();
+    if (!flushed_writer)
+      restore_subnormals(setting);
+    SEXP bytes = PROTECT(rws_serialize(x, &compact));
+    restore_subnormals(setting);
+
+    if (!(header_features(bytes) >> 58 & 1)) {
+      printf("FAILED: a quotient of subnormal keys was written without a fill\n");
+      failed = 1;
+    }
+
+    for (int flushed_reader = 0; flushed_reader < 2; flushed_reader++) {
+      setting = flush_subnormals();
+      if (!flushed_reader)
+        restore_subnormals(setting);
+      SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+      restore_subnormals(setting);
+
+      if (!R_compute_identical(x, y, 3)) {
+        printf("FAILED: a fill changed with subnormals %s by the writer and %s by the reader\n",
+               flushed_writer ? "flushed" : "kept", flushed_reader ? "flushed" : "kept");
+        failed = 1;
+      }
+      UNPROTECT(1);
+    }
+    UNPROTECT(1);
+  }
+  UNPROTECT(1);
   return failed;
 }
 #endif
@@ -2535,6 +2620,7 @@ static void run(void* data)
 #endif
 #ifdef FLUSHES_SUBNORMALS
     || flushed_subnormals_fail()
+    || flushed_subnormal_keys_fail()
 #endif
     || poll_fails() || pairlist_root_fails() || nested_write_fails() || no_r_headers_fail();
 #ifdef RWS_TEST_WRAP_FSYNC

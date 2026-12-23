@@ -485,9 +485,11 @@ fixture_dot_lanes <- function(a, b) {
   (sums[1L] + sums[2L]) + (sums[3L] + sums[4L])
 }
 
-fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
+# With 'aux', also what dqrdc2 keeps of each reflection beside the matrix.
+fixture_householder <- function(x, off = NULL, dot = fixture_dot, aux = FALSE) {
   n <- nrow(x)
   p <- ncol(x)
+  qraux <- numeric(p)
   for (l in seq_len(p)) {
     rows <- l:n
     norm <- fixture_sqrt(dot(x[rows, l], x[rows, l]))
@@ -498,13 +500,14 @@ fixture_householder <- function(x, off = NULL, dot = fixture_dot) {
       x[off[1L], l] <- x[off[1L], l] * (1 + 2^-52)
 
     x[l, l] <- 1 + x[l, l]
+    qraux[l] <- x[l, l]
     for (j in seq_len(p - l) + l) {
       t <- -dot(x[rows, l], x[rows, j]) / x[l, l]
       x[rows, j] <- x[rows, j] + t * x[rows, l]
     }
     x[l, l] <- -norm
   }
-  x
+  if (aux) list(qr = x, qraux = qraux) else x
 }
 
 # The model matrix of a fit: an intercept, indicators, whole numbers and
@@ -551,6 +554,64 @@ fixture_qr_native <- function() {
   qr(cbind(1, b %% 3L, b %% 61L, (b %% 1000L) / 100))$qr
 }
 
+# The steps of dqrsl that lm.fit() has it take: the reflections of 'qr' go
+# over 'x' in order, which leaves the effects, and over the effects without
+# those of the coefficients in reverse, which leaves the residuals. Each
+# step rounds twice, as R's own BLAS rounds one on x86-64.
+fixture_reflect <- function(x, qr, steps, dot = fixture_dot) {
+  n <- length(x)
+  for (j in steps) {
+    rows <- j:n
+    v <- qr$qr[rows, j]
+    v[1L] <- qr$qraux[j]
+    t <- -dot(v, x[rows]) / qr$qraux[j]
+    x[rows] <- x[rows] + t * v
+  }
+  x
+}
+
+# Fits as lm() keeps them, with their elements in the order it has them in,
+# and without those that say nothing of the numbers:
+#
+#   plain     of a response in doubles that the fit keeps by itself
+#   weighted  of a response in integers that is the first column of the
+#             model frame, with weights and an offset
+#
+# The fixture has the weights below; a test gives others.
+fixture_fit <- function(weights = NULL) {
+  x <- fixture_model_matrix()[, 1:5]
+  n <- nrow(x)
+  p <- ncol(x)
+  keys <- fixture_keys(n)
+  if (is.null(weights))
+    weights <- (keys %% 7L + 1) / 4
+  fit <- function(y, weights = NULL, offset = NULL) {
+    roots <- if (is.null(weights)) 1 else fixture_sqrt(weights)
+    qr <- fixture_householder(x * roots, aux = TRUE)
+    start <- (if (is.null(offset)) y else y - offset) * roots
+    effects <- fixture_reflect(start, qr, seq_len(p))
+    residuals <- fixture_reflect(replace(effects, seq_len(p), 0), qr, rev(seq_len(p))) / roots
+    qr <- structure(c(qr, list(pivot = seq_len(p), tol = 1e-07, rank = p)), class = "qr")
+    list(residuals = residuals, effects = effects, weights = weights, rank = p, qr = qr, df.residual = n - p, offset = offset)
+  }
+
+  y <- (keys %% 4093L) / 16
+  plain <- fit(y)
+  plain$y <- y
+  counts <- keys %% 4093L
+  weighted <- fit(counts, weights, (keys %% 13L) / 8)
+  weighted$model <- data.frame(counts = counts, visits = x[, 4L])
+  list(plain = plain[lengths(plain) > 0L], weighted = weighted)
+}
+
+# A fit as lm.fit() computes it, with its response, as for
+# fixture_qr_native(): the fixture's only where the steps are fused.
+fixture_fit_native <- function() {
+  b <- as.integer((seq_len(1100L)^2 * 113) %% 65521)
+  y <- (b %% 4093L) / 16
+  c(lm.fit(cbind(1, b %% 5L, b %% 67L, (b %% 1000L) / 100), y), list(y = y))
+}
+
 fixture_dominant <- function() {
   keys <- fixture_keys(4096L)
   at <- keys %% 20L == 0L
@@ -564,6 +625,41 @@ fixture_runs <- function() {
   keys <- fixture_keys(128L)
   values <- c(0, fixture_negative_zero, fixture_nan, NA_real_, keys * pi)
   list(rep(keys, each = 10L), rep(values, c(5L, 9L, 12L, 16L, keys %% 16L + 5L)))
+}
+
+# A sum, a quotient and an affine column with a missing term in some rows,
+# which predicts NA, the NA that arithmetic leaves, or zero. Every tenth
+# target is missing on its own, and the last row's correction is the one
+# that stands for that.
+fixture_missing_terms <- function() {
+  quiet <- readBin(as.raw(c(0xa2, 7, 0, 0, 0, 0, 0xf8, 0x7f)), "double", 1L, endian = "little")
+  absent <- seq(3L, 1024L, 7L)
+  alone <- seq(10L, 1020L, 10L)
+  finish <- function(y, fill, marked) {
+    y[absent] <- fill
+    y[alone] <- NA
+    y[1024L] <- marked
+    y
+  }
+
+  a <- fixture_keys()
+  b <- as.integer((seq_along(a)^2 * 107) %% 65521)
+  x <- fixture_sqrt(a + 0.5)
+  total <- a + b
+  ratio <- x / b
+  a[absent] <- NA_integer_
+  x[absent] <- NA_real_
+
+  # The marker is 1 in the highest byte.
+  marked <- writeBin(ratio[1024L], raw(), endian = "little")
+  marked[8L] <- xor(marked[8L], as.raw(1))
+  marked <- readBin(marked, "double", 1L, endian = "little")
+  list(
+    a, b, x,
+    finish(total, NA_integer_, bitwXor(total[1024L], 16777216L)),
+    finish(ratio, quiet, marked),
+    finish(x * 1.5 + 2, 0, fixture_nan)
+  )
 }
 
 fixture_changes <- function() {

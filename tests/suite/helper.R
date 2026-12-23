@@ -214,6 +214,22 @@ changing_state <- function(env) {
   .Call(native_routines()$changing_state, env)
 }
 
+# An ALTREP vector that holds the doubles 'value', and sets element 100 of
+# them to 'to' when R's serialization writes it. Nothing that it writes is
+# an object that a reader hands to other code.
+changing_when_written <- function(value, to = -1) {
+  .Call(native_routines()$changing_when_written, value, as.double(to))
+}
+
+# An ALTREP vector that holds 'list', and puts 'value' in its position
+# 'at' when R's serialization writes it: the list itself is changed, and
+# every list that has it as an element with it. A list that has the
+# vector in it is given as an environment, which is assigned the list as
+# 'value' once it has all its elements.
+replacing_when_written <- function(list, at, value) {
+  .Call(native_routines()$replacing_when_written, list, as.integer(at), value)
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.
@@ -272,6 +288,11 @@ global_call <- function(fn, ...) {
 # A pairlist cell built directly, for shapes R code cannot otherwise produce.
 cons <- function(car, cdr, call = FALSE) {
   .Call(native_routines()$cons, car, cdr, call)
+}
+
+# The pairlist cell 'x' with 'tag' as its tag, which need be no symbol.
+set_tag <- function(x, tag) {
+  .Call(native_routines()$set_tag, x, tag)
 }
 
 # The first value of a pairlist, or NULL for anything else.
@@ -407,7 +428,7 @@ feature_bits <- c(
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
-  column_order = 49L, timestamps = 50L, dates = 55L
+  column_order = 49L, timestamps = 50L, fit = 51L, dates = 55L, missing_terms = 58L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -544,6 +565,17 @@ is_compiled <- function(fn) {
 expect_serialized_alike <- function(x, y) {
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
+}
+
+# The same for a fit that R computed. Before R 4.1.1, R writes the ALTREP
+# wrappers that it puts around the matrices of a fit even when they carry
+# no useful metadata (R's PR#18142), and rws does not keep those. Version 2
+# has what is in them without the wrappers.
+expect_model_alike <- function(x, y) {
+  if (getRversion() >= "4.1.1")
+    return(expect_serialized_alike(x, y))
+
+  expect_true(identical(serialize(x, NULL, version = 2L), serialize(y, NULL, version = 2L)))
 }
 
 # Change a tag in either serializer's output to make attributes that

@@ -265,11 +265,14 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS4:
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
-      rws_features needed = r->work[0] == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
-                            r->work[0] >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
-                            r->work[0] >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
-                            r->work[0] >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
-      if (!(r->block_versions & needed))
+      unsigned method = r->work[0] & RWS_DERIVED_METHOD;
+      rws_features needed = method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
+                            method >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
+                            method >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
+                            method >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
+      if (method != r->work[0])
+        needed |= RWS_VERSION_MISSING_TERMS;
+      if (method < RWS_DERIVED_FIRST || (r->block_versions & needed) != needed)
         rws_corrupt("invalid column transform");
       rws_decode_derived(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     } else {

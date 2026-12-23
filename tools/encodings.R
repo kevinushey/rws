@@ -212,6 +212,14 @@ original <- rnorm(n)
 cleaned <- replace(original, sample.int(n, n / 100L), NA_real_)
 inputs$changes <- list(original = original, cleaned = cleaned)
 
+# A change from baseline, which nobody computed for the baseline itself.
+set.seed(16)
+value <- replace(rnorm(n), sample.int(n, n / 20L), NA_real_)
+baseline <- replace(rnorm(n), sample.int(n, n / 50L), NA_real_)
+difference <- value - baseline
+difference[is.na(difference) | runif(n) < 0.1] <- NA_real_
+inputs$change <- data.frame(value, baseline, difference)
+
 # lm.fit() computes the fitted values as y - residuals.
 set.seed(17)
 x <- rnorm(n)
@@ -320,6 +328,15 @@ set.seed(459)
 visits <- sample.int(60, 50000, replace = TRUE)
 price <- round(runif(50000, 1, 90), 2)
 inputs$fit <- lm(rnorm(50000) ~ group + visits + price)$qr$qr
+
+# What a fit of those predictors keeps of its arithmetic, with its
+# response.
+set.seed(642)
+response <- round(visits / 7 + price * 0.3 + rnorm(50000), 2)
+inputs$model <- c(
+  unclass(lm(response ~ group + visits + price))[c("residuals", "effects", "rank", "qr", "df.residual")],
+  list(y = response)
+)
 
 set.seed(374)
 dose <- sample(1:3000 / 10, 100000, replace = TRUE)
@@ -493,6 +510,7 @@ cases <- list(
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
   case("mixed radix", "compact", "clock", "RWS_RADIX"),
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
+  case("missing terms", "compact", "change", "RWS_MISSING_TERMS"),
   case("scattered changes", "balanced", "changes", "RWS_CHANGES"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
@@ -539,6 +557,7 @@ cases <- list(
   case("shared numeric dictionaries", "compact", "prices", "RWS_SHARED_DICTIONARIES"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
+  case("replayed fit vectors", "compact", "model", "RWS_FIT"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),

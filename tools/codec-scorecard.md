@@ -42,8 +42,8 @@ A switch can include other trials that need it. Disabling payload reuse
 also disables transposes. Disabling matrix row dictionaries includes
 one-column dictionaries, their shared dictionaries and wide matrices.
 Disabling prediction includes group lookup. Disabling float32 includes
-its strides. Disabling derived columns includes scattered changes and
-context differences. Disabling contexts includes steps, differences
+its strides. Disabling derived columns includes missing terms, scattered
+changes and context differences. Disabling contexts includes steps, differences
 and column reordering. Disabling records includes adjacent columns.
 These savings overlap and cannot be added.
 
