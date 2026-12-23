@@ -133,6 +133,11 @@
 #' them. Environments stay shared, and so do elements that something else
 #' refers to as well.
 #'
+#' A vector and a copy of it with other attributes share their data in the
+#' same way. If the vector is itself one of the copy's attributes, or is
+#' held by one, its data can be written once for each of the two, which
+#' then come back with equal data that they do not share.
+#'
 #' R's serialization writes the global environment, and any other that R
 #' knows by name, as that name. Suppose `envir` is such an environment and
 #' compiled code contains a function whose environment is `envir`, rather
