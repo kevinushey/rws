@@ -1375,6 +1375,10 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
    and every matrix of a long one would look at all of it. */
 #define RWS_PRODUCT_LIST 64
 
+/* A band of the result is computed beside the matrix to compare the two,
+   so a wider result would take more working space than it is worth. */
+#define RWS_PRODUCT_MAX_COLUMNS 4096
+
 /* The vector that holds the data of a vector 'x', where it takes no code
    to see: 'x' if it is not ALTREP, the vector inside one of R's own
    wrappers, which has the attributes that 'x' was given, and NULL

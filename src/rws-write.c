@@ -2595,7 +2595,8 @@ static bool holds_product(SEXP x, R_xlen_t rows, R_xlen_t terms)
   R_xlen_t n = XLENGTH(x);
   for (R_xlen_t i = 0; i < n; i++) {
     R_xlen_t held_rows, held_columns;
-    if (!long_matrix(items[i], REALSXP, &held_rows, &held_columns) || held_rows != rows)
+    if (!long_matrix(items[i], REALSXP, &held_rows, &held_columns) || held_rows != rows ||
+        held_columns > RWS_PRODUCT_MAX_COLUMNS)
       continue;
 
     /* a product carries only what its list wrote before it */
@@ -2675,10 +2676,15 @@ static SEXP tables_first(SEXP env, SEXP names, bool products)
     if ((uint64_t) XLENGTH(ranks[j].value) * (TYPEOF(ranks[j].value) == INTSXP ? 4 : 8) > RWS_DERIVED_KEY_MAX)
       continue;
 
+    /* in the order of the names, so the ones behind this matrix are the
+       last, and are behind every matrix yet to come */
+    while (n_holders > 0 && holders[n_holders - 1] >= j)
+      n_holders--;
+
     R_xlen_t left = 0;
     for (R_xlen_t k = 0; k < n_holders; k++) {
       R_xlen_t i = holders[k];
-      if (i >= j || !holds_product(ranks[i].value, rows, terms)) {
+      if (!holds_product(ranks[i].value, rows, terms)) {
         holders[left++] = i;
         continue;
       }

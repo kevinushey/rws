@@ -205,7 +205,7 @@ local(envir = compare_builds, {
     items <- unclass(x)
     for (i in seq_along(items)) {
       dim <- long_matrix(items[[i]], build, "double")
-      if (is.null(dim) || dim[[1]] != rows)
+      if (is.null(dim) || dim[[1]] != rows || dim[[2]] > 4096)
         next
 
       for (j in seq_len(i - 1L))

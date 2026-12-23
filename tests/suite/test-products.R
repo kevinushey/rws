@@ -205,20 +205,24 @@ test_that("a workspace writes a model after the matrix it was fitted to", {
   far <- list2env(c(list(a_fit = ranked, data = x, z_large = matrix(0, n, 7000L)), fillers), parent = baseenv())
   expect_true(has_product(saved_bytes(file, far, "compact")))
 
-  # Nor is one column a product: a model whose scores have one is written
-  # in the order it had, as is one whose list has no factor for the matrix.
-  # Those are the bytes that the workspace is without the trial.
+  # Nor is one column a product, or more than 4,096 of them: a model
+  # whose scores are that narrow or that wide is written in the order it
+  # had, as is one whose list has no factor for the matrix. Those are the
+  # bytes that the workspace is without the trial.
   one <- fit
   one$rotation <- rotation[, 1L, drop = FALSE]
   one$x <- fit$x[, 1L, drop = FALSE]
   narrow <- list2env(list(a_fit = one, data = x, table = d), parent = baseenv())
+  broad <- list(rotation = numeric(8L * 4097L), x = matrix(0, n, 4097L))
+  wide <- list2env(list(a_fit = broad, data = x), parent = baseenv())
   fit$rotation <- NULL
   other <- list2env(list(a_fit = fit, data = x, table = d), parent = baseenv())
-  with <- list(saved_bytes(file, narrow, "compact"), saved_bytes(file, other, "compact"))
+  with <- lapply(list(narrow, wide, other), saved_bytes, file = file, mode = "compact")
   Sys.setenv(RWS_PRODUCTS = 0)
   expect_false(has_product(saved_bytes(file, workspace, "compact")))
   expect_identical(saved_bytes(file, narrow, "compact"), with[[1L]])
-  expect_identical(saved_bytes(file, other, "compact"), with[[2L]])
+  expect_identical(saved_bytes(file, wide, "compact"), with[[2L]])
+  expect_identical(saved_bytes(file, other, "compact"), with[[3L]])
 })
 
 test_that("a product keeps its own attributes and aliases, and is a literal to what follows", {
@@ -350,6 +354,14 @@ test_that("a matrix that is not the product is written as before", {
   expect_false(has_product(rws_serialize(list(rotation, table), "compact")))
   expect_false(has_product(rws_serialize(list(table, rotation, p), "compact")))
   expect_true(has_product(rws_serialize(list(rotation, plain), "compact")))
+
+  # each alone: the product in a table, and the source in one
+  for (class in list(c("data.table", "data.frame"), "data.frame")) {
+    held <- structure(list(b = p), class = class, row.names = 1:2)
+    expect_identical(has_product(rws_serialize(list(x, rotation, held), "compact")), length(class) == 1L)
+    holds <- structure(list(a = x), class = class, row.names = 1:2)
+    expect_identical(has_product(rws_serialize(list(holds, rotation, p), "compact")), length(class) == 1L)
+  }
 })
 
 test_that("a source has to be whole and in the history", {

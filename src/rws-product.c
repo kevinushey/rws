@@ -179,10 +179,6 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 /* A shorter matrix has too little to save. */
 #define MIN_ROWS RWS_KEY_MIN_ROWS
 
-/* A band of the result is computed beside the matrix to compare the two,
-   so a wider result would take more working space than it is worth. */
-#define MAX_COLUMNS 4096
-
 /* The rows that a candidate is first tried on, and the columns of those
    that are computed before the others: each row takes a step for every
    element of the factor, and a matrix that is not the product differs
@@ -381,9 +377,12 @@ static trial replays(
 ) {
   rws_product* m = &plan->product;
   size_t rows = m->rows, columns = m->columns;
-  size_t sample = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
-  size_t screen = columns < SAMPLE_COLUMNS ? columns : SAMPLE_COLUMNS;
   size_t band = band_rows(columns, m->terms);
+  size_t sample = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
+  /* no more than a band without a look for an interrupt */
+  if (sample > band)
+    sample = band;
+  size_t screen = columns < SAMPLE_COLUMNS ? columns : SAMPLE_COLUMNS;
   size_t cost = SIZE_MAX;
   if (rws_interrupt_noted())
     return INTERRUPTED;
@@ -422,7 +421,7 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
 {
   const rws_derived* h = w->histories.derived;
   size_t columns = n / rows;
-  if (!h || rows < MIN_ROWS || columns > MAX_COLUMNS)
+  if (!h || rows < MIN_ROWS || columns > RWS_PRODUCT_MAX_COLUMNS)
     return false;
 
   /* A reader refuses a vector of more bytes than its input expands to,
