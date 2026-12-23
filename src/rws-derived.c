@@ -257,12 +257,21 @@ static double affine(double x, const segment* s)
 }
 
 /* Follow floor division for negative values. Keys outside the whole
-   number range predict nothing. */
+   number range predict nothing. A subnormal is one of them even in a
+   program where it compares equal to zero, so compare bits, apart from
+   the sign of a zero. With "(int32_t) x == x" a compiler may take the
+   bits for known. */
 static double split_value(double x, unsigned method, int divisor)
 {
-  if (!(x >= -INT32_MAX && x <= INT32_MAX) || (int32_t) x != x)
+  if (!(x >= -INT32_MAX && x <= INT32_MAX))
     return NAN;
   int32_t value = (int32_t) x;
+  double exact = value;
+  uint64_t bits, whole_bits;
+  memcpy(&bits, &x, 8);
+  memcpy(&whole_bits, &exact, 8);
+  if ((bits ^ whole_bits) << 1)
+    return NAN;
   int32_t r = value % divisor;
   if (method == QUOTIENT)
     return value / divisor - (r < 0);
