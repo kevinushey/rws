@@ -19,7 +19,8 @@ platform at run time.
 
 Initialize rws after starting R, with floating-point rounding set to
 nearest. Make all calls on the thread running R. The R package handles
-initialization automatically.
+initialization automatically. Only `rws_version()` and
+`rws_format_version()` don't use R, so neither rule applies to them.
 
 Your application can use fast-math in its own sources. The CMake and
 Cargo builds disable it for rws. If you build the C sources yourself,
@@ -118,7 +119,7 @@ patch, so 300 for rws 0.3.0. `rws_format_version()` returns the newest
 file format that the library reads and writes. The `RWS_VERSION_` and
 `RWS_FORMAT_VERSION` macros describe the header your program was
 compiled with instead. Neither function needs R, so you can call both
-before `rws_init()`.
+before `rws_init()`, from any thread, and without catching R errors.
 
 ### Skip wrappers for one call
 
