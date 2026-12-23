@@ -590,6 +590,13 @@ test_that("a list that only looks like a fit is written as any list is", {
   for (name in c("integers", "short", "missing", "unnamed"))
     expect_identical(glm_records(cases[[name]])[1:4], none)
   expect_identical(glm_records(cases$unrelated)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+  # no product of columns that the pivot does not name, or with a
+  # coefficient that is no number
+  if (own_blas() && replays_qr()) {
+    expect_identical(glm_records(bare)[["product"]], 1)
+    expect_identical(glm_records(cases$wide_pivot)[["product"]], 0)
+    expect_identical(glm_records(cases$coefficients)[["product"]], 0)
+  }
 
   # without a response, the fitted values are still what the link gives
   expect_identical(glm_records(cases$no_response)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
