@@ -11,10 +11,9 @@ and create a new pointer in the session that reads the file.
 }
 \details{
 Packages declare wrappers in a private list named \code{.rws}. Users can
-supply wrappers for a session with \code{options(rws = ...)}. Both lists
-have a \code{wrappers} entry named by class. Each class has two functions
-named \code{wrap} and \code{unwrap}. Other entries in the outer list are reserved
-for future use.
+supply the same list for one session with \code{options(rws = ...)}.
+Its \code{wrappers} entry is a list of \code{wrap} and \code{unwrap} pairs named by
+class. Other entries in the outer list are reserved for future use.
 }
 \section{Declaring wrappers in a package}{
 
@@ -52,9 +51,9 @@ This example assumes that the mask's only attributes are its dimensions
 and class. If your masks also carry a resolution or other metadata,
 save those fields in \code{wrap} and restore them in \code{unwrap}.
 
-There is no need to export \code{.rws}, call a function in \code{.onLoad()}
-or add rws to \code{DESCRIPTION}. Programs that embed the rws
-C library can use both kinds of wrappers without the rws R package.
+There is no need to export \code{.rws} or add rws to \code{DESCRIPTION}. The
+rws C library finds these declarations even when the rws R package
+is not installed.
 
 Declare wrappers only for classes your package defines. If two loaded
 packages declare the same class, rws may use either declaration.
@@ -71,14 +70,29 @@ set the \code{rws} option.
 }\if{html}{\out{</div>}}
 
 This replaces the whole option. Call \code{options(old)} to restore it.
-The example below shows how to add a wrapper while preserving other
-settings. To remove just that wrapper, set
-\code{config$wrappers$image_mask <- NULL} and call \code{options(rws = config)}
-again.
+The example at the end of this page adds a wrapper while keeping
+the other settings. To remove just that wrapper later, use
 
-To read an object saved with a session wrapper in another R session,
-set the option there first. A wrapper has no effect on objects saved
-without one.
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{config <- getOption("rws", list())
+config$wrappers$image_mask <- NULL
+options(rws = config)
+}\if{html}{\out{</div>}}
+
+If you save an object with a session wrapper, set the option again
+before reading the object in another session.
+}
+
+\section{Migrating existing wrappers}{
+
+If your package called \code{rws_register_wrapper()} in \code{.onLoad()}, move
+the pair of functions into \code{.rws$wrappers} under the same class name.
+Remove that call, the corresponding \code{rws_unregister_wrapper()} call in
+\code{.onUnload()} and any imports of those functions. For wrappers you
+registered at the console, use the \code{rws} option.
+
+Existing files record which package supplied a wrapper, so keep
+package wrappers in the same package. In both cases, make sure
+\code{unwrap} still understands the saved data.
 }
 
 \section{What rws expects of a wrapper}{
@@ -91,9 +105,11 @@ pointers. You can create and modify new objects in either function.
 modify an object being saved, even through another reference.
 For example, updating a \code{data.table} by reference can change a
 column that rws has already written.
-\item Return serializable data from \code{wrap}, such as a vector, a list or
-\code{NULL}. The result can contain other wrapped objects. It must neither
-refer back to the original object nor select the same wrapper itself.
+\item Return serializable data from \code{wrap}. The result can contain other
+wrapped objects, but must never refer back to the original object or
+select the same wrapper again. Returning the original object is an
+error. Returning \code{NULL} saves \code{NULL} and causes rws to call
+\code{unwrap(NULL)} on read.
 \item Have \code{unwrap} rebuild the complete object from the value returned by
 \code{wrap}. Make sure \code{unwrap(wrap(x))} gives an object equivalent to
 \code{x}, including its class and attributes, even in a fresh R session.
@@ -112,10 +128,12 @@ namespaces, then the built-in wrappers. For example, with
 \code{class(x) <- c("child", "parent")}, a package wrapper for \code{"child"}
 takes precedence over a session wrapper for \code{"parent"}.
 
-When reading, rws uses only the source recorded in the file. For a
-package wrapper, it loads that namespace if needed and looks in
-\code{.rws$wrappers}. For a session wrapper, it looks in the \code{rws} option.
-Objects saved with a built-in wrapper always use that wrapper on read.
+The file records the class and the source of the wrapper. When reading,
+rws looks up \code{unwrap} only at that source. For a package wrapper, it
+loads the namespace if needed and looks in \code{.rws$wrappers}. For a
+session wrapper, it looks in the \code{rws} option. A session override
+cannot change how rws reads an object saved with a package or built-in
+wrapper. Objects saved without a wrapper are read without one.
 
 rws checks list elements, attributes and workspace bindings. Multiple
 references to one object share one call to each method. If a save

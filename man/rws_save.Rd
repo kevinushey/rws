@@ -108,7 +108,7 @@ rws can save. \code{unwrap} rebuilds the object on read. Without a wrapper,
 external pointers come back as null pointers. Packages can declare
 wrappers for their classes. See \link{rws_wrappers} to supply your own.
 
-rws automatically wraps terra rasters, vectors, extents, raster
+By default, rws wraps terra rasters, vectors, extents, raster
 datasets and collections when the terra namespace is loaded. Save
 raster layer units and custom R attributes separately if you need
 them, as terra can omit them when packing the raster.
@@ -124,15 +124,17 @@ Only read files and raw vectors you trust.
 Data behind an external pointer can be lost. Fix the problem and
 save again while you still have the original object.
 \item If \code{unwrap} is missing or fails, \code{rws_load()} usually leaves the
-object wrapped. You get the value returned by \code{wrap}. Once the
-method is available, you can call it yourself, for example with
-\code{terra::unwrap()}, or reload the original file.
+object wrapped. You get the value returned by \code{wrap}. Keep the
+original file. Saving again writes the packed value as an ordinary
+object. Once the method is available, reload the original file or
+call the method yourself, for example with \code{terra::unwrap()}.
 }
 
 In both cases rws warns after saving the file or assigning the
 bindings. The warning names the variable and the object's class.
 With \code{options(warn = 2)}, the warning becomes an error after the
 save or load has taken effect.
+
 The single-object functions \code{\link[=rws_write]{rws_write()}}, \code{\link[=rws_read]{rws_read()}},
 \code{\link[=rws_serialize]{rws_serialize()}} and \code{\link[=rws_unserialize]{rws_unserialize()}} stop on wrapper errors.
 
@@ -141,16 +143,13 @@ each object independently. If the inner method fails, the outer
 \code{unwrap} receives the inner object in its packed form. If the outer
 method also fails, both objects stay packed and rws warns about each.
 
-Keep the original file until you've recovered the objects. Saving
-the workspace again saves the packed values as ordinary objects.
-
 Some parts of a workspace require the original object. These include
 the environment of a function or promise, the parent of an environment,
 the function of an active binding, a function's formal arguments and
 references that R's own serializer writes for compiled code and some
 ALTREP vectors. If rws cannot unwrap such an object, \code{rws_load()}
 stops before assigning any bindings. The error names the variable
-and class. Restore the missing wrapper and load the file again.
+and class. Once the wrapper works, reload the original file.
 }
 
 \section{What is not kept}{
@@ -351,7 +350,7 @@ vectors it refers to. A save copies it only for columns written before
 it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
 serialization of a compiled function. A load copies it only from
 where it first gives something it has read to other code, such as
-an unwrap method or R's own unserialization of an object that refers
+an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns

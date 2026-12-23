@@ -47,7 +47,7 @@ rws can save. \code{unwrap} rebuilds the object on read. Without a wrapper,
 external pointers come back as null pointers. Packages can declare
 wrappers for their classes. See \link{rws_wrappers} to supply your own.
 
-rws automatically wraps terra rasters, vectors, extents, raster
+By default, rws wraps terra rasters, vectors, extents, raster
 datasets and collections when the terra namespace is loaded. Save
 raster layer units and custom R attributes separately if you need
 them, as terra can omit them when packing the raster.
@@ -199,7 +199,7 @@ vectors it refers to. A save copies it only for columns written before
 it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
 serialization of a compiled function. A load copies it only from
 where it first gives something it has read to other code, such as
-an unwrap method or R's own unserialization of an object that refers
+an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns

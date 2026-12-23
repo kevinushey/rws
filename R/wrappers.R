@@ -29,10 +29,9 @@ find_unwrap <- function(class, package) {
 #' and create a new pointer in the session that reads the file.
 #'
 #' Packages declare wrappers in a private list named `.rws`. Users can
-#' supply wrappers for a session with `options(rws = ...)`. Both lists
-#' have a `wrappers` entry named by class. Each class has two functions
-#' named `wrap` and `unwrap`. Other entries in the outer list are reserved
-#' for future use.
+#' supply the same list for one session with `options(rws = ...)`.
+#' Its `wrappers` entry is a list of `wrap` and `unwrap` pairs named by
+#' class. Other entries in the outer list are reserved for future use.
 #'
 #' @section Declaring wrappers in a package:
 #' Suppose your package represents a scanned page as a logical matrix
@@ -70,9 +69,9 @@ find_unwrap <- function(class, package) {
 #' and class. If your masks also carry a resolution or other metadata,
 #' save those fields in `wrap` and restore them in `unwrap`.
 #'
-#' There is no need to export `.rws`, call a function in `.onLoad()`
-#' or add rws to `DESCRIPTION`. Programs that embed the rws
-#' C library can use both kinds of wrappers without the rws R package.
+#' There is no need to export `.rws` or add rws to `DESCRIPTION`. The
+#' rws C library finds these declarations even when the rws R package
+#' is not installed.
 #'
 #' Declare wrappers only for classes your package defines. If two loaded
 #' packages declare the same class, rws may use either declaration.
@@ -88,14 +87,28 @@ find_unwrap <- function(class, package) {
 #' ```
 #'
 #' This replaces the whole option. Call `options(old)` to restore it.
-#' The example below shows how to add a wrapper while preserving other
-#' settings. To remove just that wrapper, set
-#' `config$wrappers$image_mask <- NULL` and call `options(rws = config)`
-#' again.
+#' The example at the end of this page adds a wrapper while keeping
+#' the other settings. To remove just that wrapper later, use
 #'
-#' To read an object saved with a session wrapper in another R session,
-#' set the option there first. A wrapper has no effect on objects saved
-#' without one.
+#' ```r
+#' config <- getOption("rws", list())
+#' config$wrappers$image_mask <- NULL
+#' options(rws = config)
+#' ```
+#'
+#' If you save an object with a session wrapper, set the option again
+#' before reading the object in another session.
+#'
+#' @section Migrating existing wrappers:
+#' If your package called `rws_register_wrapper()` in `.onLoad()`, move
+#' the pair of functions into `.rws$wrappers` under the same class name.
+#' Remove that call, the corresponding `rws_unregister_wrapper()` call in
+#' `.onUnload()` and any imports of those functions. For wrappers you
+#' registered at the console, use the `rws` option.
+#'
+#' Existing files record which package supplied a wrapper, so keep
+#' package wrappers in the same package. In both cases, make sure
+#' `unwrap` still understands the saved data.
 #'
 #' @section What rws expects of a wrapper:
 #' * Define `wrap` and `unwrap` as functions of one argument. Treat their
@@ -105,9 +118,11 @@ find_unwrap <- function(class, package) {
 #'   modify an object being saved, even through another reference.
 #'   For example, updating a `data.table` by reference can change a
 #'   column that rws has already written.
-#' * Return serializable data from `wrap`, such as a vector, a list or
-#'   `NULL`. The result can contain other wrapped objects. It must neither
-#'   refer back to the original object nor select the same wrapper itself.
+#' * Return serializable data from `wrap`. The result can contain other
+#'   wrapped objects, but must never refer back to the original object or
+#'   select the same wrapper again. Returning the original object is an
+#'   error. Returning `NULL` saves `NULL` and causes rws to call
+#'   `unwrap(NULL)` on read.
 #' * Have `unwrap` rebuild the complete object from the value returned by
 #'   `wrap`. Make sure `unwrap(wrap(x))` gives an object equivalent to
 #'   `x`, including its class and attributes, even in a fresh R session.
@@ -123,10 +138,12 @@ find_unwrap <- function(class, package) {
 #' `class(x) <- c("child", "parent")`, a package wrapper for `"child"`
 #' takes precedence over a session wrapper for `"parent"`.
 #'
-#' When reading, rws uses only the source recorded in the file. For a
-#' package wrapper, it loads that namespace if needed and looks in
-#' `.rws$wrappers`. For a session wrapper, it looks in the `rws` option.
-#' Objects saved with a built-in wrapper always use that wrapper on read.
+#' The file records the class and the source of the wrapper. When reading,
+#' rws looks up `unwrap` only at that source. For a package wrapper, it
+#' loads the namespace if needed and looks in `.rws$wrappers`. For a
+#' session wrapper, it looks in the `rws` option. A session override
+#' cannot change how rws reads an object saved with a package or built-in
+#' wrapper. Objects saved without a wrapper are read without one.
 #'
 #' rws checks list elements, attributes and workspace bindings. Multiple
 #' references to one object share one call to each method. If a save

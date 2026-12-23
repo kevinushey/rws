@@ -53,9 +53,9 @@ in either direction. The result is a one-by-one matrix containing 5.
 
 ## Letting terra pack a raster
 
-When the terra namespace is loaded, rws calls `terra::wrap()` before
-writing a `SpatRaster` and `terra::unwrap()` after reading it. Reading
-a packed raster loads terra if needed. The same applies to `SpatVector`,
+By default, when the terra namespace is loaded, rws calls `terra::wrap()`
+before writing a `SpatRaster`. On read, rws loads terra if needed and
+calls `terra::unwrap()`. The same applies to `SpatVector`,
 `SpatExtent`, `SpatRasterDataset` and `SpatRasterCollection` when
 your version of terra provides the corresponding methods.
 
@@ -172,6 +172,8 @@ tells you which step failed and what you can recover.
   but couldn't unpack it. If terra was missing, install it and run
   `map <- terra::unwrap(map)` or reload the original file. Keep that
   file until you've checked the result with `terra::values(map)`.
+  If you save the packed value again, rws will read it back as a
+  packed value even after you install terra.
 
 If R needs the original object, for example as a function's enclosing
 environment, `rws_load()` stops before assigning any variables. The
@@ -244,10 +246,11 @@ include a version number so that `unwrap` can read older files.
 
 ## Setting a wrapper for your session
 
-To try the wrapper at the console, run the code above in a fresh
-session. A variable named `.rws` in your global environment has no
-effect on its own. Write the mask once before setting the `rws` option
-and once after, then compare the file sizes in bytes.
+To try the wrapper at the console, run the setup at the top of this
+article and the two examples in the previous section. Defining `.rws`
+in your global environment has no effect on its own. Write the mask
+once before setting the `rws` option and once after, then compare the
+file sizes in bytes.
 
 ```{r try-wrapper}
 rws_write(mask, path)
@@ -285,9 +288,10 @@ identical(rws_read(path), mask)
 options(old)
 ```
 
-Treat the inputs of both functions as read-only. See `?rws_wrappers`
-for the full requirements and how rws chooses a wrapper when an object
-has several classes.
+Treat the inputs to `wrap` and `unwrap` as read-only. See
+[`?rws_wrappers`](https://kevinushey.github.io/rws/reference/rws_wrappers.html)
+for the full requirements, how rws handles multiple classes and how
+to migrate existing wrappers.
 
 ## Checking another package
 

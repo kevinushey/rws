@@ -36,7 +36,9 @@ next session. When the terra namespace is loaded, the C library calls
 library loads terra if needed and calls `terra::unwrap()`.
 
 The C and Rust interfaces find wrappers directly in the embedded
-R session. For a given class, the library checks these sources in order.
+R session. The writer checks the object's classes in order and uses
+the first class with a wrapper. For each class it tries these sources
+in order.
 
 1. The session's `getOption("rws")$wrappers`.
 2. Each loaded package's `.rws$wrappers`.
@@ -111,11 +113,12 @@ fails, retry only while `committed` is still 0. Since the error jumps out
 of the function that made the call, keep `committed` where the code that
 catches the error can read it.
 
-`RWS_PACKAGE_WRAPPERS_ONLY` rejects a wrapper supplied by the `rws`
-option before calling it. This avoids writing files that require
-the same option in another session. Pass 0 to allow session wrappers,
-as `rws_save()` and `rws_write()` do. Pass `NULL`
-in place of `&committed` if you don't need the report.
+Use `RWS_PACKAGE_WRAPPERS_ONLY` to avoid writing files that require a
+session option. If the writer selects a session wrapper, it raises an
+error before calling it, even if a package supplies a wrapper for the
+same class. Pass 0 to allow session wrappers, as `rws_save()` and
+`rws_write()` do. Pass `NULL` in place of `&committed` if you don't
+need the report.
 
 ### Load R at run time
 

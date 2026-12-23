@@ -21,11 +21,12 @@
  * and a file at the end, before rws_load() installs any binding.
  *
  * External pointers come back as null pointers unless a wrapper rebuilds
- * them. For each class the library checks the 'rws' option, then the
- * .rws declarations in loaded packages, then the built-in wrappers
- * for terra. All three work without the rws R package.
- * Reading a wrapped object can load a package and run its code. See
- * "Objects from R packages" in vignettes/embedding.Rmd.
+ * them. The writer checks the object's classes in order. For each class
+ * it checks the 'rws' option, then .rws in loaded namespaces, then the
+ * built-in wrappers for terra. The reader uses only the source recorded
+ * in the file, which can require loading a package and running its code.
+ * All three sources work without the rws R package. See "Objects from
+ * R packages" in vignettes/embedding.Rmd.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
@@ -195,13 +196,12 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
 
 /*
  * Load the bindings saved by rws_save() into 'env'. Returns a character
- * vector naming the bindings that were created. The whole stream is read,
- * and every binding checked, before any is assigned: if reading or a check
- * fails, 'env' is left as it was. What R code run while reading does, such
- * as loading a package or a wrapper method, is not undone. After the
- * checks, two things can still stop the load with some bindings assigned:
- * running out of memory, and in R 3.6, R code run by the rm() that removes
- * a binding to make way for one of the other kind.
+ * vector naming the bindings it loaded. The reader checks the whole
+ * stream and every binding before assigning anything to 'env'. It cannot
+ * undo side effects of loading packages or running wrapper methods.
+ * After the checks, two things can still stop the load with some bindings
+ * assigned. One is running out of memory. The other, in R 3.6, is R code
+ * run by rm() when switching between active and ordinary bindings.
  *
  * If unwrap() is missing or fails, rws_load() keeps the value returned by
  * wrap() and warns after assigning the bindings. If R needs the original
@@ -216,9 +216,9 @@ RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
 RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* options);
 
 /*
- * Reject a wrapper supplied by the 'rws' option before calling its method.
- * Another session would need the same option to read the object. Packages
- * that supply wrappers must still be installed when reading.
+ * If the writer selects a wrapper from the 'rws' option, stop with an
+ * error before calling it, even if a package also supplies a wrapper for
+ * that class. Packages that supply wrappers must still be available on read.
  */
 #define RWS_PACKAGE_WRAPPERS_ONLY 1u
 

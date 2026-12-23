@@ -10,10 +10,11 @@
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
 //! - External pointers come back as null pointers unless a wrapper rebuilds
-//!   them. For each class the library checks the `rws` option, then the
-//!   `.rws` declarations in loaded packages, then the built-in wrappers
-//!   for terra. All three work without the rws R package.
-//!   Reading a wrapped object can load a package and run its code.
+//!   them. The writer checks the object's classes in order. For each class
+//!   it checks the `rws` option, then `.rws` in loaded namespaces, then the
+//!   built-in wrappers for terra. The reader uses only the source recorded
+//!   in the file, which can require loading a package and running its code.
+//!   All three sources work without the rws R package.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
@@ -66,7 +67,8 @@ pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression tries additional encodings to reduce file size.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
 
-/// Reject a wrapper from the `rws` option before calling its method.
+/// If the writer selects a wrapper from the `rws` option, raise an R error
+/// before calling it, even if a package supplies a wrapper for the same class.
 pub const RWS_PACKAGE_WRAPPERS_ONLY: c_uint = 1;
 
 /// How to write. A function that takes options accepts a null pointer for
@@ -118,14 +120,15 @@ extern "C-unwind" {
     );
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
-    /// character vector naming the bindings that were created. The whole
-    /// stream is read, trailing bytes and a checksum mismatch rejected and
-    /// every binding checked before any is assigned: if reading or a check
-    /// fails, `env` is left as it was. What R code run while reading does,
-    /// such as loading a package or a wrapper method, is not undone. After
-    /// the checks, two things can still stop the load with some bindings
-    /// assigned: running out of memory, and in R 3.6, R code run by the
-    /// `rm()` that removes a binding to make way for one of the other kind.
+    /// character vector naming the bindings it loaded. The reader rejects
+    /// trailing bytes and checksum mismatches and checks every binding
+    /// before assigning anything to `env`. It cannot undo side effects of
+    /// loading packages or running wrapper methods.
+    ///
+    /// After the checks, two things can still stop the load with some
+    /// bindings assigned. One is running out of memory. The other, in R 3.6,
+    /// is R code run by `rm()` when switching between active and ordinary
+    /// bindings.
     ///
     /// If `unwrap` is missing or fails, keep the value returned by `wrap`
     /// and warn after assigning the bindings. If R needs the original object,

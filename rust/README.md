@@ -29,12 +29,15 @@ Call `rws_init_from` with the address of any function or variable in the
 running R library. If your program loads R itself, you can instead pass
 a symbol lookup function to `rws_init_with`.
 
-When the terra namespace is loaded, the library packs a `SpatRaster`
-before saving it so the next session can recover the data behind its
-external pointer. The library also finds wrappers in the `rws` option
-and in loaded packages' `.rws` lists. All three sources work without the
-rws R package. To read an object saved with a session wrapper, set the
-option again in the new session. See
+The library finds serialization wrappers without the rws R package.
+For each class, the writer checks the `rws` option, then loaded packages'
+`.rws` lists, then the built-in wrappers for terra. For example, when
+terra is loaded, its built-in wrapper packs a `SpatRaster` so the next
+session can recover the data behind the external pointer.
+
+The reader uses only the source recorded in the file. It loads a
+package if needed. For a session wrapper, set the `rws` option again
+before reading in the new session. See
 [Objects from R packages](https://kevinushey.github.io/rws/articles/embedding.html#objects-from-r-packages).
 
 This example uses [libloading](https://docs.rs/libloading/) to look up

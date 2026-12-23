@@ -291,11 +291,18 @@ values. In either case, rws warns about the raster after writing the
 file or assigning the bindings. The single-object functions stop on
 wrapper errors.
 
-For each wrapped object, the writer records the class, the package
-name and the value returned by `wrap`. An empty package name directs
-the reader to the `rws` option. For a package name, the reader looks
-in that package's `.rws$wrappers` list. The built-in terra wrappers
-use `"rws"` as their package name.
+For each wrapped object, the writer records the class, a package
+name and the value returned by `wrap`. The package name tells the
+reader where to find `unwrap`.
+
+* An empty name selects the `rws` option in the current session.
+* For a built-in terra wrapper, the writer records `"rws"` and the
+  reader calls `terra::unwrap()` directly.
+* For a package declaration, the reader loads the named namespace if
+  needed and looks up the class in its `.rws$wrappers` list.
+
+The reader never tries a different source if the method is missing.
+Two wrappers for the same class may store different data.
 
 The reader normally calls `unwrap` and gives the result an ID.
 If it can't find or run the method, it gives that ID to the saved
