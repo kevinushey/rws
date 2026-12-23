@@ -626,7 +626,9 @@ static int force_fails(void)
 {
   const rws_write_options plain = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_NONE };
   const rws_write_options force = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_NONE, .force = 1 };
-  const rws_write_options* const options[] = { NULL, &plain, &force };
+  /* as from a caller whose structure ends before the field */
+  const rws_write_options outside = { .size = offsetof(rws_write_options, force), .force = 1 };
+  const rws_write_options* const options[] = { NULL, &plain, &outside, &force };
 
   SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
   const char* path = CHAR(STRING_ELT(file, 0));
