@@ -185,12 +185,10 @@ void initialize(void* r_library)
 Define `RWS_NO_R_HEADERS` before including `rws.h` if you build your
 program without R's headers. The header then includes none of them and
 declares `SEXP` itself, as R does. It leaves out `rws_init()`, which
-needs one of R's variables. Leave the macro out if your program has R's
-headers.
+needs one of R's variables.
 
-A file that defines the macro can still include R's headers. In C99,
-include them before `rws.h`. After it they declare `SEXP` a second time,
-which C11 and C++ allow and C99 doesn't.
+Leave the macro out of any file that includes R's headers. With both,
+`SEXP` is declared twice, which C11 and C++ allow and C99 doesn't.
 
 ### Link with CMake
 

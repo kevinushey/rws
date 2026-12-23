@@ -53,17 +53,13 @@
  * rws_init_with() and rws_init_from(). Everything else is the same. The
  * library's own sources are built this way.
  *
- * A file that defines RWS_NO_R_HEADERS can include R's headers as well.
- * Ahead of this header, they declare SEXP, and this header does not.
- * After it, they declare SEXP again, which C11 and C++ allow and C99 does
- * not: include them first in a file that is compiled as C99.
+ * Leave RWS_NO_R_HEADERS undefined in a file that includes R's headers.
+ * With both, SEXP is declared twice, which C11 and C++ allow and C99 does
+ * not.
  */
 #ifdef RWS_NO_R_HEADERS
 
-/* R_INTERNALS_H_ is the include guard of R's <Rinternals.h>. */
-# ifndef R_INTERNALS_H_
 typedef struct SEXPREC* SEXP;
-# endif
 
 #else
 
