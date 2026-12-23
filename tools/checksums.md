@@ -80,6 +80,56 @@ detects damage before any R code runs while reading, but reads the file twice.
 For the uncompressed draws below, reading the file again and hashing it
 took 128% of the time of a load without a digest.
 
+## What a file is checked ahead of
+
+Bytecode, builtins and ALTREP vectors are stored as R's `serialize()`
+writes them, and R's `unserialize()` reads them back. It can crash on
+bytes that R did not write, and allocates whatever a length in them
+asks for. Of the 1,064 single-bit changes to the 133 such bytes of
+`tests/fixtures/v1/objects.rws`, 16 crashed R
+([#621](https://github.com/kevinushey/rws/issues/621)). So before the
+first such item of a file, the reader hashes the rest of the file,
+compares the digest and seeks back to where it was. It still hashes
+what it goes on to read, and compares again at the end: what it returns
+is what it hashed.
+
+Only a file with such an item pays for this, and only for the bytes
+after the first one. These are minimums of 40 runs in milliseconds on
+an Apple M4 Pro with R 4.6.1, with both builds in one R process as
+below. The base build is `722c7db`. Each file holds a list of a
+compiled function and the data, in one order or the other.
+
+| Data | Mode | File MB | Function last | Function first |
+| --- | --- | ---: | ---: | ---: |
+| Draws | none | 16.0 | 1.72 → 1.76 (+2%) | 1.75 → 3.09 (+77%) |
+| Draws | fast | 14.1 | 5.22 → 5.24 (+0%) | 5.31 → 6.56 (+23%) |
+| Draws | balanced | 14.1 | 5.27 → 5.28 (+0%) | 5.27 → 6.41 (+22%) |
+| Flights | none | 32.0 | 7.60 → 7.47 (-2%) | 8.49 → 11.55 (+36%) |
+| Flights | fast | 5.1 | 11.90 → 11.65 (-2%) | 12.53 → 12.81 (+2%) |
+| Flights | balanced | 3.4 | 13.69 → 13.71 (+0%) | 13.18 → 13.46 (+2%) |
+
+That is 0.06 to 0.1 ms per MB of file after the function, about half
+of it for hashing those bytes a second time. A reader that stopped
+hashing once the digest had matched would save that half, and would no
+longer notice a file that changes while it is read.
+
+The reader makes the same comparison before two errors that damage can
+cause and that are not an `rws_corrupt_error`: a QR decomposition that
+does not come back as it was saved, and a file that holds a workspace
+where an object is read, or the reverse. A string with a zero byte in
+it, which R cannot hold, is refused as corrupt, from a file or from
+memory.
+
+A damaged file can still end in another error before its digest is
+compared. A changed version byte or feature bitmap can read as a newer
+format, an `rws_unsupported_error`, as in a raw vector, whose header is
+validated first. A build that cannot restore some numbers exactly, such
+as one that does not replay every QR decomposition, reports that as an
+`rws_unsupported_error` when it finds them, damaged or not. And R code
+that runs while the file is read, such as the loading of a package or
+an unwrap method, is given what the file decodes to, and its errors
+keep their classes.
+
 ## Cost
 
 The digest costs about 0.65 ms per 16 MB on this Mac, wherever it is

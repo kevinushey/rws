@@ -321,6 +321,11 @@ void rws_hash_update(rws_hash* hash, const void* data, size_t n)
   XXH64_update((XXH64_state_t*) hash, data, n);
 }
 
+void rws_hash_copy(rws_hash* to, const rws_hash* from)
+{
+  XXH64_copyState((XXH64_state_t*) to, (const XXH64_state_t*) from);
+}
+
 uint64_t rws_hash_digest(const rws_hash* hash)
 {
   return XXH64_digest((const XXH64_state_t*) hash);

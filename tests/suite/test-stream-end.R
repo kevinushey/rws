@@ -110,6 +110,130 @@ test_that("a changed byte that still decodes is reported in every mode", {
   }
 })
 
+test_that("a damaged file is rejected before R reads what it serialized", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # A compact sequence and compiled code are stored as R serializes them.
+  # R's unserialize() can crash on bytes that it did not write, or ask for
+  # gigabytes, so it is given none of a file that does not match its digest.
+  compiled <- compiler::cmpfun(sourceless_fn())
+  expect_true(is_compiled(compiled))
+  for (x in list(1:10, compiled)) {
+    bytes <- rws_serialize(x, compress = FALSE)
+    writeBin(bytes, file)
+    expect_identical(rws_read(file), x)
+
+    # what R's serialization begins with, in the binary format and version 3
+    serialized <- grepRaw(as.raw(c(0x42, 0x0a, 3, 0, 0, 0)), bytes, fixed = TRUE)
+    expect_length(serialized, 1L)
+
+    # Every bit from there on, the digest included.
+    expected <- "rws: input is corrupt or truncated (checksum mismatch)"
+    for (at in serialized:length(bytes)) {
+      for (bit in 0:7) {
+        changed <- bytes
+        changed[at] <- xor(bytes[at], as.raw(2^bit))
+        writeBin(changed, file)
+        condition <- tryCatch(rws_read(file), error = identity)
+        if (!inherits(condition, "rws_corrupt_error") || !identical(conditionMessage(condition), expected))
+          expect_identical(c(byte = at, bit = bit, conditionMessage(condition)), expected)
+      }
+    }
+  }
+})
+
+test_that("a file is read on from where it was compared with its digest", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  unwrapped <- 0L
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_counted")
+  }
+  set_wrapper("rws_counted", function(x) x$value, unwrap)
+
+  # More follows what R serialized than the reader has read ahead, and the
+  # second such item finds the file compared already. The unwrap method
+  # runs between the two, if the reader gets that far.
+  set.seed(621)
+  counted <- structure(list(value = letters), class = "rws_counted")
+  x <- list(runif(10), 1:10, counted, runif(1e5), compiler::cmpfun(sourceless_fn()), sample(1e5), 2:20)
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    rws_write(x, file, mode)
+    unwrapped <- 0L
+    expect_identical(rws_read(file), x)
+    expect_identical(unwrapped, 1L)
+
+    # A change in the last byte is found before R reads the first item.
+    bytes <- readBin(file, "raw", file.size(file))
+    bytes[length(bytes)] <- xor(bytes[length(bytes)], as.raw(1))
+    writeBin(bytes, file)
+    unwrapped <- 0L
+    expect_error(rws_read(file), "checksum mismatch")
+    expect_identical(unwrapped, 0L)
+
+    rws_save(file, list2env(list(x = x, y = x[[4]])), mode)
+    into <- new.env()
+    expect_identical(rws_load(file, into), c("x", "y"))
+    expect_identical(into$x, x)
+    expect_identical(into$y, x[[4]])
+  }
+})
+
+test_that("a file cut short before it is compared with its digest is rejected", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  cut <- 0L
+  cutting <- function(value) {
+    if (cut > 0L)
+      writeBin(head(bytes, -cut), file)
+
+    structure(list(value = value), class = "rws_cutting")
+  }
+  set_wrapper("rws_cutting", function(x) x$value, cutting)
+
+  unwrapped <- 0L
+  counting <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_counted")
+  }
+  set_wrapper("rws_counted", function(x) x$value, counting)
+
+  # The first method runs before the comparison, which the sequence asks
+  # for, and the second one after it. What is cut is the end of the digest,
+  # or of a vector that the reader has not read yet.
+  set.seed(621)
+  x <- list(
+    structure(list(value = 1), class = "rws_cutting"),
+    1:10,
+    structure(list(value = 2), class = "rws_counted"),
+    runif(1e5)
+  )
+  for (mode in c("none", "balanced")) {
+    rws_write(x, file, mode)
+    bytes <- readBin(file, "raw", file.size(file))
+    # the reader has at most 256 KiB of the file when the first method runs
+    expect_gt(length(bytes), 2^18 + 2000L)
+
+    for (n in c(0L, 1L, 1000L)) {
+      writeBin(bytes, file)
+      cut <- n
+      unwrapped <- 0L
+      if (n == 0L) {
+        expect_identical(rws_read(file), x)
+      } else {
+        condition <- tryCatch(rws_read(file), error = identity)
+        expect_true(inherits(condition, "rws_corrupt_error"))
+        expect_match(conditionMessage(condition), "unexpected end")
+      }
+      expect_identical(unwrapped, as.integer(n == 0L))
+    }
+  }
+})
+
 test_that("a damaged raw vector is rejected before any unwrap callback runs", {
   unwrapped <- 0L
   unwrap <- function(value) {
