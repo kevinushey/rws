@@ -402,6 +402,28 @@ static SEXP r_rws_bare_object(void)
   return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
 }
 
+/*
+ * An environment, a closure, or a promise of 'code' that is yet to be
+ * evaluated, with R_NilValue where its environment goes. Rf_allocSExp()
+ * leaves them so, and R code cannot make them.
+ */
+static SEXP r_rws_without_environment(SEXP type, SEXP code)
+{
+  SEXPTYPE made = Rf_str2type(CHAR(STRING_ELT(type, 0)));
+  if (made == ENVSXP)
+    return rws_alloc_sexp(ENVSXP, RWS_USE_ENVIRONMENTS);
+  if (made == CLOSXP)
+    return rws_alloc_sexp(CLOSXP, RWS_USE_CLOSURES);
+  if (made != PROMSXP)
+    Rf_error("'type' must be \"environment\", \"closure\" or \"promise\"");
+
+  SEXP promise = PROTECT(rws_new_promise());
+  rws_set_prcode(promise, code);
+  UNPROTECT(1);
+
+  return promise;
+}
+
 typedef struct borrowed_call {
   rws_writer writer;
   SEXP object;
@@ -982,6 +1004,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
+  { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
