@@ -77,6 +77,9 @@ extern "C" {
 #define RWS_VERSION_MINOR 3
 #define RWS_VERSION_PATCH 0
 
+/* The three as one number, to compare with rws_version(): 300 for 0.3.0. */
+#define RWS_VERSION (RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH)
+
 /* On-disk format read and written by this library. It is stable from
    rws 0.3.0 on: a release reads the files that earlier releases wrote,
    back to 0.3.0. */
@@ -92,7 +95,8 @@ extern "C" {
  * and from any thread, and they signal no errors.
  */
 
-/* The version of the library: major * 10000 + minor * 100 + patch. */
+/* The version of the library, as RWS_VERSION gives that of this header:
+   major * 10000 + minor * 100 + patch. */
 RWS_EXPORT int rws_version(void);
 
 /* The newest on-disk format that the library reads and writes. */

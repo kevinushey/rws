@@ -504,14 +504,14 @@ static rws_write_options write_options(const rws_write_options* given, bool to_f
   return options;
 }
 
-/* Minor and patch versions each have two decimal digits of rws_version(). */
+/* Minor and patch versions each have two decimal digits of RWS_VERSION. */
 typedef char rws_version_fits[RWS_VERSION_MINOR < 100 && RWS_VERSION_PATCH < 100 ? 1 : -1];
 
 /* These two are called before the library is initialized, and before R
    is: they can use nothing of R's. */
 int rws_version(void)
 {
-  return RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH;
+  return RWS_VERSION;
 }
 
 int rws_format_version(void)

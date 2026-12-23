@@ -2208,8 +2208,13 @@ static void run(void* data)
 static int versions_fail(void)
 {
   int version = RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH;
-  if (rws_version() != version) {
-    printf("FAILED: rws_version() is %d, and the header's version is %d\n", rws_version(), version);
+  if (RWS_VERSION != version) {
+    printf("FAILED: RWS_VERSION is %d, and its three parts make %d\n", RWS_VERSION, version);
+    return 1;
+  }
+
+  if (rws_version() != RWS_VERSION) {
+    printf("FAILED: rws_version() is %d, and the header's version is %d\n", rws_version(), RWS_VERSION);
     return 1;
   }
 
