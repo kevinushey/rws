@@ -189,9 +189,9 @@
 #'
 #' Errors that rws does not signal itself keep their own classes. These
 #' are the errors of R code that rws runs, such as a wrapper or a promise,
-#' and R's own, such as when R cannot allocate memory. A mistake in the
-#' arguments of a call is an ordinary error and need not be an
-#' `rws_error`.
+#' and R's own, such as when R cannot allocate memory. An argument of the
+#' wrong type, such as a `file` that is not a string, is an ordinary error
+#' and need not be an `rws_error`.
 #'
 #' @section Replacing files:
 #' `rws_save()` and `rws_write()` create a temporary file in the
@@ -458,8 +458,10 @@ rws_path <- function(file) {
     if (encoding == "latin1")
       encoding <- "CP1252"
     native <- iconv(file, from = encoding, mark = FALSE)
-    if (is.na(native) || !identical(charToRaw(iconv(native, to = encoding)), charToRaw(file)))
-      stop("'file' cannot be represented in the native encoding")
+    if (is.na(native) || !identical(charToRaw(iconv(native, to = encoding)), charToRaw(file))) {
+      message <- "'file' cannot be represented in the native encoding"
+      stop(errorCondition(message, class = "rws_error", call = sys.call()))
+    }
     file <- native
   }
 

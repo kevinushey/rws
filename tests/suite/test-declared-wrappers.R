@@ -604,17 +604,21 @@ test_that("a workspace is not loaded if R needs an object that cannot be unwrapp
   )
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
+  # the wrapper's error is in the message; the error is the library's
+  rws_error <- c("rws_error", "error", "condition")
   check <- function(workspace, role) {
     broken <<- TRUE
     suppressWarnings(rws_save(file, workspace, force = FALSE))
     target <- list2env(list(old = 1))
     message <- paste0("cannot load 'needs', which needs an object of class 'rws_item' as ", role, ".*: not now")
     expect_error(rws_load(file, target), message)
+    expect_identical(class(tryCatch(rws_load(file, target), error = identity)), rws_error)
     expect_identical(ls(target), "old")
 
     broken <<- FALSE
     message <- paste0("cannot load 'needs' with unwrapping disabled.*'rws_item'.*", role)
     expect_error(rws_load(file, target, unwrap = FALSE), message)
+    expect_identical(class(tryCatch(rws_load(file, target, unwrap = FALSE), error = identity)), rws_error)
     expect_identical(ls(target), "old")
     expect_silent(rws_load(file, target))
     expect_identical(ls(target), sort(c("old", ls(workspace))))

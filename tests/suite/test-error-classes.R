@@ -72,7 +72,7 @@ test_that("a file that cannot be opened, read or written is an rws_io_error", {
   for (compress in c("fast", "balanced", "compact"))
     expect_identical(error_classes(rws_write(1, missing, compress)), io)
 
-  # opens on some systems, and then cannot be read
+  # a directory is neither read nor replaced
   expect_identical(error_classes(rws_read(dir)), io)
   expect_identical(error_classes(rws_write(1, dir)), io)
 })

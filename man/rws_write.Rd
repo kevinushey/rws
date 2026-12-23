@@ -97,9 +97,9 @@ to an error that has only \code{rws_error} now.
 
 Errors that rws does not signal itself keep their own classes. These
 are the errors of R code that rws runs, such as a wrapper or a promise,
-and R's own, such as when R cannot allocate memory. A mistake in the
-arguments of a call is an ordinary error and need not be an
-\code{rws_error}.
+and R's own, such as when R cannot allocate memory. An argument of the
+wrong type, such as a \code{file} that is not a string, is an ordinary error
+and need not be an \code{rws_error}.
 }
 
 \section{Replacing files}{

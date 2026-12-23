@@ -1090,6 +1090,14 @@ void rws_reader_open_file(rws_reader* r, const char* path)
   if (r->file == NULL)
     rws_io_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
 
+#ifndef _WIN32
+  /* A directory opens, and what a read of it does is up to the file
+     system: an empty one can look like an empty file. */
+  struct stat st;
+  if (fstat(fileno(r->file), &st) == 0 && S_ISDIR(st.st_mode))
+    rws_io_error("rws: cannot open '%s' for reading: %s", path, strerror(EISDIR));
+#endif
+
   setvbuf(r->file, NULL, _IONBF, 0);
   if (!file_size(r->file, &r->raw_size))
     rws_io_error("rws: cannot determine the size of '%s'", path);
