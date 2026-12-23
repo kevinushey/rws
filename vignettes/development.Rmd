@@ -341,7 +341,8 @@ both directories before anything else, so the same mistake would fail
 at once.
 
 `tests/suite/test-fuzz-findings.R` checks that the reader rejects each
-input of the first kind and reads each of the second. An input of the
+input of the first kind and reads each of the second, loading an input
+that holds a workspace as the fuzzer does. An input of the
 first kind must end with the digest of its own bytes, or the reader
 would reject it before reaching the bug it was made for. These inputs
 are bytes of the format as it was when they were added. If the format
