@@ -48,4 +48,4 @@ column-order.rws	99b72ef	compact	02acb65d24fa1a893614dd31d94505d1	A schedule and
 timestamps.rws	99b72ef	compact	c65528c9284c3fa487138121a2a2cd88	Fixed-width timestamps in integer seconds
 adjacent.rws	99b72ef	compact	b6da02b8a3a9c416b8c501beea3483eb	Adjacent integer columns with corrections, missing counts and differences beyond the signed range
 decimal-prediction.rws	99b72ef	balanced	94cb120cbdbc5dba3b84811de10ba17b	Adjacent prices at scale two with repeated missing values
-products.rws	84288f6	compact	738bb3a893e6e41db88095d80bc005db	Matrix products: steps rounded once and twice, a center, a center and a scale, a carried factor and a factor that is a key
+products.rws	458f4e4	compact	8554719c84eb7b25bc3f04c53f22889c	Matrix products: steps rounded once and twice, a center, a center and a scale, a carried factor and a factor that is a key

@@ -512,7 +512,7 @@ expect_qr_fixture <- function(out, expected, near) {
 }
 
 expect_products_fixture <- function(out) {
-  expect_replayed_fixture(out, fixture_products(), fixture_product_native(), "1230987eaf61932664a82f030873f09a")
+  expect_replayed_fixture(out, fixture_products(), fixture_product_native(), "cf2dd8253ce3d638b35f9ed2d1b17cbf")
 }
 
 test_that("a processor without FMA instructions reads QR matrices whose steps were fused", {

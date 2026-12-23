@@ -566,7 +566,9 @@ fixture_product <- function(x, factor) {
 
 # Counts times loadings that are too few for a key: as they are, centred,
 # and centred and scaled, as prcomp() leaves its scores. Then measures
-# times a rotation that is long enough for one.
+# times a rotation that is long enough for one. The measures are most of
+# the file and have few columns: the fuzzer starts from whole fixtures,
+# of no more than the max_len of tests/fuzz/unserialize.options.
 fixture_products <- function() {
   n <- 1100L
   counts <- matrix(fixture_keys(6L * n) %% 97L, n)
@@ -574,8 +576,8 @@ fixture_products <- function() {
   scale <- 1 + (fixture_keys(6L) %% 7L) / 3
   loadings <- matrix((fixture_keys(18L) %% 201L - 100) / 77, 6L)
   centred <- counts - rep(center, each = n)
-  measures <- matrix(fixture_keys(40L * n) / 128, n)
-  rotation <- matrix((fixture_keys(1200L) %% 2001L - 1000) / 977, 40L)
+  measures <- matrix(fixture_keys(8L * n) / 128, n)
+  rotation <- matrix((fixture_keys(1200L) %% 2001L - 1000) / 977, 8L)
 
   list(
     counts = counts,
