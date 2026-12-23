@@ -528,7 +528,7 @@ another order stay as they were. The data has to be a matrix written
 before the scores and still in the history of row maps, so
 `rws_save()` writes a model after a matrix that it may have been
 fitted to. On the handwritten digits of the benchmark, the scores took
-28% off the balanced file and 32% off the compact one, and loading
+27% off the balanced file and 32% off the compact one, and loading
 them took about 27 ms longer
 ([matrix-products.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md)).
 
