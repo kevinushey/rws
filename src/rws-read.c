@@ -501,6 +501,27 @@ static bool is_ascii(const char* data, size_t n)
   return true;
 }
 
+/* R has no string with a zero byte in it, and signals an error of its own
+   when asked to make one. */
+static bool has_zero_byte(const char* data, size_t n)
+{
+  size_t i = 0;
+
+  for (; i + 8 <= n; i += 8) {
+    uint64_t word;
+    memcpy(&word, data + i, 8);
+    if ((word - UINT64_C(0x0101010101010101)) & ~word & UINT64_C(0x8080808080808080))
+      return true;
+  }
+
+  for (; i < n; i++) {
+    if (data[i] == '\0')
+      return true;
+  }
+
+  return false;
+}
+
 static void* open_converter(rws_reader* r, const char* to)
 {
   /* as R does it: what is called Latin-1 is Windows-1252 more often than not */
@@ -663,6 +684,8 @@ static SEXP read_string_id(rws_reader* r, uint32_t* previous)
   }
 
   const char* data = rws_get_span(r, (size_t) n);
+  if (has_zero_byte(data, (size_t) n))
+    rws_corrupt("zero byte in a string");
 
   SEXP string;
   if (r->translate && encoding == CE_NATIVE && !is_ascii(data, (size_t) n))
@@ -2688,6 +2711,10 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
 
   if (n > 0)
     before_handover(r);
+
+  /* R's reader can crash on bytes that R did not write, and can allocate
+     whatever a length in them asks for. */
+  rws_reader_check_ahead(r);
 
   in.remaining = rws_get_varint(r);
   SEXP handle = PROTECT(R_MakeExternalPtr(&in, R_NilValue, R_NilValue));

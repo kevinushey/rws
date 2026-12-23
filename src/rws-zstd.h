@@ -25,6 +25,10 @@ rws_hash* rws_hash_create(void);
 void rws_hash_free(rws_hash* hash);
 
 void rws_hash_update(rws_hash* hash, const void* data, size_t n);
+
+/* Make 'to' the hash of what 'from' has been given so far. */
+void rws_hash_copy(rws_hash* to, const rws_hash* from);
+
 uint64_t rws_hash_digest(const rws_hash* hash);
 
 /* The digest of a stream of 'size' bytes in memory, without its digest. */

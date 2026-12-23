@@ -170,8 +170,11 @@ with a 64-bit checksum (XXH64) of all of its bytes. Readers reject
 trailing bytes, including a second stream, and a stream whose
 checksum does not match. A raw vector is checked before anything in
 it is decoded. A file is hashed as it is read and checked at the end,
-before \code{rws_load()} assigns any bindings. The checksum detects
-accidental damage, such as an interrupted copy, not deliberate changes.
+before \code{rws_load()} assigns any bindings, so a damaged file can fail
+to decode first. It is checked earlier if it holds compiled code or
+anything else that R's own serialization wrote, since R's reader can
+crash on damaged input. The checksum detects accidental damage, such
+as an interrupted copy, not deliberate changes.
 
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding

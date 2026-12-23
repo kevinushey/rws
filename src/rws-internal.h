@@ -1425,6 +1425,13 @@ typedef struct rws_reader {
   uint8_t header[RWS_HEADER_MAX];
   size_t header_size;
 
+  /* For rws_reader_check_ahead(): what it reads the rest of the file
+     into, the hash of the whole file, and whether it has compared that
+     with the digest. */
+  uint8_t* rest;
+  rws_hash* rest_hash;
+  bool checked_ahead;
+
   /* Reading memory: where it starts. */
   const uint8_t* data;
   uint8_t* scratch; /* for spans too large for the buffer */
@@ -1552,6 +1559,10 @@ void rws_reader_close(rws_reader* r);
 
 void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);
+
+/* Compare a file with its digest now, and go on reading from here if they
+   match. Does nothing for memory, which rws_reader_check_memory() checked. */
+void rws_reader_check_ahead(rws_reader* r);
 
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);

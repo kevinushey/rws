@@ -20,7 +20,9 @@
  * tilde-expanded.
  * Readers require exactly one stream per file or memory span, ending
  * with a checksum of its bytes. Memory is checked before it is decoded,
- * and a file at the end, before rws_load() installs any binding.
+ * and a file at the end, before rws_load() installs any binding, or
+ * before the first part of it that R's own serialization wrote is given
+ * to R's reader, which can crash on damaged input.
  *
  * External pointers come back as null pointers unless a wrapper rebuilds
  * them. The writer checks the object's classes in order. For each class
@@ -274,8 +276,10 @@ typedef struct rws_read_options {
  * has it.
  *
  * An error that can be of two kinds has only "rws_error". One is that of a
- * QR decomposition that does not come back as it was saved, which damaged
- * input and the arithmetic of the platform can each be the cause of.
+ * QR decomposition that does not come back as it was saved, which the
+ * arithmetic of the platform and input that was changed along with its
+ * checksum can each be the cause of. Input that does not match its
+ * checksum is an "rws_corrupt_error" here too.
  *
  * Three kinds of error are not the library's to give a class, and reach
  * the caller as they were signalled:

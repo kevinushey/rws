@@ -82,6 +82,15 @@ static bool file_size(FILE* file, uint64_t* size)
   return true;
 }
 
+static bool seek_to(FILE* file, uint64_t offset)
+{
+#ifdef _WIN32
+  return _fseeki64(file, (__int64) offset, SEEK_SET) == 0;
+#else
+  return fseeko(file, (off_t) offset, SEEK_SET) == 0;
+#endif
+}
+
 /* ---- blocks ---- */
 
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
@@ -1150,6 +1159,53 @@ void rws_reader_check_memory(rws_reader* r)
     rws_corrupt("checksum mismatch");
 }
 
+/*
+ * Compare a file with its digest before the reader has read all of it:
+ * when what comes next goes to code that does not survive damaged input,
+ * and before an error that damage is the likelier cause of. The rest of
+ * the file goes into a hash that starts as that of what has been read,
+ * and the file is put back where the reader left it. Memory was checked
+ * before anything in it was decoded.
+ */
+void rws_reader_check_ahead(rws_reader* r)
+{
+  if (r->file == NULL || r->checked_ahead)
+    return;
+
+  if (r->rest_hash == NULL)
+    r->rest_hash = rws_hash_create();
+  if (r->rest == NULL)
+    r->rest = malloc(RWS_INPUT_BUFFER_SIZE);
+  if (r->rest_hash == NULL || r->rest == NULL)
+    rws_no_memory("rws: cannot allocate memory");
+
+  rws_hash_copy(r->rest_hash, r->hash);
+  uint64_t start = r->offset;
+  while (r->offset < r->stream_size) {
+    size_t count = read_before(r, r->rest, RWS_INPUT_BUFFER_SIZE, r->stream_size);
+    if (count == 0)
+      rws_corrupt("unexpected end of input");
+    rws_hash_update(r->rest_hash, r->rest, count);
+
+    /* every caller has what it holds protected */
+    r->unpolled += count;
+    rws_reader_poll(r);
+  }
+
+  uint64_t digest;
+  if (read_before(r, &digest, sizeof(digest), r->raw_size) != sizeof(digest))
+    rws_corrupt("unexpected end of input");
+
+  rws_hash_update(r->rest_hash, r->header, r->header_size);
+  if (rws_hash_digest(r->rest_hash) != digest)
+    rws_corrupt("checksum mismatch");
+
+  if (!seek_to(r->file, start))
+    read_failed();
+  r->offset = start;
+  r->checked_ahead = true;
+}
+
 void rws_reader_close(rws_reader* r)
 {
   if (r->file != NULL)
@@ -1157,6 +1213,8 @@ void rws_reader_close(rws_reader* r)
 
   free(r->buffer);
   rws_hash_free(r->hash);
+  free(r->rest);
+  rws_hash_free(r->rest_hash);
   free(r->scratch);
   free(r->decoded);
   free(r->records);

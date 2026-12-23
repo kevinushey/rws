@@ -110,6 +110,71 @@ test_that("a changed byte that still decodes is reported in every mode", {
   }
 })
 
+test_that("a damaged file is rejected before R reads what it serialized", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # A compact sequence and compiled code are stored as R serializes them.
+  # R's unserialize() can crash on bytes that it did not write, or ask for
+  # gigabytes, so it is given none of a file that does not match its digest.
+  compiled <- compiler::cmpfun(global_fn(function(a) a + 1L))
+  expect_true(is_compiled(compiled))
+  for (x in list(1:10, compiled)) {
+    bytes <- rws_serialize(x, compress = FALSE)
+    writeBin(bytes, file)
+    expect_identical(rws_read(file), x)
+
+    # what R's serialization begins with, in the binary format and version 3
+    serialized <- grepRaw(as.raw(c(0x42, 0x0a, 3, 0, 0, 0)), bytes, fixed = TRUE)
+    expect_length(serialized, 1L)
+
+    # Every bit from there on, the digest included.
+    messages <- character()
+    for (at in serialized:length(bytes)) {
+      for (bit in 0:7) {
+        changed <- bytes
+        changed[at] <- xor(bytes[at], as.raw(2^bit))
+        writeBin(changed, file)
+        condition <- tryCatch(rws_read(file), error = identity)
+        if (!inherits(condition, "rws_corrupt_error"))
+          messages <- c(messages, sprintf("byte %d, bit %d: %s", at, bit, conditionMessage(condition)))
+        else
+          messages <- c(messages, conditionMessage(condition))
+      }
+    }
+    expect_identical(unique(messages), "rws: input is corrupt or truncated (checksum mismatch)")
+  }
+})
+
+test_that("a file is read on from where it was compared with its digest", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # More follows what R serialized than the reader has read ahead, and the
+  # second such item finds the file compared already.
+  set.seed(621)
+  compiled <- compiler::cmpfun(global_fn(function(a) a + 1L))
+  x <- list(runif(10), 1:10, runif(1e5), letters, compiled, sample(1e5), 2:20)
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    rws_write(x, file, mode)
+    expect_identical(rws_read(file), x)
+
+    rws_save(file, list2env(list(x = x, y = x[[3]])), mode)
+    into <- new.env()
+    expect_identical(rws_load(file, into), c("x", "y"))
+    expect_identical(into$x, x)
+    expect_identical(into$y, x[[3]])
+
+    # A change in the last item is found before R reads the first one.
+    saved <- readBin(file, "raw", file.size(file))
+    at <- length(saved) - digest_size - 1L
+    saved[at] <- xor(saved[at], as.raw(1))
+    writeBin(saved, file)
+    expect_error(rws_load(file, into), if (mode == "none") "checksum mismatch" else "corrupt")
+    expect_identical(into$x, x)
+  }
+})
+
 test_that("a damaged raw vector is rejected before any unwrap callback runs", {
   unwrapped <- 0L
   unwrap <- function(value) {

@@ -983,6 +983,9 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
   if (rws_hash_bytes(data, n * sizeof(double)) != expected) {
+    /* damage is the likelier cause, and the digest of a file tells it
+       from the other one */
+    rws_reader_check_ahead(r);
     rws_error(
       "rws: a QR matrix was not restored as it was saved: "
       "the input is corrupt or cannot be read exactly on this platform"

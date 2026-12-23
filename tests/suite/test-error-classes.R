@@ -37,6 +37,65 @@ test_that("input that is not a whole stream of rws's is an rws_corrupt_error", {
   expect_identical(error_classes(rws_load(file, new.env())), corrupt)
 })
 
+test_that("an error that damage can cause is an rws_corrupt_error for a file that does not match its checksum", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  corrupt <- classes_of("rws_corrupt_error")
+  plain <- classes_of()
+
+  # With the digest of the changed bytes, each is the error that it is in
+  # memory, where the digest is compared first.
+  check <- function(bytes, message) {
+    writeBin(bytes, file)
+    expect_identical(error_classes(rws_read(file)), corrupt)
+    expect_error(rws_read(file), "checksum mismatch")
+    expect_identical(error_classes(rws_unserialize(bytes)), corrupt)
+
+    writeBin(redigest(bytes), file)
+    expect_identical(error_classes(rws_read(file)), plain)
+    expect_error(rws_read(file), message)
+    expect_identical(error_classes(rws_unserialize(redigest(bytes))), plain)
+  }
+
+  # the content byte, which follows the magic
+  workspace <- rws_serialize(1, compress = FALSE)
+  workspace[9] <- charToRaw("w")
+  check(workspace, "holds a workspace")
+
+  # A decomposition is replayed from its matrix, and compared with a hash
+  # of what was saved.
+  qr <- readBin("fixtures/v1/qr.rws", "raw", file.size("fixtures/v1/qr.rws"))
+  at <- length(qr) - digest_size - 100L
+  qr[at] <- xor(qr[at], as.raw(1))
+  check(qr, "QR matrix was not restored")
+
+  rws_write(1, file)
+  bytes <- readBin(file, "raw", file.size(file))
+  bytes[length(bytes)] <- xor(bytes[length(bytes)], as.raw(1))
+  writeBin(bytes, file)
+  expect_identical(error_classes(rws_load(file, new.env())), corrupt)
+})
+
+test_that("a string with a zero byte in it is an rws_corrupt_error", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  corrupt <- classes_of("rws_corrupt_error")
+
+  # R has no such string, and its error for one has no class of rws's.
+  for (mode in c("none", "balanced")) {
+    bytes <- rws_serialize("a string", mode)
+    at <- grepRaw("a string", bytes, fixed = TRUE)
+    expect_length(at, 1L)
+    bytes[at + 1L] <- as.raw(0)
+    bytes <- redigest(bytes)
+
+    expect_identical(error_classes(rws_unserialize(bytes)), corrupt)
+    expect_error(rws_unserialize(bytes), "zero byte in a string")
+    writeBin(bytes, file)
+    expect_identical(error_classes(rws_read(file)), corrupt)
+  }
+})
+
 test_that("input from a version that this one cannot read is an rws_unsupported_error", {
   file <- tempfile()
   on.exit(unlink(file))

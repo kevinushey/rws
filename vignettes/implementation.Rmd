@@ -70,7 +70,9 @@ covers the bytes after the bitmap first and the header through the end
 of the bitmap last, because a file writer rewrites the bitmap after
 everything else. A reader checks a raw vector before decoding it. It
 hashes a file as it reads it, and checks the digest after the end
-marker.
+marker. If the file holds something that R's own serialization wrote,
+the reader hashes the rest of the file and checks the digest before
+R reads the first such item.
 
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.

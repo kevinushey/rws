@@ -398,10 +398,13 @@ static SEXP read_body(void* data)
   rws_reader_init_tables(r);
 
   uint8_t content = rws_read_header(r);
-  if (content == RWS_CONTENT_WORKSPACE && call->env == NULL)
-    rws_error("rws: input holds a workspace, not a single object");
-  if (content == RWS_CONTENT_OBJECT && call->env != NULL)
+  if ((content == RWS_CONTENT_WORKSPACE) != (call->env != NULL)) {
+    /* as for memory: a changed content byte is damage, not the other kind */
+    rws_reader_check_ahead(r);
+    if (content == RWS_CONTENT_WORKSPACE)
+      rws_error("rws: input holds a workspace, not a single object");
     rws_error("rws: input holds a single object, not a workspace");
+  }
 
   SEXP result;
   if (call->env != NULL) {
