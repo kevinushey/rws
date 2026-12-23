@@ -306,6 +306,17 @@ test_that("a digits marker requires its feature, a valid shape and plain whole n
   wide <- strrep("x", 64L)
   expect_identical(read(prefix = wide, suffix = wide), paste0(wide, "7", wide))
 
+  # Every element takes a string id, or with 0x80 only the first of each
+  # number. The writer can leave the flag out where strings repeat.
+  for (form in c(1L, 0x81L)) {
+    whole <- object(c(7L, 7L, NA, 8L), form)
+    item <- whole[seq.int(length(header) + 3L, length(whole) - digest_size - 1L)]
+    id <- if (form == 1L) 2L else 1L
+    data <- c(as.raw(c(17, 2)), item, as.raw(c(16, 2, 2L * id + 1L, 1)), as.raw(31))
+    out <- rws_unserialize(with_digest(c(header, stored(data))))
+    expect_identical(out, list(c("7", "7", NA, "8"), c("8", "7")))
+  }
+
   # Split anywhere, the item is the same in two blocks as in one.
   for (numbers in list(c(5L, 12L, 5L, NA), c(5e9, NA, 5e9))) {
     whole <- object(numbers, 0x83L, "ab-", "/z")

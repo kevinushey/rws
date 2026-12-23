@@ -1359,7 +1359,10 @@ static void replace_escape(void)
   SET_STRING_ELT(event_target, 1, STRING_ELT(event_target, XLENGTH(event_target) - 1));
 }
 
-static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned expected)
+/* Strings written as the numbers in them: see RWS_VERSION_DIGITS. */
+#define DIGITS (UINT64_C(1) << 54)
+
+static int check_dictionary_poll(const char* input, void (*hook)(void), uint64_t expected)
 {
   SEXP object = PROTECT(evaluate(input, R_BaseEnv));
   event_target = VECTOR_ELT(object, 1);
@@ -1371,10 +1374,10 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
   event_target = R_NilValue;
 
   SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  unsigned flags = (unsigned) (header_features(bytes) & 0x14);
+  uint64_t flags = header_features(bytes) & (DIGITS | 0x14);
   int failed = !event_called || flags != expected || !R_compute_identical(VECTOR_ELT(out, 1), original, 0);
   if (failed)
-    printf("FAILED: dictionary poll (event %d, flags %u) for %s\n", event_called, flags, input);
+    printf("FAILED: dictionary poll (event %d, flags %llx) for %s\n", event_called, (unsigned long long) flags, input);
   UNPROTECT(4);
   return failed;
 }
@@ -1382,10 +1385,11 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
 static int dictionary_poll_fails(void)
 {
   /* Strings written as their numbers have no dictionary and no chunks. */
+  set_switch("RWS_DIGITS", NULL);
   int failed = check_dictionary_poll(
     "list(raw(2^24 - 2^14), rep(sprintf('label-%05d', 1:8192), 8L))",
     change_label,
-    0
+    DIGITS
   );
   set_switch("RWS_DIGITS", "0");
 

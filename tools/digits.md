@@ -64,7 +64,7 @@ bytes with a dictionary coded from its contexts and 97,344 with numbers.
 
 ## Measurements
 
-R 4.6.1, bundled Zstandard, writer `4112245`, on an Apple M4 Pro. The
+R 4.6.1, bundled Zstandard, writer `e4627c1`, on an Apple M4 Pro. The
 defaults against `RWS_DIGITS=0` on the same build:
 
 | Workspace | Mode | Off (bytes) | On (bytes) | Saved |
@@ -92,16 +92,16 @@ numbers, and a table of up to 32 MiB if they repeat.
 The [codec scorecard](codec-scorecard.md) ran five rounds in both modes
 across all 29 workspaces, with the switches under test restricted to
 `RWS_DIGITS`. All round trips passed. Other work was running, and the
-default against itself was over a limit in both modes (a save p95 of
-22.56% in balanced mode and 5.29% in compact), so the elapsed times
+default against itself was over the limit in both modes (a save p95 of
+6.75% in balanced mode and 6.91% in compact), so the elapsed times
 cannot settle the save test. The last two columns count the instructions
 of the process instead, for in-memory saves and loads of the same
 workspaces, the fewer of two rounds.
 
 | Mode | Total saved | Extra ms/MiB | Save p95 | Load | Save p95, instructions | Load, instructions |
 |:--|--:|--:|--:|--:|--:|--:|
-| Balanced | 0.414% | -51.54 | 12.52% | -2.51% | 0.52% | -0.26% |
-| Compact | 0.352% | -300 | 8.00% | 1.02% | 0.28% | 0.73% |
+| Balanced | 0.414% | 16.12 | 6.15% | 1.63% | 0.52% | -0.26% |
+| Compact | 0.352% | -34.23 | 6.64% | 2.12% | 0.28% | 0.73% |
 
 By the instructions, both modes pass. The largest increase in a save
 that gained less than 1% was 1.70% for `github_events` in balanced mode.
