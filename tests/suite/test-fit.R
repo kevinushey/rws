@@ -195,6 +195,24 @@ test_that("vectors that are not those of the fit's own QR matrix are written as 
   expect_false(has_feature(bytes, "fit"))
 })
 
+test_that("a vector that takes less as it is than as a replay is written as it is", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # A response of zeros has effects of zeros, which the steps give and
+  # which take a few bytes. The elements are in the order for a replay,
+  # so the trial found one.
+  zero <- fit[names(fit) != "residuals"]
+  zero$y <- integer(length(fit$y))
+  zero$effects <- numeric(length(fit$y))
+  bytes <- with_and_without_fit(zero)
+  expect_true(has_feature(bytes$with, "column_order"))
+  expect_false(has_feature(bytes$without, "column_order"))
+  expect_false(has_feature(bytes$with, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes$with), zero))
+})
+
 test_that("one of the two vectors is replayed where the fit has no other, or another's", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -259,7 +277,7 @@ test_that("a fit that follows an object that a reader hands to other code is wri
   scope_envvars(compression_switches)
   fit <- fixture_fit()$plain
   set_wrapper("rws_handed", unclass, function(x) structure(x, class = "rws_handed"))
-  on.exit(set_wrapper("rws_handed"))
+  on.exit(set_wrapper("rws_handed"), add = TRUE)
   handed <- structure(list(1), class = "rws_handed")
 
   bytes <- rws_serialize(list(fit, handed), "compact")
@@ -325,6 +343,21 @@ test_that("a fit that follows what R reads through a package's ALTREP class is w
   code <- compiler::cmpfun(code)
   expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
   expect_changed_read(list(state, code, fit), 3L)
+
+  # The same in a list that the compiled code has as a constant. R's
+  # serialization writes the vector, and what it found for it is written
+  # next: the environment, in which another vector takes the first out of
+  # the list as it is written. The code no longer leads to what a reader
+  # is given.
+  state <- new.env(parent = emptyenv())
+  state$value <- fit$y
+  constant <- list(changing_state(state))
+  state$removing <- replacing_when_written(constant, 1L, NULL)
+  body(code) <- bquote(length(.(constant)))
+  code <- compiler::cmpfun(code)
+  expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
+  expect_changed_read(list(code, fit), 2L)
+  expect_null(constant[[1L]])
 
   expect_false(fit$y[100L] == -1)
 })
@@ -423,6 +456,18 @@ test_that("a list of the fit that other code changes while the fit is written is
   out <- rws_unserialize(bytes)
   expect_true(same_bits(out$y, response + 1))
   expect_true(same_bits(out[c(vectors, "qr")], fit[c(vectors, "qr")]))
+
+  # another element in the place of a vector to replay, which is no
+  # vector of doubles
+  rest <- names(fit) != "effects"
+  state <- new.env(parent = emptyenv())
+  input <- c(list(replacing = replacing_when_written(state, 1L + match("effects", names(fit)), raw(8))), fit)
+  state$value <- input
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(input$effects, raw(8))
+  out <- rws_unserialize(bytes)
+  expect_identical(out$effects, raw(8))
+  expect_true(same_bits(out[names(fit)[rest]], fit[rest]))
 })
 
 test_that("either vector that other code changes after the trial is written as it is, whichever goes out first", {
@@ -681,6 +726,8 @@ test_that("a fit vector that the stream does not say how to replay is refused", 
 
   refused("invalid fit vector", feature = FALSE)
   refused("invalid fit vector", tag = 12)
+  refused("invalid fit vector", length = 0)
+  refused("invalid fit vector", length = 1)
   refused("invalid fit flags", flags = 16)
   refused("invalid fit steps", steps = 0)
   refused("invalid fit steps", steps = 2)
@@ -708,4 +755,9 @@ test_that("a fit vector that the stream does not say how to replay is refused", 
   data <- c(as.raw(13), fit_marker, varints(2), as.raw(0), varints(1), as.raw(c(1, 0, 1, 1, 1, 2)), doubles(1), raw(8), as.raw(31))
   expect_error(rws_unserialize(with_digest(c(header, varints(length(data)), as.raw(0), data))), "invalid fit element")
   refused("invalid fit element", list_tag = 18)
+
+  # one of no elements, which has nothing after its length
+  data <- c(as.raw(13), fit_marker, varints(0), as.raw(31))
+  expect_error(rws_unserialize(with_digest(c(header, varints(length(data)), as.raw(0), data))), "invalid fit vector")
+  expect_identical(rws_unserialize(rws_serialize(numeric(), "compact")), numeric())
 })

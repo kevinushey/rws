@@ -878,7 +878,14 @@ static uint64_t read_atomic_shape(
     if (!(r->block_versions & RWS_VERSION_FIT) || kind != RWS_REAL)
       rws_corrupt("invalid fit vector");
     shape->layout = RWS_LAYOUT_FIT;
-    return rws_get_varint(r);
+    {
+      /* a step at least, and more elements than steps: a vector of none
+         would be read without what says how to replay it */
+      uint64_t n = rws_get_varint(r);
+      if (n < 2)
+        rws_corrupt("invalid fit vector");
+      return n;
+    }
   case RWS_PAYLOAD_MARKER:
   case RWS_TRANSPOSE_MARKER: {
     const rws_payloads* cache = &r->histories.payloads;

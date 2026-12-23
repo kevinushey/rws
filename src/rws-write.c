@@ -2475,12 +2475,12 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->table_column = table;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
-    /* by its place: the same vector in an earlier one goes out before
-       what it is replayed from */
+    /* By its place as well: the same vector in an earlier one goes out
+       before what it is replayed from. Other code can have put another
+       element in the place since the trial. */
     if (fitted) {
-      bool replayed = (fit.effects != NULL && i == fit.effects_at) ||
-                      (fit.residuals != NULL && i == fit.residuals_at);
-      fit.writing = replayed ? items[i] : NULL;
+      SEXP planned = i == fit.effects_at ? fit.effects : i == fit.residuals_at ? fit.residuals : NULL;
+      fit.writing = items[i] == planned ? planned : NULL;
     }
     looked_up = write_value(w, items[i], filling.ids, name);
   }
@@ -3909,6 +3909,16 @@ static void write_native(rws_writer* w, SEXP x)
   SEXP handle = PROTECT(R_MakeExternalPtr(&out, R_NilValue, R_NilValue));
   SEXP subject = PROTECT(native_subject(w, x, handle));
 
+  /* Whether a reader's R gives what it is handed to the code of a
+     package: see fit_unchanged(). Only a writer that replays fits asks,
+     and before any such code runs here, which can change what 'x' leads
+     to: R's serialization runs it, and so does writing what that found. */
+  bool reads_altrep = false;
+  if (w->policy.try_fit && !w->handed_over) {
+    int budget = RWS_NATIVE_WALK;
+    reads_altrep = reads_package_altrep(x, &budget);
+  }
+
   struct R_outpstream_st stream;
   R_InitOutPStream(
     &stream,
@@ -3942,12 +3952,9 @@ static void write_native(rws_writer* w, SEXP x)
     write_item(w, object, stand_in);
   }
 
-  /* A reader gives these to R's unserialization here: see fit_unchanged().
-     Only a writer that replays fits asks what that leads to. */
-  if (out.n_hooks > 0 && w->policy.try_fit && !w->handed_over) {
-    int budget = RWS_NATIVE_WALK;
-    w->handed_over = reads_package_altrep(x, &budget);
-  }
+  /* a reader gives these to R's unserialization here */
+  if (out.n_hooks > 0 && reads_altrep)
+    w->handed_over = true;
 
   if (!write_postorder_marker(w, x, true)) {
     rws_put_varint(w, out.size);
