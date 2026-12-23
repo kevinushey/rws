@@ -120,12 +120,15 @@ where an object is read, or the reverse. A string with a zero byte in
 it, which R cannot hold, is refused as corrupt, from a file or from
 memory.
 
-Two things are left that a damaged file can do before its digest is
+A damaged file can still end in another error before its digest is
 compared. A changed version byte or feature bitmap can read as a newer
 format, an `rws_unsupported_error`, as in a raw vector, whose header is
-validated first. And R code that runs while the file is read, such as
-the loading of a package or an unwrap method, is given what the file
-decodes to, and its errors keep their classes.
+validated first. A build that cannot restore some numbers exactly, such
+as one that does not replay every QR decomposition, reports that as an
+`rws_unsupported_error` when it finds them, damaged or not. And R code
+that runs while the file is read, such as the loading of a package or
+an unwrap method, is given what the file decodes to, and its errors
+keep their classes.
 
 ## Cost
 
