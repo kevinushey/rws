@@ -1512,6 +1512,56 @@ static int null_path_fails(void)
   return failed;
 }
 
+/* A failure of each class that rws.h has for a caller to tell apart,
+   and one that is only an rws_error. */
+static const char* const error_classes[] = {
+  "rws_corrupt_error",
+  "rws_unsupported_error",
+  "rws_io_error",
+  "rws_error"
+};
+
+static SEXP fail_as_class(void* data)
+{
+  static const char other[] = "bytes that rws did not write, and more of them than its header has";
+  rws_write_options flags = RWS_WRITE_OPTIONS_INIT;
+  flags.flags = RWS_NO_UNWRAP;
+
+  switch (*(int*) data) {
+  case 0: return rws_unserialize(other, sizeof(other), NULL);
+  case 1: return rws_serialize(R_NilValue, &flags);
+  case 2: return rws_read("rws-embed-no-such-directory/object.rws", NULL);
+  case 3: rws_save(R_NilValue, "rws-embed-not-written.rws", NULL); break;
+  }
+  return R_NilValue;
+}
+
+typedef struct class_check {
+  const char* class;
+  int inherited;
+} class_check;
+
+static SEXP check_class(SEXP condition, void* data)
+{
+  class_check* check = data;
+  check->inherited = Rf_inherits(condition, check->class) && Rf_inherits(condition, "rws_error");
+  return R_NilValue;
+}
+
+static int error_classes_fail(void)
+{
+  int failed = 0;
+  for (int i = 0; i < (int) (sizeof(error_classes) / sizeof(error_classes[0])); i++) {
+    class_check check = { error_classes[i], 0 };
+    R_tryCatchError(fail_as_class, &i, check_class, &check);
+    if (!check.inherited) {
+      printf("FAILED: an error that is not an %s\n", check.class);
+      failed = 1;
+    }
+  }
+  return failed;
+}
+
 /* Called before rws_init() is, which is to be an R error. 'data' is
    the options to write with. */
 static SEXP use_uninitialized(void* data)
@@ -2181,7 +2231,7 @@ static void run(void* data)
   );
   rws_write_options compressed = { .size = sizeof(rws_write_options), .compress = 1 };
   /* the one without the R package is before those that load it */
-  *failed = !refused || wrong_r || null_path_fails() || packageless_wrappers_fail()
+  *failed = !refused || wrong_r || null_path_fails() || error_classes_fail() || packageless_wrappers_fail()
     || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
     || force_fails() || commit_status_fails() || option_sizes_fail() || metadata_fails()

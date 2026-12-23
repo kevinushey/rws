@@ -18,7 +18,10 @@
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
-//!   to drop.
+//!   to drop. The errors are conditions of class `rws_error`, and of
+//!   `rws_corrupt_error`, `rws_unsupported_error`, `rws_io_error` or
+//!   `rws_memory_error` where one of those says what failed: see "Errors"
+//!   in the C header.
 //! - [`SEXP`] is a type of this crate. It is a pointer to R's `SEXPREC`
 //!   like any other crate's, and can be cast to and from theirs.
 //!

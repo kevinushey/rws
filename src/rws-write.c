@@ -31,12 +31,12 @@ static void write_code(rws_writer* w, SEXP code);
 static void add_object(rws_writer* w, SEXP x)
 {
   if (w->n_objects == UINT32_MAX)
-    Rf_error("rws: too many shared objects");
+    rws_error("rws: too many shared objects");
 
   bool inserted;
   uint32_t* id = rws_table_insert(&w->table, x, &inserted);
   if (!inserted)
-    Rf_error("rws: internal error: object registered twice");
+    rws_error("rws: internal error: object registered twice");
 
   *id = w->n_objects++;
 }
@@ -129,7 +129,7 @@ static uint64_t string_header(SEXP string)
 static void write_new_string(rws_writer* w, SEXP string, uint32_t* id)
 {
   if (w->n_strings == UINT32_MAX)
-    Rf_error("rws: too many distinct strings");
+    rws_error("rws: too many distinct strings");
   *id = w->n_strings++;
   rws_writer_track_string(w, string);
 
@@ -559,7 +559,7 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
   case RWS_LAYOUT_REFERENCE:
   case RWS_LAYOUT_TRANSPOSE:
   case RWS_LAYOUT_ROW_MAP:
-    Rf_error("rws: internal error: unexpected reference in a literal");
+    rws_error("rws: internal error: unexpected reference in a literal");
   }
   rws_forget_measured(w);
 }
@@ -1775,7 +1775,7 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
   SEXP x = items[i];
   SEXP elements = rws_row_column(w, x);
   if (elements == NULL)
-    Rf_error("rws: internal error: a row column has no data");
+    rws_error("rws: internal error: a row column has no data");
 
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id))
@@ -2321,7 +2321,7 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
   if (n < 2)
     return R_NilValue;
   if (n > INT_MAX)
-    Rf_error("rws: too many bindings");
+    rws_error("rws: too many bindings");
 
   SEXP first = PROTECT(Rf_match(names, names, 0));
   SEXP cells = R_NilValue;
@@ -2340,13 +2340,13 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
     if (cell == R_NilValue) {
       cell = rws_binding_cell(sym, env, RWS_USE_SHADOWED);
       if (cell == NULL)
-        Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+        rws_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
       SET_VECTOR_ELT(*visible, j, cell);
     }
     do {
       cell = CDR(cell);
       if (cell == R_NilValue)
-        Rf_error("rws: no further binding for '%s'", CHAR(PRINTNAME(sym)));
+        rws_error("rws: no further binding for '%s'", CHAR(PRINTNAME(sym)));
     } while (TAG(cell) != sym);
 
     SET_VECTOR_ELT(cells, i, cell);
@@ -2370,7 +2370,7 @@ static SEXP binding_probe(rws_writer* w, rws_use use)
   SEXP probe = PROTECT(rws_new_env(R_EmptyEnv, true, 1));
   SEXP table = rws_hashtab(probe, use);
   if (table == R_NilValue || LENGTH(table) != 1)
-    Rf_error("rws: cannot inspect a binding cell");
+    rws_error("rws: cannot inspect a binding cell");
   UNPROTECT(1);
   return probe;
 }
@@ -2409,14 +2409,14 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
       } else if (rws_binding_cell(sym, env, RWS_USE_SHADOWED) != head) {
         /* A wrapper removed the visible binding. Looking it up again
            would now write the hidden value twice. */
-        Rf_error("rws: binding changed while writing '%s'", CHAR(PRINTNAME(sym)));
+        rws_error("rws: binding changed while writing '%s'", CHAR(PRINTNAME(sym)));
       }
     }
 
     rws_binding binding;
     rws_get_binding(sym, source, &binding);
     if (binding.type == RWS_BINDING_UNBOUND)
-      Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+      rws_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
 
     share_promise(sym, source, &binding);
     if (env == w->root_env)
@@ -2568,7 +2568,7 @@ SEXP rws_workspace_names(SEXP env)
   if (rws_has_frames())
     for (SEXP cell = rws_frame(env, RWS_USE_ENVIRONMENTS); cell != R_NilValue; cell = CDR(cell))
       if (TAG(cell) == R_NilValue)
-        Rf_error("rws: cannot save an unnamed binding as a workspace variable");
+        rws_error("rws: cannot save an unnamed binding as a workspace variable");
 
   return R_lsInternal3(env, TRUE, TRUE);
 }
@@ -2605,7 +2605,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
   SEXP cell = frame;
   while (cell != R_NilValue) {
     if (remaining == 0)
-      Rf_error("rws: frame changed while writing");
+      rws_error("rws: frame changed while writing");
     remaining--;
 
     /* A wrapper can remove this binding or one still to come. Keep
@@ -2614,13 +2614,13 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     SEXP sym = TAG(cell);
     if (sym != R_NilValue) {
       if (TYPEOF(sym) != SYMSXP || sym == R_MissingArg)
-        Rf_error("rws: invalid frame tag");
+        rws_error("rws: invalid frame tag");
       SET_VECTOR_ELT(rws_hashtab(probe, RWS_USE_FRAME_CELLS), 0, cell);
       rws_binding binding;
       rws_get_binding(sym, probe, &binding);
       SET_VECTOR_ELT(rws_hashtab(probe, RWS_USE_FRAME_CELLS), 0, R_NilValue);
       if (binding.type == RWS_BINDING_UNBOUND)
-        Rf_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
+        rws_error("rws: no binding for '%s'", CHAR(PRINTNAME(sym)));
     }
 
     int levels = rws_levels(cell, RWS_USE_FRAME_CELLS);
@@ -2653,7 +2653,7 @@ static void write_frame_cells(rws_writer* w, SEXP frame)
     UNPROTECT(1);
   }
   if (remaining != 0)
-    Rf_error("rws: frame changed while writing");
+    rws_error("rws: frame changed while writing");
   UNPROTECT(1);
 }
 
@@ -2719,7 +2719,7 @@ static void write_namespace(rws_writer* w, SEXP x)
 
   SEXP spec = namespace_spec(x);
   if (spec == NULL)
-    Rf_error("rws: internal error: namespace without a spec");
+    rws_error("rws: internal error: namespace without a spec");
 
   PROTECT(spec);
   before_altrep_access(w, spec);
@@ -2740,7 +2740,7 @@ static void write_package_env(rws_writer* w, SEXP x)
      would run the methods of an ALTREP name again here. */
   SEXP name = rws_map_attributes(x, find_attribute, Rf_install("name"));
   if (name == NULL)
-    Rf_error("rws: internal error: package environment without a name");
+    rws_error("rws: internal error: package environment without a name");
 
   PROTECT(name);
   write_string(w, metadata_string(w, name, 0));
@@ -2811,7 +2811,7 @@ static void register_data(rws_writer* w, SEXP data, SEXP x)
     rws_writer_track(w, data);
   if (inserted || data == x) {
     if (!rws_table_get(&w->table, x, id))
-      Rf_error("rws: internal error: a vector was written without an id");
+      rws_error("rws: internal error: a vector was written without an id");
   }
 }
 
@@ -3459,7 +3459,7 @@ static uint8_t classify(rws_writer* w, SEXP x, SEXPTYPE type)
   case EXPRSXP:
     break;
   default:
-    Rf_error("rws: cannot serialize an object of type '%s'", Rf_type2char(type));
+    rws_error("rws: cannot serialize an object of type '%s'", Rf_type2char(type));
   }
 
   if (ALTREP(x))
@@ -3709,14 +3709,14 @@ static SEXP call_wrap(void* data)
   if (method == R_NilValue || VECTOR_ELT(wrapper, RWS_WRAPPER_UNWRAP) == R_NilValue) {
     const char* package = CHAR(STRING_ELT(VECTOR_ELT(wrapper, RWS_WRAPPER_PACKAGE), 0));
     if (package[0] == '\0')
-      Rf_error("rws: the wrapper for class '%s' in the 'rws' option lacks a 'wrap' or 'unwrap' function", class);
-    Rf_error("rws: the wrapper for class '%s' from package '%s' lacks a 'wrap' or 'unwrap' function", class, package);
+      rws_error("rws: the wrapper for class '%s' in the 'rws' option lacks a 'wrap' or 'unwrap' function", class);
+    rws_error("rws: the wrapper for class '%s' from package '%s' lacks a 'wrap' or 'unwrap' function", class, package);
   }
 
   SEXP value = PROTECT(rws_call_method(method, call->x));
   find_wrappers(w);
   if (maybe_wrapped(w, value) && wrapper_index(w, value) == call->index)
-    Rf_error("rws: wrapper for class '%s' returned an object with the same wrapper", class);
+    rws_error("rws: wrapper for class '%s' returned an object with the same wrapper", class);
   UNPROTECT(1);
   return value;
 }
@@ -3776,7 +3776,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   uint32_t id;
   if (rws_table_get(&w->custom, x, &id)) {
     if (id == UINT32_MAX)
-      Rf_error("rws: wrapper for class '%s' refers back to the object being wrapped", CHAR(name));
+      rws_error("rws: wrapper for class '%s' refers back to the object being wrapped", CHAR(name));
 
     rws_put_u8(w, RWS_REF);
     rws_put_varint(w, id);
@@ -3786,7 +3786,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
 
   SEXP package = VECTOR_ELT(VECTOR_ELT(w->wrappers, index), RWS_WRAPPER_PACKAGE);
   if ((w->wrapper_flags & RWS_PACKAGE_WRAPPERS_ONLY) && CHAR(STRING_ELT(package, 0))[0] == '\0')
-    Rf_error("rws: wrapper for class '%s' comes from the 'rws' option", CHAR(name));
+    rws_error("rws: wrapper for class '%s' comes from the 'rws' option", CHAR(name));
 
   rws_writer_before_callback(w);
   SEXP value = wrap_object(w, x, index);
@@ -3809,7 +3809,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
 
   /* Writing the representation may have grown the table. */
   if (w->n_objects == UINT32_MAX)
-    Rf_error("rws: too many shared objects");
+    rws_error("rws: too many shared objects");
   w->custom.ids[rws_table_find(&w->custom, x)] = w->n_objects++;
   return true;
 }

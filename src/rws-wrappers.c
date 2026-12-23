@@ -103,7 +103,7 @@ static SEXP declared_in(SEXP ns, const char* package)
     return R_NilValue;
   if (R_BindingIsActive(sym, ns)) {
     if (package != NULL)
-      Rf_error("rws: '.rws' in package '%s' is an active binding and must be a list", package);
+      rws_error("rws: '.rws' in package '%s' is an active binding and must be a list", package);
     return R_NilValue;
   }
 
@@ -285,7 +285,7 @@ SEXP rws_find_unwrap(SEXP class, SEXP package)
   if (provider != NULL) {
     SEXP unwrap = value_in(load_namespace(provider), "unwrap");
     if (!Rf_isFunction(unwrap))
-      Rf_error("rws: package '%s' has no function 'unwrap'", provider);
+      rws_error("rws: package '%s' has no function 'unwrap'", provider);
     return unwrap;
   }
 
@@ -296,8 +296,8 @@ SEXP rws_find_unwrap(SEXP class, SEXP package)
   SEXP unwrap = function_in(pair, "unwrap");
   if (unwrap == R_NilValue) {
     if (!*from)
-      Rf_error("rws: no wrapper for class '%s' in the 'rws' option", CHAR(class));
-    Rf_error("rws: no wrapper for class '%s' in package '%s'", CHAR(class), CHAR(package));
+      rws_error("rws: no wrapper for class '%s' in the 'rws' option", CHAR(class));
+    rws_error("rws: no wrapper for class '%s' in package '%s'", CHAR(class), CHAR(package));
   }
   UNPROTECT(3);
   return unwrap;

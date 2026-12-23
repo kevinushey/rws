@@ -167,6 +167,48 @@ static inline void rws_require_init(void)
     rws_not_initialized();
 }
 
+/* ---- errors ---- */
+
+/*
+ * What an error is of, for the class it is given: see "Errors" in rws.h.
+ * An error that is none of the others is only an rws_error.
+ */
+typedef enum rws_error_class {
+  RWS_ERROR,
+  RWS_CORRUPT_ERROR,     /* the input is not a stream that rws wrote, or not all of one */
+  RWS_UNSUPPORTED_ERROR, /* the library, the platform or the running R lacks what was asked for */
+  RWS_IO_ERROR,          /* a file could not be opened, read, written or put in place */
+  RWS_MEMORY_ERROR       /* C could not allocate; R's own allocations fail with R's errors */
+} rws_error_class;
+
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+# define RWS_PRINTF(string, first) __attribute__((format(printf, string, first)))
+#else
+# define RWS_PRINTF(string, first)
+#endif
+
+/*
+ * Signal an R error of the given class, with a message made as printf()
+ * makes one, for the call that Rf_error() would report. The library
+ * signals its errors in no other way once it is initialized.
+ */
+RWS_NORETURN void rws_raise(rws_error_class class, const char* format, ...) RWS_PRINTF(2, 3);
+
+#define rws_error(...) rws_raise(RWS_ERROR, __VA_ARGS__)
+#define rws_unsupported(...) rws_raise(RWS_UNSUPPORTED_ERROR, __VA_ARGS__)
+#define rws_io_error(...) rws_raise(RWS_IO_ERROR, __VA_ARGS__)
+
+/* write_items_or_retry() catches these, and writes again without compression. */
+#define rws_no_memory(...) rws_raise(RWS_MEMORY_ERROR, __VA_ARGS__)
+
+RWS_NORETURN void rws_corrupt(const char* what);
+
+/*
+ * An error of initialization, which is R's plain one: an R that lacks
+ * what the library needs can lack what rws_raise() makes a condition of.
+ */
+#define rws_init_error rws_r.r_Rf_error
+
 /* ---- R internals ---- */
 
 /*
@@ -518,7 +560,7 @@ static inline void rws_env_hash_move(SEXP from, SEXP to)
   SEXP source = rws_hashtab(from, RWS_USE_ENVIRONMENTS);
   SEXP target = rws_hashtab(to, RWS_USE_ENVIRONMENTS);
   if (TYPEOF(source) != VECSXP || TYPEOF(target) != VECSXP || XLENGTH(source) != XLENGTH(target))
-    Rf_error("rws: the hash table of an environment is not as R is known to make it");
+    rws_error("rws: the hash table of an environment is not as R is known to make it");
 
   R_xlen_t n = XLENGTH(source);
   for (R_xlen_t i = 0; i < n; i++) {
@@ -866,7 +908,7 @@ static inline void rws_set_promise_env(SEXP sym, SEXP env, SEXP eval_env)
 {
   SEXP promise = rws_binding_promise(sym, env);
   if (promise == NULL)
-    Rf_error("rws: internal error: a forced binding has no promise");
+    rws_error("rws: internal error: a forced binding has no promise");
 
   rws_set_prenv(promise, eval_env);
 }

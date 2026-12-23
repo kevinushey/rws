@@ -223,6 +223,36 @@ replace. R code run by that call can change \code{envir} so that a later
 binding can no longer be assigned.
 }
 
+\section{Errors}{
+
+Every error that rws signals has the class \code{rws_error}, so
+\code{tryCatch(rws_load(file), rws_error = ...)} handles a load that rws
+could not complete. Four kinds of failure have a class of their own
+ahead of that one:
+\itemize{
+\item \code{rws_corrupt_error}: the input is not a file or raw vector that rws
+wrote, or is not all of one. This covers a file that was cut short,
+a checksum that does not match and contents that do not decode.
+\item \code{rws_unsupported_error}: the input needs something that this version
+of rws, this platform or the running version of R does not have, such
+as a newer format.
+\item \code{rws_io_error}: a file could not be opened, read, written or put in
+place.
+\item \code{rws_memory_error}: rws could not allocate memory. See "Running out
+of memory" below.
+}
+
+Tell failures apart by these classes rather than by the messages, whose
+wording can change. A later release can add classes, and can give one
+to an error that has only \code{rws_error} now.
+
+Errors that rws does not signal itself keep their own classes. These
+are the errors of R code that rws runs, such as a wrapper or a promise,
+and R's own, such as when R cannot allocate memory. A mistake in the
+arguments of a call is an ordinary error and need not be an
+\code{rws_error}.
+}
+
 \section{Replacing files}{
 
 \code{rws_save()} and \code{rws_write()} create a temporary file in the

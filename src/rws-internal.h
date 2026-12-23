@@ -1541,12 +1541,6 @@ void rws_reader_init_tables(rws_reader* r);
 void rws_reader_start_blocks(rws_reader* r);
 void rws_reader_close(rws_reader* r);
 
-RWS_NORETURN void rws_corrupt(const char* what);
-
-/* Signal that C could not allocate memory, as an error of class
-   rws_memory_error, for write_items_or_retry(). R's own allocations fail
-   with R's errors. */
-RWS_NORETURN void rws_no_memory(const char* format, ...);
 
 void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);

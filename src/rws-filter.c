@@ -326,7 +326,7 @@ void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t 
 {
   /* The second loop takes any other width to be 8. */
   if (!rws_is_element_width(width))
-    Rf_error("rws: internal error: cannot shuffle elements of %u bytes", width);
+    rws_error("rws: internal error: cannot shuffle elements of %u bytes", width);
 
   size_t count = n / width;
 
@@ -355,7 +355,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
 {
   /* The second loop takes any other width to be 8. */
   if (!rws_is_element_width(width))
-    Rf_error("rws: internal error: cannot unshuffle elements of %u bytes", width);
+    rws_error("rws: internal error: cannot unshuffle elements of %u bytes", width);
 
   size_t count = n / width;
 
@@ -1644,7 +1644,7 @@ void rws_check_decimal_decoder(void)
   if (!RWS_EXACT_DIVISION)
     return;
   if (!rws_exact_division())
-    Rf_error("rws: initialize the library with rounding to nearest");
+    rws_init_error("rws: initialize the library with rounding to nearest");
 
   enum { count = 33 };
   const uint32_t codes[count] = { 0 };
@@ -1654,7 +1654,7 @@ void rws_check_decimal_decoder(void)
   decode(codes, count, &packing, (uint8_t*) bits);
   for (size_t i = 0; i < count; i++) {
     if (bits[i] != UINT64_C(0x3fd3333333333333))
-      Rf_error("rws: decimal decoding is inexact. Rebuild rws without fast-math or reciprocal math.");
+      rws_init_error("rws: decimal decoding is inexact. Rebuild rws without fast-math or reciprocal math.");
   }
 }
 
@@ -2556,7 +2556,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
       missing > 1 || (missing && (width == 8 || bits == 0)))
     rws_corrupt("invalid delta packing");
   if (exponent && !rws_exact_division())
-    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
   int64_t value, low;
   memcpy(&value, r->work, 8);
@@ -2702,7 +2702,7 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
       bytes != offset + rws_packed_size(count, bits))
     rws_corrupt("invalid patch parameters");
   if (exponent && !rws_exact_division())
-    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
   unpack_codes(r->work + offset, count, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
@@ -2864,7 +2864,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
   if (!rws_exact_division())
-    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
   if (bytes < SCALES_HEADER)
     rws_corrupt("invalid scale header");
   int32_t min;

@@ -753,7 +753,7 @@ static void set_s4(SEXP x, bool s4)
     return;
 
   if (Rf_asS4(x, s4 ? TRUE : FALSE, 0) != x)
-    Rf_error("rws: internal error: object was copied while being read");
+    rws_error("rws: internal error: object was copied while being read");
 }
 
 /* Give a new object its S4 bit and its id. 'x' must be protected or kept. */
@@ -1493,16 +1493,16 @@ static SEXP read_required(rws_reader* r, const char* role)
   if (detail != NULL) {
     if (r->no_unwrap) {
       if (r->variable != NULL)
-        Rf_error(
+        rws_error(
           "rws: cannot load '%s' with unwrapping disabled: class '%s' is needed as %s",
           r->variable, CHAR(detail), role
         );
-      Rf_error(
+      rws_error(
         "rws: cannot read with unwrapping disabled: class '%s' is needed as %s",
         CHAR(detail), role
       );
     }
-    Rf_error(
+    rws_error(
       "rws: cannot load '%s', which needs an object of class '%s' as %s, and it could not be unwrapped: %s",
       r->variable != NULL ? r->variable : CHAR(STRING_ELT(detail, 0)),
       CHAR(STRING_ELT(detail, 1)),
@@ -1722,12 +1722,12 @@ static void check_assignable(rws_reader* r, SEXP env, SEXP sym, uint8_t flags)
     shadowed = shadowed_by_name(r, sym);
   }
   if (shadowed)
-    Rf_error("rws: target already has shadowed bindings for '%s'", name);
+    rws_error("rws: target already has shadowed bindings for '%s'", name);
 
   bool locked_env = R_EnvironmentIsLocked(env);
   if (!rws_has_binding(sym, env)) {
     if (locked_env)
-      Rf_error("rws: cannot add binding of '%s' to a locked environment", name);
+      rws_error("rws: cannot add binding of '%s' to a locked environment", name);
     return;
   }
 
@@ -1735,9 +1735,9 @@ static void check_assignable(rws_reader* r, SEXP env, SEXP sym, uint8_t flags)
   bool same_kind = active == (bool) R_BindingIsActive(sym, env);
   if (R_BindingIsLocked(sym, env)) {
     if (!(flags & RWS_BINDING_LOCKED) || !same_kind || locked_env)
-      Rf_error("rws: cannot replace locked binding for '%s'", name);
+      rws_error("rws: cannot replace locked binding for '%s'", name);
   } else if (!same_kind && locked_env) {
-    Rf_error("rws: cannot remove binding of '%s' from a locked environment", name);
+    rws_error("rws: cannot remove binding of '%s' from a locked environment", name);
   }
 }
 
@@ -1817,7 +1817,7 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
   bool hashed = !workspace && rws_env_hash_size(env) != 0;
   /* Methods run while reading values can lock the destination. */
   if (R_EnvironmentIsLocked(env))
-    Rf_error("rws: cannot add shadowed bindings to a locked environment");
+    rws_error("rws: cannot add shadowed bindings to a locked environment");
   SEXP previous = R_NilValue;
   for (R_xlen_t i = 0; i < n; i++) {
     R_xlen_t j = INTEGER(first)[i] - 1;
@@ -1928,7 +1928,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
         (layout != NULL && layout->chains > (uint64_t) (n - shadowed)))
       rws_corrupt("invalid shadowed binding count");
     if (R_EnvironmentIsLocked(env))
-      Rf_error("rws: cannot add shadowed bindings to a locked environment");
+      rws_error("rws: cannot add shadowed bindings to a locked environment");
     /* what restoring them needs, before a binding is made */
     if (!rws_has_binding_cells())
       rws_lacks_internal("R_findVarLocInFrame", RWS_USE_SHADOWED);
@@ -2006,7 +2006,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     if (seen != R_NilValue && (!hidden || workspace)) {
       if (hidden != rws_has_binding(sym, seen)) {
         if (!hidden && r->translate)
-          Rf_error("rws: binding names coincide in the current locale at '%s'", CHAR(PRINTNAME(sym)));
+          rws_error("rws: binding names coincide in the current locale at '%s'", CHAR(PRINTNAME(sym)));
         rws_corrupt(hidden ? "invalid shadowed binding" : "duplicate binding");
       }
       if (!hidden)
@@ -2096,7 +2096,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
            but removing the old binding would discard its lock. */
         if (rws_has_binding(sym, target) && !R_BindingIsActive(sym, target)) {
           if (R_BindingIsLocked(sym, target))
-            Rf_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
+            rws_error("rws: cannot replace locked binding for '%s'", CHAR(PRINTNAME(sym)));
           rws_remove_binding(sym, target);
         }
         may_be_active = true;
@@ -2185,7 +2185,7 @@ SEXP rws_assign_workspace(rws_reader* r, SEXP staged)
   for (R_xlen_t i = 0; i < n; i++)
     check_assignable(r, env, TAG(VECTOR_ELT(cells, i)), flags[i]);
   if (shadowed != R_NilValue && R_EnvironmentIsLocked(env))
-    Rf_error("rws: cannot add shadowed bindings to a locked environment");
+    rws_error("rws: cannot add shadowed bindings to a locked environment");
 
   /* allocated before any binding is assigned */
   SEXP listed = PROTECT(listed_order(names));
@@ -2292,7 +2292,7 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
     if (i + 1 < n) {
       /* Linking the next cell would drop one spliced in after this one. */
       if (CDR(cell) != R_NilValue)
-        Rf_error("rws: frame changed while reading");
+        rws_error("rws: frame changed while reading");
       if (i + 1 == XLENGTH(cells))
         REPROTECT(cells = grow_cells(cells, n), index);
       SEXP next = Rf_cons(R_NilValue, R_NilValue);
@@ -2305,11 +2305,11 @@ static SEXP read_frame_cells(rws_reader* r, SEXP parent, uint8_t tag)
   SEXP next = rws_frame(env, RWS_USE_FRAME_CELLS);
   for (R_xlen_t i = 0; i < n; i++) {
     if (next != VECTOR_ELT(cells, i))
-      Rf_error("rws: frame changed while reading");
+      rws_error("rws: frame changed while reading");
     next = CDR(next);
   }
   if (next != R_NilValue)
-    Rf_error("rws: frame changed while reading");
+    rws_error("rws: frame changed while reading");
   UNPROTECT(1);
   return env;
 }
@@ -2410,7 +2410,7 @@ static RWS_NOINLINE SEXP read_namespace(rws_reader* r)
   SEXP call = PROTECT(Rf_lang3(Rf_install("..getNamespace"), spec, variable));
   SEXP x = PROTECT(Rf_eval(call, R_BaseEnv));
   if (TYPEOF(x) != ENVSXP)
-    Rf_error("rws: cannot find a namespace");
+    rws_error("rws: cannot find a namespace");
 
   register_object(r, x);
   UNPROTECT(4);
@@ -2425,7 +2425,7 @@ static RWS_NOINLINE SEXP read_package_env(rws_reader* r)
   SEXP call = PROTECT(Rf_lang2(Rf_install("findPackageEnv"), name));
   SEXP x = PROTECT(Rf_eval(call, R_BaseEnv));
   if (TYPEOF(x) != ENVSXP)
-    Rf_error("rws: cannot find a package environment");
+    rws_error("rws: cannot find a package environment");
 
   register_object(r, x);
   UNPROTECT(3);

@@ -359,7 +359,9 @@ struct R_inpstream_st {
 
 /*
  * R's name for each of the above, as that member of 'rws_r'. One that is
- * missing here leaves its name undeclared, which does not compile.
+ * missing here leaves its name undeclared, which does not compile. That is
+ * what Rf_error() is left out for: the library's errors have classes, which
+ * rws_raise() gives them.
  */
 # define TYPEOF rws_r.r_TYPEOF
 # define MARK_NOT_MUTABLE rws_r.r_MARK_NOT_MUTABLE
@@ -474,7 +476,6 @@ struct R_inpstream_st {
 # define R_Unserialize rws_r.r_R_Unserialize
 
 # define Rf_eval rws_r.r_Rf_eval
-# define Rf_error rws_r.r_Rf_error
 # define Rf_warning rws_r.r_Rf_warning
 # define R_UnwindProtect rws_r.r_R_UnwindProtect
 # define R_tryCatch rws_r.r_R_tryCatch
