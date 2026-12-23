@@ -74,6 +74,28 @@ static void set_switch(const char* name, const char* value)
 #endif
 }
 
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <xmmintrin.h>
+#endif
+
+/* The rounding mode that arithmetic on doubles goes by, which on x86-64
+   is the one in MXCSR. fesetround() sets it there and in the x87 control
+   word, and the fegetround() of mingw-w64 and of glibc reads the control
+   word alone. R for Windows resets that word at each eval(), with the
+   fninit in src/main/eval.c, so there fegetround() says to nearest of a
+   mode that is still directed. This is what musl's fegetround() does:
+   the two bits sit three places higher in MXCSR. */
+static int rounding_mode(void)
+{
+#if defined(__x86_64__) && defined(__GNUC__)
+  return (int) (_mm_getcsr() >> 3) & (FE_TONEAREST | FE_DOWNWARD | FE_UPWARD | FE_TOWARDZERO);
+#else
+  return fegetround();
+#endif
+}
+#endif
+
 static SEXP note_error(SEXP condition, void* data);
 static SEXP note_message(SEXP condition, void* data);
 
@@ -1367,7 +1389,7 @@ static SEXP unserialize_bytes(void* data)
    src/rws-write.c. */
 static int qr_rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST)
+  if (rounding_mode() != FE_TONEAREST)
     return 0;
 
   set_switch("RWS_QR", NULL);
@@ -1397,7 +1419,7 @@ static int qr_rounding_fails(void)
   int caught = 0;
   SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
   ptr_R_ProcessEvents = old_events;
-  int changed = event_called && fegetround() == FE_DOWNWARD;
+  int changed = event_called && rounding_mode() == FE_DOWNWARD;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
   if (!changed || (!caught && !R_compute_identical(x, y, compare_bits))) {
@@ -1565,7 +1587,7 @@ static SEXP initialize(void* data)
    ordinary calls to rws_init() below then retry with rounding restored. */
 static int initialization_fails(void)
 {
-  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+  if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
   int caught = 0;
   R_tryCatchError(initialize, NULL, note_error, &caught);
@@ -1653,7 +1675,7 @@ static R_xlen_t round_down(SEXP x)
    A reader can refuse a block but must never return different bits. */
 static int rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+  if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
@@ -1711,7 +1733,7 @@ static int rounding_fails(void)
       int caught = 0;
       SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
       SEXP directed = PROTECT(rws_serialize(x, &compact));
-      if (fegetround() != modes[j])
+      if (rounding_mode() != modes[j])
         failed = 1;
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
@@ -1739,7 +1761,7 @@ static int rounding_fails(void)
     Rf_error("cannot restore the rounding mode");
   rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  if (fegetround() != FE_DOWNWARD)
+  if (rounding_mode() != FE_DOWNWARD)
     failed = 1;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
