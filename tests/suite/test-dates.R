@@ -173,11 +173,15 @@ test_that("dates in a leading column preserve pending row maps", {
     check.names = FALSE
   )
   row.names(sub) <- NULL
-  input <- list(source, frame(28L, "x"), sub)
-  bytes <- rws_serialize(input, "compact")
-  expect_true(has_feature(bytes, "dates"))
-  expect_true(has_feature(bytes, "row_pins"))
-  expect_true(has_feature(bytes, "row_maps"))
-  expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
-  expect_identical(rws_unserialize(bytes), input)
+  # With 28 columns between, the years need the pins. With 27 they fill the
+  # last slot, and the days need them.
+  for (between in 27:28) {
+    input <- list(source, frame(between, "x"), sub)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_feature(bytes, "dates"))
+    expect_true(has_feature(bytes, "row_pins"))
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
+    expect_identical(rws_unserialize(bytes), input)
+  }
 })
