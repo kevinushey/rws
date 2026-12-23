@@ -198,13 +198,15 @@ The trial runs on a column of a data frame of at least two columns, with
 those of the one-column dictionary and of missing masks. An integer or
 double matrix of at least two rows and two columns has layouts of its own
 and skips it. A logical, integer or double column can have no more distinct
-values than a quarter of its rows. A character column takes the trial when
+values than a quarter of its rows, or three quarters from 16,384 rows on;
+see [Many distinct values](#many-distinct-values). A character column takes the trial when
 it takes a local dictionary, which holds up to 4,096 labels and at most one
 for every two elements, and when it has more labels but no more than a
 quarter of its rows; see [More labels](#more-labels).
 
 1. It takes a sample of 16,384 rows in eight runs spread over the
-   column, so that the row before is usually the one before.
+   column, so that the row before is usually the one before. A numeric
+   column of more distinct values than a quarter of its rows gets 2,048.
 2. It codes the sample with each key alone. With more than six keys and
    a sample of more than 2,048 rows, it first codes a separate sample of
    2,048 rows, in eight runs spread over the column as well, and keeps
@@ -248,6 +250,20 @@ it anyway. So is one whose model makes more than 256 contexts for each
 coded byte, such as a rare flag that follows a few ids repeated among
 thousands that are not. A one-column dictionary or a missing mask has
 to beat the coded size, not the blocks', to be used instead.
+
+### Many distinct values
+
+A coordinate can have few rows for each value and still follow from
+another column. So from 16,384 rows on, a numeric column takes the trial
+with up to three quarters as many distinct values as rows. Only its own
+values do: its steps and differences, and the labels of a character
+column, keep the limit of a quarter, as does a shorter column. The reader
+has always taken as many values as rows, so rws 0.3.0 reads these files.
+
+Most such columns gain nothing, and coding a sample takes longer with
+more values in it. Past a quarter the contexts are therefore chosen on
+2,048 rows. [What it saves](#many-distinct-values-on-the-workspaces) is
+below.
 
 ### More labels
 
@@ -413,6 +429,42 @@ Times are in milliseconds.
 | single_cell | 14,098,177 | 14,072,929 | 0.2% | 829 → 846 | 47.4 → 49.5 |
 | shakespeare | 7,114,145 | 7,108,547 | 0.1% | 484 → 483 | 79.0 → 83.4 |
 | All 29 | 167,689,036 | 161,814,843 | 3.5% | 14,225 → 20,770 | 971 → 1,691 |
+
+### Many distinct values on the workspaces
+
+Main at 94a918f2 against the limit of three quarters, in compact mode.
+Every round trip is identical, and the other 25 files are as large as
+before.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| bike_trips | 1,193,083 | 1,016,770 | 14.78% | +5.5% | +10.1% |
+| covid | 2,964,377 | 2,844,732 | 4.04% | +9.4% | +30.9% |
+| health_records | 1,964,281 | 1,937,461 | 1.37% | +3.6% | +4.2% |
+| electricity | 872,716 | 864,083 | 0.99% | +2.1% | +12.5% |
+| All 29 | 156,160,603 | 155,829,192 | 0.212% | +0.5% | +1.0% |
+
+By the [scorecard](codec-scorecard.md), that is 231 ms for each MiB saved
+(limit 250), with saves of the workspaces that gain under 1% at most 1.8%
+slower at the 95th percentile (limit 5%). The machine was busy, so the
+times are not wall times: they are the change in instructions, at each
+workspace's own time per instruction. The control, main against main,
+came to 0.07% at the 95th percentile.
+
+What was tried, from the same base:
+
+| Limit | Sample | Saved | ms/MiB |
+| --- | ---: | ---: | ---: |
+| 50% | 4,096 | 213,608 | 222 |
+| 60% | 4,096 | 333,253 | 239 |
+| 75% | 4,096 | 333,253 | 249 |
+| 90% | 4,096 | 333,253 | 249 |
+| 75% | 2,048 | 331,411 | 217 |
+
+The last is what the writer does, and its 217 is from another run than
+the 231. An earlier prototype raised the limit with no smaller sample,
+which cost 876 ms/MiB, and for strings, which made the GitHub events
+larger.
 
 ### More labels (#485)
 

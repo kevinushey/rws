@@ -982,6 +982,15 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
    numbered already, within the dictionary's own limits. */
 #define DISTINCT_SHARE 4
 
+/* From this many rows on, the values of a column stop only where they
+   leave less than that share of the rows to values seen before: a
+   coordinate can have few rows for each value and still follow from
+   another column. Past the first limit the contexts are chosen on
+   SCREEN_ROWS, since few such columns gain and each new value in the
+   sample takes time. A dictionary of as many rows never has that many
+   labels. */
+#define MANY_MIN_ROWS 16384
+
 /* The coded layout is kept only if it saves this share of the blocks it
    replaces, and a byte for this many rows, which take 15 to 50 ns each to
    decode where the blocks take a few. A byte for 64 rows gave up 0.1% to
@@ -1146,7 +1155,8 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
   }
 
   const sample* s = &h->sample;
-  take_sample(h, &h->sample, n, SAMPLE_ROWS, p->distinct, keys, n_keys);
+  bool many = n >= MANY_MIN_ROWS && p->distinct > n / DISTINCT_SHARE;
+  take_sample(h, &h->sample, n, many ? SCREEN_ROWS : SAMPLE_ROWS, p->distinct, keys, n_keys);
   *sampled = s->m;
 
   unsigned model = 1; /* a weight of two, updating from where a number is coded up */
@@ -1403,7 +1413,10 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   p->rows = n;
   p->transform = transform;
   p->key = key;
-  p->distinct = number_values(h, numbers, n, width, n / DISTINCT_SHARE);
+  size_t most = n / DISTINCT_SHARE;
+  if (transform == VALUES && n >= MANY_MIN_ROWS)
+    most = n - most;
+  p->distinct = number_values(h, numbers, n, width, most);
   if (p->distinct < 2)
     return SIZE_MAX;
 
