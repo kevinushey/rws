@@ -605,7 +605,7 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
   expect_true(has_glm(rws_serialize(probit, "balanced")))
 })
 
-test_that("the order that a fit of lm() takes stands for a list that is both", {
+test_that("a list that is a fit of lm() and one of glm() is written as the first", {
   skip_if_not(computes_glm() && replays_qr())
   scope_envvars(compression_switches)
   fit <- fixture_fit()$plain
@@ -623,23 +623,52 @@ test_that("the order that a fit of lm() takes stands for a list that is both", {
   # would go behind the linear predictors, which is another order: they
   # stay ahead, and are written as they are.
   expect_identical(replays(both), c(1L, 1L))
-  expect_identical(glm_records(both)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+  expect_identical(glm_records(both)[1:4], c(product = 0, weights = 0, fitted = 0, residuals = 0))
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(both, mode)
     expect_true(has_feature(bytes, "column_order"))
     expect_true(has_feature(bytes, "fit"))
+    expect_false(has_glm(bytes))
     expect_true(same_fit(rws_unserialize(bytes), both))
   }
 
-  # without the first of the two, the order is the second's
+  # The effects follow the matrix and the response already, so the list
+  # keeps its order for them. The residuals are those of the other kind,
+  # in a wrapper as R makes for a fit's vectors, which is no vector to
+  # replay. Moving them and the fitted values behind the linear predictors
+  # would take the matrix along, behind the effects.
+  mu <- 1 / eta
+  ahead <- c(
+    list(fitted.values = mu),
+    fit["qr"],
+    list(residuals = .Internal(wrap_meta((fit$y - mu) / -(1 / (eta * eta)), NA_integer_, 0L))),
+    fit[c("y", "effects")],
+    list(linear.predictors = eta),
+    fit[c("rank", "df.residual")],
+    setNames(as.list(seq_len(8L)), sprintf("x%d", 1:8))
+  )
+  skip_if_not(is_altrep(ahead$residuals))
+  expect_identical(replays(ahead), c(1L, 0L))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(ahead, mode)
+    expect_true(has_feature(bytes, "fit"))
+    expect_false(has_feature(bytes, "column_order"))
+    expect_false(has_glm(bytes))
+    expect_true(same_fit(rws_unserialize(bytes), ahead))
+  }
+
+  # without the first of the two, each list is the second's
   scope_envvars(RWS_FIT = 0)
   expect_identical(replays(both), c(0L, 0L))
   expect_identical(glm_records(both)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
-  for (mode in c("balanced", "compact")) {
-    bytes <- rws_serialize(both, mode)
-    expect_true(has_feature(bytes, "column_order"))
-    expect_true(has_glm(bytes))
-    expect_true(same_fit(rws_unserialize(bytes), both))
+  expect_identical(glm_records(ahead)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+  for (x in list(both, ahead)) {
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_true(has_feature(bytes, "column_order"))
+      expect_true(has_glm(bytes))
+      expect_true(same_fit(rws_unserialize(bytes), x))
+    }
   }
 })
 

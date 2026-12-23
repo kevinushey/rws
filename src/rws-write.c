@@ -2650,7 +2650,7 @@ static RWS_NOINLINE bool plan_glm(
   R_xlen_t sources = residuals != NULL && at[RESPONSE] > at[ETA] ? at[RESPONSE] : at[ETA];
   bool fitted_early = fitted != NULL && at[FITTED] < at[ETA];
   bool residuals_early = residuals != NULL && at[RESIDUALS] < sources;
-  if (order->end == 0 && (fitted_early || residuals_early)) {
+  if (fitted_early || residuals_early) {
     R_xlen_t first = n, middle = 0;
     if (fitted_early) {
       first = at[FITTED];
@@ -2736,10 +2736,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->fit = &fit;
   }
 
-  /* After plan_fit(), whose order stands: a vector that both of them
-     found is written as that one's. */
+  /* A list that plan_fit() took is that one's alone: its vectors follow
+     from elements in the order that it chose, or left. */
   rws_glm glm;
-  bool computed = !table && w->policy.try_glm && !w->in_data_table && elements == x && !ALTREP(x) &&
+  bool computed = !table && !fitted && w->policy.try_glm && !w->in_data_table && elements == x && !ALTREP(x) &&
     tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
     plan_glm(w, x, items, n, &glm, &order);
   if (computed) {
