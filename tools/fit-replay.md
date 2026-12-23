@@ -247,6 +247,14 @@ run shows is `single_cell`, by 2 to 4% of a balanced save, for the
 hashes described under
 [What a reader has when it computes](#what-a-reader-has-when-it-computes).
 
+The tool ran twice more at `974dd22`, which has the trial in compact
+mode only and judges by what it saw go out, on a busier machine. In
+balanced mode every workspace came to the bytes of `e0632a9`. In compact
+mode the bytes were those above, at 5.8 ms per MiB saved, with save
+times up by 2.3% at the 95th percentile where under 1% is saved, and
+loads 2.1% faster in all. Two builds that do the same work in balanced
+mode differed by 1.4% at that percentile in the same runs.
+
 Files written on x86-64 Windows (R 4.6.1 and 4.5.1, Rtools 45 and 44,
 R's own BLAS), of an `lm()` fit, a weighted one and one with an offset
 of 20,000 rows after their data frame, had all six vectors replayed and

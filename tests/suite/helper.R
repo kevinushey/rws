@@ -504,6 +504,17 @@ expect_serialized_alike <- function(x, y) {
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
 }
 
+# The same for a fit that R computed. Before R 4.1.1, R writes the ALTREP
+# wrappers that it puts around the matrices of a fit even when they carry
+# no useful metadata (R's PR#18142), and rws does not keep those. Version 2
+# has what is in them without the wrappers.
+expect_model_alike <- function(x, y) {
+  if (getRversion() >= "4.1.1")
+    return(expect_serialized_alike(x, y))
+
+  expect_true(identical(serialize(x, NULL, version = 2L), serialize(y, NULL, version = 2L)))
+}
+
 # Change a tag in either serializer's output to make attributes that
 # R's setters would replace or reject.
 rename_tag <- function(bytes, from, to) {

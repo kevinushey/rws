@@ -131,7 +131,8 @@ A few switches depend on others.
 - `RWS_RECORDS=0` turns off both records and adjacent columns.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
-  `RWS_CONTEXTS=1`. Only compact mode tries reordering.
+  `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
+  data frame. The elements of a fit are reordered by `RWS_FIT` alone.
 - `RWS_DERIVED=0` disables differences and scattered changes.
   `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1`
   keeps the sample and the balanced mode size estimate.
@@ -407,7 +408,10 @@ a flight's arrival time can be easier to code after its scheduled time
 and delay. A sample can also suggest bringing related columns closer
 together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
-on disk.
+on disk. That is the order of the columns of a data frame. Replayed fit
+vectors write the elements of a fit in another order with the same
+marker, whatever these two settings are, and `RWS_FIT=0` keeps the fit
+in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,

@@ -558,13 +558,13 @@ fixture_qr_native <- function() {
 # over 'x' in order, which leaves the effects, and over the effects without
 # those of the coefficients in reverse, which leaves the residuals. Each
 # step rounds twice, as R's own BLAS rounds one on x86-64.
-fixture_reflect <- function(x, qr, steps) {
+fixture_reflect <- function(x, qr, steps, dot = fixture_dot) {
   n <- length(x)
   for (j in steps) {
     rows <- j:n
     v <- qr$qr[rows, j]
     v[1L] <- qr$qraux[j]
-    t <- -fixture_dot(v, x[rows]) / qr$qraux[j]
+    t <- -dot(v, x[rows]) / qr$qraux[j]
     x[rows] <- x[rows] + t * v
   }
   x

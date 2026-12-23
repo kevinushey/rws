@@ -3849,9 +3849,13 @@ static bool reads_package_altrep(SEXP x, int* budget)
       break;
     }
 
+    /* What one of R's own keeps in its first field is what R writes of
+       it: the vector that a wrapper is around, the numbers of a sequence,
+       and those that a string conversion has yet to format, which can be
+       of a package's class. */
     if (ALTREP(x)) {
       SEXP wrapped;
-      if (!known_altrep(x, &wrapped) || (wrapped != NULL && reads_package_altrep(wrapped, budget)))
+      if (!known_altrep(x, &wrapped) || reads_package_altrep(R_altrep_data1(x), budget))
         return true;
     }
     if (rws_has_attributes(x) && rws_map_attributes(x, attribute_reads_altrep, budget) != NULL)

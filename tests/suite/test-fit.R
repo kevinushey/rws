@@ -35,8 +35,8 @@ with_and_without_fit <- function(x, mode = "compact") {
 expect_fit_replayed <- function(fit, share) {
   bytes <- with_and_without_fit(fit)
   expect_false(has_feature(bytes$without, "fit"))
-  expect_serialized_alike(rws_unserialize(bytes$with), fit)
-  expect_serialized_alike(rws_unserialize(bytes$without), fit)
+  expect_model_alike(rws_unserialize(bytes$with), fit)
+  expect_model_alike(rws_unserialize(bytes$without), fit)
   if (!own_blas() || !replays_qr()) {
     expect_lte(length(bytes$with), length(bytes$without))
     return(invisible(bytes))
@@ -167,7 +167,7 @@ test_that("vectors that are not those of the fit's own QR matrix are written as 
     bytes <- with_and_without_fit(fit)
     expect_false(has_feature(bytes$with, "fit"))
     expect_identical(bytes$with, bytes$without)
-    expect_serialized_alike(rws_unserialize(bytes$with), fit)
+    expect_model_alike(rws_unserialize(bytes$with), fit)
   }
 
   # the effects of a glm() are of its working response
@@ -334,6 +334,13 @@ test_that("a fit that follows what R reads through a package's ALTREP class is w
     expect_true(same_bits(out[names(out) != "y"], fit[names(fit) != "y"]))
   }
   expect_changed_read(list(state, changing, fit), 3L)
+
+  # the same as the numbers that a string conversion has yet to format,
+  # which R's serialization writes in place of the strings
+  strings <- as.character(changing)
+  expect_changed_read(list(state, strings, fit), 3L)
+  state$value <- fit$y
+  expect_changed_read(list(state, list(structure(1:3, strings = strings)), fit), 3L)
 
   # the same as a constant of compiled code, which R's serialization
   # writes as it does the vector
@@ -655,6 +662,28 @@ test_that("a processor without FMA instructions reads a fit whose steps were fus
   expect_true(same_bits(rws_unserialize(rws_serialize(fit, "compact")), fit))
 })
 
+test_that("the effects of a fit are replayed whatever order its BLAS summed in", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # The sums of other BLAS libraries, in four lanes. The scalar of each
+  # step of the effects is found from the element it left, and that of
+  # each step of the residuals is summed again, in order.
+  steps <- seq_len(fit$rank)
+  lanes <- fit
+  lanes$effects <- fixture_reflect(fit$y, fit$qr, steps, fixture_dot_lanes)
+  lanes$residuals <- fixture_reflect(replace(lanes$effects, steps, 0), fit$qr, rev(steps), fixture_dot_lanes)
+  expect_false(same_bits(lanes$effects, fit$effects))
+  expect_false(same_bits(lanes$residuals, fit$residuals))
+
+  bytes <- with_and_without_fit(lanes)
+  expect_true(has_feature(bytes$with, "fit"))
+  expect_identical(replays(lanes), c(1L, 0L))
+  expect_lt(length(bytes$with), length(bytes$without) - 4 * length(fit$y))
+  expect_true(same_bits(rws_unserialize(bytes$with), lanes))
+})
+
 # A stream of a list of the QR matrix of a fit of two rows and one column,
 # what dqrdc2 kept beside it, a response and a replayed vector, in one block
 # that is stored as it is. The hash at its end is that of 'result'.
@@ -714,6 +743,19 @@ test_that("a reader runs the steps of a fit as the stream says they were rounded
   # an element of a list in the list
   inner <- c(as.raw(17), varints(2), real(7), real(c(e / 2, 0.5)))
   expect_fit_read(c(1 + 2 * e, 2.5 + 2 * e), places = list(0, 1, c(3, 1)), extra = inner)
+})
+
+test_that("a fit vector whose steps were fused is refused where fma() rounds twice", {
+  skip_if_not(replays_qr())
+  e <- 2^-52
+  separate <- c(1 + 2 * e, 2.5 + 2 * e)
+  fused <- c(1 + 3 * e, 2.5 + 2 * e)
+  expect_fit_read(fused, flags = 1)
+
+  # no QR matrix is replayed in these streams, which would be refused first
+  scope_fused_steps("rounds_twice")
+  expect_error(rws_unserialize(fit_stream(fused, flags = 1)), "cannot be read exactly")
+  expect_fit_read(separate)
 })
 
 test_that("a fit vector that the stream does not say how to replay is refused", {
