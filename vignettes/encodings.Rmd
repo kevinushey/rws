@@ -529,7 +529,7 @@ before the scores and still in the history of row maps, so
 `rws_save()` writes a model after a matrix that it may have been
 fitted to. On the handwritten digits of the benchmark, the scores took
 28% off the balanced file and 32% off the compact one, and loading
-them took 25 ms longer
+them took about 27 ms longer
 ([matrix-products.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall

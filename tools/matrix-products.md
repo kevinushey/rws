@@ -82,7 +82,10 @@ blocks are measured with the predictors they would be written with,
 and only until they exceed what the product writes. Then every row is
 computed, in bands of at most 1,024 rows, and compared in every bit:
 fused steps first, then steps that round twice. A product replaces the
-matrix only if all of it matches. It carries no corrections.
+matrix only if all of it matches. It carries no corrections, as a
+replayed QR matrix does for the rows that differ: every product
+[measured](#other-blas) either matched in every element or differed in
+nearly all of them.
 
 Computing the rows takes as long as reading them will, and runs inside a
 literal, where the writer takes no interrupt. So the trial looks for one
@@ -185,7 +188,7 @@ fresh R process that builds and saves the digits workspace stayed at
 
 Main at `e0632a9c` and this trial, alternated in one process by
 `tools/compare-builds.R` on Apple silicon (M4 Pro) with R 4.6.1 and its
-own BLAS. Times are the fastest of five runs in milliseconds.
+own BLAS. Times are the fastest of seven runs in milliseconds.
 
 Of the 29 workspaces of `tools/workspaces.R`, digits changes. The other
 28 keep their bytes in both modes, and the round trip of each is
@@ -194,8 +197,8 @@ genes: its scores are 8 by 8, and its 1.4 MB are the rotation.
 
 | Mode | Before | After | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced | 10,331,247 | 7,517,880 | 27.2% | 127 → 153 | 36 → 61 |
-| Compact | 8,925,159 | 6,111,752 | 31.5% | 349 → 373 | 16 → 43 |
+| Balanced | 10,331,247 | 7,517,880 | 27.2% | 125 → 150 | 34 → 62 |
+| Compact | 8,925,159 | 6,111,752 | 31.5% | 341 → 365 | 16 → 42 |
 
 `pca$x` is 8,000 by 50, from 784 columns of pixels: 314 million steps,
 which take 25 ms. `prcomp()` itself took 7.6 seconds.
@@ -205,17 +208,18 @@ workspaces:
 
 | Mode | Saved | Cost (ms/MiB) | Save p95 | Load |
 | --- | ---: | ---: | ---: | ---: |
-| Balanced | 1.47% | 19.4 | 1.2% | 4.1% |
-| Compact | 1.80% | 3.8 | 2.3% | 0.5% |
+| Balanced | 1.47% | 21.8 | 2.1% | 3.6% |
+| Compact | 1.80% | 14.0 | 2.0% | 0.9% |
 
 The cost is the extra time of one save and one load of every workspace
 for each MiB saved, and the save is the 95th percentile over the 28
 workspaces that keep their bytes, which do nothing new past a look at
 the keys of the history: both include the noise of 58 measurements.
-Only digits has work to do. Its load takes 25 ms longer, which is the
-product: 68% of what it took in balanced mode, and 161% in compact
-mode. Balanced mode stays within its limits of 25 ms/MiB and 5%, with
-less room than compact mode has.
+Only digits has work to do: 9.5 and 9.1 ms for each MiB it saves. Its
+load takes 26 to 28 ms longer, which is the product: 82% of what it
+took in balanced mode, and 159% in compact mode. Balanced mode stays
+within its limits of 25 ms/MiB and 5%, with less room than compact mode
+has. An earlier run of five gave 19.4 and 3.8 ms/MiB.
 
 Other fits, as a list of the data and the fit. The data is 8,000 by 100
 doubles of eight factors and noise unless the row says otherwise.
