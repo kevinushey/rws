@@ -1513,11 +1513,25 @@ static SEXP read_required(rws_reader* r, const char* role)
   return x;
 }
 
-static SEXP read_environment(rws_reader* r, const char* problem)
+/*
+ * An environment, where an object has to have one. rws 0.3.0 wrote
+ * RWS_NULL there for an object that C code had left without one, so
+ * take that as R's unserialize() does and as write_environment() now
+ * writes it: as 'if_null', unless that is NULL. Only RWS_NULL itself
+ * will do, and not a wrapped object that was unwrapped as NULL.
+ */
+static SEXP read_environment(rws_reader* r, const char* problem, SEXP if_null)
 {
+  if (r->cur == r->end)
+    rws_reader_fill(r, 1);
+  bool null = *r->cur == RWS_NULL;
+
   SEXP x = read_required(r, "an environment");
+  if (null && if_null != NULL)
+    return if_null;
   if (TYPEOF(x) != ENVSXP)
     rws_corrupt(problem);
+
   return x;
 }
 
@@ -1550,8 +1564,9 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
     promise.value = read_item(r);
     keep(r, promise.value);
   }
+  /* a forced promise without an environment does not have RWS_PROMISE_ENV */
   if (!forced || (flags & RWS_PROMISE_ENV))
-    promise.env = read_environment(r, "invalid promise environment");
+    promise.env = read_environment(r, "invalid promise environment", forced ? NULL : R_BaseEnv);
   close_objects(r, mark);
 
   rws_set_promise(x, &promise);
@@ -1600,7 +1615,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
   keep(r, formals);
   SEXP body = read_item(r);
   keep(r, body);
-  SEXP env = read_environment(r, "invalid closure environment");
+  SEXP env = read_environment(r, "invalid closure environment", R_BaseEnv);
   keep(r, env);
 
   if (!valid_formals(formals))
@@ -2064,7 +2079,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       code = read_item(r);
       keep(r, code);
       kept = 1;
-      eval_env = read_environment(r, "invalid promise environment");
+      eval_env = read_environment(r, "invalid promise environment", R_BaseEnv);
       break;
     case RWS_BINDING_FORCED:
       code = read_item(r);
@@ -2073,7 +2088,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       keep(r, x);
       kept = 2;
       if (flags & RWS_BINDING_PROMISE_ENV)
-        eval_env = read_environment(r, "invalid promise environment");
+        eval_env = read_environment(r, "invalid promise environment", NULL);
       break;
     case RWS_BINDING_ACTIVE:
       x = read_required(r, "the function of an active binding");
@@ -2362,7 +2377,7 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
 
 static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 {
-  SEXP parent = read_environment(r, "invalid parent environment");
+  SEXP parent = read_environment(r, "invalid parent environment", rws_default_enclosure());
   keep(r, parent);
 
   SEXP x;

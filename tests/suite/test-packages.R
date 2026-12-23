@@ -116,6 +116,26 @@ test_that("ggplot2 plots round-trip, and still build", {
     expect_identical(ggplot2::layer_data(out, i), ggplot2::layer_data(plot, i))
 })
 
+# Whether the S7 objects in 'objects' have one definition of their class
+# between them. Before S7 1.0 each object holds a copy of its own, as it
+# is made and before anything is written (#627): there, the tests of what
+# a round trip keeps shared have nothing to keep, and are skipped.
+share_class <- function(objects) {
+  classes <- lapply(objects, S7::S7_class)
+  all(vapply(classes, same_object, NA, classes[[1L]]))
+}
+
+# The elements of a theme that are text, which have one class.
+theme_texts <- function(theme) {
+  Filter(function(element) inherits(element, "ggplot2::element_text"), unclass(theme))
+}
+
+# The pairs of objects that have a class in common in two plots with one
+# theme: the plots, their themes, and the text elements of those.
+plot_pairs <- function(first, second) {
+  list(list(first, second), list(first$theme, second$theme), list(first$theme$text, second$theme$text))
+}
+
 # https://github.com/tidyverse/ggplot2/issues/6784 is about plots saved with
 # S7 before 1.0, where every object held its class directly. test-sharing.R
 # has a test of that layout, which needs no package.
@@ -125,12 +145,11 @@ test_that("ggplot2 themes and plots share the definitions of their classes", {
 
   theme <- ggplot2::theme_grey()
   skip_if_not(S7::S7_inherits(theme), "the themes of this ggplot2 are not S7 objects")
+  skip_if_not(share_class(theme_texts(theme)), "each object of this S7 holds a class of its own")
 
-  out <- roundtrip(theme)
-  texts <- Filter(function(element) inherits(element, "ggplot2::element_text"), unclass(out))
+  texts <- theme_texts(roundtrip(theme))
   expect_gt(length(texts), 10)
-  for (element in texts)
-    expect_true(same_object(S7::S7_class(element), S7::S7_class(texts[[1]])))
+  expect_true(share_class(texts))
 
   # Made by a function of the global environment, so that a plot holds the
   # frame of a call and not the frame of this test, with the other plots.
@@ -141,15 +160,16 @@ test_that("ggplot2 themes and plots share the definitions of their classes", {
       ggplot2::theme(panel.grid.major = ggplot2::element_blank())
   })
   plots <- lapply(1:8, function(size) global_call(make_plot, size))
+  for (pair in plot_pairs(plots[[1]], plots[[8]]))
+    skip_if_not(share_class(pair), "each object of this S7 holds a class of its own")
 
   # what the plots are made of is written once, whichever plot it is met in
   one <- length(rws_serialize(plots[1], compress = FALSE))
   expect_lt(length(rws_serialize(plots, compress = FALSE)), 1.5 * one)
 
   out <- roundtrip(plots)
-  expect_true(same_object(S7::S7_class(out[[1]]), S7::S7_class(out[[8]])))
-  expect_true(same_object(S7::S7_class(out[[1]]$theme), S7::S7_class(out[[8]]$theme)))
-  expect_true(same_object(S7::S7_class(out[[1]]$theme$text), S7::S7_class(out[[8]]$theme$text)))
+  for (pair in plot_pairs(out[[1]], out[[8]]))
+    expect_true(share_class(pair))
 })
 
 test_that("the data frames of other packages round-trip", {
@@ -170,7 +190,9 @@ test_that("the data frames of other packages round-trip", {
 
   out <- roundtrip(dt)
   expect_identical(data.table::key(out), "a")
-  expect_identical(out[data.table::J(3L), b], "c")
+  # J() as `[` knows it: the package exports none, and data.table 1.14.8
+  # does not take the name with the package's before it
+  expect_identical(out[J(3L), b], "c")
 })
 
 test_that("a callback can change a column after a row map is planned", {
@@ -541,18 +563,19 @@ test_that("S7 objects share the definition of their class", {
 
     list(Shape(name = "s"), Circle(name = "a", r = 1), Circle(name = "b", r = 2), Circle(name = "c", r = 3))
   })
-  expect_true(same_object(S7::S7_class(objects[[2]]), S7::S7_class(objects[[4]])))
+  skip_if_not(share_class(objects[2:4]), "each object of this S7 holds a class of its own")
+  skip_if_not(
+    same_object(attr(S7::S7_class(objects[[2]]), "parent"), S7::S7_class(objects[[1]])),
+    "an object of this S7 does not hold the class that another inherits from"
+  )
 
   for (compress in c(FALSE, TRUE)) {
     out <- rws_unserialize(rws_serialize(objects, compress = compress))
     expect_identical(out[[4]]@r, 3)
-
-    classes <- lapply(out, S7::S7_class)
-    expect_true(same_object(classes[[2]], classes[[3]]))
-    expect_true(same_object(classes[[2]], classes[[4]]))
+    expect_true(share_class(out[2:4]))
 
     # the class that the other inherits from is the one its own object has
-    expect_true(same_object(attr(classes[[2]], "parent"), classes[[1]]))
+    expect_true(same_object(attr(S7::S7_class(out[[2]]), "parent"), S7::S7_class(out[[1]])))
   }
 })
 

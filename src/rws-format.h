@@ -105,6 +105,12 @@
  * byte there saying whether a child already defined the object (see
  * write_postorder_marker()).
  *
+ * The parent of an RWS_ENV, the environment of an RWS_CLOSURE and that of
+ * an RWS_PROMISE or a binding yet to be evaluated are environments. For
+ * one that C code had left as R_NilValue, rws 0.3.0 wrote RWS_NULL, which
+ * a reader takes for the environment that R's unserialize() would put
+ * there. See read_environment().
+ *
  * RWS_CUSTOM stores the class and package of a wrapper (an empty package
  * for the session option, "rws" for a built-in) and one item for the
  * representation it returned. The restored object takes the next id after

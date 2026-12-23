@@ -347,6 +347,36 @@ test_that("environments that exist only while an ALTREP vector is written are to
   expect_identical(unlist(rws_unserialize(serialize_collecting(x))), 1:50)
 })
 
+test_that("R finds no ALTREP class in the package when a stream names one of the suite's as the package's", {
+  # The file is from the last build whose library registered the suite's
+  # two classes as its own, 722c7db3:
+  #
+  #   x <- list(fresh_state(1:3), changing_state(globalenv()))
+  #   saveRDS(x, file, version = 3L, compress = FALSE)
+  #
+  # R loads the package that a stream names to look for a class, and makes
+  # an empty vector of a class that it does not find. That build's method
+  # for changing_state set element 100 of 'value' to -1 in the global
+  # environment of whichever session read the file.
+  in_fresh_session({
+    value <- as.double(1:200)
+    warnings <- character()
+    x <- withCallingHandlers(readRDS(file), warning = function(cnd) {
+      warnings <<- c(warnings, conditionMessage(cnd))
+      invokeRestart("muffleWarning")
+    })
+
+    stopifnot(
+      isNamespaceLoaded("rws"),
+      identical(x, list(integer(), integer())),
+      identical(value, as.double(1:200)),
+      length(warnings) == 2L,
+      grepl("fresh_state", warnings[1L], fixed = TRUE),
+      grepl("changing_state", warnings[2L], fixed = TRUE)
+    )
+  }, "fixtures/package-altrep-classes.rds")
+})
+
 test_that("a writer lets go of what it held once it is done, or has failed", {
   dir <- tempfile()
   dir.create(dir)
