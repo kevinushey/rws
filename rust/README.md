@@ -37,7 +37,14 @@ session can recover the data behind the external pointer.
 
 The reader uses only the source recorded in the file. It loads a
 package if needed. For a session wrapper, set the `rws` option again
-before reading in the new session. See
+before reading in the new session.
+
+Each operation also has an `_ex` form that accepts flags. Pass
+`RWS_NO_UNWRAP` to a reader to inspect packed values without looking up
+methods. The read still fails if R needs the original object, such as a
+function's enclosing environment. Pass `RWS_NO_WRAP` to a writer to
+skip all wrappers, including built-ins. This can lose data behind
+external pointers. See
 [Objects from R packages](https://kevinushey.github.io/rws/articles/embedding.html#objects-from-r-packages).
 
 This example uses [libloading](https://docs.rs/libloading/) to look up

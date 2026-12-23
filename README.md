@@ -78,6 +78,12 @@ All three writers use balanced compression by default. Pass
 `compress = "fast"` for quicker saves, `compress = "compact"` for
 smaller files or `compress = FALSE` to turn compression off.
 
+By default, rws uses [class-specific wrappers](https://kevinushey.github.io/rws/reference/rws_wrappers.html)
+to save and restore objects such as terra rasters. Pass `unwrap = FALSE`
+to any reader to inspect the packed values. Pass `wrap = FALSE` to any
+writer to skip all wrappers for that call. This can lose data behind
+external pointers.
+
 
 ## Format stability
 

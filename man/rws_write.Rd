@@ -7,13 +7,13 @@
 \alias{rws_unserialize}
 \title{Write and read a single object}
 \usage{
-rws_write(x, file, compress = TRUE)
+rws_write(x, file, compress = TRUE, wrap = TRUE)
 
-rws_read(file)
+rws_read(file, unwrap = TRUE)
 
-rws_serialize(x, compress = TRUE)
+rws_serialize(x, compress = TRUE, wrap = TRUE)
 
-rws_unserialize(bytes)
+rws_unserialize(bytes, unwrap = TRUE)
 }
 \arguments{
 \item{x}{An R object.}
@@ -22,6 +22,12 @@ rws_unserialize(bytes)
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}
+
+\item{wrap}{Whether to call class-specific \code{wrap} methods when writing.
+See Class-specific serialization.}
+
+\item{unwrap}{Whether to call \code{unwrap} methods when reading. Set to
+\code{FALSE} to leave wrapped objects in their packed form.}
 
 \item{bytes}{A raw vector produced by \code{rws_serialize()}.}
 }
@@ -36,7 +42,7 @@ raw vector. Sharing within the object is preserved, as it is for
 \code{\link[=rws_save]{rws_save()}}.
 }
 \details{
-All four functions stop with an error if a wrapper fails or a required
+By default, all four stop with an error if a wrapper fails or a required
 method is missing, even for an object nested inside a list. See
 \code{\link[=rws_save]{rws_save()}} for how workspace saves and loads handle wrapper failures.
 }
@@ -52,8 +58,17 @@ datasets and collections when the terra namespace is loaded. Save
 raster layer units and custom R attributes separately if you need
 them, as terra can omit them when packing the raster.
 
-Reading a wrapped object can load a package and run its code.
-Only read files and raw vectors you trust.
+Set \code{wrap = FALSE} to skip all wrappers for one write, including
+built-in wrappers. This can lose data behind external pointers.
+Objects written this way are read back without calling \code{unwrap}.
+
+Set \code{unwrap = FALSE} to inspect the values returned by \code{wrap}, including
+nested values. rws skips method lookup without warning. If R needs
+the original object, for example as a function's enclosing environment,
+the read stops before assigning any workspace bindings.
+
+Even with \code{unwrap = FALSE}, reading other parts of the data can load
+packages and run code. Only read files and raw vectors you trust.
 }
 
 \section{Replacing files}{

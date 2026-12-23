@@ -38,46 +38,57 @@ static rws_compression as_compression(SEXP compress)
   Rf_error("'compress' must be TRUE or FALSE or one of 'none', 'fast', 'balanced', 'compact'");
 }
 
-static bool as_force(SEXP force)
+static bool as_flag(SEXP value, const char* name)
 {
-  if (TYPEOF(force) != LGLSXP || XLENGTH(force) != 1 || LOGICAL(force)[0] == NA_LOGICAL)
-    Rf_error("'force' must be TRUE or FALSE");
+  if (TYPEOF(value) != LGLSXP || XLENGTH(value) != 1 || LOGICAL(value)[0] == NA_LOGICAL)
+    Rf_error("'%s' must be TRUE or FALSE", name);
 
-  return LOGICAL(force)[0] != 0;
+  return LOGICAL(value)[0] != 0;
 }
 
-static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force)
+static unsigned write_flags(SEXP wrap)
 {
-  rws_save_to(env, as_path(path), as_compression(compress), true, as_force(force), 0, NULL);
+  return as_flag(wrap, "wrap") ? 0 : RWS_NO_WRAP;
+}
+
+static unsigned read_flags(SEXP unwrap)
+{
+  return as_flag(unwrap, "unwrap") ? 0 : RWS_NO_UNWRAP;
+}
+
+static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force, SEXP wrap)
+{
+  bool evaluate = as_flag(force, "force");
+  rws_save_to(env, as_path(path), as_compression(compress), true, evaluate, write_flags(wrap), NULL);
   return R_NilValue;
 }
 
-static SEXP r_rws_load(SEXP path, SEXP env)
+static SEXP r_rws_load(SEXP path, SEXP env, SEXP unwrap)
 {
-  return rws_load(as_path(path), env);
+  return rws_load_ex(as_path(path), env, read_flags(unwrap));
 }
 
-static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress)
+static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress, SEXP wrap)
 {
-  return rws_write_to(object, as_path(path), as_compression(compress), true, 0, NULL);
+  return rws_write_to(object, as_path(path), as_compression(compress), true, write_flags(wrap), NULL);
 }
 
-static SEXP r_rws_read(SEXP path)
+static SEXP r_rws_read(SEXP path, SEXP unwrap)
 {
-  return rws_read(as_path(path));
+  return rws_read_ex(as_path(path), read_flags(unwrap));
 }
 
-static SEXP r_rws_serialize(SEXP object, SEXP compress)
+static SEXP r_rws_serialize(SEXP object, SEXP compress, SEXP wrap)
 {
-  return rws_write_to(object, NULL, as_compression(compress), false, 0, NULL);
+  return rws_write_to(object, NULL, as_compression(compress), false, write_flags(wrap), NULL);
 }
 
-static SEXP r_rws_unserialize(SEXP bytes)
+static SEXP r_rws_unserialize(SEXP bytes, SEXP unwrap)
 {
   if (TYPEOF(bytes) != RAWSXP)
     Rf_error("'bytes' must be a raw vector");
 
-  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+  return rws_unserialize_ex(RAW(bytes), (size_t) XLENGTH(bytes), read_flags(unwrap));
 }
 
 /* ---- wrappers: see R/wrappers.R ---- */
@@ -300,7 +311,7 @@ typedef struct interrupted_call {
 static SEXP interrupted_body(void* data)
 {
   interrupted_call* call = data;
-  return r_rws_serialize(call->object, call->compress);
+  return rws_write_to(call->object, NULL, as_compression(call->compress), false, 0, NULL);
 }
 
 static void interrupted_cleanup(void* data, Rboolean jump)
@@ -1023,12 +1034,12 @@ static SEXP r_rws_zstd_frame(SEXP bytes, SEXP raw)
 }
 
 static const R_CallMethodDef call_methods[] = {
-  { "r_rws_save", (DL_FUNC) &r_rws_save, 4 },
-  { "r_rws_load", (DL_FUNC) &r_rws_load, 2 },
-  { "r_rws_write", (DL_FUNC) &r_rws_write, 3 },
-  { "r_rws_read", (DL_FUNC) &r_rws_read, 1 },
-  { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 2 },
-  { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 1 },
+  { "r_rws_save", (DL_FUNC) &r_rws_save, 5 },
+  { "r_rws_load", (DL_FUNC) &r_rws_load, 3 },
+  { "r_rws_write", (DL_FUNC) &r_rws_write, 4 },
+  { "r_rws_read", (DL_FUNC) &r_rws_read, 2 },
+  { "r_rws_serialize", (DL_FUNC) &r_rws_serialize, 3 },
+  { "r_rws_unserialize", (DL_FUNC) &r_rws_unserialize, 2 },
   { "r_rws_wrappers", (DL_FUNC) &r_rws_wrappers, 0 },
   { "r_rws_find_unwrap", (DL_FUNC) &r_rws_find_unwrap, 2 },
   { "r_rws_same_object", (DL_FUNC) &r_rws_same_object, 2 },

@@ -429,9 +429,9 @@ static inline SEXP referenced_object(rws_reader* r, uint64_t id)
   return x;
 }
 
-/* The note of the failure of the object 'id' if it could not be unwrapped,
-   or NULL: see note_unrestored(). */
-static SEXP failure_of(const rws_reader* r, R_xlen_t id)
+/* For an object left packed, the class or failure note kept by
+   note_unrestored(). Otherwise NULL. */
+static SEXP unrestored_detail(const rws_reader* r, R_xlen_t id)
 {
   size_t low = 0;
   size_t high = r->n_unrestored;
@@ -444,7 +444,7 @@ static SEXP failure_of(const rws_reader* r, R_xlen_t id)
   }
 
   bool found = low < r->n_unrestored && r->unrestored[low].id == id;
-  return found ? r->unrestored[low].failure : NULL;
+  return found ? r->unrestored[low].detail : NULL;
 }
 
 static SEXP read_ref(rws_reader* r)
@@ -1464,14 +1464,13 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 /* ---- where R needs the object itself ---- */
 
 /*
- * An object that could not be unwrapped is read as what its wrapper made
- * of it: see rws_note_failure(). That does wherever any value does, as a
- * variable, an element or an attribute. It does not where R needs the
- * object itself: as the environment of a function or of a promise, the
+ * A skipped or failed unwrap leaves the packed value in place. A variable,
+ * list element or attribute can hold that value. Some positions require
+ * the original object, such as the environment of a function or promise, the
  * parent of an environment, the function of an active binding, the formals
  * of a function, or what R's own serialization of compiled code or of an
- * ALTREP vector refers to. Read those with this,
- * which stops the load there, with 'role' in the error.
+ * ALTREP vector refers to. Use read_required() for those positions so
+ * the error names the role the object plays.
  *
  * Do not put something else in its place. An empty environment for the
  * lost one, or an ordinary binding for the active one, gives a workspace
@@ -1490,14 +1489,25 @@ static SEXP read_required(rws_reader* r, const char* role)
   uint8_t kind = *r->cur & RWS_KIND_MASK;
 
   SEXP x = read_item(r);
-  SEXP failure = kind == RWS_REF || kind == RWS_CUSTOM ? failure_of(r, r->item_id) : NULL;
-  if (failure != NULL) {
+  SEXP detail = kind == RWS_REF || kind == RWS_CUSTOM ? unrestored_detail(r, r->item_id) : NULL;
+  if (detail != NULL) {
+    if (r->no_unwrap) {
+      if (r->variable != NULL)
+        Rf_error(
+          "rws: cannot load '%s' with unwrapping disabled: class '%s' is needed as %s",
+          r->variable, CHAR(detail), role
+        );
+      Rf_error(
+        "rws: cannot read with unwrapping disabled: class '%s' is needed as %s",
+        CHAR(detail), role
+      );
+    }
     Rf_error(
       "rws: cannot load '%s', which needs an object of class '%s' as %s, and it could not be unwrapped: %s",
-      r->variable != NULL ? r->variable : CHAR(STRING_ELT(failure, 0)),
-      CHAR(STRING_ELT(failure, 1)),
+      r->variable != NULL ? r->variable : CHAR(STRING_ELT(detail, 0)),
+      CHAR(STRING_ELT(detail, 1)),
       role,
-      CHAR(STRING_ELT(failure, 2))
+      CHAR(STRING_ELT(detail, 2))
     );
   }
   return x;
@@ -2746,12 +2756,12 @@ static SEXP try_unwrap(rws_reader* r, SEXP (*fn)(void*), unwrap_call* call)
 
 /* Note that the last object is only what its wrapper made of it. The ids
    of these come in order: each has its own once it is complete. */
-static void note_unrestored(rws_reader* r, SEXP failure)
+static void note_unrestored(rws_reader* r, SEXP detail)
 {
   if (r->n_unrestored == r->unrestored_capacity)
     r->unrestored = grow_array(r->unrestored, &r->unrestored_capacity, sizeof(*r->unrestored));
 
-  rws_unrestored entry = { r->objects.count - 1, failure };
+  rws_unrestored entry = { r->objects.count - 1, detail };
   r->unrestored[r->n_unrestored++] = entry;
 }
 
@@ -2765,10 +2775,10 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   if (name == NA_STRING || LENGTH(name) == 0 || package == NA_STRING)
     rws_corrupt("invalid wrapper name");
 
-  /* Resolve the method before reading its representation, which may
-     itself need the package. */
+  /* Lookup can load a package. Skip it entirely when reading packed
+     values. Otherwise resolve the method before reading its data. */
   unwrap_call call = { name, package, R_NilValue, R_NilValue, NULL };
-  SEXP method = try_unwrap(r, find_unwrap, &call);
+  SEXP method = r->no_unwrap ? NULL : try_unwrap(r, find_unwrap, &call);
   call.method = method != NULL ? method : R_NilValue;
   keep(r, call.method);
 
@@ -2790,7 +2800,7 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   PROTECT(x);
   register_object(r, x);
   if (!restored)
-    note_unrestored(r, call.failure);
+    note_unrestored(r, r->no_unwrap ? name : call.failure);
   r->item_id = r->objects.count - 1;
   settle_reach(r, r->objects.count - 1, reach);
   UNPROTECT(2);

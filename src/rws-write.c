@@ -3785,7 +3785,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   rws_writer_track(w, x);
 
   SEXP package = VECTOR_ELT(VECTOR_ELT(w->wrappers, index), RWS_WRAPPER_PACKAGE);
-  if (w->package_wrappers_only && CHAR(STRING_ELT(package, 0))[0] == '\0')
+  if ((w->wrapper_flags & RWS_PACKAGE_WRAPPERS_ONLY) && CHAR(STRING_ELT(package, 0))[0] == '\0')
     Rf_error("rws: wrapper for class '%s' comes from the 'rws' option", CHAR(name));
 
   rws_writer_before_callback(w);
@@ -4103,7 +4103,8 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
 
 void rws_write_header(rws_writer* w, uint8_t content)
 {
-  find_wrappers(w);
+  if (!(w->wrapper_flags & RWS_NO_WRAP))
+    find_wrappers(w);
   bool compress = w->policy.mode != RWS_NONE;
 
   char encoding[RWS_ENCODING_MAX + 1];

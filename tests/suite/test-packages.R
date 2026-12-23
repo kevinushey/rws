@@ -883,8 +883,11 @@ test_that("default wrappers work in a fresh session and with terra already loade
 
     loadNamespace("rws")
     stopifnot(!isNamespaceLoaded("terra"))
+    packed <- rws::rws_read(file, unwrap = FALSE)
+    stopifnot(!isNamespaceLoaded("terra"))
     x <- rws::rws_read(file)
     stopifnot(isNamespaceLoaded("terra"))
+    stopifnot(identical(terra::values(terra::unwrap(packed)), terra::values(x)))
 
     unloadNamespace("rws")
     stopifnot(identical(getHook(event), before))

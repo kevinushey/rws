@@ -698,7 +698,7 @@ test_that("a cycle leads back to an object that looks unshared", {
       e$t <- e$s
     skip_if(.Call(rws:::r_rws_maybe_shared, e$s[[1]]))
 
-    out <- rws_unserialize(.Call(rws:::r_rws_serialize, e$s[[1]], FALSE))
+    out <- rws_unserialize(.Call(rws:::r_rws_serialize, e$s[[1]], FALSE, TRUE))
     expect_true(same_object(out[[1]]$s[[1]], out))
     expect_identical(ls(out[[1]]), ls(e))
   }

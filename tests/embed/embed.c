@@ -1620,6 +1620,65 @@ static int package_wrappers_fail(SEXP env)
   return failed;
 }
 
+static SEXP invalid_write_flags(void* data)
+{
+  return rws_serialize_ex(R_NilValue, NULL, RWS_NO_UNWRAP);
+}
+
+static SEXP invalid_read_flags(void* data)
+{
+  return rws_unserialize_ex(NULL, 0, RWS_NO_WRAP);
+}
+
+/* The reader can return the packed values even when the methods are
+   available. A write with RWS_NO_WRAP needs no methods on read. */
+static int wrapper_flags_fail(file_call* call, SEXP loaded)
+{
+  SEXP nested = Rf_eval(Rf_install("nested"), call->env);
+  SEXP packed = PROTECT(evaluate("list('a', 'b')", R_BaseEnv));
+  int failed = 0;
+
+  rws_save(call->env, call->path, NULL);
+  rws_load_ex(call->path, loaded, RWS_NO_UNWRAP);
+  if (!R_compute_identical(Rf_eval(Rf_install("nested"), loaded), packed, 0))
+    failed = 1;
+  rws_save_ex(call->env, call->path, NULL, RWS_NO_WRAP, &call->committed);
+  rws_load(call->path, loaded);
+  if (call->committed != 1 || !R_compute_identical(Rf_eval(Rf_install("nested"), loaded), nested, 0))
+    failed = 1;
+
+  rws_write(nested, call->path, NULL);
+  SEXP value = PROTECT(rws_read_ex(call->path, RWS_NO_UNWRAP));
+  if (!R_compute_identical(value, packed, 0))
+    failed = 1;
+  rws_write_ex(nested, call->path, NULL, RWS_NO_WRAP | RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  SEXP plain = PROTECT(rws_read(call->path));
+  if (call->committed != 1 || !R_compute_identical(plain, nested, 0))
+    failed = 1;
+  remove(call->path);
+
+  SEXP bytes = PROTECT(rws_serialize_ex(nested, NULL, 0));
+  SEXP read = PROTECT(rws_unserialize_ex(RAW(bytes), (size_t) XLENGTH(bytes), RWS_NO_UNWRAP));
+  if (!R_compute_identical(read, packed, 0))
+    failed = 1;
+  SEXP raw = PROTECT(rws_serialize_ex(nested, NULL, RWS_NO_WRAP));
+  SEXP back = PROTECT(rws_unserialize_ex(RAW(raw), (size_t) XLENGTH(raw), 0));
+  if (!R_compute_identical(back, nested, 0))
+    failed = 1;
+  UNPROTECT(7);
+
+  char message[256] = "";
+  R_tryCatchError(invalid_write_flags, NULL, note_message, message);
+  if (strcmp(message, "rws: unknown write flags"))
+    failed = 1;
+  R_tryCatchError(invalid_read_flags, NULL, note_message, message);
+  if (strcmp(message, "rws: unknown read flags"))
+    failed = 1;
+  if (failed)
+    printf("FAILED: per-call wrap and unwrap flags\n");
+  return failed;
+}
+
 /* A program needs neither the rws R package nor code of its own for the
    wrappers that rws has for terra, and those that a package declares. The
    namespaces here stand in for terra and such a package. */
@@ -1668,6 +1727,7 @@ static int packageless_wrappers_fail(void)
     "old <- options(rws = list(wrappers = list(rws_declared = pair)))",
     loaded
   );
+  failed |= wrapper_flags_fail(&call, loaded);
   rws_save(saved, call.path, NULL);
   rws_load(call.path, loaded);
   remove(call.path);

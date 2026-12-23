@@ -23,8 +23,8 @@ For example, rws calls terra's methods to pack and unpack a raster,
 even inside a list or workspace. A package can declare its own
 wrappers without depending on rws.
 
-Reading a wrapped object can load a package and run its code. Only
-read files and raw vectors you trust.
+Only read files and raw vectors you trust. Reading can load packages
+and run code even with unwrapping disabled.
 
 Run the setup once, then try any example for which you have the
 package installed. The examples reuse the same temporary file.
@@ -72,6 +72,23 @@ Both comparisons should return `TRUE`. Here the six cell values fit
 in the packed object. For a large raster backed by files, terra can
 keep the source paths. Keep those files accessible at the same paths
 if you move the `.rws` file to another machine.
+
+To load a workspace now and unpack its raster later, use
+`unwrap = FALSE`. rws leaves every wrapped object in the workspace
+packed without warning. It won't load terra to find the method.
+
+```{r packed-workspace, eval=FALSE}
+rws_save(path, list2env(list(map = raster)))
+ws <- new.env()
+rws_load(path, ws, unwrap = FALSE)
+
+map <- terra::unwrap(ws$map)
+identical(terra::values(map), terra::values(raster))
+```
+
+Keep wrapping enabled when saving a raster. With `wrap = FALSE`,
+rws skips all wrappers, including terra's, and the data behind the
+external pointer can be lost.
 
 In some versions of terra, if even one layer has no unit, packing
 the raster drops the units of every layer. Custom R attributes can
@@ -176,7 +193,8 @@ tells you which step failed and what you can recover.
   packed value even after you install terra.
 
 If R needs the original object, for example as a function's enclosing
-environment, `rws_load()` stops before assigning any variables. The
+environment, `rws_load()` stops before assigning any variables. This
+also applies when you set `unwrap = FALSE`. The
 [single-object functions](https://kevinushey.github.io/rws/reference/rws_write.html)
 always stop on wrapper errors.
 
@@ -248,33 +266,36 @@ include a version number so that `unwrap` can read older files.
 
 To try the wrapper at the console, run the setup at the top of this
 article and the two examples in the previous section. Defining `.rws`
-in your global environment has no effect on its own. Write the mask
-once before setting the `rws` option and once after, then compare the
+in your global environment has no effect on its own. Set the `rws`
+option, then write the mask with and without the wrapper to compare
 file sizes in bytes.
 
 ```{r try-wrapper}
-rws_write(mask, path)
-direct <- file.size(path)
-
 old <- options(rws = list(
   wrappers = list(image_mask = mask_wrapper)
 ))
+
+rws_write(mask, path, wrap = FALSE)
+direct <- file.size(path)
+
 rws_write(mask, path)
+identical(rws_read(path, unwrap = FALSE), packed)
 identical(rws_read(path), mask)
 options(old)
 
 c(direct = direct, wrapped = file.size(path))
 ```
 
-Both writes use the default compression. The wrapper saves space for
-this mask, but a small mask or one with many short runs can take less
-space when written directly.
+Both writes use the default compression. Only the first skips the
+wrapper. The wrapper saves space for this mask, but a small mask or
+one with many short runs can take less space when written directly.
+The two reads show what the wrapper saved and what it restored.
 
-`options(old)` restores the previous settings. To read this file later,
-you'll need to set the option again. Even if a package declares a
+`options(old)` restores the previous settings. To restore the mask
+later, set the option again. Even if a package declares a
 wrapper for `image_mask`, the session wrapper takes precedence when
-writing. For a file written with a package wrapper, rws always looks
-in that package when reading.
+writing. For a file written with a package wrapper, rws looks for
+`unwrap` only in that package.
 
 Setting `options(rws = ...)` replaces the entire option. To add just
 one wrapper while keeping your other settings, start with the current

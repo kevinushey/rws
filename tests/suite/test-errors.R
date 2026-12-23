@@ -5,6 +5,20 @@ test_that("arguments are checked", {
   expect_error(rws_save(tempfile(), list()), "environment")
   expect_error(rws_load(tempfile(), "a"), "environment")
   expect_error(rws_unserialize("a"), "raw vector")
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  for (invalid in list(NULL, NA, 0, "TRUE", logical(), c(TRUE, FALSE))) {
+    write <- "'wrap' must be TRUE or FALSE"
+    read <- "'unwrap' must be TRUE or FALSE"
+    expect_error(rws_save(file, new.env(), wrap = invalid), write)
+    expect_error(rws_write(1, file, wrap = invalid), write)
+    expect_error(rws_serialize(1, wrap = invalid), write)
+    expect_error(rws_load(file, new.env(), unwrap = invalid), read)
+    expect_error(rws_read(file, unwrap = invalid), read)
+    expect_error(rws_unserialize(raw(), unwrap = invalid), read)
+  }
+  expect_false(file.exists(file))
 })
 
 test_that("files that cannot be opened are reported", {

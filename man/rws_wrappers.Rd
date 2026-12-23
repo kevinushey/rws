@@ -79,7 +79,21 @@ options(rws = config)
 }\if{html}{\out{</div>}}
 
 If you save an object with a session wrapper, set the option again
-before reading the object in another session.
+to restore the object in another session.
+}
+
+\section{Skipping wrappers for one call}{
+
+Use \code{wrap = FALSE} with \code{\link[=rws_save]{rws_save()}}, \code{\link[=rws_write]{rws_write()}} or \code{\link[=rws_serialize]{rws_serialize()}}
+to skip session, package and built-in wrappers. This can lose data
+behind external pointers.
+
+Use \code{unwrap = FALSE} with \code{\link[=rws_load]{rws_load()}}, \code{\link[=rws_read]{rws_read()}} or \code{\link[=rws_unserialize]{rws_unserialize()}}
+to inspect the packed values without looking up methods or loading
+packages to find them. You can then call a method yourself or read
+the original data again with unwrapping enabled. If R needs the
+original object, for example as a function's enclosing environment,
+the read fails. See \code{\link[=rws_save]{rws_save()}} for details.
 }
 
 \section{Migrating existing wrappers}{
@@ -188,7 +202,9 @@ length(packed$pixels$lengths)  # 41 runs for 800,000 pixels
 config <- getOption("rws", list())
 config$wrappers$image_mask <- mask_wrapper
 old <- options(rws = config)
-identical(rws_unserialize(rws_serialize(mask)), mask)
+bytes <- rws_serialize(mask)
+identical(rws_unserialize(bytes, unwrap = FALSE), packed)
+identical(rws_unserialize(bytes), mask)
 options(old)
 }
 \seealso{

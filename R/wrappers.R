@@ -97,7 +97,19 @@ find_unwrap <- function(class, package) {
 #' ```
 #'
 #' If you save an object with a session wrapper, set the option again
-#' before reading the object in another session.
+#' to restore the object in another session.
+#'
+#' @section Skipping wrappers for one call:
+#' Use `wrap = FALSE` with [rws_save()], [rws_write()] or [rws_serialize()]
+#' to skip session, package and built-in wrappers. This can lose data
+#' behind external pointers.
+#'
+#' Use `unwrap = FALSE` with [rws_load()], [rws_read()] or [rws_unserialize()]
+#' to inspect the packed values without looking up methods or loading
+#' packages to find them. You can then call a method yourself or read
+#' the original data again with unwrapping enabled. If R needs the
+#' original object, for example as a function's enclosing environment,
+#' the read fails. See [rws_save()] for details.
 #'
 #' @section Migrating existing wrappers:
 #' If your package called `rws_register_wrapper()` in `.onLoad()`, move
@@ -197,6 +209,8 @@ find_unwrap <- function(class, package) {
 #' config <- getOption("rws", list())
 #' config$wrappers$image_mask <- mask_wrapper
 #' old <- options(rws = config)
-#' identical(rws_unserialize(rws_serialize(mask)), mask)
+#' bytes <- rws_serialize(mask)
+#' identical(rws_unserialize(bytes, unwrap = FALSE), packed)
+#' identical(rws_unserialize(bytes), mask)
 #' options(old)
 NULL

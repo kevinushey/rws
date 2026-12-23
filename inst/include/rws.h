@@ -99,8 +99,8 @@ typedef struct rws_options {
    * One of the RWS_COMPRESS_ values above; any other is an R error.
    * Compression uses Zstandard. How much smaller the output gets depends
    * entirely on the data, and what does not compress comes out a few
-   * bytes larger. Writing and reading take longer. Reading needs no
-   * option: compressed input is recognized. Older readers may not
+   * bytes larger. Writing and reading take longer. Readers detect
+   * compression automatically. Older readers may not
    * support the encodings that a mode selects.
    */
   int compress;
@@ -223,9 +223,25 @@ RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* opti
 #define RWS_PACKAGE_WRAPPERS_ONLY 1u
 
 /*
+ * Write ordinary representations without looking up or calling wrappers.
+ * This also skips built-ins and takes precedence over RWS_PACKAGE_WRAPPERS_ONLY.
+ * Data behind external pointers can be lost.
+ */
+#define RWS_NO_WRAP 2u
+
+/*
+ * Read the saved representations without looking up or calling unwrap().
+ * Skipping a method does not warn. If R needs the original object, the
+ * read fails before any workspace bindings are assigned. Other parts of
+ * the input can still load packages or run R code.
+ */
+#define RWS_NO_UNWRAP 4u
+
+/*
  * As rws_save() and rws_write(), with optional reporting of whether the
- * destination was replaced. Pass zero or RWS_PACKAGE_WRAPPERS_ONLY for
- * 'flags'. If 'committed' is not NULL, it is set to zero on entry and to
+ * destination was replaced. Set 'flags' to zero or a combination of
+ * RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP.
+ * If 'committed' is not NULL, it is set to zero on entry and to
  * one as soon as the new file is in place. It remains one if a subsequent
  * warning (for instance about a promise) becomes an R error. A caller
  * should retry only if 'committed' is still zero.
@@ -241,6 +257,14 @@ RWS_EXPORT SEXP rws_serialize(SEXP object, const rws_options* options);
 
 /* Reconstruct an object from bytes produced by rws_serialize(). */
 RWS_EXPORT SEXP rws_unserialize(const void* data, size_t size);
+
+/* As rws_serialize(), with the same flags as rws_write_ex(). */
+RWS_EXPORT SEXP rws_serialize_ex(SEXP object, const rws_options* options, unsigned flags);
+
+/* As the corresponding readers above, with 'flags' zero or RWS_NO_UNWRAP. */
+RWS_EXPORT SEXP rws_load_ex(const char* path, SEXP env, unsigned flags);
+RWS_EXPORT SEXP rws_read_ex(const char* path, unsigned flags);
+RWS_EXPORT SEXP rws_unserialize_ex(const void* data, size_t size, unsigned flags);
 
 #undef RWS_EXPORT
 

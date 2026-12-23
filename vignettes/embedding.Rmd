@@ -58,8 +58,8 @@ environment, the load stops before assigning any bindings. Single-object
 operations always stop on wrapper errors. See
 [When a wrapper fails](https://kevinushey.github.io/rws/articles/implementation.html#when-a-wrapper-fails).
 
-Only read data you trust. Restoring a wrapped object can load a package
-and run its reconstruction method. Test the result in a fresh session,
+Only read data you trust. Reading can load packages and run code even
+with unwrapping disabled. Test the result in a fresh session,
 for example by calling `terra::values()` on a restored raster. See
 [Saving objects from other packages](https://kevinushey.github.io/rws/articles/packages.html)
 for more examples.
@@ -95,6 +95,25 @@ values of `compress` are `RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and
 library signals failures as R errors. See the
 [public header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
+
+### Skip wrappers for one call
+
+All six operations have an `_ex` form in C and Rust. Pass zero for the
+usual behavior. To inspect a workspace without looking up or calling
+`unwrap` methods, use `RWS_NO_UNWRAP`.
+
+```c
+rws_load_ex("workspace.rws", target, RWS_NO_UNWRAP);
+```
+
+`rws_read_ex()` and `rws_unserialize_ex()` accept the same flag. Wrapped
+objects stay packed without a warning. The read still fails if R needs
+the original object, for example as a function's enclosing environment.
+
+Pass `RWS_NO_WRAP` to `rws_save_ex()`, `rws_write_ex()` or
+`rws_serialize_ex()` to skip all wrappers, including built-ins. Data
+behind external pointers can be lost. This flag takes precedence over
+`RWS_PACKAGE_WRAPPERS_ONLY`.
 
 ### Retry a failed save
 

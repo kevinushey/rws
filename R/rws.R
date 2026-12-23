@@ -71,8 +71,17 @@
 #' raster layer units and custom R attributes separately if you need
 #' them, as terra can omit them when packing the raster.
 #'
-#' Reading a wrapped object can load a package and run its code.
-#' Only read files and raw vectors you trust.
+#' Set `wrap = FALSE` to skip all wrappers for one write, including
+#' built-in wrappers. This can lose data behind external pointers.
+#' Objects written this way are read back without calling `unwrap`.
+#'
+#' Set `unwrap = FALSE` to inspect the values returned by `wrap`, including
+#' nested values. rws skips method lookup without warning. If R needs
+#' the original object, for example as a function's enclosing environment,
+#' the read stops before assigning any workspace bindings.
+#'
+#' Even with `unwrap = FALSE`, reading other parts of the data can load
+#' packages and run code. Only read files and raw vectors you trust.
 #'
 #' @section When a wrapper fails:
 #' * If `wrap` fails, `rws_save()` saves the object without its wrapper.
@@ -313,6 +322,10 @@
 #'   or `"compact"`. See Compression for the trade-offs.
 #' @param force Whether to evaluate the promises bound in `envir` before
 #'   saving them. See Promises and active bindings.
+#' @param wrap Whether to call class-specific `wrap` methods when writing.
+#'   See Class-specific serialization.
+#' @param unwrap Whether to call `unwrap` methods when reading. Set to
+#'   `FALSE` to leave wrapped objects in their packed form.
 #'
 #' @return `rws_save()` returns `NULL`, invisibly. `rws_load()` returns the
 #'   names of the bindings it loaded, invisibly.
@@ -332,14 +345,20 @@
 #' unlink(file)
 #'
 #' @export
-rws_save <- function(file = "workspace.rws", envir = globalenv(), compress = TRUE, force = TRUE) {
-  invisible(.Call(r_rws_save, envir, rws_path(file), compress, force))
+rws_save <- function(
+  file = "workspace.rws",
+  envir = globalenv(),
+  compress = TRUE,
+  force = TRUE,
+  wrap = TRUE
+) {
+  invisible(.Call(r_rws_save, envir, rws_path(file), compress, force, wrap))
 }
 
 #' @rdname rws_save
 #' @export
-rws_load <- function(file = "workspace.rws", envir = globalenv()) {
-  invisible(.Call(r_rws_load, rws_path(file), envir))
+rws_load <- function(file = "workspace.rws", envir = globalenv(), unwrap = TRUE) {
+  invisible(.Call(r_rws_load, rws_path(file), envir, unwrap))
 }
 
 #' Write and read a single object
@@ -349,7 +368,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' raw vector. Sharing within the object is preserved, as it is for
 #' [rws_save()].
 #'
-#' All four functions stop with an error if a wrapper fails or a required
+#' By default, all four stop with an error if a wrapper fails or a required
 #' method is missing, even for an object nested inside a list. See
 #' [rws_save()] for how workspace saves and loads handle wrapper failures.
 #'
@@ -376,26 +395,26 @@ rws_load <- function(file = "workspace.rws", envir = globalenv()) {
 #' identical(rws_unserialize(rws_serialize(x)), x)
 #'
 #' @export
-rws_write <- function(x, file, compress = TRUE) {
-  invisible(.Call(r_rws_write, x, rws_path(file), compress))
+rws_write <- function(x, file, compress = TRUE, wrap = TRUE) {
+  invisible(.Call(r_rws_write, x, rws_path(file), compress, wrap))
 }
 
 #' @rdname rws_write
 #' @export
-rws_read <- function(file) {
-  .Call(r_rws_read, rws_path(file))
+rws_read <- function(file, unwrap = TRUE) {
+  .Call(r_rws_read, rws_path(file), unwrap)
 }
 
 #' @rdname rws_write
 #' @export
-rws_serialize <- function(x, compress = TRUE) {
-  .Call(r_rws_serialize, x, compress)
+rws_serialize <- function(x, compress = TRUE, wrap = TRUE) {
+  .Call(r_rws_serialize, x, compress, wrap)
 }
 
 #' @rdname rws_write
 #' @export
-rws_unserialize <- function(bytes) {
-  .Call(r_rws_unserialize, bytes)
+rws_unserialize <- function(bytes, unwrap = TRUE) {
+  .Call(r_rws_unserialize, bytes, unwrap)
 }
 
 rws_path <- function(file) {

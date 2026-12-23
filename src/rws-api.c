@@ -30,7 +30,7 @@ static SEXP write_items(void* data)
   write_call* call = data;
   rws_writer* w = &call->writer;
 
-  w->package_wrappers_only = (call->flags & RWS_PACKAGE_WRAPPERS_ONLY) != 0;
+  w->wrapper_flags = call->flags;
   if (call->wrapper_failures != NULL) {
     /* those of a write that ran out of memory are noted again */
     SETCAR(call->wrapper_failures, R_NilValue);
@@ -382,10 +382,14 @@ static void read_cleanup(void* data, Rboolean jump)
     R_LockBinding(unlocked, call->env);
 }
 
-static SEXP read_from(SEXP env, const char* path, const void* data, size_t size)
+static SEXP read_from(SEXP env, const char* path, const void* data, size_t size, unsigned flags)
 {
+  if (flags & ~RWS_NO_UNWRAP)
+    Rf_error("rws: unknown read flags");
+
   read_call call;
   memset(&call, 0, sizeof(call));
+  call.reader.no_unwrap = (flags & RWS_NO_UNWRAP) != 0;
   call.env = env;
   call.path = path;
   call.data = data;
@@ -431,13 +435,18 @@ static void check_path(const char* path)
     Rf_error("rws: path must not be NULL");
 }
 
+static void check_write_flags(unsigned flags)
+{
+  if (flags & ~(RWS_PACKAGE_WRAPPERS_ONLY | RWS_NO_WRAP))
+    Rf_error("rws: unknown write flags");
+}
+
 static void check_write(const char* path, unsigned flags, int* committed)
 {
   if (committed != NULL)
     *committed = 0;
   check_path(path);
-  if (flags & ~RWS_PACKAGE_WRAPPERS_ONLY)
-    Rf_error("rws: unknown write flags");
+  check_write_flags(flags);
 }
 
 void rws_save(SEXP env, const char* path, const rws_options* options)
@@ -453,9 +462,14 @@ void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigne
 
 SEXP rws_load(const char* path, SEXP env)
 {
+  return rws_load_ex(path, env, 0);
+}
+
+SEXP rws_load_ex(const char* path, SEXP env, unsigned flags)
+{
   check_path(path);
   check_env(env);
-  return read_from(env, path, NULL, 0);
+  return read_from(env, path, NULL, 0, flags);
 }
 
 void rws_write(SEXP object, const char* path, const rws_options* options)
@@ -471,20 +485,35 @@ void rws_write_ex(SEXP object, const char* path, const rws_options* options, uns
 
 SEXP rws_read(const char* path)
 {
+  return rws_read_ex(path, 0);
+}
+
+SEXP rws_read_ex(const char* path, unsigned flags)
+{
   check_path(path);
-  return read_from(NULL, path, NULL, 0);
+  return read_from(NULL, path, NULL, 0, flags);
 }
 
 SEXP rws_serialize(SEXP object, const rws_options* options)
 {
+  return rws_serialize_ex(object, options, 0);
+}
+
+SEXP rws_serialize_ex(SEXP object, const rws_options* options, unsigned flags)
+{
   /* before compression_mode(), which can signal an error */
   rws_require_init();
-  return rws_write_to(object, NULL, compression_mode(options), false, 0, NULL);
+  check_write_flags(flags);
+  return rws_write_to(object, NULL, compression_mode(options), false, flags, NULL);
 }
 
 SEXP rws_unserialize(const void* data, size_t size)
 {
-  rws_require_init();
+  return rws_unserialize_ex(data, size, 0);
+}
 
-  return read_from(NULL, NULL, data, size);
+SEXP rws_unserialize_ex(const void* data, size_t size, unsigned flags)
+{
+  rws_require_init();
+  return read_from(NULL, NULL, data, size, flags);
 }

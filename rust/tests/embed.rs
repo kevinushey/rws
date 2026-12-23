@@ -208,6 +208,47 @@ mod unix {
             return Some("an object is not as it was after rws_serialize() and rws_unserialize()");
         }
 
+        // Make the original, packed and restored values distinguishable.
+        eval(
+            c"{
+                pair <- list(wrap = function(x) unclass(x), unwrap = function(x) x + 1)
+                old <- options(rws = list(wrappers = list(measurement = pair)))
+                reading <- structure(42, class = 'measurement')
+                sample_env <- list2env(list(x = reading))
+                packed <- 42
+              }",
+        );
+        let sample = eval(c"sample_env");
+        let reading = eval(c"reading");
+        let packed = eval(c"packed");
+        let target = eval(c"target <- new.env()");
+        rws_save(sample, call.path, &compressed);
+        rws_load_ex(call.path, target, RWS_NO_UNWRAP);
+        if !holds(c"identical(target$x, packed)") {
+            return Some("rws_load_ex() did not leave the value packed");
+        }
+        rws_save_ex(sample, call.path, &compressed, RWS_NO_WRAP, &mut committed);
+        rws_load(call.path, target);
+        if committed != 1 || !holds(c"identical(target$x, reading)") {
+            return Some("rws_save_ex() did not skip the wrapper");
+        }
+
+        for (flags, expected) in [(0, packed), (RWS_NO_WRAP, reading)] {
+            rws_write_ex(reading, call.path, &compressed, flags, &mut committed);
+            let value = (r.protect)(rws_read_ex(call.path, RWS_NO_UNWRAP));
+            let bytes = (r.protect)(rws_serialize_ex(reading, &compressed, flags));
+            let data = (r.raw)(bytes) as *const c_void;
+            let size = (r.xlength)(bytes) as usize;
+            let back = (r.protect)(rws_unserialize_ex(data, size, RWS_NO_UNWRAP));
+            let same = (r.identical)(value, expected, IDENTICAL_FLAGS) != 0
+                && (r.identical)(back, expected, IDENTICAL_FLAGS) != 0;
+            (r.unprotect)(3);
+            if committed != 1 || !same {
+                return Some("the single-object wrapper flags did not select the expected value");
+            }
+        }
+        eval(c"options(old)");
+
         // The constants are declared apart from the header's, so each is
         // told apart by bit 0 (compression) and bit 5 (payload reuse).
         // Only balanced switches to a full search on the third write.

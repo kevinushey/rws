@@ -310,7 +310,13 @@ value and records the failure against the ID. All references to the
 object then share the same value. Two wrappers can both return `NULL`,
 so the value alone can't identify which object failed.
 
-The reader tries each `unwrap` independently. Suppose the outer
+With `unwrap = FALSE`, the reader skips method lookup altogether.
+It gives the ID to the packed value and records the class against
+that ID without issuing a warning. With `wrap = FALSE`, the writer
+skips wrapper discovery and writes ordinary objects, so the reader
+has no methods to look up.
+
+By default, the reader tries each `unwrap` independently. Suppose the outer
 object's saved data includes a list and one of its elements fails to
 unwrap. The outer method receives the list with that element still
 packed. It gets the same input if another variable shares the list
@@ -321,7 +327,7 @@ A variable or list element can hold a packed value. A function needs
 its original enclosing environment. Even if the wrapper saved the
 environment as another environment, using it could make the function
 find different variables and silently change its result. If the reader
-encounters the failed object's ID in this position, `rws_load()` stops
+encounters a still-packed object's ID in this position, `rws_load()` stops
 before assigning any bindings. The error names the variable, the class
 and the role the object plays.
 

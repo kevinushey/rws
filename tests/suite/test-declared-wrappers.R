@@ -48,10 +48,78 @@ test_that("a package that knows nothing of rws can declare its wrappers", {
   expect_identical(rws_serialize(x), plain)
 
   in_fresh_session({
+    packed <- rws::rws_read(file, unwrap = FALSE)
+    stopifnot(identical(packed, 21), !isNamespaceLoaded("rwsdeclared"))
     x <- rws::rws_read(file)
     stopifnot(isNamespaceLoaded("rwsdeclared"), !"package:rwsdeclared" %in% search())
     stopifnot(inherits(x, "rws_declared"), identical(x$value, 21), identical(x$doubled, 42))
   }, file, c(lib, .libPaths()))
+})
+
+test_that("wrap = FALSE skips discovery and methods for just this write", {
+  x <- item(3)
+  y <- item(4, "rws_other")
+  objects <- list(x, y, x)
+  plain <- rws_serialize(objects)
+  looked <- FALSE
+  ns <- local_namespace("rwsalpha", list())
+  delayedAssign(".rws", {
+    looked <- TRUE
+    declare(function(x) x[[1L]], identity)$.rws
+  }, assign.env = ns)
+  set_wrapper("rws_other", function(x) x[[1L]], identity)
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+
+  expect_identical(rws_serialize(objects, wrap = FALSE), plain)
+  rws_write(objects, file, wrap = FALSE)
+  expect_identical(rws_read(file), objects)
+  expect_silent(rws_save(file, list2env(list(a = x, b = objects)), wrap = FALSE))
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$b, objects)
+  expect_true(same_object(target$a, target$b[[1L]]))
+  expect_false(looked)
+
+  expect_identical(roundtrip(objects), list(3, 4, 3))
+  expect_true(looked)
+})
+
+test_that("unwrap = FALSE keeps nested and shared values packed without warnings", {
+  calls <- 0L
+  unwrap <- function(value) {
+    calls <<- calls + 1L
+    item(value$inside)
+  }
+  local_namespace("rwsalpha", declare(function(x) list(inside = x[[1L]]), unwrap))
+  set_wrapper("rws_other", function(x) NULL, function(x) stop("should not run"))
+  inner <- item(item(1, "rws_other"))
+  outer <- item(inner)
+  objects <- list(outer, inner, outer)
+  packed <- list(inside = NULL)
+  check <- function(result) {
+    expect_identical(result, list(list(inside = packed), packed, list(inside = packed)))
+    expect_true(same_object(result[[1L]], result[[3L]]))
+    expect_true(same_object(result[[1L]]$inside, result[[2L]]))
+  }
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  for (compress in c("none", "balanced")) {
+    bytes <- rws_serialize(objects, compress)
+    check(rws_unserialize(bytes, unwrap = FALSE))
+    rws_write(objects, file, compress)
+    check(rws_read(file, unwrap = FALSE))
+    rws_save(file, list2env(list(a = objects, b = inner)), compress)
+    target <- new.env()
+    expect_silent(loaded <- rws_load(file, target, unwrap = FALSE))
+    expect_identical(loaded, c("a", "b"))
+    check(target$a)
+    expect_true(same_object(target$a[[2L]], target$b))
+  }
+  expect_identical(calls, 0L)
+  expect_error(rws_unserialize(bytes), "should not run")
+  expect_identical(roundtrip(item(1)), item(1))
+  expect_identical(calls, 1L)
 })
 
 test_that("a declared wrapper is used wherever its objects are, and once for each", {
@@ -124,6 +192,7 @@ test_that("session wrappers must be set again when reading in a fresh session", 
   options(rws = list(wrappers = list(rws_item = list(wrap = unclass, unwrap = identity))))
   rws_write(item(3), file)
   in_fresh_session({
+    stopifnot(identical(rws::rws_read(file, unwrap = FALSE), list(3)))
     failed <- tryCatch(rws::rws_read(file), error = conditionMessage)
     stopifnot(is.character(failed), grepl("no wrapper.*rws_item.*'rws' option", failed))
     options(rws = list(wrappers = list(rws_item = list(wrap = unclass, unwrap = identity))))
@@ -139,6 +208,8 @@ test_that("a class that terra has no method for is one whose wrapper fails", {
   wrap <- function(x) if (inherits(x, "SpatRaster")) unclass(x) else stop("no method")
   local_namespace("terra", list(wrap = wrap, unwrap = function(x) list("unwrap", x)))
   expect_error(rws_serialize(item(1, "SpatExtent")), "no method")
+  extent <- item(1, "SpatExtent")
+  expect_identical(rws_unserialize(rws_serialize(extent, wrap = FALSE)), extent)
 
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
@@ -542,6 +613,9 @@ test_that("a workspace is not loaded if R needs an object that cannot be unwrapp
     expect_identical(ls(target), "old")
 
     broken <<- FALSE
+    message <- paste0("cannot load 'needs' with unwrapping disabled.*'rws_item'.*", role)
+    expect_error(rws_load(file, target, unwrap = FALSE), message)
+    expect_identical(ls(target), "old")
     expect_silent(rws_load(file, target))
     expect_identical(ls(target), sort(c("old", ls(workspace))))
   }
@@ -564,6 +638,22 @@ test_that("a workspace is not loaded if R needs an object that cannot be unwrapp
   expect_identical(length(result$warnings), 2L)
   expect_identical(target$f, packed)
   expect_identical(typeof(target$z), "environment")
+})
+
+test_that("a single object can also require the original value when unwrapping is disabled", {
+  # A packed environment is still an environment, but it could bind different names.
+  e <- structure(new.env(), class = "rws_item")
+  f <- eval(quote(function() x), e)
+  local_namespace("rwsalpha", declare(function(x) new.env(parent = emptyenv()), identity))
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  message <- "unwrapping disabled.*'rws_item'.*an environment"
+  for (object in list(f, list(e, f))) {
+    rws_write(object, file)
+    expect_error(rws_read(file, unwrap = FALSE), message)
+    bytes <- rws_serialize(object)
+    expect_error(rws_unserialize(bytes, unwrap = FALSE), message)
+  }
 })
 
 test_that("a damaged file is told from an object that could not be unwrapped", {

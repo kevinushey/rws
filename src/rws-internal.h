@@ -954,7 +954,7 @@ typedef struct rws_writer {
   SEXP wrapper_namespaces;
   SEXP wrapper_failures;    /* see rws_note_failure(), or NULL to signal errors */
   const char* variable;     /* the one of a workspace being written, for a message */
-  bool package_wrappers_only; /* require a package to load on read */
+  unsigned wrapper_flags;   /* RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
@@ -1403,10 +1403,10 @@ typedef struct rws_reach {
 
 #define RWS_READER_TABLES 5
 
-/* An object that could not be unwrapped; see read_required(). */
+/* An object left packed, by request or after an error. See read_required(). */
 typedef struct rws_unrestored {
   R_xlen_t id;
-  SEXP failure; /* its note in wrapper_failures */
+  SEXP detail; /* class in the string table if skipped, otherwise its failure note */
 } rws_unrestored;
 
 typedef struct rws_reader {
@@ -1453,6 +1453,7 @@ typedef struct rws_reader {
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   bool custom;       /* RWS_CUSTOM is allowed */
+  bool no_unwrap;    /* keep the saved values without looking up methods */
   SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
   rws_unrestored* unrestored;
   size_t n_unrestored;
