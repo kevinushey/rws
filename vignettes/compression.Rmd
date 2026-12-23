@@ -173,9 +173,13 @@ sizes(priced)
 identical(rws_unserialize(rws_serialize(priced)), priced)
 ```
 
-Finding the steps again can take several times as long as factoring the
-model matrix did, so saving a workspace with large fits takes longer. Set the
-environment variable `RWS_QR=0` to skip the search.
+Finding the steps again can take many times as long as factoring the
+model matrix did, so saving a workspace with large fits takes longer. The
+search is limited to 64 times the arithmetic of the factorization, and a
+weighted fit or a `glm()` fit with many columns can use all of that: a
+weighted fit of 20,000 rows and 250 columns that `lm()` computed in 0.7
+seconds took 9 seconds to save. Interrupting the save ends the search. Set
+the environment variable `RWS_QR=0` to skip it.
 
 ## Measure file size and time
 

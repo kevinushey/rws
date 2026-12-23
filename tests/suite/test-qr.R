@@ -686,6 +686,123 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
   expect_true(same_bits(rws_unserialize(bytes$with), m))
 })
 
+test_that("the trial of a QR matrix gives way to an interrupt", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # The trial runs inside a literal, where the write takes no interrupt
+  # until the literal is written, and the search for scalars can take
+  # seconds (#622). So a trial that sees an interrupt ends, and the matrix
+  # is written as it is without one. A matrix this small does not bring
+  # the write to look by itself.
+  m <- fixture_qr()$weighted
+  taken <- 0
+  resume <- function(condition) {
+    taken <<- taken + 1
+    invokeRestart("resume")
+  }
+
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_replay(m, mode)
+    expect_true(has_replay(bytes$with))
+
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, m, mode, FALSE),
+      interrupt = resume
+    )
+    expect_identical(taken, 1)
+    expect_false(result[[2L]])
+    expect_true(identical(result[[1L]], bytes$without))
+
+    # While R holds interrupts off there is none to take, and the trial
+    # runs.
+    taken <- 0
+    result <- withCallingHandlers(
+      .Call(rws:::r_rws_serialize_interrupted, m, mode, TRUE),
+      interrupt = resume
+    )
+    expect_identical(taken, 0)
+    expect_true(result[[2L]])
+    expect_true(identical(result[[1L]], bytes$with))
+  }
+})
+
+test_that("an interrupt ends the search for the scalars of a matrix", {
+  skip_if_not(replays_qr())
+  # As Ctrl-C notes one, from outside of R. R for Windows has no way to
+  # send itself one.
+  skip_if(.Platform$OS.type == "windows")
+  skip_if(!takes_sigint(), "this process ignores SIGINT, as one started with '&' does")
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The search spends all that it may on this matrix, as above, which
+  # takes most of a second: far longer than the interrupt takes to come.
+  rows <- 8192L
+  columns <- 96L
+  m <- matrix(0, rows, columns)
+  diag(m) <- c(-1, rep(1, columns - 1L))
+  m <- off_above(m)
+  steps <- function() .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
+  whole <- steps()
+  expect_gt(whole, 32 * rows * columns^2)
+
+  # Makes the file $2 once it is running, and sends the interrupt once the
+  # file $3 is there, or gives up after 30 seconds.
+  sender <- '
+    : > "$2"
+    i=0
+    while [ "$i" -lt 3000 ]; do
+      if [ -e "$3" ]; then kill -INT "$1"; exit; fi
+      sleep 0.01
+      i=$((i + 1))
+    done
+  '
+  started <- tempfile()
+  begun <- tempfile()
+  on.exit(unlink(c(started, begun)))
+
+  # An interrupt that R takes before the write begins, or that comes once
+  # the search is over, cuts nothing short: the write is tried again. One
+  # that has not come when the write ends is waited for, so that none is
+  # left for later.
+  spent <- whole
+  for (attempt in 1:3) {
+    unlink(c(started, begun))
+    system2(
+      "sh",
+      c("-c", shQuote(sender), "sh", Sys.getpid(), shQuote(started), shQuote(begun)),
+      wait = FALSE
+    )
+    deadline <- Sys.time() + 30
+    while (!file.exists(started) && Sys.time() < deadline)
+      Sys.sleep(0.001)
+    if (!file.exists(started))
+      stop("the sender did not start within 30 seconds")
+
+    taken <- 0
+    tryCatch(
+      {
+        file.create(begun)
+        spent <- withCallingHandlers(
+          steps(),
+          interrupt = function(condition) {
+            taken <<- taken + 1
+            invokeRestart("resume")
+          }
+        )
+        if (taken == 0)
+          Sys.sleep(60)
+      },
+      interrupt = function(condition) NULL
+    )
+    if (spent < whole)
+      break
+  }
+
+  # A search that did not look would have spent all that it may.
+  expect_lt(spent, whole)
+})
+
 test_that("a replayed matrix is shared, referenced and remembered as any other", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)

@@ -228,6 +228,22 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   the first can be replayed, and none pinned, took 13 seconds to save
   without the limit and takes 1.6 with it, against 0.01 without the
   trial.
+- Ordinary fits reach the limit too
+  ([issue #622](https://github.com/kevinushey/rws/issues/622)): at
+  20,000 rows, weighted `lm()` fits and `glm()` fits from about 60
+  columns, and unweighted fits that OpenBLAS computed. A weighted fit of
+  250 columns that `lm()` computed in 0.7 s took 9.4 s to save, against
+  0.11 s without the trial. The trial runs inside a literal, where the
+  writer takes no interrupt until the literal is written, so the trial
+  looks for one itself: wherever the search is charged for steps, and
+  once a column. It reads the flags that R notes an interrupt in, runs
+  no R code, and ends when it sees one. The matrix is then written as it
+  is without the trial, and the writer takes the interrupt once it is.
+  On a machine busy with other work, where that save took 10 seconds,
+  an interrupt sent 0.5, 2 and 5 seconds into it was taken 9.5, 8.1 and
+  5.0 seconds later before, and 0.11 seconds later now, which is what
+  the rest of the save takes. Under an R whose flags rws cannot find,
+  the trial runs to its end as before.
 - The trial took from half as long as `qr()` does on the same matrix, in
   `electricity`, to five times as long, in `census_income` and
   `baseball`. It is why saves of the workspaces below take longer. It works in the
