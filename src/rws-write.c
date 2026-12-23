@@ -2481,6 +2481,26 @@ static bool glm_to_write(rws_writer* w, SEXP element, SEXP data)
   return !fit_written(w, element) && (element == data || !fit_written(w, data));
 }
 
+/* Whether element 'at' of a list that is written in 'order' goes out
+   after element 'qr', and before any other element that is the same
+   object or has its 'data': after such a one it is a reference, which
+   takes nothing that the matrix keeps. */
+static bool glm_follows(const SEXP* items, R_xlen_t n, rws_column_order order, R_xlen_t qr, R_xlen_t at, SEXP data)
+{
+  bool after = false;
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t element = rws_column_at(order, i);
+    if (element == at)
+      return after;
+
+    SEXP other = items[element];
+    if (other == items[at] || other == data || (ALTREP(other) && R_altrep_data1(other) == data))
+      return false;
+    after = after || element == qr;
+  }
+  return false;
+}
+
 /* The QR matrix of a fit and what it was pivoted by, from its 'qr', which
    is element 'at' of its list. */
 static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
@@ -2689,11 +2709,11 @@ static RWS_NOINLINE bool plan_glm(
         written[e] = i;
     }
   }
-  /* A reader keeps for a vector what its QR matrix gives only if the
-     vector comes after the matrix. */
-  if (fit->qr != NULL && written[ETA] < written[QR])
+  /* a reader keeps what the QR matrix gives only for a vector to take */
+  if (fit->at[RWS_GLM_PRODUCT] != UINT_MAX && !glm_follows(items, n, *order, at[QR], at[ETA], eta_data))
     fit->at[RWS_GLM_PRODUCT] = UINT_MAX;
-  if (fit->qr != NULL && fit->at[RWS_GLM_WEIGHTS] != UINT_MAX && written[WEIGHTS] < written[QR])
+  if (fit->at[RWS_GLM_WEIGHTS] != UINT_MAX &&
+      !glm_follows(items, n, *order, at[QR], at[WEIGHTS], fit->weights.data))
     fit->at[RWS_GLM_WEIGHTS] = UINT_MAX;
 
   if (fitted != NULL && written[FITTED] > written[ETA])

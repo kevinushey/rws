@@ -599,6 +599,22 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
     expect_true(same_fit(rws_unserialize(bytes$with), reversed))
   }
 
+  # One vector that is both the fitted values and the linear predictors,
+  # as mgcv has it, goes out as the first of them, ahead of the matrix.
+  # The second is a reference to it, and has nothing to take.
+  identity <- fixture_glm()$identity
+  expect_true(same_object(identity$fitted.values, identity$linear.predictors))
+  shared <- identity[names(identity) != "residuals"]
+  expect_identical(glm_records(shared)[1:4], none)
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_glm(shared, mode)
+    expect_false(has_glm(bytes$with))
+    expect_identical(bytes$with, bytes$without)
+    out <- rws_unserialize(bytes$with)
+    expect_true(same_fit(out, shared))
+    expect_true(same_object(out$fitted.values, out$linear.predictors))
+  }
+
   # in its own order the two of the matrix are computed
   skip_if_not(own_blas() && replays_qr())
   expect_identical(glm_records(probit)[1:4], c(product = 1, weights = 1, fitted = 0, residuals = 0))
