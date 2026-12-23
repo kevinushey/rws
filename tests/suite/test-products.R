@@ -865,9 +865,6 @@ test_that("the trial of a product gives way to an interrupt", {
   # write comes to the matrix, the trial sees none and the product is
   # written: only then is the write tried again.
   for (attempt in 1:5) {
-    # A collection while the writer readies itself for the handler takes
-    # the interrupt as well (#639), so none is to be due then.
-    gc()
     taken <- 0
     result <- withCallingHandlers(
       .Call(rws:::r_rws_serialize_interrupted, v, mode, FALSE),
