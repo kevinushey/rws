@@ -18,32 +18,36 @@ for future use.
 }
 \section{Declaring wrappers in a package}{
 
-Suppose your package records a machine's state once a second in an
-unnamed character vector of class \code{machine_states}. If the machine
-runs for ten minutes, the vector holds 600 copies of \code{"running"} in
-a row. Use \code{\link[base:rle]{base::rle()}} to save each run as a value and a count,
-then \code{\link[base:inverse.rle]{base::inverse.rle()}} to expand the runs on read.
+Suppose your package represents a scanned page as a logical matrix
+of class \code{image_mask}. Each pixel is \code{TRUE} for ink or \code{FALSE} for paper.
+Blank areas give long runs of \code{FALSE} pixels. Use \code{\link[base:rle]{base::rle()}} to
+record the value and length of each run. Save the dimensions alongside
+the runs so \code{unwrap} can reshape the result of \code{\link[base:inverse.rle]{base::inverse.rle()}}.
 
-Define the constructor, methods and private \code{.rws} list in an R source
-file in your package.
+Define the methods and private \code{.rws} list in an R source file in
+your package.
 
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{machine_states <- function(x) \{
-  structure(as.character(x), class = "machine_states")
-\}
-
-state_wrapper <- list(
-  wrap = function(x) rle(unclass(x)),
-  unwrap = function(x) machine_states(inverse.rle(x))
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{mask_wrapper <- list(
+  wrap = function(object) \{
+    list(dimensions = dim(object), pixels = rle(as.vector(object)))
+  \},
+  unwrap = function(object) \{
+    structure(
+      inverse.rle(object$pixels),
+      dim = object$dimensions,
+      class = "image_mask"
+    )
+  \}
 )
 
 .rws <- list(
-  wrappers = list(machine_states = state_wrapper)
+  wrappers = list(image_mask = mask_wrapper)
 )
 }\if{html}{\out{</div>}}
 
-\code{unclass()} gives \code{rle()} a plain vector. The constructor restores the
-class after decoding. Only objects with the \code{machine_states} class
-use this wrapper.
+This example assumes that the mask's only attributes are its dimensions
+and class. If your masks also carry a resolution or other metadata,
+save those fields in \code{wrap} and restore them in \code{unwrap}.
 
 There is no need to export \code{.rws}, call a function in \code{.onLoad()}
 or add rws to \code{DESCRIPTION}. Programs that embed the rws
@@ -55,18 +59,18 @@ packages declare the same class, rws may use either declaration.
 
 \section{Setting a wrapper for your session}{
 
-To try the wrapper at the console, define \code{machine_states} and
-\code{state_wrapper} as above and set the \code{rws} option.
+To try the wrapper at the console, define \code{mask_wrapper} as above and
+set the \code{rws} option.
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{old <- options(rws = list(
-  wrappers = list(machine_states = state_wrapper)
+  wrappers = list(image_mask = mask_wrapper)
 ))
 }\if{html}{\out{</div>}}
 
 This replaces the whole option. Call \code{options(old)} to restore it.
 The example below shows how to add a wrapper while preserving other
 settings. To remove just that wrapper, set
-\code{config$wrappers$machine_states <- NULL} and call \code{options(rws = config)}
+\code{config$wrappers$image_mask <- NULL} and call \code{options(rws = config)}
 again.
 
 To read an object saved with a session wrapper in another R session,
@@ -137,21 +141,29 @@ with \code{terra::units(x)} and \code{attr(x, "provenance")}.
 }
 
 \examples{
-machine_states <- function(x) {
-  structure(as.character(x), class = "machine_states")
-}
-state_wrapper <- list(
-  wrap = function(x) rle(unclass(x)),
-  unwrap = function(x) machine_states(inverse.rle(x))
+mask_wrapper <- list(
+  wrap = function(object) {
+    list(dimensions = dim(object), pixels = rle(as.vector(object)))
+  },
+  unwrap = function(object) {
+    structure(
+      inverse.rle(object$pixels),
+      dim = object$dimensions,
+      class = "image_mask"
+    )
+  }
 )
 
-x <- machine_states(rep(c("idle", "running", "idle"), c(120, 600, 30)))
-state_wrapper$wrap(x)
+# A vertical stroke two pixels wide on an otherwise blank page.
+pixels <- matrix(FALSE, nrow = 100, ncol = 80)
+pixels[21:80, 40:41] <- TRUE
+mask <- structure(pixels, class = "image_mask")
+mask_wrapper$wrap(mask)
 
 config <- getOption("rws", list())
-config$wrappers$machine_states <- state_wrapper
+config$wrappers$image_mask <- mask_wrapper
 old <- options(rws = config)
-identical(rws_unserialize(rws_serialize(x)), x)
+identical(rws_unserialize(rws_serialize(mask)), mask)
 options(old)
 }
 \seealso{

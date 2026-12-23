@@ -35,33 +35,37 @@ find_unwrap <- function(class, package) {
 #' for future use.
 #'
 #' @section Declaring wrappers in a package:
-#' Suppose your package records a machine's state once a second in an
-#' unnamed character vector of class `machine_states`. If the machine
-#' runs for ten minutes, the vector holds 600 copies of `"running"` in
-#' a row. Use [base::rle()] to save each run as a value and a count,
-#' then [base::inverse.rle()] to expand the runs on read.
+#' Suppose your package represents a scanned page as a logical matrix
+#' of class `image_mask`. Each pixel is `TRUE` for ink or `FALSE` for paper.
+#' Blank areas give long runs of `FALSE` pixels. Use [base::rle()] to
+#' record the value and length of each run. Save the dimensions alongside
+#' the runs so `unwrap` can reshape the result of [base::inverse.rle()].
 #'
-#' Define the constructor, methods and private `.rws` list in an R source
-#' file in your package.
+#' Define the methods and private `.rws` list in an R source file in
+#' your package.
 #'
 #' ```r
-#' machine_states <- function(x) {
-#'   structure(as.character(x), class = "machine_states")
-#' }
-#'
-#' state_wrapper <- list(
-#'   wrap = function(x) rle(unclass(x)),
-#'   unwrap = function(x) machine_states(inverse.rle(x))
+#' mask_wrapper <- list(
+#'   wrap = function(object) {
+#'     list(dimensions = dim(object), pixels = rle(as.vector(object)))
+#'   },
+#'   unwrap = function(object) {
+#'     structure(
+#'       inverse.rle(object$pixels),
+#'       dim = object$dimensions,
+#'       class = "image_mask"
+#'     )
+#'   }
 #' )
 #'
 #' .rws <- list(
-#'   wrappers = list(machine_states = state_wrapper)
+#'   wrappers = list(image_mask = mask_wrapper)
 #' )
 #' ```
 #'
-#' `unclass()` gives `rle()` a plain vector. The constructor restores the
-#' class after decoding. Only objects with the `machine_states` class
-#' use this wrapper.
+#' This example assumes that the mask's only attributes are its dimensions
+#' and class. If your masks also carry a resolution or other metadata,
+#' save those fields in `wrap` and restore them in `unwrap`.
 #'
 #' There is no need to export `.rws`, call a function in `.onLoad()`
 #' or add rws to `DESCRIPTION`. Programs that embed the rws
@@ -71,19 +75,19 @@ find_unwrap <- function(class, package) {
 #' packages declare the same class, rws may use either declaration.
 #'
 #' @section Setting a wrapper for your session:
-#' To try the wrapper at the console, define `machine_states` and
-#' `state_wrapper` as above and set the `rws` option.
+#' To try the wrapper at the console, define `mask_wrapper` as above and
+#' set the `rws` option.
 #'
 #' ```r
 #' old <- options(rws = list(
-#'   wrappers = list(machine_states = state_wrapper)
+#'   wrappers = list(image_mask = mask_wrapper)
 #' ))
 #' ```
 #'
 #' This replaces the whole option. Call `options(old)` to restore it.
 #' The example below shows how to add a wrapper while preserving other
 #' settings. To remove just that wrapper, set
-#' `config$wrappers$machine_states <- NULL` and call `options(rws = config)`
+#' `config$wrappers$image_mask <- NULL` and call `options(rws = config)`
 #' again.
 #'
 #' To read an object saved with a session wrapper in another R session,
@@ -147,20 +151,28 @@ find_unwrap <- function(class, package) {
 #' @name rws_wrappers
 #' @seealso [rws_write()], [rws_save()]
 #' @examples
-#' machine_states <- function(x) {
-#'   structure(as.character(x), class = "machine_states")
-#' }
-#' state_wrapper <- list(
-#'   wrap = function(x) rle(unclass(x)),
-#'   unwrap = function(x) machine_states(inverse.rle(x))
+#' mask_wrapper <- list(
+#'   wrap = function(object) {
+#'     list(dimensions = dim(object), pixels = rle(as.vector(object)))
+#'   },
+#'   unwrap = function(object) {
+#'     structure(
+#'       inverse.rle(object$pixels),
+#'       dim = object$dimensions,
+#'       class = "image_mask"
+#'     )
+#'   }
 #' )
 #'
-#' x <- machine_states(rep(c("idle", "running", "idle"), c(120, 600, 30)))
-#' state_wrapper$wrap(x)
+#' # A vertical stroke two pixels wide on an otherwise blank page.
+#' pixels <- matrix(FALSE, nrow = 100, ncol = 80)
+#' pixels[21:80, 40:41] <- TRUE
+#' mask <- structure(pixels, class = "image_mask")
+#' mask_wrapper$wrap(mask)
 #'
 #' config <- getOption("rws", list())
-#' config$wrappers$machine_states <- state_wrapper
+#' config$wrappers$image_mask <- mask_wrapper
 #' old <- options(rws = config)
-#' identical(rws_unserialize(rws_serialize(x)), x)
+#' identical(rws_unserialize(rws_serialize(mask)), mask)
 #' options(old)
 NULL

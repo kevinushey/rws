@@ -180,47 +180,57 @@ always stop on wrapper errors.
 
 ## Declaring methods in your package
 
-Suppose a machine reports its state once a second. It might spend two
-minutes idle, run for ten minutes, then sit idle for another 30 seconds.
-Your package represents those 750 readings as an unnamed character
-vector of class `machine_states`. A wrapper can save the state and
-length of each run and expand the runs when you read the file.
+Suppose your package represents a scanned page as a logical matrix
+of class `image_mask`. Each pixel is `TRUE` for ink or `FALSE` for paper.
+The margins and the spaces between letters contain long runs of blank
+pixels. With run-length encoding, each run takes just a value and a count.
 
-Put the following code in your package, for example in `R/machine-states.R`.
+Put the following code in your package, for example in `R/image-mask.R`.
 Each entry in the private list `.rws$wrappers` names a class your package
 defines and supplies two functions, `wrap` and `unwrap`. Other entries in
 `.rws` are reserved for future use.
 
 ```{r package-wrapper}
-machine_states <- function(x) {
-  structure(as.character(x), class = "machine_states")
-}
-
-state_wrapper <- list(
-  wrap = function(x) rle(unclass(x)),
-  unwrap = function(x) machine_states(inverse.rle(x))
+mask_wrapper <- list(
+  wrap = function(object) {
+    list(dimensions = dim(object), pixels = rle(as.vector(object)))
+  },
+  unwrap = function(object) {
+    structure(
+      inverse.rle(object$pixels),
+      dim = object$dimensions,
+      class = "image_mask"
+    )
+  }
 )
 
 .rws <- list(
-  wrappers = list(machine_states = state_wrapper)
+  wrappers = list(image_mask = mask_wrapper)
 )
 ```
 
-You don't need to export `.rws` or add rws to `DESCRIPTION`. To inspect
-what rws will save, call the methods directly.
+You don't need to export `.rws` or add rws to `DESCRIPTION`. To see what
+the wrapper saves, draw a vertical stroke two pixels wide on a blank
+page and call the methods directly.
 
 ```{r inspect-wrapper}
-x <- machine_states(rep(c("idle", "running", "idle"), c(120, 600, 30)))
-packed <- state_wrapper$wrap(x)
+pixels <- matrix(FALSE, nrow = 100, ncol = 80)
+pixels[21:80, 40:41] <- TRUE
+mask <- structure(pixels, class = "image_mask")
+packed <- mask_wrapper$wrap(mask)
 packed
-identical(state_wrapper$unwrap(packed), x)
+identical(mask_wrapper$unwrap(packed), mask)
 ```
 
-`unclass()` gives `rle()` a plain vector. The result has three runs,
-with lengths 120, 600 and 30. `inverse.rle()` expands them back to 750
-readings and `machine_states()` restores the class. The check should
-return `TRUE`. If your class also carries metadata such as a start
-time, save it alongside the runs and restore it in `unwrap`.
+`as.vector()` reads the matrix down each column in turn. The 8,000
+pixels form just five runs. Each of the two columns that contain ink
+contributes a run of 60 `TRUE` values. `inverse.rle()` expands the runs
+back into a vector. The saved dimensions tell `unwrap` how to arrange
+those pixels into 100 rows and 80 columns.
+
+The check should return `TRUE`. Here the mask's only attributes are its
+dimensions and class. If your masks also carry a resolution or other
+metadata, save those fields in `wrap` and restore them in `unwrap`.
 
 When you save an object, rws looks for `.rws` in loaded namespaces.
 It records the class and package names alongside the value returned
@@ -236,16 +246,16 @@ has no effect on its own.
 
 ```{r try-wrapper}
 old <- options(rws = list(
-  wrappers = list(machine_states = state_wrapper)
+  wrappers = list(image_mask = mask_wrapper)
 ))
-rws_write(x, path)
-identical(rws_read(path), x)
+rws_write(mask, path)
+identical(rws_read(path), mask)
 options(old)
 ```
 
 The check should return `TRUE`. The last line restores the previous
 option. This file now needs the session wrapper whenever you read it,
-even if a package declares a wrapper for `machine_states`. A session
+even if a package declares a wrapper for `image_mask`. A session
 wrapper takes precedence when writing. When reading a file saved with
 a package wrapper, rws always looks in that package.
 
@@ -255,9 +265,9 @@ value.
 
 ```{r add-wrapper}
 config <- getOption("rws", list())
-config$wrappers$machine_states <- state_wrapper
+config$wrappers$image_mask <- mask_wrapper
 old <- options(rws = config)
-identical(rws_read(path), x)
+identical(rws_read(path), mask)
 options(old)
 ```
 
