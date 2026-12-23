@@ -36,7 +36,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(sort(unname(feature_bits)), c(0:50, 54L, 58L))
+  expect_identical(sort(unname(feature_bits)), c(0:51, 54L, 58L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
@@ -560,6 +560,59 @@ test_that("QR matrices are replayed with either rounding, with scales and with a
   near <- fixture_qr_native()
   for (out in read_fixture("qr"))
     expect_qr_fixture(out, expected, near)
+})
+
+# What reading the fit fixture gave: the fits whose steps values.R takes,
+# to the bit, and the one that lm.fit() gave where the fixture was written,
+# which is 'near', this platform's, to within rounding.
+expect_fit_fixture <- function(out, expected, near) {
+  expect_identical(names(out), c(names(expected), "native"))
+  expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
+
+  sums <- c(effects = "3db6b12b952dd73d6bd730fd7fbc52b5", residuals = "6ee68979261a47e45d3b256c3f0dd63e")
+  for (name in names(sums)) {
+    scratch <- tempfile()
+    writeBin(as.vector(out$native[[name]]), scratch)
+    expect_identical(unname(tools::md5sum(scratch)), sums[[name]])
+    unlink(scratch)
+    expect_lt(max(abs(out$native[[name]] - near[[name]])), 1e-9)
+  }
+
+  # what no BLAS rounds
+  rest <- c("rank", "assign", "df.residual", "y")
+  expect_identical(names(out$native), names(near))
+  expect_identical(out$native[rest], near[rest])
+}
+
+test_that("replayed fit vectors require exact arithmetic", {
+  skip_if(replays_qr())
+  expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
+})
+
+test_that("the effects and residuals of fits are replayed with either rounding", {
+  skip_if_not(replays_qr())
+  header <- fixture_header(fixture_path("fit"))
+  expect_true(has_feature(header, "fit"))
+  expect_true(has_feature(header, "column_order"))
+  expect_true(has_feature(header, "qr"))
+
+  expected <- fixture_fit()
+  near <- fixture_fit_native()
+  for (out in read_fixture("fit"))
+    expect_fit_fixture(out, expected, near)
+})
+
+test_that("a processor without FMA instructions reads a fit whose steps were fused", {
+  skip_if_not(packs_decimals())
+  expected <- fixture_fit()
+  near <- fixture_fit_native()
+  scope_fused_steps("without_fma")
+  for (out in read_fixture("fit"))
+    expect_fit_fixture(out, expected, near)
+
+  # where fma() rounds twice, what was fused is refused, and with it the file
+  scope_fused_steps("rounds_twice")
+  expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {
