@@ -308,11 +308,12 @@ clinical_trial.
 `R2ANRLO` and `R2ANRHI` come before two of theirs, and 15 KB of what they
 take stays out of reach.
 
-Other work kept the machine busy, so these are retired instructions, which
-repeated within 0.3% where wall time did not within 10%. Against the same
-build without fills, saves took 0.14% fewer in compact mode and 0.18% more
-in balanced, 0.15% and 0.58% more at the 95th percentile of the workspaces
-that saved less than 1%, and loads took 0.9% and 1.2% fewer.
+Against the same build without fills, all the saves together took as long
+in both modes, to within 0.1%. The 95th percentile of the workspaces that
+saved less than 1% was 2.3% more in compact and 2.9% more in balanced mode,
+where the limit is 3%, and loads took 0.8% less and 0.6% more. An earlier
+balanced run with other work on the machine gave 3.6%. Retired instructions
+repeat better, within 0.1%: 0.3% and 0.9% more at that percentile.
 
 The sample that finds a quotient or remainder still counts a missing
 target as a miss, so a column with more than a few per cent missing
