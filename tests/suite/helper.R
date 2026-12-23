@@ -197,10 +197,19 @@ changing_state <- function(env) {
 }
 
 # An ALTREP vector that holds the doubles 'value', and sets element 100 of
-# them to -1 when R's serialization writes it. Nothing that it writes is an
-# object that a reader hands to other code.
-changing_when_written <- function(value) {
-  .Call(altrep_routines()$changing_when_written, value)
+# them to 'to' when R's serialization writes it. Nothing that it writes is
+# an object that a reader hands to other code.
+changing_when_written <- function(value, to = -1) {
+  .Call(altrep_routines()$changing_when_written, value, as.double(to))
+}
+
+# An ALTREP vector that holds 'list', and puts 'value' in its position
+# 'at' when R's serialization writes it: the list itself is changed, and
+# every list that has it as an element with it. A list that has the
+# vector in it is given as an environment, which is assigned the list as
+# 'value' once it has all its elements.
+replacing_when_written <- function(list, at, value) {
+  .Call(altrep_routines()$replacing_when_written, list, as.integer(at), value)
 }
 
 # What rws_serialize() makes of 'x' when R collects at every allocation, so

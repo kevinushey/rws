@@ -901,20 +901,25 @@ typedef struct rws_fit {
   SEXP list;
   SEXP parts[RWS_FIT_PARTS];    /* vectors; NULL for weights or an offset that the fit has none of */
   SEXP elements[RWS_FIT_PARTS]; /* the elements that have them: the same, or wrappers of them */
+  SEXP ways[RWS_FIT_PARTS];     /* the list that has the element, if that is not the fit */
   rws_fit_place places[RWS_FIT_PARTS];
   SEXP effects;   /* the elements to write as replays, or NULL */
   SEXP residuals;
+  R_xlen_t effects_at; /* where they are in the list */
+  R_xlen_t residuals_at;
   size_t rows;
   size_t steps;
   bool fused;
   size_t scalars;      /* where its scalars start in the writer's 'fit_scalars' */
 
-  /* What says that the vectors are still as the trial compared them; see
-     fit_unchanged(). */
-  uint64_t callbacks;  /* the writer's count when they last were */
+  /* What says that a reader has the vectors as the trial computed from
+     them, and that the two are as it compared them; see fit_unchanged(). */
+  uint64_t callbacks;  /* the writer's count at the trial */
   uint64_t hashes[RWS_FIT_PARTS];
   uint64_t effects_hash;
   uint64_t residuals_hash;
+  uint8_t seen[RWS_FIT_PARTS];
+  bool spoiled;        /* one of them went out as something else, or in another place */
 
   SEXP writing;        /* the element that the list is writing now, if it is one of the two */
   struct rws_fit* outer;
