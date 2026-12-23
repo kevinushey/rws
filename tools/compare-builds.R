@@ -247,7 +247,9 @@ local(envir = compare_builds, {
   # in 'mode'. Compact mode tries matrix products, and there a list that
   # may hold a product of a matrix that comes after it goes right behind
   # that matrix (tables_first() in src/rws-write.c). No table is such a
-  # list or such a matrix, so the tables stay first.
+  # list or such a matrix, so the tables stay first. The writer stops
+  # after 2^24 vectors of such lists, which no workspace measured here
+  # comes near, and this does not.
   write_order <- function(variables, mode, build) {
     if (mode != "compact")
       return(variables)

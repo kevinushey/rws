@@ -107,7 +107,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
-| Matrix products | — | — | yes | `RWS_PRODUCTS` | 31, 53 |
+| Matrix products | — | opt-in | yes | `RWS_PRODUCTS` | 31, 53 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
