@@ -29,6 +29,10 @@ clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-filter.c -o "$dir/re
 # covers what they do to the steps of a QR replay.
 clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
   -c src/rws-qr.c -o "$dir/regrouped.o"
+
+# Nor for a quotient taken as a product with the reciprocal, which is not
+# what sweep() took from a column before a matrix product.
+clang -fPIC -Iinst/include -O2 -freciprocal-math -c src/rws-qr.c -o "$dir/quotients.o"
 helper="$PWD/tests/suite/helper.R"
 fixtures="$PWD/tests/fixtures/values.R"
 exports="$PWD/tests/embed/check-exports.cmake"
@@ -65,6 +69,15 @@ saveRDS(fit, "qr.rds")
 bytes <- readBin("qr.rws", "raw", file.size("qr.rws"))
 stopifnot(ncol(fit) == 5, all_replayed(bytes, nrow(fit), ncol(fit)))
 stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE))
+
+# Matrix products that R's arithmetic computed, one of them of columns
+# that were divided by a scale.
+products <- fixture_products()
+saveRDS(products, "products.rds")
+.Call(calls$r_rws_write, products, "products.rws", "compact", TRUE)
+bytes <- readBin("products.rws", "raw", file.size("products.rws"))
+stopifnot(has_feature(bytes, "products"))
+stopifnot(identical(.Call(calls$r_rws_read, "products.rws", TRUE), products, num.eq = FALSE))
 RS
 
 mkdir reciprocal
@@ -97,4 +110,28 @@ stopifnot(identical(.Call(calls$r_rws_read, "qr.rws", TRUE), fit, num.eq = FALSE
 bytes <- readBin("regrouped.rws", "raw", file.size("regrouped.rws"))
 stopifnot(all_replayed(bytes, nrow(fit), ncol(fit)))
 stopifnot(identical(.Call(calls$r_rws_read, "regrouped.rws", TRUE), fit, num.eq = FALSE))
+RS
+
+mkdir quotients
+R CMD SHLIB -o quotients/rws.so init.o quotients.o librws.a
+Rscript --vanilla - "$helper" <<'RS'
+# Clang can divide the columns of a product by multiplying. If it does,
+# the build refuses the products of the build above, and not because their
+# hashes differ once they are computed; and it writes none of its own.
+source(commandArgs(TRUE)[1])
+calls <- getDLLRegisteredRoutines(dyn.load("quotients/rws.so"))$.Call
+products <- readRDS("products.rds")
+read <- tryCatch(.Call(calls$r_rws_read, "products.rws", TRUE), error = conditionMessage)
+exact <- !is.character(read)
+if (exact) {
+  stopifnot(identical(read, products, num.eq = FALSE))
+} else {
+  stopifnot(grepl("numbers in a form that cannot be read exactly", read, fixed = TRUE))
+}
+
+.Call(calls$r_rws_write, products, "quotients.rws", "compact", TRUE)
+bytes <- readBin("quotients.rws", "raw", file.size("quotients.rws"))
+stopifnot(identical(has_feature(bytes, "products"), exact))
+stopifnot(identical(.Call(calls$r_rws_read, "quotients.rws", TRUE), products, num.eq = FALSE))
+cat("divided columns are", if (exact) "exact" else "refused", "\n")
 RS

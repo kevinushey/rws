@@ -1770,6 +1770,11 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes);
    its data: see write_custom(). Nothing here may run package code, so a
    class vector that is ALTREP is not looked at, and 'unknown' is the
    answer for it. */
+bool rws_has_class(SEXP x)
+{
+  return rws_map_attributes(x, find_attribute, R_ClassSymbol) != NULL;
+}
+
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown)
 {
   /* The class decides, with or without the object bit: see maybe_wrapped(). */

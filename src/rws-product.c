@@ -236,12 +236,28 @@ static bool same_rows(
   return true;
 }
 
+/* Where the doubles at 'data' are an element of 'list', or -1. */
+static R_xlen_t position(SEXP list, const double* data)
+{
+  const SEXP* items = DATAPTR_RO(list);
+  for (R_xlen_t i = 0; i < XLENGTH(list); i++) {
+    SEXP item = rws_plain_data(items[i]);
+    if (item != NULL && TYPEOF(item) == REALSXP && DATAPTR_RO(item) == (const void*) data)
+      return i;
+  }
+  return -1;
+}
+
 /* The double vectors of the list being written that have 'n' elements,
    but for the matrix itself: at most 'limit' of them, in order. A list
    that is ALTREP could run code to show its elements, and so could such an
    element, unless it is a wrapper of R's: princomp() returns its loadings
-   in one. A vector whose class has a wrapper is written as what that
-   returns, and the file is to hold nothing else of it. */
+   in one.
+
+   A vector whose class has a wrapper is written as what that returns, and
+   the file is to hold nothing else of it. One that follows the matrix has
+   yet to be written, and the wrapper of an element between the two can
+   set one for its class by then. */
 static unsigned siblings(rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
 {
   if (w->filling == NULL || ALTREP(w->filling->list) || XLENGTH(w->filling->list) > RWS_PRODUCT_LIST)
@@ -249,11 +265,13 @@ static unsigned siblings(rws_writer* w, const double* data, size_t n, const doub
 
   SEXP list = w->filling->list;
   const SEXP* items = DATAPTR_RO(list);
+  R_xlen_t self = position(list, data);
   unsigned count = 0;
   for (R_xlen_t i = 0; i < XLENGTH(list) && count < limit; i++) {
     SEXP item = rws_plain_data(items[i]);
-    if (item == NULL || TYPEOF(item) != REALSXP || (size_t) XLENGTH(item) != n ||
-        rws_has_class_wrapper(w, items[i], true))
+    if (item == NULL || TYPEOF(item) != REALSXP || (size_t) XLENGTH(item) != n)
+      continue;
+    if (rws_has_class_wrapper(w, items[i], true) || ((self < 0 || i > self) && rws_has_class(items[i])))
       continue;
 
     const double* values = DATAPTR_RO(item);

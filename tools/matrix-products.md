@@ -77,7 +77,11 @@ A vector of the list counts if it is not ALTREP, or is one of R's own
 wrappers around such a vector: `princomp()` returns its loadings in
 one. A vector whose class has a [wrapper](../man/rws_wrappers.Rd) does
 not count: the file holds what the wrapper returns of it, and a product
-would carry its values. Nothing in the search runs R code. A list of more than 64 elements
+would carry its values. Nor does a vector with a class that follows the
+matrix in the list, since a wrapper for its class can still be set
+before it is written. `prcomp()` and `princomp()` return everything
+that their scores need before the scores. Nothing in the search runs R
+code. A list of more than 64 elements
 is not looked at: a fit is a short list, and every matrix of a long one
 would look at all of it.
 

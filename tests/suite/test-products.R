@@ -643,7 +643,6 @@ test_that("a vector whose class has a wrapper is no part of a product", {
   # The file is to hold what the wrapper returns, and not the values that
   # a product would carry.
   set_wrapper("rws_kept_out", function(x) "elsewhere", function(x) NULL)
-  on.exit(set_wrapper("rws_kept_out"))
   bytes <- rws_serialize(v, "compact")
   expect_false(has_product(bytes))
   expect_identical(rws_unserialize(bytes), replace(v, "center", list(NULL)))
@@ -654,6 +653,35 @@ test_that("a vector whose class has a wrapper is no part of a product", {
   bytes <- rws_serialize(kept, "compact")
   expect_false(has_product(bytes))
   expect_identical(rws_unserialize(bytes), replace(kept, "rotation", list(NULL)))
+
+  # A wrapper can set another as it is called, for the class of a vector
+  # that follows the product. One with a class before it is as it was
+  # written, and one without a class has no wrapper to come.
+  set_wrapper("rws_kept_out")
+  setter <- function(x) {
+    set_wrapper("rws_kept_out", function(x) "elsewhere", function(x) NULL)
+    "set"
+  }
+  set_wrapper("rws_setter", setter, function(x) NULL)
+  late <- list(
+    x = x,
+    scores = v$scores,
+    setter = structure(list(), class = "rws_setter"),
+    center = center,
+    rotation = rotation
+  )
+  bytes <- rws_serialize(late, "compact")
+  expect_false(has_product(bytes))
+  expect_identical(rws_unserialize(bytes), replace(late, c("setter", "center"), list(NULL)))
+
+  set_wrapper("rws_kept_out")
+  class(late$center) <- "rws_other"
+  expect_false(has_product(rws_serialize(late, "compact")))
+  set_wrapper("rws_kept_out")
+  expect_true(has_product(rws_serialize(late[c(1L, 4L, 5L, 2L, 3L)], "compact")))
+  late$center <- unclass(center)
+  set_wrapper("rws_kept_out")
+  expect_true(has_product(rws_serialize(late, "compact")))
 })
 
 test_that("a square matrix times itself refers to it twice", {
