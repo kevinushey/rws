@@ -562,10 +562,12 @@ records an interrupt. It does not run R’s event handlers first, as
 `R_CheckUserInterrupt()` does: they can run R code, and every check
 would then be a callback that copies what is borrowed so far. A check is
 a callback only when it finds an interrupt, since R code that handles
-one can resume the write. Ctrl-C in a terminal sets those flags, and so
-do RStudio and Positron, from outside R’s event loop. A check misses an
-interrupt that only an event handler records, as Rgui does for its Stop
-button, and the time limits of
+one can resume the write. R itself takes an interrupt when a garbage
+collection ends, and getting ready for a callback allocates, so the
+writer has R leave interrupts alone until it is ready. Ctrl-C in a
+terminal sets those flags, and so do RStudio and Positron, from outside
+R’s event loop. A check misses an interrupt that only an event handler
+records, as Rgui does for its Stop button, and the time limits of
 [`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html). The reader
 still calls `R_CheckUserInterrupt()`.
 
