@@ -342,7 +342,24 @@ result. Within one block that is the reference order. The rows and the
 columns of the result make no difference: a direct call of its `dgemm`
 with 2,000 rows matched in every element for 64 to 512 columns of data
 and 2 to 512 of the result, and differed at 513 and 784. The block is
-chosen for each processor, and x86-64 is not measured here.
+chosen for each processor.
+
+On Linux x86-64, [a run of the workflow](https://github.com/kevinushey/rws/actions/runs/51443725676)
+wrote the five fits of `tools/product-blas.R`, of data of 20, 100, 100
+(scaled), 784 and 60 (scaled counts) columns:
+
+| BLAS | Replayed | Not replayed |
+| --- | ---: | --- |
+| Reference 3.12.0 and 3.12.1 | 5 of 5 | |
+| OpenBLAS 0.3.32 | 4 of 5 | 784 columns |
+| MKL 2020.4 and oneMKL 2026.3, `MKL_CBWR=COMPATIBLE` | 4 of 5 | 784 columns |
+| ATLAS 3.10.3 | 1 of 5 | 60 columns and more |
+| MKL 2020.4 and oneMKL 2026.3, default | 0 of 5 | all |
+
+OpenBLAS ran on an Intel Xeon 6973P-C and the others on AMD EPYC
+processors, where MKL takes its generic code unless it is asked for
+another. Where between 100 and 784 columns OpenBLAS changes its order
+there was not measured.
 
 Where the order differs, the scores take the bytes they took before,
 and the tests that count on a size run only with R's own BLAS.
