@@ -5,10 +5,12 @@
  * rws: fast, sharing-preserving serialization of R workspaces.
  *
  * The library has to be initialized before any other function here is
- * called: see rws_init().
+ * called: see rws_init(). The two that report the library's version are
+ * the exception to this and to the next paragraph: see rws_version().
  *
  * Every function here must be called from the thread running R, and signals
- * failure as an R error (a longjmp). Resources owned by the library (open
+ * failure as an R error (a longjmp), of a class that says what kind of
+ * failure it is: see "Errors" below. Resources owned by the library (open
  * files, buffers) are released before the error propagates, and a failed
  * write never leaves a partially written file at the destination path.
  * C++ callers should call these through R_UnwindProtect() or R_ToplevelExec()
@@ -30,14 +32,38 @@
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
- * that does not have R's headers either can declare the functions here
- * itself, with SEXP as a pointer to an incomplete type.
+ * that does not have R's headers either defines RWS_NO_R_HEADERS: see
+ * below.
  */
 
 #include <stddef.h>
 
-/* The library's own sources declare what they use of R: see src/rws-r.h. */
-#ifndef RWS_R_H
+/*
+ * R's headers
+ *
+ * The functions here take and return SEXP, R's pointer to an object, and
+ * this header includes R's <Rinternals.h> for it. A program that is built
+ * without R's headers, as one that loads R's library while it runs can
+ * be, defines RWS_NO_R_HEADERS before it includes this header:
+ *
+ *   #define RWS_NO_R_HEADERS
+ *   #include <rws.h>
+ *
+ * The header then includes nothing of R's. It declares SEXP as R does, as
+ * a pointer to a structure that is left incomplete, and leaves out
+ * rws_init(), which refers to a variable of R's: such a program has
+ * rws_init_with() and rws_init_from(). Everything else is the same. The
+ * library's own sources are built this way.
+ *
+ * Leave RWS_NO_R_HEADERS undefined in a file that includes R's headers.
+ * With both, SEXP is declared twice, which C11 and C++ allow and C99 does
+ * not.
+ */
+#ifdef RWS_NO_R_HEADERS
+
+typedef struct SEXPREC* SEXP;
+
+#else
 
 /*
  * Microsoft's C compiler rejects R's headers in two places: Rcomplex is a
@@ -64,10 +90,12 @@
 extern "C" {
 #endif
 
-/* CMake defines rws_EXPORTS while compiling the shared library.
-   MSVC needs to be told which functions to export from its DLL. */
-#if defined(_MSC_VER) && defined(rws_EXPORTS)
+/* CMake defines rws_EXPORTS while compiling the shared library, which
+   exports the functions marked with this and nothing else. */
+#if defined(_WIN32) && defined(rws_EXPORTS)
 # define RWS_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) && defined(rws_EXPORTS)
+# define RWS_EXPORT __attribute__((visibility("default")))
 #else
 # define RWS_EXPORT
 #endif
@@ -76,14 +104,34 @@ extern "C" {
 #define RWS_VERSION_MINOR 3
 #define RWS_VERSION_PATCH 0
 
+/* The three as one number, to compare with rws_version(): 300 for 0.3.0. */
+#define RWS_VERSION (RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH)
+
 /* On-disk format read and written by this library. It is stable from
    rws 0.3.0 on: a release reads the files that earlier releases wrote,
    back to 0.3.0. */
 #define RWS_FORMAT_VERSION 1
 
 /*
- * Values of rws_options.compress, the modes of the R functions' compress
- * argument. See ?rws_save in R for what each one tries.
+ * The macros above are fixed when a program is compiled: they describe
+ * this header. The library that the program runs with can be of another
+ * release, if it is a shared library or was built from other sources
+ * than this header. These two ask the library itself.
+ *
+ * Neither needs R. They can be called before the library is initialized
+ * and from any thread, and they signal no errors.
+ */
+
+/* The version of the library, as RWS_VERSION gives that of this header:
+   major * 10000 + minor * 100 + patch. */
+RWS_EXPORT int rws_version(void);
+
+/* The newest on-disk format that the library reads and writes. */
+RWS_EXPORT int rws_format_version(void);
+
+/*
+ * Values of rws_write_options.compress, the modes of the R functions'
+ * compress argument. See ?rws_save in R for what each one tries.
  */
 #define RWS_COMPRESS_NONE 0
 #define RWS_COMPRESS_BALANCED 1
@@ -91,10 +139,64 @@ extern "C" {
 #define RWS_COMPRESS_COMPACT 3
 
 /*
- * How to write. A function that takes options accepts NULL for the
- * defaults, which are also what a zero-initialized structure holds.
+ * Options
+ *
+ * Every operation takes a pointer to a structure of options, and NULL for
+ * the defaults. Start from the initializer, which records the size of the
+ * structure that the caller was compiled with, and set what is wanted:
+ *
+ *   rws_write_options options = RWS_WRITE_OPTIONS_INIT;
+ *   options.compress = RWS_COMPRESS_BALANCED;
+ *
+ * A later release can add fields at the end of a structure, and only
+ * there. In each field, zero asks for the default. That is what lets a
+ * caller and a library of different releases work together:
+ *
+ * - The library reads no further than 'size'. To a caller compiled with
+ *   an older, shorter structure, it gives the defaults for the rest.
+ * - A caller compiled with a newer, longer structure can use an older
+ *   library, as long as the fields that the library does not have are
+ *   zero. If one is not, the call is an R error: the caller asked for
+ *   something that the library cannot do. The same goes for a flag that
+ *   the library does not have. rws_version() tells such a caller which
+ *   library it has before it asks.
+ * - A 'size' that does not reach the end of 'size' itself is an R error,
+ *   as for a structure that was only filled with zeros.
+ *
+ * The structures have no padding, so that every byte of one belongs to a
+ * field. A field added later has to keep it so.
  */
-typedef struct rws_options {
+
+/*
+ * If the writer selects a wrapper from the 'rws' option, stop with an
+ * error before calling it, even if a package also supplies a wrapper for
+ * that class. Packages that supply wrappers must still be available on read.
+ */
+#define RWS_PACKAGE_WRAPPERS_ONLY 1u
+
+/*
+ * Write ordinary representations without looking up or calling wrappers.
+ * This also skips built-ins and takes precedence over RWS_PACKAGE_WRAPPERS_ONLY.
+ * Data behind external pointers can be lost.
+ */
+#define RWS_NO_WRAP 2u
+
+/*
+ * Read the saved representations without looking up or calling unwrap().
+ * Skipping a method does not warn. If R needs the original object, the
+ * read fails before any workspace bindings are assigned. Other parts of
+ * the input can still load packages or run R code.
+ */
+#define RWS_NO_UNWRAP 4u
+
+/* How to write: for rws_save(), rws_write() and rws_serialize(). */
+typedef struct rws_write_options {
+  /* sizeof(rws_write_options), which RWS_WRITE_OPTIONS_INIT sets. */
+  unsigned size;
+
+  /* Zero, or a combination of RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP. */
+  unsigned flags;
+
   /*
    * One of the RWS_COMPRESS_ values above; any other is an R error.
    * Compression uses Zstandard. How much smaller the output gets depends
@@ -106,17 +208,90 @@ typedef struct rws_options {
   int compress;
 
   /*
-   * In rws_save() and rws_save_ex(), a nonzero value evaluates each
-   * promise bound in 'env' before saving it, as R's save() does.
-   * Single-object writes ignore this field. Promises that nested
-   * environments, closures and '...' hold are left alone. A promise can
-   * run any R code, which can change 'env'; what it leaves there is saved,
-   * without evaluating promises that it adds under new names. A promise
-   * that fails is saved unevaluated, with an R warning that names it once
-   * the file is in place. R's rws_save() does this by default.
+   * In rws_save(), a nonzero value evaluates each promise bound in 'env'
+   * before saving it, as R's save() does. Single-object writes ignore
+   * this field. Promises that nested environments, closures and '...'
+   * hold are left alone. A promise can run any R code, which can change
+   * 'env'; what it leaves there is saved, without evaluating promises
+   * that it adds under new names. A promise that fails is saved
+   * unevaluated, with an R warning that names it once the file is in
+   * place. R's rws_save() does this by default.
    */
   int force;
-} rws_options;
+
+  /*
+   * Where rws_save() and rws_write() report whether the destination was
+   * replaced, or NULL. It is set to zero once the options are found to
+   * have a size, and to one as soon as the new file is in place. It
+   * remains one if a subsequent warning (for instance about a promise)
+   * becomes an R error. A caller should retry only if it is still zero.
+   * rws_serialize() ignores this field.
+   */
+  int* committed;
+} rws_write_options;
+
+#define RWS_WRITE_OPTIONS_INIT { sizeof(rws_write_options), 0, 0, 0, NULL }
+
+/* How to read: for rws_load(), rws_read() and rws_unserialize(). */
+typedef struct rws_read_options {
+  /* sizeof(rws_read_options), which RWS_READ_OPTIONS_INIT sets. */
+  unsigned size;
+
+  /* Zero, or RWS_NO_UNWRAP. */
+  unsigned flags;
+} rws_read_options;
+
+#define RWS_READ_OPTIONS_INIT { sizeof(rws_read_options), 0 }
+
+/*
+ * Errors
+ *
+ * Every error that the library signals is an R condition of class
+ * "rws_error". Where a caller is likely to treat a kind of failure in a
+ * way of its own, the condition has one more class ahead of that one:
+ *
+ *   rws_corrupt_error      The input is not a stream that rws wrote, or
+ *                          is not all of one: bytes of something else, a
+ *                          file cut short, a stream that does not match
+ *                          its checksum, contents that do not decode.
+ *   rws_unsupported_error  The input or the options ask for something
+ *                          that this version of the library, this
+ *                          platform or the running R does not have: a
+ *                          format version or feature that the library
+ *                          does not read, an option, flag or compression
+ *                          mode that it does not know, numbers that this
+ *                          platform cannot restore exactly, an object
+ *                          that needs an internal of R's that the
+ *                          running R lacks.
+ *   rws_io_error           A file could not be opened, read, written or
+ *                          put in place.
+ *   rws_memory_error       The library could not allocate memory.
+ *
+ * Tell failures apart by these classes, with R_tryCatch() or
+ * Rf_inherits(), and not by the messages, whose wording can change. A
+ * later release can add a class, and can give one to an error that has
+ * only "rws_error" now. It will not take a class away from an error that
+ * has it.
+ *
+ * An error that can be of two kinds has only "rws_error". One is that of a
+ * QR decomposition that does not come back as it was saved, which damaged
+ * input and the arithmetic of the platform can each be the cause of.
+ *
+ * Three kinds of error are not the library's to give a class, and reach
+ * the caller as they were signalled:
+ *
+ * - Those of R code that the library runs: a wrapper, a promise, an
+ *   active binding, the loading of a package. When rws_save() or
+ *   rws_load() goes on without a wrapper that failed, the warning is the
+ *   library's; an error that says an object could not be unwrapped is an
+ *   "rws_error".
+ * - R's own, such as that of an allocation of R's that fails, or of a
+ *   warning that options(warn = 2) turns into an error. An interrupt is
+ *   not an error.
+ * - Those of rws_init_with() and rws_init_from(), and of a function that
+ *   is called before the library is initialized: until then, the library
+ *   may not have found what it makes a condition with.
+ */
 
 /*
  * Returns the address of R's entry point or variable of the given name,
@@ -161,7 +336,7 @@ RWS_EXPORT void rws_init_with(rws_lookup_fn lookup, void* data);
  */
 RWS_EXPORT void rws_init_from(const void* address);
 
-#ifndef RWS_R_H
+#ifndef RWS_NO_R_HEADERS
 
 /*
  * As rws_init_with(), for a program that is linked against R: names are
@@ -192,7 +367,7 @@ static inline void rws_init(void)
  * warns once the file is in place. Data behind a pointer can be lost.
  * rws_write() and rws_serialize() signal an error on wrapper failure.
  */
-RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options);
+RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_write_options* options);
 
 /*
  * Load the bindings saved by rws_save() into 'env'. Returns a character
@@ -210,61 +385,19 @@ RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_options* options)
  * fails" in vignettes/implementation.Rmd. Both rws_read() and
  * rws_unserialize() signal an error on wrapper failure.
  */
-RWS_EXPORT SEXP rws_load(const char* path, SEXP env);
+RWS_EXPORT SEXP rws_load(const char* path, SEXP env, const rws_read_options* options);
 
 /* Write a single object to the file at 'path'. */
-RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_options* options);
-
-/*
- * If the writer selects a wrapper from the 'rws' option, stop with an
- * error before calling it, even if a package also supplies a wrapper for
- * that class. Packages that supply wrappers must still be available on read.
- */
-#define RWS_PACKAGE_WRAPPERS_ONLY 1u
-
-/*
- * Write ordinary representations without looking up or calling wrappers.
- * This also skips built-ins and takes precedence over RWS_PACKAGE_WRAPPERS_ONLY.
- * Data behind external pointers can be lost.
- */
-#define RWS_NO_WRAP 2u
-
-/*
- * Read the saved representations without looking up or calling unwrap().
- * Skipping a method does not warn. If R needs the original object, the
- * read fails before any workspace bindings are assigned. Other parts of
- * the input can still load packages or run R code.
- */
-#define RWS_NO_UNWRAP 4u
-
-/*
- * As rws_save() and rws_write(), with optional reporting of whether the
- * destination was replaced. Set 'flags' to zero or a combination of
- * RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP.
- * If 'committed' is not NULL, it is set to zero on entry and to
- * one as soon as the new file is in place. It remains one if a subsequent
- * warning (for instance about a promise) becomes an R error. A caller
- * should retry only if 'committed' is still zero.
- */
-RWS_EXPORT void rws_save_ex(SEXP env, const char* path, const rws_options* options, unsigned flags, int* committed);
-RWS_EXPORT void rws_write_ex(SEXP object, const char* path, const rws_options* options, unsigned flags, int* committed);
+RWS_EXPORT void rws_write(SEXP object, const char* path, const rws_write_options* options);
 
 /* Read an object written by rws_write(). */
-RWS_EXPORT SEXP rws_read(const char* path);
+RWS_EXPORT SEXP rws_read(const char* path, const rws_read_options* options);
 
 /* Serialize a single object to a raw vector. */
-RWS_EXPORT SEXP rws_serialize(SEXP object, const rws_options* options);
+RWS_EXPORT SEXP rws_serialize(SEXP object, const rws_write_options* options);
 
 /* Reconstruct an object from bytes produced by rws_serialize(). */
-RWS_EXPORT SEXP rws_unserialize(const void* data, size_t size);
-
-/* As rws_serialize(), with the same flags as rws_write_ex(). */
-RWS_EXPORT SEXP rws_serialize_ex(SEXP object, const rws_options* options, unsigned flags);
-
-/* As the corresponding readers above, with 'flags' zero or RWS_NO_UNWRAP. */
-RWS_EXPORT SEXP rws_load_ex(const char* path, SEXP env, unsigned flags);
-RWS_EXPORT SEXP rws_read_ex(const char* path, unsigned flags);
-RWS_EXPORT SEXP rws_unserialize_ex(const void* data, size_t size, unsigned flags);
+RWS_EXPORT SEXP rws_unserialize(const void* data, size_t size, const rws_read_options* options);
 
 /* Values of rws_file_info.content. */
 #define RWS_INFO_WORKSPACE 1 /* the bindings of an environment: rws_save() */
@@ -322,8 +455,9 @@ typedef struct rws_file_info {
  * What this reports depends on the file alone, and not on what the
  * library can read: a file that requires a feature the library lacks is
  * described like any other, and fails when it is loaded. A file that rws
- * did not write, or one in a format version whose header the library
- * does not know, is an R error.
+ * did not write is an rws_corrupt_error, and one in a format version
+ * whose header the library does not know is an rws_unsupported_error: see
+ * "Errors" above.
  */
 RWS_EXPORT void rws_info(const char* path, rws_file_info* info);
 

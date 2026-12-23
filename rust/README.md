@@ -39,12 +39,12 @@ The reader uses only the source recorded in the file. It loads a
 package if needed. For a session wrapper, set the `rws` option again
 before reading in the new session.
 
-Each operation also has an `_ex` form that accepts flags. Pass
-`RWS_NO_UNWRAP` to a reader to inspect packed values without looking up
-methods. The read still fails if R needs the original object, such as a
-function's enclosing environment. Pass `RWS_NO_WRAP` to a writer to
-skip all wrappers, including built-ins. This can lose data behind
-external pointers. See
+Each operation takes a pointer to its options, or null for the defaults.
+Set the `RWS_NO_UNWRAP` flag in `rws_read_options` to inspect packed
+values without looking up methods. The read still fails if R needs the
+original object, such as a function's enclosing environment. Set
+`RWS_NO_WRAP` in `rws_write_options` to skip all wrappers, including
+built-ins. This can lose data behind external pointers. See
 [Objects from R packages](https://kevinushey.github.io/rws/articles/embedding.html#objects-from-r-packages).
 
 This example uses [libloading](https://docs.rs/libloading/) to look up
@@ -53,7 +53,7 @@ symbols in a library your program has already loaded. Add
 
 ```rust
 use libloading::Library;
-use rws_sys::{rws_init_with, rws_options, rws_save, RWS_COMPRESS_BALANCED, SEXP};
+use rws_sys::{rws_init_with, rws_save, rws_write_options, RWS_COMPRESS_BALANCED, SEXP};
 use std::ffi::{c_char, c_void, CStr};
 
 unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_void {
@@ -69,7 +69,7 @@ unsafe extern "C" fn lookup(name: *const c_char, data: *mut c_void) -> *mut c_vo
 /// Call on R's thread under an R error handler. The library must be the
 /// running instance of R and `env` must be a protected environment in it.
 pub unsafe fn save_workspace(r: &Library, env: SEXP, path: &CStr) {
-    let options = rws_options { compress: RWS_COMPRESS_BALANCED, force: 1 };
+    let options = rws_write_options { compress: RWS_COMPRESS_BALANCED, force: 1, ..Default::default() };
     unsafe {
         rws_init_with(lookup, (r as *const Library).cast_mut().cast());
         rws_save(env, path.as_ptr(), &options);
@@ -87,6 +87,12 @@ With `force` set to 1, `rws_save` evaluates the promises bound in `env`
 first, as the R function does by default. Set it to 0 to save them
 unevaluated.
 
+Build options from `Default::default()`, which records the size of the
+structure. Later releases can then add fields without breaking your
+program. Options without a size are an R error. So is setting a flag,
+or giving a nonzero value to a field, that the library you run with
+doesn't have. A field left at zero is always accepted.
+
 ## Calling from Rust
 
 - Make every call on the thread running R.
@@ -96,6 +102,9 @@ unevaluated.
 - `rws_sys::SEXP` points to an opaque R object. Cast it to or from the
   pointer type used by your R bindings. Follow R's usual rules for
   protecting objects from garbage collection.
+- `rws_version` and `rws_format_version` report the library's version
+  and its newest file format. They don't use R, so you can call them
+  before initialization, from any thread, and without catching R errors.
 
 `rws_info` describes a file from its header without loading it: what it
 holds, whether it is compressed and which versions of rws and R wrote it.
@@ -103,8 +112,9 @@ Start from `rws_file_info::default()`, which records the size of the
 structure.
 
 Use `rws_write` and `rws_read` for single objects, or `rws_serialize` and
-`rws_unserialize` to work in memory. `rws_save_ex` and `rws_write_ex` also
-report whether the file was replaced before an error, so that you know
+`rws_unserialize` to work in memory. Set `committed` in the options of
+`rws_save` or `rws_write` to learn whether the file was replaced before
+an error, so that you know
 [when to retry](https://kevinushey.github.io/rws/articles/embedding.html#retry-a-failed-save).
 See the
 [public header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)

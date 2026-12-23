@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <float.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -73,14 +74,67 @@ static void set_switch(const char* name, const char* value)
 #endif
 }
 
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+#if defined(__x86_64__) && defined(__GNUC__)
+#include <xmmintrin.h>
+#endif
+
+/* The rounding mode that arithmetic on doubles goes by, which on x86-64
+   is the one in MXCSR. fesetround() sets it there and in the x87 control
+   word, and the fegetround() of mingw-w64 and of glibc reads the control
+   word alone. R for Windows resets that word at each eval(), with the
+   fninit in src/main/eval.c, so there fegetround() says to nearest of a
+   mode that is still directed. This is what musl's fegetround() does:
+   the two bits sit three places higher in MXCSR. */
+static int rounding_mode(void)
+{
+#if defined(__x86_64__) && defined(__GNUC__)
+  return (int) (_mm_getcsr() >> 3) & (FE_TONEAREST | FE_DOWNWARD | FE_UPWARD | FE_TOWARDZERO);
+#else
+  return fegetround();
+#endif
+}
+#endif
+
 static SEXP note_error(SEXP condition, void* data);
 static SEXP note_message(SEXP condition, void* data);
+
+typedef struct class_check {
+  const char* class;
+  int caught;
+  int inherited;
+} class_check;
+
+/* The handler of an error that is to be of a class, and an rws_error. */
+static SEXP check_class(SEXP condition, void* data)
+{
+  class_check* check = data;
+  check->caught = 1;
+  check->inherited = Rf_inherits(condition, check->class) && Rf_inherits(condition, "rws_error");
+  return R_NilValue;
+}
 
 typedef struct file_call {
   SEXP env;
   const char* path;
   int committed;
 } file_call;
+
+static rws_write_options writing(int compress, unsigned flags, int* committed)
+{
+  rws_write_options options = RWS_WRITE_OPTIONS_INIT;
+  options.compress = compress;
+  options.flags = flags;
+  options.committed = committed;
+  return options;
+}
+
+static rws_read_options reading(unsigned flags)
+{
+  rws_read_options options = RWS_READ_OPTIONS_INIT;
+  options.flags = flags;
+  return options;
+}
 
 #ifdef RWS_TEST_WRAP_FSYNC
 static SEXP new_workspace(void);
@@ -129,9 +183,9 @@ static SEXP write_with_sync_failure(void* data)
 {
   file_call* call = data;
   SEXP value = Rf_eval(Rf_install("value"), call->env);
-  rws_options compressed = { RWS_COMPRESS_BALANCED };
   int compress = Rf_asLogical(Rf_eval(Rf_install("compressed"), call->env));
-  rws_write_ex(value, call->path, compress ? &compressed : NULL, 0, &call->committed);
+  rws_write_options options = writing(compress ? RWS_COMPRESS_BALANCED : RWS_COMPRESS_NONE, 0, &call->committed);
+  rws_write(value, call->path, &options);
   return R_NilValue;
 }
 
@@ -163,15 +217,17 @@ static int sync_failure_fails(void)
       sync_path = call.path;
       fail_sync_call = failure;
       call.committed = -1;
-      int caught = 0;
-      R_tryCatchError(write_with_sync_failure, &call, note_error, &caught);
+      class_check sync = { "rws_io_error", 0, 0 };
+      R_tryCatchError(write_with_sync_failure, &call, check_class, &sync);
+      int caught = sync.caught;
       fail_sync_call = 0;
       sync_path = NULL;
 
       int replaced = failure != 1;
       int calls = replaced ? 2 : 1;
-      SEXP written = PROTECT(rws_read(call.path));
-      if (caught != (failure != 0) || call.committed != replaced ||
+      SEXP written = PROTECT(rws_read(call.path, NULL));
+      /* the warning about a directory is R's error once warn = 2 makes it one */
+      if (caught != (failure != 0) || sync.inherited != (failure == 1) || call.committed != replaced ||
           sync_calls != calls || sync_stage != calls || !sync_order_ok ||
           !R_compute_identical(written, replaced ? new_value : old_value, 0))
         failed = 1;
@@ -270,7 +326,7 @@ static const char* const changing_one_leaves_the_other =
   "{ evalq(x[[1]] <- -1, untouched); identical(untouched$y, saved$y) }";
 
 /* Save 'saved', load it into a new environment, and compare the two. */
-static int round_trip_fails(SEXP saved, const rws_options* options)
+static int round_trip_fails(SEXP saved, const rws_write_options* options)
 {
   /* a file of this process's own: several of these may run at once */
   SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
@@ -281,9 +337,9 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   SEXP loaded = PROTECT(new_workspace());
   evaluate("active <- 'in the way'", loaded);
 
-  SEXP names = PROTECT(rws_load(path, loaded));
+  SEXP names = PROTECT(rws_load(path, loaded, NULL));
   SEXP untouched = PROTECT(new_workspace());
-  rws_load(path, untouched);
+  rws_load(path, untouched, NULL);
   remove(path);
 
   /* 'x' and 'y' were one vector when saved, and must be one vector again */
@@ -315,7 +371,7 @@ static int round_trip_fails(SEXP saved, const rws_options* options)
   return failed;
 }
 
-static const rws_options compact = { RWS_COMPRESS_COMPACT };
+static const rws_write_options compact = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_COMPACT };
 
 static const struct {
   int value;
@@ -343,9 +399,9 @@ static int compression_case_fails(SEXP object, int balanced, int fast)
   R_xlen_t last = XLENGTH(object) - 1;
   int failed = 0;
   for (size_t i = 0; i < sizeof(compression_modes) / sizeof(compression_modes[0]); i++) {
-    rws_options options = { compression_modes[i].value };
+    rws_write_options options = { .size = sizeof(rws_write_options), .compress = compression_modes[i].value };
     SEXP bytes = PROTECT(rws_serialize(object, &options));
-    SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+    SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
     if ((header_features(bytes) & 0x21) != expected[i] || !R_compute_identical(object, out, 0) ||
         VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
       printf("FAILED: compression mode %d did not write as %s mode\n", options.compress,
@@ -367,7 +423,7 @@ static int compression_case_fails(SEXP object, int balanced, int fast)
     UNPROTECT(2);
   }
 
-  rws_options none = { RWS_COMPRESS_NONE };
+  rws_write_options none = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_NONE };
   SEXP plain = PROTECT(rws_serialize(object, &none));
   SEXP defaults = PROTECT(rws_serialize(object, NULL));
   if (!R_compute_identical(plain, defaults, 0)) {
@@ -386,7 +442,7 @@ typedef struct mode_call {
 
 static SEXP serialize_in_mode(void* data)
 {
-  rws_options options = { ((mode_call*) data)->mode };
+  rws_write_options options = { .size = sizeof(rws_write_options), .compress = ((mode_call*) data)->mode };
   return rws_serialize(R_NilValue, &options);
 }
 
@@ -398,7 +454,8 @@ static SEXP mode_error(SEXP condition, void* data)
 
   SEXP code = PROTECT(Rf_lang2(Rf_install("conditionMessage"), condition));
   SEXP message = PROTECT(Rf_eval(code, R_BaseEnv));
-  call->refused = !strcmp(CHAR(STRING_ELT(message, 0)), expected);
+  call->refused = !strcmp(CHAR(STRING_ELT(message, 0)), expected) &&
+    Rf_inherits(condition, "rws_unsupported_error");
   UNPROTECT(2);
   return R_NilValue;
 }
@@ -422,8 +479,9 @@ static int unknown_mode_fails(void)
 static SEXP save_with_status(void* data)
 {
   file_call* call = data;
-  rws_options options = { RWS_COMPRESS_NONE, 1 };
-  rws_save_ex(call->env, call->path, &options, 0, &call->committed);
+  rws_write_options options = writing(RWS_COMPRESS_NONE, 0, &call->committed);
+  options.force = 1;
+  rws_save(call->env, call->path, &options);
   return R_NilValue;
 }
 
@@ -442,7 +500,7 @@ static int commit_status_fails(void)
   int failed = !caught || call.committed != 1;
   if (!failed) {
     SEXP loaded = PROTECT(new_workspace());
-    rws_load(call.path, loaded);
+    rws_load(call.path, loaded, NULL);
     failed = !Rf_asLogical(evaluate("exists('x', inherits = FALSE)", loaded));
     UNPROTECT(1);
   }
@@ -452,8 +510,15 @@ static int commit_status_fails(void)
   R_tryCatchError(save_with_status, &call, note_error, &caught);
   if (!caught || call.committed != 0)
     failed = 1;
-  rws_write_ex(R_NilValue, call.path, NULL, 0, &call.committed);
+  rws_write_options plain = writing(RWS_COMPRESS_NONE, 0, &call.committed);
+  rws_write(R_NilValue, call.path, &plain);
   if (call.committed != 1)
+    failed = 1;
+
+  /* there is no file to replace */
+  call.committed = -1;
+  rws_serialize(R_NilValue, &plain);
+  if (call.committed != -1)
     failed = 1;
   if (failed)
     printf("FAILED: incorrect status after writing a file\n");
@@ -462,12 +527,184 @@ static int commit_status_fails(void)
   return failed;
 }
 
+/* One of the operations, by what it is given: 'bytes' to read, 'path'
+   to write a file, and neither to write to memory. */
+typedef struct options_call {
+  const void* options;
+  SEXP bytes;
+  const char* path;
+} options_call;
+
+static SEXP use_options(void* data)
+{
+  options_call* call = data;
+  if (call->bytes != NULL)
+    return rws_unserialize(RAW(call->bytes), (size_t) XLENGTH(call->bytes), call->options);
+
+  if (call->path == NULL)
+    return rws_serialize(R_NilValue, call->options);
+
+  rws_write(R_NilValue, call->path, call->options);
+  return R_NilValue;
+}
+
+/* 'expected' is the message of the error that the call is to end with,
+   or "" if it is to succeed. Options without a size are a mistake of the
+   caller's; any other error is of a request that the library lacks. */
+static int options_message_fails(const void* options, SEXP bytes, const char* path, const char* expected)
+{
+  options_call call = { options, bytes, path };
+  char message[256] = "";
+  R_tryCatchError(use_options, &call, note_message, message);
+  if (strcmp(message, expected)) {
+    printf("FAILED: options gave '%s', not '%s'\n", message, expected);
+    return 1;
+  }
+  if (expected[0] == '\0')
+    return 0;
+
+  int unsized = strstr(expected, "is not set") != NULL;
+  class_check any = { "rws_error", 0, 0 };
+  class_check lacking = { "rws_unsupported_error", 0, 0 };
+  R_tryCatchError(use_options, &call, check_class, &any);
+  R_tryCatchError(use_options, &call, check_class, &lacking);
+  if (any.inherited && lacking.inherited == !unsized)
+    return 0;
+
+  printf("FAILED: the error '%s' is not of the class for it\n", expected);
+  return 1;
+}
+
+/* What a caller compiled with a later header could have: the structures
+   of this one, and a field after each that this library has not got. */
+typedef struct later_write_options {
+  rws_write_options known;
+  size_t limit;
+} later_write_options;
+
+typedef struct later_read_options {
+  rws_read_options known;
+  unsigned limit;
+  unsigned other;
+} later_read_options;
+
+/* A caller and a library can be compiled with options of different sizes:
+   see "Options" in rws.h. */
+static int option_sizes_fail(void)
+{
+  SEXP bytes = PROTECT(rws_serialize(R_NilValue, NULL));
+  SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  const char* path = CHAR(STRING_ELT(file, 0));
+  const char* unsized_write = "rws: the size of the write options is not set: see \"Options\" in rws.h";
+  const char* unsized_read = "rws: the size of the read options is not set: see \"Options\" in rws.h";
+  char unsupported_write[256];
+  char unsupported_read[256];
+  const char* unsupported = "rws: the %s options ask for something that rws %d.%d.%d does not have";
+  snprintf(unsupported_write, 256, unsupported, "write", RWS_VERSION_MAJOR, RWS_VERSION_MINOR, RWS_VERSION_PATCH);
+  snprintf(unsupported_read, 256, unsupported, "read", RWS_VERSION_MAJOR, RWS_VERSION_MINOR, RWS_VERSION_PATCH);
+  int failed = 0;
+
+  /* A structure of zeros has no size, and nor has one that was
+     initialized by position, as rws_options once was. */
+  rws_write_options zeros = { 0 };
+  rws_write_options positional = { RWS_COMPRESS_COMPACT };
+  rws_read_options unread = { 0 };
+  failed |= options_message_fails(&zeros, NULL, NULL, unsized_write);
+  failed |= options_message_fails(&positional, NULL, NULL, unsized_write);
+  failed |= options_message_fails(&unread, bytes, NULL, unsized_read);
+
+  /* A caller compiled with an earlier header has a shorter structure.
+     What lies after it is not the library's to read: here, a mode that
+     is none, and somewhere to report to that must be left alone. */
+  int committed = -1;
+  rws_write_options shorter = writing(99, RWS_NO_UNWRAP, &committed);
+  shorter.size = offsetof(rws_write_options, flags);
+  failed |= options_message_fails(&shorter, NULL, path, "");
+  shorter.size = offsetof(rws_write_options, compress);
+  failed |= options_message_fails(&shorter, NULL, path, "rws: unknown write flags");
+  shorter.flags = RWS_NO_WRAP;
+  failed |= options_message_fails(&shorter, NULL, path, "");
+  shorter.size = offsetof(rws_write_options, force);
+  failed |= options_message_fails(&shorter, NULL, path, "rws: 99 is not a compression mode");
+  if (committed != -1) {
+    printf("FAILED: a field past the size of the options was used\n");
+    failed = 1;
+  }
+
+  rws_read_options unflagged = reading(RWS_NO_WRAP);
+  unflagged.size = offsetof(rws_read_options, flags);
+  failed |= options_message_fails(&unflagged, bytes, NULL, "");
+
+  /* With nothing after them at all, a read past the size that the caller
+     gave is one that AddressSanitizer reports. */
+  unsigned* sized = malloc(sizeof(unsigned));
+  unsigned* flagged = malloc(2 * sizeof(unsigned));
+  if (sized == NULL || flagged == NULL) {
+    printf("FAILED: no memory for the shortest options\n");
+    failed = 1;
+  } else {
+    sized[0] = (unsigned) sizeof(unsigned);
+    flagged[0] = (unsigned) (2 * sizeof(unsigned));
+    flagged[1] = 0;
+    failed |= options_message_fails(sized, NULL, NULL, "");
+    failed |= options_message_fails(sized, bytes, NULL, "");
+    failed |= options_message_fails(flagged, NULL, NULL, "");
+  }
+  free(sized);
+  free(flagged);
+
+  /* A caller compiled with a later header has a longer one, which is
+     fine as long as it asks for nothing in the rest of it. */
+  later_write_options later_write;
+  later_write.known = writing(RWS_COMPRESS_BALANCED, 0, &committed);
+  later_write.known.size = sizeof(later_write);
+  later_write.limit = 0;
+  failed |= options_message_fails(&later_write, NULL, path, "");
+  if (committed != 1) {
+    printf("FAILED: the fields of longer options were not used\n");
+    failed = 1;
+  }
+  later_write.known.compress = 99;
+  failed |= options_message_fails(&later_write, NULL, path, "rws: 99 is not a compression mode");
+
+  /* The caller is told that nothing was replaced, too. */
+  remove(path);
+  committed = -1;
+  later_write.known.compress = RWS_COMPRESS_BALANCED;
+  later_write.limit = 1;
+  failed |= options_message_fails(&later_write, NULL, path, unsupported_write);
+  FILE* written = fopen(path, "rb");
+  if (committed != 0 || written != NULL) {
+    printf("FAILED: options that the library cannot honor were not refused before writing\n");
+    failed = 1;
+  }
+  if (written != NULL)
+    fclose(written);
+
+  later_read_options later_read;
+  later_read.known = reading(RWS_NO_UNWRAP);
+  later_read.known.size = sizeof(later_read);
+  later_read.limit = 0;
+  later_read.other = 0;
+  failed |= options_message_fails(&later_read, bytes, NULL, "");
+  later_read.known.flags = RWS_NO_WRAP;
+  failed |= options_message_fails(&later_read, bytes, NULL, "rws: unknown read flags");
+  later_read.other = 1;
+  failed |= options_message_fails(&later_read, bytes, NULL, unsupported_read);
+
+  remove(path);
+  UNPROTECT(2);
+  return failed;
+}
+
 /* A promise is evaluated before it is saved where the options say so, and only there. */
 static int force_fails(void)
 {
-  const rws_options plain = { RWS_COMPRESS_NONE };
-  const rws_options force = { RWS_COMPRESS_NONE, 1 };
-  const rws_options* const options[] = { NULL, &plain, &force };
+  const rws_write_options plain = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_NONE };
+  const rws_write_options force = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_NONE, .force = 1 };
+  /* as from a caller whose structure ends before the field */
+  const rws_write_options outside = { .size = offsetof(rws_write_options, force), .force = 1 };
+  const rws_write_options* const options[] = { NULL, &plain, &outside, &force };
 
   SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
   const char* path = CHAR(STRING_ELT(file, 0));
@@ -478,7 +715,7 @@ static int force_fails(void)
   for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); i++) {
     rws_save(saved, path, options[i]);
     SEXP loaded = PROTECT(new_workspace());
-    rws_load(path, loaded);
+    rws_load(path, loaded, NULL);
 
     int evaluated = Rf_asLogical(Rf_eval(Rf_install("evaluated"), loaded));
     if (evaluated != (options[i] == &force) || Rf_asReal(evaluate("x", loaded)) != 42) {
@@ -540,9 +777,9 @@ static int class_lookup_fails(R_altrep_class_t cls)
   Rf_setAttrib(VECTOR_ELT(object, 1), R_ClassSymbol, classes);
   INTEGER(x)[99] = 0;
 
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
     INTEGER(VECTOR_ELT(VECTOR_ELT(out, 1), 0))[99] != 1;
   if (failed)
@@ -567,9 +804,9 @@ static int class_length_fails(R_altrep_class_t cls)
   Rf_setAttrib(VECTOR_ELT(object, 2), R_ClassSymbol, classes);
   INTEGER(x)[99] = 0;
 
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = !(header_features(bytes) & 0x20) || INTEGER(x)[99] != 1 ||
     INTEGER(VECTOR_ELT(out, 0))[99] != 0 || INTEGER(VECTOR_ELT(out, 1))[99] != 0;
   if (failed)
@@ -593,9 +830,9 @@ static int namespace_length_fails(R_altrep_class_t cls)
   Rf_defineVar(Rf_install("spec"), spec, info);
   Rf_defineVar(Rf_install(".__NAMESPACE__."), info, VECTOR_ELT(object, 1));
 
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
     INTEGER(VECTOR_ELT(out, 2))[99] != 1;
   if (failed)
@@ -618,7 +855,7 @@ static int package_name_fails(R_altrep_class_t cls)
   Rf_setAttrib(VECTOR_ELT(object, 1), Rf_install("name"), name);
 
   SEXP bytes = PROTECT(rws_serialize(object, NULL));
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = INTEGER(x)[99] != 1 || INTEGER(VECTOR_ELT(out, 0))[99] != 0 ||
     INTEGER(VECTOR_ELT(out, 2))[99] != 1;
   if (failed)
@@ -804,13 +1041,13 @@ static int interrupt_poll_fails(void)
   event_target = VECTOR_ELT(object, 0);
   event_called = 0;
   event_integer = 0;
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = !event_called || RAW(VECTOR_ELT(out, 0))[99] != 0 ||
     RAW(VECTOR_ELT(out, 33))[99] != 1;
   if (failed)
@@ -839,13 +1076,13 @@ static int fast_poll_fails(void)
   ));
   event_target = VECTOR_ELT(input, 1);
   event_called = 0;
-  rws_options fast = { RWS_COMPRESS_FAST };
+  rws_write_options fast = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_FAST };
   start_hook(change_ends);
   SEXP bytes = PROTECT(rws_serialize(input, &fast));
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   SEXP x = VECTOR_ELT(out, 1);
   int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != 0;
   if (failed)
@@ -868,13 +1105,13 @@ static int fast_file_poll_fails(int oversized)
   int index = oversized ? 0 : 1;
   event_target = VECTOR_ELT(input, index);
   event_called = 0;
-  rws_options fast = { RWS_COMPRESS_FAST };
+  rws_write_options fast = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_FAST };
   start_hook(change_ends);
   rws_write(input, path, &fast);
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_read(path));
+  SEXP out = PROTECT(rws_read(path, NULL));
   SEXP header = PROTECT(evaluate("readBin(path, 'raw', 32L)", env));
   evaluate("unlink(path)", env);
   SEXP x = VECTOR_ELT(out, index);
@@ -922,13 +1159,13 @@ static int fast_drop_fails(void)
   const char* path = CHAR(STRING_ELT(Rf_eval(Rf_install("path"), env), 0));
   drop_env = env;
   event_called = 0;
-  rws_options fast = { RWS_COMPRESS_FAST };
+  rws_write_options fast = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_FAST };
   start_hook(drop_value);
   rws_write(holder, path, &fast);
   stop_hook();
   drop_env = R_NilValue;
 
-  SEXP read = PROTECT(rws_read(path));
+  SEXP read = PROTECT(rws_read(path, NULL));
   Rf_defineVar(Rf_install("read"), read, env);
   SEXP intact = PROTECT(evaluate(
     "unlink(path);"
@@ -961,7 +1198,7 @@ static int compact_poll_fails(void)
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = !event_called || RAW(VECTOR_ELT(out, 2))[99] != 0 ||
     RAW(VECTOR_ELT(out, 3))[99] != 0;
   if (failed)
@@ -991,7 +1228,7 @@ static int dependent_poll_fails(void)
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = !event_called || INTEGER(VECTOR_ELT(out, 1))[99] != 0 ||
     !R_compute_identical(VECTOR_ELT(out, 2), VECTOR_ELT(object, 2), 0);
   if (failed)
@@ -1015,13 +1252,13 @@ static int matrix_poll_fails(void)
   event_target = x;
   event_called = 0;
   event_integer = 1;
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize(x, &balanced));
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = !event_called || INTEGER(out)[99] != 0;
   if (failed)
     printf("FAILED: interrupt changed a matrix during row sorting\n");
@@ -1035,7 +1272,7 @@ static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int exp
   event_target = matrix;
   event_called = 0;
   event_integer = 1;
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   start_hook(update_during_poll);
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
   stop_hook();
@@ -1103,7 +1340,7 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
   stop_hook();
   event_target = R_NilValue;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   unsigned flags = (unsigned) (header_features(bytes) & 0x14);
   int failed = !event_called || flags != expected || !R_compute_identical(VECTOR_ELT(out, 1), original, 0);
   if (failed)
@@ -1172,7 +1409,7 @@ static void round_down_at_look(void)
 static SEXP unserialize_bytes(void* data)
 {
   SEXP bytes = data;
-  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
 }
 
 /* A replayed QR matrix is steps that round to nearest. Its 20 MB take a
@@ -1183,7 +1420,7 @@ static SEXP unserialize_bytes(void* data)
    src/rws-write.c. */
 static int qr_rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST)
+  if (rounding_mode() != FE_TONEAREST)
     return 0;
 
   set_switch("RWS_QR", NULL);
@@ -1213,7 +1450,7 @@ static int qr_rounding_fails(void)
   int caught = 0;
   SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
   ptr_R_ProcessEvents = old_events;
-  int changed = event_called && fegetround() == FE_DOWNWARD;
+  int changed = event_called && rounding_mode() == FE_DOWNWARD;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
   if (!changed || (!caught && !R_compute_identical(x, y, compare_bits))) {
@@ -1257,7 +1494,7 @@ static int coded_read_poll_fails(void)
   void (*old_events)(void) = ptr_R_ProcessEvents;
   ptr_R_ProcessEvents = note_look;
   looked = 0;
-  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   ptr_R_ProcessEvents = old_events;
   if (!looked || !R_compute_identical(x, y, 16)) {
     printf("FAILED: a read of a coded column of doubles did not look for an interrupt\n");
@@ -1307,7 +1544,7 @@ static int pairlist_root_fails(void)
   Rf_defineVar(name, binding, env);
 
   SEXP bytes = PROTECT(rws_serialize(root, NULL));
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = CDR(Rf_eval(name, CAR(out))) != out;
   if (failed)
     printf("FAILED: a pairlist tail no longer refers to the root\n");
@@ -1324,8 +1561,8 @@ static SEXP null_path(void* data)
   case 1: rws_save(R_GlobalEnv, NULL, &compact); break;
   case 2: rws_write(R_NilValue, NULL, NULL); break;
   case 3: rws_write(R_NilValue, NULL, &compact); break;
-  case 4: return rws_load(NULL, R_GlobalEnv);
-  case 5: return rws_read(NULL);
+  case 4: return rws_load(NULL, R_GlobalEnv, NULL);
+  case 5: return rws_read(NULL, NULL);
   }
   return R_NilValue;
 }
@@ -1347,6 +1584,48 @@ static int null_path_fails(void)
     R_tryCatchError(null_path, &i, path_error, &caught);
     if (!caught) {
       printf("FAILED: missing path error in file operation %d\n", i);
+      failed = 1;
+    }
+  }
+  return failed;
+}
+
+/* A failure of each class that rws.h has for a caller to tell apart,
+   and one that is only an rws_error. */
+static const char* const error_classes[] = {
+  "rws_corrupt_error",
+  "rws_unsupported_error",
+  "rws_unsupported_error",
+  "rws_io_error",
+  "rws_error"
+};
+
+static SEXP fail_as_class(void* data)
+{
+  static const char other[] = "bytes that rws did not write, and more of them than its header has";
+  rws_write_options write_flags = RWS_WRITE_OPTIONS_INIT;
+  write_flags.flags = RWS_NO_UNWRAP;
+  rws_read_options read_flags = RWS_READ_OPTIONS_INIT;
+  read_flags.flags = RWS_NO_WRAP;
+
+  switch (*(int*) data) {
+  case 0: return rws_unserialize(other, sizeof(other), NULL);
+  case 1: return rws_serialize(R_NilValue, &write_flags);
+  case 2: return rws_unserialize(other, sizeof(other), &read_flags);
+  case 3: return rws_read("rws-embed-no-such-directory/object.rws", NULL);
+  case 4: rws_save(R_NilValue, "rws-embed-not-written.rws", NULL); break;
+  }
+  return R_NilValue;
+}
+
+static int error_classes_fail(void)
+{
+  int failed = 0;
+  for (int i = 0; i < (int) (sizeof(error_classes) / sizeof(error_classes[0])); i++) {
+    class_check check = { error_classes[i], 0, 0 };
+    R_tryCatchError(fail_as_class, &i, check_class, &check);
+    if (!check.inherited) {
+      printf("FAILED: an error that is not an %s\n", check.class);
       failed = 1;
     }
   }
@@ -1381,7 +1660,7 @@ static SEXP initialize(void* data)
    ordinary calls to rws_init() below then retry with rounding restored. */
 static int initialization_fails(void)
 {
-  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+  if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
   int caught = 0;
   R_tryCatchError(initialize, NULL, note_error, &caught);
@@ -1441,7 +1720,7 @@ static int flushed_subnormals_fail(void)
   SEXP bytes = PROTECT(rws_serialize(x, &compact));
   restore_subnormals(setting);
 
-  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes)));
+  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   int failed = !R_compute_identical(x, y, 3);
   if (failed)
     printf("FAILED: subnormals treated as zero changed a table's doubles\n");
@@ -1453,7 +1732,7 @@ static int flushed_subnormals_fail(void)
 static SEXP read_under_rounding(void* data)
 {
   SEXP bytes = data;
-  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
 }
 
 /* A class lookup changes the mode partway through a write. */
@@ -1469,7 +1748,7 @@ static R_xlen_t round_down(SEXP x)
    A reader can refuse a block but must never return different bits. */
 static int rounding_fails(void)
 {
-  if (fegetround() != FE_TONEAREST || fesetround(FE_DOWNWARD))
+  if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
     return 0;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
@@ -1524,16 +1803,17 @@ static int rounding_fails(void)
     for (size_t j = 0; j < sizeof(modes) / sizeof(modes[0]); j++) {
       if (fesetround(modes[j]))
         continue;
-      int caught = 0;
-      SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, note_error, &caught));
+      class_check refusal = { "rws_unsupported_error", 0, 0 };
+      SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, check_class, &refusal));
+      int caught = refusal.caught;
       SEXP directed = PROTECT(rws_serialize(x, &compact));
-      if (fegetround() != modes[j])
+      if (rounding_mode() != modes[j])
         failed = 1;
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
       SEXP out = PROTECT(read_under_rounding(directed));
       if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && whole) ||
-          !R_compute_identical(x, out, compare_bits))
+          (caught && !refusal.inherited) || !R_compute_identical(x, out, compare_bits))
         failed = 1;
       UNPROTECT(3);
     }
@@ -1553,9 +1833,9 @@ static int rounding_fails(void)
   Rf_setAttrib(VECTOR_ELT(object, 0), R_ClassSymbol, classes);
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
-  rws_options balanced = { 1 };
+  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
   SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  if (fegetround() != FE_DOWNWARD)
+  if (rounding_mode() != FE_DOWNWARD)
     failed = 1;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
@@ -1586,14 +1866,16 @@ static SEXP write_with_package_wrappers(void* data)
 {
   file_call* call = data;
   SEXP value = Rf_eval(Rf_install("value"), call->env);
-  rws_write_ex(value, call->path, NULL, RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  rws_write_options options = writing(RWS_COMPRESS_NONE, RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  rws_write(value, call->path, &options);
   return R_NilValue;
 }
 
 static SEXP save_with_package_wrappers(void* data)
 {
   file_call* call = data;
-  rws_save_ex(call->env, call->path, NULL, RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  rws_write_options options = writing(RWS_COMPRESS_NONE, RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
+  rws_save(call->env, call->path, &options);
   return R_NilValue;
 }
 
@@ -1616,14 +1898,14 @@ static int package_wrappers_fail(SEXP env)
   );
 
   write_with_package_wrappers(&call);
-  SEXP restored = PROTECT(rws_read(call.path));
+  SEXP restored = PROTECT(rws_read(call.path, NULL));
   SEXP expected = PROTECT(Rf_ScalarReal(42));
   int failed = call.committed != 1 || !R_compute_identical(restored, expected, 0);
 
   call.committed = -1;
   save_with_package_wrappers(&call);
   SEXP loaded = PROTECT(new_workspace());
-  rws_load(call.path, loaded);
+  rws_load(call.path, loaded, NULL);
   SEXP value = Rf_eval(Rf_install("value"), loaded);
   if (call.committed != 1 || !R_compute_identical(value, expected, 0))
     failed = 1;
@@ -1649,12 +1931,14 @@ static int package_wrappers_fail(SEXP env)
 
 static SEXP invalid_write_flags(void* data)
 {
-  return rws_serialize_ex(R_NilValue, NULL, RWS_NO_UNWRAP);
+  rws_write_options options = writing(RWS_COMPRESS_NONE, RWS_NO_UNWRAP, NULL);
+  return rws_serialize(R_NilValue, &options);
 }
 
 static SEXP invalid_read_flags(void* data)
 {
-  return rws_unserialize_ex(NULL, 0, RWS_NO_WRAP);
+  rws_read_options options = reading(RWS_NO_WRAP);
+  return rws_unserialize(NULL, 0, &options);
 }
 
 /* The reader can return the packed values even when the methods are
@@ -1663,33 +1947,36 @@ static int wrapper_flags_fail(file_call* call, SEXP loaded)
 {
   SEXP nested = Rf_eval(Rf_install("nested"), call->env);
   SEXP packed = PROTECT(evaluate("list('a', 'b')", R_BaseEnv));
+  rws_read_options no_unwrap = reading(RWS_NO_UNWRAP);
+  rws_write_options no_wrap = writing(RWS_COMPRESS_NONE, RWS_NO_WRAP, &call->committed);
+  rws_write_options neither = writing(RWS_COMPRESS_NONE, RWS_NO_WRAP | RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
   int failed = 0;
 
   rws_save(call->env, call->path, NULL);
-  rws_load_ex(call->path, loaded, RWS_NO_UNWRAP);
+  rws_load(call->path, loaded, &no_unwrap);
   if (!R_compute_identical(Rf_eval(Rf_install("nested"), loaded), packed, 0))
     failed = 1;
-  rws_save_ex(call->env, call->path, NULL, RWS_NO_WRAP, &call->committed);
-  rws_load(call->path, loaded);
+  rws_save(call->env, call->path, &no_wrap);
+  rws_load(call->path, loaded, NULL);
   if (call->committed != 1 || !R_compute_identical(Rf_eval(Rf_install("nested"), loaded), nested, 0))
     failed = 1;
 
   rws_write(nested, call->path, NULL);
-  SEXP value = PROTECT(rws_read_ex(call->path, RWS_NO_UNWRAP));
+  SEXP value = PROTECT(rws_read(call->path, &no_unwrap));
   if (!R_compute_identical(value, packed, 0))
     failed = 1;
-  rws_write_ex(nested, call->path, NULL, RWS_NO_WRAP | RWS_PACKAGE_WRAPPERS_ONLY, &call->committed);
-  SEXP plain = PROTECT(rws_read(call->path));
+  rws_write(nested, call->path, &neither);
+  SEXP plain = PROTECT(rws_read(call->path, NULL));
   if (call->committed != 1 || !R_compute_identical(plain, nested, 0))
     failed = 1;
   remove(call->path);
 
-  SEXP bytes = PROTECT(rws_serialize_ex(nested, NULL, 0));
-  SEXP read = PROTECT(rws_unserialize_ex(RAW(bytes), (size_t) XLENGTH(bytes), RWS_NO_UNWRAP));
+  SEXP bytes = PROTECT(rws_serialize(nested, NULL));
+  SEXP read = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), &no_unwrap));
   if (!R_compute_identical(read, packed, 0))
     failed = 1;
-  SEXP raw = PROTECT(rws_serialize_ex(nested, NULL, RWS_NO_WRAP));
-  SEXP back = PROTECT(rws_unserialize_ex(RAW(raw), (size_t) XLENGTH(raw), 0));
+  SEXP raw = PROTECT(rws_serialize(nested, &no_wrap));
+  SEXP back = PROTECT(rws_unserialize(RAW(raw), (size_t) XLENGTH(raw), NULL));
   if (!R_compute_identical(back, nested, 0))
     failed = 1;
   UNPROTECT(7);
@@ -1737,7 +2024,7 @@ static int packageless_wrappers_fail(void)
   file_call call = { saved, CHAR(STRING_ELT(file, 0)), -1 };
   save_with_package_wrappers(&call);
   SEXP loaded = PROTECT(new_workspace());
-  rws_load(call.path, loaded);
+  rws_load(call.path, loaded, NULL);
   remove(call.path);
 
   SEXP right = evaluate(
@@ -1756,7 +2043,7 @@ static int packageless_wrappers_fail(void)
   );
   failed |= wrapper_flags_fail(&call, loaded);
   rws_save(saved, call.path, NULL);
-  rws_load(call.path, loaded);
+  rws_load(call.path, loaded, NULL);
   remove(call.path);
   right = evaluate(
     "options(old);"
@@ -1809,18 +2096,36 @@ static int nested_write_fails(void)
   return failed || !caught || intact != TRUE;
 }
 
+/* ---- calls made without R's headers ---- */
+
+/* Defined in no-r-headers.c, which is built without R's headers. */
+void embed_init_without(const char* hidden);
+SEXP embed_write_and_read(SEXP object, const char* path, int* committed);
+
+/* Whether an object that the code built without R's headers writes and
+   reads comes back as it was, with the file reported as in place. */
+static int no_r_headers_fail(void)
+{
+  /* plain data, which no run that leaves an internal of R's out refuses */
+  SEXP object = PROTECT(evaluate("list(1:3, c(0.5, NA), letters)", R_BaseEnv));
+  SEXP path = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+
+  int committed = -1;
+  SEXP copy = PROTECT(embed_write_and_read(object, CHAR(STRING_ELT(path, 0)), &committed));
+  remove(CHAR(STRING_ELT(path, 0)));
+
+  int fails = committed != 1 || !R_compute_identical(copy, object, 0);
+  if (fails)
+    printf("FAILED: an object written and read without R's headers\n");
+
+  UNPROTECT(3);
+  return fails;
+}
+
 /* ---- an R without some of its internals ---- */
 
-void* embed_r_symbol(const char* name);
-
-/* The internal of R's that the lookup below acts as if R did not have. */
+/* The internal of R's that a run acts as if R did not have. */
 static const char* hidden;
-
-static void* lookup_without(const char* name, void* data)
-{
-  (void) data;
-  return strcmp(name, hidden) == 0 ? NULL : embed_r_symbol(name);
-}
 
 /* An object that needs the internal a run leaves out: the note that 'b'
    was left to its default needs every internal of R's that it names. */
@@ -1861,14 +2166,14 @@ static const struct {
 static SEXP init_without(void* data)
 {
   (void) data;
-  rws_init_with(lookup_without, NULL);
+  embed_init_without(hidden);
   return R_NilValue;
 }
 
 static SEXP write_and_read(void* data)
 {
   SEXP bytes = PROTECT(rws_serialize(data, NULL));
-  SEXP object = rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes));
+  SEXP object = rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
   UNPROTECT(1);
   return object;
 }
@@ -1904,7 +2209,7 @@ static int plain_data_fails(void)
   SEXP path = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
   rws_save(saved, CHAR(STRING_ELT(path, 0)), NULL);
   SEXP loaded = PROTECT(new_workspace());
-  rws_load(CHAR(STRING_ELT(path, 0)), loaded);
+  rws_load(CHAR(STRING_ELT(path, 0)), loaded, NULL);
   remove(CHAR(STRING_ELT(path, 0)));
   Rf_defineVar(Rf_install("saved"), saved, loaded);
   SEXP same = evaluate("identical(mget(ls(saved), environment()), mget(ls(saved), saved))", loaded);
@@ -1949,7 +2254,7 @@ static void run_without(void* data)
     printf("FAILED: initializing without %s: '%s'\n", hidden, message);
     *failed = 1;
   } else {
-    if (plain_data_fails() || packageless_wrappers_fail()) {
+    if (plain_data_fails() || packageless_wrappers_fail() || no_r_headers_fail()) {
       printf("FAILED: plain data without %s\n", hidden);
       *failed = 1;
     }
@@ -1957,12 +2262,19 @@ static void run_without(void* data)
     if (internals[i].object != NULL) {
       SEXP object = PROTECT(evaluate(internals[i].object, R_GlobalEnv));
       R_tryCatchError(write_and_read, object, note_message, message);
+      class_check lacking = { "rws_unsupported_error", 0, 0 };
+      R_tryCatchError(write_and_read, object, check_class, &lacking);
       UNPROTECT(1);
 
       char expected[128];
       snprintf(expected, sizeof(expected), "does not have %s, which rws needs for", hidden);
       if (strstr(message, expected) == NULL) {
         printf("FAILED: without %s: '%s', where an error naming it was expected\n", hidden, message);
+        *failed = 1;
+      }
+
+      if (!lacking.inherited) {
+        printf("FAILED: without %s: an error that is not an rws_unsupported_error\n", hidden);
         *failed = 1;
       }
     }
@@ -1993,8 +2305,9 @@ static SEXP describe(void* data)
 }
 
 /* Whether describing the file at 'path' in 'info' is anything but an R
-   error with 'expected' in its message that leaves 'info' as it was. */
-static int info_error_fails(const char* path, rws_file_info* info, const char* expected)
+   error of class 'class', with 'expected' in its message, that leaves
+   'info' as it was. */
+static int info_error_fails(const char* path, rws_file_info* info, const char* expected, const char* class)
 {
   rws_file_info before;
   if (info != NULL)
@@ -2003,11 +2316,13 @@ static int info_error_fails(const char* path, rws_file_info* info, const char* e
   info_call call = { path, info };
   char message[256] = "";
   R_tryCatchError(describe, &call, note_message, message);
+  class_check check = { class, 0, 0 };
+  R_tryCatchError(describe, &call, check_class, &check);
 
   int changed = info != NULL && memcmp(&before, info, sizeof(before)) != 0;
-  int failed = strstr(message, expected) == NULL || changed;
+  int failed = strstr(message, expected) == NULL || !check.inherited || changed;
   if (failed)
-    printf("FAILED: rws_info() gave '%s', where '%s' was expected\n", message, expected);
+    printf("FAILED: rws_info() gave '%s', where '%s' of class %s was expected\n", message, expected, class);
   return failed;
 }
 
@@ -2089,11 +2404,11 @@ static int info_fails(void)
 
   rws_file_info unsized = info;
   unsized.size = 0;
-  failed |= info_error_fails(NULL, &info, "rws: path must not be NULL");
-  failed |= info_error_fails(path, NULL, "rws: info must not be NULL");
-  failed |= info_error_fails(path, &unsized, "rws: the size of the file info is not set");
+  failed |= info_error_fails(NULL, &info, "rws: path must not be NULL", "rws_error");
+  failed |= info_error_fails(path, NULL, "rws: info must not be NULL", "rws_error");
+  failed |= info_error_fails(path, &unsized, "rws: the size of the file info is not set", "rws_error");
   remove(path);
-  failed |= info_error_fails(path, &info, "rws: cannot open");
+  failed |= info_error_fails(path, &info, "rws: cannot open", "rws_io_error");
 
   UNPROTECT(4);
   return failed;
@@ -2109,7 +2424,7 @@ static void run(void* data)
      like this one crashes it now and then, whatever raised it. */
   /* A mode that names none, which takes R's error function to say so:
      the library has yet to look it up. */
-  rws_options unknown = { -1 };
+  rws_write_options unknown = { .size = sizeof(rws_write_options), .compress = -1 };
   int refused = 0;
   R_tryCatchError(use_uninitialized, &unknown, note_error, &refused);
   if (!refused)
@@ -2134,19 +2449,19 @@ static void run(void* data)
   /* Check the default searches even when running diagnostics. */
   set_switch("RWS_DEDUP_PAYLOADS", NULL);
   set_switch("RWS_LARGE_DICTIONARIES", NULL);
-  rws_options compressed = { 1 };
+  rws_write_options compressed = { .size = sizeof(rws_write_options), .compress = 1 };
   /* the one without the R package is before those that load it */
-  *failed = !refused || wrong_r || null_path_fails() || packageless_wrappers_fail()
+  *failed = !refused || wrong_r || null_path_fails() || error_classes_fail() || packageless_wrappers_fail()
     || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || force_fails() || commit_status_fails() || info_fails() || metadata_fails()
+    || force_fails() || commit_status_fails() || option_sizes_fail() || info_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif
 #ifdef FLUSHES_SUBNORMALS
     || flushed_subnormals_fail()
 #endif
-    || poll_fails() || pairlist_root_fails() || nested_write_fails();
+    || poll_fails() || pairlist_root_fails() || nested_write_fails() || no_r_headers_fail();
 #ifdef RWS_TEST_WRAP_FSYNC
   *failed = *failed || sync_failure_fails();
 #endif
@@ -2158,6 +2473,29 @@ static void run(void* data)
   UNPROTECT(1);
 }
 
+/* What the library says of itself is what the header that it was built
+   from says. Neither function needs R, which has yet to start. */
+static int versions_fail(void)
+{
+  int version = RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH;
+  if (RWS_VERSION != version) {
+    printf("FAILED: RWS_VERSION is %d, and its three parts make %d\n", RWS_VERSION, version);
+    return 1;
+  }
+
+  if (rws_version() != RWS_VERSION) {
+    printf("FAILED: rws_version() is %d, and the header's version is %d\n", rws_version(), RWS_VERSION);
+    return 1;
+  }
+
+  if (rws_format_version() != RWS_FORMAT_VERSION) {
+    printf("FAILED: rws_format_version() is %d, and the header's is %d\n", rws_format_version(), RWS_FORMAT_VERSION);
+    return 1;
+  }
+
+  return 0;
+}
+
 int main(int argc, char** argv)
 {
   if (argc == 2 && !strcmp(argv[1], "--early-init")) {
@@ -2166,7 +2504,7 @@ int main(int argc, char** argv)
   }
 
   if (argc == 2 && !strcmp(argv[1], "--early-read")) {
-    rws_read(NULL);
+    rws_read(NULL, NULL);
     return EXIT_SUCCESS;
   }
 
@@ -2175,6 +2513,9 @@ int main(int argc, char** argv)
     hidden = argv[2];
     body = run_without;
   }
+
+  if (versions_fail())
+    return EXIT_FAILURE;
 
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };

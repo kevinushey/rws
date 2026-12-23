@@ -18,9 +18,15 @@
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
-//!   to drop.
+//!   to drop. The errors are conditions of class `rws_error`, and of
+//!   `rws_corrupt_error`, `rws_unsupported_error`, `rws_io_error` or
+//!   `rws_memory_error` where one of those says what failed: see "Errors"
+//!   in the C header.
 //! - [`SEXP`] is a type of this crate. It is a pointer to R's `SEXPREC`
 //!   like any other crate's, and can be cast to and from theirs.
+//! - [`rws_version`] and [`rws_format_version`] are the exceptions to the
+//!   above. They need no R: they can be called before the library is
+//!   initialized and from any thread, and they signal no errors.
 //!
 //! ```no_run
 //! # #[cfg(unix)]
@@ -59,7 +65,7 @@ pub struct SEXPREC {
 /// An R object.
 pub type SEXP = *mut SEXPREC;
 
-/// No compression: a value of [`rws_options::compress`].
+/// No compression: a value of [`rws_write_options::compress`].
 pub const RWS_COMPRESS_NONE: c_int = 0;
 /// Balanced compression, the default of the R functions.
 pub const RWS_COMPRESS_BALANCED: c_int = 1;
@@ -81,20 +87,71 @@ pub const RWS_NO_WRAP: c_uint = 2;
 /// enclosing environment, fails before assigning workspace bindings.
 pub const RWS_NO_UNWRAP: c_uint = 4;
 
-/// How to write. A function that takes options accepts a null pointer for
-/// the defaults, which are also what [`Default`] gives.
+/// How to write: for [`rws_save`], [`rws_write`] and [`rws_serialize`].
+/// A function that takes options accepts a null pointer for the defaults,
+/// which are also what [`Default`] gives.
+///
+/// Start from [`Default`], which sets `size`. A later release can add
+/// fields at the end, where zero asks for the default, and `size` is how
+/// the library tells which fields a caller has: see "Options" in the
+/// header. Options without a size are an R error.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct rws_options {
+#[derive(Clone, Copy, Debug)]
+pub struct rws_write_options {
+    /// The size of this structure in bytes.
+    pub size: c_uint,
+    /// Zero, or a combination of [`RWS_PACKAGE_WRAPPERS_ONLY`] and
+    /// [`RWS_NO_WRAP`]. A flag that the library does not have is an R error.
+    pub flags: c_uint,
     /// One of the `RWS_COMPRESS_` values; any other is an R error.
     /// Readers detect compression automatically.
     pub compress: c_int,
-    /// In [`rws_save`] and [`rws_save_ex`], a nonzero value evaluates each
-    /// promise bound in `env` before saving it. One that fails is saved
-    /// unevaluated, with an R warning that names it. The R function does
-    /// this by default. Single-object writes ignore this field.
+    /// In [`rws_save`], a nonzero value evaluates each promise bound in
+    /// `env` before saving it. One that fails is saved unevaluated, with an
+    /// R warning that names it. The R function does this by default.
+    /// Single-object writes ignore this field.
     pub force: c_int,
+    /// Where [`rws_save`] and [`rws_write`] report whether the file was
+    /// replaced, or null. It is set to zero once the options are found to
+    /// have a size, and to one once the file is replaced, even if a later
+    /// warning becomes an error. [`rws_serialize`] ignores this field.
+    pub committed: *mut c_int,
 }
+
+impl Default for rws_write_options {
+    fn default() -> Self {
+        Self {
+            size: size_of::<Self>() as c_uint,
+            flags: 0,
+            compress: RWS_COMPRESS_NONE,
+            force: 0,
+            committed: core::ptr::null_mut(),
+        }
+    }
+}
+
+/// How to read: for [`rws_load`], [`rws_read`] and [`rws_unserialize`].
+/// It is used as [`rws_write_options`] is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rws_read_options {
+    /// The size of this structure in bytes.
+    pub size: c_uint,
+    /// Zero, or [`RWS_NO_UNWRAP`]. A flag that the library does not have
+    /// is an R error.
+    pub flags: c_uint,
+}
+
+impl Default for rws_read_options {
+    fn default() -> Self {
+        Self { size: size_of::<Self>() as c_uint, flags: 0 }
+    }
+}
+
+// As in the header: with padding, a byte of a structure would belong to
+// no field, and the library takes every byte for part of a request.
+const _: () = assert!(size_of::<rws_write_options>() == 2 * size_of::<c_uint>() + 2 * size_of::<c_int>() + size_of::<*mut c_int>());
+const _: () = assert!(size_of::<rws_read_options>() == 2 * size_of::<c_uint>());
 
 /// The bindings of an environment, as [`rws_save`] writes them: a value of
 /// [`rws_file_info::content`].
@@ -152,9 +209,24 @@ const _: () = assert!(size_of::<rws_file_info>() == size_of::<c_uint>() + 9 * si
 /// was given.
 pub type rws_lookup_fn = unsafe extern "C" fn(name: *const c_char, data: *mut c_void) -> *mut c_void;
 
+extern "C" {
+    /// The version of the library: major * 10000 + minor * 100 + patch.
+    /// This crate builds the library from its own sources, so it is the
+    /// version of the crate unless the program links another build.
+    ///
+    /// This needs no R: it can be called before the library is
+    /// initialized and from any thread, and it signals no errors.
+    pub fn rws_version() -> c_int;
+
+    /// The newest on-disk format that the library reads and writes.
+    /// As [`rws_version`], this needs no R.
+    pub fn rws_format_version() -> c_int;
+}
+
 extern "C-unwind" {
     /// Initialize the library, finding R's entry points with `lookup`.
-    /// Call this once R is initialized, and before any other function.
+    /// Call this once R is initialized, and before any other function
+    /// that uses R.
     /// Calling it again does nothing.
     pub fn rws_init_with(lookup: rws_lookup_fn, data: *mut c_void);
 
@@ -163,23 +235,11 @@ extern "C-unwind" {
     pub fn rws_init_from(address: *const c_void);
 
     /// Save every binding of the environment `env` to the file at `path`.
-    /// Promises are saved unevaluated unless [`rws_options::force`] is set.
-    /// If `wrap` fails, save the object without its wrapper and warn once the
-    /// file is in place. [`rws_write`] and [`rws_serialize`] raise an R error
-    /// on wrapper failure.
-    pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_options);
-
-    /// As [`rws_save`], with `flags` zero or a combination of [`RWS_NO_WRAP`]
-    /// and [`RWS_PACKAGE_WRAPPERS_ONLY`].
-    /// The optional output is set to one once the file is replaced, even
-    /// if a later warning becomes an error.
-    pub fn rws_save_ex(
-        env: SEXP,
-        path: *const c_char,
-        options: *const rws_options,
-        flags: c_uint,
-        committed: *mut c_int,
-    );
+    /// Promises are saved unevaluated unless [`rws_write_options::force`] is
+    /// set. If `wrap` fails, save the object without its wrapper and warn
+    /// once the file is in place. [`rws_write`] and [`rws_serialize`] raise
+    /// an R error on wrapper failure.
+    pub fn rws_save(env: SEXP, path: *const c_char, options: *const rws_write_options);
 
     /// Load the bindings saved by [`rws_save`] into `env`. Returns a
     /// character vector naming the bindings it loaded. The reader rejects
@@ -197,44 +257,21 @@ extern "C-unwind" {
     /// for example as a function's enclosing environment, raise an R error
     /// before assigning any bindings. [`rws_read`] and [`rws_unserialize`]
     /// raise an R error on any wrapper failure.
-    pub fn rws_load(path: *const c_char, env: SEXP) -> SEXP;
-
-    /// As [`rws_load`], with `flags` zero or [`RWS_NO_UNWRAP`].
-    pub fn rws_load_ex(path: *const c_char, env: SEXP, flags: c_uint) -> SEXP;
+    pub fn rws_load(path: *const c_char, env: SEXP, options: *const rws_read_options) -> SEXP;
 
     /// Write a single object to the file at `path`.
-    pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_options);
-
-    /// As [`rws_write`], with the same flags as [`rws_save_ex`].
-    /// The optional output is set to one once the file is replaced, even
-    /// if a later warning becomes an error.
-    pub fn rws_write_ex(
-        object: SEXP,
-        path: *const c_char,
-        options: *const rws_options,
-        flags: c_uint,
-        committed: *mut c_int,
-    );
+    pub fn rws_write(object: SEXP, path: *const c_char, options: *const rws_write_options);
 
     /// Read an object written by [`rws_write`]. Reject trailing bytes and
     /// a checksum mismatch.
-    pub fn rws_read(path: *const c_char) -> SEXP;
-
-    /// As [`rws_read`], with `flags` zero or [`RWS_NO_UNWRAP`].
-    pub fn rws_read_ex(path: *const c_char, flags: c_uint) -> SEXP;
+    pub fn rws_read(path: *const c_char, options: *const rws_read_options) -> SEXP;
 
     /// Serialize a single object to a raw vector.
-    pub fn rws_serialize(object: SEXP, options: *const rws_options) -> SEXP;
-
-    /// As [`rws_serialize`], with the same flags as [`rws_save_ex`].
-    pub fn rws_serialize_ex(object: SEXP, options: *const rws_options, flags: c_uint) -> SEXP;
+    pub fn rws_serialize(object: SEXP, options: *const rws_write_options) -> SEXP;
 
     /// Reconstruct an object from exactly the bytes produced by [`rws_serialize`].
     /// Their checksum is verified before anything is decoded.
-    pub fn rws_unserialize(data: *const c_void, size: usize) -> SEXP;
-
-    /// As [`rws_unserialize`], with `flags` zero or [`RWS_NO_UNWRAP`].
-    pub fn rws_unserialize_ex(data: *const c_void, size: usize, flags: c_uint) -> SEXP;
+    pub fn rws_unserialize(data: *const c_void, size: usize, options: *const rws_read_options) -> SEXP;
 
     /// Describe the file at `path`, which [`rws_save`] or [`rws_write`]
     /// wrote, in `info`. This reads only the start of the file. It restores
@@ -244,7 +281,8 @@ extern "C-unwind" {
     /// What this reports depends on the file alone, and not on what the
     /// library can read: a file that requires a feature the library lacks
     /// is described like any other, and fails when it is loaded. A file
-    /// that rws did not write, or one in a format version whose header the
-    /// library does not know, is an R error.
+    /// that rws did not write is an `rws_corrupt_error`, and one in a
+    /// format version whose header the library does not know is an
+    /// `rws_unsupported_error`.
     pub fn rws_info(path: *const c_char, info: *mut rws_file_info);
 }

@@ -30,11 +30,11 @@ rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond)
   uint8_t bytes[RWS_VERSION_OFFSET + 1];
   rws_get_bytes(r, bytes, sizeof(bytes));
   if (memcmp(bytes, RWS_MAGIC, RWS_MAGIC_SIZE) != 0)
-    Rf_error("rws: input was not written by rws");
+    rws_raise(RWS_CORRUPT_ERROR, "rws: input was not written by rws");
 
   unsigned version = bytes[RWS_VERSION_OFFSET];
   if (version != RWS_FORMAT_VERSION) {
-    Rf_error(
+    rws_unsupported(
       "rws: input has format version %u, but rws reads only version %u",
       version,
       (unsigned) RWS_FORMAT_VERSION
@@ -57,7 +57,7 @@ rws_header rws_decode_header(rws_reader* r)
   unsigned beyond;
   rws_features features = rws_scan_header(r, &content, &beyond);
   if (beyond != 0) {
-    Rf_error(
+    rws_unsupported(
       "rws: input has format version %u with unsupported features in bitmap byte %u",
       (unsigned) RWS_FORMAT_VERSION,
       beyond
@@ -68,7 +68,7 @@ rws_header rws_decode_header(rws_reader* r)
   rws_features extensions = features & ~UINT64_C(0xff);
   rws_features unknown = features & ~RWS_KNOWN_FEATURES;
   if (unknown) {
-    Rf_error(
+    rws_unsupported(
       "rws: input has format version %u with unsupported extensions 0x%08llx",
       (unsigned) RWS_FORMAT_VERSION,
       (unsigned long long) unknown
@@ -307,7 +307,7 @@ static void read_packing(rws_reader* r, rws_block* b)
         (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
     if (packing->exponent != 0 && !rws_exact_division())
-      Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+      rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
   } else if (packing->n_special > 1) {
     rws_corrupt("invalid packing");
   }

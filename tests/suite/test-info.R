@@ -123,20 +123,24 @@ test_that("rws_info() reads the header and nothing after it", {
 test_that("rws_info() stops for a file that is not one of this format", {
   file <- tempfile()
   on.exit(unlink(file))
-  expect_error(rws_info(file), "cannot open")
+  fails <- function(message, class) {
+    expect_error(rws_info(file), message)
+    expect_identical(class(tryCatch(rws_info(file), error = identity))[1:2], c(class, "rws_error"))
+  }
+  fails("cannot open", "rws_io_error")
 
   saveRDS(1, file)
-  expect_error(rws_info(file), "input was not written by rws")
+  fails("input was not written by rws", "rws_corrupt_error")
   writeBin(raw(), file)
-  expect_error(rws_info(file), "corrupt or truncated")
+  fails("corrupt or truncated", "rws_corrupt_error")
 
   bytes <- rws_serialize(42L, "none")
-  stops <- function(at, value, message) {
+  stops <- function(at, value, message, class = "rws_corrupt_error") {
     bytes[at] <- as.raw(value)
     writeBin(bytes, file)
-    expect_error(rws_info(file), message)
+    fails(message, class)
   }
-  stops(10, 2, "format version 2, but rws reads only version 1")
+  stops(10, 2, "format version 2, but rws reads only version 1", "rws_unsupported_error")
   stops(9, charToRaw("W"), "unknown content type")
   stops(bitmap_end(bytes) + 1L, 5, "invalid writer version")
   stops(writer_end(bytes) + 1L, 0, "invalid encoding name")
@@ -146,7 +150,7 @@ test_that("rws_info() stops for a file that is not one of this format", {
   header <- file_header(bytes)
   for (n in c(4L, 10L, bitmap_end(bytes), writer_end(bytes) - 1L, length(header) - 1L)) {
     writeBin(c(header[seq_len(n)], raw(digest_size)), file)
-    expect_error(rws_info(file), if (n < 8L) "not written by rws" else "unexpected end of input")
+    fails(if (n < 8L) "not written by rws" else "unexpected end of input", "rws_corrupt_error")
   }
 
   expect_error(rws_info(NA_character_), "'file' must be a single string")

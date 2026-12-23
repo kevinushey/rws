@@ -18,9 +18,19 @@
 fn main() {
     // The CMake test links against R. Here it has not even been loaded.
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--early-read")) {
-        unsafe { rws_sys::rws_read(std::ptr::null()) };
+        unsafe { rws_sys::rws_read(std::ptr::null(), std::ptr::null()) };
         return;
     }
+
+    // The library is built from the sources of this crate. R is not loaded.
+    let version = [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ]
+    .iter()
+    .fold(0, |version, part| version * 100 + part.parse::<i32>().unwrap());
+    assert_eq!(unsafe { rws_sys::rws_version() }, version);
 
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .arg("--early-read")
@@ -129,7 +139,8 @@ mod unix {
         let global = *r.global_env;
         let eval = |code: &'static CStr| (r.parse_eval)(code.as_ptr(), global);
         let holds = |code: &'static CStr| (r.as_logical)(eval(code)) == 1;
-        let compressed = rws_options { compress: RWS_COMPRESS_BALANCED, ..Default::default() };
+        let compressed = rws_write_options { compress: RWS_COMPRESS_BALANCED, ..Default::default() };
+        let no_unwrap = rws_read_options { flags: RWS_NO_UNWRAP, ..Default::default() };
 
         // The objects are bound in the global environment, which keeps
         // them from the garbage collector. R_ParseEvalString() takes one
@@ -149,7 +160,7 @@ mod unix {
         let object = eval(c"object");
         let workspace_matches = || {
             let loaded = eval(c"loaded <- new.env()");
-            rws_load(call.path, loaded);
+            rws_load(call.path, loaded, std::ptr::null());
             holds(c"identical(mget(ls(saved), saved), mget(ls(loaded), loaded))")
         };
 
@@ -196,13 +207,13 @@ mod unix {
         if !holds(c"count == 0") {
             return Some("rws_save() evaluated a promise without being asked to");
         }
-        rws_save(pending, call.path, &rws_options { force: 1, ..compressed });
+        rws_save(pending, call.path, &rws_write_options { force: 1, ..compressed });
         if !holds(c"count == 1") {
             return Some("rws_save() did not evaluate a promise with 'force' set");
         }
 
         let object_matches = || {
-            let read = (r.protect)(rws_read(call.path));
+            let read = (r.protect)(rws_read(call.path, std::ptr::null()));
             let same = (r.identical)(object, read, IDENTICAL_FLAGS) != 0;
             (r.unprotect)(1);
             same
@@ -222,23 +233,30 @@ mod unix {
 
         // Alternate the two kinds of file so an unchanged destination
         // cannot pass either check.
-        let mut committed = -1;
-        rws_save_ex(saved, call.path, &compressed, RWS_PACKAGE_WRAPPERS_ONLY, &mut committed);
-        if committed != 1 || !workspace_matches() {
-            return Some("rws_save_ex() did not commit the expected workspace");
+        // a cell, since the library writes to it between the reads here
+        let committed = std::cell::Cell::new(-1);
+        let reporting = |flags| rws_write_options { flags, committed: committed.as_ptr(), ..compressed };
+        rws_save(saved, call.path, &reporting(RWS_PACKAGE_WRAPPERS_ONLY));
+        if committed.get() != 1 || !workspace_matches() {
+            return Some("rws_save() did not commit the expected workspace");
         }
 
-        committed = -1;
-        rws_write_ex(object, call.path, &compressed, RWS_PACKAGE_WRAPPERS_ONLY, &mut committed);
-        if committed != 1 || !object_matches() {
-            return Some("rws_write_ex() did not commit the expected object");
+        committed.set(-1);
+        rws_write(object, call.path, &reporting(RWS_PACKAGE_WRAPPERS_ONLY));
+        if committed.get() != 1 || !object_matches() {
+            return Some("rws_write() did not commit the expected object");
         }
 
         let bytes = (r.protect)(rws_serialize(object, &compressed));
         let size = (r.xlength)(bytes) as usize;
-        let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size));
+        // the format is the tenth byte of a stream
+        let format = if size > 9 { c_int::from(*(r.raw)(bytes).add(9)) } else { -1 };
+        let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size, std::ptr::null()));
         let same = (r.identical)(object, back, IDENTICAL_FLAGS) != 0;
         (r.unprotect)(2);
+        if format != rws_format_version() {
+            return Some("rws_format_version() is not the format that rws_serialize() wrote");
+        }
         if !same {
             return Some("an object is not as it was after rws_serialize() and rws_unserialize()");
         }
@@ -258,27 +276,27 @@ mod unix {
         let packed = eval(c"packed");
         let target = eval(c"target <- new.env()");
         rws_save(sample, call.path, &compressed);
-        rws_load_ex(call.path, target, RWS_NO_UNWRAP);
+        rws_load(call.path, target, &no_unwrap);
         if !holds(c"identical(target$x, packed)") {
-            return Some("rws_load_ex() did not leave the value packed");
+            return Some("rws_load() did not leave the value packed");
         }
-        rws_save_ex(sample, call.path, &compressed, RWS_NO_WRAP, &mut committed);
-        rws_load(call.path, target);
-        if committed != 1 || !holds(c"identical(target$x, reading)") {
-            return Some("rws_save_ex() did not skip the wrapper");
+        rws_save(sample, call.path, &reporting(RWS_NO_WRAP));
+        rws_load(call.path, target, std::ptr::null());
+        if committed.get() != 1 || !holds(c"identical(target$x, reading)") {
+            return Some("rws_save() did not skip the wrapper");
         }
 
         for (flags, expected) in [(0, packed), (RWS_NO_WRAP, reading)] {
-            rws_write_ex(reading, call.path, &compressed, flags, &mut committed);
-            let value = (r.protect)(rws_read_ex(call.path, RWS_NO_UNWRAP));
-            let bytes = (r.protect)(rws_serialize_ex(reading, &compressed, flags));
+            rws_write(reading, call.path, &reporting(flags));
+            let value = (r.protect)(rws_read(call.path, &no_unwrap));
+            let bytes = (r.protect)(rws_serialize(reading, &reporting(flags)));
             let data = (r.raw)(bytes) as *const c_void;
             let size = (r.xlength)(bytes) as usize;
-            let back = (r.protect)(rws_unserialize_ex(data, size, RWS_NO_UNWRAP));
+            let back = (r.protect)(rws_unserialize(data, size, &no_unwrap));
             let same = (r.identical)(value, expected, IDENTICAL_FLAGS) != 0
                 && (r.identical)(back, expected, IDENTICAL_FLAGS) != 0;
             (r.unprotect)(3);
-            if committed != 1 || !same {
+            if committed.get() != 1 || !same {
                 return Some("the single-object wrapper flags did not select the expected value");
             }
         }
@@ -305,7 +323,7 @@ mod unix {
             (RWS_COMPRESS_COMPACT, [0x21, 0x21, 0x21]),
         ];
         for (compress, expected) in modes {
-            let options = rws_options { compress, ..Default::default() };
+            let options = rws_write_options { compress, ..Default::default() };
             for (i, (list, flags)) in lists.iter().zip(expected).enumerate() {
                 if i == 2 {
                     eval(c"Sys.setenv(RWS_DEDUP_PAYLOADS = '1')");

@@ -41,9 +41,10 @@ can read. A file that requires a feature this version lacks, as one
 written by a later version can, is described like any other, and fails
 when it is loaded.
 
-A file that rws did not write is an error. So is a file in a format
-version whose header this version of rws does not know, which the
-error names.
+A file that rws did not write is an \code{rws_corrupt_error}. A file in a
+format version whose header this version of rws does not know is an
+\code{rws_unsupported_error}, which names the version. See "Errors" in
+\code{\link[=rws_save]{rws_save()}}.
 }
 \examples{
 file <- tempfile(fileext = ".rws")

@@ -471,7 +471,7 @@ static void validate(const rws_columns* cols, const transform* p, size_t count, 
       (p->method == LINEAR) != (p->slope != 0))
     rws_corrupt("invalid column transform");
   if (p->exponent && !rws_exact_division())
-    Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
   if (p->method == RADIX || p->method == RADIX_DELTA) {
     if (width != 4 || p->start || p->first || p->second)

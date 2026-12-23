@@ -881,7 +881,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     }
     if (level == -1) {
       if (mode != DECODE && symbol != plain_kinds)
-        Rf_error("rws: internal error: context symbols are not in order of first use");
+        rws_error("rws: internal error: context symbols are not in order of first use");
       symbol = plain_kinds;
     }
 
@@ -2189,5 +2189,5 @@ void rws_context_clustered_ids(uint32_t* ids, size_t count)
       ids[found++] = (uint32_t) id;
   }
   if (found < count)
-    Rf_error("rws: only %d ids have contexts that start in the first 1/256 of a table", (int) found);
+    rws_error("rws: only %d ids have contexts that start in the first 1/256 of a table", (int) found);
 }

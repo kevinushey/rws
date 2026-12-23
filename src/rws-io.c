@@ -5,7 +5,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
@@ -165,7 +164,7 @@ static void open_parent(rws_writer* w)
   int fd = openat(w->directory, prefix ? w->path : ".", mode | O_DIRECTORY | O_CLOEXEC);
   *name = first;
   if (fd < 0)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 
   if (w->directory >= 0)
     close(w->directory);
@@ -187,7 +186,7 @@ static int destination_mode(rws_writer* w, bool resolve)
   struct stat original;
   bool exists = resolve && fstatat(w->directory, w->path, &original, 0) == 0;
   if (resolve && !exists && errno != ENOENT)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 
   for (int links = 0;; links++) {
     if (resolve)
@@ -195,7 +194,7 @@ static int destination_mode(rws_writer* w, bool resolve)
     if (fstatat(w->directory, w->path, &st, AT_SYMLINK_NOFOLLOW) != 0) {
       if (errno == ENOENT && !exists)
         return -1;
-      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+      rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
     }
     if (!resolve || !S_ISLNK(st.st_mode))
       break;
@@ -205,17 +204,17 @@ static int destination_mode(rws_writer* w, bool resolve)
        Its displayed target is not a pathname we can replace. */
     struct statfs fs;
     if (fstatfs(w->directory, &fs) != 0 || fs.f_type == PROC_SUPER_MAGIC)
-      Rf_error("rws: cannot open '%s' for writing through this link", w->requested_path);
+      rws_io_error("rws: cannot open '%s' for writing through this link", w->requested_path);
 #endif
 
     /* Also bound the loop if links change during resolution. */
     if (links == 40)
-      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(ELOOP));
+      rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(ELOOP));
     char target[PATH_MAX];
     ssize_t n = readlinkat(w->directory, w->path, target, sizeof(target));
     if (n <= 0 || (size_t) n == sizeof(target)) {
       int error = n < 0 ? errno : (n == 0 ? ENOENT : ENAMETOOLONG);
-      Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
+      rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
     }
     char* path = malloc((size_t) n + 1);
     if (path == NULL)
@@ -227,13 +226,13 @@ static int destination_mode(rws_writer* w, bool resolve)
   }
 
   if (resolve && (!exists || original.st_dev != st.st_dev || original.st_ino != st.st_ino))
-    Rf_error("rws: cannot open '%s' for writing: destination changed", w->requested_path);
+    rws_io_error("rws: cannot open '%s' for writing: destination changed", w->requested_path);
   if (S_ISDIR(st.st_mode))
     return -1; /* let the rename fail as before */
   if (!S_ISREG(st.st_mode))
-    Rf_error("rws: cannot open '%s' for writing: not a regular file", w->requested_path);
+    rws_io_error("rws: cannot open '%s' for writing: not a regular file", w->requested_path);
   if (!(st.st_mode & 0222) || faccessat(w->directory, w->path, W_OK, 0) != 0)
-    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EACCES));
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EACCES));
   return st.st_mode & 0777;
 }
 #endif
@@ -302,7 +301,7 @@ static void open_temporary_file(rws_writer* w)
   if (fd < 0) {
     int error = errno;
     free(temp);
-    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
   }
 
   w->temp_path = temp;
@@ -318,7 +317,7 @@ static void open_temporary_file(rws_writer* w)
 #else
     close(fd);
 #endif
-    Rf_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
   }
 }
 
@@ -334,7 +333,7 @@ static void set_destination(rws_writer* w, const char* path)
   /* Includes paths relative to the current directory on another drive. */
   w->path = _fullpath(NULL, path, 0);
   if (w->path == NULL)
-    Rf_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
+    rws_io_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
 #else
   w->directory = AT_FDCWD;
   w->path = malloc(size);
@@ -384,7 +383,7 @@ void rws_writer_restart_file(rws_writer* w)
   bool emptied = fseek(w->file, 0, SEEK_SET) == 0 && ftruncate(fileno(w->file), 0) == 0;
 #endif
   if (!emptied)
-    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
   /* without a path, closing leaves the directory open */
   rws_writer file = *w;
@@ -452,7 +451,7 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   }
 
   if (fwrite(data, 1, n, w->file) != n)
-    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
   /* The header is hashed at the end, once its bitmap is final. */
   size_t header = 0;
@@ -472,7 +471,7 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 static void check_result_size(const rws_writer* w, size_t n)
 {
   if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
-    Rf_error("rws: the result is too large for a raw vector");
+    rws_error("rws: the result is too large for a raw vector");
 }
 
 void* rws_writer_scratch(rws_writer* w, size_t n)
@@ -555,33 +554,6 @@ void rws_pins_grow(rws_pins* pins)
 
   pins->added = added;
   pins->capacity = capacity;
-}
-
-void rws_no_memory(const char* format, ...)
-{
-  char message[256];
-  va_list args;
-  va_start(args, format);
-  vsnprintf(message, sizeof(message), format, args);
-  va_end(args);
-
-  static const char* const classes[] = { "rws_memory_error", "error", "condition" };
-  SEXP condition = PROTECT(Rf_allocVector(VECSXP, 2));
-  SEXP names = PROTECT(Rf_allocVector(STRSXP, 2));
-  SEXP class = PROTECT(Rf_allocVector(STRSXP, 3));
-  SET_VECTOR_ELT(condition, 0, Rf_mkString(message));
-  SET_STRING_ELT(names, 0, Rf_mkCharLenCE("message", 7, CE_NATIVE));
-  SET_STRING_ELT(names, 1, Rf_mkCharLenCE("call", 4, CE_NATIVE));
-  for (int i = 0; i < 3; i++)
-    SET_STRING_ELT(class, i, Rf_mkCharLenCE(classes[i], (int) strlen(classes[i]), CE_NATIVE));
-  Rf_setAttrib(condition, R_NamesSymbol, names);
-  Rf_setAttrib(condition, R_ClassSymbol, class);
-
-  SEXP call = PROTECT(Rf_lang2(Rf_install("stop"), condition));
-  Rf_eval(call, R_BaseEnv);
-
-  /* stop() does not return, but the compiler has to be told */
-  Rf_error("%s", message);
 }
 
 /* The list may take up to 4,096 entries, or a sixteenth of the table's slots
@@ -899,14 +871,14 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
   rws_hash_update(w->hash, bytes, sizeof(bytes));
   uint64_t digest = rws_hash_digest(w->hash);
   if (fwrite(&digest, 1, sizeof(digest), w->file) != sizeof(digest))
-    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
   /* Rewrite just the reserved header if anything was added since
      rws_write_header(). */
   if (w->versions || w->flags) {
     if (fseek(w->file, 0, SEEK_SET) != 0 ||
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
-      Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+      rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
   }
 
 #ifndef _WIN32
@@ -914,41 +886,41 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
      destination, including bits that the umask would have removed. */
   int mode = destination_mode(w, false);
   if (mode >= 0 && fchmod(fileno(w->file), (mode_t) mode) != 0)
-    Rf_error("rws: cannot set permissions on '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot set permissions on '%s': %s", w->requested_path, strerror(errno));
 #endif
 
   /* Closing the file writes what it still holds, and is where an error in
      writing that shows. Nothing is moved to 'path' unless it worked. */
   FILE* file = w->file;
   if (fflush(file) != 0)
-    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 #ifdef _WIN32
   if (_commit(_fileno(file)) != 0)
 #else
   if (fsync(fileno(file)) != 0)
 #endif
-    Rf_error("rws: cannot sync '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot sync '%s': %s", w->requested_path, strerror(errno));
   int closed = fclose(file);
   w->file = NULL;
   if (closed != 0)
-    Rf_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
 
 #ifndef _WIN32
   /* Open before replacement, while an error can still leave the old file
      untouched. A later sync failure means the new file is already in place. */
   int directory = open_destination_directory(w);
   if (directory < 0)
-    Rf_error("rws: cannot sync directory of '%s': %s", w->requested_path, strerror(errno));
+    rws_io_error("rws: cannot sync directory of '%s': %s", w->requested_path, strerror(errno));
 #endif
 
 #ifndef _WIN32
   if (!replace_file(w)) {
     close(directory);
-    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
+    rws_io_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
   }
 #else
   if (!replace_file(w))
-    Rf_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
+    rws_io_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
 #endif
 
   /* A directory sync warning can become an error after replacement. */
@@ -1080,19 +1052,25 @@ void rws_writer_close(rws_writer* w)
 
 /* ---- reader ---- */
 
-void rws_corrupt(const char* what)
+/* For a read that failed, and not one that found the end of the file. */
+static RWS_NORETURN void read_failed(void)
 {
-  Rf_error("rws: input is corrupt or truncated (%s)", what);
+  rws_io_error("rws: cannot read the input: %s", strerror(errno));
 }
 
-/* Read what there is of the file before 'limit', up to 'n' bytes. */
-static size_t read_before(rws_reader* r, uint8_t* data, size_t n, uint64_t limit)
+/* Read what there is of the file before 'limit', up to 'n' bytes. A read
+   that fails is an error here, where every byte of a file comes in, so
+   that nothing is made of the bytes it did read. */
+static size_t read_before(rws_reader* r, void* data, size_t n, uint64_t limit)
 {
   uint64_t left = limit > r->offset ? limit - r->offset : 0;
   if (n > left)
     n = (size_t) left;
 
   size_t count = fread(data, 1, n, r->file);
+  if (count < n && ferror(r->file))
+    read_failed();
+
   r->offset += count;
   return count;
 }
@@ -1110,11 +1088,19 @@ void rws_reader_open_file(rws_reader* r, const char* path)
 {
   r->file = fopen(path, "rb");
   if (r->file == NULL)
-    Rf_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
+    rws_io_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
+
+#ifndef _WIN32
+  /* A directory opens, and what a read of it does is up to the file
+     system: an empty one can look like an empty file. */
+  struct stat st;
+  if (fstat(fileno(r->file), &st) == 0 && S_ISDIR(st.st_mode))
+    rws_io_error("rws: cannot open '%s' for reading: %s", path, strerror(EISDIR));
+#endif
 
   setvbuf(r->file, NULL, _IONBF, 0);
   if (!file_size(r->file, &r->raw_size))
-    Rf_error("rws: cannot determine the size of '%s'", path);
+    rws_io_error("rws: cannot determine the size of '%s'", path);
 
   r->input_size = r->raw_size;
 
@@ -1133,8 +1119,6 @@ void rws_reader_open_file(rws_reader* r, const char* path)
   size_t n = read_before(r, r->buffer, RWS_BITMAP_OFFSET, r->raw_size);
   if (n == RWS_BITMAP_OFFSET)
     n += read_before(r, r->buffer + n, r->buffer[RWS_LENGTH_OFFSET], r->raw_size);
-  if (ferror(r->file))
-    rws_corrupt("read error");
 
   memcpy(r->header, r->buffer, n);
   r->header_size = n;
@@ -1203,7 +1187,7 @@ void rws_reader_close(rws_reader* r)
 static void reader_read(rws_reader* r, void* data, size_t n)
 {
   if (read_hashed(r, data, n) != n)
-    rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
+    rws_corrupt("unexpected end of input");
 }
 
 /* ---- reader: blocks ---- */
@@ -1253,9 +1237,6 @@ bool rws_raw_fill(rws_reader* r, size_t n)
     available += count;
   }
   r->raw_end = r->buffer + available;
-
-  if (available < n && ferror(r->file))
-    rws_corrupt("read error");
 
   return available >= n;
 }
@@ -1335,12 +1316,12 @@ void rws_reader_check_end(rws_reader* r)
 
   /* The size of the file was taken when it was opened. */
   uint64_t digest;
-  size_t count = fread(&digest, 1, sizeof(digest), r->file);
-  int byte = count == sizeof(digest) ? fgetc(r->file) : EOF;
-  if (ferror(r->file))
-    rws_corrupt("read error");
-  if (count != sizeof(digest))
+  if (read_before(r, &digest, sizeof(digest), r->raw_size) != sizeof(digest))
     rws_corrupt("unexpected end of input");
+
+  int byte = fgetc(r->file);
+  if (byte == EOF && ferror(r->file))
+    read_failed();
   if (byte != EOF)
     rws_corrupt("trailing data after end marker");
 
@@ -1367,7 +1348,7 @@ void rws_reader_fill(rws_reader* r, size_t n)
   while (available < n) {
     size_t count = read_hashed(r, r->buffer + available, RWS_INPUT_BUFFER_SIZE - available);
     if (count == 0)
-      rws_corrupt(ferror(r->file) ? "read error" : "unexpected end of input");
+      rws_corrupt("unexpected end of input");
 
     available += count;
     r->end = r->buffer + available;

@@ -218,7 +218,7 @@ void rws_lacks_internal(const char* name, rws_use use)
     [RWS_USE_OBJECT_BIT] = "an object bit without a class"
   };
 
-  Rf_error(
+  rws_unsupported(
     "rws: R %d.%d.%d does not have %s, which rws needs for %s",
     rws_r.version >> 16,
     (rws_r.version >> 8) & 0xff,
@@ -466,7 +466,7 @@ static void describe_binding_by_type(SEXP sym, SEXP env, rws_binding* binding)
     }
 
     if (TYPEOF(CAR(cell)) != PROMSXP)
-      Rf_error("rws: internal error: '%s' is not bound to a promise", CHAR(PRINTNAME(sym)));
+      rws_error("rws: internal error: '%s' is not bound to a promise", CHAR(PRINTNAME(sym)));
 
     rws_promise_binding(CAR(cell), binding);
     break;
@@ -621,7 +621,7 @@ static int running_version(void)
   /* a list of one vector of integers, under its class */
   SEXP numbers = TYPEOF(version) == VECSXP && XLENGTH(version) == 1 ? VECTOR_ELT(version, 0) : R_NilValue;
   if (TYPEOF(numbers) != INTSXP || XLENGTH(numbers) < 3)
-    Rf_error("rws: cannot tell which version of R is running");
+    rws_init_error("rws: cannot tell which version of R is running");
 
   const int* n = INTEGER(numbers);
   int result = RWS_R_VERSION(n[0], n[1], n[2]);
@@ -981,7 +981,7 @@ static void finish(const lookup* l, int version)
     fail("rws: R does not have what rws needs of it: %s", l->missing);
 
   if (l->missing[0] != '\0') {
-    Rf_error(
+    rws_init_error(
       "rws: R %d.%d.%d does not have what rws needs of it: %s",
       version >> 16,
       (version >> 8) & 0xff,

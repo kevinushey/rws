@@ -146,24 +146,25 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
   saved <- readBin(file, "raw", file.size(file))
   expect_identical(saved[9:10], c(charToRaw("w"), as.raw(1)))
 
-  reject <- function(bytes, message) {
+  reject <- function(bytes, message, class) {
     writeBin(bytes, file)
     into <- list2env(list(a = 0))
     expect_error(rws_load(file, into), message)
     expect_identical(as.list(into), list(a = 0))
     bytes[9] <- charToRaw("o")
     expect_error(rws_unserialize(bytes), message)
+    expect_identical(class(tryCatch(rws_unserialize(bytes), error = identity))[1:2], c(class, "rws_error"))
   }
 
   # Bit 55 is unassigned. Check longer bitmaps too.
   for (n in c(7L, 8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     message <- if (n == 7L) "format version 1 with unsupported extensions 0x80000000000000" else "unsupported"
-    reject(with_bitmap(saved, bits), message)
+    reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   for (n in 10:14)
-    reject(saved[seq_len(n)], "unexpected end of input")
-  reject(c(saved[1:10], as.raw(255), raw(254)), "unexpected end of input")
+    reject(saved[seq_len(n)], "unexpected end of input", "rws_corrupt_error")
+  reject(c(saved[1:10], as.raw(255), raw(254)), "unexpected end of input", "rws_corrupt_error")
 })
 
 test_that("the extended item escape is distinct from existing tags and terminators", {
