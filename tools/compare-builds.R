@@ -66,6 +66,8 @@
 # The functions live apart from the global environment, where workspaces are
 # built, so that no variable of a workspace can mask them or what they call.
 compare_builds <- new.env(parent = parent.env(globalenv()))
+# is_altrep(), which R has no function for and no build answers
+sys.source(file.path("tests", "suite", "helper.R"), envir = compare_builds)
 sys.source(file.path("tools", "round-trip.R"), envir = compare_builds)
 sys.source(file.path("tools", "packages.R"), envir = compare_builds)
 
@@ -297,12 +299,10 @@ local(envir = compare_builds, {
       write <- function(x, mode) .Call(serialize_address, x, mode, TRUE)
       read <- function(bytes) .Call(unserialize_address, bytes, TRUE)
     }
-    # R has no function for this
-    is_altrep_address <- getNativeSymbolInfo("r_rws_is_altrep", dll)$address
     list(
       serialize = write,
       unserialize = read,
-      is_altrep = function(x) .Call(is_altrep_address, x)
+      is_altrep = is_altrep
     )
   }
 

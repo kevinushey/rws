@@ -92,7 +92,7 @@ expect_roundtrip <- function(x) {
 }
 
 same_object <- function(x, y) {
-  .Call(rws:::r_rws_same_object, x, y)
+  .Call(native_routines()$same_object, x, y)
 }
 
 # Whether two environments hold one promise under 'name', which is asked
@@ -102,11 +102,11 @@ same_promise <- function(name, x, y) {
 }
 
 is_altrep <- function(x) {
-  .Call(rws:::r_rws_is_altrep, x)
+  .Call(native_routines()$is_altrep, x)
 }
 
 altrep_data1 <- function(x) {
-  .Call(rws:::r_rws_altrep_data1, x)
+  .Call(native_routines()$altrep_data1, x)
 }
 
 # Whether 'x' is one of R's compact integer sequences that nothing has
@@ -118,10 +118,15 @@ unexpanded_sequence <- function(x) {
 # An environment that is a user-defined database with no variables: what
 # attach() makes of a table of functions that C code gives it.
 database_env <- function() {
-  attach(.Call(rws:::r_rws_database), name = "rws:database", warn.conflicts = FALSE)
+  attach(.Call(native_routines()$database), name = "rws:database", warn.conflicts = FALSE)
   on.exit(detach("rws:database"))
 
   as.environment("rws:database")
+}
+
+# How often a database of database_env() has been asked for its variables.
+database_listings <- function() {
+  .Call(native_routines()$database_listings)
 }
 
 # Leave the variable 'name' of 'env' with a cell that holds no value, which
@@ -130,54 +135,67 @@ unbind_cell <- function(env, name) {
   invisible(.Call(rws:::r_rws_unbind_cell, env, name))
 }
 
-# The suite's ALTREP classes are in a library of their own, which the
-# package knows nothing of: see suite/altrep-classes.c. What is kept of it
-# here is its routines once it is loaded, or else why it is not: 'skip'
-# where there is nothing to build it with, 'error' where the build failed.
-altrep_library <- new.env(parent = emptyenv())
+# What the tests need of C that takes nothing of rws is in a library of its
+# own, which the package knows nothing of: see suite/helper.c. What is kept
+# of it here is its routines once it is loaded, or else why it is not:
+# 'skip' where there is nothing to build it with, 'error' where the build
+# failed.
+native_library <- new.env(parent = emptyenv())
+
+# Where suite/helper.c is, found as this file is sourced: from tests/, as
+# the suite runs, or from the directory above, as the scripts in tools/ do.
+# A caller can be in another directory by the time it asks for a routine.
+native_source <- file.path(c("suite", file.path("tests", "suite")), "helper.c")
+native_source <- normalizePath(native_source[file.exists(native_source)], winslash = "/")
 
 # The routines of the library, which is built and loaded the first time
 # that a test in this process asks for them.
-altrep_routines <- function() {
-  if (length(ls(altrep_library)) == 0L)
-    load_altrep_library()
+native_routines <- function() {
+  if (length(ls(native_library)) == 0L)
+    load_native_library()
 
-  if (!is.null(altrep_library$skip))
-    skip(altrep_library$skip)
+  # skip() is the harness's: a script in tools/ has none, and stops
+  if (!is.null(native_library$skip) && exists("skip", mode = "function"))
+    skip(native_library$skip)
 
-  if (!is.null(altrep_library$error))
-    stop(altrep_library$error)
+  if (!is.null(native_library$skip))
+    stop(native_library$skip)
 
-  altrep_library$routines
+  if (!is.null(native_library$error))
+    stop(native_library$error)
+
+  native_library$routines
 }
 
 # Builds the library in a directory of its own under the session's
 # temporary one, so that nothing is left where the tests are, and loads it.
-# The working directory is tests/, as it is when the suite runs.
-load_altrep_library <- function() {
-  dir <- tempfile("rws-altrep-")
+load_native_library <- function() {
+  if (length(native_source) != 1L)
+    stop("suite/helper.c was not found from where suite/helper.R was sourced")
+
+  dir <- tempfile("rws-native-")
   dir.create(dir)
-  stopifnot(file.copy(file.path("suite", "altrep-classes.c"), dir))
+  stopifnot(file.copy(native_source, dir))
 
   # make is given these paths, and takes a backslash for an escape
   dir <- normalizePath(dir, winslash = "/")
 
   path <- file.path(dir, paste0("rwstests", .Platform$dynlib.ext))
-  args <- c("CMD", "SHLIB", "-o", shQuote(path), shQuote(file.path(dir, "altrep-classes.c")))
+  args <- c("CMD", "SHLIB", "-o", shQuote(path), shQuote(file.path(dir, "helper.c")))
   output <- suppressWarnings(system2(file.path(R.home("bin"), "R"), args, stdout = TRUE, stderr = TRUE))
 
   if (is.null(attr(output, "status")) && file.exists(path)) {
-    altrep_library$routines <- getDLLRegisteredRoutines(dyn.load(path))$.Call
+    native_library$routines <- getDLLRegisteredRoutines(dyn.load(path))$.Call
     return(invisible())
   }
 
   # An R whose packages were installed from binaries may have nothing to
-  # build with, and the tests that need the classes are skipped. Where
+  # build with, and the tests that need the library are skipped. Where
   # there is a make to run, the build itself failed, and so do they.
   if (nzchar(Sys.which("make")))
-    altrep_library$error <- paste(c("the suite's ALTREP classes were not built:", output), collapse = "\n")
+    native_library$error <- paste(c("the suite's own library was not built:", output), collapse = "\n")
   else
-    altrep_library$skip <- "there is no make to build the suite's ALTREP classes with"
+    native_library$skip <- "there is no make to build the suite's own library with"
 
   invisible()
 }
@@ -186,14 +204,14 @@ load_altrep_library <- function() {
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.
 fresh_state <- function(x) {
-  .Call(altrep_routines()$fresh_state, x)
+  .Call(native_routines()$fresh_state, x)
 }
 
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
 # class sets element 100 of the doubles in 'env$value' to -1.
 changing_state <- function(env) {
-  .Call(altrep_routines()$changing_state, env)
+  .Call(native_routines()$changing_state, env)
 }
 
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
@@ -204,6 +222,16 @@ serialize_collecting <- function(x, compress = FALSE) {
   on.exit(gctorture(old))
 
   rws_serialize(x, compress = compress)
+}
+
+# Whether an interrupt is still noted, and whether R's interrupts are
+# suspended, once a writer that has written 'x' has readied itself for R
+# code while R collects at every allocation: see r_rws_readied_interrupted().
+readied_collecting <- function(x, compress, suspend) {
+  old <- gctorture(TRUE)
+  on.exit(gctorture(old))
+
+  .Call(rws:::r_rws_readied_interrupted, x, compress, suspend)
 }
 
 # The value of 'expr', and the message of each warning it gives, in order.
@@ -243,11 +271,41 @@ global_call <- function(fn, ...) {
 
 # A pairlist cell built directly, for shapes R code cannot otherwise produce.
 cons <- function(car, cdr, call = FALSE) {
-  .Call(rws:::r_rws_cons, car, cdr, call)
+  .Call(native_routines()$cons, car, cdr, call)
+}
+
+# The first value of a pairlist, or NULL for anything else.
+car <- function(x) {
+  .Call(native_routines()$car, x)
 }
 
 cdr <- function(x) {
-  .Call(rws:::r_rws_cdr, x)
+  .Call(native_routines()$cdr, x)
+}
+
+# An external pointer that is not NULL, with the tag and the protected
+# value given.
+new_extptr <- function(tag, prot) {
+  .Call(native_routines()$new_extptr, tag, prot)
+}
+
+extptr_is_null <- function(x) {
+  .Call(native_routines()$extptr_is_null, x)
+}
+
+new_weakref <- function(key, value) {
+  .Call(native_routines()$new_weakref, key, value)
+}
+
+# Has the character vector 'x' hand out its elements as C code asks for
+# them, all at once: an ALTREP one makes them all.
+force_strings <- function(x) {
+  invisible(.Call(native_routines()$force_strings, x))
+}
+
+# An object of type "object" without the S4 bit, as S7 creates.
+bare_object <- function() {
+  .Call(native_routines()$bare_object)
 }
 
 # A closure whose environment holds 'value' as a forced promise.
@@ -624,10 +682,10 @@ locale_of_another_encoding <- function() {
   found
 }
 
-# Change the locale as C code does, without R: see r_rws_c_setlocale() in
-# src/init.c. Returns whether there is such a locale.
+# Change the locale as C code does, without R: see c_setlocale() in
+# suite/helper.c. Returns whether there is such a locale.
 c_setlocale <- function(name) {
-  .Call(rws:::r_rws_c_setlocale, name)
+  .Call(native_routines()$c_setlocale, name)
 }
 
 # Whether the locale that c_setlocale() sets is the one that R reads, shown

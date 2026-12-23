@@ -1,0 +1,358 @@
+/*
+ * What the tests need of C that takes R's API and nothing of rws, in a
+ * library of their own that helper.R builds and loads when a test first
+ * asks for one of its routines. The package's library has none of it.
+ *
+ * R looks for the ALTREP class that a stream names under the package that
+ * the stream names with it, and loads that package to find it. A class that
+ * the package registered would have its Unserialize method run on what any
+ * R with the package installed reads. The classes here are registered under
+ * a name that no package can have, so that only a process that has loaded
+ * this library finds them.
+ */
+
+/* Rinternals.h otherwise makes cons() below another name for Rf_cons(). */
+#define R_NO_REMAP
+
+#include <locale.h>
+
+#include <Rinternals.h>
+#include <Rversion.h>
+#include <R_ext/Altrep.h>
+#include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
+
+#define CLASS_PACKAGE "rws tests"
+
+/* An environment without a parent or a hash table. */
+static SEXP new_frame(void)
+{
+#if R_VERSION >= R_Version(4, 1, 0)
+  return R_NewEnv(R_EmptyEnv, FALSE, 0);
+#else
+  SEXP call = PROTECT(Rf_lang3(Rf_install("new.env"), Rf_ScalarLogical(FALSE), R_EmptyEnv));
+  SEXP env = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+
+  return env;
+#endif
+}
+
+/* The variable 'value' in the frame of 'env', which holds it. */
+static SEXP value_in(SEXP env)
+{
+  SEXP call = PROTECT(Rf_lang3(R_DollarSymbol, env, Rf_install("value")));
+  SEXP value = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+
+  return value;
+}
+
+/*
+ * An ALTREP integer vector that has R's serialization write an environment
+ * with a copy of its elements in it. Both are made each time they are asked
+ * for, and nothing refers to them once they have been written.
+ */
+static R_altrep_class_t fresh_state_class;
+
+static SEXP fresh_state_serialized_state(SEXP x)
+{
+  SEXP env = PROTECT(new_frame());
+  SEXP value = PROTECT(Rf_duplicate(R_altrep_data1(x)));
+  Rf_defineVar(Rf_install("value"), value, env);
+  UNPROTECT(2);
+
+  return env;
+}
+
+static SEXP fresh_state_unserialize(SEXP class, SEXP state)
+{
+  return R_new_altrep(fresh_state_class, value_in(state), R_NilValue);
+}
+
+static R_xlen_t fresh_state_length(SEXP x)
+{
+  return XLENGTH(R_altrep_data1(x));
+}
+
+static void* fresh_state_dataptr(SEXP x, Rboolean writeable)
+{
+  return INTEGER(R_altrep_data1(x));
+}
+
+static const void* fresh_state_dataptr_or_null(SEXP x)
+{
+  return INTEGER(R_altrep_data1(x));
+}
+
+static int fresh_state_elt(SEXP x, R_xlen_t i)
+{
+  return INTEGER(R_altrep_data1(x))[i];
+}
+
+static void init_fresh_state_class(DllInfo* dll)
+{
+  fresh_state_class = R_make_altinteger_class("fresh_state", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Serialized_state_method(fresh_state_class, fresh_state_serialized_state);
+  R_set_altrep_Unserialize_method(fresh_state_class, fresh_state_unserialize);
+  R_set_altrep_Length_method(fresh_state_class, fresh_state_length);
+  R_set_altvec_Dataptr_method(fresh_state_class, fresh_state_dataptr);
+  R_set_altvec_Dataptr_or_null_method(fresh_state_class, fresh_state_dataptr_or_null);
+  R_set_altinteger_Elt_method(fresh_state_class, fresh_state_elt);
+}
+
+static SEXP fresh_state(SEXP x)
+{
+  if (TYPEOF(x) != INTSXP)
+    Rf_error("'x' must be an integer vector");
+
+  return R_new_altrep(fresh_state_class, x, R_NilValue);
+}
+
+/*
+ * An ALTREP integer vector of no elements whose state is an environment.
+ * Its Unserialize method sets element 100 of the doubles in the variable
+ * 'value' to -1: what a package's method could do to a vector that a load
+ * has made and hands to it.
+ */
+static R_altrep_class_t changing_state_class;
+
+static SEXP changing_state_serialized_state(SEXP x)
+{
+  return R_altrep_data1(x);
+}
+
+static SEXP changing_state_unserialize(SEXP class, SEXP state)
+{
+  SEXP value = value_in(state);
+  if (TYPEOF(value) != REALSXP || XLENGTH(value) < 100)
+    Rf_error("'value' must be at least 100 doubles");
+
+  REAL(value)[99] = -1;
+
+  return R_new_altrep(changing_state_class, state, R_NilValue);
+}
+
+static R_xlen_t changing_state_length(SEXP x)
+{
+  return 0;
+}
+
+static void* changing_state_dataptr(SEXP x, Rboolean writeable)
+{
+  static int none;
+  return &none;
+}
+
+static void init_changing_state_class(DllInfo* dll)
+{
+  changing_state_class = R_make_altinteger_class("changing_state", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Serialized_state_method(changing_state_class, changing_state_serialized_state);
+  R_set_altrep_Unserialize_method(changing_state_class, changing_state_unserialize);
+  R_set_altrep_Length_method(changing_state_class, changing_state_length);
+  R_set_altvec_Dataptr_method(changing_state_class, changing_state_dataptr);
+}
+
+static SEXP changing_state(SEXP env)
+{
+  if (TYPEOF(env) != ENVSXP)
+    Rf_error("'env' must be an environment");
+
+  return R_new_altrep(changing_state_class, env, R_NilValue);
+}
+
+/* ---- objects that R code cannot make, or cannot tell apart ---- */
+
+static SEXP same_object(SEXP x, SEXP y)
+{
+  return Rf_ScalarLogical(x == y);
+}
+
+static SEXP is_altrep(SEXP x)
+{
+  return Rf_ScalarLogical(ALTREP(x));
+}
+
+static SEXP altrep_data1(SEXP x)
+{
+  return ALTREP(x) ? R_altrep_data1(x) : R_NilValue;
+}
+
+static SEXP new_extptr(SEXP tag, SEXP prot)
+{
+  static int target;
+  return R_MakeExternalPtr(&target, tag, prot);
+}
+
+static SEXP extptr_is_null(SEXP x)
+{
+  return Rf_ScalarLogical(R_ExternalPtrAddr(x) == NULL);
+}
+
+static SEXP new_weakref(SEXP key, SEXP value)
+{
+  return R_MakeWeakRef(key, value, R_NilValue, FALSE);
+}
+
+static SEXP cons(SEXP car, SEXP cdr, SEXP call)
+{
+  return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
+}
+
+static SEXP car(SEXP x)
+{
+  return TYPEOF(x) == LISTSXP ? CAR(x) : R_NilValue;
+}
+
+static SEXP cdr(SEXP x)
+{
+  return CDR(x);
+}
+
+static SEXP force_strings(SEXP x)
+{
+  if (TYPEOF(x) != STRSXP)
+    Rf_error("'x' must be a character vector");
+
+  (void) DATAPTR_RO(x);
+  return R_NilValue;
+}
+
+/* An object of type "object" without the S4 bit, as S7 creates. */
+static SEXP bare_object(void)
+{
+  return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
+}
+
+/* ---- a user-defined database ---- */
+
+/*
+ * R's R_ObjectTable, the functions that find the variables of a
+ * user-defined database. R_ext/Callbacks.h declares it up to R 4.5, and
+ * R_ext/ObjectTable.h does from then on.
+ */
+typedef struct database_table database_table;
+struct database_table {
+  int type;
+  char** cached_names;
+  Rboolean active;
+  Rboolean (*exists)(const char* name, Rboolean* can_cache, database_table* table);
+  SEXP (*get)(const char* name, Rboolean* can_cache, database_table* table);
+  int (*remove)(const char* name, database_table* table);
+  SEXP (*assign)(const char* name, SEXP value, database_table* table);
+  SEXP (*objects)(database_table* table);
+  Rboolean (*can_cache)(const char* name, database_table* table);
+  void (*on_detach)(database_table* table);
+  void (*on_attach)(database_table* table);
+  void* private_data;
+};
+
+static Rboolean database_exists(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return FALSE;
+}
+
+static SEXP database_get(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return R_UnboundValue;
+}
+
+static int database_remove(const char* name, database_table* table)
+{
+  return 0;
+}
+
+static SEXP database_assign(const char* name, SEXP value, database_table* table)
+{
+  return value;
+}
+
+/* How often the database was asked for its variables, which attach() and
+   detach() do, and a save that is refused does not. */
+static int listings;
+
+static SEXP database_objects(database_table* table)
+{
+  listings++;
+  return Rf_allocVector(STRSXP, 0);
+}
+
+static SEXP database_listings(void)
+{
+  return Rf_ScalarInteger(listings);
+}
+
+static Rboolean database_can_cache(const char* name, database_table* table)
+{
+  return FALSE;
+}
+
+/* What attach() makes a user-defined database of: one with no variables. */
+static SEXP database(void)
+{
+  static database_table table = {
+    0,
+    NULL,
+    TRUE,
+    database_exists,
+    database_get,
+    database_remove,
+    database_assign,
+    database_objects,
+    database_can_cache,
+    NULL,
+    NULL,
+    NULL
+  };
+
+  SEXP pointer = PROTECT(R_MakeExternalPtr(&table, R_NilValue, R_NilValue));
+  Rf_setAttrib(pointer, R_ClassSymbol, Rf_mkString("UserDefinedDatabase"));
+  UNPROTECT(1);
+  return pointer;
+}
+
+/* ---- the locale ---- */
+
+/*
+ * Change the locale that says what characters are the way a C library or
+ * a program that embeds R does: R is not told, and goes by the locale
+ * before until Sys.setlocale() is next called. Returns whether there is
+ * such a locale.
+ */
+static SEXP c_setlocale(SEXP name)
+{
+  return Rf_ScalarLogical(setlocale(LC_CTYPE, CHAR(STRING_ELT(name, 0))) != NULL);
+}
+
+static const R_CallMethodDef call_methods[] = {
+  { "fresh_state", (DL_FUNC) &fresh_state, 1 },
+  { "changing_state", (DL_FUNC) &changing_state, 1 },
+  { "same_object", (DL_FUNC) &same_object, 2 },
+  { "is_altrep", (DL_FUNC) &is_altrep, 1 },
+  { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },
+  { "new_extptr", (DL_FUNC) &new_extptr, 2 },
+  { "extptr_is_null", (DL_FUNC) &extptr_is_null, 1 },
+  { "new_weakref", (DL_FUNC) &new_weakref, 2 },
+  { "cons", (DL_FUNC) &cons, 3 },
+  { "car", (DL_FUNC) &car, 1 },
+  { "cdr", (DL_FUNC) &cdr, 1 },
+  { "force_strings", (DL_FUNC) &force_strings, 1 },
+  { "bare_object", (DL_FUNC) &bare_object, 0 },
+  { "database", (DL_FUNC) &database, 0 },
+  { "database_listings", (DL_FUNC) &database_listings, 0 },
+  { "c_setlocale", (DL_FUNC) &c_setlocale, 1 },
+  { NULL, NULL, 0 }
+};
+
+/* What R looks up by the name of the library when it loads it, whatever
+   the compiler was told to hide: helper.R builds this file as 'rwstests'. */
+attribute_visible void R_init_rwstests(DllInfo* dll)
+{
+  R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
+  R_useDynamicSymbols(dll, FALSE);
+
+  init_fresh_state_class(dll);
+  init_changing_state_class(dll);
+}

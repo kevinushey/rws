@@ -548,16 +548,21 @@ can take more bits. **Wide matrices** of at least two rows and
 this sets bit 40 as well
 ([matrix-rows.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-rows.md)).
 
-**Replayed QR matrices** store the QR matrix of an `lm()` or `glm()` fit
-as the model matrix it was computed from, a scalar for each step of the
-computation and the first rows of the result. The reader runs the steps
-again and gets the same bits. A hash of the whole matrix follows, and a
-reader whose arithmetic gives any other bits refuses the file. The
-model matrix is mostly indicators, whole numbers and decimals, which
-pack far below the 8 bytes that an element of the QR matrix takes. On
-the flight analysis in the benchmark, the QR matrix of the larger model
-went from 11.4 MB to 0.9 MB. The trial can take many times as long as
-the factorization did, and ends when the save is interrupted
+**Replayed QR matrices** take advantage of the simple values in the
+model matrix of an `lm()` or `glm()` fit. Indicators, whole numbers
+and short decimals can take far less than the 8 bytes per QR entry.
+In the flight benchmark, replay reduced the size of the larger model's
+QR matrix from 11.4 MB to 0.9 MB.
+
+The writer stores the first rows of the QR matrix. For each column
+it can replay, it stores the corresponding column of the model matrix,
+a multiplier for each step and any corrections. The file also records
+[how to round each step](https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer)
+so the reader can reproduce the same bits on another computer. After
+applying the corrections, the reader checks the entire matrix against
+a checksum of the original and stops with an error on a mismatch.
+Finding the multipliers can take many times as long as the original
+factorization. Interrupting the save ends the search
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
 
 ## Measuring an encoding on your own data

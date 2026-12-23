@@ -1505,6 +1505,27 @@ test_that("a write takes an interrupt that a front end notes once, and goes on i
   }
 })
 
+test_that("a collection while the writer readies itself for R code leaves an interrupt noted", {
+  # R takes an interrupt that is noted when a collection ends, and to ready
+  # itself the writer allocates. A handler would run before the writer is
+  # ready for it, and again when the writer takes the interrupt it saw.
+  x <- list(sample.int(100L), letters)
+  taken <- 0
+  resume <- function(condition) {
+    taken <<- taken + 1
+    invokeRestart("resume")
+  }
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    for (suspend in c(FALSE, TRUE)) {
+      # the interrupt is still noted, and R holds interrupts off as before
+      result <- withCallingHandlers(readied_collecting(x, mode, suspend), interrupt = resume)
+      expect_identical(result, c(TRUE, suspend))
+    }
+  }
+  expect_identical(taken, 0)
+})
+
 test_that("a time limit takes effect once a compressed write is done", {
   workspace <- long_workspace()
   file <- tempfile(fileext = ".rws")

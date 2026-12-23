@@ -1,0 +1,65 @@
+R's closing of the converters that unserialize() opens, when an error
+unwinds out of it, from R's trunk (r90648, R bug 19161). R 4.6.2 closes
+them only when unserialize() returns: a string in the encoding of the
+session that wrote it gets a converter, and an error in what follows
+leaves it open, which the fuzzer reports as a leak in iconv_open().
+unserialize-converters.rws is such an input, altrep-serialized-state.rws
+with a class name that is not marked as ASCII. A leak among the inputs
+that the fuzzer starts from is reported when it exits, against no input,
+so this one is here to say what the patch is for. Drop both once the R
+in Dockerfile has the fix.
+
+--- a/src/main/serialize.c
++++ b/src/main/serialize.c
+@@ -2249,6 +2249,22 @@
+     *v = packed / 65536; packed = packed % 65536;
+     *p = packed / 256; packed = packed % 256;
+     *s = packed;
++}
++
++/* ReadChar opens iconv descriptors lazily and caches them in the stream;
++   close them both when unserialization finishes and when an error unwinds
++   out of it */
++static void CloseInStreamConverters(void *data)
++{
++    R_inpstream_t stream = data;
++    if (stream->nat2nat_obj && stream->nat2nat_obj != (void *)-1) {
++	Riconv_close(stream->nat2nat_obj);
++	stream->nat2nat_obj = NULL;
++    }
++    if (stream->nat2utf8_obj && stream->nat2utf8_obj != (void *)-1) {
++	Riconv_close(stream->nat2utf8_obj);
++	stream->nat2utf8_obj = NULL;
++    }
+ }
+ 
+ SEXP R_Unserialize(R_inpstream_t stream)
+@@ -2291,18 +2307,17 @@
+ 
+     /* Read the actual object back */
+     PROTECT(ref_table = MakeReadRefTable());
+-    obj =  ReadItem(ref_table, stream);
+ 
+-    if (version == 3) {
+-	if (stream->nat2nat_obj && stream->nat2nat_obj != (void *)-1) {
+-	    Riconv_close(stream->nat2nat_obj);
+-	    stream->nat2nat_obj = NULL;
+-	}
+-	if (stream->nat2utf8_obj && stream->nat2utf8_obj != (void *)-1) {
+-	    Riconv_close(stream->nat2utf8_obj);
+-	    stream->nat2utf8_obj = NULL;
+-	}
+-    }
++    RCNTXT cntxt;
++    begincontext(&cntxt, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
++		 R_NilValue, R_NilValue);
++    cntxt.cend = &CloseInStreamConverters;
++    cntxt.cenddata = stream;
++
++    obj = ReadItem(ref_table, stream);
++
++    endcontext(&cntxt);
++    CloseInStreamConverters(stream);
+     UNPROTECT(1);
+ 
+     return obj;
