@@ -182,6 +182,58 @@ test_that("a file is read on from where it was compared with its digest", {
   }
 })
 
+test_that("a file cut short before it is compared with its digest is rejected", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  cut <- 0L
+  cutting <- function(value) {
+    if (cut > 0L)
+      writeBin(head(bytes, -cut), file)
+
+    structure(list(value = value), class = "rws_cutting")
+  }
+  set_wrapper("rws_cutting", function(x) x$value, cutting)
+
+  unwrapped <- 0L
+  counting <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_counted")
+  }
+  set_wrapper("rws_counted", function(x) x$value, counting)
+
+  # The first method runs before the comparison, which the sequence asks
+  # for, and the second one after it. What is cut is the end of the digest,
+  # or of a vector that the reader has not read yet.
+  set.seed(621)
+  x <- list(
+    structure(list(value = 1), class = "rws_cutting"),
+    1:10,
+    structure(list(value = 2), class = "rws_counted"),
+    runif(1e5)
+  )
+  for (mode in c("none", "balanced")) {
+    rws_write(x, file, mode)
+    bytes <- readBin(file, "raw", file.size(file))
+    # the reader has at most 256 KiB of the file when the first method runs
+    expect_gt(length(bytes), 2^18 + 2000L)
+
+    for (n in c(0L, 1L, 1000L)) {
+      writeBin(bytes, file)
+      cut <- n
+      unwrapped <- 0L
+      if (n == 0L) {
+        expect_identical(rws_read(file), x)
+      } else {
+        condition <- tryCatch(rws_read(file), error = identity)
+        expect_true(inherits(condition, "rws_corrupt_error"))
+        expect_match(conditionMessage(condition), "unexpected end")
+      }
+      expect_identical(unwrapped, as.integer(n == 0L))
+    }
+  }
+})
+
 test_that("a damaged raw vector is rejected before any unwrap callback runs", {
   unwrapped <- 0L
   unwrap <- function(value) {

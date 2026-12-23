@@ -83,18 +83,22 @@ test_that("a string with a zero byte in it is an rws_corrupt_error", {
   on.exit(unlink(file))
   corrupt <- classes_of("rws_corrupt_error")
 
-  # R has no such string, and its error for one has no class of rws's.
+  # R has no such string, and its error for one has no class of rws's. The
+  # reader looks at eight bytes at a time, and then at what is left.
+  strings <- list(c("short", 2L), c("a string", 2L), c("a longer string", 6L), c("a longer string", 13L))
   for (mode in c("none", "balanced")) {
-    bytes <- rws_serialize("a string", mode)
-    at <- grepRaw("a string", bytes, fixed = TRUE)
-    expect_length(at, 1L)
-    bytes[at + 1L] <- as.raw(0)
-    bytes <- redigest(bytes)
+    for (string in strings) {
+      bytes <- rws_serialize(string[[1]], mode)
+      at <- grepRaw(string[[1]], bytes, fixed = TRUE)
+      expect_length(at, 1L)
+      bytes[at + as.integer(string[[2]]) - 1L] <- as.raw(0)
+      bytes <- redigest(bytes)
 
-    expect_identical(error_classes(rws_unserialize(bytes)), corrupt)
-    expect_error(rws_unserialize(bytes), "zero byte in a string")
-    writeBin(bytes, file)
-    expect_identical(error_classes(rws_read(file)), corrupt)
+      expect_identical(error_classes(rws_unserialize(bytes)), corrupt)
+      expect_error(rws_unserialize(bytes), "zero byte in a string")
+      writeBin(bytes, file)
+      expect_identical(error_classes(rws_read(file)), corrupt)
+    }
   }
 })
 
