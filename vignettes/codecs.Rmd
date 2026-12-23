@@ -672,13 +672,16 @@ For example, if a step says to add twice the earlier column, a row
 holding 5 with an earlier value of 3 becomes `5 + 2 × 3 = 11`.
 
 rws tries to recover the inputs and multipliers. It keeps the top
-rows of the result, the information needed to repeat the arithmetic
-and any corrections needed to recover the exact bits. It can store
-a column directly when replaying it would cost too much. The reader
-can then reconstruct the matrix without fitting the model again. A
-checksum of the original matrix tells it whether it got the same bits.
+rows of the QR matrix and uses the inputs and multipliers to rebuild
+the rest. It compares each entry with the original and records any
+corrections. If a column needs too many corrections, rws stores it
+directly.
+
+The reader can then reconstruct the matrix without fitting the model
+again. It checks the result against a checksum of the original matrix.
 [Reading a file on another computer](https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer)
-explains why it does, whichever processor and libraries it runs on.
+explains how rws recovers the same bits even when the two computers
+use different linear algebra libraries.
 
 On the flight analysis described in
 [Encodings and what they save](https://kevinushey.github.io/rws/articles/encodings.html#whole-vectors),
