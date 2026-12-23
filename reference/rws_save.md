@@ -11,10 +11,11 @@ rws_save(
   file = "workspace.rws",
   envir = globalenv(),
   compress = TRUE,
-  force = TRUE
+  force = TRUE,
+  wrap = TRUE
 )
 
-rws_load(file = "workspace.rws", envir = globalenv())
+rws_load(file = "workspace.rws", envir = globalenv(), unwrap = TRUE)
 ```
 
 ## Arguments
@@ -41,6 +42,16 @@ rws_load(file = "workspace.rws", envir = globalenv())
 
   Whether to evaluate the promises bound in `envir` before saving them.
   See Promises and active bindings.
+
+- wrap:
+
+  Whether to call class-specific `wrap` methods when writing. See
+  Class-specific serialization.
+
+- unwrap:
+
+  Whether to call `unwrap` methods when reading. Set to `FALSE` to leave
+  wrapped objects in their packed form.
 
 ## Value
 
@@ -117,15 +128,68 @@ assigning anything.
 
 ## Class-specific serialization
 
-rws automatically wraps terra rasters, vectors, extents, raster datasets
-and collections. Save raster layer units and custom R attributes
-separately if you need them, as terra can omit them when packing the
-raster. Without a wrapper, external pointers are restored as null
-pointers. See
-[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-for details and how to supply methods for other classes. Reading a
-wrapped object can load a package and run its method. Only read files
-and raw vectors you trust.
+A wrapper has two methods. `wrap` converts an object to data that rws
+can save. `unwrap` rebuilds the object on read. Without a wrapper,
+external pointers come back as null pointers. Packages can declare
+wrappers for their classes. See
+[rws_wrappers](https://kevinushey.github.io/rws/reference/rws_wrappers.md)
+to supply your own.
+
+By default, rws wraps terra rasters, vectors, extents, raster datasets
+and collections when the terra namespace is loaded. Save raster layer
+units and custom R attributes separately if you need them, as terra can
+omit them when packing the raster.
+
+Set `wrap = FALSE` to skip all wrappers for one write, including
+built-in wrappers. This can lose data behind external pointers. Objects
+written this way are read back without calling `unwrap`.
+
+Set `unwrap = FALSE` to inspect the values returned by `wrap`, including
+nested values. rws skips method lookup without warning. If R needs the
+original object, for example as a function's enclosing environment, the
+read stops before assigning any workspace bindings.
+
+Even with `unwrap = FALSE`, reading other parts of the data can load
+packages and run code. Only read files and raw vectors you trust.
+
+## When a wrapper fails
+
+- If `wrap` fails, `rws_save()` saves the object without its wrapper.
+  Data behind an external pointer can be lost. Fix the problem and save
+  again while you still have the original object.
+
+- If `unwrap` is missing or fails, `rws_load()` usually leaves the
+  object wrapped. You get the value returned by `wrap`. Keep the
+  original file. Saving again writes the packed value as an ordinary
+  object. Once the method is available, reload the original file or call
+  the method yourself, for example with
+  [`terra::unwrap()`](https://rspatial.github.io/terra/reference/wrap.html).
+
+In both cases rws warns after saving the file or assigning the bindings.
+The warning names the variable and the object's class. With
+`options(warn = 2)`, the warning becomes an error after the save or load
+has taken effect.
+
+The single-object functions
+[`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md),
+[`rws_read()`](https://kevinushey.github.io/rws/reference/rws_write.md),
+[`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+and
+[`rws_unserialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
+stop on wrapper errors.
+
+If one wrapped object contains another, `rws_load()` tries to unwrap
+each object independently. If the inner method fails, the outer `unwrap`
+receives the inner object in its packed form. If the outer method also
+fails, both objects stay packed and rws warns about each.
+
+Some parts of a workspace require the original object. These include the
+environment of a function or promise, the parent of an environment, the
+function of an active binding, a function's formal arguments and
+references that R's own serializer writes for compiled code and some
+ALTREP vectors. If rws cannot unwrap such an object, `rws_load()` stops
+before assigning any bindings. The error names the variable and class.
+Once the wrapper works, reload the original file.
 
 ## What is not kept
 
@@ -171,8 +235,9 @@ stream.
 `rws_load()` reads the whole file before it assigns anything to `envir`,
 and then checks that it can assign every binding. If reading or a check
 fails, `envir` is left as it was. Reading can still load packages and
-run the methods of registered wrappers, and what they do is not undone.
-Those methods see `envir` as it was before the load.
+run wrapper methods. The methods see `envir` as it was before the load,
+and rws cannot undo their side effects. See "When a wrapper fails"
+above.
 
 After the checks, two things can still stop the assignments partway and
 leave the bindings assigned before the error. One is running out of
@@ -216,9 +281,8 @@ Compression needs some memory of its own. If rws fails to allocate it,
 `rws_save()` and
 [`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)
 start again without compression, with the same file as their
-destination, and warn once the file is in place. Methods registered with
-[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-can then run twice.
+destination, and warn once the file is in place. A wrapper's `wrap`
+method can then run twice.
 [`rws_serialize()`](https://kevinushey.github.io/rws/reference/rws_write.md)
 does not start again. Zstandard can also lack memory for a block, which
 is then stored as it is, without a warning.
@@ -236,8 +300,7 @@ written by rws 0.3.0 or a later release, in any compression mode, will
 be readable by every release after the one that wrote them. This covers
 restored values and documented sharing and binding behavior on supported
 platforms. Objects that rely on R's own serialization, packages or
-registered wrappers still require compatible versions of those
-dependencies.
+wrappers still require compatible versions of those dependencies.
 
 The guarantee excludes development builds. A build older than 0.3.0
 wrote a format that this one may not read: files and raw vectors from
@@ -327,12 +390,11 @@ history. In both modes, derived columns and selections can use another
 72 MiB, or up to 152 MiB when loading a file that refers beyond the
 first 24 MiB of a vector. rws copies this extra history only when other
 code could change the vectors it refers to. A save copies it only for
-columns written before it runs other code, such as a method registered
-with
-[`rws_register_wrapper()`](https://kevinushey.github.io/rws/reference/rws_register_wrapper.md)
-or R's own serialization of a compiled function. A load copies it only
-from where it first gives something it has read to other code, such as
-an unwrap method or R's own unserialization of an object that refers to
+columns written before it runs other code, such as a
+[wrapper](https://kevinushey.github.io/rws/reference/rws_wrappers.md) or
+R's own serialization of a compiled function. A load copies it only from
+where it first gives something it has read to other code, such as an
+`unwrap` method or R's own unserialization of an object that refers to
 others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns

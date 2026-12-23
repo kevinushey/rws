@@ -345,6 +345,61 @@ environment contains the function itself? For a shared closure, a marker
 after these three items tells the reader whether the recursive visit
 already created the closure. If so, the marker supplies its ID and the
 two paths lead to the same function.</p>
+<div class="section level3">
+<h3 id="when-a-wrapper-fails">When a wrapper fails<a class="anchor" aria-label="anchor" href="#when-a-wrapper-fails"></a>
+</h3>
+<p>Suppose a workspace contains a model and a terra raster. If terra is
+missing when you load the file, you can still use the model. The reader
+leaves the raster in its packed form, so you can unpack it later. If
+terra failed to pack the raster in the first place, the writer saved it
+without a wrapper and the file may lack the cell values. In either case,
+rws warns about the raster after writing the file or assigning the
+bindings. The single-object functions stop on wrapper errors.</p>
+<p>For each wrapped object, the writer records the class, a package name
+and the value returned by <code>wrap</code>. The package name tells the
+reader where to find <code>unwrap</code>.</p>
+<ul>
+<li>An empty name selects the <code>rws</code> option in the current
+session.</li>
+<li>For a built-in terra wrapper, the writer records <code>"rws"</code>
+and the reader calls <code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::unwrap()</a></code> directly.</li>
+<li>For a package declaration, the reader loads the named namespace if
+needed and looks up the class in its <code>.rws$wrappers</code>
+list.</li>
+</ul>
+<p>The reader never tries a different source if the method is missing.
+Two wrappers for the same class may store different data.</p>
+<p>The reader normally calls <code>unwrap</code> and gives the result an
+ID. If it can’t find or run the method, it gives that ID to the saved
+value and records the failure against the ID. All references to the
+object then share the same value. Two wrappers can both return
+<code>NULL</code>, so the value alone can’t identify which object
+failed.</p>
+<p>With <code>unwrap = FALSE</code>, the reader skips method lookup
+altogether. It gives the ID to the packed value and records the class
+against that ID without issuing a warning. With
+<code>wrap = FALSE</code>, the writer skips wrapper discovery and writes
+ordinary objects, so the reader has no methods to look up.</p>
+<p>By default, the reader tries each <code>unwrap</code> independently.
+Suppose the outer object’s saved data includes a list and one of its
+elements fails to unwrap. The outer method receives the list with that
+element still packed. It gets the same input if another variable shares
+the list and the reader has already restored that variable. If the outer
+method also fails, the reader records both failures.</p>
+<p>A variable or list element can hold a packed value. A function needs
+its original enclosing environment. Even if the wrapper saved the
+environment as another environment, using it could make the function
+find different variables and silently change its result. If the reader
+encounters a still-packed object’s ID in this position,
+<code><a href="../reference/rws_save.html">rws_load()</a></code> stops before assigning any bindings. The error
+names the variable, the class and the role the object plays.</p>
+<p>The same check applies to a promise’s environment, an environment’s
+parent, the function of an active binding, a function’s formal arguments
+and references from R’s own serialization of compiled code or an ALTREP
+vector. When R’s serializer writes the attributes of an ALTREP vector,
+the file doesn’t distinguish references in those attributes from
+references in the vector’s private state. Both get the same check.</p>
+</div>
 </div>
 <div class="section level2">
 <h2 id="relying-on-rs-internals">Relying on R’s internals<a class="anchor" aria-label="anchor" href="#relying-on-rs-internals"></a>
@@ -937,7 +992,7 @@ the bytes and checks every candidate until it finds a match.</p>
 <p>All three modes skip the search inside a <code>data.table</code>,
 where columns can change by reference. A column extracted from a table
 can look like an ordinary vector. Before inspecting ALTREP metadata such
-as a class or namespace spec, calling a registered wrapper, invoking R’s
+as a class or namespace spec, calling a class wrapper, invoking R’s
 serializer or handling an interrupt, the writer copies any candidates it
 still borrows. It can then compare against their original bytes even if
 the callback changes a vector. It also copies the keys of derived

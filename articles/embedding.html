@@ -83,23 +83,38 @@ reconstruction.</p>
 <div class="section level2">
 <h2 id="objects-from-r-packages">Objects from R packages<a class="anchor" aria-label="anchor" href="#objects-from-r-packages"></a>
 </h2>
-<p>Before saving an object that needs a serialization wrapper, load the
-rws R package and register the wrapper in the embedded R session. If
-another package registers it, load that package too. For example, to use
-the built-in wrapper for a terra <code>SpatRaster</code>, run these
-calls in R before the first save from C or Rust.</p>
-<div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/ns-load.html" class="external-link">loadNamespace</a></span><span class="op">(</span><span class="st">"rws"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/ns-load.html" class="external-link">loadNamespace</a></span><span class="op">(</span><span class="st">"terra"</span><span class="op">)</span></span></code></pre></div>
-<p>Both interfaces use the wrappers registered in that session. If the
-rws namespace is absent, a save can succeed without packing the raster.
-Its external pointer then comes back as a null pointer. Loading the
-package after saving cannot recover the data.</p>
-<p>Reading wrapped objects requires the rws R package and the
-corresponding registrations. Only read data you trust. Restoring a
-wrapped object can load a package and run its reconstruction method.
-Test the result in a fresh session, for example by calling
-<code><a href="https://rspatial.github.io/terra/reference/values.html" class="external-link">terra::values()</a></code> on the restored raster. See <a href="https://kevinushey.github.io/rws/articles/packages.html">Saving
+<p>A terra <code>SpatRaster</code> stores its data behind an external
+pointer. Saving the pointer alone would leave you with a null pointer in
+the next session. When the terra namespace is loaded, the C library
+calls <code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::wrap()</a></code> to pack the raster before saving it. On
+read, the library loads terra if needed and calls
+<code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::unwrap()</a></code>.</p>
+<p>The C and Rust interfaces find wrappers directly in the embedded R
+session. The writer checks the object’s classes in order and uses the
+first class with a wrapper. For each class it tries these sources in
+order.</p>
+<ol style="list-style-type: decimal">
+<li>The session’s <code>getOption("rws")$wrappers</code>.</li>
+<li>Each loaded package’s <code>.rws$wrappers</code>.</li>
+<li>The built-in wrappers for terra.</li>
+</ol>
+<p>All three work without the rws R package. On read, the library uses
+only the source recorded in the file. For a package wrapper it loads the
+namespace if needed. For a session wrapper, set the same option before
+reading in a new session.</p>
+<p>If <code>wrap</code> fails, <code><a href="../reference/rws_save.html">rws_save()</a></code> writes the object
+without its wrapper. If <code>unwrap</code> is missing or fails,
+<code><a href="../reference/rws_save.html">rws_load()</a></code> usually leaves the object wrapped. Both warn
+after the file or the bindings are in place, so
+<code>options(warn = 2)</code> can turn a completed save or load into an
+error. If R needs the original object, for example as a function’s
+enclosing environment, the load stops before assigning any bindings.
+Single-object operations always stop on wrapper errors. See <a href="https://kevinushey.github.io/rws/articles/implementation.html#when-a-wrapper-fails">When
+a wrapper fails</a>.</p>
+<p>Only read data you trust. Reading can load packages and run code even
+with unwrapping disabled. Test the result in a fresh session, for
+example by calling <code><a href="https://rspatial.github.io/terra/reference/values.html" class="external-link">terra::values()</a></code> on a restored raster.
+See <a href="https://kevinushey.github.io/rws/articles/packages.html">Saving
 objects from other packages</a> for more examples.</p>
 </div>
 <div class="section level2">
@@ -111,18 +126,18 @@ environment with balanced compression, evaluating its promises first as
 <code><a href="../reference/rws_save.html">rws_save()</a></code> does in R, and load it into another environment.
 The return value is a character vector of the names loaded into
 <code>target</code>.</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
-<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a></span>
-<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>SEXP save_and_load<span class="op">(</span>SEXP target<span class="op">)</span></span>
-<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a><span class="op">{</span></span>
-<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>  rws_init<span class="op">();</span></span>
-<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a></span>
-<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>  rws_options options <span class="op">=</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">};</span></span>
-<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>  options<span class="op">.</span>compress <span class="op">=</span> RWS_COMPRESS_BALANCED<span class="op">;</span></span>
-<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>  options<span class="op">.</span>force <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>  rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span>
-<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
-<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;rws.h&gt;</span></span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a></span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>SEXP save_and_load<span class="op">(</span>SEXP target<span class="op">)</span></span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>  rws_init<span class="op">();</span></span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>  rws_options options <span class="op">=</span> <span class="op">{</span> <span class="dv">0</span> <span class="op">};</span></span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>  options<span class="op">.</span>compress <span class="op">=</span> RWS_COMPRESS_BALANCED<span class="op">;</span></span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a>  options<span class="op">.</span>force <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a>  rws_save<span class="op">(</span>R_GlobalEnv<span class="op">,</span> <span class="st">"workspace.rws"</span><span class="op">,</span> <span class="op">&amp;</span>options<span class="op">);</span></span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a>  <span class="cf">return</span> rws_load<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">);</span></span>
+<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <p>Pass <code>NULL</code> in place of <code>&amp;options</code> for
 uncompressed output with promises left unevaluated, as a zeroed
 structure also gives. The other values of <code>compress</code> are
@@ -131,6 +146,24 @@ structure also gives. The other values of <code>compress</code> are
 <code><a href="../reference/rws_save.html">rws_save()</a></code> in R. The library signals failures as R errors.
 See the <a href="https://github.com/kevinushey/rws/blob/main/inst/include/rws.h" class="external-link">public
 header</a> for the full C API.</p>
+<div class="section level3">
+<h3 id="skip-wrappers-for-one-call">Skip wrappers for one call<a class="anchor" aria-label="anchor" href="#skip-wrappers-for-one-call"></a>
+</h3>
+<p>All six operations have an <code>_ex</code> form in C and Rust. Pass
+zero for the usual behavior. To inspect a workspace without looking up
+or calling <code>unwrap</code> methods, use
+<code>RWS_NO_UNWRAP</code>.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>rws_load_ex<span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">,</span> target<span class="op">,</span> RWS_NO_UNWRAP<span class="op">);</span></span></code></pre></div>
+<p><code>rws_read_ex()</code> and <code>rws_unserialize_ex()</code>
+accept the same flag. Wrapped objects stay packed without a warning. The
+read still fails if R needs the original object, for example as a
+function’s enclosing environment.</p>
+<p>Pass <code>RWS_NO_WRAP</code> to <code>rws_save_ex()</code>,
+<code>rws_write_ex()</code> or <code>rws_serialize_ex()</code> to skip
+all wrappers, including built-ins. Data behind external pointers can be
+lost. This flag takes precedence over
+<code>RWS_PACKAGE_WRAPPERS_ONLY</code>.</p>
+</div>
 <div class="section level3">
 <h3 id="retry-a-failed-save">Retry a failed save<a class="anchor" aria-label="anchor" href="#retry-a-failed-save"></a>
 </h3>
@@ -146,11 +179,13 @@ place. If the call fails, retry only while <code>committed</code> is
 still 0. Since the error jumps out of the function that made the call,
 keep <code>committed</code> where the code that catches the error can
 read it.</p>
-<p><code>RWS_PACKAGE_WRAPPERS_ONLY</code> rejects an object whose
-wrapper was registered outside a package, which another session could
-not find. Pass 0 to allow it, as <code><a href="../reference/rws_save.html">rws_save()</a></code> and
-<code><a href="../reference/rws_write.html">rws_write()</a></code> do. Pass <code>NULL</code> in place of
-<code>&amp;committed</code> if you don’t need the report.</p>
+<p>Use <code>RWS_PACKAGE_WRAPPERS_ONLY</code> to avoid writing files
+that require a session option. If the writer selects a session wrapper,
+it raises an error before calling it, even if a package supplies a
+wrapper for the same class. Pass 0 to allow session wrappers, as
+<code><a href="../reference/rws_save.html">rws_save()</a></code> and <code><a href="../reference/rws_write.html">rws_write()</a></code> do. Pass
+<code>NULL</code> in place of <code>&amp;committed</code> if you don’t
+need the report.</p>
 </div>
 <div class="section level3">
 <h3 id="load-r-at-run-time">Load R at run time<a class="anchor" aria-label="anchor" href="#load-r-at-run-time"></a>

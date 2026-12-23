@@ -18,29 +18,45 @@ decimal decoder fails its check for exact reconstruction.
 
 ## Objects from R packages
 
-Before saving an object that needs a serialization wrapper, load the rws
-R package and register the wrapper in the embedded R session. If another
-package registers it, load that package too. For example, to use the
-built-in wrapper for a terra `SpatRaster`, run these calls in R before
-the first save from C or Rust.
+A terra `SpatRaster` stores its data behind an external pointer. Saving
+the pointer alone would leave you with a null pointer in the next
+session. When the terra namespace is loaded, the C library calls
+[`terra::wrap()`](https://rspatial.github.io/terra/reference/wrap.html)
+to pack the raster before saving it. On read, the library loads terra if
+needed and calls
+[`terra::unwrap()`](https://rspatial.github.io/terra/reference/wrap.html).
 
-``` r
+The C and Rust interfaces find wrappers directly in the embedded R
+session. The writer checks the object’s classes in order and uses the
+first class with a wrapper. For each class it tries these sources in
+order.
 
-loadNamespace("rws")
-loadNamespace("terra")
-```
+1.  The session’s `getOption("rws")$wrappers`.
+2.  Each loaded package’s `.rws$wrappers`.
+3.  The built-in wrappers for terra.
 
-Both interfaces use the wrappers registered in that session. If the rws
-namespace is absent, a save can succeed without packing the raster. Its
-external pointer then comes back as a null pointer. Loading the package
-after saving cannot recover the data.
+All three work without the rws R package. On read, the library uses only
+the source recorded in the file. For a package wrapper it loads the
+namespace if needed. For a session wrapper, set the same option before
+reading in a new session.
 
-Reading wrapped objects requires the rws R package and the corresponding
-registrations. Only read data you trust. Restoring a wrapped object can
-load a package and run its reconstruction method. Test the result in a
-fresh session, for example by calling
+If `wrap` fails,
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+writes the object without its wrapper. If `unwrap` is missing or fails,
+[`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+usually leaves the object wrapped. Both warn after the file or the
+bindings are in place, so `options(warn = 2)` can turn a completed save
+or load into an error. If R needs the original object, for example as a
+function’s enclosing environment, the load stops before assigning any
+bindings. Single-object operations always stop on wrapper errors. See
+[When a wrapper
+fails](https://kevinushey.github.io/rws/articles/implementation.html#when-a-wrapper-fails).
+
+Only read data you trust. Reading can load packages and run code even
+with unwrapping disabled. Test the result in a fresh session, for
+example by calling
 [`terra::values()`](https://rspatial.github.io/terra/reference/values.html)
-on the restored raster. See [Saving objects from other
+on a restored raster. See [Saving objects from other
 packages](https://kevinushey.github.io/rws/articles/packages.html) for
 more examples.
 
@@ -77,6 +93,25 @@ in R. The library signals failures as R errors. See the [public
 header](https://github.com/kevinushey/rws/blob/main/inst/include/rws.h)
 for the full C API.
 
+### Skip wrappers for one call
+
+All six operations have an `_ex` form in C and Rust. Pass zero for the
+usual behavior. To inspect a workspace without looking up or calling
+`unwrap` methods, use `RWS_NO_UNWRAP`.
+
+``` c
+rws_load_ex("workspace.rws", target, RWS_NO_UNWRAP);
+```
+
+`rws_read_ex()` and `rws_unserialize_ex()` accept the same flag. Wrapped
+objects stay packed without a warning. The read still fails if R needs
+the original object, for example as a function’s enclosing environment.
+
+Pass `RWS_NO_WRAP` to `rws_save_ex()`, `rws_write_ex()` or
+`rws_serialize_ex()` to skip all wrappers, including built-ins. Data
+behind external pointers can be lost. This flag takes precedence over
+`RWS_PACKAGE_WRAPPERS_ONLY`.
+
 ### Retry a failed save
 
 A save writes a new file and then moves it over the old one. A warning
@@ -94,9 +129,10 @@ fails, retry only while `committed` is still 0. Since the error jumps
 out of the function that made the call, keep `committed` where the code
 that catches the error can read it.
 
-`RWS_PACKAGE_WRAPPERS_ONLY` rejects an object whose wrapper was
-registered outside a package, which another session could not find. Pass
-0 to allow it, as
+Use `RWS_PACKAGE_WRAPPERS_ONLY` to avoid writing files that require a
+session option. If the writer selects a session wrapper, it raises an
+error before calling it, even if a package supplies a wrapper for the
+same class. Pass 0 to allow session wrappers, as
 [`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 and
 [`rws_write()`](https://kevinushey.github.io/rws/reference/rws_write.md)

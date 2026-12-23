@@ -104,6 +104,7 @@
 <span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">bytes</span><span class="op">)</span></span></code></pre></div>
 <p>All three writers use balanced compression by default. Pass <code>compress = "fast"</code> for quicker saves, <code>compress = "compact"</code> for smaller files or <code>compress = FALSE</code> to turn compression off.</p>
+<p>By default, rws uses <a href="https://kevinushey.github.io/rws/reference/rws_wrappers.html">class-specific wrappers</a> to save and restore objects such as terra rasters. Pass <code>unwrap = FALSE</code> to any reader to inspect the packed values. Pass <code>wrap = FALSE</code> to any writer to skip all wrappers for that call. This can lose data behind external pointers.</p>
 </div>
 </div>
 <div class="section level2">

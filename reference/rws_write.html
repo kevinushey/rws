@@ -54,13 +54,13 @@ raw vector. Sharing within the object is preserved, as it is for
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">rws_write</span><span class="op">(</span><span class="va">x</span>, <span class="va">file</span>, compress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">rws_write</span><span class="op">(</span><span class="va">x</span>, <span class="va">file</span>, compress <span class="op">=</span> <span class="cn">TRUE</span>, wrap <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">rws_read</span><span class="op">(</span><span class="va">file</span><span class="op">)</span></span>
+<span><span class="fu">rws_read</span><span class="op">(</span><span class="va">file</span>, unwrap <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">rws_serialize</span><span class="op">(</span><span class="va">x</span>, compress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu">rws_serialize</span><span class="op">(</span><span class="va">x</span>, compress <span class="op">=</span> <span class="cn">TRUE</span>, wrap <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">rws_unserialize</span><span class="op">(</span><span class="va">bytes</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu">rws_unserialize</span><span class="op">(</span><span class="va">bytes</span>, unwrap <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -80,6 +80,16 @@ raw vector. Sharing within the object is preserved, as it is for
 or <code>"compact"</code>. See Compression for the trade-offs.</p></dd>
 
 
+<dt id="arg-wrap">wrap<a class="anchor" aria-label="anchor" href="#arg-wrap"></a></dt>
+<dd><p>Whether to call class-specific <code>wrap</code> methods when writing.
+See Class-specific serialization.</p></dd>
+
+
+<dt id="arg-unwrap">unwrap<a class="anchor" aria-label="anchor" href="#arg-unwrap"></a></dt>
+<dd><p>Whether to call <code>unwrap</code> methods when reading. Set to
+<code>FALSE</code> to leave wrapped objects in their packed form.</p></dd>
+
+
 <dt id="arg-bytes">bytes<a class="anchor" aria-label="anchor" href="#arg-bytes"></a></dt>
 <dd><p>A raw vector produced by <code>rws_serialize()</code>.</p></dd>
 
@@ -90,17 +100,32 @@ or <code>"compact"</code>. See Compression for the trade-offs.</p></dd>
 raw vector. <code>rws_read()</code> and <code>rws_unserialize()</code> return the object.</p>
     </div>
     <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>By default, all four stop with an error if a wrapper fails or a required
+method is missing, even for an object nested inside a list. See
+<code><a href="rws_save.html">rws_save()</a></code> for how workspace saves and loads handle wrapper failures.</p>
+    </div>
+    <div class="section level2">
     <h2 id="class-specific-serialization">Class-specific serialization<a class="anchor" aria-label="anchor" href="#class-specific-serialization"></a></h2>
 
 
-<p>rws automatically wraps terra rasters, vectors, extents, raster
-datasets and collections. Save raster layer units and custom R
-attributes separately if you need them, as terra can omit them
-when packing the raster. Without a wrapper, external pointers are
-restored as null pointers.
-See <code><a href="rws_register_wrapper.html">rws_register_wrapper()</a></code> for details and how to supply methods
-for other classes. Reading a wrapped object can load a package and
-run its method. Only read files and raw vectors you trust.</p>
+<p>A wrapper has two methods. <code>wrap</code> converts an object to data that
+rws can save. <code>unwrap</code> rebuilds the object on read. Without a wrapper,
+external pointers come back as null pointers. Packages can declare
+wrappers for their classes. See <a href="rws_wrappers.html">rws_wrappers</a> to supply your own.</p>
+<p>By default, rws wraps terra rasters, vectors, extents, raster
+datasets and collections when the terra namespace is loaded. Save
+raster layer units and custom R attributes separately if you need
+them, as terra can omit them when packing the raster.</p>
+<p>Set <code>wrap = FALSE</code> to skip all wrappers for one write, including
+built-in wrappers. This can lose data behind external pointers.
+Objects written this way are read back without calling <code>unwrap</code>.</p>
+<p>Set <code>unwrap = FALSE</code> to inspect the values returned by <code>wrap</code>, including
+nested values. rws skips method lookup without warning. If R needs
+the original object, for example as a function's enclosing environment,
+the read stops before assigning any workspace bindings.</p>
+<p>Even with <code>unwrap = FALSE</code>, reading other parts of the data can load
+packages and run code. Only read files and raw vectors you trust.</p>
     </div>
     <div class="section level2">
     <h2 id="replacing-files">Replacing files<a class="anchor" aria-label="anchor" href="#replacing-files"></a></h2>
@@ -134,8 +159,8 @@ access control list. Linux links to open file descriptors, such as
 <p>Compression needs some memory of its own. If rws fails to allocate
 it, <code><a href="rws_save.html">rws_save()</a></code> and <code>rws_write()</code> start again without compression,
 with the same file as their destination, and warn once the file is in
-place. Methods registered with <code><a href="rws_register_wrapper.html">rws_register_wrapper()</a></code> can then run
-twice. <code>rws_serialize()</code> does not start again. Zstandard can also lack
+place. A wrapper's <code>wrap</code> method can then run twice.
+<code>rws_serialize()</code> does not start again. Zstandard can also lack
 memory for a block, which is then stored as it is, without a warning.</p>
 <p>An error from R's own allocations, such as reaching <code><a href="https://rdrr.io/r/base/memlimits.html" class="external-link">mem.maxVSize()</a></code>,
 ends the save. All modes need memory for each distinct string and
@@ -151,8 +176,8 @@ written by rws 0.3.0 or a later release, in any compression mode, will
 be readable by every release after the one that wrote them. This
 covers restored values and documented sharing and binding behavior on
 supported platforms. Objects that rely on R's own serialization,
-packages or registered wrappers still require compatible versions of
-those dependencies.</p>
+packages or wrappers still require compatible versions of those
+dependencies.</p>
 <p>The guarantee excludes development builds. A build older than 0.3.0
 wrote a format that this one may not read: files and raw vectors from
 those builds are not supported, even if their version is 1.</p>
@@ -232,12 +257,11 @@ and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
 rws copies this extra history only when other code could change the
 vectors it refers to. A save copies it only for columns written before
-it runs other code, such as a method registered with
-<code><a href="rws_register_wrapper.html">rws_register_wrapper()</a></code> or R's own serialization of a compiled
-function. A load copies it only from where it first gives something it
-has read to other code, such as an unwrap method or R's own
-unserialization of an object that refers to others, as a compiled
-function can.</p>
+it runs other code, such as a <a href="rws_wrappers.html">wrapper</a> or R's own
+serialization of a compiled function. A load copies it only from
+where it first gives something it has read to other code, such as
+an <code>unwrap</code> method or R's own unserialization of an object that refers
+to others, as a compiled function can.</p>
 <p>Compact mode can also code a column of a data frame from the columns
 before it. For that it copies recent vectors as it writes them, up to
 another 48 MiB. Reading a file that uses this takes as much.</p>

@@ -71,17 +71,15 @@ The address itself is useless in another session. By default, external
 pointers come back as null pointers and weak references come back empty.
 Some packages, such as igraph, can rebuild what they need from the R
 objects saved alongside the pointer.</p>
-<p>For terra, rws asks the package to pack the object before saving it
-and unpack it on read, even inside a list or workspace. This works
-regardless of which package you load first. Reading a packed object
-loads terra if needed.</p>
-<p>Other packages can register their own methods with
-<code><a href="../reference/rws_register_wrapper.html">rws_register_wrapper()</a></code>. Reading a wrapped object can load
-the package and run its reconstruction method, so only read files and
-raw vectors you trust.</p>
-<p>Each example below uses one optional package. Run the setup once,
-then try any example for which you have the package installed. Each one
-replaces the same temporary file.</p>
+<p>Other packages need a wrapper. Its <code>wrap</code> function
+extracts the data behind the pointer, and <code>unwrap</code> rebuilds
+the object from the saved data. For example, rws calls terra’s methods
+to pack and unpack a raster, even inside a list or workspace. A package
+can declare its own wrappers without depending on rws.</p>
+<p>Only read files and raw vectors you trust. Reading can load packages
+and run code even with unwrapping disabled.</p>
+<p>Run the setup once, then try any example for which you have the
+package installed. The examples reuse the same temporary file.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://kevinushey.github.io/rws/">rws</a></span><span class="op">)</span></span>
 <span><span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".rws"</span><span class="op">)</span></span></code></pre></div>
@@ -104,9 +102,10 @@ either direction. The result is a one-by-one matrix containing 5.</p>
 <div class="section level2">
 <h2 id="letting-terra-pack-a-raster">Letting terra pack a raster<a class="anchor" aria-label="anchor" href="#letting-terra-pack-a-raster"></a>
 </h2>
-<p>For a <code>SpatRaster</code>, rws calls <code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::wrap()</a></code>
-before writing and <code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::unwrap()</a></code> after reading. The same
-applies to <code>SpatVector</code>, <code>SpatExtent</code>,
+<p>By default, when the terra namespace is loaded, rws calls
+<code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::wrap()</a></code> before writing a <code>SpatRaster</code>. On
+read, rws loads terra if needed and calls <code><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">terra::unwrap()</a></code>.
+The same applies to <code>SpatVector</code>, <code>SpatExtent</code>,
 <code>SpatRasterDataset</code> and <code>SpatRasterCollection</code>
 when your version of terra provides the corresponding methods.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
@@ -120,11 +119,25 @@ when your version of terra provides the corresponding methods.</p>
 values fit in the packed object. For a large raster backed by files,
 terra can keep the source paths. Keep those files accessible at the same
 paths if you move the <code>.rws</code> file to another machine.</p>
+<p>To load a workspace now and unpack its raster later, use
+<code>unwrap = FALSE</code>. rws leaves every wrapped object in the
+workspace packed without warning. It won’t load terra to find the
+method.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, <span class="fu"><a href="https://rdrr.io/r/base/list2env.html" class="external-link">list2env</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>map <span class="op">=</span> <span class="va">raster</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">ws</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/rws_save.html">rws_load</a></span><span class="op">(</span><span class="va">path</span>, <span class="va">ws</span>, unwrap <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">map</span> <span class="op">&lt;-</span> <span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/wrap.html" class="external-link">unwrap</a></span><span class="op">(</span><span class="va">ws</span><span class="op">$</span><span class="va">map</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/values.html" class="external-link">values</a></span><span class="op">(</span><span class="va">map</span><span class="op">)</span>, <span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/values.html" class="external-link">values</a></span><span class="op">(</span><span class="va">raster</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p>Keep wrapping enabled when saving a raster. With
+<code>wrap = FALSE</code>, rws skips all wrappers, including terra’s,
+and the data behind the external pointer can be lost.</p>
 <p>In some versions of terra, if even one layer has no unit, packing the
 raster drops the units of every layer. Custom R attributes can also be
 lost. Save these fields alongside the raster and restore them after
 reading.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">raster</span> <span class="op">&lt;-</span> <span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/rast.html" class="external-link">rast</a></span><span class="op">(</span>nrows <span class="op">=</span> <span class="fl">2</span>, ncols <span class="op">=</span> <span class="fl">3</span>, nlyrs <span class="op">=</span> <span class="fl">2</span>, vals <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">12</span><span class="op">)</span></span>
 <span><span class="fu">terra</span><span class="fu">::</span><span class="fu"><a href="https://rspatial.github.io/terra/reference/units.html" class="external-link">units</a></span><span class="op">(</span><span class="va">raster</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"kg"</span>, <span class="st">""</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">raster</span>, <span class="st">"provenance"</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="st">"manual"</span></span>
@@ -150,7 +163,7 @@ you the packed object, which you can pass to
 <p>An lme4 model fit holds pointers to C++ objects. Like igraph, lme4
 can rebuild what it needs from the rest of the fit. We can check this by
 predicting reaction times for two subjects from the study.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu">lme4</span><span class="fu">::</span><span class="fu">lmer</span><span class="op">(</span><span class="va">Reaction</span> <span class="op">~</span> <span class="va">Days</span> <span class="op">+</span> <span class="op">(</span><span class="va">Days</span> <span class="op">|</span> <span class="va">Subject</span><span class="op">)</span>, data <span class="op">=</span> <span class="fu">lme4</span><span class="fu">::</span><span class="va">sleepstudy</span><span class="op">)</span></span>
 <span><span class="va">subjects</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>Days <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">5</span><span class="op">)</span>, Subject <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"308"</span>, <span class="st">"309"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">expected</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, newdata <span class="op">=</span> <span class="va">subjects</span><span class="op">)</span></span>
@@ -169,7 +182,7 @@ plots keep the same data frame. Save them together so rws can write the
 data once. Separate calls to <code><a href="../reference/rws_write.html">rws_write()</a></code> would each write
 the data, since every call starts a new record of the objects it has
 seen.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">plots</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
@@ -187,7 +200,7 @@ comparison checks the points it would draw.</p>
 <p>Do the two plots still share the fuel economy column? On builds of R
 with memory profiling, <code><a href="https://rdrr.io/r/base/tracemem.html" class="external-link">tracemem()</a></code> gives us an identifier
 for each vector. A match means both plots use the very same vector.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/capabilities.html" class="external-link">capabilities</a></span><span class="op">(</span><span class="st">"profmem"</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">x</span> <span class="op">&lt;-</span> <span class="va">restored</span><span class="op">$</span><span class="va">weight</span><span class="op">$</span><span class="va">data</span><span class="op">$</span><span class="va">mpg</span></span>
 <span>  <span class="va">y</span> <span class="op">&lt;-</span> <span class="va">restored</span><span class="op">$</span><span class="va">power</span><span class="op">$</span><span class="va">data</span><span class="op">$</span><span class="va">mpg</span></span>
@@ -198,36 +211,153 @@ for each vector. A match means both plots use the very same vector.</p>
 <code><a href="../reference/rws_save.html">rws_save()</a></code> preserves sharing across those names too.</p>
 </div>
 <div class="section level2">
-<h2 id="registering-methods-in-your-package">Registering methods in your package<a class="anchor" aria-label="anchor" href="#registering-methods-in-your-package"></a>
+<h2 id="recovering-from-a-wrapper-warning">Recovering from a wrapper warning<a class="anchor" aria-label="anchor" href="#recovering-from-a-wrapper-warning"></a>
 </h2>
-<p>Suppose your package defines a <code>squared</code> class that caches
-the square of each value. You can save space by storing the values alone
-and recomputing the squares when the object is read. Add rws to
-<code>Imports</code> in your package’s <code>DESCRIPTION</code> and
-register the pair when your namespace loads.</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">squared</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="fu"><a href="https://rdrr.io/r/base/structure.html" class="external-link">structure</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>x <span class="op">=</span> <span class="va">x</span>, square <span class="op">=</span> <span class="va">x</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span>, class <span class="op">=</span> <span class="st">"squared"</span><span class="op">)</span></span>
-<span><span class="op">}</span></span>
+<p>Suppose a workspace contains a terra raster named <code>map</code>.
+The warning tells you which step failed and what you can recover.</p>
+<ul>
+<li>
+<strong>“saved as it is”</strong> means <code><a href="../reference/rws_save.html">rws_save()</a></code>
+couldn’t pack the raster. The file may still contain a
+<code>SpatRaster</code>, but its pointer will be null on read. Fix the
+cause of the warning and save again while you still have the original
+raster.</li>
+<li>
+<strong>“loaded still wrapped”</strong> means
+<code><a href="../reference/rws_save.html">rws_load()</a></code> read the packed raster but couldn’t unpack it.
+If terra was missing, install it and run
+<code>map &lt;- terra::unwrap(map)</code> or reload the original file.
+Keep that file until you’ve checked the result with
+<code>terra::values(map)</code>. If you save the packed value again, rws
+will read it back as a packed value even after you install terra.</li>
+</ul>
+<p>If R needs the original object, for example as a function’s enclosing
+environment, <code><a href="../reference/rws_save.html">rws_load()</a></code> stops before assigning any
+variables. This also applies when you set <code>unwrap = FALSE</code>.
+The <a href="https://kevinushey.github.io/rws/reference/rws_write.html">single-object
+functions</a> always stop on wrapper errors.</p>
+</div>
+<div class="section level2">
+<h2 id="declaring-methods-in-your-package">Declaring methods in your package<a class="anchor" aria-label="anchor" href="#declaring-methods-in-your-package"></a>
+</h2>
+<p>Suppose your package represents a scanned page as a logical matrix of
+class <code>image_mask</code>. Each pixel is <code>TRUE</code> for ink
+or <code>FALSE</code> for paper. The margins and the spaces between
+letters contain long runs of blank pixels. With run-length encoding,
+each run takes just a value and a count.</p>
+<p>Put the following code in your package, for example in
+<code>R/image-mask.R</code>. Each entry in the private list
+<code>.rws$wrappers</code> names a class your package defines and
+supplies two functions, <code>wrap</code> and <code>unwrap</code>. Other
+entries in <code>.rws</code> are reserved for future use.</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">mask_wrapper</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>  wrap <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">object</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>      dimensions <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/dim.html" class="external-link">dim</a></span><span class="op">(</span><span class="va">object</span><span class="op">)</span>,</span>
+<span>      pixels <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rle.html" class="external-link">rle</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/vector.html" class="external-link">as.vector</a></span><span class="op">(</span><span class="va">object</span><span class="op">)</span><span class="op">)</span></span>
+<span>    <span class="op">)</span></span>
+<span>  <span class="op">}</span>,</span>
+<span>  unwrap <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">object</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/structure.html" class="external-link">structure</a></span><span class="op">(</span></span>
+<span>      <span class="fu"><a href="https://rdrr.io/r/base/rle.html" class="external-link">inverse.rle</a></span><span class="op">(</span><span class="va">object</span><span class="op">$</span><span class="va">pixels</span><span class="op">)</span>,</span>
+<span>      dim <span class="op">=</span> <span class="va">object</span><span class="op">$</span><span class="va">dimensions</span>,</span>
+<span>      class <span class="op">=</span> <span class="st">"image_mask"</span></span>
+<span>    <span class="op">)</span></span>
+<span>  <span class="op">}</span></span>
+<span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">.onLoad</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">libname</span>, <span class="va">pkgname</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="fu">rws</span><span class="fu">::</span><span class="fu"><a href="../reference/rws_register_wrapper.html">rws_register_wrapper</a></span><span class="op">(</span><span class="st">"squared"</span>, wrap <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">obj</span><span class="op">)</span> <span class="va">obj</span><span class="op">$</span><span class="va">x</span>, unwrap <span class="op">=</span> <span class="va">squared</span><span class="op">)</span></span>
-<span><span class="op">}</span></span>
+<span><span class="va">.rws</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>  wrappers <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>image_mask <span class="op">=</span> <span class="va">mask_wrapper</span><span class="op">)</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+<p>You don’t need to export <code>.rws</code> or add rws to
+<code>DESCRIPTION</code>. To see what the wrapper saves, draw a vertical
+stroke 20 pixels wide on a blank page and call the methods directly.</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">pixels</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="cn">FALSE</span>, nrow <span class="op">=</span> <span class="fl">1000</span>, ncol <span class="op">=</span> <span class="fl">800</span><span class="op">)</span></span>
+<span><span class="va">pixels</span><span class="op">[</span><span class="fl">201</span><span class="op">:</span><span class="fl">800</span>, <span class="fl">391</span><span class="op">:</span><span class="fl">410</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="cn">TRUE</span></span>
+<span><span class="va">mask</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/structure.html" class="external-link">structure</a></span><span class="op">(</span><span class="va">pixels</span>, class <span class="op">=</span> <span class="st">"image_mask"</span><span class="op">)</span></span>
+<span><span class="va">packed</span> <span class="op">&lt;-</span> <span class="va">mask_wrapper</span><span class="op">$</span><span class="fu">wrap</span><span class="op">(</span><span class="va">mask</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="va">packed</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## List of 2</span></span>
+<span><span class="co">##  $ dimensions: int [1:2] 1000 800</span></span>
+<span><span class="co">##  $ pixels    :List of 2</span></span>
+<span><span class="co">##   ..$ lengths: int [1:41] 390200 600 400 600 400 600 400 600 400 600 ...</span></span>
+<span><span class="co">##   ..$ values : logi [1:41] FALSE TRUE FALSE TRUE FALSE TRUE ...</span></span>
+<span><span class="co">##   ..- attr(*, "class")= chr "rle"</span></span></code></pre>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">mask_wrapper</span><span class="op">$</span><span class="fu">unwrap</span><span class="op">(</span><span class="va">packed</span><span class="op">)</span>, <span class="va">mask</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
+<p><code><a href="https://rdrr.io/r/base/vector.html" class="external-link">as.vector()</a></code> reads the matrix down each column in turn.
+Each of the 20 columns that cross the stroke contributes a run of 600
+ink pixels. Including the blank stretches before, between and after
+them, the 800,000 pixels form just 41 runs. <code><a href="https://rdrr.io/r/base/rle.html" class="external-link">inverse.rle()</a></code>
+expands the runs back into a vector. The saved dimensions tell
+<code>unwrap</code> how to arrange those pixels into 1,000 rows and 800
+columns.</p>
+<p>The check should return <code>TRUE</code>. Here the mask’s only
+attributes are its dimensions and class. If your masks also carry a
+resolution or other metadata, save those fields in <code>wrap</code> and
+restore them in <code>unwrap</code>.</p>
+<p>When you save an object, rws looks for <code>.rws</code> in loaded
+namespaces. It records the class and package names alongside the value
+returned by <code>wrap</code>. In a fresh session, rws loads your
+namespace to find <code>unwrap</code>. If you expect to change the
+format of the saved value, include a version number so that
+<code>unwrap</code> can read older files.</p>
+</div>
+<div class="section level2">
+<h2 id="setting-a-wrapper-for-your-session">Setting a wrapper for your session<a class="anchor" aria-label="anchor" href="#setting-a-wrapper-for-your-session"></a>
+</h2>
+<p>To try the wrapper at the console, run the setup at the top of this
+article and the two examples in the previous section. Defining
+<code>.rws</code> in your global environment has no effect on its own.
+Set the <code>rws</code> option, then write the mask with and without
+the wrapper to compare file sizes in bytes.</p>
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">old</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span>rws <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>  wrappers <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>image_mask <span class="op">=</span> <span class="va">mask_wrapper</span><span class="op">)</span></span>
+<span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">.onUnload</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">libpath</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="fu">rws</span><span class="fu">::</span><span class="fu"><a href="../reference/rws_register_wrapper.html">rws_unregister_wrapper</a></span><span class="op">(</span><span class="st">"squared"</span><span class="op">)</span></span>
-<span><span class="op">}</span></span></code></pre></div>
-<p>The file records the class and your package’s name alongside the
-saved values. Reading the file in a fresh session loads your namespace,
-which registers the methods again. The installed version of your package
-needs to understand the representation you saved. If you expect that
-format to change, include a version number in the value returned by
-<code>wrap</code>.</p>
-<p>Treat the values passed to both methods as read-only. Other objects
-may still refer to the same environments or external pointers while the
-workspace is being saved or restored.</p>
-<p>See <code><a href="../reference/rws_register_wrapper.html">?rws_register_wrapper</a></code> for how rws chooses a method
-when an object has several classes.</p>
+<span><span class="fu"><a href="../reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mask</span>, <span class="va">path</span>, wrap <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">direct</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.size</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="../reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mask</span>, <span class="va">path</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="va">path</span>, unwrap <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>, <span class="va">packed</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span>, <span class="va">mask</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span><span class="va">old</span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>direct <span class="op">=</span> <span class="va">direct</span>, wrapped <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.size</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">##  direct wrapped </span></span>
+<span><span class="co">##     352     175</span></span></code></pre>
+<p>Both writes use the default compression. Only the first skips the
+wrapper. The wrapper saves space for this mask, but a small mask or one
+with many short runs can take less space when written directly. The two
+reads show what the wrapper saved and what it restored.</p>
+<p><code>options(old)</code> restores the previous settings. To restore
+the mask later, set the option again. Even if a package declares a
+wrapper for <code>image_mask</code>, the session wrapper takes
+precedence when writing. For a file written with a package wrapper, rws
+looks for <code>unwrap</code> only in that package.</p>
+<p>Setting <code>options(rws = ...)</code> replaces the entire option.
+To add just one wrapper while keeping your other settings, start with
+the current value.</p>
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">config</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"rws"</span>, <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">config</span><span class="op">$</span><span class="va">wrappers</span><span class="op">$</span><span class="va">image_mask</span> <span class="op">&lt;-</span> <span class="va">mask_wrapper</span></span>
+<span><span class="va">old</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span>rws <span class="op">=</span> <span class="va">config</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span>, <span class="va">mask</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
+<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">options</a></span><span class="op">(</span><span class="va">old</span><span class="op">)</span></span></code></pre></div>
+<p>Treat the inputs to <code>wrap</code> and <code>unwrap</code> as
+read-only. See <a href="https://kevinushey.github.io/rws/reference/rws_wrappers.html"><code>?rws_wrappers</code></a>
+for the full requirements, how rws handles multiple classes and how to
+migrate existing wrappers.</p>
 </div>
 <div class="section level2">
 <h2 id="checking-another-package">Checking another package<a class="anchor" aria-label="anchor" href="#checking-another-package"></a>
