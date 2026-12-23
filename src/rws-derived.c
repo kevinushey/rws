@@ -188,7 +188,8 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second
-   one-based key, u32 row offset. Each affine segment adds an exclusive
+   one-based key, u32 row offset. The high nibble of the method is the
+   block's fill: see "Missing values" below. Each affine segment adds an exclusive
    u32 end within the block and two binary64 coefficients. One Zstandard
    frame holds all the byte-shuffled XOR corrections, including special
    values and signed zero. A sum adds the two keys, a difference
@@ -250,19 +251,27 @@ static bool exact_arithmetic(void)
 static double affine(double x, const segment* s)
 {
   if (!isfinite(x))
-    return 0;
+    return NAN;
   volatile double product = x * s->slope;
-  double y = product + s->offset;
-  return isfinite(y) ? y : 0;
+  return product + s->offset;
 }
 
 /* Follow floor division for negative values. Keys outside the whole
-   number range predict zero and the corrections carry the original bits. */
+   number range predict nothing. A subnormal is one of them even in a
+   program where it compares equal to zero, so compare bits, apart from
+   the sign of a zero. With "(int32_t) x == x" a compiler may take the
+   bits for known. */
 static double split_value(double x, unsigned method, int divisor)
 {
-  if (!(x >= -INT32_MAX && x <= INT32_MAX) || (int32_t) x != x)
-    return 0;
+  if (!(x >= -INT32_MAX && x <= INT32_MAX))
+    return NAN;
   int32_t value = (int32_t) x;
+  double exact = value;
+  uint64_t bits, whole_bits;
+  memcpy(&bits, &x, 8);
+  memcpy(&whole_bits, &exact, 8);
+  if ((bits ^ whole_bits) << 1)
+    return NAN;
   int32_t r = value % divisor;
   if (method == QUOTIENT)
     return value / divisor - (r < 0);
@@ -275,14 +284,12 @@ static bool paired(unsigned method)
   return method == SUM || method == DIFFERENCE || method == RATIO;
 }
 
-/* A missing term predicts zero, so that no NaN payload depends on how
-   the platform propagates one. So does a zero divisor. */
 static double combine(double x, double z, unsigned method)
 {
   if (!isfinite(x) || !isfinite(z))
-    return 0;
+    return NAN;
   volatile double y = method == SUM ? x + z : method == DIFFERENCE ? x - z : x / z;
-  return isfinite(y) ? y : 0;
+  return y;
 }
 
 /* The key less its entry of one table, over its entry of the other, each
@@ -291,9 +298,15 @@ static double combine(double x, double z, unsigned method)
 static double recycle(double x, double less, double over)
 {
   if (!isfinite(x))
-    return 0;
+    return NAN;
   volatile double y = x - less;
   y = y / over;
+  return y;
+}
+
+/* What a block without a fill predicts, which the trials below compare. */
+static double or_zero(double y)
+{
   return isfinite(y) ? y : 0;
 }
 
@@ -302,71 +315,192 @@ static int32_t whole(double y)
   return y >= -INT32_MAX && y <= INT32_MAX ? (int32_t) (y + (y < 0 ? -0.5 : 0.5)) : 0;
 }
 
-/* Prediction and restoration use the same operation. Both buffers may
-   be unaligned. No floating-point operation touches the target bits. */
+/*
+ * Missing values
+ * --------------
+ * A missing term, a zero divisor or an overflow gives no finite prediction.
+ * What the block predicts there is its fill, never what the processor made
+ * of the operands: which NaN that is depends on the platform and on their
+ * order. Blocks predicted zero before RWS_VERSION_MISSING_TERMS, and still
+ * do where no value is missing.
+ *
+ * With a fill, a target of NA has a correction of its own wherever the
+ * prediction is something else: a marker of 1 in the highest byte, which
+ * hardly any correction of a close prediction has. It trades places with
+ * the correction that would have given NA, so every pattern still has one.
+ */
+enum { NO_FILL = 0, FILL_ZERO = 1, FILL_NA = 2, FILL_QUIET = 3 }; /* as stored */
+#define FILL_SHIFT 4
+
+/* R's NA, and as arithmetic leaves it on most platforms. */
+#define NA_BITS UINT64_C(0x7ff00000000007a2)
+#define QUIET_NA_BITS UINT64_C(0x7ff80000000007a2)
+#define NA_INT_BITS UINT64_C(0x80000000)
+
+/* Rows predicted at a time. */
+#define RUN 256
+
+static void load(const source* key, size_t at, size_t n, double* x)
+{
+  if (key->width == 8) {
+    memcpy(x, key->data + 8 * at, 8 * n);
+    return;
+  }
+  for (size_t i = 0; i < n; i++)
+    x[i] = number(key->data, 4, at + i);
+}
+
+/* The predictions for 'n' rows from 'from' on, counted within the block,
+   which are not finite where the plan has none. Prediction and restoration
+   use the same operation. */
+static void predict(const plan* p, const source* key, size_t from, size_t n, double* y)
+{
+  size_t at = p->start + from;
+  load(key, at, n, y);
+
+  if (p->method == AFFINE) {
+    const segment* s = p->pieces;
+    while (from >= s->end)
+      s++;
+    for (size_t i = 0; i < n; i++) {
+      if (from + i == s->end)
+        s++;
+      y[i] = affine(y[i], s);
+    }
+  } else if (paired(p->method)) {
+    double z[RUN];
+    load(p->second, at, n, z);
+    for (size_t i = 0; i < n; i++)
+      y[i] = combine(y[i], z[i], p->method);
+  } else if (p->method == RECYCLED) {
+    const rws_recycled* t = p->tables;
+    size_t entry = at / t->step % t->entries;
+    size_t run = at % t->step;
+    for (size_t i = 0; i < n; i++) {
+      y[i] = recycle(y[i], t->subtract ? t->subtract[entry] : 0, t->divide ? t->divide[entry] : 1);
+      if (++run == t->step) {
+        run = 0;
+        if (++entry == t->entries)
+          entry = 0;
+      }
+    }
+  } else {
+    for (size_t i = 0; i < n; i++)
+      y[i] = split_value(y[i], p->method, p->parameter);
+  }
+}
+
+static uint64_t get_bits(const uint8_t* data, unsigned width, size_t i)
+{
+  if (width == 4) {
+    uint32_t narrow;
+    memcpy(&narrow, data + 4 * i, 4);
+    return narrow;
+  }
+  uint64_t bits;
+  memcpy(&bits, data + 8 * i, 8);
+  return bits;
+}
+
+static void put_bits(uint8_t* data, unsigned width, size_t i, uint64_t bits)
+{
+  if (width == 4) {
+    uint32_t narrow = (uint32_t) bits;
+    memcpy(data + 4 * i, &narrow, 4);
+  } else {
+    memcpy(data + 8 * i, &bits, 8);
+  }
+}
+
+static uint64_t prediction_bits(double y, unsigned width, uint64_t fill)
+{
+  if (!isfinite(y))
+    return fill;
+  if (width == 4)
+    return (uint32_t) whole(y);
+  uint64_t bits;
+  memcpy(&bits, &y, 8);
+  return bits;
+}
+
+/* Between targets and corrections, which without a fill is the same
+   operation both ways. Both buffers may be unaligned. No floating-point
+   operation touches the target bits. */
 static void apply(
   const plan* p,
   const source* key,
   const uint8_t* input,
   uint8_t* output,
   size_t count,
-  unsigned width
+  unsigned width,
+  unsigned fill,
+  bool restore
 ) {
-  const segment* s = p->pieces;
-  for (size_t i = 0; i < count; i++) {
-    double x = number(key->data, key->width, p->start + i);
-    double y;
-    if (p->method == AFFINE) {
-      if (i == s->end)
-        s++;
-      y = affine(x, s);
-    } else if (paired(p->method)) {
-      y = combine(x, number(p->second->data, p->second->width, p->start + i), p->method);
-    } else {
-      y = split_value(x, p->method, p->parameter);
+  const uint64_t na = width == 4 ? NA_INT_BITS : NA_BITS;
+  const uint64_t filled = fill == FILL_NA ? na : fill == FILL_QUIET ? QUIET_NA_BITS : 0;
+  const uint64_t marker = UINT64_C(1) << (8 * (width - 1));
+  double y[RUN];
+  for (size_t from = 0; from < count; from += RUN) {
+    size_t n = count - from < RUN ? count - from : RUN;
+    const uint8_t* in = input + from * width;
+    uint8_t* out = output + from * width;
+    predict(p, key, from, n, y);
+
+    if (fill == NO_FILL && width == 8) {
+      for (size_t i = 0; i < n; i++)
+        put_bits(out, 8, i, get_bits(in, 8, i) ^ prediction_bits(y[i], 8, 0));
+      continue;
     }
-    if (width == 4) {
-      int32_t prediction = whole(y);
-      uint32_t bits;
-      memcpy(&bits, input + 4 * i, 4);
-      bits ^= (uint32_t) prediction;
-      memcpy(output + 4 * i, &bits, 4);
-    } else {
-      uint64_t bits, prediction;
-      memcpy(&bits, input + 8 * i, 8);
-      memcpy(&prediction, &y, 8);
-      bits ^= prediction;
-      memcpy(output + 8 * i, &bits, 8);
+    if (fill == NO_FILL) {
+      for (size_t i = 0; i < n; i++)
+        put_bits(out, 4, i, get_bits(in, 4, i) ^ prediction_bits(y[i], 4, 0));
+      continue;
+    }
+
+    for (size_t i = 0; i < n; i++) {
+      uint64_t bits = get_bits(in, width, i);
+      uint64_t prediction = prediction_bits(y[i], width, filled);
+      uint64_t x = restore ? bits : bits ^ prediction;
+      uint64_t missing = prediction ^ na;
+      if (missing && (x == missing || x == marker))
+        x ^= missing ^ marker;
+      put_bits(out, width, i, restore ? x ^ prediction : x);
     }
   }
 }
 
-/* apply() for a recycled block, whose targets are doubles. */
-static void apply_recycled(
-  const rws_recycled* t,
-  const source* key,
-  size_t start,
-  const uint8_t* input,
-  uint8_t* output,
-  size_t count
-) {
-  size_t entry = start / t->step % t->entries;
-  size_t run = start % t->step;
+/* The commonest target where there is no prediction. A block that would
+   gain nothing by a fill has none, so that earlier readers take it. */
+static unsigned choose_fill(const plan* p, const source* key, const uint8_t* data, size_t count, unsigned width)
+{
+  const uint64_t na = width == 4 ? NA_INT_BITS : NA_BITS;
+  size_t missing = 0, quiet = 0;
   for (size_t i = 0; i < count; i++) {
-    double x = number(key->data, key->width, start + i);
-    double y = recycle(x, t->subtract ? t->subtract[entry] : 0, t->divide ? t->divide[entry] : 1);
-    uint64_t bits, prediction;
-    memcpy(&bits, input + 8 * i, 8);
-    memcpy(&prediction, &y, 8);
-    bits ^= prediction;
-    memcpy(output + 8 * i, &bits, 8);
+    uint64_t bits = get_bits(data, width, i);
+    missing += bits == na;
+    quiet += bits == QUIET_NA_BITS;
+  }
+  if (!missing && !quiet)
+    return NO_FILL;
 
-    if (++run == t->step) {
-      run = 0;
-      if (++entry == t->entries)
-        entry = 0;
+  /* targets without a prediction, by what they are */
+  size_t zeros = 0, nas = 0, quieted = 0;
+  double y[RUN];
+  for (size_t from = 0; from < count; from += RUN) {
+    size_t n = count - from < RUN ? count - from : RUN;
+    predict(p, key, from, n, y);
+    for (size_t i = 0; i < n; i++) {
+      if (isfinite(y[i]))
+        continue;
+      uint64_t bits = get_bits(data, width, from + i);
+      zeros += bits == 0;
+      nas += bits == na;
+      quieted += bits == QUIET_NA_BITS;
     }
   }
+  if (zeros >= nas && zeros >= quieted)
+    return missing ? FILL_ZERO : NO_FILL;
+  return quieted > nas ? FILL_QUIET : FILL_NA;
 }
 
 typedef struct sample {
@@ -400,7 +534,7 @@ static bool split_plan(plan* p, const sample* pairs)
     for (unsigned method = QUOTIENT; method <= REMAINDER; method++) {
       unsigned missed = 0;
       for (unsigned i = 0; i < SAMPLE; i++) {
-        if (pairs->y[i] != split_value(pairs->x[i], method, divisors[j]) && ++missed > 2)
+        if (pairs->y[i] != or_zero(split_value(pairs->x[i], method, divisors[j])) && ++missed > 2)
           break;
       }
       if (missed <= 2) {
@@ -425,7 +559,7 @@ static double simplify(double x)
 
 static bool matches(const segment* s, double x, double y)
 {
-  return isfinite(y) && fabs(affine(x, s) - y) <= 1e-10 * fabs(y) + DBL_MIN;
+  return isfinite(y) && fabs(or_zero(affine(x, s)) - y) <= 1e-10 * fabs(y) + DBL_MIN;
 }
 
 static bool fit(const sample* pairs, segment* s)
@@ -536,7 +670,7 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
 
   const rws_derived* h = histories->derived;
   const source* keys[] = { resolve(h, coded[1]), NULL };
-  if (paired(coded[0]))
+  if (paired(coded[0] & RWS_DERIVED_METHOD))
     keys[1] = resolve(h, second);
   for (unsigned i = 0; i < 2 && keys[i]; i++) {
     if (start + count > keys[i]->charge / keys[i]->width)
@@ -637,16 +771,14 @@ static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n
 {
   const source* key = resolve(w->histories.derived, p->key);
   size_t header = header_size(p);
-  if (p->method == RECYCLED)
-    apply_recycled(p->tables, key, p->start, data, (uint8_t*) w->workspace.codes, n / width);
-  else
-    apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width);
+  unsigned fill = w->policy.try_missing_terms ? choose_fill(p, key, data, n / width, width) : NO_FILL;
+  apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width, fill, false);
   rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
   size_t bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
   if (!bytes)
     return 0;
 
-  dest[0] = p->method;
+  dest[0] = (uint8_t) (p->method | fill << FILL_SHIFT);
   dest[1] = p->key;
   memcpy(dest + 2, &p->parameter, 2);
   memcpy(dest + 4, &p->start, 4);
@@ -762,7 +894,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
           continue;
         unsigned missed = 0;
         for (unsigned i = 0; i < used && missed < fewest; i++)
-          missed += !agrees(combine(x[a][i], x[b][i], methods[m]), y[i], width);
+          missed += !agrees(or_zero(combine(x[a][i], x[b][i], methods[m])), y[i], width);
         if (missed < fewest) {
           fewest = missed;
           method = methods[m];
@@ -966,7 +1098,7 @@ static bool recycles(const rws_recycled* t, unsigned table, const source* key, c
 
 static bool hits(unsigned table, double x, double y, double entry)
 {
-  double prediction = table == RWS_RECYCLED_SUBTRACT ? recycle(x, entry, 1) : recycle(x, 0, entry);
+  double prediction = or_zero(table == RWS_RECYCLED_SUBTRACT ? recycle(x, entry, 1) : recycle(x, 0, entry));
   return memcmp(&prediction, &y, 8) == 0;
 }
 
@@ -1046,7 +1178,7 @@ static bool follows(const rws_recycled* t, const source* key, const double* data
       continue;
 
     used++;
-    close += agrees(recycle(x, t->subtract[entry], t->divide[entry]), y, 8);
+    close += agrees(or_zero(recycle(x, t->subtract[entry], t->divide[entry])), y, 8);
   }
   return used >= SAMPLE / 2 && close >= used - used / 8;
 }
@@ -1311,11 +1443,13 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (bytes <= HEADER)
     rws_corrupt("short derived column header");
   plan p;
-  p.method = r->work[0];
+  p.method = r->work[0] & RWS_DERIVED_METHOD;
+  unsigned fill = r->work[0] >> FILL_SHIFT;
   p.key = r->work[1];
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
-  if (p.method > CHANGES || !p.parameter ||
+  if (p.method > CHANGES || !p.parameter || fill > FILL_QUIET ||
+      (fill && p.method == CHANGES) || (fill == FILL_QUIET && width != 8) ||
       (p.method == AFFINE && p.parameter > RWS_DERIVED_SEGMENTS) ||
       ((p.method == QUOTIENT || p.method == REMAINDER) && p.parameter < 2) ||
       (p.method == RECYCLED && (p.parameter != 1 || width != 8 || !r->recycled.entries)) ||
@@ -1360,8 +1494,6 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, r->codes, n))
     rws_corrupt("invalid derived column frame");
   rws_unshuffle((const uint8_t*) r->codes, r->work, n, width);
-  if (p.method == RECYCLED)
-    apply_recycled(&r->recycled, key, p.start, r->work, dest, count);
-  else
-    apply(&p, key, r->work, dest, count, width);
+  p.tables = &r->recycled;
+  apply(&p, key, r->work, dest, count, width, fill, true);
 }
