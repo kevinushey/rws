@@ -2504,6 +2504,11 @@ static RWS_NOINLINE bool plan_glm(
   if (!has_eta)
     return false;
 
+  /* A data frame is no fit, whatever its columns are called, and its
+     columns are planned in the order that they have. */
+  if (is_table(x))
+    return false;
+
   enum { QR, COEFFICIENTS, ETA, WEIGHTS, FITTED, RESIDUALS, RESPONSE, OFFSET, ELEMENTS };
   static const char* const element_names[ELEMENTS] = {
     "qr", "coefficients", eta_name, "weights", "fitted.values", "residuals", "y", "offset"

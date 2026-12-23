@@ -198,7 +198,10 @@ static void compute(const glm_source* s, size_t from, size_t count, double* out)
    code can have changed the rounding mode since the last look. */
 static bool exact(const glm_source* s)
 {
-  if (!rws_exact_division())
+  /* the inverse of a large linear predictor is below DBL_MIN, where a
+     processor that was told to can give zero */
+  volatile double tiny = DBL_MIN;
+  if (!rws_exact_division() || !(tiny * 0.5 > 0))
     return false;
 
   bool exponential = s->kind >= RWS_GLM_FITTED && (s->link == RWS_LINK_LOG || s->link == RWS_LINK_LOGIT);

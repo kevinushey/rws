@@ -220,14 +220,21 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
    library, which a Rust program on macOS is linked without. */
 static bool has_fma(void)
 {
+  /* Asked once: rws_fma() comes here for each product, and CPUID takes a
+     hundred cycles, or thousands where a virtual machine answers it. */
+  static int known = -1;
+  if (known >= 0)
+    return known;
+
   /* the instructions, AVX, and XGETBV to ask what the system saves */
   const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
-  if ((cpu_features() & needed) != needed)
-    return false;
+  bool has = (cpu_features() & needed) == needed;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  return (saved_registers() & 0x6) == 0x6;
+  has = has && (saved_registers() & 0x6) == 0x6;
+  known = has;
+  return has;
 }
 #else
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)

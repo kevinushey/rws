@@ -85,10 +85,11 @@ A list of 16 to 256 elements is looked at if it has an element named
 `linear.predictors` that is a vector of at least 1,024 doubles. The
 other elements are found by name as well: `qr`, `coefficients`,
 `weights`, `fitted.values`, `residuals`, `y` and `offset`. Nothing is
-asked of the class, and a list with only some of them has only those
-vectors computed. Each vector must have as many elements as the linear
-predictors, and be an ordinary vector, or one that R wrapped to give it
-names, as the response often is.
+asked of the class, except that a data frame is no fit, and a list
+with only some of them has only those vectors computed. Each vector
+must have as many elements as the linear predictors, and be an ordinary
+vector, or one that R wrapped to give it names, as the response often
+is.
 
 1. The linear predictors are the product if the fit has no offset, its
    `qr` is a list with the matrix as `qr` and a `pivot`, the
@@ -208,6 +209,10 @@ rather than return it.
   neither vector computed from it. Its fitted values and residuals are
   computed.
 - Vectors of fewer than 1,024 rows are written as they are.
+- R wraps the vectors of a fit to name them, and a wrapper is computed,
+  or computed from, only if nothing else has its data. Before R 4.0
+  nothing says whether that is so, and a fit that `glm()` made there is
+  written as it is. Every R reads what a later one wrote.
 - The `effects` of a `glm()` fit are those of the working response of
   the last iteration, which the fit does not keep. They are written as
   they are.
