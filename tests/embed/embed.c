@@ -1486,6 +1486,27 @@ static SEXP unserialize_bytes(void* data)
   return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
 }
 
+/* Whether a read of 'bytes' during which an event handler sets the
+   rounding mode downward gives something other than 'x': it may be
+   refused. */
+static int rounded_down_read_differs(SEXP x, SEXP bytes)
+{
+  int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = round_down_at_look;
+  event_called = 0;
+  int caught = 0;
+  SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
+  ptr_R_ProcessEvents = old_events;
+  int changed = event_called && rounding_mode() == FE_DOWNWARD;
+  if (fesetround(FE_TONEAREST))
+    Rf_error("cannot restore the rounding mode");
+
+  int differs = !changed || (!caught && !R_compute_identical(x, y, compare_bits));
+  UNPROTECT(1);
+  return differs;
+}
+
 /* A replayed QR matrix is steps that round to nearest. Its 20 MB take a
    reader past a look, and a reader runs R's event handlers at every look.
    One that changes the rounding mode leaves columns still to be replayed:
@@ -1505,7 +1526,6 @@ static int qr_rounding_fails(void)
     R_BaseEnv
   ));
   SEXP bytes = PROTECT(rws_serialize(x, &compact));
-  int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int failed = 0;
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
   /* The library replays where its own steps round as they should, which
@@ -1518,25 +1538,47 @@ static int qr_rounding_fails(void)
   }
 #endif
 
-  void (*old_events)(void) = ptr_R_ProcessEvents;
-  ptr_R_ProcessEvents = round_down_at_look;
-  event_called = 0;
-  int caught = 0;
-  SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_error, &caught));
-  ptr_R_ProcessEvents = old_events;
-  int changed = event_called && rounding_mode() == FE_DOWNWARD;
-  if (fesetround(FE_TONEAREST))
-    Rf_error("cannot restore the rounding mode");
-  if (!changed || (!caught && !R_compute_identical(x, y, compare_bits))) {
+  if (rounded_down_read_differs(x, bytes)) {
     printf("FAILED: a change of rounding mode during a read changed a replayed QR matrix\n");
     failed = 1;
   }
 
-  UNPROTECT(3);
+  UNPROTECT(2);
+  return failed;
+}
+
+/* A matrix product is such steps too, and its 20 MB take a reader past a
+   look as well. */
+static int product_rounding_fails(void)
+{
+  if (rounding_mode() != FE_TONEAREST)
+    return 0;
+
+  set_switch("RWS_PRODUCTS", NULL);
+  SEXP x = PROTECT(evaluate(
+    "local({ set.seed(644); k <- seq_len(250000L); "
+    "x <- cbind(k %% 2L, k %% 3L, k %% 5L, k %% 7L, k %% 11L, k %% 13L, "
+    "k %% 17L, k %% 19L, k %% 23L, (k %% 1000L) / 100); "
+    "factor <- matrix(stats::rnorm(100), 10); list(x, factor, x %*% factor) })",
+    R_BaseEnv
+  ));
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  /* Under a BLAS that adds in another order than R's own, the product
+     is not replayed and the read below is of ordinary blocks. */
+  int failed = rounded_down_read_differs(x, bytes);
+  if (failed)
+    printf("FAILED: a change of rounding mode during a read changed a matrix product\n");
+
+  UNPROTECT(2);
   return failed;
 }
 #else
 static int qr_rounding_fails(void)
+{
+  return 0;
+}
+
+static int product_rounding_fails(void)
 {
   return 0;
 }
@@ -1594,6 +1636,7 @@ static int poll_fails(void)
 
   int failed = poll_kinds_fail();
   failed |= qr_rounding_fails();
+  failed |= product_rounding_fails();
   failed |= coded_read_poll_fails();
   failed |= qr_poll_fails();
 

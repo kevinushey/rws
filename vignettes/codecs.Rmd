@@ -683,3 +683,19 @@ On the flight analysis described in
 one model's QR matrix went from 11.4 MB to 0.9 MB. The same question
 that helped with a single meter reading applies to a whole model.
 Given what the reader can work out, how much is left to write down?
+
+**Matrix products** (`RWS_PRODUCTS`) replay a simpler calculation. A
+principal component analysis turns a table of measurements into
+*scores*: each row of the data is multiplied by a table of weights,
+the *rotation*, after the mean of each column is taken away. `prcomp()`
+keeps the scores, the rotation and the means, and a workspace often
+still holds the data. The scores are long fractions again, and there
+is one for every row and component.
+
+R adds the columns of the data into each score one at a time. rws
+does the same sums in the same order and compares the result with
+the scores, bit for bit. If they agree, the file names the data and
+the rotation and keeps the means, and the reader multiplies again. A
+checksum tells it whether it got the same bits. A different linear
+algebra library can add in another order and round differently. Then
+the comparison fails and rws stores the scores as usual.

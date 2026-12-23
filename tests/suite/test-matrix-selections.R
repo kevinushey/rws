@@ -264,12 +264,13 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_identical(rws_unserialize(bytes), v)
 
     # Only the smaller makes the writer keep the longer history: two of
-    # the larger would fill it with copies at a callback.
+    # the larger would fill it with copies at a callback. A matrix product
+    # takes its source from that history too.
     other <- large + 1
     copies <- history_copies(list(large, other, base::sum), "compact")
-    Sys.setenv(RWS_MATRIX_SELECTIONS = 0)
+    Sys.setenv(RWS_MATRIX_SELECTIONS = 0, RWS_PRODUCTS = 0)
     without <- history_copies(list(large, other, base::sum), "compact")
-    Sys.unsetenv("RWS_MATRIX_SELECTIONS")
+    Sys.unsetenv(c("RWS_MATRIX_SELECTIONS", "RWS_PRODUCTS"))
     expect_identical(copies > without, rows == 2047L)
   }
 

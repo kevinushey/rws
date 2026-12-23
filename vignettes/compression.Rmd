@@ -182,6 +182,23 @@ weighted fit of 20,000 rows and 250 columns that `lm()` computed in 0.7
 seconds took 9 seconds to save. Interrupting the save ends the search. Set
 the environment variable `RWS_QR=0` to skip it.
 
+The scores of a principal component analysis are computed from the
+data in the same sense. Both modes can store the `x` of a `prcomp()`
+fit, or the `scores` of a `princomp()` fit, as the product of the data
+and the rotation, and multiply again when reading. The data has to be
+a matrix that is saved with the fit and written before it: in a list,
+put the data first. `rws_save()` takes care of the order in a workspace.
+
+```{r matrix-product}
+measures <- matrix(round(rnorm(20000, 50, 10), 1), ncol = 10)
+pca <- prcomp(measures)
+sizes(list(measures, pca))
+sizes(list(pca, measures))
+```
+
+The reader does the multiplication again, which takes about as long
+as it took R. Set `RWS_PRODUCTS=0` to store the scores as they are.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace

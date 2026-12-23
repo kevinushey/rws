@@ -833,6 +833,91 @@ bool rws_qr_exact(bool fused)
   return exact_loops(fused, &loops);
 }
 
+/* ---- a matrix product in the reference BLAS's order (rws-product.c) ---- */
+
+/* The steps of this many columns of the source go through each block of
+   rows together, as the loops of four take them. */
+#define PRODUCT_TERMS 4
+
+/*
+ * 'count' rows of a column of the source, as doubles, less the column's
+ * center and over its scale where the product has them: what sweep()
+ * leaves, with a rounding after each. Each case has a loop of its own,
+ * since a division that changes nothing still takes its time.
+ */
+static void centred_column(const rws_product* m, size_t term, size_t first, size_t count, double* restrict to)
+{
+  size_t start = term * m->rows + first;
+  if (m->width == 4) {
+    const int32_t* from = (const int32_t*) m->source + start;
+    for (size_t i = 0; i < count; i++)
+      to[i] = (double) from[i];
+  } else {
+    memcpy(to, (const double*) m->source + start, count * sizeof(double));
+  }
+
+  if (m->center != NULL) {
+    double less = m->center[term];
+    for (size_t i = 0; i < count; i++)
+      to[i] = to[i] - less;
+  }
+
+  if (m->scale != NULL) {
+    double over = m->scale[term];
+    for (size_t i = 0; i < count; i++)
+      to[i] = to[i] / over;
+  }
+}
+
+/* Whether a column is centred and scaled with a subtraction and a division
+   of its own for each element: a compiler that was told it may multiply by
+   a reciprocal gives another quotient for 3 over 10. */
+static bool exact_centring(void)
+{
+  enum { count = 35 };
+  double source[count], to[count];
+  volatile double four = 4, one = 1, ten = 10;
+  for (size_t i = 0; i < count; i++)
+    source[i] = four;
+
+  double center = one, scale = ten;
+  rws_product m = { .source = source, .width = 8, .rows = count, .terms = 1, .center = &center, .scale = &scale };
+  centred_column(&m, 0, 0, count, to);
+  for (size_t i = 0; i < count; i++) {
+    if (to[i] != 0.3)
+      return false;
+  }
+  return true;
+}
+
+bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* out, size_t stride, double* work)
+{
+  step_loops loops;
+  if (count > RWS_PRODUCT_ROWS || !exact_loops(m->fused, &loops) || !exact_centring())
+    return false;
+
+  for (size_t j = 0; j < m->columns; j++)
+    memset(out + j * stride, 0, count * sizeof(double));
+
+  for (size_t term = 0; term < m->terms; term += PRODUCT_TERMS) {
+    size_t taken = m->terms - term < PRODUCT_TERMS ? m->terms - term : PRODUCT_TERMS;
+    for (size_t l = 0; l < taken; l++)
+      centred_column(m, term + l, first, count, work + l * count);
+
+    for (size_t j = 0; j < m->columns; j++) {
+      const double* t = m->factor + j * m->terms + term;
+      double* y = out + j * stride;
+      if (taken == PRODUCT_TERMS && loops.four != NULL) {
+        loops.four(y, work, count, t, count);
+        continue;
+      }
+      for (size_t l = 0; l < taken; l++)
+        loops.one(y, work + l * count, t[l], count);
+    }
+  }
+  return true;
+}
+
 /*
  * Column k below the first p rows, from 'a', which holds those rows of the
  * model matrix: 'count' rows starting 'first' rows down. 'columns' is the

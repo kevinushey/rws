@@ -463,7 +463,7 @@ typedef struct rws_source {
   uintptr_t name;
   size_t age; /* when it was stored, counting both histories */
   bool pinned;  /* kept until the list in pin_scope ends */
-  uint32_t matrix_rows; /* writer only: the rows of a matrix that can supply a selection, or zero */
+  uint32_t matrix_rows; /* writer only: the rows of a matrix that can supply a selection or a product, or zero */
   bool planned; /* writer only, a source of the current map */
   size_t column; /* writer only, the index of the planned column */
 } rws_source;
@@ -609,7 +609,8 @@ typedef enum rws_layout {
   RWS_LAYOUT_ROW_MAP,
   RWS_LAYOUT_MASK,
   RWS_LAYOUT_CONTEXT,
-  RWS_LAYOUT_QR
+  RWS_LAYOUT_QR,
+  RWS_LAYOUT_PRODUCT
 } rws_layout;
 
 /* ---- writer ---- */
@@ -718,6 +719,7 @@ typedef struct rws_compression_policy {
   bool try_changes;
   bool try_row_maps;
   bool try_selections;
+  bool try_products;
   bool try_contexts;
   bool try_context_steps;
   bool try_column_order;
@@ -1309,6 +1311,61 @@ typedef enum rws_qr_machine {
 rws_qr_machine rws_qr_test_machine(rws_qr_machine machine);
 /* fma(x[i], y[i], z[i]) as the fused steps compute it, into 'out'. */
 void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n);
+
+/*
+ * A matrix times another as the reference dgemm computes it, and dgemv a
+ * product of one column: each column of the result starts at zero and
+ * takes, for each column of the source in order, that column times one
+ * element of the factor, by steps that round once ('fused') or twice.
+ * Where the product has them, each column of the source first has its
+ * center subtracted and is then divided by its scale, as sweep() and
+ * scale() leave it.
+ */
+typedef struct rws_product {
+  const void* source;   /* 'rows' by 'terms' integers or doubles, in column order */
+  unsigned width;       /* the bytes of one of them, 4 or 8 */
+  size_t rows;
+  size_t terms;         /* the columns of the source and the rows of the factor */
+  size_t columns;       /* of the factor and of the result */
+  const double* factor; /* 'terms' by 'columns' */
+  const double* center; /* one for each column of the source, or NULL */
+  const double* scale;
+  bool fused;
+} rws_product;
+
+/* The most rows that one call computes, which a caller looks for an
+   interrupt between, and the doubles of working space that it takes. */
+#define RWS_PRODUCT_ROWS 1024
+#define RWS_PRODUCT_WORK (4 * RWS_PRODUCT_ROWS)
+
+/*
+ * 'count' rows of the product from row 'first' on, into 'out': column j
+ * starts 'stride' doubles after column j - 1. False, with nothing
+ * computed, where the steps or a division do not round here and now as a
+ * file says they do: see rws_qr_exact().
+ */
+bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* out, size_t stride, double* work);
+
+/* What rws_plan_product() found: the terms of the product, which point
+   into the history of row maps and into the list being written, and
+   where a reader finds them. */
+typedef struct rws_product_plan {
+  rws_product product;
+  unsigned source; /* the slot of the source */
+  int factor;      /* the slot of the factor, or -1 if the product carries it */
+} rws_product_plan;
+
+/* Whether the 'rows' by n / rows doubles of 'data' are such a product of
+   a matrix that the stream holds, to the bit, and take less written as
+   one than as blocks. */
+bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, rws_product_plan* plan);
+
+/* The vector that holds the data of a vector 'x', where it takes no code
+   to see: 'x' if it is not ALTREP, the vector inside one of R's own
+   wrappers, which has the attributes that 'x' was given, and NULL
+   otherwise. */
+SEXP rws_plain_data(SEXP x);
+void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
@@ -1648,6 +1705,16 @@ typedef struct rws_selection {
 
 size_t rws_selection_shape(rws_reader* r, unsigned width, rws_selection* selection);
 void rws_read_selection(rws_reader* r, uint8_t* data, const rws_selection* selection, unsigned width);
+
+/* What comes in place of the length of a matrix product: its shape, and
+   the terms that the history holds. rws_read_product() reads the others. */
+typedef struct rws_product_shape {
+  rws_product product;
+  unsigned flags;
+} rws_product_shape;
+
+size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape);
+void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape);
 
 /* What comes in place of the length of a vector coded from its contexts. */
 typedef struct rws_context_plan {

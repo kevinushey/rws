@@ -1,12 +1,14 @@
-# Runs the tests, and measures the QR replay with tools/qr-blas.R, with R
-# loading each of several BLAS libraries. A replayed QR matrix
-# (tools/qr-replay.md) takes more or fewer bytes with the BLAS that
-# computed the fit, and CRAN's additional checks run R with Intel MKL and
-# with ATLAS, which no other job here does. "Other BLAS" in
-# tools/qr-replay.md has what it found.
+# Runs the tests, and measures the QR replay with tools/qr-blas.R and
+# matrix products with tools/product-blas.R, with R loading each of
+# several BLAS libraries. A replayed QR matrix (tools/qr-replay.md) takes
+# more or fewer bytes with the BLAS that computed the fit, a matrix
+# product (tools/matrix-products.md) is replayed only where the BLAS
+# summed it in the reference order, and CRAN's additional checks run R
+# with Intel MKL and with ATLAS, which no other job here does. "Other
+# BLAS" in those two files has what it found.
 #
 # Not run for pull requests or on a schedule: run it by hand before a
-# release, and after a change to src/rws-qr.c:
+# release, and after a change to src/rws-qr.c or src/rws-product.c:
 #
 #   gh workflow run blas.yaml [--ref <branch>]
 #
@@ -127,7 +129,7 @@ jobs:
 
       # MKL_VERBOSE has MKL name its version and the code it chose, which
       # need not be the code that MKL_CBWR asked for
-      - name: Measure the QR replay
+      - name: Measure the QR replay and matrix products
         env:
           MODES: ${{ matrix.config.modes }}
         run: |
@@ -144,11 +146,14 @@ jobs:
             echo "$chosen"
             # the step before ran every test with MKL_CBWR unset
             if test "$mode" != default; then
-              (cd tests && RWS_TESTS=qr Rscript run.R)
+              (cd tests && RWS_TESTS='qr|products' Rscript run.R)
             fi
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"
             cat "$csv"
+            products="$RUNNER_TEMP/product-blas-$mode.csv"
+            Rscript tools/product-blas.R "$products"
+            cat "$products"
             echo "::endgroup::"
 
             {
@@ -160,4 +165,6 @@ jobs:
               echo
             } >> "$GITHUB_STEP_SUMMARY"
             Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE), colClasses = c(raw = "character")), "pipe", format.args = list(big.mark = ","))' "$csv" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            Rscript -e 'knitr::kable(read.csv(commandArgs(TRUE)), "pipe", format.args = list(big.mark = ","))' "$products" >> "$GITHUB_STEP_SUMMARY"
           done

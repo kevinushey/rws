@@ -89,8 +89,9 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("column sums require derived columns");
   if ((extensions & RWS_VERSION_RECYCLED) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("recycled tables require derived columns");
-  if ((extensions & RWS_VERSION_LONG_KEYS) && !(extensions & (RWS_VERSION_DERIVED | RWS_VERSION_MATRIX_SELECTIONS)))
-    rws_corrupt("long keys require derived columns or matrix selections");
+  if ((extensions & RWS_VERSION_LONG_KEYS) &&
+      !(extensions & (RWS_VERSION_DERIVED | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS)))
+    rws_corrupt("long keys require derived columns, matrix selections or matrix products");
   if ((extensions & RWS_VERSION_RATIOS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column quotients require derived columns");
   if ((extensions & RWS_VERSION_CHANGES) && !(extensions & RWS_VERSION_DERIVED))

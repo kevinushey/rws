@@ -76,6 +76,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_linear = try_method(mode, "RWS_LINEAR");
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
   policy.try_selections = search_method(mode, "RWS_MATRIX_SELECTIONS", RWS_FULL) == RWS_FULL;
+  policy.try_products = search_method(mode, "RWS_PRODUCTS", RWS_FULL) == RWS_FULL;
   policy.try_derived = search_method(mode, "RWS_DERIVED", RWS_FULL) == RWS_FULL;
   policy.try_changes = policy.try_derived && enabled("RWS_CHANGES");
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");

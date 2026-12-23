@@ -1,0 +1,273 @@
+# The product of an earlier matrix
+
+The scores of a principal component analysis are the data times the
+rotation, and a workspace that keeps a `prcomp()` fit usually keeps the
+data too. Balanced and compact modes can write such a matrix as the
+product it is, which the reader computes again
+([#644](https://github.com/kevinushey/rws/issues/644)). Set
+`RWS_PRODUCTS=0` to skip the search. Fast and uncompressed writes skip
+it.
+Readers need no switch. A file sets feature bit 53 only when it contains
+a product, so older readers reject such a file before restoring any
+bindings. A product of a source or a factor over 24 MiB sets bit 31 as
+well.
+
+[QR replay](qr-replay.md) does the same for the QR matrix of a linear
+model, and shares the arithmetic.
+
+## Why the reader gets the same bits
+
+`prcomp()` centres its data with `scale()`, which subtracts a center
+from each column with `sweep()` and then, if asked to, divides each
+column by a scale. Every subtraction and division is rounded once, on
+every platform. It then keeps `x %*% rotation` as `x`. `princomp()`
+computes its `scores` the same way, and keeps the center and the scale
+that it used.
+
+R multiplies with the BLAS routine `dgemm`. The reference BLAS, which is
+the one R comes with, starts each column of the result at zero and adds
+one column of the first matrix at a time, each times one element of the
+second:
+
+```
+y[i, j] <- y[i, j] + rotation[l, j] * x[i, l]    for l in 1, 2, ...
+```
+
+The steps of one element happen in that order whichever loop is the
+outer one, so a reader that repeats them gets the same doubles, provided
+that it rounds each as the BLAS did. Compilers fuse the multiplication
+and the addition on arm64 and do not on x86-64, so the stream says which
+it was, as that of a replayed QR matrix does, and the reader uses the
+same checked loops (`rws_product_rows()` in `src/rws-qr.c`). A processor
+without FMA instructions computes fused steps with integer arithmetic.
+A build whose arithmetic is not exact, such as one compiled with
+`-ffast-math`, writes no product and refuses to read one.
+
+A BLAS that sums in another order gives other last bits. The writer
+compares every element of its own product with the matrix, so such
+scores are written as the blocks they would have been: see
+[Other BLAS](#other-blas). `%*%` takes a loop of R's own, with
+accumulators of extended precision, when either matrix has a `NaN` or
+`NA`. A product with a `NaN` in it is never taken for the matrix,
+because the sign and payload of a computed `NaN` are the processor's.
+
+## What the writer looks for
+
+The matrix is a double vector with two dimensions, at least 1,024 rows
+and from two to 4,096 columns, outside a `data.table`. The writer
+looks for three things.
+
+- **The source** is an earlier integer or double matrix with as many
+  rows, in the [history of row maps](row-maps.md#history-and-memory) and
+  kept whole. The newest four that have a factor are tried.
+- **The factor** has a row for each column of the source and the columns
+  of the result. It is one of the three newest double literals of that
+  length in the same history, or else a double vector of that length in
+  the list that the matrix is an element of, which the product then
+  carries. `prcomp()` returns the rotation just before the scores, so it
+  is a key if it has 1,024 elements, and is carried if it has fewer.
+- **A center and a scale** are double vectors of the same list with an
+  element for each column of the source. Up to four are tried in every
+  pairing, starting with neither, since `prcomp()` keeps its standard
+  deviations in a vector of that length too. The product carries the
+  ones it uses.
+
+A vector of the list counts if it is not ALTREP, or is one of R's own
+wrappers around such a vector: `princomp()` returns its loadings in
+one. Nothing in the search runs R code.
+
+Each candidate is first computed for 16 rows, which rules out an
+unrelated matrix at next to no cost. For one that passes, the ordinary
+blocks are measured with the predictors they would be written with,
+and only until they exceed what the product writes. Then every row is
+computed, in bands of at most 1,024 rows, and compared in every bit:
+fused steps first, then steps that round twice. A product replaces the
+matrix only if all of it matches. It carries no corrections.
+
+Computing the rows takes as long as reading them will, and runs inside a
+literal, where the writer takes no interrupt. So the trial looks for one
+between bands, ends when it sees one, and leaves the matrix to be
+written as it is.
+
+## Order of a workspace
+
+A source has to be written before its product. `rws_save()` writes
+bindings in the order of their names, [tables first](row-maps.md#order-of-a-workspace),
+and `pca` sorts before the `x` it was computed from. So a list that
+holds a double matrix beside a double vector that could be its factor,
+for a top-level matrix with as many rows, is written right behind that
+matrix. Nothing else moves, and `rws_load()` returns the names in the
+order it always did. With `RWS_PRODUCTS=0` the order is the one it was.
+
+Inside a list, `rws_write()` and `rws_serialize()` keep the order of the
+elements, so the data has to come before the fit.
+
+## Format
+
+The marker (the largest unsigned 64-bit integer minus 16) takes the
+place of the length of a double vector. It is followed by
+
+- the rows and the columns of the result, as varints;
+- a flags byte: 1 if the steps are fused, 2 for a center, 4 for a scale,
+  8 if the factor is a key;
+- the slot of the source in the history of row maps;
+- the factor: its slot in that history, or its doubles, column by
+  column;
+- the center, if any, and then the scale: a double for each column of
+  the source;
+- the XXH64 of the bytes of the result, with seed 0.
+
+Carried doubles are ordinary numeric blocks, each vector starting a
+block. The attributes follow as usual, so the result has its own
+dimensions and dimnames.
+
+The reader divides the length of the source by the rows to find its
+columns. It checks the flags, both slots, that each key was kept whole,
+that the factor is doubles of the right length, and the dimensions
+against the source and against what the input could hold. It allocates
+the carried doubles and 32 KiB of working space, computes the result in
+bands, looking for an interrupt after each, and compares the hash. A
+machine that cannot compute the steps exactly refuses the file, with
+the error that a replayed QR matrix gives.
+
+The result is a literal to the histories of payloads, of numeric
+prediction, of columns, derived columns and row maps, and of
+[column contexts](contexts.md#the-history-of-keys), as a
+[matrix selection](matrix-selections.md) is. A later copy or
+[transpose](matrix-transpose.md) of it is a reference to it, and it can
+be the source of a selection or of another product. It takes no slot in
+the history of [missing masks](missing-masks.md).
+
+## History and memory
+
+Sources share the history of matrix selections, with
+[its limits](matrix-selections.md#history-and-memory): the last 32
+integer or double literals of at least 1,024 elements, within 48 MiB,
+where a literal over 24 MiB counts 24 MiB and one over 64 MiB is no
+source. The writer keeps that history from the first matrix of up to
+24 MiB that could be a source, with either trial on, and the reader
+keeps it from the start of a file that sets bit 53. After a callback the
+writer has only the first 24 MiB of a key, so a larger source or factor
+is none from then on.
+
+The writer's trial takes scratch space for one band of the result and
+the working space: at most 1 MiB and 32 KiB. Peak resident memory of a
+fresh R process that builds and saves the digits workspace stayed at
+439 MiB in balanced mode, and that of one that loads it at 221 MiB.
+
+## What it does not find
+
+- What `predict()` makes of new data, written apart from its model. In
+  the digits workspace `test_scores` is `x_test`, centred, times the
+  rotation: 2,000 by 50 doubles, about 0.7 MB. The center and the
+  rotation are elements of `pca`, not of the workspace, so the writer
+  has no vector to try. A fit with `center = FALSE` has none to find,
+  and its predictions are products of the new data and the rotation
+  where both were written before them.
+- Scores whose data is not a matrix in the file: a data frame given to
+  `prcomp()`, a formula, a subset taken in the call, or data that was
+  removed before the save.
+- Scores in a list written before their data. `rws_save()` moves a
+  top-level list only.
+- A result of one column, such as `prcomp(x, rank. = 1)$x`, or the
+  linear predictor of a model. R computes those with `dgemv`, in the same
+  order, and the kernel computes them, but a vector has no rows to find
+  its source by.
+- A source that has left the history, one over 64 MiB, or one over
+  24 MiB with a callback between it and the product.
+- A product that another BLAS summed in another order, or one with a
+  `NaN`.
+- A factor of fewer than 1,024 elements is written twice: as the
+  rotation and with the product. It is smaller than the scores by the
+  ratio of the columns of the data to the rows.
+
+## Measurements
+
+Main at `e0632a9c` and this trial, alternated in one process by
+`tools/compare-builds.R` on Apple silicon (M4 Pro) with R 4.6.1 and its
+own BLAS. Times are the fastest of five runs in milliseconds.
+
+Of the 29 workspaces of `tools/workspaces.R`, digits changes. The other
+28 keep their bytes in both modes, and the round trip of each is
+identical. rna_seq also has a `prcomp()` fit, of 8 samples by 22,369
+genes: its scores are 8 by 8, and its 1.4 MB are the rotation.
+
+| Mode | Before | After | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Balanced | 10,331,247 | 7,517,880 | 27.2% | 127 → 153 | 36 → 61 |
+| Compact | 8,925,159 | 6,111,752 | 31.5% | 349 → 373 | 16 → 43 |
+
+`pca$x` is 8,000 by 50, from 784 columns of pixels: 314 million steps,
+which take 25 ms. `prcomp()` itself took 7.6 seconds.
+
+Against the limits of the [scorecard](codec-scorecard.md), over all 29
+workspaces:
+
+| Mode | Saved | Cost (ms/MiB) | Save p95 | Load |
+| --- | ---: | ---: | ---: | ---: |
+| Balanced | 1.47% | 19.4 | 1.2% | 4.1% |
+| Compact | 1.80% | 3.8 | 2.3% | 0.5% |
+
+The cost is the extra time of one save and one load of every workspace
+for each MiB saved, and the save is the 95th percentile over the 28
+workspaces that keep their bytes, which do nothing new past a look at
+the keys of the history: both include the noise of 58 measurements.
+Only digits has work to do. Its load takes 25 ms longer, which is the
+product: 68% of what it took in balanced mode, and 161% in compact
+mode. Balanced mode stays within its limits of 25 ms/MiB and 5%, with
+less room than compact mode has.
+
+Other fits, as a list of the data and the fit. The data is 8,000 by 100
+doubles of eight factors and noise unless the row says otherwise.
+Compact mode, fastest of nine:
+
+| Fit | Before | After | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `prcomp(x)` | 11,403,437 | 5,784,898 | 49.3% | 19 → 18 | 3.7 → 8.8 |
+| `prcomp(x, rank. = 20)` | 6,856,357 | 5,728,511 | 16.4% | 12 → 12 | 2.1 → 3.4 |
+| `prcomp(x, scale. = TRUE, rank. = 5)` | 6,003,516 | 5,723,276 | 4.7% | 10 → 11 | 1.8 → 2.3 |
+| `prcomp(x, center = FALSE, rank. = 5)` | 6,000,524 | 5,720,187 | 4.7% | 10 → 11 | 1.8 → 2.1 |
+| Four of its columns, scaled | 455,029 | 229,177 | 49.6% | 1 → 1 | 0.1 → 0.1 |
+| 8,000 by 40 integer counts | 2,472,200 | 193,858 | 92.2% | 13 → 11 | 1.1 → 1.6 |
+| 200,000 by 10 doubles | 28,241,273 | 14,122,145 | 50.0% | 46 → 28 | 8.8 → 7.8 |
+
+Balanced mode wrote the same bytes to within 100, and its saves took
+from 5 ms less to 4 ms more. The scores of `princomp(x)` and of
+`princomp(x, cor = TRUE)` on 4,000 by 40 decimals took a list of the
+data and the fit from 1,408,656 to 272,890 bytes and from 1,402,619 to
+273,459.
+
+Every double matrix of 1,024 rows or more pays for the search. A list
+of that data, a 100 by 20 matrix and 30 matrices of 8,000 by 20:
+
+| Matrices | Bytes | Balanced save ms | Compact save ms |
+| --- | ---: | ---: | ---: |
+| Unrelated normal draws | 39,615,101 | 38 → 39 | 86 → 83 |
+| The product of the first two, with its last element changed | 6,866,150 | 51 → 107 | 88 → 145 |
+
+Unrelated matrices fail in their first 16 rows. The others match until
+the last row, so each is computed whole and then written as it was:
+1.9 ms for a matrix of 1.3 MB, which is the most a matrix can cost
+for one candidate.
+
+## Other BLAS
+
+`tools/product-blas.R` writes five fits with and without the product,
+and `.github/workflows/blas.yaml`, started by hand, runs it and the
+tests with each of several BLAS libraries on Linux. A probe computed
+17 products with R 4.6.1 on macOS arm64 (Apple M4 Pro) and on Windows
+x86-64 (AMD Ryzen 9 5950X), and compared each with the product in the
+reference order: `prcomp()` with its defaults, with `rank.`, `tol`,
+`scale.` and `center = FALSE`, on doubles, decimals and integer counts
+from 4 to 3,000 columns wide, on a data frame and through a formula,
+and `predict()` on new rows.
+
+| BLAS | Steps | Same as the reference order |
+| --- | --- | --- |
+| R's own, macOS arm64 | fused | all 17 |
+| R's own, Windows x86-64 | rounded twice | all 17 |
+| Accelerate, macOS arm64 | fused | all 16 that `dgemm` computed; `dgemv` differs in 55 of 8,000 |
+| OpenBLAS 0.3.34, macOS arm64 | fused | data of up to 100 columns; nearly every element differs at 784 and 3,000 |
+
+Where the order differs, the scores take the bytes they took before,
+and the tests that count on a size run only with R's own BLAS.

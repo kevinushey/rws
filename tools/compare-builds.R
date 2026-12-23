@@ -175,10 +175,45 @@ local(envir = compare_builds, {
     if (rows >= 1024) rows else 0
   }
 
+  # The rows and columns of a matrix long enough to be the source of a matrix
+  # product, or NULL, as long_matrix() in src/rws-write.c finds them.
+  long_matrix <- function(x, build, types = c("integer", "double")) {
+    if (!typeof(x) %in% types || build$is_altrep(x))
+      return(NULL)
+
+    dim <- attr(x, "dim", exact = TRUE)
+    if (typeof(dim) != "integer" || length(dim) != 2 || build$is_altrep(dim) || dim[[1]] < 1024 || dim[[2]] < 1)
+      return(NULL)
+
+    dim
+  }
+
+  # Whether a list holds a double matrix of that many rows beside a double
+  # vector with an element for each of its columns and each of 'terms', as
+  # holds_product() in src/rws-write.c asks.
+  holds_product <- function(x, rows, terms, build) {
+    if (typeof(x) != "list" || build$is_altrep(x))
+      return(FALSE)
+
+    items <- unclass(x)
+    for (i in seq_along(items)) {
+      dim <- long_matrix(items[[i]], build, "double")
+      if (is.null(dim) || dim[[1]] != rows)
+        next
+
+      for (j in seq_along(items))
+        if (j != i && typeof(items[[j]]) == "double" && !build$is_altrep(items[[j]]) &&
+            length(items[[j]]) == terms * dim[[2]])
+          return(TRUE)
+    }
+    FALSE
+  }
+
   # Evaluate the workspace's code in the global environment and return its
   # variables in the order rws_save() writes them: by name, with data frames
-  # of at least 1,024 rows first, longest first (tables_first() in
-  # src/rws-write.c).
+  # of at least 1,024 rows first, longest first, and a list that may hold a
+  # product of a matrix that comes after it right behind that matrix
+  # (tables_first() in src/rws-write.c).
   build_workspace <- function(workspace, data, build) {
     # what a new session starts without
     if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
@@ -196,7 +231,22 @@ local(envir = compare_builds, {
 
     created <- setdiff(ls(globalenv(), all.names = TRUE, sorted = TRUE), before)
     variables <- mget(created, envir = globalenv())
-    variables[order(-vapply(variables, table_rows, 0, build = build))]
+    rows <- vapply(variables, table_rows, 0, build = build)
+    position <- seq_along(variables)
+    moved <- logical(length(variables))
+    for (j in rev(seq_along(variables)[-1])) {
+      dim <- long_matrix(variables[[j]], build)
+      if (is.null(dim))
+        next
+
+      for (i in seq_len(j - 1)) {
+        if (rows[[i]] == 0 && !moved[[i]] && holds_product(variables[[i]], dim[[1]], dim[[2]], build)) {
+          position[[i]] <- j
+          moved[[i]] <- TRUE
+        }
+      }
+    }
+    variables[order(-rows, position, moved)]
   }
 
   # Everything that was not there before, even what reading a delayed

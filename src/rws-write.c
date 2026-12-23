@@ -465,9 +465,11 @@ typedef struct atomic_vector {
 } atomic_vector;
 
 /* QR and context trials keep their plans in the writer while a dictionary
-   tries to beat them. A selection, dictionary or mask wins outright. */
+   tries to beat them. A selection, product, dictionary or mask wins
+   outright. */
 typedef union literal_plan {
   rws_selection_plan selection;
+  rws_product_plan product;
   rws_matrix_plan matrix;
   int mask;
 } literal_plan;
@@ -484,6 +486,9 @@ static rws_layout plan_literal(
   unsigned width = v->width;
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
+  if (rows && v->kind == RWS_REAL && w->policy.try_products && !w->in_data_table &&
+      rws_plan_product(w, data, n, rows, &plan->product))
+    return RWS_LAYOUT_PRODUCT;
 
   /* A losing trial leaves the full cost of ordinary blocks in 'cost'
      if it measured them all. A rival must be beaten as well. */
@@ -545,6 +550,9 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
   case RWS_LAYOUT_QR:
     rws_write_qr(w, v->data, v->n, v->rows);
     break;
+  case RWS_LAYOUT_PRODUCT:
+    rws_write_product(w, &plan.product, v->data, v->n);
+    break;
   case RWS_LAYOUT_MASK:
     rws_write_masked(w, v->data, v->width, plan.mask);
     break;
@@ -593,7 +601,7 @@ static void write_atomic(
      dimensions. 'dim' stays NULL while the layouts are off, as it also
      decides below whether a named vector tries rws_write_rows(). */
   bool layouts = w->policy.try_matrix_rows || w->policy.try_transpose || w->policy.try_selections ||
-                 w->policy.try_qr;
+                 w->policy.try_qr || w->policy.try_products;
   bool strides = kind == RWS_REAL && w->policy.try_float32_strides;
   bool recycles = kind == RWS_REAL && w->histories.derive;
   SEXP shape = NULL;
@@ -622,25 +630,27 @@ static void write_atomic(
         tables = rws_find_recycled(w, data, (size_t) n, &array);
       }
       PROTECT(tables);
-      /* A matrix can be rows or columns of an earlier one (#460), which
-         has to be in the history of row maps still: keep that history
-         from the first matrix of up to 24 MiB that could be either of the
-         two. A larger one counts 24 MiB against it, and two of those would
-         fill it with copies at a callback: it is either only in a history
-         kept already, that one or the derived columns'. One that a key
-         holds only the start of is neither (#457), and nor are the columns
-         of a data.table, which can change by reference. */
-      bool selects = rows && w->policy.try_selections && n >= RWS_KEY_MIN_ROWS &&
-        size <= RWS_DERIVED_KEY_MAX && !w->in_data_table;
-      if (selects && size <= RWS_DERIVED_BUDGET)
+      /* A matrix can be rows or columns of an earlier one (#460), or
+         the product of one (#644), which has to be in the history of row
+         maps still: keep that history from the first matrix of up to
+         24 MiB that could be either of the two. A larger one counts
+         24 MiB against it, and two of those would fill it with copies at
+         a callback: it is either only in a history kept already, that one
+         or the derived columns'. One that a key holds only the start of is
+         neither (#457), and nor are the columns of a data.table, which
+         can change by reference. */
+      bool sources = rows && (w->policy.try_selections || w->policy.try_products) &&
+        n >= RWS_KEY_MIN_ROWS && size <= RWS_DERIVED_KEY_MAX && !w->in_data_table;
+      if (sources && size <= RWS_DERIVED_BUDGET)
         w->histories.row_maps = true;
-      selects = selects && (w->histories.row_maps || w->histories.derive);
+      sources = sources && (w->histories.row_maps || w->histories.derive);
+      bool selects = sources && w->policy.try_selections;
       atomic_vector vector = { data, (size_t) n, size, width, kind, rows };
       write_literal(w, &vector, column, selects, tables);
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
-      if (selects)
+      if (sources)
         w->histories.derived->keys[0].matrix_rows = rows;
       UNPROTECT(1);
     } else if (w->histories.derive) {
@@ -2530,9 +2540,55 @@ static R_xlen_t table_rows(SEXP x)
   return rows >= RWS_KEY_MIN_ROWS ? rows : 0;
 }
 
+/* The rows and columns of an integer or double matrix long enough to be
+   the source of a matrix product, or false. As for table_rows(), no
+   ALTREP method may run. 'type' is REALSXP for doubles only. */
+static bool long_matrix(SEXP x, SEXPTYPE type, R_xlen_t* rows, R_xlen_t* columns)
+{
+  if ((TYPEOF(x) != REALSXP && (SEXPTYPE) TYPEOF(x) != type) || ALTREP(x))
+    return false;
+
+  SEXP dim = rws_map_attributes(x, find_attribute, R_DimSymbol);
+  if (dim == NULL || ALTREP(dim) || TYPEOF(dim) != INTSXP || XLENGTH(dim) != 2)
+    return false;
+
+  *rows = INTEGER(dim)[0];
+  *columns = INTEGER(dim)[1];
+  return *rows >= RWS_KEY_MIN_ROWS && *columns >= 1 && (uint64_t) *rows * (uint64_t) *columns == (uint64_t) XLENGTH(x);
+}
+
+/* Whether the list 'x' holds a double matrix of 'rows' rows beside a
+   double vector with an element for each of its columns and each of
+   'terms': scores beside their rotation, as prcomp() returns them, if a
+   matrix of 'rows' by 'terms' is what it was given. */
+static bool holds_product(SEXP x, R_xlen_t rows, R_xlen_t terms)
+{
+  if (TYPEOF(x) != VECSXP || ALTREP(x))
+    return false;
+
+  const SEXP* items = DATAPTR_RO(x);
+  R_xlen_t n = XLENGTH(x);
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t held_rows, held_columns;
+    if (!long_matrix(items[i], REALSXP, &held_rows, &held_columns) || held_rows != rows)
+      continue;
+
+    for (R_xlen_t j = 0; j < n; j++) {
+      SEXP factor = j != i ? rws_plain_data(items[j]) : NULL;
+      if (factor != NULL && TYPEOF(factor) == REALSXP &&
+          (uint64_t) XLENGTH(factor) == (uint64_t) terms * (uint64_t) held_columns)
+        return true;
+    }
+  }
+  return false;
+}
+
 typedef struct ranked_name {
   R_xlen_t rows;
-  R_xlen_t position;
+  R_xlen_t position; /* its own, or that of the matrix it goes behind */
+  bool moved;
+  R_xlen_t original;
+  SEXP value; /* what the binding holds, or NULL if that takes evaluation to see */
 } ranked_name;
 
 static int compare_ranked(const void* a, const void* b)
@@ -2541,8 +2597,12 @@ static int compare_ranked(const void* a, const void* b)
   const ranked_name* y = b;
   if (x->rows != y->rows)
     return x->rows > y->rows ? -1 : 1;
+  if (x->position != y->position)
+    return x->position > y->position ? 1 : -1;
+  if (x->moved != y->moved)
+    return x->moved ? 1 : -1;
 
-  return (x->position > y->position) - (x->position < y->position);
+  return (x->original > y->original) - (x->original < y->original);
 }
 
 /*
@@ -2551,8 +2611,13 @@ static int compare_ranked(const void* a, const void* b)
  * model or a plot holding the columns of a table, whose name sorts before
  * the table's, does not write those columns first. Shadowed bindings of a
  * name rank as its visible one, and so stay together and in order.
+ *
+ * A matrix product takes its source from an earlier matrix (#644). With
+ * 'products', a list that holds what could be the product of a matrix
+ * whose name sorts after the list's goes right behind that matrix: 'pca'
+ * comes before the 'x' that it was computed from. Nothing else moves.
  */
-static SEXP tables_first(SEXP env, SEXP names)
+static SEXP tables_first(SEXP env, SEXP names, bool products)
 {
   R_xlen_t n = XLENGTH(names);
   SEXP space = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(ranked_name)));
@@ -2564,8 +2629,25 @@ static SEXP tables_first(SEXP env, SEXP names)
     rws_get_binding(sym, env, &binding);
     /* a forced promise holds its value, which takes no evaluation to see */
     bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
-    ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i };
+    ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i, false, i, held ? binding.value : NULL };
     any = any || ranks[i].rows != 0;
+  }
+
+  /* The bindings hold the values, and nothing here runs code that could
+     change one. The last matrix that a list could hold a product of, so
+     that the list follows each of them. */
+  for (R_xlen_t j = n - 1; products && j > 0; j--) {
+    R_xlen_t rows, terms;
+    if (ranks[j].value == NULL || !long_matrix(ranks[j].value, INTSXP, &rows, &terms))
+      continue;
+
+    for (R_xlen_t i = 0; i < j; i++) {
+      if (ranks[i].value == NULL || ranks[i].rows != 0 || ranks[i].moved || !holds_product(ranks[i].value, rows, terms))
+        continue;
+      ranks[i].position = j;
+      ranks[i].moved = true;
+      any = true;
+    }
   }
 
   SEXP ordered = names;
@@ -2573,7 +2655,7 @@ static SEXP tables_first(SEXP env, SEXP names)
     qsort(ranks, (size_t) n, sizeof(ranked_name), compare_ranked);
     ordered = Rf_allocVector(STRSXP, n);
     for (R_xlen_t i = 0; i < n; i++)
-      SET_STRING_ELT(ordered, i, STRING_ELT(names, ranks[i].position));
+      SET_STRING_ELT(ordered, i, STRING_ELT(names, ranks[i].original));
   }
 
   UNPROTECT(1);
@@ -2609,11 +2691,12 @@ SEXP rws_workspace_names(SEXP env)
 }
 
 /* In the order of their names, which is the order load() and rws_load()
-   return them in, except that tables_first() moves long tables ahead. */
+   return them in, except that tables_first() moves long tables ahead, and
+   a list behind the matrix that it may hold a product of. */
 void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
-  names = PROTECT(tables_first(env, names));
+  names = PROTECT(tables_first(env, names, w->policy.try_products));
   write_bindings(w, env, names, false);
   UNPROTECT(2);
 }
@@ -3571,6 +3654,17 @@ static bool known_altrep(SEXP x, SEXP* wrapped)
   return strncmp(class, "compact_", 8) == 0 || strcmp(class, "deferred_string") == 0;
 }
 
+SEXP rws_plain_data(SEXP x)
+{
+  if (!ALTREP(x))
+    return x;
+
+  SEXP wrapped;
+  if (!known_altrep(x, &wrapped) || wrapped == NULL || ALTREP(wrapped) || TYPEOF(wrapped) != TYPEOF(x))
+    return NULL;
+  return wrapped;
+}
+
 /*
  * Whether all that 'x' leads to is plain values: vectors, symbols and
  * lists of them. Those cannot lead back to what holds 'x', as R makes
@@ -3895,7 +3989,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
      custom representations. Ordinary object IDs still apply. */
   if (type == VECSXP && !w->in_data_table &&
       (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
-       w->policy.try_selections || w->policy.try_column_order) &&
+       w->policy.try_selections || w->policy.try_products || w->policy.try_column_order) &&
       Rf_isObject(x) && is_data_table(w, x)) {
     w->in_data_table = true;
     bool looked_up = write_item(w, x, force_shared);
