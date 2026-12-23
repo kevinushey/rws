@@ -1,0 +1,235 @@
+# Computing four vectors of a glm fit
+
+Balanced and compact modes can write the `linear.predictors`, `weights`,
+`fitted.values` and `residuals` of a `glm()` fit as what a reader
+computes from the rest of the fit. Set `RWS_GLM=0` to write them as any
+other vector. Fast and uncompressed writes do so. The reader always
+recognizes the layout. Only a file that uses it sets feature bit 52, so
+older readers reject those files before restoring workspace bindings.
+
+## Why a reader gets the same bits
+
+Each of the four is a vector of doubles with a row for each observation,
+which the numeric blocks shorten little. `glm.fit()` ends with
+
+```r
+eta <- drop(x %*% start)
+mu <- linkinv(eta <- eta + offset)
+residuals <- (y - mu) / mu.eta(eta)
+wt[good] <- w^2
+```
+
+where `x` is the model matrix, `start` the coefficients with zero for
+those that are `NA`, and `w` what each row of `x` was multiplied by
+before the last QR factorization. A fit keeps `eta` as
+`linear.predictors`, `mu` as `fitted.values` and `wt` as `weights`.
+
+A [replayed QR matrix](qr-replay.md) is stored as the columns of `x`
+and, in a fit with an intercept, `w` as the scale of each row. So a
+reader that replays it has what two of the vectors are computed from:
+
+- **Linear predictors.** R's own BLAS computes the product a column at
+  a time: each column of `x` times its coefficient, added to what the
+  columns before it gave. That is the step of the replay, and it rounds
+  as the replay's steps do, fused or not. The reader runs it on each
+  column of the model matrix as it reads it.
+- **Weights.** Each is the square of a scale.
+
+The other two are functions of the linear predictors, and for the
+residuals of the response `y`, which the fit also keeps:
+
+| Link | `linkinv(eta)` | `mu.eta(eta)` |
+| --- | --- | --- |
+| identity | `eta` | 1 |
+| log | `pmax(exp(eta), .Machine$double.eps)` | the same |
+| logit | `e / (1 + e)` | `e / (1 + e)^2` |
+| inverse | `1 / eta` | `-1 / eta^2` |
+
+For the logit link `e` is `exp(eta)`, and outside -30 to 30 the two are
+computed from `.Machine$double.eps` as `logit_linkinv()` and
+`logit_mu_eta()` of R's `family.c` do. A reader takes the same
+operations in the same order, each rounded by itself, as R's are: these
+expressions have no product for a compiler to fuse with a sum, and the
+reader's are compiled so that none is.
+
+Division and multiplication are correctly rounded everywhere. `exp()`
+is not. Over 20 million arguments from -30 to 30, the C library's
+differed from the correctly rounded exponential, never by more than one
+unit in the last place, in this share of them:
+
+| Platform | `exp()` | logit fitted values | logit residuals |
+| --- | ---: | ---: | ---: |
+| macOS 27 arm64 | 0.162% | 0.082% | 0.091% |
+| glibc 2.39 to 2.44, arm64 and x86-64 with FMA | 0.077% | 0.039% | 0.043% |
+| glibc 2.39 x86-64 without FMA | 0.097% | 0.049% | 0.054% |
+| Windows, Rtools 45 (UCRT) | 0.032% | 0.017% | 0.018% |
+
+So a reader does not call the C library. It computes the correctly
+rounded exponential with a copy of `cr_exp()` of
+[CORE-MATH](https://core-math.gitlabpages.inria.fr/) (`src/rws-exp.c`),
+which gave the same bits for 102 million arguments on each of these
+platforms, whether a compiler fused its products or not. Its fused
+steps use the instruction, or the copy of musl's `fma()` that the QR
+replay uses where a processor has none. The elements where the writer's
+R got another double are written as corrections: about one in a
+thousand.
+
+Whatever else differs is a correction too: the first p weights, whose
+rows have no scale, and a linear predictor whose row of the model
+matrix the QR matrix did not need to the bit, which only the first p
+can be.
+
+## What the writer looks for
+
+A list of 16 to 256 elements is looked at if it has an element named
+`linear.predictors` that is a vector of at least 1,024 doubles. The
+other elements are found by name as well: `qr`, `coefficients`,
+`weights`, `fitted.values`, `residuals`, `y` and `offset`. Nothing is
+asked of the class, and a list with only some of them has only those
+vectors computed. Each vector must have as many elements as the linear
+predictors, and be an ordinary vector, or one that R wrapped to give it
+names, as the response often is.
+
+1. The linear predictors are the product if the fit has no offset, its
+   `qr` is a list with the matrix as `qr` and a `pivot`, the
+   coefficients are as many as its columns and none is infinite, and the
+   matrix is replayed. Every column whose coefficient is not zero must
+   be replayed, since a reader has the model matrix of no other.
+2. The weights are the squares of the scales if that matrix is replayed
+   with scales.
+3. The fitted values and the residuals are tried with each link on
+   their first 64 elements. The link that gives the most of them is
+   kept, if it gives at least seven in eight.
+4. A vector is then compared with what is computed, element by element.
+   One with more than one element in eight wrong is written as it is,
+   and so is one whose corrections would take more than its ordinary
+   blocks do: a vector that is all one value, for example.
+
+In the list that `glm()` returns, the residuals and the fitted values
+are elements 2 and 3, before the linear predictors and the response
+that they are computed from. The writer moves the two behind them, as
+it moves the columns of a data frame
+([column order](columns.md), feature bit 49). `RWS_COLUMN_ORDER=0`
+leaves the list in its order, and the two vectors as they are. A reader
+puts each element back in its place.
+
+The two name what they are computed from by its place in the list, as
+the effects and residuals of an `lm()` fit do
+([issue #642](https://github.com/kevinushey/rws/issues/642)), and what
+makes a place safe to compute from is the same:
+
+- The writer hashes the linear predictors and the response when it
+  looks at the list. If R code has run by the time one of the two
+  vectors is written, they are found again and hashed again, and a
+  vector that changed is no longer computed from.
+- One that was written before the fit, as the response is where it is a
+  column of a data frame, is used only if the hash that was taken when
+  it went out is the one it has now. Wrappers that went out before the
+  fit keep no hash, and are not computed from.
+- A reader computes from vectors in memory. Once it has handed something
+  that it read to other code, which an unwrap method or a package's
+  ALTREP class is, that code can have changed them. No fitted values or
+  residuals are computed in a fit that follows such an object. The
+  linear predictors and the weights still are: they are computed from
+  the stream.
+- A list whose class has a wrapper is written as it is, and so is a
+  vector that has one.
+
+A list has one order. Where the trial of #642 chose it, for an `lm()`
+fit, that order stays, and the two vectors are computed only if it
+happens to leave them behind what they need.
+
+## Stream layout
+
+Under feature bit 52, the flags byte of a
+[replayed QR matrix](qr-replay.md#stream-layout) can have two more
+bits:
+
+- 4: after the scales, a multiplier for each column, as doubles. The
+  reader starts a vector of zeros with a row for each row of the matrix,
+  and adds to it each replayed column of the model matrix times its
+  multiplier, in the order of the columns, rounding as a step of the
+  replay does. A column that is written as it is has a multiplier of
+  zero.
+- 8: the reader keeps the scales. This needs the flag for scales.
+
+A reader keeps each for one vector, and frees it with the next QR
+matrix that keeps one or when the read ends.
+
+In place of the length of a double vector that is an element of a list,
+the writer emits the varint `UINT64_MAX - 15`, then:
+
+- the length, as a varint, which is not zero;
+- a kind byte: 0 for the product, 1 for the weights, 2 for fitted
+  values, 3 for residuals;
+- for kinds 2 and 3, a link byte: 0 identity, 1 log, 2 logit,
+  3 inverse; then the place of the linear predictors and, for kind 3,
+  the place of the response. A place is a byte for its depth, 1 to 4,
+  and that many varints: a position in the list being read, and then in
+  the list that the position before it led to;
+- the number of corrections and, for each, the distance in elements
+  from the one before it and the 8 bytes of the element;
+- the XXH64 of the bytes of the vector.
+
+Kind 0 is the product that the last QR matrix kept, and kind 1 is zero
+for each of the first p elements and then the squares of the scales.
+A place must lead to a vector of that length that the reader has
+already: of doubles, or for the response of doubles or integers. The
+writer names only elements of the fit's own list.
+
+The reader checks the kind, the link, the places and that the
+corrections are in rising elements, and refuses a record without what
+it is computed from. As for a QR matrix, the digest of a file cannot
+say that a reader's arithmetic gave the vector, so the vector has a
+hash of its own, and a reader that computes another vector refuses it
+rather than return it.
+
+## Limits
+
+- Only the identity, log, logit and inverse links are computed. Those
+  are the defaults of the gaussian, poisson, binomial and Gamma
+  families, and of their quasi counterparts. With probit, cloglog,
+  cauchit, sqrt, `1/mu^2` or a power link, the fitted values and the
+  residuals are written as they are. The first three call `pnorm()`,
+  `expm1()` and `pcauchy()`, which would each need a correctly rounded
+  copy as `exp()` did. The linear predictors and the weights of such a
+  fit are still computed.
+- The linear predictors of a fit with an offset are written as they
+  are: the offset comes after them in the list, and is no part of the
+  product. Its fitted values and residuals are computed from them.
+- The product needs the model matrix, so the linear predictors are
+  written as they are where the QR matrix is not replayed, or a column
+  with a coefficient is not. A predictor that is no decimal is replayed
+  only if the stream already holds it, as a column of a data frame
+  written before the fit.
+- The weights need the scales, which a QR matrix has where its first
+  column is one value times `w`: a fit with an intercept. Rows whose
+  prior weight is zero are not in the QR matrix, and such a fit has
+  neither vector computed from it. Its fitted values and residuals are
+  computed.
+- Vectors of fewer than 1,024 rows are written as they are.
+- The `effects` of a `glm()` fit are those of the working response of
+  the last iteration, which the fit does not keep. They are written as
+  they are.
+- The arithmetic must be exact. A build with fast-math, or a processor
+  mode that rounds a division or a fused step otherwise, fails the
+  checks that the writer and the reader run before each vector. The
+  writer then writes the vector as it is. The reader refuses the file,
+  as it does a QR matrix that it cannot replay. `tools/test-fast-math.sh`
+  compiles the library with regrouped arithmetic and asks for the same
+  records.
+- A reader looks for an interrupt after each vector, and counts an
+  element of the fitted values or the residuals as eight bytes of a
+  block.
+
+## Other BLAS
+
+The linear predictors depend on the BLAS that R was using when the
+model was fitted, as the QR matrix does. One that sums the product in
+another order gets other doubles in some rows, which cost a correction
+each, and the vector is written as it is past one row in eight. What is
+read back is the same either way. The tests ask for the product, and
+for a size, only of fits that R's own BLAS computed (`own_blas()` in
+`tests/suite/helper.R`), and of the fits that `tests/fixtures/values.R`
+computes in R arithmetic. The other three vectors do not go through a
+BLAS.

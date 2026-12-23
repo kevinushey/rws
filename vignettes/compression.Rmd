@@ -182,6 +182,11 @@ weighted fit of 20,000 rows and 250 columns that `lm()` computed in 0.7
 seconds took 9 seconds to save. Interrupting the save ends the search. Set
 the environment variable `RWS_QR=0` to skip it.
 
+Four vectors of a `glm()` fit are stored the same way: the linear
+predictors, the weights, the fitted values and the residuals are
+computed again on load from the rest of the fit. Set `RWS_GLM=0` to
+store them as they are.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace

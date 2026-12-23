@@ -19,8 +19,9 @@ Set `RWS_PREDICT=1` for the full search over the ordinary predictors.
 Balanced mode tries [derived columns](columns.md),
 [row maps](row-maps.md) and [matrix selections](matrix-selections.md).
 Set `RWS_DERIVED=0`, `RWS_ROW_MAPS=0` and `RWS_MATRIX_SELECTIONS=0` to
-exclude them. Set `RWS_FLOAT32=0`, `RWS_QR=0` and `RWS_TIMESTAMPS=0` to
-exclude [float32 values](float32.md), [QR replay](qr-replay.md) and
+exclude them. Set `RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_GLM=0` and
+`RWS_TIMESTAMPS=0` to exclude [float32 values](float32.md),
+[QR replay](qr-replay.md), [computed glm vectors](glm-vectors.md) and
 [timestamp strings](timestamps.md). Linear prediction remains off by
 default in balanced mode.
 
