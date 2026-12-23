@@ -1024,6 +1024,7 @@ typedef struct rws_writer {
   rws_fit_source* fit_kept;
   size_t fit_kept_capacity;
   size_t fit_hashed;
+  SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;

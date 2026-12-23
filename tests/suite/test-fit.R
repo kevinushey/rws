@@ -125,6 +125,18 @@ test_that("a weighted fit is replayed from its weights", {
   expect_fit_replayed(lm(global(y ~ visits + price), d, weights = w, offset = visits / 8), 0.7)
 })
 
+test_that("the square roots of a fit's weights are those that IEEE 754 defines", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # weights whose roots the sqrt() of R for Windows gets wrong before R
+  # 4.6, the first of them for one: see fixture_sqrt()
+  weights <- fixture_keys(nrow(fixture_model_matrix())) + 0.5
+  weights[1L] <- 53898.25
+  fit <- fixture_fit(weights)$weighted
+  expect_identical(replays(fit), c(1L, 1L))
+  expect_true(same_bits(rws_unserialize(rws_serialize(fit, "compact")), fit))
+})
+
 test_that("a fit that left a column out is replayed from the columns it kept", {
   scope_envvars(compression_switches)
   d <- fit_frame()

@@ -2177,6 +2177,18 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
   if (names == NULL)
     return false;
 
+  /* Every list with names comes here, and a workspace can be made of
+     those. R keeps one string of a name that is in ASCII, so most are
+     turned away without reading a name. */
+  if (w->fit_qr_name == NULL)
+    w->fit_qr_name = PRINTNAME(Rf_install("qr"));
+  const SEXP* strings = STRING_PTR_RO(names);
+  R_xlen_t named_qr = 0;
+  while (named_qr < n && strings[named_qr] != w->fit_qr_name)
+    named_qr++;
+  if (named_qr == n)
+    return false;
+
   R_xlen_t at_qr = -1, at_effects = -1, at_residuals = -1, at_model = -1, at_y = -1, at_weights = -1, at_offset = -1;
   for (R_xlen_t i = 0; i < n; i++) {
     const char* name = CHAR(STRING_ELT(names, i));

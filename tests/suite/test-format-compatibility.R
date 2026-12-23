@@ -568,10 +568,16 @@ expect_fit_fixture <- function(out, expected, near) {
     expect_lt(max(abs(out$native[[name]] - near[[name]])), 1e-9)
   }
 
-  rest <- setdiff(names(near), c(names(sums), "coefficients", "qr"))
+  # what no BLAS rounds
+  rest <- c("rank", "assign", "df.residual", "y")
   expect_identical(names(out$native), names(near))
   expect_identical(out$native[rest], near[rest])
 }
+
+test_that("replayed fit vectors require exact arithmetic", {
+  skip_if(replays_qr())
+  expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
+})
 
 test_that("the effects and residuals of fits are replayed with either rounding", {
   skip_if_not(replays_qr())
