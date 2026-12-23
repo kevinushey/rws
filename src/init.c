@@ -459,14 +459,6 @@ static void init_fresh_state_class(DllInfo* dll)
   R_set_altinteger_Elt_method(fresh_state_class, fresh_state_elt);
 }
 
-static SEXP r_rws_fresh_state(SEXP x)
-{
-  if (TYPEOF(x) != INTSXP)
-    Rf_error("'x' must be an integer vector");
-
-  return R_new_altrep(fresh_state_class, x, R_NilValue);
-}
-
 /*
  * An ALTREP integer vector of no elements whose state is an environment.
  * Its Unserialize method sets element 100 of the doubles in the variable
@@ -513,10 +505,42 @@ static void init_changing_state_class(DllInfo* dll)
   R_set_altvec_Dataptr_method(changing_state_class, changing_state_dataptr);
 }
 
+/*
+ * R registers a class under the package's name, and loads the package to
+ * look for a class that a stream names. Were these two registered as the
+ * package is loaded, R would run their Unserialize methods on what any
+ * session with the package installed reads. They are registered when a
+ * test first makes a vector of one.
+ */
+static DllInfo* package_dll;
+static bool test_classes_registered;
+
+static void register_test_classes(void)
+{
+  if (test_classes_registered)
+    return;
+
+  init_fresh_state_class(package_dll);
+  init_changing_state_class(package_dll);
+  test_classes_registered = true;
+}
+
+static SEXP r_rws_fresh_state(SEXP x)
+{
+  if (TYPEOF(x) != INTSXP)
+    Rf_error("'x' must be an integer vector");
+
+  register_test_classes();
+
+  return R_new_altrep(fresh_state_class, x, R_NilValue);
+}
+
 static SEXP r_rws_changing_state(SEXP env)
 {
   if (TYPEOF(env) != ENVSXP)
     Rf_error("'env' must be an environment");
+
+  register_test_classes();
 
   return R_new_altrep(changing_state_class, env, R_NilValue);
 }
@@ -1129,6 +1153,9 @@ attribute_visible void R_init_rws(DllInfo* dll)
   R_useDynamicSymbols(dll, FALSE);
 
   rws_init();
-  init_fresh_state_class(dll);
-  init_changing_state_class(dll);
+
+  /* R can run this again without unloading the library in between, and
+     drops the methods of the classes that the library had registered. */
+  package_dll = dll;
+  test_classes_registered = false;
 }
