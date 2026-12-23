@@ -603,3 +603,109 @@ test_that("an environment that is made like a namespace is written as one", {
   expect_false(isNamespace(delayed))
   expect_false(same_object(roundtrip(delayed), asNamespace("stats")))
 })
+
+# What 'x' is bound to in an environment with no other binding: a promise
+# of 'code' that is yet to be evaluated, and has no environment.
+bound_without_environment <- function(code) {
+  env <- new.env(parent = emptyenv())
+  # not from a variable, which would be a second reference to the promise
+  # and have it written as an object
+  assign("x", .Call(rws:::r_rws_without_environment, "promise", code), envir = env)
+  env
+}
+
+# The one byte that NULL, or an environment that every session has, is
+# written as.
+item_byte <- function(x) {
+  bytes <- without_digest(rws_serialize(x, compress = FALSE))
+  item <- bytes[-seq_along(file_header(bytes))]
+  expect_length(item, 2L)
+  item[1L]
+}
+
+# What rws 0.3.0 wrote for 'x': NULL where 'x' has no environment and this
+# version writes one, which is 'at' bytes into the items, or that many
+# back from the marker that ends them when negative.
+written_with_null <- function(x, at) {
+  bytes <- without_digest(rws_serialize(x, compress = FALSE))
+  at <- if (at > 0L) length(file_header(bytes)) + at else length(bytes) + at
+  expect_true(bytes[at] %in% c(item_byte(baseenv()), item_byte(emptyenv())))
+  bytes[at] <- item_byte(NULL)
+  with_digest(bytes)
+}
+
+# Rf_allocSExp() leaves NULL where an environment, a closure or a promise
+# refers to an environment. R's unserialize() does not read NULL back: it
+# puts the base environment there, and from R 4.5.0 the empty environment
+# as the parent of an environment.
+test_that("an object that C code left without an environment is read as R reads it", {
+  env <- without_environment("environment")
+  assign("value", 1:3, envir = env)
+  # a function is defined in the environment its definition is evaluated in
+  code <- quote(environment(function() NULL))
+  objects <- list(
+    environment = env,
+    closure = without_environment("closure"),
+    promise = without_environment("promise", code),
+    binding = bound_without_environment(code),
+    # igraph 1.5.0 kept one as the tenth element of every graph
+    graph = list(10, FALSE, env)
+  )
+
+  for (name in names(objects)) {
+    x <- objects[[name]]
+    read_by_r <- unserialize(serialize(x, NULL))
+    for (mode in c("none", "fast", "balanced", "compact"))
+      expect_serialized_alike(rws_unserialize(rws_serialize(x, compress = mode)), read_by_r)
+  }
+
+  out <- roundtrip(objects)
+  expect_identical(out$environment$value, 1:3)
+  expect_true(same_object(out$graph[[3L]], out$environment))
+  parent <- if (getRversion() >= "4.5.0") emptyenv() else baseenv()
+  expect_true(same_object(parent.env(out$environment), parent))
+  expect_true(same_object(environment(out$closure), baseenv()))
+  expect_null(out$closure())
+  expect_true(same_object(out$binding$x, baseenv()))
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, list2env(objects), force = FALSE)
+  target <- new.env()
+  expect_setequal(rws_load(file, target), names(objects))
+  expect_serialized_alike(as.list(target, sorted = TRUE), unserialize(serialize(objects[order(names(objects))], NULL)))
+})
+
+test_that("NULL that rws 0.3.0 wrote in place of an environment is read as R reads it", {
+  env <- without_environment("environment")
+  assign("value", 1:3, envir = env)
+  code <- quote(environment(function() NULL))
+
+  # the parent is the first thing in an environment
+  bytes <- written_with_null(env, 2L)
+  expect_serialized_alike(rws_unserialize(bytes), unserialize(serialize(env, NULL)))
+
+  # the environment is the last thing in a closure but for its marker,
+  # and the last thing in a promise
+  closure <- without_environment("closure")
+  bytes <- written_with_null(closure, -2L)
+  expect_serialized_alike(rws_unserialize(bytes), unserialize(serialize(closure, NULL)))
+
+  promise <- without_environment("promise", code)
+  bytes <- written_with_null(promise, -1L)
+  expect_serialized_alike(rws_unserialize(bytes), unserialize(serialize(promise, NULL)))
+
+  binding <- bound_without_environment(code)
+  bytes <- written_with_null(binding, -1L)
+  expect_serialized_alike(rws_unserialize(bytes), unserialize(serialize(binding, NULL)))
+
+  # A forced promise that has an environment says so, and NULL is no
+  # environment for it to have. R forgets the environment of a promise it
+  # forces, and unserialize() gives such a promise the base environment.
+  forced <- new.env(parent = emptyenv())
+  delayedAssign("x", 1 + 1, assign.env = forced)
+  force(forced$x)
+  read_by_r <- unserialize(serialize(forced, NULL))
+  skip_if(identical(serialize(read_by_r, NULL), serialize(forced, NULL)))
+  expect_error(rws_unserialize(written_with_null(read_by_r, -1L)), "invalid promise environment")
+})

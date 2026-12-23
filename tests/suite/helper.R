@@ -190,6 +190,15 @@ capture <- function(value) {
 }
 environment(capture) <- globalenv()
 
+# An environment, a closure, or a promise of 'code' that is yet to be
+# evaluated, with NULL where its environment goes. Only C code makes these:
+# igraph 1.5.0 kept such an environment in every graph. A promise comes in
+# a list, since R evaluates one that a variable is bound to.
+without_environment <- function(type, code = NULL) {
+  made <- list(.Call(rws:::r_rws_without_environment, type, code))
+  if (type == "promise") made else made[[1L]]
+}
+
 # A copy of an environment that holds the promises of the original, and
 # not promises like them: attach() makes one.
 attached_copy <- function(env) {

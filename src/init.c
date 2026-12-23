@@ -403,6 +403,28 @@ static SEXP r_rws_bare_object(void)
 }
 
 /*
+ * An environment, a closure, or a promise of 'code' that is yet to be
+ * evaluated, with R_NilValue where its environment goes. Rf_allocSExp()
+ * leaves them so, and R code cannot make them.
+ */
+static SEXP r_rws_without_environment(SEXP type, SEXP code)
+{
+  SEXPTYPE made = Rf_str2type(CHAR(STRING_ELT(type, 0)));
+  if (made == ENVSXP)
+    return rws_alloc_sexp(ENVSXP, RWS_USE_ENVIRONMENTS);
+  if (made == CLOSXP)
+    return rws_alloc_sexp(CLOSXP, RWS_USE_CLOSURES);
+  if (made != PROMSXP)
+    Rf_error("'type' must be \"environment\", \"closure\" or \"promise\"");
+
+  SEXP promise = PROTECT(rws_new_promise());
+  rws_set_prcode(promise, code);
+  UNPROTECT(1);
+
+  return promise;
+}
+
+/*
  * An ALTREP integer vector that has R's serialization write an environment
  * with a copy of its elements in it. Both are made each time they are asked
  * for, and nothing refers to them once they have been written.
@@ -1101,6 +1123,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_bare_object", (DL_FUNC) &r_rws_bare_object, 0 },
+  { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_fresh_state", (DL_FUNC) &r_rws_fresh_state, 1 },
   { "r_rws_changing_state", (DL_FUNC) &r_rws_changing_state, 1 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },

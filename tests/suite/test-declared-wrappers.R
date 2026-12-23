@@ -661,8 +661,10 @@ test_that("a single object can also require the original value when unwrapping i
 })
 
 test_that("a damaged file is told from an object that could not be unwrapped", {
-  # NULL is what the closure below has for its environment as well
-  local_namespace("rwsalpha", declare(function(x) NULL, function(value) stop("not now")))
+  # The missing argument is what the closure below has for its environment
+  # as well. NULL would not do: rws 0.3.0 wrote it for a closure that C
+  # code had made without an environment, and it is read as one.
+  local_namespace("rwsalpha", declare(function(x) quote(expr = ), function(value) stop("not now")))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   rws_save(file, list2env(list(a = item(1), f = as.function(alist(NULL), globalenv()))), "none")
@@ -675,7 +677,7 @@ test_that("a damaged file is told from an object that could not be unwrapped", {
   starts <- seq_len(length(bytes) - 4L)
   at <- Filter(function(i) identical(bytes[i + 0:4] | bits, closure), starts)
   expect_identical(length(at), 1L)
-  bytes[at + 4L] <- as.raw(0x00)
+  bytes[at + 4L] <- as.raw(0x02)
   writeBin(redigest(bytes), file)
 
   target <- new.env()
