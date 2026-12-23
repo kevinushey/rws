@@ -653,8 +653,8 @@ fixture_glm_fit <- function(qr, coefficients, eta, mu, mu_eta, weights, y) {
 #   inverse   a weighted fit with the inverse link, whose QR matrix is
 #             the weighted one of fixture_qr()
 #   identity  an unweighted fit with the identity link, in which the
-#             fitted values and the linear predictors are one vector, as
-#             glm.fit() leaves them
+#             fitted values are the linear predictors in a vector of
+#             their own, as glm.fit() leaves them
 fixture_glm <- function() {
   x <- fixture_model_matrix()[, 1:5]
   n <- nrow(x)
@@ -666,9 +666,11 @@ fixture_glm <- function() {
   y <- (key %% 13L + 1) / 8
 
   w <- fixture_sqrt((key %% 7L + 1) / 4)
+  # each fit with linear predictors and a response of its own, as two
+  # calls of glm() leave them
   list(
     inverse = fixture_glm_fit(fixture_householder(x * w), coefficients, eta, 1 / eta, -1 / (eta * eta), w * w, y),
-    identity = fixture_glm_fit(fixture_householder(x), coefficients, eta, eta, 1, rep(1, n), y)
+    identity = fixture_glm_fit(fixture_householder(x), coefficients, eta + 0, eta + 0, 1, rep(1, n), y + 0)
   )
 }
 

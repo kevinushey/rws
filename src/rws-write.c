@@ -675,6 +675,13 @@ static void write_atomic(
       shape == NULL &&
       (kind == RWS_REAL || kind == RWS_INT) && n >= FIT_MIN_ROWS)
     note_fit_source(w, x, data, size);
+  /* what a reader will have at the place that a glm vector names: these
+     bytes, and nothing runs before they are written */
+  rws_glm* sender = w->glm;
+  if (sender != NULL && sender->sending >= 0 && sender->elements[sender->sending] == x) {
+    sender->sent[sender->sending] = rws_hash_bytes(data, size);
+    sender->went |= 1u << sender->sending;
+  }
   if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
     begin_literal(w, kind, (size_t) n, track_payload);
     if (strides)
@@ -2379,71 +2386,6 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
 #define GLM_MIN_ELEMENTS 16
 #define GLM_MAX_ELEMENTS 256
 
-/*
- * Whether a reader has what the element that the list of 'fit' is writing
- * is computed from as it is here. The linear predictors and the weights
- * are computed from what the stream holds of a QR matrix, whatever has
- * run. The fitted values and the residuals are computed from vectors that
- * a reader has in memory, as the effects of a fit are replayed: see
- * fit_unchanged(), whose reasons all hold here.
- *
- * Each of those vectors has gone out by now, and is asked how. One whose
- * data a wrapper had lent before it went out as a reference to that data,
- * which a reader has as a wrapper too, and not as a vector to compute
- * from: that needs no R code to have run, so it is asked every time.
- *
- * What is computed is compared with the element as it is when it goes
- * out, so only what it is computed from is looked at, and the fitted
- * values are not asked about the response.
- */
-static bool glm_unchanged(rws_writer* w, const rws_glm* fit)
-{
-  if (fit->kind < RWS_GLM_FITTED)
-    return true;
-  if (w->handed_over)
-    return false;
-
-  int parts = fit->kind == RWS_GLM_RESIDUALS ? RWS_GLM_PARTS : RWS_GLM_ETA + 1;
-  for (int part = 0; part < parts; part++) {
-    SEXP source = fit->parts[part];
-    if (source == NULL)
-      return false;
-
-    SEXP element = fit_element(fit->list, &fit->places[part]);
-    if (element != fit->elements[part])
-      return false;
-
-    /* a wrapper went out as the vector inside it, unless that went out
-       by itself */
-    bool kept = element != source ? fit_wrapper_kept(w, element, source)
-                                  : fit_source_kept(w, element, fit->hashes[part]);
-    if (!kept)
-      return false;
-    if (fit->callbacks != w->callbacks && fit_hash(source) != fit->hashes[part])
-      return false;
-  }
-  return true;
-}
-
-/* Element 'at' of the list of 'fit' goes out now, and a reader computes
-   from what goes out of a place. What the plan found there counts only if
-   it is there now, as it was: R code that ran since can have put another
-   in its place, and can put it back before what is computed from it goes
-   out, where glm_unchanged() looks again. */
-static void glm_sends(rws_writer* w, rws_glm* fit, R_xlen_t at, SEXP element)
-{
-  for (int part = 0; part < RWS_GLM_PARTS; part++) {
-    SEXP source = fit->parts[part];
-    if (source == NULL || fit->places[part].at[0] != (uint32_t) at)
-      continue;
-
-    bool same = element == fit->elements[part] &&
-      (fit->callbacks == w->callbacks || fit_hash(source) == fit->hashes[part]);
-    if (!same)
-      fit->parts[part] = NULL;
-  }
-}
-
 /* The data of an element that 'fit' found at 'place', if its list still
    has the element there, with the vector that had its data: C code that
    ran at a look for an interrupt can have put another in its place, and
@@ -2455,6 +2397,46 @@ static const void* glm_held(const rws_glm* fit, SEXP element, SEXP data, const r
   if (element != data && R_altrep_data1(element) != data)
     return NULL;
   return DATAPTR_RO(data);
+}
+
+/*
+ * Whether a reader has what the element that the list of 'fit' is writing
+ * is computed from as it is here. The linear predictors and the weights
+ * are computed from what the stream holds of a QR matrix, whatever has
+ * run. The fitted values and the residuals are computed from vectors that
+ * a reader has in memory, at places in the list.
+ *
+ * A reader has at a place the bytes that went out of it, and write_atomic()
+ * took their hash as they did. So a vector counts only if its bytes went
+ * out of its own place, and it has those bytes now. R code that ran in
+ * between can have changed it, or put another in its place for a while:
+ * then nothing went out of the place, or the hash differs. One that was
+ * written before its place was reached goes out of it as a reference, and
+ * is not computed from, whatever a reader makes of the reference.
+ *
+ * A reader computes from what it has read, which other code can reach
+ * once the reader hands that code something: see fit_unchanged().
+ */
+static bool glm_unchanged(rws_writer* w, const rws_glm* fit)
+{
+  if (fit->kind < RWS_GLM_FITTED)
+    return true;
+  if (w->handed_over)
+    return false;
+
+  int parts = fit->kind == RWS_GLM_RESIDUALS ? RWS_GLM_PARTS : RWS_GLM_ETA + 1;
+  for (int part = 0; part < parts; part++) {
+    SEXP source = fit->parts[part];
+    if (source == NULL || !(fit->went & (1u << part)))
+      return false;
+
+    /* still in the list, which is what holds it */
+    if (glm_held(fit, fit->elements[part], source, &fit->places[part]) == NULL)
+      return false;
+    if (fit_hash(source) != fit->sent[part])
+      return false;
+  }
+  return true;
 }
 
 bool rws_glm_multipliers(rws_writer* w, const double* qr, size_t rows, size_t columns, double* out)
@@ -2626,7 +2608,7 @@ static RWS_NOINLINE bool plan_glm(
   memset(fit, 0, sizeof(*fit));
   fit->list = x;
   fit->rows = rows;
-  fit->callbacks = w->callbacks;
+  fit->sending = -1;
   for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++)
     fit->at[kind] = UINT_MAX;
 
@@ -2668,11 +2650,9 @@ static RWS_NOINLINE bool plan_glm(
       residuals_data == NULL || !glm_to_write(w, residuals, residuals_data))
     residuals = NULL;
 
-  /* One that has gone out already is what a reader has only if it went
-     out as it is now: see note_fit_source(). */
+  /* Each is still to go out, from its own place: see glm_unchanged(). */
   if (fitted != NULL || residuals != NULL) {
-    fit->hashes[RWS_GLM_ETA] = fit_hash(eta_data);
-    if (fit_source_kept(w, eta, fit->hashes[RWS_GLM_ETA])) {
+    if (glm_to_write(w, eta, eta_data)) {
       fit->parts[RWS_GLM_ETA] = eta_data;
       fit->elements[RWS_GLM_ETA] = eta;
       fit->places[RWS_GLM_ETA] = (rws_fit_place) { 1, { (uint32_t) at[ETA] } };
@@ -2681,8 +2661,7 @@ static RWS_NOINLINE bool plan_glm(
     }
   }
   if (residuals != NULL) {
-    fit->hashes[RWS_GLM_RESPONSE] = fit_hash(response_data);
-    if (fit_source_kept(w, response, fit->hashes[RWS_GLM_RESPONSE])) {
+    if (glm_to_write(w, response, response_data)) {
       fit->parts[RWS_GLM_RESPONSE] = response_data;
       fit->elements[RWS_GLM_RESPONSE] = response;
       fit->places[RWS_GLM_RESPONSE] = (rws_fit_place) { 1, { (uint32_t) at[RESPONSE] } };
@@ -2848,7 +2827,11 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
           glm.kind = kind;
         }
       }
-      glm_sends(w, &glm, i, items[i]);
+      glm.sending = -1;
+      for (int part = 0; part < RWS_GLM_PARTS; part++) {
+        if (glm.parts[part] != NULL && glm.places[part].at[0] == (uint32_t) i && items[i] == glm.elements[part])
+          glm.sending = part;
+      }
     }
     looked_up = write_value(w, items[i], filling.ids, name);
   }

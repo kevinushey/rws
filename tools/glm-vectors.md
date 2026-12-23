@@ -121,18 +121,16 @@ the effects and residuals of an `lm()` fit do
 ([issue #642](https://github.com/kevinushey/rws/issues/642)), and what
 makes a place safe to compute from is the same:
 
-- The writer hashes the linear predictors and the response when it
-  looks at the list. If R code has run by the time one of the two
-  vectors is written, they are found again and hashed again, and a
-  vector that changed is no longer computed from.
-- One that was written before the fit, as the response is where it is a
-  column of a data frame, is used only if the hash that was taken when
-  it went out is the one it has now. Wrappers that went out before the
-  fit keep no hash, and are not computed from.
-- Each is asked again how it went out when a vector that needs it is
-  written. If a wrapper earlier in the list had lent its data, the
-  vector went out as a reference to that data, and a reader has it as a
-  wrapper. The vector that needs it is then written as it is.
+- A reader has at a place the bytes that went out of it. The writer
+  hashes the linear predictors and the response as their bytes go out
+  of their places in the list, and hashes them again when a vector that
+  needs them is written. R code that ran in between can have changed
+  one, or put another in its place for a while: the hash then differs,
+  or nothing went out of the place, and the vector that needs it is
+  written as it is.
+- One that was written before its place in the fit was reached, by
+  itself or as the data of a wrapper, goes out of that place as a
+  reference. Nothing is computed from it.
 - A reader computes from vectors in memory. Once it has handed something
   that it read to other code, which an unwrap method or a package's
   ALTREP class is, that code can have changed them. No fitted values or

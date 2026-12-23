@@ -371,17 +371,21 @@ test_that("vectors that fits share, and copies of them, come back as they were",
   expect_lt(length(bytes), alone + first + 2000L)
   expect_true(same_fit(rws_unserialize(bytes), copies))
 
-  # The same two vectors before the fit, which then refers to them. The
-  # writer has kept what the linear predictors were when they were
-  # written, and they are that still. R wrapped the counts to name them,
-  # and what a reader has for a wrapper that went out before the fit is
-  # not kept, so the residuals are written as they are.
+  # The same two vectors before the fit, which then refers to them: what
+  # goes out of their places in the fit is a reference each, and a vector
+  # is computed only from bytes that went out of a place.
   same <- list(fit$linear.predictors, fit$y, fit)
-  wrapped <- c(fitted = is_altrep(fit$linear.predictors), residuals = is_altrep(fit$y))
-  expect_identical(glm_records(same)[c("fitted", "residuals")], c(fitted = 1, residuals = 1) * !wrapped)
+  expect_identical(glm_records(same)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
   out <- rws_unserialize(rws_serialize(same, "compact"))
   expect_true(same_fit(out, same))
   expect_true(same_object(out[[1L]], out[[3L]]$linear.predictors))
+
+  # and so for one that the fit itself has a second time, ahead of its place
+  twice <- c(list(again = fit$linear.predictors), unclass(fit))
+  expect_identical(glm_records(twice)[c("product", "fitted", "residuals")], c(product = 0, fitted = 0, residuals = 0))
+  out <- rws_unserialize(rws_serialize(twice, "compact"))
+  expect_true(same_fit(out, twice))
+  expect_true(same_object(out$again, out$linear.predictors))
 
   # fits in a workspace, with the data they were made from
   env <- new.env(parent = emptyenv())
@@ -640,6 +644,7 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
   # as mgcv has it, goes out as the first of them, ahead of the matrix.
   # The second is a reference to it, and has nothing to take.
   identity <- fixture_glm()$identity
+  identity$fitted.values <- identity$linear.predictors
   expect_true(same_object(identity$fitted.values, identity$linear.predictors))
   shared <- identity[names(identity) != "residuals"]
   expect_identical(glm_records(shared)[1:4], none)
@@ -808,8 +813,7 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
     expect_true(has_glm(bytes))
     expect_true(same_fit(rws_unserialize(bytes), made))
   }
-  # the fitted values of the second are its linear predictors
-  expect_identical(glm_records(made)[c("fitted", "residuals")], c(fitted = 1, residuals = 2))
+  expect_identical(glm_records(made)[c("fitted", "residuals")], c(fitted = 2, residuals = 2))
 })
 
 test_that("a vector whose data a wrapper lent before it is not computed from", {
@@ -855,9 +859,9 @@ test_that("a fit that follows what R reads through a package's ALTREP class keep
   expect_identical(glm_records(fit)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
 
   # The linear predictors go out before the fit, which refers to them,
-  # and are computed from as they went out.
+  # and nothing is computed from a reference.
   shared <- list(fit$linear.predictors, fit)
-  expect_identical(glm_records(shared)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+  expect_identical(glm_records(shared)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
   expect_true(same_fit(rws_unserialize(rws_serialize(shared, "compact")), shared))
 
   # The class's Unserialize method is given the linear predictors that the

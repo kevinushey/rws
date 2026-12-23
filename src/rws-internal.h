@@ -971,13 +971,14 @@ typedef struct rws_glm {
   bool offset;            /* the linear predictors are then not the product */
 
   /* The vectors that the fitted values and the residuals are computed
-     from, with what says that a reader has them as they are here: as for
-     rws_fit, see glm_unchanged(). */
+     from, with what says that a reader has them as they are here: see
+     glm_unchanged(). */
   SEXP parts[RWS_GLM_PARTS];    /* vectors; NULL for one that nothing is computed from */
   SEXP elements[RWS_GLM_PARTS]; /* the elements that have them: the same, or wrappers of them */
   rws_fit_place places[RWS_GLM_PARTS];
-  uint64_t hashes[RWS_GLM_PARTS];
-  uint64_t callbacks;     /* the writer's count when the hashes were taken */
+  int sending;                  /* the one whose place the list is writing now, or -1 */
+  unsigned went;                /* a bit for each whose bytes went out of its place */
+  uint64_t sent[RWS_GLM_PARTS]; /* the hash of those bytes */
 
   /* The position in the list of each vector to compute, by RWS_GLM_*, or
      UINT_MAX for one that is written as it is. */
