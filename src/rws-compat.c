@@ -801,6 +801,22 @@ bool rws_interrupt_noted(void)
   return has_interrupt_flags() && rws_interrupt_requested();
 }
 
+unsigned char rws_suspend_interrupts(void)
+{
+  if (!has_interrupt_flags())
+    return 0;
+
+  unsigned char suspended = *rws_r.interrupts_suspended;
+  *rws_r.interrupts_suspended = 1;
+  return suspended;
+}
+
+void rws_resume_interrupts(unsigned char suspended)
+{
+  if (has_interrupt_flags())
+    *rws_r.interrupts_suspended = suspended;
+}
+
 void rws_take_interrupt(void)
 {
   if (!has_interrupt_flags()) {

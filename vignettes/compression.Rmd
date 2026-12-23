@@ -158,12 +158,13 @@ dictionary. The comparison can add time even when it saves no space.
 Balanced mode skips sorting when ordinary compression already uses
 less than two bits per value.
 
-When predictors differ from one observation to the next, no rows of
-the QR matrix repeat. Both modes can then store the model matrix that
-R computed the QR matrix from, and compute it again when reading. Each
-step of that computation works on one row at a time, so the reader gets
-the same bits. Predictors are mostly whole numbers and decimals, which
-take far less space than the matrix does.
+When few rows repeat, balanced and compact modes can still save space.
+In the next example, the group indicators, visit counts and prices
+compress much better than the entries of the QR matrix. rws can save
+those predictors and the multipliers used at each step of the QR
+calculation. The reader can then
+[recover the exact QR matrix on another computer](https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer)
+without fitting the model again.
 
 ```{r qr-replay}
 visits <- sample.int(60, 10000, replace = TRUE)
@@ -173,14 +174,15 @@ sizes(priced)
 identical(rws_unserialize(rws_serialize(priced)), priced)
 ```
 
-Finding the steps again can take many times as long as factoring the
-model matrix did, so saving a workspace with large fits takes longer. Most
-of that time goes to trying other values for the scalars of the steps,
-which is limited to 64 times the arithmetic of the factorization. A
-weighted fit or a `glm()` fit with many columns can use all of that: a
-weighted fit of 20,000 rows and 250 columns that `lm()` computed in 0.7
-seconds took 9 seconds to save. Interrupting the save ends the search. Set
-the environment variable `RWS_QR=0` to skip it.
+Working out how to rebuild the matrix can take much longer than
+fitting the model. For example, `lm()` took 0.7 seconds to fit a
+weighted model with 20,000 rows and 250 columns. Saving it took
+9 seconds. Most of that time went into trying different multipliers
+for each step. rws limits this search to 64 times the number of
+arithmetic operations in the QR factorization. Weighted fits and
+`glm()` fits with many columns can reach that limit. Interrupting the
+save ends the search. Set the environment variable `RWS_QR=0` to
+skip it.
 
 A fit of `lm()` also keeps its effects and residuals, which R computed
 from the response and the QR matrix. Compact mode can store the scalars
@@ -252,3 +254,56 @@ evaluates expressions in extended precision.
 Compile rws without fast-math in all cases. See
 [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)
 for compiler options.
+
+## Reading a file on another computer
+
+Suppose you send a fitted model to a colleague who uses a different
+processor or linear algebra library (BLAS). If they run `lm()` on
+the same data, the last few bits of their QR matrix may differ from
+yours. How can rws rebuild your matrix bit for bit on their computer?
+
+Consider two ways to calculate three tenths. R normally prints both
+results as `0.3`. Printing more digits reveals the difference.
+
+```{r decimal-rounding}
+x <- c(3 / 10, 3 * 0.1)
+x
+print(x, digits = 17)
+```
+
+In the second calculation, R rounds `0.1` to a double before
+multiplying by 3. That extra rounding changes the result.
+
+**When you save the file**, rws tries the calculation the reader
+would use and compares the result with the original bits. It can
+store the first value as three tenths because `3 / 10` reproduces
+it exactly. The second value needs a different representation.
+
+The same check applies when rws stores a column as the difference
+of two others or replays the steps that produced a QR matrix. The
+writer records corrections wherever the bits differ. If too many
+entries need corrections, it can store the column directly. This
+is why the BLAS you used to fit the model can affect the file size.
+
+**When your colleague reads the file**, rws repeats the calculation
+and applies the corrections. The format fixes the order of operations,
+and IEEE 754 specifies how to round each result. For these calculations
+rws uses its own arithmetic, independent of R's BLAS. It avoids
+functions such as `exp()` and `log()` that can vary across libraries.
+
+Rounding matters in a QR step such as `a + b * c`, too. Separate
+operations round the product and then the sum. A fused multiply-add
+rounds only once, at the end. The file tells the reader which rule
+to use. If the processor lacks a fused multiply-add instruction,
+rws can perform it in software.
+
+**What if a computer can't round as required?** The writer skips
+encodings that depend on that rounding rule. The reader stops with
+an error if it can't use a rule the file requires. For example, rws
+tests `3 / 10` at startup on builds that support decimal packing and
+checks the rounding of each QR column before replaying it.
+
+As a final check, the writer saves a checksum of the original QR
+matrix. After applying all corrections, the reader computes the
+checksum of the restored matrix. If the two checksums differ, the
+reader stops with an error.

@@ -183,6 +183,24 @@ for (altrep_part in altrep_parts) {
   tool$remove_workspace(before)
 }
 
+# What a build is given answers from the data directory, which
+# build_workspace() is in when it asks and the suite's sources are not
+# under. None of these tables has an ALTREP part.
+before <- ls(globalenv(), all.names = TRUE)
+ordered <- tool$build_workspace(tables, data, list(is_altrep = tool$is_altrep))
+stopifnot(identical(names(ordered), c("c_longer", "b_table", "f_named", "a_fit", "d_short", "e_column")))
+tool$remove_workspace(before)
+
+# Where there was no make to build the suite's library with, a test is
+# skipped. There is no test here to skip, and the reason is an error.
+loaded <- mget(ls(tool$native_library), envir = tool$native_library)
+rm(list = names(loaded), envir = tool$native_library)
+tool$native_library$skip <- "there is no make"
+stopifnot(identical(errors(tool$is_altrep(1)), "there is no make"))
+rm("skip", envir = tool$native_library)
+invisible(list2env(loaded, envir = tool$native_library))
+stopifnot(!tool$is_altrep(1))
+
 # Round trips --------------------------------------------------------------
 
 original <- list(x = c(1, NA, NaN), f = local(y ~ x))

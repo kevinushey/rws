@@ -1,14 +1,20 @@
 /*
- * ALTREP classes for the tests, in a library of their own that helper.R
- * builds and loads when a test first asks for a vector of one.
+ * What the tests need of C that takes R's API and nothing of rws, in a
+ * library of their own that helper.R builds and loads when a test first
+ * asks for one of its routines. The package's library has none of it.
  *
- * R looks for the class that a stream names under the package that the
- * stream names with it, and loads that package to find it. A class that
+ * R looks for the ALTREP class that a stream names under the package that
+ * the stream names with it, and loads that package to find it. A class that
  * the package registered would have its Unserialize method run on what any
- * R with the package installed reads. These are registered under a name
- * that no package can have, so that only a process that has loaded this
- * library finds them.
+ * R with the package installed reads. The classes here are registered under
+ * a name that no package can have, so that only a process that has loaded
+ * this library finds them.
  */
+
+/* Rinternals.h otherwise makes cons() below another name for Rf_cons(). */
+#define R_NO_REMAP
+
+#include <locale.h>
 
 #include <Rinternals.h>
 #include <Rversion.h>
@@ -246,11 +252,188 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
   return x;
 }
 
+/* ---- objects that R code cannot make, or cannot tell apart ---- */
+
+static SEXP same_object(SEXP x, SEXP y)
+{
+  return Rf_ScalarLogical(x == y);
+}
+
+static SEXP is_altrep(SEXP x)
+{
+  return Rf_ScalarLogical(ALTREP(x));
+}
+
+static SEXP altrep_data1(SEXP x)
+{
+  return ALTREP(x) ? R_altrep_data1(x) : R_NilValue;
+}
+
+static SEXP new_extptr(SEXP tag, SEXP prot)
+{
+  static int target;
+  return R_MakeExternalPtr(&target, tag, prot);
+}
+
+static SEXP extptr_is_null(SEXP x)
+{
+  return Rf_ScalarLogical(R_ExternalPtrAddr(x) == NULL);
+}
+
+static SEXP new_weakref(SEXP key, SEXP value)
+{
+  return R_MakeWeakRef(key, value, R_NilValue, FALSE);
+}
+
+static SEXP cons(SEXP car, SEXP cdr, SEXP call)
+{
+  return Rf_asLogical(call) ? Rf_lcons(car, cdr) : Rf_cons(car, cdr);
+}
+
+static SEXP car(SEXP x)
+{
+  return TYPEOF(x) == LISTSXP ? CAR(x) : R_NilValue;
+}
+
+static SEXP cdr(SEXP x)
+{
+  return CDR(x);
+}
+
+static SEXP force_strings(SEXP x)
+{
+  if (TYPEOF(x) != STRSXP)
+    Rf_error("'x' must be a character vector");
+
+  (void) DATAPTR_RO(x);
+  return R_NilValue;
+}
+
+/* An object of type "object" without the S4 bit, as S7 creates. */
+static SEXP bare_object(void)
+{
+  return Rf_asS4(Rf_allocS4Object(), FALSE, 0);
+}
+
+/* ---- a user-defined database ---- */
+
+/*
+ * R's R_ObjectTable, the functions that find the variables of a
+ * user-defined database. R_ext/Callbacks.h declares it up to R 4.5, and
+ * R_ext/ObjectTable.h does from then on.
+ */
+typedef struct database_table database_table;
+struct database_table {
+  int type;
+  char** cached_names;
+  Rboolean active;
+  Rboolean (*exists)(const char* name, Rboolean* can_cache, database_table* table);
+  SEXP (*get)(const char* name, Rboolean* can_cache, database_table* table);
+  int (*remove)(const char* name, database_table* table);
+  SEXP (*assign)(const char* name, SEXP value, database_table* table);
+  SEXP (*objects)(database_table* table);
+  Rboolean (*can_cache)(const char* name, database_table* table);
+  void (*on_detach)(database_table* table);
+  void (*on_attach)(database_table* table);
+  void* private_data;
+};
+
+static Rboolean database_exists(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return FALSE;
+}
+
+static SEXP database_get(const char* name, Rboolean* can_cache, database_table* table)
+{
+  return R_UnboundValue;
+}
+
+static int database_remove(const char* name, database_table* table)
+{
+  return 0;
+}
+
+static SEXP database_assign(const char* name, SEXP value, database_table* table)
+{
+  return value;
+}
+
+/* How often the database was asked for its variables, which attach() and
+   detach() do, and a save that is refused does not. */
+static int listings;
+
+static SEXP database_objects(database_table* table)
+{
+  listings++;
+  return Rf_allocVector(STRSXP, 0);
+}
+
+static SEXP database_listings(void)
+{
+  return Rf_ScalarInteger(listings);
+}
+
+static Rboolean database_can_cache(const char* name, database_table* table)
+{
+  return FALSE;
+}
+
+/* What attach() makes a user-defined database of: one with no variables. */
+static SEXP database(void)
+{
+  static database_table table = {
+    0,
+    NULL,
+    TRUE,
+    database_exists,
+    database_get,
+    database_remove,
+    database_assign,
+    database_objects,
+    database_can_cache,
+    NULL,
+    NULL,
+    NULL
+  };
+
+  SEXP pointer = PROTECT(R_MakeExternalPtr(&table, R_NilValue, R_NilValue));
+  Rf_setAttrib(pointer, R_ClassSymbol, Rf_mkString("UserDefinedDatabase"));
+  UNPROTECT(1);
+  return pointer;
+}
+
+/* ---- the locale ---- */
+
+/*
+ * Change the locale that says what characters are the way a C library or
+ * a program that embeds R does: R is not told, and goes by the locale
+ * before until Sys.setlocale() is next called. Returns whether there is
+ * such a locale.
+ */
+static SEXP c_setlocale(SEXP name)
+{
+  return Rf_ScalarLogical(setlocale(LC_CTYPE, CHAR(STRING_ELT(name, 0))) != NULL);
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
+  { "same_object", (DL_FUNC) &same_object, 2 },
+  { "is_altrep", (DL_FUNC) &is_altrep, 1 },
+  { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },
+  { "new_extptr", (DL_FUNC) &new_extptr, 2 },
+  { "extptr_is_null", (DL_FUNC) &extptr_is_null, 1 },
+  { "new_weakref", (DL_FUNC) &new_weakref, 2 },
+  { "cons", (DL_FUNC) &cons, 3 },
+  { "car", (DL_FUNC) &car, 1 },
+  { "cdr", (DL_FUNC) &cdr, 1 },
+  { "force_strings", (DL_FUNC) &force_strings, 1 },
+  { "bare_object", (DL_FUNC) &bare_object, 0 },
+  { "database", (DL_FUNC) &database, 0 },
+  { "database_listings", (DL_FUNC) &database_listings, 0 },
+  { "c_setlocale", (DL_FUNC) &c_setlocale, 1 },
   { NULL, NULL, 0 }
 };
 
