@@ -762,8 +762,7 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
   m <- matrix(0, rows, columns)
   diag(m) <- c(-1, rep(1, columns - 1L))
   m <- off_above(m)
-  steps <- function() .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
-  whole <- steps()
+  whole <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
   expect_gt(whole, 32 * rows * columns^2)
 
   # Makes the file $2 once it is running, and sends the interrupt $4
@@ -806,7 +805,7 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
       {
         file.create(begun)
         spent <- withCallingHandlers(
-          steps(),
+          .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]],
           interrupt = function(condition) {
             taken <<- taken + 1
             invokeRestart("resume")
