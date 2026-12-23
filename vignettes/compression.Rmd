@@ -188,10 +188,11 @@ of that computation, one for each coefficient, and compute the two
 vectors again when reading. If R used OpenBLAS or Accelerate for the
 fit, only the effects are stored this way. Set `RWS_FIT=0` to skip it.
 
-Four vectors of a `glm()` fit are stored the same way: the linear
-predictors, the weights, the fitted values and the residuals are
+Compact mode stores four vectors of a `glm()` fit the same way: the
+linear predictors, the weights, the fitted values and the residuals are
 computed again on load from the rest of the fit. Set `RWS_GLM=0` to
-store them as they are.
+store them as they are, or `RWS_GLM=1` to compute them in balanced mode
+too.
 
 ## Measure file size and time
 

@@ -113,7 +113,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
 | Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51 |
-| Computed vectors of glm fits | — | yes | yes | `RWS_GLM` | 49, 52 |
+| Computed vectors of glm fits | — | opt-in | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
 
@@ -135,6 +135,7 @@ A few switches depend on others.
   they are. The fitted values and the residuals need the list of the
   fit in another order, which `RWS_GLM=0` keeps as it is.
   `RWS_COLUMN_ORDER=0` is for the columns of data frames, and does not.
+  Balanced mode computes all four with `RWS_GLM=1`.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
   `RWS_CONTEXTS=1`. Only compact mode tries reordering.
@@ -143,7 +144,7 @@ A few switches depend on others.
   keeps the sample and the balanced mode size estimate.
 
 A build without exact IEEE 754 double division skips decimal
-prediction, the grid, per-element scales, replayed QR matrices and
+prediction, the grid, per-element scales, replayed QR matrices,
 replayed fit vectors and computed vectors of glm fits.
 
 ## What each encoding saved

@@ -1,9 +1,10 @@
 # Computing four vectors of a glm fit
 
-Balanced and compact modes can write the `linear.predictors`, `weights`,
+Compact mode writes the `linear.predictors`, `weights`,
 `fitted.values` and `residuals` of a `glm()` fit as what a reader
-computes from the rest of the fit. Set `RWS_GLM=0` to write them as any
-other vector. Fast and uncompressed writes do so. The reader always
+computes from the rest of the fit, and balanced mode does with
+`RWS_GLM=1`. Set `RWS_GLM=0` to write them as any other vector. Fast
+and uncompressed writes do so. The reader always
 recognizes the layout. Only a file that uses it sets feature bit 52, so
 older readers reject those files before restoring workspace bindings.
 

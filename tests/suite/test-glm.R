@@ -20,12 +20,13 @@ glm_records <- function(x, mode = "compact") {
 }
 
 # What a mode makes of 'x' with and without those vectors computed.
+# Balanced mode computes them only where the switch asks for them.
 with_and_without_glm <- function(x, mode = "compact") {
-  Sys.setenv(RWS_GLM = 0)
-  without <- rws_serialize(x, mode)
-  Sys.unsetenv("RWS_GLM")
+  scope_envvars(RWS_GLM = 1)
+  with <- rws_serialize(x, mode)
 
-  list(with = rws_serialize(x, mode), without = without)
+  Sys.setenv(RWS_GLM = 0)
+  list(with = with, without = rws_serialize(x, mode))
 }
 
 # Whether 'out' is 'x' as R serializes the two, with the vectors that R
@@ -91,7 +92,7 @@ expect_computed <- function(fit, product = 1, weights = 1, fitted = 1, residuals
 
 test_that("four vectors of a glm() fit are computed from the rest of it", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   fits <- with_data(glm_data(), list(
     logit = glm(late ~ group + count + price, binomial, d),
     log = glm(events ~ group + count + price, poisson, d),
@@ -130,7 +131,7 @@ test_that("four vectors of a glm() fit are computed from the rest of it", {
 
 test_that("a fit with the identity link has the linear predictors as its fitted values", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   d <- glm_data()
   fit <- with_data(d, glm(cost ~ group + count + price, gaussian, d))
   expect_identical(fit$fitted.values, fit$linear.predictors)
@@ -154,7 +155,7 @@ test_that("a fit with the identity link has the linear predictors as its fitted 
 
 test_that("a link function that is not computed leaves the fit as it was", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   fits <- with_data(glm_data(), list(
     glm(late ~ noise, binomial("probit"), d),
     glm(late ~ noise, binomial("cloglog"), d),
@@ -186,7 +187,7 @@ test_that("a link function that is not computed leaves the fit as it was", {
 
 test_that("an offset, rows of no weight and a fit of less than full rank", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   d <- glm_data()
   d$none <- replace(d$times, d$count == 7L, 0L)
   d$twice <- 2L * d$count
@@ -211,7 +212,7 @@ test_that("an offset, rows of no weight and a fit of less than full rank", {
 test_that("a fit takes its linear predictors from predictors written before it", {
   skip_if_not(computes_fits())
   skip_if_not(own_blas() && replays_qr())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   d <- glm_data()
   fit <- with_data(d, glm(late ~ noise + price, binomial, d))
 
@@ -230,7 +231,7 @@ test_that("a fit takes its linear predictors from predictors written before it",
 
 test_that("the vectors are written as before without the switches and in the other modes", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   none <- c(product = 0, weights = 0, fitted = 0, residuals = 0, corrections = 0)
 
@@ -239,11 +240,23 @@ test_that("the vectors are written as before without the switches and in the oth
 
   scope_envvars(RWS_GLM = 0)
   expect_identical(glm_records(fit), none)
+  without <- lapply(c(balanced = "balanced", compact = "compact"), rws_serialize, x = fit)
+
+  # compact mode computes them unasked, and balanced mode only when asked
+  scope_envvars("RWS_GLM")
+  expect_identical(rws_serialize(fit, "balanced"), without$balanced)
+  expect_identical(glm_records(fit, "balanced"), none)
+  compact <- rws_serialize(fit, "compact")
+  expect_true(has_glm(compact))
+  expect_lt(length(compact), length(without$compact))
+  scope_envvars(RWS_GLM = 1)
+  expect_identical(rws_serialize(fit, "compact"), compact)
+  expect_true(has_glm(rws_serialize(fit, "balanced")))
 
   # The two that are written after the others need the order of the
   # list, which is the fit's to choose as it is for one of lm(): the
   # switch for the order of a data frame's columns leaves it alone.
-  scope_envvars("RWS_GLM", RWS_COLUMN_ORDER = 0)
+  scope_envvars(RWS_COLUMN_ORDER = 0)
   for (mode in c("balanced", "compact")) {
     records <- glm_records(fit, mode)
     expect_identical(records[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
@@ -513,7 +526,7 @@ test_that("a fit of lm() and one of glm() are each written in their own way", {
 
 test_that("a list that only looks like a fit is written as any list is", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(events ~ group + count + price, poisson, d))
   n <- length(fit$y)
   bare <- unclass(fit)
@@ -583,7 +596,7 @@ test_that("a list that only looks like a fit is written as any list is", {
 
 test_that("a fit whose vectors come before its QR matrix asks nothing of the matrix", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   none <- c(product = 0, weights = 0, fitted = 0, residuals = 0)
 
   # No vector of a reversed fit with a link that is not computed has
@@ -645,7 +658,7 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
 
 test_that("a list that is a fit of lm() and one of glm() is written as the first", {
   skip_if_not(computes_glm() && replays_qr())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   fit <- fixture_fit()$plain
   n <- length(fit$y)
   eta <- (fixture_keys(n) %% 97L + 3) / 8
@@ -714,7 +727,7 @@ test_that("a list that is a fit of lm() and one of glm() is written as the first
 
 test_that("a write looks for an interrupt after computed vectors as after written ones", {
   skip_if_not(computes_glm())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   # The linear predictors' 5.6 MiB and the counts' 2.8 MiB are written.
   # The fitted values and the residuals are computed, and their 11.2 MiB
   # take the write past the 16 MiB that a look comes after.
@@ -745,7 +758,7 @@ test_that("a write looks for an interrupt after computed vectors as after writte
 })
 
 test_that("the fits of glm() come back as they were under every R, whatever is computed", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   fits <- with_data(glm_data(), list(
     glm(late ~ group + count + price, binomial, d),
     glm(events ~ group + count + price, poisson, d),
@@ -777,7 +790,7 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
 
 test_that("a vector whose data a wrapper lent before it is not computed from", {
   skip_if_not(computes_fits())
-  scope_envvars(compression_switches, RWS_QR = 0)
+  scope_envvars(compression_switches, RWS_QR = 0, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   fit$linear.predictors <- plain(fit$linear.predictors)
   fit$y <- plain(fit$y)
