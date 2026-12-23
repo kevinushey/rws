@@ -284,3 +284,57 @@ test_that("adjacent columns require a marked record block of equal integer vecto
   for (bad in list(256L, c(124L, 132L), rep(36L, 7L)))
     expect_error(rws_unserialize(record(bad)), "invalid adjacent column length")
 })
+
+test_that("a digits marker requires its feature, a valid shape and plain whole numbers", {
+  source("fixtures/values.R", local = TRUE)
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "digits")
+  marker <- as.raw(c(238, rep(255, 8), 1))
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  object <- function(numbers = 7L, form = 1L, prefix = "", suffix = "", tag = if (is.double(numbers)) 13L else 12L) {
+    affix <- c(charToRaw(prefix), charToRaw(suffix))
+    shape <- c(as.raw(c(form, nchar(prefix, "bytes"), nchar(suffix, "bytes"))), affix)
+    data <- c(as.raw(16), marker, shape, as.raw(tag), varints(length(numbers)), writeBin(numbers, raw(), endian = "little"), as.raw(31))
+    with_digest(c(header, stored(data)))
+  }
+  read <- function(...) rws_unserialize(object(...))
+
+  expect_identical(read(), "7")
+  expect_identical(read(c(0L, 7L, 1234L, NA_integer_), 3L, "a-", "/z"), c("a-000/z", "a-007/z", "a-1234/z", NA))
+  expect_identical(read(c(7L, 7L, NA_integer_, NA_integer_, 8L), 0x81L), c("7", "7", NA, NA, "8"))
+  expect_identical(read(.Machine$integer.max), "2147483647")
+  expect_identical(read(c(0, 999999999999999, NA_real_), 15L), c("000000000000000", "999999999999999", NA))
+  wide <- strrep("x", 64L)
+  expect_identical(read(prefix = wide, suffix = wide), paste0(wide, "7", wide))
+
+  unmarked <- redigest(set_features(object(), "digits", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "unexpected strings of digits")
+  for (form in c(0L, 16L, 0x80L, 0x90L))
+    expect_error(read(form = form), "invalid shape for strings of digits")
+  longer <- strrep("x", 65L)
+  expect_error(read(prefix = longer), "invalid shape for strings of digits")
+  expect_error(read(suffix = longer), "invalid shape for strings of digits")
+  expect_error(read(suffix = intToUtf8(233L)), "invalid text around digits")
+  zero <- object(prefix = "x")
+  at <- length(header) + 1L + 1L + 1L + length(marker) + 3L + 1L
+  expect_identical(zero[at], charToRaw("x"))
+  zero[at] <- as.raw(0)
+  expect_error(rws_unserialize(redigest(zero)), "invalid text around digits")
+
+  # a logical or character vector, and a shared or attributed one
+  for (tag in c(10, 16, 0x2c, 0x8c))
+    expect_error(read(tag = tag), "invalid numbers for strings of digits")
+  for (form in c(1L, 0x81L)) {
+    for (number in list(-1L, -1, 0.5, 1e15, -0.0, fixture_nan, Inf, -Inf))
+      expect_error(read(number, form), "invalid number for a string of digits")
+  }
+
+  # Sixteen constant blocks of 65,536 numbers reach the vector limit.
+  limit <- function(extra) {
+    prefix <- stored(c(as.raw(16), marker, as.raw(c(0x81, 0, 0, 12)), varints(2^20 + extra)))
+    zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+    last <- stored(c(raw(4L * extra), as.raw(31)))
+    with_digest(c(header, prefix, rep(zeros, 16L), last))
+  }
+  expect_identical(rws_unserialize(limit(0L)), rep("0", 2^20))
+  expect_error(rws_unserialize(limit(1L)), "too many strings of digits")
+})

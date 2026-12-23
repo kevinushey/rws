@@ -722,6 +722,7 @@ typedef struct rws_compression_policy {
   bool try_context_steps;
   bool try_column_order;
   bool try_timestamps;
+  bool try_digits;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -1166,6 +1167,18 @@ size_t rws_string_planes(
 bool rws_timestamp(SEXP string, int* seconds);
 SEXP rws_timestamp_string(int seconds);
 
+/* How a column of strings spells whole numbers: see rws-digits.c. */
+typedef struct rws_digits {
+  unsigned width; /* the fewest digits */
+  unsigned prefix;
+  unsigned suffix;
+  char affix[2 * RWS_DIGITS_AFFIX_MAX]; /* the prefix, then the suffix */
+} rws_digits;
+
+bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* wide);
+bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, uint64_t* value);
+SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
+
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
@@ -1261,6 +1274,7 @@ typedef struct rws_matrix_plan {
   size_t rows;
   size_t distinct;
   size_t sorted;
+  size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
   uint8_t* column;

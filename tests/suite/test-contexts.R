@@ -372,7 +372,7 @@ test_that("a column of more labels than a local dictionary holds is coded from t
 })
 
 test_that("a column of many labels that chunks write in fewer bytes is left to them", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Players in runs of their seasons, as in a table of batting lines.
   # The labels' first uses number them in order, so that their indices
   # take far less as blocks than coded, and chunks write them so. Coded,
@@ -397,7 +397,7 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
 })
 
 test_that("indices that blocks would take nothing for are weighed against chunks", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Labels that the key numbers as their first uses do, so that indices as
   # blocks take next to nothing and the coded ones do not beat them. More
   # labels than a region of chunks holds make chunks write the rest as
@@ -414,7 +414,7 @@ test_that("indices that blocks would take nothing for are weighed against chunks
 })
 
 test_that("a column of earlier strings in small steps is left to the steps", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Labels that walk through 6,000 strings written before them, nearly
   # always one at a time. Written as steps from one reference to the next,
   # the column takes less than its labels alone do in a dictionary, which
@@ -441,7 +441,7 @@ test_that("a column that repeats itself further apart than a block is weighed wi
 })
 
 test_that("a column whose strings an earlier vector has in the same order keeps them", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   scope_envvars(RWS_LARGE_DICTIONARIES = "0")
   # The strings match the earlier vector's in the writer's text prefix.
   # Coded, the list took 12% more.

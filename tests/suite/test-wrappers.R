@@ -413,6 +413,7 @@ test_that("the writer holds an object dropped in a callback until it is done", {
 })
 
 test_that("objects dropped in a callback do not lend their ids to new objects", {
+  scope_envvars(RWS_DIGITS = "0")
   # Each makes objects that the writer looks up by address. Strings of one
   # length, and vectors of one size, can be put where the old ones were.
   makers <- list(

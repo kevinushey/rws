@@ -446,6 +446,12 @@ test_that("decodes timestamp strings from whole seconds", {
     expect_identical(out, fixture_timestamps())
 })
 
+test_that("decodes strings of digits from their numbers", {
+  expect_true(has_feature(fixture_header(fixture_path("digits")), "digits"))
+  for (out in read_fixture("digits"))
+    expect_identical(out, fixture_digits())
+})
+
 test_that("decodes columns coded from their contexts", {
   header <- fixture_header(fixture_path("contexts"))
   expect_true(has_feature(header, "contexts"))

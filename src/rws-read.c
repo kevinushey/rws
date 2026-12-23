@@ -1258,6 +1258,145 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   UNPROTECT(1);
 }
 
+/* The strings of the numbers that a vector has had so far. The vector keeps
+   them alive, and 'slots' is the data of an R vector that its caller does. */
+typedef struct digits_entry {
+  uint64_t bits; /* of the number */
+  SEXP string;   /* NULL for a slot without one */
+} digits_entry;
+
+typedef struct digits_table {
+  digits_entry* slots;
+  size_t capacity; /* a power of two */
+  size_t count;
+  unsigned shift;
+} digits_table;
+
+static digits_entry* find_digits(const digits_table* table, uint64_t bits)
+{
+  size_t at = (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> table->shift);
+  while (table->slots[at].string != NULL && table->slots[at].bits != bits)
+    at = (at + 1) & (table->capacity - 1);
+  return &table->slots[at];
+}
+
+/* A table of twice the capacity, or the first. A column with few numbers
+   keeps a table that fits the cache, however long it is. */
+static SEXP grow_digits(digits_table* table)
+{
+  digits_table larger = { NULL, 1024, table->count, 64 - 10 };
+  if (table->slots != NULL) {
+    larger.capacity = 2 * table->capacity;
+    larger.shift = table->shift - 1;
+  }
+
+  size_t bytes = larger.capacity * sizeof(digits_entry);
+  SEXP room = Rf_allocVector(RAWSXP, (R_xlen_t) bytes);
+  larger.slots = (digits_entry*) RAW(room);
+  memset(larger.slots, 0, bytes);
+  for (size_t i = 0; table->slots != NULL && i < table->capacity; i++) {
+    if (table->slots[i].string != NULL)
+      *find_digits(&larger, table->slots[i].bits) = table->slots[i];
+  }
+
+  *table = larger;
+  return room;
+}
+
+/* The string of a number with these bits: an int's, or a double's. */
+static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
+{
+  if (bits == (real ? RWS_DIGITS_NA : (uint32_t) NA_INTEGER))
+    return NA_STRING;
+
+  double value;
+  if (real)
+    memcpy(&value, &bits, sizeof(value));
+  else
+    value = (int32_t) (uint32_t) bits;
+
+  /* 1e15 is 10^RWS_DIGITS_MAX. The comparisons are false for NaN, and
+     minus zero has the sign bit. */
+  if (!(value >= 0 && value < 1e15) || value != (double) (uint64_t) value || bits >> 63)
+    rws_corrupt("invalid number for a string of digits");
+  return rws_digits_string(shape, (uint64_t) value);
+}
+
+/* A character vector after RWS_DIGITS_MARKER. */
+static SEXP read_digits(rws_reader* r, uint8_t tag)
+{
+  if (!(r->block_versions & RWS_VERSION_DIGITS))
+    rws_corrupt("unexpected strings of digits");
+
+  uint8_t form = rws_get_u8(r);
+  bool repeat = (form & RWS_DIGITS_REPEAT) != 0;
+  rws_digits shape;
+  shape.width = form & ~RWS_DIGITS_REPEAT;
+  shape.prefix = rws_get_u8(r);
+  shape.suffix = rws_get_u8(r);
+  if (shape.width < 1 || shape.width > RWS_DIGITS_MAX || shape.prefix > RWS_DIGITS_AFFIX_MAX ||
+      shape.suffix > RWS_DIGITS_AFFIX_MAX)
+    rws_corrupt("invalid shape for strings of digits");
+  rws_get_bytes(r, shape.affix, shape.prefix + shape.suffix);
+  for (unsigned i = 0; i < shape.prefix + shape.suffix; i++) {
+    if (shape.affix[i] == 0 || (unsigned char) shape.affix[i] > 127)
+      rws_corrupt("invalid text around digits");
+  }
+
+  uint8_t kind = rws_get_u8(r);
+  if (kind != RWS_INT && kind != RWS_REAL)
+    rws_corrupt("invalid numbers for strings of digits");
+  bool real = kind == RWS_REAL;
+  SEXP numbers = PROTECT(read_atomic(r, kind, real ? REALSXP : INTSXP, real ? sizeof(double) : sizeof(int)));
+  R_xlen_t n = XLENGTH(numbers);
+  if (n > RWS_DIGITS_ROWS)
+    rws_corrupt("too many strings of digits");
+
+  SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+  R_xlen_t id = begin(r, x, tag);
+  digits_table table = { NULL, 0, 0, 0 };
+  PROTECT_INDEX held;
+  SEXP room = repeat ? grow_digits(&table) : R_NilValue;
+  PROTECT_WITH_INDEX(room, &held);
+
+  const uint8_t* data = DATAPTR_RO(numbers);
+  for (R_xlen_t i = 0; i < n; i++) {
+    r->unpolled += shape.prefix + RWS_DIGITS_MAX + shape.suffix;
+    rws_reader_poll(r);
+
+    uint64_t bits;
+    if (real) {
+      memcpy(&bits, data + (size_t) i * sizeof(bits), sizeof(bits));
+    } else {
+      uint32_t half;
+      memcpy(&half, data + (size_t) i * sizeof(half), sizeof(half));
+      bits = half;
+    }
+
+    digits_entry* entry = NULL;
+    if (repeat) {
+      entry = find_digits(&table, bits);
+      if (entry->string != NULL) {
+        SET_STRING_ELT(x, i, entry->string);
+        continue;
+      }
+    }
+
+    SEXP string = make_digits(&shape, bits, real);
+    SET_STRING_ELT(x, i, string);
+    if (string != NA_STRING)
+      remember_string(r, string, NULL);
+    if (repeat) {
+      *entry = (digits_entry) { bits, string };
+      if (++table.count * 2 > table.capacity)
+        REPROTECT(room = grow_digits(&table), held);
+    }
+  }
+  UNPROTECT(3);
+  finish_leaf(r, x, tag, id);
+  return x;
+}
+
 /* Keep the batch out of the recursive read_item() frame. */
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
@@ -1287,6 +1426,8 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     finish_leaf(r, x, tag, id);
     return x;
   }
+  if (!dictionary && length == RWS_DIGITS_MARKER)
+    return read_digits(r, tag);
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
