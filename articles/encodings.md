@@ -551,8 +551,8 @@ arithmetic gives any other bits refuses the file. The model matrix is
 mostly indicators, whole numbers and decimals, which pack far below the
 8 bytes that an element of the QR matrix takes. On the flight analysis
 in the benchmark, the QR matrix of the larger model went from 11.4 MB to
-0.9 MB. The trial can take several times as long as the factorization
-did
+0.9 MB. The trial can take many times as long as the factorization did,
+and ends when the save is interrupted
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
 
 ## Measuring an encoding on your own data

@@ -206,9 +206,15 @@ identical(rws_unserialize(rws_serialize(priced)), priced)
 
     ## [1] TRUE
 
-Finding the steps again can take several times as long as factoring the
+Finding the steps again can take many times as long as factoring the
 model matrix did, so saving a workspace with large fits takes longer.
-Set the environment variable `RWS_QR=0` to skip the search.
+Most of that time goes to trying other values for the scalars of the
+steps, which is limited to 64 times the arithmetic of the factorization.
+A weighted fit or a [`glm()`](https://rdrr.io/r/stats/glm.html) fit with
+many columns can use all of that: a weighted fit of 20,000 rows and 250
+columns that [`lm()`](https://rdrr.io/r/stats/lm.html) computed in 0.7
+seconds took 9 seconds to save. Interrupting the save ends the search.
+Set the environment variable `RWS_QR=0` to skip it.
 
 ## Measure file size and time
 

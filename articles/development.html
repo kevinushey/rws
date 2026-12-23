@@ -82,16 +82,21 @@ infinity never occur.</p>
 <p>For the R package, remove <code>-ffast-math</code>,
 <code>-Ofast</code>, <code>-ffp-model=fast</code>,
 <code>-funsafe-math-optimizations</code>,
-<code>-freciprocal-math</code>, <code>-fno-signed-zeros</code> and
-<code>-ffinite-math-only</code> from your C compiler flags. Check
-<code>~/.R/Makevars</code> if you see these flags during installation.
-You can still use <code>-O2</code> or <code>-O3</code>.</p>
+<code>-fassociative-math</code>, <code>-freciprocal-math</code>,
+<code>-fno-signed-zeros</code> and <code>-ffinite-math-only</code> from
+your C compiler flags. Check <code>~/.R/Makevars</code> if you see these
+flags during installation. You can still use <code>-O2</code> or
+<code>-O3</code>.</p>
 <p>The CMake and Cargo builds disable fast-math for rws without changing
-how the application is compiled. The compiler rejects known incompatible
-settings. Since some optimizations have no corresponding compiler macro,
-rws also checks the bits produced by its decimal decoder at
-initialization. If that check fails, rebuild the library with standard
-floating-point options and restart R.</p>
+how the application is compiled. The build stops with an error for the
+incompatible settings that the compiler reports through a macro. GCC
+reports each of these that takes effect. Clang reports only
+<code>-ffast-math</code>, <code>-Ofast</code> and
+<code>-ffinite-math-only</code>, so check the other flags yourself.
+Since some optimizations have no corresponding compiler macro, rws also
+checks the bits produced by its decimal decoder at initialization. If
+that check fails, rebuild the library with standard floating-point
+options and restart R.</p>
 </div>
 <div class="section level2">
 <h2 id="r-package">R package<a class="anchor" aria-label="anchor" href="#r-package"></a>

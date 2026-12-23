@@ -212,6 +212,17 @@ If the copy holds an environment that holds the list, it affects all of
 them. Environments stay shared, and so do elements that something else
 refers to as well.
 
+A vector and a copy of it with other attributes share their data in the
+same way. If the vector is itself one of the copy's attributes, or is
+held by one, its data can be written once for each of the two, which
+then come back with equal data that they do not share.
+
+R keeps sixteen flag bits in every object, and
+[`serialize()`](https://rdrr.io/r/base/serialize.html) writes nearly all
+of them as they are. rws writes the ones that R gives a meaning, such as
+the S4 bit, a locked or active binding and the state of a promise. Any
+other bit, which only C code can have set, is not kept.
+
 R's serialization writes the global environment, and any other that R
 knows by name, as that name. Suppose `envir` is such an environment and
 compiled code contains a function whose environment is `envir`, rather
@@ -223,6 +234,17 @@ compiled from, and R compiles it again when it is used. Compiled code
 that is a value, such as the result of
 [`compiler::compile()`](https://rdrr.io/r/compiler/compile.html), stays
 compiled and keeps referring to the environment of that name.
+
+Every environment but the empty one has an enclosing environment, and
+every closure and unevaluated promise has an environment to be evaluated
+in. R makes no such object without one, but the C code of a package can,
+by allocating the object and leaving `NULL` there. That object is not a
+valid one: R fails when it looks for a variable beyond it. It is saved
+with an environment in place of the `NULL`, the one that
+[`unserialize()`](https://rdrr.io/r/base/serialize.html) would put
+there. For the parent of an environment that is the empty environment,
+or the base environment before R 4.5, and for a closure or a promise it
+is the base environment.
 
 The reader gives an environment a hash table sized for its bindings if
 the saved table has a single chain or is larger than its share of a
@@ -349,8 +371,11 @@ with a 64-bit checksum (XXH64) of all of its bytes. Readers reject
 trailing bytes, including a second stream, and a stream whose checksum
 does not match. A raw vector is checked before anything in it is
 decoded. A file is hashed as it is read and checked at the end, before
-`rws_load()` assigns any bindings. The checksum detects accidental
-damage, such as an interrupted copy, not deliberate changes.
+`rws_load()` assigns any bindings, so a damaged file can fail to decode
+first. It is checked earlier if it holds compiled code or anything else
+that R's own serialization wrote, since R's reader can crash on damaged
+input. The checksum detects accidental damage, such as an interrupted
+copy, not deliberate changes.
 
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding to
@@ -411,8 +436,10 @@ time even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value. For the QR matrix
 of a linear model, both modes can instead store the predictors it was
 computed from and repeat the computation when reading. Finding the steps
-of the computation can take several times as long as the computation
-did.
+of the computation can take many times as long as the computation did,
+which is seconds for a large weighted fit or
+[`glm()`](https://rdrr.io/r/stats/glm.html) fit with many columns.
+Interrupting the save ends the search.
 
 Some searches keep a history of earlier columns, which takes memory.
 With the balanced defaults, numeric prediction can use up to 4 MiB of

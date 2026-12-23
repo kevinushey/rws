@@ -16,15 +16,18 @@ with multiplication by a rounded reciprocal gives the next double above
 `NA_real_`, `NaN` and infinity never occur.
 
 For the R package, remove `-ffast-math`, `-Ofast`, `-ffp-model=fast`,
-`-funsafe-math-optimizations`, `-freciprocal-math`, `-fno-signed-zeros`
-and `-ffinite-math-only` from your C compiler flags. Check
-`~/.R/Makevars` if you see these flags during installation. You can
-still use `-O2` or `-O3`.
+`-funsafe-math-optimizations`, `-fassociative-math`,
+`-freciprocal-math`, `-fno-signed-zeros` and `-ffinite-math-only` from
+your C compiler flags. Check `~/.R/Makevars` if you see these flags
+during installation. You can still use `-O2` or `-O3`.
 
 The CMake and Cargo builds disable fast-math for rws without changing
-how the application is compiled. The compiler rejects known incompatible
-settings. Since some optimizations have no corresponding compiler macro,
-rws also checks the bits produced by its decimal decoder at
+how the application is compiled. The build stops with an error for the
+incompatible settings that the compiler reports through a macro. GCC
+reports each of these that takes effect. Clang reports only
+`-ffast-math`, `-Ofast` and `-ffinite-math-only`, so check the other
+flags yourself. Since some optimizations have no corresponding compiler
+macro, rws also checks the bits produced by its decimal decoder at
 initialization. If that check fails, rebuild the library with standard
 floating-point options and restart R.
 

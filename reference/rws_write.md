@@ -184,8 +184,11 @@ trailing bytes, including a second stream, and a stream whose checksum
 does not match. A raw vector is checked before anything in it is
 decoded. A file is hashed as it is read and checked at the end, before
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
-assigns any bindings. The checksum detects accidental damage, such as an
-interrupted copy, not deliberate changes.
+assigns any bindings, so a damaged file can fail to decode first. It is
+checked earlier if it holds compiled code or anything else that R's own
+serialization wrote, since R's reader can crash on damaged input. The
+checksum detects accidental damage, such as an interrupted copy, not
+deliberate changes.
 
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding to
@@ -246,8 +249,10 @@ time even when the ordinary layout wins. Balanced mode skips sorting if
 the ordinary blocks use less than two bits per value. For the QR matrix
 of a linear model, both modes can instead store the predictors it was
 computed from and repeat the computation when reading. Finding the steps
-of the computation can take several times as long as the computation
-did.
+of the computation can take many times as long as the computation did,
+which is seconds for a large weighted fit or
+[`glm()`](https://rdrr.io/r/stats/glm.html) fit with many columns.
+Interrupting the save ends the search.
 
 Some searches keep a history of earlier columns, which takes memory.
 With the balanced defaults, numeric prediction can use up to 4 MiB of

@@ -122,7 +122,9 @@ covers the bytes after the bitmap first and the header through the end
 of the bitmap last, because a file writer rewrites the bitmap after
 everything else. A reader checks a raw vector before decoding it. It
 hashes a file as it reads it, and checks the digest after the end
-marker.</p>
+marker. If the file holds something that R’s own serialization wrote,
+the reader hashes the rest of the file and checks the digest before R
+reads the first such item.</p>
 <p>Here is the complete layout of <code>shared</code> after the header.
 The bytes in the left column are hexadecimal.</p>
 <table class="table">
@@ -213,6 +215,15 @@ precedes <code>dim</code> or a name occurs more than once. The reader
 rejects bits <code>20</code> and <code>40</code> on a symbol or
 reference naming an attribute. Both bits keep their meanings on the NULL
 tag that ends the list.</p>
+<p>C code can make an environment without a parent, or a function or an
+unevaluated promise without an environment: <code>Rf_allocSExp()</code>
+leaves <code>NULL</code> there. R’s serializer writes that
+<code>NULL</code>, and <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">unserialize()</a></code> reads it as the base
+environment, or from R 4.5.0 as the empty environment when it is the
+parent of an environment. rws writes the environment that the running R
+would read. rws 0.3.0 wrote <code>NULL</code> and then refused to read
+it, so the reader takes a <code>NULL</code> in these places the same
+way.</p>
 <p>Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
 another byte follows. That puts IDs 0 through 127 in one byte each and
