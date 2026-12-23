@@ -2250,6 +2250,29 @@ static void run(void* data)
   UNPROTECT(1);
 }
 
+/* What the library says of itself is what the header that it was built
+   from says. Neither function needs R, which has yet to start. */
+static int versions_fail(void)
+{
+  int version = RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH;
+  if (RWS_VERSION != version) {
+    printf("FAILED: RWS_VERSION is %d, and its three parts make %d\n", RWS_VERSION, version);
+    return 1;
+  }
+
+  if (rws_version() != RWS_VERSION) {
+    printf("FAILED: rws_version() is %d, and the header's version is %d\n", rws_version(), RWS_VERSION);
+    return 1;
+  }
+
+  if (rws_format_version() != RWS_FORMAT_VERSION) {
+    printf("FAILED: rws_format_version() is %d, and the header's is %d\n", rws_format_version(), RWS_FORMAT_VERSION);
+    return 1;
+  }
+
+  return 0;
+}
+
 int main(int argc, char** argv)
 {
   if (argc == 2 && !strcmp(argv[1], "--early-init")) {
@@ -2267,6 +2290,9 @@ int main(int argc, char** argv)
     hidden = argv[2];
     body = run_without;
   }
+
+  if (versions_fail())
+    return EXIT_FAILURE;
 
   /* "-s" rather than "--no-echo", which R 3.6 does not know */
   char* args[] = { "rws-embed", "--vanilla", "--quiet", "-s" };

@@ -5,7 +5,8 @@
  * rws: fast, sharing-preserving serialization of R workspaces.
  *
  * The library has to be initialized before any other function here is
- * called: see rws_init().
+ * called: see rws_init(). The two that report the library's version are
+ * the exception to this and to the next paragraph: see rws_version().
  *
  * Every function here must be called from the thread running R, and signals
  * failure as an R error (a longjmp). Resources owned by the library (open
@@ -76,10 +77,30 @@ extern "C" {
 #define RWS_VERSION_MINOR 3
 #define RWS_VERSION_PATCH 0
 
+/* The three as one number, to compare with rws_version(): 300 for 0.3.0. */
+#define RWS_VERSION (RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH)
+
 /* On-disk format read and written by this library. It is stable from
    rws 0.3.0 on: a release reads the files that earlier releases wrote,
    back to 0.3.0. */
 #define RWS_FORMAT_VERSION 1
+
+/*
+ * The macros above are fixed when a program is compiled: they describe
+ * this header. The library that the program runs with can be of another
+ * release, if it is a shared library or was built from other sources
+ * than this header. These two ask the library itself.
+ *
+ * Neither needs R. They can be called before the library is initialized
+ * and from any thread, and they signal no errors.
+ */
+
+/* The version of the library, as RWS_VERSION gives that of this header:
+   major * 10000 + minor * 100 + patch. */
+RWS_EXPORT int rws_version(void);
+
+/* The newest on-disk format that the library reads and writes. */
+RWS_EXPORT int rws_format_version(void);
 
 /*
  * Values of rws_write_options.compress, the modes of the R functions'
@@ -110,7 +131,8 @@ extern "C" {
  *   library, as long as the fields that the library does not have are
  *   zero. If one is not, the call is an R error: the caller asked for
  *   something that the library cannot do. The same goes for a flag that
- *   the library does not have.
+ *   the library does not have. rws_version() tells such a caller which
+ *   library it has before it asks.
  * - A 'size' that does not reach the end of 'size' itself is an R error,
  *   as for a structure that was only filled with zeros.
  *
