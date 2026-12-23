@@ -667,12 +667,10 @@ static void write_atomic(
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
   bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
-  /* What a fit can have as its response, its weights or its offset, and
-     one of glm() as its linear predictors. Its QR matrix is in the fit: a
-     matrix that is looked for here is not noted, and a fit is not
-     replayed from one that went out before it. */
-  if ((w->policy.try_fit || w->policy.try_glm) && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) &&
-      shape == NULL &&
+  /* What a fit can have as its response, its weights or its offset. Its
+     QR matrix is in the fit: a matrix that is looked for here is not
+     noted, and a fit is not replayed from one that went out before it. */
+  if (w->policy.try_fit && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) && shape == NULL &&
       (kind == RWS_REAL || kind == RWS_INT) && n >= FIT_MIN_ROWS)
     note_fit_source(w, x, data, size);
   /* what a reader will have at the place that a glm vector names: these
