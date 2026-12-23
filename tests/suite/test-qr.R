@@ -6,24 +6,6 @@ same_bits <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE)
 }
 
-# Whether 'bytes' has one replayed matrix of 'rows' rows whose columns are
-# of 'kinds': 1 for one that is replayed, 0 for one written as it is. The
-# marker, the dimensions, the flags and a byte per column are in a block
-# that is stored as it is.
-replayed_as <- function(bytes, rows, kinds) {
-  marker <- as.raw(c(245, rep(255, 8), 1))
-  found <- 0L
-  for (flags in 0:3) {
-    layout <- c(marker, varints(c(rows, length(kinds))), as.raw(c(flags, kinds)))
-    found <- found + length(grepRaw(layout, bytes, fixed = TRUE, all = TRUE))
-  }
-  found == 1L
-}
-
-all_replayed <- function(bytes, rows, columns) {
-  replayed_as(bytes, rows, rep(1, columns))
-}
-
 # The flags of each replayed matrix of 'rows' rows and 'columns' columns in
 # 'bytes', from a block that is stored as it is, as for replayed_as().
 replay_flags <- function(bytes, rows, columns) {
