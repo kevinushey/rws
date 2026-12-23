@@ -147,7 +147,8 @@ test_that("years and days share the numeric payload history", {
   date <- as.POSIXlt(as.Date(x))
   year <- as.integer(date$year) + 1900L
   day <- replace(as.integer(date$yday), which(x == ""), 0L)
-  for (value in list(list(x, year, day), list(day, x), list(year, day, x))) {
+  # Each integer vector alone too, so that the other is a literal.
+  for (value in list(list(x, year), list(x, day), list(year, x), list(day, x), list(year, day, x))) {
     bytes <- rws_serialize(value, "compact")
     expect_true(has_feature(bytes, "dates"))
     expect_true(has_feature(bytes, "payloads"))

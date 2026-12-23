@@ -128,8 +128,8 @@ saves, at 5.54%. An earlier build gave 207. `baseball` alone took 3.5 ms
 longer to save and 1.1 ms longer to load in the nine rounds, about 80 ms
 per MiB. Counts of processor cycles, which other work disturbs less,
 gave 22 million more for its save and 8 million more for its load, or
-about 130 ms per MiB at 4 GHz. The other workspaces took the same number
-of instructions to within 0.05%.
+about 130 ms per MiB at 4 GHz. Saving each of the other workspaces took
+the same number of instructions to within 0.2%.
 
 Balanced mode leaves the trial off. It would save 90,093 bytes of
 `baseball`, 2.57%, but by the same count of cycles it takes 33 to 36 ms
