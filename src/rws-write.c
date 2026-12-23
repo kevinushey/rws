@@ -2024,6 +2024,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
+    filling.written = order.end ? 0 : pos;
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;

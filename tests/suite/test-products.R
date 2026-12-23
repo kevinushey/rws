@@ -674,6 +674,14 @@ test_that("a vector whose class has a wrapper is no part of a product", {
   expect_false(has_product(bytes))
   expect_identical(rws_unserialize(bytes), replace(late, c("setter", "center"), list(NULL)))
 
+  # the product is written when it is first met, which can be as an
+  # attribute of an element before the one that it is
+  met <- c(late[1L], list(holder = structure(1L, scores = late$scores)), late[c(3:5, 2L)])
+  set_wrapper("rws_kept_out")
+  bytes <- rws_serialize(met, "compact")
+  expect_false(has_product(bytes))
+  expect_identical(rws_unserialize(bytes), replace(met, c("setter", "center"), list(NULL)))
+
   set_wrapper("rws_kept_out")
   class(late$center) <- "rws_other"
   expect_false(has_product(rws_serialize(late, "compact")))
