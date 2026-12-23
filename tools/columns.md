@@ -19,7 +19,8 @@ Only a smaller block, counting headers, can replace the current winner. The
 writer still compares that result with any proposed subdivision. Linear and
 mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks set bit
 25. Those that add or subtract two earlier columns set bit 26 as well, and
-those that divide them bit 27. A derived block that names a column of a row
+those that divide them bit 27. A block with a fill for
+[missing terms](#missing-terms) sets bit 58. A derived block that names a column of a row
 map sets bit 30, an array that carries recycled tables sets bit 32, and a
 block that takes a key past its first 24 MiB sets bit 31. A column [coded by
 its differences](contexts.md#steps-and-differences) from an earlier one uses
@@ -54,7 +55,7 @@ restoring bindings and need no switches.
   divisor 10, 60, 100 or 1,000. For example, two columns might hold the
   hour and minute of a third column given in HHMM. For negative keys
   division rounds down. Fractional keys, missing values and keys outside
-  the range of nonmissing R integers predict zero for these two methods.
+  the range of nonmissing R integers give no prediction for these two methods.
   The writer also tries `a * x + b`, fitting up to 16 consecutive groups
   per block. This can help with unit conversions and values normalized
   separately by group. A run of eight misses can start a new group.
@@ -76,7 +77,8 @@ restoring bindings and need no switches.
   every quotient, so an integer is never tried as one, but its keys can
   be integers, divided as doubles as R divides them. A missing or infinite
   term, and a result that is not finite, as over a zero divisor, predict
-  zero. The same arithmetic and refusal apply as for the fits.
+  what the block says: see [Missing terms](#missing-terms). The same
+  arithmetic and refusal apply as for the fits.
   The arithmetic methods store the XOR of the predicted and actual bits,
   shuffled and compressed. [Scattered changes](#scattered-changes)
   store gaps and replacements. Every miss is corrected, including
@@ -114,7 +116,7 @@ restoring bindings and need no switches.
   without it. The reader subtracts
   and divides as R does, with a separate binary64 rounding after each, and
   the same refusal applies as for the fits. A key or a result that is not
-  finite predicts zero.
+  finite gives no prediction.
 
 Column names and classes play no part in the search. A block holds at most
 65,536 integers or dictionary indices, or 32,768 doubles. Each block has
@@ -253,6 +255,68 @@ it took compact saves from 16.56 to 20.28 seconds in total for 792,840
 bytes (0.50%), at most 5.11% on `diamonds` (see the
 [scorecard](codec-scorecard.md)). Every reader would have had to keep the
 sorts for files that almost nobody writes, so the format went without it.
+
+## Missing terms
+
+A column computed from two others is missing where either of them is, and
+often in more rows. In `pharmaverseadam::adlb` the change from baseline
+`CHG` is `AVAL - BASE` in every row that has all three, but is also `NA` in
+9,013 rows that have both terms. A block used to predict zero where a term
+was missing or a divisor zero, so each of those rows cost a correction, and
+so did each target missing on its own ([#652](https://github.com/kevinushey/rws/issues/652)).
+
+Every derived method except scattered changes can now have a **fill**, what
+it predicts in the rows without a finite prediction. The writer counts what
+the target has in those rows and picks the commonest of zero, R's `NA` and
+the quiet `NA` that arithmetic leaves of it on most platforms (integers
+have one `NA`). The fill comes from the file and never from the processor,
+as the payload and sign of a NaN depend on the platform and the order of
+the operands.
+
+A block with a fill also has one correction set aside for a target that is
+R's `NA` where the prediction is not: 1 in its highest byte and zeros in
+the rest. Predictions close enough to win hardly ever need that correction.
+Where one does, it trades places with the correction that would have given
+`NA`, so every bit pattern still has exactly one correction. After the
+shuffle these rows take one byte plane of zeros and ones, and the rest
+compress as if nothing was missing.
+
+The high nibble of the method byte holds the fill: 1 for zero, 2 for `NA`
+and 3 for the quiet `NA`, which only doubles can have. It is zero in a
+block without a fill, which predicts zero and has no correction set aside,
+as in files from before. The writer gives a block a fill only if some
+target in it is missing, so other files need no new feature. Set
+`RWS_MISSING_TERMS=0` to skip fills.
+
+The table compares `cab96e49` with fills added to it, on the [workspaces](workspaces.R)
+whose size changed by more than two bytes in either mode (23 December
+2026, R 4.6.1, macOS arm64).
+
+| Workspace | Compact before | Compact after | Balanced before | Balanced after |
+| --- | ---: | ---: | ---: | ---: |
+| clinical_trial | 780,906 | 737,834 | 2,420,301 | 2,316,364 |
+| flight_tables | 2,269,648 | 2,221,574 | 7,334,028 | 7,159,048 |
+| health_survey | 2,589,166 | 2,577,036 | 3,427,173 | 3,414,777 |
+| hospital_events | 231,213 | 231,031 | 635,900 | 634,887 |
+| growth_panel | 2,021,441 | 2,021,442 | 2,123,889 | 2,123,529 |
+
+Over all 29 that is 0.07% in compact and 0.15% in balanced mode. Fills for
+missing terms alone took 13.7 KB from clinical_trial in compact mode and all
+of the 48 KB from flight_tables; the marker took another 25.9 KB from
+clinical_trial.
+`CHG` and `R2BASE` then cost next to nothing after their terms, but
+`R2ANRLO` and `R2ANRHI` come before two of theirs, and 15 KB of what they
+take stays out of reach.
+
+Other work kept the machine busy, so these are retired instructions, which
+repeated within 0.3% where wall time did not within 10%. Against the same
+build without fills, saves took 0.14% fewer in compact mode and 0.18% more
+in balanced, 0.15% and 0.58% more at the 95th percentile of the workspaces
+that saved less than 1%, and loads took 0.9% and 1.2% fewer.
+
+The sample that finds a quotient or remainder still counts a missing
+target as a miss, so a column with more than a few per cent missing
+is not tried as one.
 
 ## Scattered changes
 
