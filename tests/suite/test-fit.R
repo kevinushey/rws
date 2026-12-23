@@ -35,9 +35,14 @@ with_and_without_fit <- function(x, mode = "compact") {
 expect_fit_replayed <- function(fit, share) {
   bytes <- with_and_without_fit(fit)
   expect_false(has_feature(bytes$without, "fit"))
-  expect_serialized_alike(rws_unserialize(bytes$with), fit)
-  expect_serialized_alike(rws_unserialize(bytes$without), fit)
-  if (!own_blas() || !replays_qr()) {
+  expect_model_alike(rws_unserialize(bytes$with), fit)
+  expect_model_alike(rws_unserialize(bytes$without), fit)
+
+  # R before 4.0 keeps the vectors of an lm() without weights as wrappers
+  # of what it computed, and a wrapper is written as it is
+  wrapped <- is_altrep(fit[["effects"]]) || is_altrep(fit[["fit"]][["effects"]])
+  expect_identical(wrapped && getRversion() >= "4.0.0", FALSE)
+  if (!own_blas() || !replays_qr() || wrapped) {
     expect_lte(length(bytes$with), length(bytes$without))
     return(invisible(bytes))
   }
@@ -67,23 +72,35 @@ exact_roots <- function() {
   identical(sqrt(x), vapply(x, fixture_sqrt, 0))
 }
 
-test_that("balanced and compact replay the effects and residuals of a fit", {
+test_that("compact mode replays the effects and residuals of a fit, and balanced mode if asked to", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
   fits <- fixture_fit()
   for (name in names(fits)) {
     fit <- fits[[name]]
-    for (mode in c("balanced", "compact")) {
-      bytes <- with_and_without_fit(fit, mode)
-      expect_true(has_feature(bytes$with, "fit"))
-      expect_false(has_feature(bytes$without, "fit"))
-      expect_lt(length(bytes$with), 0.5 * length(bytes$without))
-      expect_identical(written_bytes(fit, mode), bytes$with)
-      expect_true(same_bits(rws_unserialize(bytes$with), fit))
-      expect_true(same_bits(rws_unserialize(bytes$without), fit))
-    }
+    bytes <- with_and_without_fit(fit, "compact")
+    expect_true(has_feature(bytes$with, "fit"))
+    expect_false(has_feature(bytes$without, "fit"))
+    expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+    expect_identical(written_bytes(fit, "compact"), bytes$with)
+    expect_true(same_bits(rws_unserialize(bytes$with), fit))
+    expect_true(same_bits(rws_unserialize(bytes$without), fit))
+
+    ordinary <- rws_serialize(fit, "balanced")
+    expect_false(has_feature(ordinary, "fit"))
+    Sys.setenv(RWS_FIT = 1)
+    asked <- rws_serialize(fit, "balanced")
+    Sys.unsetenv("RWS_FIT")
+    expect_true(has_feature(asked, "fit"))
+    expect_lt(length(asked), 0.5 * length(ordinary))
+    expect_true(same_bits(rws_unserialize(asked), fit))
+    expect_true(same_bits(rws_unserialize(ordinary), fit))
     expect_identical(replays(fit), c(1L, 1L))
-    expect_identical(.Call(rws:::r_rws_diagnostics, fit)[c("fit_effects", "fit_residuals")], c(fit_effects = 1, fit_residuals = 1))
+    counts <- function() .Call(rws:::r_rws_diagnostics, fit)[c("fit_effects", "fit_residuals")]
+    expect_identical(counts(), c(fit_effects = 0, fit_residuals = 0))
+    Sys.setenv(RWS_FIT = 1)
+    expect_identical(counts(), c(fit_effects = 1, fit_residuals = 1))
+    Sys.unsetenv("RWS_FIT")
 
     for (mode in c("none", "fast")) {
       ordinary <- rws_serialize(fit, mode)
@@ -155,7 +172,7 @@ test_that("vectors that are not those of the fit's own QR matrix are written as 
     bytes <- with_and_without_fit(fit)
     expect_false(has_feature(bytes$with, "fit"))
     expect_identical(bytes$with, bytes$without)
-    expect_serialized_alike(rws_unserialize(bytes$with), fit)
+    expect_model_alike(rws_unserialize(bytes$with), fit)
   }
 
   # the effects of a glm() are of its working response
@@ -181,6 +198,24 @@ test_that("vectors that are not those of the fit's own QR matrix are written as 
   bytes <- rws_serialize(wrapped, "compact")
   set_wrapper("rws_response")
   expect_false(has_feature(bytes, "fit"))
+})
+
+test_that("a vector that takes less as it is than as a replay is written as it is", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # A response of zeros has effects of zeros, which the steps give and
+  # which take a few bytes. The elements are in the order for a replay,
+  # so the trial found one.
+  zero <- fit[names(fit) != "residuals"]
+  zero$y <- integer(length(fit$y))
+  zero$effects <- numeric(length(fit$y))
+  bytes <- with_and_without_fit(zero)
+  expect_true(has_feature(bytes$with, "column_order"))
+  expect_false(has_feature(bytes$without, "column_order"))
+  expect_false(has_feature(bytes$with, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes$with), zero))
 })
 
 test_that("one of the two vectors is replayed where the fit has no other, or another's", {
@@ -247,7 +282,7 @@ test_that("a fit that follows an object that a reader hands to other code is wri
   scope_envvars(compression_switches)
   fit <- fixture_fit()$plain
   set_wrapper("rws_handed", unclass, function(x) structure(x, class = "rws_handed"))
-  on.exit(set_wrapper("rws_handed"))
+  on.exit(set_wrapper("rws_handed"), add = TRUE)
   handed <- structure(list(1), class = "rws_handed")
 
   bytes <- rws_serialize(list(fit, handed), "compact")
@@ -305,6 +340,13 @@ test_that("a fit that follows what R reads through a package's ALTREP class is w
   }
   expect_changed_read(list(state, changing, fit), 3L)
 
+  # the same as the numbers that a string conversion has yet to format,
+  # which R's serialization writes in place of the strings
+  strings <- as.character(changing)
+  expect_changed_read(list(state, strings, fit), 3L)
+  state$value <- fit$y
+  expect_changed_read(list(state, list(structure(1:3, strings = strings)), fit), 3L)
+
   # the same as a constant of compiled code, which R's serialization
   # writes as it does the vector
   code <- function() NULL
@@ -314,6 +356,21 @@ test_that("a fit that follows what R reads through a package's ALTREP class is w
   expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
   expect_changed_read(list(state, code, fit), 3L)
 
+  # The same in a list that the compiled code has as a constant. R's
+  # serialization writes the vector, and what it found for it is written
+  # next: the environment, in which another vector takes the first out of
+  # the list as it is written. The code no longer leads to what a reader
+  # is given.
+  state <- new.env(parent = emptyenv())
+  state$value <- fit$y
+  constant <- list(changing_state(state))
+  state$removing <- replacing_when_written(constant, 1L, NULL)
+  body(code) <- bquote(length(.(constant)))
+  code <- compiler::cmpfun(code)
+  expect_identical(typeof(.Internal(bodyCode(code))), "bytecode")
+  expect_changed_read(list(code, fit), 2L)
+  expect_null(constant[[1L]])
+
   expect_false(fit$y[100L] == -1)
 })
 
@@ -322,8 +379,7 @@ test_that("a vector that other code changes while the fit is written is written 
   scope_envvars(compression_switches)
   fit <- fixture_fit()$plain
 
-  # one that changes nothing of the fit leaves the replays to be compared
-  # again
+  # one that changes nothing of the fit leaves the replays as they were
   input <- c(fit, list(changing = changing_when_written(numeric(100L))))
   bytes <- rws_serialize(input, "compact")
   expect_true(has_feature(bytes, "fit"))
@@ -331,15 +387,203 @@ test_that("a vector that other code changes while the fit is written is written 
   expect_true(same_bits(rws_unserialize(bytes)[names(fit)], fit))
 
   # R's serialization of the last element changes the response where it
-  # is, after the trial and before the vectors go out
+  # is, after the response went out: a reader has it as it was
   response <- fit$y + 0
   input <- c(fit, list(changing = changing_when_written(fit$y)))
   bytes <- rws_serialize(input, "compact")
   expect_identical(fit$y[100L], -1)
-  expect_false(has_feature(bytes, "fit"))
+  expect_true(has_feature(bytes, "fit"))
   out <- rws_unserialize(bytes)
   expect_true(same_bits(out[c("residuals", "effects", "qr")], fit[c("residuals", "effects", "qr")]))
-  expect_true(same_bits(out$y, response) || same_bits(out$y, fit$y))
+  expect_true(same_bits(out$y, response))
+
+  # after the trial and before the response goes out: a reader has what
+  # the vectors do not follow from
+  fit <- fixture_fit()$plain
+  input <- c(fit[names(fit) != "y"], list(changing = changing_when_written(fit$y)), fit["y"])
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(fit$y[100L], -1)
+  expect_false(has_feature(bytes, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes)[names(fit)], fit))
+
+  # The same with one more element after the response that puts it back:
+  # the response is what the trial computed from once more, and a reader
+  # has what went out in between.
+  fit <- fixture_fit()$plain
+  response <- fit$y + 0
+  input <- c(
+    fit[names(fit) != "y"],
+    list(changing = changing_when_written(fit$y)),
+    fit["y"],
+    list(restoring = changing_when_written(fit$y, response[100L]))
+  )
+  bytes <- rws_serialize(input, "compact")
+  expect_true(same_bits(fit$y, response))
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out$y, replace(response, 100L, -1))
+  expect_true(same_bits(out[c("residuals", "effects", "qr")], fit[c("residuals", "effects", "qr")]))
+})
+
+test_that("a list of the fit that other code changes while the fit is written is no way to a vector", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+  vectors <- c("residuals", "effects")
+  at <- match("qr", names(fit$qr))
+  matrix <- fit$qr$qr
+  other <- matrix + 1
+
+  # R's serialization of the first element puts another matrix in the list
+  # of the QR matrix, after the trial and before that list goes out, and
+  # that of a later one puts the matrix back. A reader has the other one
+  # in its place.
+  input <- c(
+    list(replacing = replacing_when_written(fit$qr, at, other)),
+    fit[c(vectors, "rank", "qr")],
+    list(restoring = replacing_when_written(fit$qr, at, matrix)),
+    fit["y"]
+  )
+  expect_identical(replays(input[!names(input) %in% c("replacing", "restoring")]), c(1L, 1L))
+  bytes <- rws_serialize(input, "compact")
+  expect_true(same_object(fit$qr$qr, matrix))
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out$qr$qr, other))
+  expect_true(same_bits(out[c(vectors, "y")], fit[c(vectors, "y")]))
+
+  # the same for the list of the fit itself, and its response
+  response <- fit$y
+  state <- new.env(parent = emptyenv())
+  input <- c(
+    list(replacing = replacing_when_written(state, length(fit) + 1L, response + 1)),
+    fit[names(fit) != "y"],
+    fit["y"],
+    list(restoring = replacing_when_written(state, length(fit) + 1L, response))
+  )
+  state$value <- input
+  bytes <- rws_serialize(input, "compact")
+  expect_true(same_object(input$y, response))
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out$y, response + 1))
+  expect_true(same_bits(out[c(vectors, "qr")], fit[c(vectors, "qr")]))
+
+  # another element in the place of a vector to replay, which is no
+  # vector of doubles
+  rest <- names(fit) != "effects"
+  state <- new.env(parent = emptyenv())
+  input <- c(list(replacing = replacing_when_written(state, 1L + match("effects", names(fit)), raw(8))), fit)
+  state$value <- input
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(input$effects, raw(8))
+  out <- rws_unserialize(bytes)
+  expect_identical(out$effects, raw(8))
+  expect_true(same_bits(out[names(fit)[rest]], fit[rest]))
+})
+
+test_that("either vector that other code changes after the trial is written as it is, whichever goes out first", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  for (changed in c("effects", "residuals")) {
+    for (order in list(c("residuals", "effects"), c("effects", "residuals"))) {
+      fit <- fixture_fit()$plain
+      fit <- fit[c(order, setdiff(names(fit), order))]
+      expect_identical(replays(fit), c(1L, 1L))
+
+      # the other of the two is still what a reader computes
+      input <- c(fit, list(changing = changing_when_written(fit[[changed]])))
+      bytes <- rws_serialize(input, "compact")
+      expect_identical(fit[[changed]][100L], -1)
+      expect_true(has_feature(bytes, "fit"))
+      expect_true(same_bits(rws_unserialize(bytes)[names(fit)], fit))
+    }
+  }
+})
+
+test_that("a vector of the fit that is also in an earlier place goes out there, and is referred to", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # the earlier place comes before what the vector is replayed from
+  for (name in c("effects", "residuals")) {
+    input <- c(list(alias = fit[[name]]), fit)
+    bytes <- rws_serialize(input, "compact")
+    expect_true(has_feature(bytes, "fit"))
+    out <- rws_unserialize(bytes)
+    expect_true(same_bits(out, input))
+    expect_true(same_object(out$alias, out[[name]]))
+  }
+
+  # Both went out before the fit: nothing is left to replay, and the
+  # elements keep their order.
+  input <- list(fit$effects, fit$residuals, fit)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "fit"))
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out, input))
+  expect_true(same_object(out[[1L]], out[[3L]]$effects))
+  expect_true(same_object(out[[2L]], out[[3L]]$residuals))
+})
+
+test_that("a response whose data went out with a wrapper around it is not replayed from", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # R makes the copy a wrapper around the response. It is written first,
+  # with the data, and the response is read as a wrapper around that.
+  copy <- fit$y
+  attr(copy, "note") <- "a copy"
+  skip_if_not(is_altrep(copy))
+  input <- c(list(copy = copy), fit)
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_bits(out, input))
+
+  # after the response, the copy is the wrapper
+  input <- c(fit, list(copy = copy))
+  expect_identical(replays(input), c(1L, 1L))
+  expect_true(same_bits(rws_unserialize(rws_serialize(input, "compact")), input))
+})
+
+test_that("a fit inside the list of its QR matrix, which is still being written, is written as it is", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # The list leads to the fit before it leads to the matrix, so a reader
+  # of the fit has the list without it.
+  scope <- new.env(parent = emptyenv())
+  qr <- c(list(scope = scope), fit$qr)
+  fit$qr <- qr
+  scope$fit <- fit
+  bytes <- rws_serialize(qr, "compact")
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(out$scope$fit$qr, out))
+  vectors <- c("residuals", "effects", "y")
+  expect_true(same_bits(out$scope$fit[vectors], fit[vectors]))
+  expect_true(same_bits(out[names(out) != "scope"], qr[names(qr) != "scope"]))
+
+  # The same for the model frame of a fit that keeps its response there,
+  # whichever of its elements have gone out.
+  fit <- fixture_fit()$plain
+  scope <- new.env(parent = emptyenv())
+  model <- list(y = fit$y, scope = scope)
+  fit <- c(fit[names(fit) != "y"], list(model = model))
+  scope$fit <- fit
+  expect_identical(replays(fit), c(1L, 1L))
+  bytes <- rws_serialize(model, "compact")
+  expect_false(has_feature(bytes, "fit"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(out$scope$fit$model, out))
+  expect_true(same_bits(out$scope$fit[vectors[1:2]], fit[vectors[1:2]]))
+  expect_true(same_bits(out$y, model$y))
 })
 
 test_that("a response that went out before the fit is one that it is replayed from while it is the same", {
@@ -366,6 +610,15 @@ test_that("a response that went out before the fit is one that it is replayed fr
   out <- rws_unserialize(rws_serialize(input, "compact"))
   expect_true(same_bits(out, input))
   expect_true(same_object(out[[1L]], out[[2L]]$qr$qr))
+
+  # nor with every other search off, which is what looks for a matrix
+  set_compression_switches("0")
+  Sys.unsetenv("RWS_FIT")
+  expect_true(has_feature(rws_serialize(fit, "compact"), "fit"))
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes), input))
+  Sys.unsetenv(compression_switches)
 
   # R's serialization of the second element changes the response after it
   # went out, to the one that the vectors of this fit follow from. A
@@ -412,6 +665,28 @@ test_that("a processor without FMA instructions reads a fit whose steps were fus
     expect_true(same_bits(read, fit))
   }
   expect_true(same_bits(rws_unserialize(rws_serialize(fit, "compact")), fit))
+})
+
+test_that("the effects of a fit are replayed whatever order its BLAS summed in", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+
+  # The sums of other BLAS libraries, in four lanes. The scalar of each
+  # step of the effects is found from the element it left, and that of
+  # each step of the residuals is summed again, in order.
+  steps <- seq_len(fit$rank)
+  lanes <- fit
+  lanes$effects <- fixture_reflect(fit$y, fit$qr, steps, fixture_dot_lanes)
+  lanes$residuals <- fixture_reflect(replace(lanes$effects, steps, 0), fit$qr, rev(steps), fixture_dot_lanes)
+  expect_false(same_bits(lanes$effects, fit$effects))
+  expect_false(same_bits(lanes$residuals, fit$residuals))
+
+  bytes <- with_and_without_fit(lanes)
+  expect_true(has_feature(bytes$with, "fit"))
+  expect_identical(replays(lanes), c(1L, 0L))
+  expect_lt(length(bytes$with), length(bytes$without) - 4 * length(fit$y))
+  expect_true(same_bits(rws_unserialize(bytes$with), lanes))
 })
 
 # A stream of a list of the QR matrix of a fit of two rows and one column,
@@ -475,6 +750,19 @@ test_that("a reader runs the steps of a fit as the stream says they were rounded
   expect_fit_read(c(1 + 2 * e, 2.5 + 2 * e), places = list(0, 1, c(3, 1)), extra = inner)
 })
 
+test_that("a fit vector whose steps were fused is refused where fma() rounds twice", {
+  skip_if_not(replays_qr())
+  e <- 2^-52
+  separate <- c(1 + 2 * e, 2.5 + 2 * e)
+  fused <- c(1 + 3 * e, 2.5 + 2 * e)
+  expect_fit_read(fused, flags = 1)
+
+  # no QR matrix is replayed in these streams, which would be refused first
+  scope_fused_steps("rounds_twice")
+  expect_error(rws_unserialize(fit_stream(fused, flags = 1)), "cannot be read exactly")
+  expect_fit_read(separate)
+})
+
 test_that("a fit vector that the stream does not say how to replay is refused", {
   skip_if_not(replays_qr())
   e <- 2^-52
@@ -485,6 +773,8 @@ test_that("a fit vector that the stream does not say how to replay is refused", 
 
   refused("invalid fit vector", feature = FALSE)
   refused("invalid fit vector", tag = 12)
+  refused("invalid fit vector", length = 0)
+  refused("invalid fit vector", length = 1)
   refused("invalid fit flags", flags = 16)
   refused("invalid fit steps", steps = 0)
   refused("invalid fit steps", steps = 2)
@@ -512,4 +802,9 @@ test_that("a fit vector that the stream does not say how to replay is refused", 
   data <- c(as.raw(13), fit_marker, varints(2), as.raw(0), varints(1), as.raw(c(1, 0, 1, 1, 1, 2)), doubles(1), raw(8), as.raw(31))
   expect_error(rws_unserialize(with_digest(c(header, varints(length(data)), as.raw(0), data))), "invalid fit element")
   refused("invalid fit element", list_tag = 18)
+
+  # one of no elements, which has nothing after its length
+  data <- c(as.raw(13), fit_marker, varints(0), as.raw(31))
+  expect_error(rws_unserialize(with_digest(c(header, varints(length(data)), as.raw(0), data))), "invalid fit vector")
+  expect_identical(rws_unserialize(rws_serialize(numeric(), "compact")), numeric())
 })

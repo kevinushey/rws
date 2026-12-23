@@ -197,17 +197,19 @@ changing_state <- function(env) {
 }
 
 # An ALTREP vector that holds the doubles 'value', and sets element 100 of
-# them to -1 when R's serialization writes it. Nothing that it writes is an
-# object that a reader hands to other code.
-changing_when_written <- function(value) {
-  .Call(altrep_routines()$changing_when_written, value)
+# them to 'to' when R's serialization writes it. Nothing that it writes is
+# an object that a reader hands to other code.
+changing_when_written <- function(value, to = -1) {
+  .Call(altrep_routines()$changing_when_written, value, as.double(to))
 }
 
-# Puts at position 'at' of 'list', as it is and without a copy, an ALTREP
-# vector that puts 'value' at 'position' of the list when R's
-# serialization writes it.
-place_when_written <- function(list, at, position, value) {
-  invisible(.Call(altrep_routines()$place_when_written, list, at, position, value))
+# An ALTREP vector that holds 'list', and puts 'value' in its position
+# 'at' when R's serialization writes it: the list itself is changed, and
+# every list that has it as an element with it. A list that has the
+# vector in it is given as an environment, which is assigned the list as
+# 'value' once it has all its elements.
+replacing_when_written <- function(list, at, value) {
+  .Call(altrep_routines()$replacing_when_written, list, as.integer(at), value)
 }
 
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
@@ -507,6 +509,17 @@ is_compiled <- function(fn) {
 expect_serialized_alike <- function(x, y) {
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(serialize(x, NULL), serialize(y, NULL)))
+}
+
+# The same for a fit that R computed. Before R 4.1.1, R writes the ALTREP
+# wrappers that it puts around the matrices of a fit even when they carry
+# no useful metadata (R's PR#18142), and rws does not keep those. Version 2
+# has what is in them without the wrappers.
+expect_model_alike <- function(x, y) {
+  if (getRversion() >= "4.1.1")
+    return(expect_serialized_alike(x, y))
+
+  expect_true(identical(serialize(x, NULL, version = 2L), serialize(y, NULL, version = 2L)))
 }
 
 # Change a tag in either serializer's output to make attributes that

@@ -112,7 +112,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
-| Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51 |
+| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51 |
 | Computed vectors of glm fits | — | opt-in | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
@@ -138,7 +138,9 @@ A few switches depend on others.
   Balanced mode computes all four with `RWS_GLM=1`.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
-  `RWS_CONTEXTS=1`. Only compact mode tries reordering.
+  `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
+  data frame. The elements of a fit are reordered by `RWS_FIT` and
+  `RWS_GLM` alone.
 - `RWS_DERIVED=0` disables differences and scattered changes.
   `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1`
   keeps the sample and the balanced mode size estimate.
@@ -414,7 +416,10 @@ a flight's arrival time can be easier to code after its scheduled time
 and delay. A sample can also suggest bringing related columns closer
 together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
-on disk.
+on disk. That is the order of the columns of a data frame. Replayed fit
+vectors and computed vectors of glm fits write the elements of a fit in
+another order with the same marker, whatever these two settings are,
+and `RWS_FIT=0` and `RWS_GLM=0` keep the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,

@@ -1,12 +1,13 @@
 # Replaying the effects and residuals of a linear model
 
-Balanced and compact modes can store the `effects` and the `residuals`
-of an `lm()` fit as the scalars of the steps that computed them, and
-compute them again on read from the response and the QR matrix that the
-fit also keeps. Set `RWS_FIT=0` to skip the trial. Fast and uncompressed
-writes skip it. The reader always recognizes the layout. Only a file
-that uses it sets feature bit 51, so older readers reject those files
-before restoring workspace bindings.
+Compact mode can store the `effects` and the `residuals` of an `lm()`
+fit as the scalars of the steps that computed them, and compute them
+again on read from the response and the QR matrix that the fit also
+keeps. Set `RWS_FIT=0` to skip the trial, or `RWS_FIT=1` to have
+balanced mode run it too. Fast and uncompressed writes skip it. The
+reader always recognizes the layout. Only a file that uses it sets
+feature bit 51, so older readers reject those files before restoring
+workspace bindings.
 
 ## Why a replay gives the same bits
 
@@ -115,10 +116,17 @@ compared. Three things can come between them.
 
 - **R code during the save.** A wrapper method, or the method of an
   ALTREP class, can change a vector by reference after the trial, or put
-  another in its place. The writer counts each time it gets ready for
-  such code. If the count has moved when a vector is about to go out,
-  each element it follows from is found again by its place and compared
-  by hash with what the trial had, and so is the vector.
+  another in its place, and can put either back before the replay is
+  written. So the writer takes nothing from how things are by then. It
+  sees each vector go out: a vector that the fit is replayed from has to
+  go out as itself, with the hash that the trial had if the writer has
+  got ready for R code since the trial. A response whose data went out
+  with a wrapper around it is read as a wrapper, and never goes out as
+  itself. The writer also sees what the list of the fit, the list of the
+  QR matrix and the model frame write in each position that a place
+  names, which has to be the element that the trial looked at. The
+  vector to replay is compared by hash with what the trial had, if R
+  code has run since.
 - **A response that went out earlier.** The response is usually the
   column of a data frame that the workspace holds too, and went out with
   it. Each integer or double vector of 1,024 elements or more that has
@@ -128,7 +136,7 @@ compared. Three things can come between them.
   a vector only if no R code has run since, or the hash is what the
   vector has now. A save that runs no R code takes no hash. One that
   does hashes those vectors once, at ten gigabytes a second or so: 2% of
-  a balanced save of `single_cell`, which has no fit.
+  a balanced save of `single_cell` with `RWS_FIT=1`, which has no fit.
 - **R code during the load.** A reader computes from vectors in memory.
   Once it has handed something it read to other code, that code can
   reach those vectors and change them. So no fit is replayed after an
@@ -162,10 +170,21 @@ compared. Three things can come between them.
   the feature.
 - A fit whose QR matrix went out before it, because the workspace holds
   that matrix by itself too, is written as before: matrices are not
-  noted as they go out.
+  noted as they go out. So is a fit whose list of the QR matrix, or whose
+  model frame if the response is there, went out before it: the writer
+  did not see what that list wrote in each position, and it can be a
+  list that is still being written.
+- A vector of the fit that the workspace holds by itself too, and that
+  went out before the fit, is a reference in the fit and no replay.
+- R before 4.0 keeps the `effects` and `residuals` of an `lm()` without
+  weights as ALTREP wrappers of the vectors it computed: `lm.fit()`
+  copies a named response for each, and a shallow copy of a wrapper is a
+  wrapper there. A wrapper is written as it is. Fits with weights, and
+  those of `lm.fit()` called with a response that is no wrapper, are
+  replayed there as under later versions.
 - Every list with attributes is asked for an element named `qr`, by the
   one string that R keeps of a name. In `github_events`, which is parsed
-  JSON, that is 1 to 2% of a balanced save.
+  JSON, that is 1 to 2% of a balanced save with `RWS_FIT=1`.
 - What a fit takes depends on the BLAS that computed it. What is read
   back does not: the writer compares its replay with each vector
   element by element, and the reader checks the hash.
@@ -174,12 +193,12 @@ compared. Three things can come between them.
 
 [Issue #642](https://github.com/kevinushey/rws/issues/642), on R 4.6.1,
 macOS arm64 (Apple M4 Pro), bundled Zstandard, R's own BLAS.
-`tools/compare-builds.R` compared commit `e0632a9` with commit `c1022da`
-on the 29 workspaces of `tools/workspaces.R`. Bytes are of the whole
-workspace. Times are the fastest of nine in-memory writes and reads in
+`tools/compare-builds.R` compared commit `e0632a9` with commit `c1022da`,
+which ran the trial in balanced mode as well, on the 29 workspaces of
+`tools/workspaces.R`. Bytes are of the whole workspace. Times are the fastest of nine in-memory writes and reads in
 each of two runs of the tool, and the faster of the two.
 
-Balanced mode:
+Balanced mode, which now writes these bytes with `RWS_FIT=1`:
 
 | Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -222,12 +241,25 @@ that compare `e0632a9` with a second build of itself as the control:
 | Balanced | 3.1 | +2.2% (control +1.3%) | +3.2% (control -0.1%) | 25, 3%, 5% |
 | Compact | -1.3 | +1.1% (control +0.8%) | +0.1% (control +0.2%) | 250, 5%, 25% |
 
+Balanced mode met its limits. The trial is on in compact mode only for
+now, all the same: this is the first layout that a reader computes from
+other vectors it has read, balanced is the mode a save uses unless told
+otherwise, and its figure for save times is the one nearest its limit.
+
 Other work ran on the machine. The two runs by themselves gave +1.6%
 and +3.0% for the save times of balanced mode, and two runs of the
 commit before, `f715986`, +1.9% and +3.7%. The largest rise that every
 run shows is `single_cell`, by 2 to 4% of a balanced save, for the
 hashes described under
 [What a reader has when it computes](#what-a-reader-has-when-it-computes).
+
+The tool ran twice more at `974dd22`, which has the trial in compact
+mode only and judges by what it saw go out, on a busier machine. In
+balanced mode every workspace came to the bytes of `e0632a9`. In compact
+mode the bytes were those above, at 5.8 ms per MiB saved, with save
+times up by 2.3% at the 95th percentile where under 1% is saved, and
+loads 2.1% faster in all. Two builds that do the same work in balanced
+mode differed by 1.4% at that percentile in the same runs.
 
 Files written on x86-64 Windows (R 4.6.1 and 4.5.1, Rtools 45 and 44,
 R's own BLAS), of an `lm()` fit, a weighted one and one with an offset

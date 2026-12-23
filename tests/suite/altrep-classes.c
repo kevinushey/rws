@@ -159,16 +159,17 @@ static SEXP changing_state(SEXP env)
 
 /*
  * An ALTREP integer vector of no elements that holds a vector of doubles.
- * Its Serialized_state method sets element 100 of them to -1: what a
- * package's method could do to a vector that a save has yet to write, or
- * has compared with another. Its state is a number, so a load hands
- * nothing that it has read to the Unserialize method.
+ * Its Serialized_state method sets element 100 of them to the number it
+ * was made with: what a package's method could do to a vector that a save
+ * has yet to write, or has compared with another, and what a second one
+ * could undo. Its state is a number, so a load hands nothing that it has
+ * read to the Unserialize method.
  */
 static R_altrep_class_t changing_when_written_class;
 
 static SEXP changing_when_written_serialized_state(SEXP x)
 {
-  REAL(R_altrep_data1(x))[99] = -1;
+  REAL(R_altrep_data1(x))[99] = REAL(R_altrep_data2(x))[0];
 
   return Rf_ScalarInteger(0);
 }
@@ -188,64 +189,68 @@ static void init_changing_when_written_class(DllInfo* dll)
   R_set_altvec_Dataptr_method(changing_when_written_class, changing_state_dataptr);
 }
 
-static SEXP changing_when_written(SEXP value)
+static SEXP changing_when_written(SEXP value, SEXP to)
 {
   if (TYPEOF(value) != REALSXP || XLENGTH(value) < 100)
     Rf_error("'value' must be at least 100 doubles");
+  if (TYPEOF(to) != REALSXP || XLENGTH(to) != 1)
+    Rf_error("'to' must be a number");
 
-  return R_new_altrep(changing_when_written_class, value, R_NilValue);
+  return R_new_altrep(changing_when_written_class, value, to);
 }
 
 /*
- * An ALTREP integer vector of no elements that holds a list, a position
- * in it and a value. Its Serialized_state method puts the value at that
- * position of the list, as it is: what a package's method could do to a
- * list that a save is writing, and undo before the save ends.
+ * An ALTREP integer vector of no elements that holds a list, or an
+ * environment with one as 'value', which a list that has the vector in it
+ * can be. Its Serialized_state method puts another element in one
+ * position of the list: what a package's method could do to a list that
+ * a save has looked at and has yet to write.
  */
-static R_altrep_class_t placing_when_written_class;
+static R_altrep_class_t replacing_when_written_class;
 
-static SEXP placing_when_written_serialized_state(SEXP x)
+static SEXP replacing_when_written_serialized_state(SEXP x)
 {
-  SEXP held = R_altrep_data1(x);
-  SET_VECTOR_ELT(VECTOR_ELT(held, 0), Rf_asInteger(R_altrep_data2(x)) - 1, VECTOR_ELT(held, 1));
+  SEXP list = R_altrep_data1(x);
+  if (TYPEOF(list) == ENVSXP)
+    list = value_in(list);
+  SEXP to = R_altrep_data2(x);
+  int at = Rf_asInteger(VECTOR_ELT(to, 0));
+  if (TYPEOF(list) != VECSXP || at < 1 || at > XLENGTH(list))
+    Rf_error("'at' must be a position in the list");
+
+  SET_VECTOR_ELT(list, at - 1, VECTOR_ELT(to, 1));
 
   return Rf_ScalarInteger(0);
 }
 
-static void init_placing_when_written_class(DllInfo* dll)
+static void init_replacing_when_written_class(DllInfo* dll)
 {
-  placing_when_written_class = R_make_altinteger_class("placing_when_written", CLASS_PACKAGE, dll);
+  replacing_when_written_class = R_make_altinteger_class("replacing_when_written", CLASS_PACKAGE, dll);
 
-  R_set_altrep_Serialized_state_method(placing_when_written_class, placing_when_written_serialized_state);
-  R_set_altrep_Unserialize_method(placing_when_written_class, changing_when_written_unserialize);
-  R_set_altrep_Length_method(placing_when_written_class, changing_state_length);
-  R_set_altvec_Dataptr_method(placing_when_written_class, changing_state_dataptr);
+  R_set_altrep_Serialized_state_method(replacing_when_written_class, replacing_when_written_serialized_state);
+  R_set_altrep_Unserialize_method(replacing_when_written_class, changing_when_written_unserialize);
+  R_set_altrep_Length_method(replacing_when_written_class, changing_state_length);
+  R_set_altvec_Dataptr_method(replacing_when_written_class, changing_state_dataptr);
 }
 
-/* Puts such a vector at position 'at' of 'list', as it is, for 'value' at
-   'position'. */
-static SEXP place_when_written(SEXP list, SEXP at, SEXP position, SEXP value)
+static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
 {
-  int n = TYPEOF(list) == VECSXP ? (int) XLENGTH(list) : 0;
-  int here = Rf_asInteger(at);
-  int there = Rf_asInteger(position);
-  if (here < 1 || here > n || there < 1 || there > n)
-    Rf_error("'at' and 'position' must be positions in a list");
+  if (TYPEOF(list) != VECSXP && TYPEOF(list) != ENVSXP)
+    Rf_error("'list' must be a list, or an environment that has one");
 
-  SEXP held = PROTECT(Rf_allocVector(VECSXP, 2));
-  SET_VECTOR_ELT(held, 0, list);
-  SET_VECTOR_ELT(held, 1, value);
-  SET_VECTOR_ELT(list, here - 1, R_new_altrep(placing_when_written_class, held, Rf_ScalarInteger(there)));
+  SEXP to = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(to, 0, at);
+  SET_VECTOR_ELT(to, 1, value);
+  SEXP x = R_new_altrep(replacing_when_written_class, list, to);
   UNPROTECT(1);
-
-  return R_NilValue;
+  return x;
 }
 
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
   { "changing_state", (DL_FUNC) &changing_state, 1 },
-  { "changing_when_written", (DL_FUNC) &changing_when_written, 1 },
-  { "place_when_written", (DL_FUNC) &place_when_written, 4 },
+  { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
+  { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
   { NULL, NULL, 0 }
 };
 
@@ -259,5 +264,5 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_fresh_state_class(dll);
   init_changing_state_class(dll);
   init_changing_when_written_class(dll);
-  init_placing_when_written_class(dll);
+  init_replacing_when_written_class(dll);
 }

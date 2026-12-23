@@ -517,8 +517,10 @@ test_that("a vector that other code takes out of the fit and puts back is not co
   # reader has NULL where they would be computed from.
   input <- unclass(fit)
   eta <- input$linear.predictors
-  place_when_written(input, 6L, 9L, NULL)
-  place_when_written(input, 10L, 9L, eta)
+  state <- new.env(parent = emptyenv())
+  input[[6L]] <- replacing_when_written(state, 9L, NULL)
+  input[[10L]] <- replacing_when_written(state, 9L, eta)
+  state$value <- input
   bytes <- rws_serialize(input, "compact")
   expect_true(same_object(input$linear.predictors, eta))
   expect_false(has_glm(bytes))
@@ -699,7 +701,8 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
 
 test_that("a list that is a fit of lm() and one of glm() is written as the first", {
   skip_if_not(computes_glm() && replays_qr())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  # balanced mode tries each only where it is asked to
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_FIT = 1)
   fit <- fixture_fit()$plain
   n <- length(fit$y)
   eta <- (fixture_keys(n) %% 97L + 3) / 8
