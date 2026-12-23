@@ -7,6 +7,12 @@ target_include_directories(rws-embed-no-r-headers PRIVATE "${rws_SOURCE_DIR}/ins
 add_executable(rws-embed embed.c $<TARGET_OBJECTS:rws-embed-no-r-headers>)
 target_link_libraries(rws-embed PRIVATE rws::rws ${CMAKE_DL_LIBS})
 
+# getenv() and fopen() are what is meant here too: see the library's own
+# definition. clang-cl warns of them where cl, at CMake's level, does not.
+if(MSVC)
+  target_compile_definitions(rws-embed PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # Let the test environment select R.
 set_target_properties(rws-embed PROPERTIES SKIP_BUILD_RPATH ON)
 
