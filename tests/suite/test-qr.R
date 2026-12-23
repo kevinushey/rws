@@ -755,13 +755,13 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
   whole <- steps()
   expect_gt(whole, 32 * rows * columns^2)
 
-  # Makes the file $2 once it is running, and sends the interrupt once the
-  # file $3 is there, or gives up after 30 seconds.
+  # Makes the file $2 once it is running, and sends the interrupt $4
+  # seconds after the file $3 is there, or gives up after 30 seconds.
   sender <- '
     : > "$2"
     i=0
     while [ "$i" -lt 3000 ]; do
-      if [ -e "$3" ]; then kill -INT "$1"; exit; fi
+      if [ -e "$3" ]; then sleep "$4"; kill -INT "$1"; exit; fi
       sleep 0.01
       i=$((i + 1))
     done
@@ -773,14 +773,15 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
   # An interrupt that R takes before the write begins, or that comes once
   # the search is over, cuts nothing short, and one that comes before the
   # search begins does not show that the search looks: the write is tried
-  # again. One that has not come when the write ends is waited for, so
-  # that none is left for later.
+  # again, with an interrupt that comes later, as a slow build may need.
+  # One that has not come when the write ends is waited for, so that none
+  # is left for later.
   spent <- whole
-  for (attempt in 1:3) {
+  for (delay in c(0, 0.05, 0.25)) {
     unlink(c(started, begun))
     system2(
       "sh",
-      c("-c", shQuote(sender), "sh", Sys.getpid(), shQuote(started), shQuote(begun)),
+      c("-c", shQuote(sender), "sh", Sys.getpid(), shQuote(started), shQuote(begun), delay),
       wait = FALSE
     )
     deadline <- Sys.time() + 30
