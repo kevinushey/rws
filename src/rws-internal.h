@@ -721,7 +721,6 @@ typedef struct rws_compression_policy {
   bool try_qr;
   bool try_fit;
   bool try_glm;
-  bool try_glm_order; /* a fit's elements may be written in another order */
   bool try_masks;
   bool try_group_lookup;
   bool try_linear;

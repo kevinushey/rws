@@ -240,16 +240,16 @@ test_that("the vectors are written as before without the switches and in the oth
   scope_envvars(RWS_GLM = 0)
   expect_identical(glm_records(fit), none)
 
-  # the two that are written after the others need the order of the list
+  # The two that are written after the others need the order of the
+  # list, which is the fit's to choose as it is for one of lm(): the
+  # switch for the order of a data frame's columns leaves it alone.
   scope_envvars("RWS_GLM", RWS_COLUMN_ORDER = 0)
   for (mode in c("balanced", "compact")) {
     records <- glm_records(fit, mode)
-    expect_identical(records[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
+    expect_identical(records[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
     bytes <- rws_serialize(fit, mode)
-    expect_false(has_feature(bytes, "column_order"))
+    expect_true(has_feature(bytes, "column_order"))
     expect_true(same_fit(rws_unserialize(bytes), fit))
-    if (own_blas() && replays_qr())
-      expect_identical(records[c("product", "weights")], c(product = 1, weights = 1))
   }
 
   # and the two that the QR matrix has need its replay

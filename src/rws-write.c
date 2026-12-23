@@ -2649,7 +2649,7 @@ static RWS_NOINLINE bool plan_glm(
   R_xlen_t sources = residuals != NULL && at[RESPONSE] > at[ETA] ? at[RESPONSE] : at[ETA];
   bool fitted_early = fitted != NULL && at[FITTED] < at[ETA];
   bool residuals_early = residuals != NULL && at[RESIDUALS] < sources;
-  if (order->end == 0 && w->policy.try_glm_order && (fitted_early || residuals_early)) {
+  if (order->end == 0 && (fitted_early || residuals_early)) {
     R_xlen_t first = n, middle = 0;
     if (fitted_early) {
       first = at[FITTED];
