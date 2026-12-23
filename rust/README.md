@@ -102,6 +102,9 @@ doesn't have. A field left at zero is always accepted.
 - `rws_sys::SEXP` points to an opaque R object. Cast it to or from the
   pointer type used by your R bindings. Follow R's usual rules for
   protecting objects from garbage collection.
+- `rws_version` and `rws_format_version` report the library's version
+  and its newest file format. They don't use R, so you can call them
+  before initialization, from any thread, and without catching R errors.
 
 Use `rws_write` and `rws_read` for single objects, or `rws_serialize` and
 `rws_unserialize` to work in memory. Set `committed` in the options of

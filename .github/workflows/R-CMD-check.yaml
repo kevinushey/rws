@@ -539,9 +539,16 @@ jobs:
         with:
           r-version: '3.6'
 
-      - name: Note where the oldest version is
-        shell: cmd
-        run: Rscript -e "cat('R_OLDEST=', R.home(), '\n', sep = '', file = Sys.getenv('GITHUB_ENV'), append = TRUE)"
+      # Each version is installed into the same directory, so the oldest
+      # is moved out of the way of the newest, which would replace it.
+      - name: Keep the oldest version apart from the newest
+        shell: pwsh
+        run: |
+          $installed = Rscript -e "cat(R.home())"
+          $oldest = "$installed-oldest"
+          Move-Item -LiteralPath $installed -Destination $oldest
+          "R_OLDEST=$oldest" >> $env:GITHUB_ENV
+          & "$oldest/bin/Rscript" -e "stopifnot(getRversion() < '4.0.0')"
 
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -559,17 +566,32 @@ jobs:
           cl /nologo /std:c11 /fp:fast /Zs /Iinst/include src/rws-api.c > "%RUNNER_TEMP%\fast-math.log" 2>&1
           if not errorlevel 1 exit /b 1
           findstr /L /C:"rws requires IEEE 754" "%RUNNER_TEMP%\fast-math.log" || (type "%RUNNER_TEMP%\fast-math.log" & exit /b 1)
-          cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-oldest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-oldest" || exit /b 1
           ctest --test-dir "%RUNNER_TEMP%\rws-oldest" --output-on-failure || exit /b 1
-          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DBUILD_SHARED_LIBS=ON -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
+          cmake -S . -B "%RUNNER_TEMP%\rws-newest" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DBUILD_SHARED_LIBS=ON -DCMAKE_C_FLAGS=/fp:fast "-DR_HOME=%R_NEWEST%" "-DRWS_TEST_R_HOMES=%R_OLDEST%" || exit /b 1
           cmake --build "%RUNNER_TEMP%\rws-newest" || exit /b 1
           rem The embedding program does not call every public function.
           link /dump /nologo /exports "%RUNNER_TEMP%\rws-newest\rws.dll" > "%RUNNER_TEMP%\exports.txt" || exit /b 1
           for %%f in (
-            rws_init_with rws_init_from rws_save rws_load rws_write rws_read
-            rws_serialize rws_unserialize
+            rws_version rws_format_version rws_init_with rws_init_from
+            rws_save rws_load rws_write rws_read rws_serialize rws_unserialize
           ) do (
             findstr /R /C:"\<%%f\>" "%RUNNER_TEMP%\exports.txt" || (echo Missing export %%f & exit /b 1)
           )
           ctest --test-dir "%RUNNER_TEMP%\rws-newest" --output-on-failure || exit /b 1
+
+      # R's own compiler builds the package in the jobs above, and nothing
+      # else here builds with it through CMake, whose build has tests of its
+      # own. Neither R has a library to link against, so this links against
+      # R.dll itself. The compiler is the one of the newest Rtools, whose
+      # program does not share a C runtime with the oldest R.
+      - name: Build the embedding test with R's compiler and test it under both
+        shell: cmd
+        run: |
+          for /d %%d in (C:\rtools4*) do set "RTOOLS=%%d"
+          if not exist "%RTOOLS%\x86_64-w64-mingw32.static.posix\bin\gcc.exe" (echo No gcc under "%RTOOLS%" & exit /b 1)
+          set "PATH=%RTOOLS%\x86_64-w64-mingw32.static.posix\bin;%PATH%"
+          cmake -S . -B "%RUNNER_TEMP%\rws-gcc" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "-DR_HOME=%R_OLDEST%" "-DRWS_TEST_R_HOMES=%R_NEWEST%" || exit /b 1
+          cmake --build "%RUNNER_TEMP%\rws-gcc" || exit /b 1
+          ctest --test-dir "%RUNNER_TEMP%\rws-gcc" --output-on-failure || exit /b 1

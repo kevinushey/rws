@@ -14,4 +14,5 @@ if(NOT BUILD_SHARED_LIBS)
 
   add_test(NAME rws-qr-fma COMMAND rws-qr-fma)
   set_tests_properties(rws-qr-fma PROPERTIES SKIP_RETURN_CODE 77)
+  rws_test_finds_r_dll(rws-qr-fma)
 endif()
