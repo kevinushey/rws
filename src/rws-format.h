@@ -492,11 +492,13 @@ enum {
  *     first) and the 8 bytes of the element
  *   the XXH64 of the bytes of the vector, with seed 0
  *
- * RWS_GLM_PRODUCT is the product that the last replayed QR matrix with
- * RWS_QR_PRODUCT kept, and RWS_GLM_WEIGHTS zero for each of the first p
- * elements and then the squares of the scales that the last one with
- * RWS_QR_KEEPS_SCALES kept. Either is kept for one vector. The other two
- * are functions of elements that the list has already: see rws-glm.c.
+ * Both of the first two come from the last replayed QR matrix with
+ * RWS_QR_PRODUCT or RWS_QR_KEEPS_SCALES, which ends what the one before
+ * it kept: RWS_GLM_PRODUCT is the product that it kept, and
+ * RWS_GLM_WEIGHTS zero for each of the first p elements and then the
+ * squares of the scales that it kept. Either is kept for one vector. The
+ * other two are functions of elements that the list has already: see
+ * rws-glm.c.
  */
 #define RWS_GLM_MARKER (UINT64_MAX - 15)
 
