@@ -89,8 +89,9 @@ unevaluated.
 
 Build options from `Default::default()`, which records the size of the
 structure. Later releases can then add fields without breaking your
-program. Options without a size are an R error, and so is a field or
-flag that the library you run with doesn't have.
+program. Options without a size are an R error. So is setting a flag,
+or giving a nonzero value to a field, that the library you run with
+doesn't have. A field left at zero is always accepted.
 
 ## Calling from Rust
 
