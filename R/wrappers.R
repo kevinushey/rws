@@ -164,11 +164,12 @@ find_unwrap <- function(class, package) {
 #'   }
 #' )
 #'
-#' # A vertical stroke two pixels wide on an otherwise blank page.
-#' pixels <- matrix(FALSE, nrow = 100, ncol = 80)
-#' pixels[21:80, 40:41] <- TRUE
+#' # A vertical stroke 20 pixels wide on an otherwise blank page.
+#' pixels <- matrix(FALSE, nrow = 1000, ncol = 800)
+#' pixels[201:800, 391:410] <- TRUE
 #' mask <- structure(pixels, class = "image_mask")
-#' mask_wrapper$wrap(mask)
+#' packed <- mask_wrapper$wrap(mask)
+#' length(packed$pixels$lengths)  # 41 runs for 800,000 pixels
 #'
 #' config <- getOption("rws", list())
 #' config$wrappers$image_mask <- mask_wrapper
