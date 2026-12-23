@@ -2121,7 +2121,14 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
  */
 static void write_environment(rws_writer* w, SEXP env, SEXP if_null)
 {
-  write_item(w, env == R_NilValue ? if_null : env, false);
+  if (env != R_NilValue) {
+    write_item(w, env, false);
+    return;
+  }
+
+  /* Not as an item: where the base environment is the workspace that is
+     saved, it would be written as wherever the file is loaded into. */
+  rws_put_u8(w, if_null == R_EmptyEnv ? RWS_EMPTY_ENV : RWS_BASE_ENV);
 }
 
 /* ---- promises ---- */

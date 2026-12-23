@@ -685,6 +685,16 @@ test_that("a damaged file is told from an object that could not be unwrapped", {
   expect_identical(ls(target), character())
 })
 
+test_that("an environment that is unwrapped as NULL is not one that was written as NULL", {
+  # rws 0.3.0 wrote NULL for the environment of a closure that C code had
+  # made without one, and that is read as the base environment
+  e <- structure(new.env(), class = "rws_item")
+  f <- eval(quote(function() x), e)
+  local_namespace("rwsalpha", declare(function(x) NULL, function(value) NULL))
+
+  expect_error(rws_unserialize(rws_serialize(f)), "invalid closure environment")
+})
+
 test_that("what an object was wrapped as is saved again as any other", {
   local_namespace("rwsalpha", declare(function(x) list(packed = x[[1L]]), function(value) stop("not now")))
   file <- tempfile()
