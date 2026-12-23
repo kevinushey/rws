@@ -70,7 +70,7 @@ void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector)
   while (slot < XLENGTH(lenders) && VECTOR_ELT(lenders, slot) != R_NilValue)
     slot++;
   if (slot == XLENGTH(lenders))
-    Rf_error("rws: internal error: more borrowed keys than a reader holds vectors for");
+    rws_error("rws: internal error: more borrowed keys than a reader holds vectors for");
 
   SET_VECTOR_ELT(lenders, slot, vector);
   *lender = (unsigned) slot + 1;

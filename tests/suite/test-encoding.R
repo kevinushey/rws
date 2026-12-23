@@ -203,6 +203,7 @@ test_that("an unrepresentable path never opens its escaped spelling", {
   native <- iconv(path, "UTF-8", "")
   skip_if(!is.na(native) && identical(iconv(native, to = "UTF-8"), path))
   expect_error(rws_read(path), "native encoding")
+  expect_s3_class(tryCatch(rws_read(path), error = identity), "rws_error")
   expect_error(rws_write("new", path), "native encoding")
   expect_error(rws_write("new", accented), "native encoding")
   expect_error(rws_load(path, new.env()), "native encoding")

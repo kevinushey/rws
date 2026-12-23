@@ -1341,7 +1341,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   if (header >= bytes)
     rws_corrupt("short derived column header");
   if (p.method != QUOTIENT && p.method != REMAINDER && !exact_arithmetic())
-    Rf_error("rws: derived column cannot be read exactly on this platform");
+    rws_unsupported("rws: derived column cannot be read exactly on this platform");
   if (p.method == AFFINE) {
     uint32_t previous = 0;
     for (unsigned j = 0; j < p.parameter; j++) {

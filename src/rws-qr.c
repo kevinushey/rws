@@ -953,7 +953,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
        rounding mode. Nothing runs between here and the last step. */
     step_loops loops;
     if (!exact_loops(fused, &loops))
-      Rf_error("rws: input holds numbers in a form that cannot be read exactly on this platform");
+      rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
 
     if (flags & RWS_QR_SCALED) {
       for (size_t i = 0; i < below; i++)
@@ -983,7 +983,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
   if (rws_hash_bytes(data, n * sizeof(double)) != expected) {
-    Rf_error(
+    rws_error(
       "rws: a QR matrix was not restored as it was saved: "
       "the input is corrupt or cannot be read exactly on this platform"
     );
@@ -2533,7 +2533,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
        arithmetic: no R code runs before the literal ends, which is the
        only thing that could change either. See begin_literal(). */
     if (!model_column(&work, plan, k, scale))
-      Rf_error("rws: internal error: a QR matrix changed while it was written");
+      rws_error("rws: internal error: a QR matrix changed while it was written");
     predict_column(&work);
     put_doubles(w, work.product, rows);
     memset(&w->prediction, 0, sizeof(w->prediction));

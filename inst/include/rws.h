@@ -9,7 +9,8 @@
  * the exception to this and to the next paragraph: see rws_version().
  *
  * Every function here must be called from the thread running R, and signals
- * failure as an R error (a longjmp). Resources owned by the library (open
+ * failure as an R error (a longjmp), of a class that says what kind of
+ * failure it is: see "Errors" below. Resources owned by the library (open
  * files, buffers) are released before the error propagates, and a failed
  * write never leaves a partially written file at the destination path.
  * C++ callers should call these through R_UnwindProtect() or R_ToplevelExec()
@@ -241,6 +242,56 @@ typedef struct rws_read_options {
 } rws_read_options;
 
 #define RWS_READ_OPTIONS_INIT { sizeof(rws_read_options), 0 }
+
+/*
+ * Errors
+ *
+ * Every error that the library signals is an R condition of class
+ * "rws_error". Where a caller is likely to treat a kind of failure in a
+ * way of its own, the condition has one more class ahead of that one:
+ *
+ *   rws_corrupt_error      The input is not a stream that rws wrote, or
+ *                          is not all of one: bytes of something else, a
+ *                          file cut short, a stream that does not match
+ *                          its checksum, contents that do not decode.
+ *   rws_unsupported_error  The input or the options ask for something
+ *                          that this version of the library, this
+ *                          platform or the running R does not have: a
+ *                          format version or feature that the library
+ *                          does not read, an option, flag or compression
+ *                          mode that it does not know, numbers that this
+ *                          platform cannot restore exactly, an object
+ *                          that needs an internal of R's that the
+ *                          running R lacks.
+ *   rws_io_error           A file could not be opened, read, written or
+ *                          put in place.
+ *   rws_memory_error       The library could not allocate memory.
+ *
+ * Tell failures apart by these classes, with R_tryCatch() or
+ * Rf_inherits(), and not by the messages, whose wording can change. A
+ * later release can add a class, and can give one to an error that has
+ * only "rws_error" now. It will not take a class away from an error that
+ * has it.
+ *
+ * An error that can be of two kinds has only "rws_error". One is that of a
+ * QR decomposition that does not come back as it was saved, which damaged
+ * input and the arithmetic of the platform can each be the cause of.
+ *
+ * Three kinds of error are not the library's to give a class, and reach
+ * the caller as they were signalled:
+ *
+ * - Those of R code that the library runs: a wrapper, a promise, an
+ *   active binding, the loading of a package. When rws_save() or
+ *   rws_load() goes on without a wrapper that failed, the warning is the
+ *   library's; an error that says an object could not be unwrapped is an
+ *   "rws_error".
+ * - R's own, such as that of an allocation of R's that fails, or of a
+ *   warning that options(warn = 2) turns into an error. An interrupt is
+ *   not an error.
+ * - Those of rws_init_with() and rws_init_from(), and of a function that
+ *   is called before the library is initialized: until then, the library
+ *   may not have found what it makes a condition with.
+ */
 
 /*
  * Returns the address of R's entry point or variable of the given name,

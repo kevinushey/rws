@@ -219,7 +219,7 @@ static void write_cleanup(void* data, Rboolean jump)
 static void check_env(SEXP env)
 {
   if (TYPEOF(env) != ENVSXP)
-    Rf_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
+    rws_error("rws: expected an environment, not an object of type '%s'", Rf_type2char(TYPEOF(env)));
 }
 
 static SEXP run_write(write_call* call, rws_compression compression)
@@ -353,7 +353,7 @@ static bool copy_options(void* known, size_t known_size, const void* given, cons
   unsigned size;
   memcpy(&size, given, sizeof(size));
   if (size < sizeof(size))
-    Rf_error("rws: the size of the %s options is not set: see \"Options\" in rws.h", kind);
+    rws_error("rws: the size of the %s options is not set: see \"Options\" in rws.h", kind);
   memcpy(known, given, size < known_size ? size : known_size);
 
   const unsigned char* bytes = given;
@@ -366,7 +366,7 @@ static bool copy_options(void* known, size_t known_size, const void* given, cons
 
 static void unsupported_options(const char* kind)
 {
-  Rf_error(
+  rws_unsupported(
     "rws: the %s options ask for something that rws %d.%d.%d does not have",
     kind,
     RWS_VERSION_MAJOR,
@@ -399,9 +399,9 @@ static SEXP read_body(void* data)
 
   uint8_t content = rws_read_header(r);
   if (content == RWS_CONTENT_WORKSPACE && call->env == NULL)
-    Rf_error("rws: input holds a workspace, not a single object");
+    rws_error("rws: input holds a workspace, not a single object");
   if (content == RWS_CONTENT_OBJECT && call->env != NULL)
-    Rf_error("rws: input holds a single object, not a workspace");
+    rws_error("rws: input holds a single object, not a workspace");
 
   SEXP result;
   if (call->env != NULL) {
@@ -434,7 +434,7 @@ static SEXP read_from(SEXP env, const char* path, const void* data, size_t size,
   if (!copy_options(&options, sizeof(options), given, "read"))
     unsupported_options("read");
   if (options.flags & ~RWS_NO_UNWRAP)
-    Rf_error("rws: unknown read flags");
+    rws_unsupported("rws: unknown read flags");
 
   read_call call;
   memset(&call, 0, sizeof(call));
@@ -470,7 +470,7 @@ static rws_compression compression_mode(int compress)
   };
 
   if (compress < 0 || (size_t) compress >= sizeof(modes) / sizeof(modes[0]))
-    Rf_error("rws: %d is not a compression mode", compress);
+    rws_unsupported("rws: %d is not a compression mode", compress);
 
   return modes[compress];
 }
@@ -479,7 +479,7 @@ static rws_compression compression_mode(int compress)
 static void check_path(const char* path)
 {
   if (path == NULL)
-    Rf_error("rws: path must not be NULL");
+    rws_error("rws: path must not be NULL");
 }
 
 /* What the caller asked for, checked. A caller that writes a file learns
@@ -499,7 +499,7 @@ static rws_write_options write_options(const rws_write_options* given, bool to_f
   if (!supported)
     unsupported_options("write");
   if (options.flags & ~(RWS_PACKAGE_WRAPPERS_ONLY | RWS_NO_WRAP))
-    Rf_error("rws: unknown write flags");
+    rws_unsupported("rws: unknown write flags");
 
   return options;
 }

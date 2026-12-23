@@ -799,8 +799,11 @@ test_that("a matrix that the steps do not restore is refused", {
   expect_replayed(result, 0)
 
   # A reader whose steps round otherwise differs in one bit of one element.
-  # The digest of the stream is right all the same.
+  # The digest of the stream is right all the same, so the error does not
+  # say that the input is corrupt, and its class does not either.
   expect_error(rws_unserialize(qr_stream(1, result = result)), "not restored as it was saved")
+  refused <- tryCatch(rws_unserialize(qr_stream(1, result = result)), error = identity)
+  expect_identical(class(refused), c("rws_error", "error", "condition"))
   expect_error(rws_unserialize(qr_stream(0, result = replace(result, 1L, 1))), "not restored as it was saved")
   signed <- qr_stream(0, second = c(9, 9, 2^-53, -(1 + e) * 2, -1), result = replace(result, 9L, -0.0))
   expect_error(rws_unserialize(signed), "not restored as it was saved")

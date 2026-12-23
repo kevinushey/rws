@@ -165,6 +165,35 @@
 #' replace. R code run by that call can change `envir` so that a later
 #' binding can no longer be assigned.
 #'
+#' @section Errors:
+#' Every error that rws signals has the class `rws_error`, so
+#' `tryCatch(rws_load(file), rws_error = ...)` handles a load that rws
+#' could not complete. Four kinds of failure have a class of their own
+#' ahead of that one:
+#'
+#' * `rws_corrupt_error`: the input is not a file or raw vector that rws
+#'   wrote, or is not all of one. This covers a file that was cut short,
+#'   a file that does not match its checksum and contents that do not
+#'   decode.
+#' * `rws_unsupported_error`: the input needs something that this version
+#'   of rws, this platform or the running version of R does not have, such
+#'   as a newer format.
+#' * `rws_io_error`: a file could not be opened, read, written or put in
+#'   place.
+#' * `rws_memory_error`: rws could not allocate memory. See "Running out
+#'   of memory" below.
+#'
+#' Tell failures apart by these classes rather than by the messages, whose
+#' wording can change. A later release can add classes, and can give one
+#' to an error that has only `rws_error` now.
+#'
+#' Errors that rws does not signal itself keep their own classes. These
+#' are the errors of R code that rws runs, such as a wrapper or a promise,
+#' and R's own, such as when R cannot allocate memory. An argument that
+#' is not what the function takes, such as a `file` that is not a string or
+#' a `compress` that names no mode, is an ordinary error and need not be an
+#' `rws_error`.
+#'
 #' @section Replacing files:
 #' `rws_save()` and `rws_write()` create a temporary file in the
 #' destination directory and rename it into place. The directory must
@@ -377,6 +406,7 @@ rws_load <- function(file = "workspace.rws", envir = globalenv(), unwrap = TRUE)
 #' @param bytes A raw vector produced by `rws_serialize()`.
 #' @inheritParams rws_save
 #' @inheritSection rws_save Class-specific serialization
+#' @inheritSection rws_save Errors
 #' @inheritSection rws_save Replacing files
 #' @inheritSection rws_save Running out of memory
 #' @inheritSection rws_save Format compatibility
@@ -429,8 +459,10 @@ rws_path <- function(file) {
     if (encoding == "latin1")
       encoding <- "CP1252"
     native <- iconv(file, from = encoding, mark = FALSE)
-    if (is.na(native) || !identical(charToRaw(iconv(native, to = encoding)), charToRaw(file)))
-      stop("'file' cannot be represented in the native encoding")
+    if (is.na(native) || !identical(charToRaw(iconv(native, to = encoding)), charToRaw(file))) {
+      message <- "'file' cannot be represented in the native encoding"
+      stop(errorCondition(message, class = "rws_error", call = sys.call()))
+    }
     file <- native
   }
 
