@@ -534,6 +534,9 @@ static rws_layout plan_literal(
    in between that uses either. */
 static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layout, const literal_plan* plan, SEXP tables)
 {
+  if (layout == RWS_LAYOUT_LITERAL || layout == RWS_LAYOUT_CONTEXT)
+    rws_keep_planned_mask(w);
+
   /* blocks that will not be written need not take memory meanwhile */
   if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
     rws_forget_measured(w);
@@ -1739,29 +1742,50 @@ typedef struct digits_column {
 } digits_column;
 
 /* Whether a sample has enough different strings that are not in the
-   stream already. A column that repeats an earlier one in its order is
-   next to nothing as steps between references. */
+   stream already, and whether any of them repeat. A column that repeats
+   an earlier one in its order is next to nothing as steps between
+   references. */
 static bool sample_digits(rws_writer* w, digits_column* c)
 {
-  SEXP seen[4096] = { NULL };
+  /* a table of the size that write_dictionary() keeps */
+  rws_table* table = &w->dictionary;
+  if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
+    rws_table_free(table);
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+
   size_t n = (size_t) c->n;
-  size_t count = n < 2048 ? n : 2048, distinct = 0, known = 0;
+  size_t count = n < 8192 ? n : 8192, present = 0, known = 0;
+  uint64_t state = 0;
   for (size_t i = 0; i < count; i++) {
-    SEXP string = c->strings[i * n / count];
-    size_t slot = (size_t) (((uint64_t) (uintptr_t) string * UINT64_C(0x9e3779b97f4a7c15)) >> 52);
-    while (seen[slot] != NULL && seen[slot] != string)
-      slot = (slot + 1) % 4096;
-    if (seen[slot] != NULL)
+    /* Even steps can pass over every repeat of a sequence that comes
+       round again, so take any row between two of them. */
+    size_t start = i * n / count, next = (i + 1) * n / count;
+    state = (state + i + 1) * UINT64_C(0x9e3779b97f4a7c15);
+    SEXP string = c->strings[start + (size_t) (state >> 32) % (next - start)];
+    if (string == NA_STRING)
       continue;
 
+    bool added;
     uint32_t id;
-    seen[slot] = string;
-    distinct++;
-    known += rws_table_get(&w->table, string, &id);
+    present++;
+    *rws_table_insert(table, string, &added) = 0;
+    if (added)
+      known += rws_table_get(&w->table, string, &id);
   }
 
-  c->repeat = distinct < count - count / 64;
-  return distinct > count / 2 && !(known == distinct && ordered_references(w, c->strings, c->n));
+  c->repeat = table->count < present;
+  size_t least = count < 2048 ? count / 2 : 1024;
+  return table->count > least && !(known == table->count && ordered_references(w, c->strings, c->n));
+}
+
+/* A vector for the numbers. Taking an interrupt here would run R code
+   while the writer's histories still borrow what it has written. */
+static SEXP allocate_numbers(const digits_column* c)
+{
+  unsigned char suspended = rws_suspend_interrupts();
+  SEXP numbers = Rf_allocVector(c->real ? REALSXP : INTSXP, c->n);
+  rws_resume_interrupts(suspended);
+  return numbers;
 }
 
 static void put_number(const digits_column* c, R_xlen_t i, uint64_t value, bool missing)
@@ -1786,12 +1810,8 @@ static bool parse_digits(rws_writer* w, digits_column* c, bool* wide)
 {
   rws_table* table = &w->dictionary;
   c->distinct = 0;
-  if (c->repeat) {
-    /* as write_dictionary() keeps it */
-    if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
-      rws_table_free(table);
+  if (c->repeat)
     rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
-  }
 
   *wide = false;
   c->longest = 0;
@@ -1984,18 +2004,18 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     c.first = c.ids + n;
   }
 
-  /* Allocate before reading the strings: a collection takes a pending
-     interrupt, whose handlers are R code that can change them. */
+  /* Allocate before reading the strings: a collection runs finalizers,
+     which are R code that can change them. */
   PROTECT_INDEX held;
-  SEXP numbers = Rf_allocVector(c.real ? REALSXP : INTSXP, n);
+  SEXP numbers = allocate_numbers(&c);
   PROTECT_WITH_INDEX(numbers, &held);
   w->defer_poll = true;
   c.numbers = c.real ? (void*) REAL(numbers) : (void*) INTEGER(numbers);
   bool wide;
   bool use = parse_digits(w, &c, &wide);
   if (!use && wide) {
-    REPROTECT(numbers = Rf_allocVector(REALSXP, n), held);
     c.real = true;
+    REPROTECT(numbers = allocate_numbers(&c), held);
     c.numbers = REAL(numbers);
     use = parse_digits(w, &c, &wide);
   }

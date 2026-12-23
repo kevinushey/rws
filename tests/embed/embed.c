@@ -1381,8 +1381,16 @@ static int check_dictionary_poll(const char* input, void (*hook)(void), unsigned
 
 static int dictionary_poll_fails(void)
 {
-  /* Exceed 16 MiB of pointers while collecting the ordinary dictionary. */
+  /* Strings written as their numbers have no dictionary and no chunks. */
   int failed = check_dictionary_poll(
+    "list(raw(2^24 - 2^14), rep(sprintf('label-%05d', 1:8192), 8L))",
+    change_label,
+    0
+  );
+  set_switch("RWS_DIGITS", "0");
+
+  /* Exceed 16 MiB of pointers while collecting the ordinary dictionary. */
+  failed |= check_dictionary_poll(
     "list(NULL, rep(sprintf('label-%05d', 1:128), 2^17 / .Machine$sizeof.pointer + 1))",
     change_label,
     0x04
@@ -1403,6 +1411,7 @@ static int dictionary_poll_fails(void)
     replace_escape,
     0x14
   );
+  set_switch("RWS_DIGITS", NULL);
   return failed;
 }
 

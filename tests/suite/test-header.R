@@ -306,6 +306,17 @@ test_that("a digits marker requires its feature, a valid shape and plain whole n
   wide <- strrep("x", 64L)
   expect_identical(read(prefix = wide, suffix = wide), paste0(wide, "7", wide))
 
+  # Split anywhere, the item is the same in two blocks as in one.
+  for (numbers in list(c(5L, 12L, 5L, NA), c(5e9, NA, 5e9))) {
+    whole <- object(numbers, 0x83L, "ab-", "/z")
+    data <- whole[seq.int(length(header) + 3L, length(whole) - digest_size)]
+    expect_identical(with_digest(c(header, stored(data))), whole)
+    for (i in seq_len(length(data) - 1L)) {
+      split <- with_digest(c(header, stored(data[seq_len(i)]), stored(data[-seq_len(i)])))
+      expect_identical(rws_unserialize(split), rws_unserialize(whole))
+    }
+  }
+
   unmarked <- redigest(set_features(object(), "digits", value = FALSE))
   expect_error(rws_unserialize(unmarked), "unexpected strings of digits")
   for (form in c(0L, 16L, 0x80L, 0x90L))

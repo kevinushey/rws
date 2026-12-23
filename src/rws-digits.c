@@ -49,6 +49,8 @@ bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* 
 
     const char* s = CHAR(string);
     size_t length = (size_t) LENGTH(string);
+    if (length > 2 * RWS_DIGITS_AFFIX_MAX + RWS_DIGITS_MAX)
+      return false;
     if (first == NULL) {
       first = s;
       size = prefix = suffix = length;

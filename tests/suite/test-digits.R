@@ -94,6 +94,73 @@ test_that("strings that repeat are weighed against references and indices", {
   check(rep(labels(6000L), length.out = 40000L), FALSE)
   check(sample(labels(1500L), 40000L, TRUE), FALSE)
   check(sprintf("%05d", sample.int(99999L, 40000L, TRUE)), TRUE)
+  # Its period shares no factor with the length, so that even steps
+  # through the column meet no string twice.
+  check(rep_len(sprintf("%09d", sample.int(999999999L, 4097L)), 2^18), FALSE)
+})
+
+test_that("a trial that loses leaves nothing behind for later columns", {
+  scope_envvars(compression_switches)
+  set.seed(648)
+  n <- 6000L
+  na <- runif(n) < 0.3
+  ids <- sprintf("%015.0f", floor(runif(n) * 1e15))
+  value <- list(
+    c(ids, "other"),
+    replace(sample(ids), na, NA),
+    replace(sample.int(1e9L, n), na, NA),
+    replace(runif(n), na, NA)
+  )
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without(value, mode)
+    expect_identical(has_feature(bytes$digits, "missing_masks"), mode == "compact")
+    expect_identical(bytes$digits, bytes$plain)
+    expect_identical(rws_unserialize(bytes$digits), value)
+  }
+})
+
+# Columns of 'n' rows that the trial takes and columns that it turns down,
+# among numeric ones with the same keys, rows and missing values.
+mixed_columns <- function(n) {
+  keys <- list(sample.int(1e6L, n), sample.int(300L, n, TRUE), cumsum(sample.int(9L, n, TRUE)), sample.int(n %/% 2L, n, TRUE))
+  gaps <- list(runif(n) < 0.3, seq_len(n) %% 7L == 0L, logical(n))
+  known <- sprintf("%015.0f", floor(runif(n) * 1e15))
+  column <- function(kind) {
+    key <- keys[[sample.int(4L, 1L)]]
+    x <- switch(
+      kind,
+      sprintf("%07d", key),
+      sprintf("id-%.0f/x", 5e9 + key),
+      known[key %% n + 1L],
+      sample(known),
+      rep_len(known[seq_len(n %/% 5L + 1L)], n),
+      sprintf("%d%s", key, sample(c("", "x"), n, TRUE)),
+      key,
+      key * 1.5,
+      as.double(key),
+      runif(n)
+    )
+    replace(x, gaps[[sample.int(3L, 1L)]], NA)
+  }
+  lapply(sample.int(10L, 12L, TRUE), column)
+}
+
+test_that("columns that take and turn down the numbers mix with any others", {
+  scope_envvars(compression_switches)
+  used <- 0L
+  for (seed in 1:30) {
+    set.seed(seed)
+    value <- mixed_columns(sample(c(1024L, 5000L, 9000L), 1L))
+    if (seed %% 2L)
+      value <- as.data.frame(value, col.names = paste0("v", seq_along(value)), stringsAsFactors = FALSE)
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without(value, mode)
+      used <- used + has_feature(bytes$digits, "digits")
+      expect_identical(rws_unserialize(bytes$digits), value)
+      expect_lt(length(bytes$digits), 1.02 * length(bytes$plain) + 200)
+    }
+  }
+  expect_gt(used, 30L)
 })
 
 test_that("a column of known strings in the same order stays as references", {
@@ -134,20 +201,6 @@ test_that("later references count an id for each number", {
     bytes <- rws_serialize(value, "compact")
     expect_true(has_feature(bytes, "digits"))
     expect_identical(rws_unserialize(bytes), value)
-  }
-})
-
-test_that("the header of the numbers can straddle blocks", {
-  scope_envvars(compression_switches)
-  affix <- strrep("ab", 32L)
-  x <- lapply(fixture_digits(), function(v) ifelse(is.na(v), NA, paste0(affix, gsub("[^0-9]", "", v), affix)))
-  for (v in x) {
-    for (k in seq.int(0L, 180L, by = 9L)) {
-      value <- list(strrep("z", 65536L - k), v, v[2:3])
-      bytes <- rws_serialize(value, "compact")
-      expect_true(has_feature(bytes, "digits"))
-      expect_identical(rws_unserialize(bytes), value)
-    }
   }
 })
 

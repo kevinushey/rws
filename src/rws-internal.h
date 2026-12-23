@@ -1328,6 +1328,9 @@ void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t ro
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* The reader keeps a new mask of every literal, in blocks or coded. Call
+   this for one that is written, and not for a plan that is dropped. */
+void rws_keep_planned_mask(rws_writer* w);
 void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)

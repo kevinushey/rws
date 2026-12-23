@@ -36,9 +36,12 @@ the same string twice.
 ## When to try it
 
 For vectors of 1,024 to 1,048,576 elements, 32 strings have to share a
-shape. Of up to 2,048 sampled strings, more than half have to be
-distinct. They are left as they are if all of them are in the stream
-already and the references are in order.
+shape. Up to 8,192 strings are sampled, and more than 1,024 of them have
+to be distinct, or half of a sample under 2,048. They are left as they are if all of them are in the stream
+already and the references are in order. The sample takes a row at
+random from each of its steps. At even steps, a sequence of 20,011 ids
+repeated over 2^20 rows looked like a column without repeats, and the
+compact file was nine times the size.
 
 The trial then parses the column and compares two sizes:
 
@@ -49,7 +52,7 @@ The trial then parses the column and compares two sizes:
 
 Compressing all of a long text column to turn it down costs more than
 the numbers do. The text is measured from four blocks spread along the
-column, and the repeats from one block of 16,384 rows. In compact mode
+column, and the repeats from up to 65,536 rows. In compact mode
 that block can match the references before it, as the text prefix does.
 A sequence of labels that comes round again costs next to nothing there
 and nearly its full size as numbers. The numbers have to win by 5% of a
@@ -97,8 +100,8 @@ workspaces, the fewer of two rounds.
 
 | Mode | Total saved | Extra ms/MiB | Save p95 | Load | Save p95, instructions | Load, instructions |
 |:--|--:|--:|--:|--:|--:|--:|
-| Balanced | 0.414% | -51.54 | 12.52% | -2.51% | 0.62% | -0.46% |
-| Compact | 0.352% | -300 | 8.00% | 1.02% | 0.35% | 0.71% |
+| Balanced | 0.414% | -51.54 | 12.52% | -2.51% | 0.52% | -0.26% |
+| Compact | 0.352% | -300 | 8.00% | 1.02% | 0.28% | 0.73% |
 
 By the instructions, both modes pass. The largest increase in a save
-that gained less than 1% was 1.56% for `github_events` in balanced mode.
+that gained less than 1% was 1.70% for `github_events` in balanced mode.
