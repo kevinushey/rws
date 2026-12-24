@@ -338,7 +338,7 @@ typedef struct rws_diagnostics {
   size_t whole_trials;
   size_t text_trials;
   size_t prefix_trials;
-  size_t prefix_only; /* blocks that no other frame was tried on */
+  size_t ordinary_trials; /* of blocks that can have a prefix */
   size_t matcher_starts;
   size_t decimal_conversions;
   size_t context_allowance;

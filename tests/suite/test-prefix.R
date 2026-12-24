@@ -460,20 +460,21 @@ test_that("a short block that loses says little of the full blocks after it", {
 
 test_that("a block after one that a prefix won takes no other trial while the text goes on", {
   scope_envvars(compression_switches)
-  trials <- function(x) unname(compact_trials(x)[c("prefix_trials", "prefix_only")])
+  trials <- function(x) unname(compact_trials(x)[c("prefix_trials", "ordinary_trials", "text_trials")])
   set.seed(673)
 
-  # The second block is compared with its other encodings, and so is the
-  # tenth. Those between only take a prefix.
+  # The second block is compared with its ordinary encoding, and so is the
+  # tenth. Those between only take a prefix. Level 6 without one is for the
+  # first, since a prefix saves enough on the others.
   prose <- random_prose(11)
-  expect_identical(trials(prose), c(10, 8))
+  expect_identical(trials(prose), c(10, 3, 1))
   blocks <- written_blocks(rws_serialize(prose, "compact"))
   expect_identical(blocks$method[blocks$size > 2^17], rep(c(1L, 3L), c(1L, 10L)))
   expect_identical(rws_unserialize(rws_serialize(prose, "compact")), prose)
 
   # Letters that no prefix helps with take the other trials at once.
   x <- paste0(substr(prose, 1, 3 * 2^18), random_text(2, letters))
-  expect_identical(trials(x), c(3, 1))
+  expect_identical(trials(x), c(3, 4, 3))
   expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
 })
 
@@ -505,8 +506,9 @@ test_that("strings with a layout of their own are still tried in it after a pref
     blocks <- written_blocks(bytes)
     unique(blocks$method[blocks$size > 2^17][-1])
   }
+  trials <- function(x) unname(compact_trials(x)[c("prefix_trials", "ordinary_trials")])
   expect_identical(layouts(hex_keys(20000L)), c(3L, 6L))
-  expect_identical(compact_trials(list(text, hex_keys(20000L)))[["prefix_only"]], 1)
+  expect_identical(trials(list(text, hex_keys(20000L))), c(3, 4))
 
   # In planes, the digits that count up take next to nothing.
   counted <- paste0(sprintf("%06d", 1:40000), replicate(40000, paste(sample(LETTERS, 10L), collapse = "")))
@@ -516,13 +518,13 @@ test_that("strings with a layout of their own are still tried in it after a pref
   x <- list(text, random_text(1 / 4, letters), as.list(seq_len(2000)))
   blocks <- written_blocks(rws_serialize(x, "compact"))
   expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L))
-  expect_identical(unname(compact_trials(x)[c("prefix_trials", "prefix_only")]), c(2, 1))
+  expect_identical(trials(x), c(2, 2))
 
   # The block after them is compared, though a prefix does as well on it.
   x[[4L]] <- paste0(substr(text, 1, 2^14), random_text(15 / 16, letters))
   blocks <- written_blocks(rws_serialize(x, "compact"))
   expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L, 3L))
-  expect_identical(unname(compact_trials(x)[c("prefix_trials", "prefix_only")]), c(3, 1))
+  expect_identical(trials(x), c(3, 3))
 })
 
 test_that("a string of one block brings the next trial of a prefix closer", {

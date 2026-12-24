@@ -798,7 +798,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "whole_trials", (double) stats.whole_trials },
     { "text_trials", (double) stats.text_trials },
     { "prefix_trials", (double) stats.prefix_trials },
-    { "prefix_only", (double) stats.prefix_only },
+    { "ordinary_trials", (double) stats.ordinary_trials },
     { "matcher_starts", (double) stats.matcher_starts },
     { "decimal_conversions", (double) stats.decimal_conversions },
     { "context_allowance", (double) stats.context_allowance },

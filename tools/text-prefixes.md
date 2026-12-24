@@ -117,7 +117,8 @@ trial, up to 64 blocks. A trial that wins ends it.
 These are blocks of the size of the one that lost. The writer first counted
 blocks of any size, and a short one could then speak for 2 MiB: 16 kB of
 other words in the middle of 1.5 MiB of prose cost the next four full blocks
-their prefixes, and the file came out 24% larger.
+their prefixes, and the file came out 24% larger. All text counts towards the
+next trial, with the first block of a string, which has no prefix to try.
 
 A block is tried all the same if its ordinary frame is more than a
 sixteenth smaller or larger, for its size, than that of the block that
@@ -145,7 +146,8 @@ is compared in full, as is the one after those seven.
 
 The string planes and hexadecimal keys are tried all the same. They only run
 on strings that look right for them, and can take less than a prefix that
-does as well as the last.
+does as well as the last. So can the records of a block of small objects.
+Where one of these wins, the next block is compared in full.
 
 ## What it all saves
 

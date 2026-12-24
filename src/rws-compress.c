@@ -1658,8 +1658,6 @@ static prefix_trial start_text_block(block_search* search)
   if (rws_text_goes_on(text)) {
     match_prefix(search, &prefix);
     prefix.suffices = prefix.found.size != 0 && rws_text_matches_as_before(text, n, prefix.found.size);
-    if (prefix.suffices && search->stats != NULL)
-      search->stats->prefix_only++;
   }
   return prefix;
 }
@@ -1768,10 +1766,13 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
     prefix = start_text_block(search);
 
   rws_encoding ordinary;
-  if (prefix.suffices)
+  if (prefix.suffices) {
     ordinary = prefix.found;
-  else
+  } else {
     ordinary = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
+    if (text && stats != NULL)
+      stats->ordinary_trials++;
+  }
   if (width == 1)
     ordinary = try_text_encodings(search, ordinary, eligible, &prefix);
   choose_block(search, ordinary, plan);
@@ -2387,7 +2388,7 @@ static size_t process_block(
         /* The competing text trials ran after the record snapshot. */
         w->records->stats.text_trials = stats->text_trials;
         w->records->stats.prefix_trials = stats->prefix_trials;
-        w->records->stats.prefix_only = stats->prefix_only;
+        w->records->stats.ordinary_trials = stats->ordinary_trials;
         w->records->stats.matcher_starts = stats->matcher_starts;
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
