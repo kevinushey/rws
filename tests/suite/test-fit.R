@@ -757,9 +757,8 @@ summed_as <- function(fit, dot) {
 }
 
 # A fit of 'n' numbers to their mean, as a BLAS that sums in lanes does it.
-mean_fit <- function(n) {
+mean_fit <- function(n, y = (fixture_keys(n) %% 4093) / 16) {
   qr <- c(fixture_householder(matrix(1, n, 1L), aux = TRUE), rank = 1L)
-  y <- (fixture_keys(n) %% 4093) / 16
   summed_as(list(residuals = NULL, effects = NULL, rank = 1L, qr = qr, y = y), fixture_dot_lanes)
 }
 
@@ -931,6 +930,29 @@ test_that("rows that the steps get wrong are corrected, unless they are too many
   expect_identical(replays(changed), c(1L, 1L))
   expect_identical(corrections(changed), as.double(length(rows)))
   expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+})
+
+test_that("a vector is written as it is where its corrections take more than its blocks", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  # The residuals of a mean follow from the response, a difference that the
+  # blocks can predict: they take more than two scalars, and less than the
+  # corrections of one row in nine.
+  fit <- mean_fit(1100L, sqrt(fixture_keys(1100L) %% 65521 + 0.5))
+  expect_identical(replays(fit), c(1L, 1L))
+  changed <- fit
+  rows <- 1100L - seq_len(122L) + 1L
+  changed$residuals[rows] <- fit$residuals[rows] * (1 + 2^-52)
+  bytes <- rws_serialize(changed, "compact")
+  expect_identical(replays(changed), c(1L, 0L))
+  expect_false(has_feature(bytes, "fit_corrections"))
+  expect_true(same_bits(rws_unserialize(bytes), changed))
+
+  # as many rows of a vector that the blocks do not predict are corrected
+  changed$residuals[rows] <- 1e10 + sqrt(rows)
+  expect_identical(replays(changed), c(1L, 1L))
+  expect_identical(corrections(changed), 122)
 })
 
 test_that("rows that the search for the scalars did not look at are corrected", {
