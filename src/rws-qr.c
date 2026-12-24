@@ -2487,7 +2487,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
      can take is too much. Neither starting over nor the second pass may
      bring a column under what is counted for it. So one that no way of
      rounding replays counts as it is, and any other for its replay with
-     every row right. Unless it is 'settled' that it is replayed, it can
+     every row right, less the column of the model matrix if that has yet
+     to be divided by the scales that the votes choose. Unless it is 'settled' that it is replayed, it can
      still be written as it is, seldom in less. That is measured only where
      it can keep the trial going, against the replay in 'replays', and has
      been for the columns before 'measured'. */
@@ -2547,8 +2548,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         continue;
 
       settled = scale == NULL && !fails && !other_fails && misses != SIZE_MAX && other_misses != SIZE_MAX;
-      if (rival != SIZE_MAX || scale == NULL)
-        replays[k] = k * sizeof(double) + column_cost(work);
+      replays[k] = k * sizeof(double) + (scale == NULL ? column_cost(work) : 0);
       if (fails)
         continue;
 

@@ -691,7 +691,8 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
   n <- 8000L
   d <- data.frame(group = factor(sample.int(100L, n, TRUE)), y = rnorm(n))
   d$late <- as.integer(d$y > 0)
-  scaled <- glm(late ~ group, binomial, d)
+  # the formula keeps its environment, which must not have the other fit
+  scaled <- glm(as.formula("late ~ group", globalenv()), binomial, d)
   fits <- list(
     known = lm(y ~ group, d)$qr$qr,
     # with a scale for each row few columns replay, and the others take
