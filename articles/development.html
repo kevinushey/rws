@@ -248,8 +248,8 @@ existing encodings can change output bytes. It must preserve the meaning
 of every existing encoding. This includes implicit rules such as which
 payloads enter a history and when they leave it.</p>
 <ol style="list-style-type: decimal">
-<li><p>If decoding requires a new rule, allocate an unused feature bit
-in <code>src/rws-format.h</code> and record its position in
+<li><p>If decoding requires a new rule, allocate the next feature bit in
+<code>src/rws-format.h</code> and record its position in
 <code>feature_bits</code> in <code>tests/suite/helper.R</code>. Keep
 existing assignments and decoding rules. Mark the feature only when the
 writer uses it. Validate dependencies in <code>src/rws-format.c</code>
