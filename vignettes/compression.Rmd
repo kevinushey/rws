@@ -274,13 +274,9 @@ even if they report version 1. The reader checks the format version
 and required features before reading any values. Other errors can occur
 later, but `rws_load()` assigns nothing until it has read the whole file.
 
-The format is stable from rws 0.3.0 on. Every release will be able to
-read files and raw vectors written by earlier releases, back to 0.3.0,
-in any compression mode. A writer may choose a different encoding for
-the same object. The guarantee covers restored values and documented
-sharing and binding behavior. It excludes development builds, among
-them every build older than 0.3.0, and assumes a supported platform
-and compatible R, packages and wrapper methods.
+There is no guarantee yet that later releases of rws can read files and
+raw vectors written by this one. A writer may also choose a different
+encoding for the same object.
 
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding to
