@@ -1,0 +1,235 @@
+---
+output: github_document
+---
+
+<!-- README.md is generated from README.Rmd. Please edit that file. -->
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+
+# keep the files written by the examples out of the repository
+knitr::opts_knit$set(root.dir = tempdir())
+```
+
+# rws
+
+<!-- badges: start -->
+[![R-CMD-check](https://github.com/kevinushey/rws/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/kevinushey/rws/actions/workflows/R-CMD-check.yaml)
+<!-- badges: end -->
+
+Fast, compact serialization for R objects and workspaces.
+
+Compared to `save.image()`, `rws` can save a workspace up to 100x faster, and up to 20x smaller. `rws` is heavily optimized for workspaces containing:
+
+- Multiple copies, or transformations, of data sets,
+- Multiple shared instances of the same objects,
+- Model fits, whose larger components (e.g. matrix outputs) can be replayed
+  from their inputs.
+
+`rws` also provides hooks for wrapping and unwrapping objects during serialization, so that objects containing e.g. external pointers can be re-materialized after serialization, and continue functioning without issue.
+
+
+## Installation
+
+`rws` is not yet on CRAN. Install `rws` with your favourite R package installer.
+
+```{r eval=FALSE}
+# using pak
+pak::pkg_install("kevinushey/rws")
+
+# using renv
+renv::install("kevinushey/rws")
+```
+
+
+## Usage
+
+Only read files and raw vectors you trust: restoring an object can load a package and run its code.
+
+### Save a workspace
+
+Use `rws_save()` and `rws_load()` to save an R environment / workspace.
+
+```{r}
+library(rws)
+
+# some example data
+x <- 1; y <- "2"; z <- list(3L)
+ls.str()
+
+# save to workspace, and clean up
+rws_save()
+rm(list = ls())
+ls.str()
+
+# load the workspace, and confirm everything was restored
+rws_load()
+ls.str()
+```
+
+
+### Save a single object
+
+Use `rws_write()` to write a single R object to file, and `rws_read()` to read a single object originally saved via `rws_write()`.
+
+```{r}
+rws_write(mtcars, "cars.rws")
+cars <- rws_read("cars.rws")
+identical(cars, mtcars)
+```
+
+Alternatively, if you'd like to serialize an R object to memory instead of a file, you can use `rws_serialize()` and `rws_unserialize()`.
+
+### Compression
+
+`rws` includes a number of different codecs for compressing the data in your workspace during serialization. Different codecs are optimized for different data formats, and `rws` tries to pick the best codecs for your data. You can control the codecs considered using the `compress` argument:
+
+- Use `compress = "none"` to turn compression off, for the fastest saves and the largest files.
+- Use `compress = "fast"` to use a minimal set of codecs which offer fast but minimal compression.
+- Use `compress = "balanced"` to use codecs which maintain high performance while offering reasonable compression.
+- Use `compress = "compact"` to further trade off computational time for storage space.
+
+The default is `"balanced"`. See the [benchmark](#benchmark) below for a comparison, and
+[Choosing a compression mode](https://kevinushey.github.io/rws/articles/compression.html)
+for more details.
+
+Whichever mode you use, the file format is stable from `rws` 0.3.0 on: every release will read files saved by earlier releases, back to 0.3.0.
+
+
+### Wrapping
+
+Some R objects are only handles to data that live outside of R. For example, a raster from the [terra](https://cran.r-project.org/package=terra) package holds an external pointer to a C++ object. That pointer means nothing in a new session, so a raster saved with `save.image()` can't be used after it's loaded. To avoid this, `rws` _wraps_ such objects when saving, converting them to regular R data, and _unwraps_ them when loading, rebuilding the original object. `rws` does this for terra objects by default, and packages can [declare wrappers](https://kevinushey.github.io/rws/articles/packages.html) for their own classes.
+
+If you'd rather save objects exactly as they are, use `wrap = FALSE` when saving; note that any data behind external pointers can then be lost. Use `unwrap = FALSE` when loading to get the wrapped data itself, rather than the rebuilt object.
+
+
+## Benchmark
+
+Consider the following R analysis, using the [nycflights13](https://cran.r-project.org/package=nycflights13) dataset.
+
+```{r, include=FALSE}
+# save.image() always saves the global environment, so start from an empty one
+rm(list = ls())
+```
+
+```{r, message=FALSE, warning=FALSE}
+library(dplyr)
+library(forcats)
+library(ggplot2)
+library(tidyr)
+
+# the data, and some transformations of it
+flights <- nycflights13::flights
+
+completed <- flights |>
+  drop_na(dep_delay, arr_delay) |>
+  mutate(gain = dep_delay - arr_delay)
+
+train <- completed |> filter(month < 12)
+test <- completed |> filter(month == 12)
+
+# plots
+delay_plot <- ggplot(train, aes(dep_delay, arr_delay)) +
+  geom_bin_2d(binwidth = c(5, 5)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+  coord_cartesian(xlim = c(-30, 120), ylim = c(-60, 150)) +
+  scale_fill_viridis_c(transform = "log10", name = "Flights") +
+  labs(x = "Departure delay (min)", y = "Arrival delay (min)")
+
+carrier_plot <- ggplot(train, aes(gain, fct_reorder(carrier, gain))) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_boxplot(outliers = FALSE) +
+  labs(x = "Minutes made up between departure and arrival", y = "Carrier")
+
+# model fits
+simple_fit <- lm(arr_delay ~ dep_delay, data = train)
+
+adjusted_fit <- lm(
+  arr_delay ~ dep_delay + distance + hour + carrier + origin,
+  data = train
+)
+
+# predictions, and how well each model did
+predictions <- test |>
+  mutate(
+    simple = predict(simple_fit, newdata = test),
+    adjusted = predict(adjusted_fit, newdata = test)
+  )
+
+scores <- predictions |>
+  select(arr_delay, unchanged = dep_delay, simple, adjusted) |>
+  pivot_longer(-arr_delay, names_to = "forecast", values_to = "estimate") |>
+  mutate(error = estimate - arr_delay) |>
+  summarise(
+    mae = mean(abs(error)),
+    rmse = sqrt(mean(error^2)),
+    .by = forecast
+  )
+```
+
+Now, suppose you wanted to save this workspace, for use at a later date. We'll compare the performance of `save.image()` with `rws_save()` and its various compression modes.
+
+```{r}
+measure <- function(save, load) {
+  path <- tempfile()
+  on.exit(unlink(path))
+
+  saves <- replicate(3, system.time(save(path))[["elapsed"]])
+  loads <- replicate(3, system.time(load(path, envir = new.env()))[["elapsed"]])
+
+  c(save = median(saves), load = median(loads), size = file.size(path) / 1e6)
+}
+
+results <- rbind(
+  "save.image()" = measure(save.image, load),
+  'rws_save(compress = "none")' = measure(\(path) rws_save(path, compress = "none"), rws_load),
+  'rws_save(compress = "fast")' = measure(\(path) rws_save(path, compress = "fast"), rws_load),
+  'rws_save(compress = "balanced")' = measure(\(path) rws_save(path, compress = "balanced"), rws_load),
+  'rws_save(compress = "compact")' = measure(\(path) rws_save(path, compress = "compact"), rws_load)
+)
+```
+
+```{r, echo = FALSE}
+knitr::kable(
+  data.frame(
+    sprintf("`%s`", rownames(results)),
+    sprintf("%.3f s", results[, "save"]),
+    sprintf("%.3f s", results[, "load"]),
+    sprintf("%.2f MB", results[, "size"])
+  ),
+  col.names = c("Method", "Save", "Load", "File size"),
+  align = "lrrr",
+  row.names = FALSE
+)
+
+base <- results["save.image()", ]
+balanced <- results['rws_save(compress = "balanced")', ]
+compact <- results['rws_save(compress = "compact")', ]
+```
+
+By default, `rws` saved this workspace `r round(base[["save"]] / balanced[["save"]])`x faster than `save.image()`, loaded it `r round(base[["load"]] / balanced[["load"]])`x faster, and wrote a file `r round(base[["size"]] / balanced[["size"]])`x smaller. With `compress = "compact"`, the file was `r round(base[["size"]] / compact[["size"]])`x smaller.
+
+The [full benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd) covers more workspaces, and also compares `rws` with `saveRDS()` and [qs2](https://cran.r-project.org/package=qs2).
+
+These results were produced with:
+
+```{r}
+hardware <- system("system_profiler SPHardwareDataType", intern = TRUE)
+
+writeLines(c(
+  R.version.string,
+  sessionInfo()$running,
+  trimws(grep("Chip|Cores|Memory", hardware, value = TRUE))
+))
+```
+
+## Learn more
+
+- [Choosing a compression mode](https://kevinushey.github.io/rws/articles/compression.html)
+- [How rws compresses data](https://kevinushey.github.io/rws/articles/codecs.html)
+- [Why is my saved object so large?](https://kevinushey.github.io/rws/articles/object-size.html)
+- [Saving objects from other packages](https://kevinushey.github.io/rws/articles/packages.html)
+- [Using rws from C and Rust](https://kevinushey.github.io/rws/articles/embedding.html)
+- [How rws saves and restores a workspace](https://kevinushey.github.io/rws/articles/implementation.html)
+- [Encodings and what they save](https://kevinushey.github.io/rws/articles/encodings.html)
+- [Building and testing rws](https://kevinushey.github.io/rws/articles/development.html)

@@ -6,6 +6,7 @@
 ^cmake$
 ^build/(?!vignette\.rds$|partial\.rdb$|stage23\.rdb$)
 ^tests/embed$
+^README\.Rmd$
 ^README\.md$
 ^compile_commands\.json$
 ^src/zstd/compile_flags\.txt$
