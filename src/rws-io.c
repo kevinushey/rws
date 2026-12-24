@@ -629,8 +629,9 @@ static void pin_strings(rws_writer* w)
     return;
   }
 
-  /* An upper bound, as write_timestamps() skips ids. Hold them in pieces,
-     so that one vector need not be as large as the bound. */
+  /* An upper bound, as write_timestamps() and write_dates() skip ids.
+     Hold them in pieces, so that one vector need not be as large as the
+     bound. */
   size_t left = w->n_strings - strings->first;
   const rws_table* table = &w->table;
   for (size_t i = 0; i < table->capacity; i++) {

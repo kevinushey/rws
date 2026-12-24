@@ -263,6 +263,8 @@ typedef struct rws_header {
 #define RWS_VERSION_GLM RWS_FEATURE(52)
 /* Character vectors that spell whole numbers. */
 #define RWS_VERSION_DIGITS RWS_FEATURE(54)
+/* Character vectors of dates, as years and days within them. */
+#define RWS_VERSION_DATES RWS_FEATURE(55)
 /* Derived blocks that say what they predict where a term is missing. */
 #define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
 
@@ -281,6 +283,7 @@ typedef struct rws_header {
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_DIGITS | \
+  RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS \
 )
 
@@ -465,6 +468,16 @@ enum {
    string id, even if it repeats an earlier string. */
 #define RWS_TIMESTAMP_MAX (1024 * 1024)
 #define RWS_TIMESTAMP_MARKER (UINT64_MAX - 13)
+
+/* In place of a STR length, two unshared INT items of the same length
+   without attributes: years from 0 to 9999, and days within them from
+   zero. NA_INTEGER in both stands for NA_STRING, and in the year alone,
+   with a day of zero, for an empty string. The result uses the native
+   ASCII spelling YYYY-MM-DD. Each date takes a string id where the
+   vector first has it, even if an earlier vector had the string. No more
+   than RWS_TIMESTAMP_MAX elements. */
+#define RWS_DATE_MARKER (UINT64_MAX - 18)
+#define RWS_DATE_YEARS 10000
 
 /*
  * In place of the length of an RWS_REAL that is an element of a list:

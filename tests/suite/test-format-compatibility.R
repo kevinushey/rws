@@ -36,7 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  expect_identical(sort(unname(feature_bits)), c(0:52, 54L, 58L))
+  # the bits between are held for encodings still under review
+  expect_identical(sort(unname(feature_bits)), c(0:52, 54L, 55L, 58L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
@@ -448,6 +449,12 @@ test_that("decodes timestamp strings from whole seconds", {
   expect_true(has_feature(fixture_header(fixture_path("timestamps")), "timestamps"))
   for (out in read_fixture("timestamps"))
     expect_identical(out, fixture_timestamps())
+})
+
+test_that("decodes date strings from years and days", {
+  expect_true(has_feature(fixture_header(fixture_path("dates")), "dates"))
+  for (out in read_fixture("dates"))
+    expect_identical(out, fixture_dates())
 })
 
 test_that("decodes strings of digits from their numbers", {

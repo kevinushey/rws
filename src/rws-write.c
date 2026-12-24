@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -650,7 +651,9 @@ static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
  * wrapper for its data makes it copy the data it shares, as of R 4.6.2.
  */
-static void write_atomic(
+/* Whether the data went out as a literal, whose storage later blocks can
+   borrow, and not as a reference to an earlier payload. */
+static bool write_atomic(
   rws_writer* w,
   SEXP x,
   SEXP elements,
@@ -702,7 +705,8 @@ static void write_atomic(
     sender->sent[sender->sending] = rws_hash_bytes(data, size);
     sender->went |= 1u << sender->sending;
   }
-  if (!track_payload || !payload_reference(w, kind, data, size, rows, &hash)) {
+  bool literal = !track_payload || !payload_reference(w, kind, data, size, rows, &hash);
+  if (literal) {
     begin_literal(w, kind, (size_t) n, track_payload);
     if (strides)
       w->prediction.float32 = float32_strides(shape, (size_t) n);
@@ -758,6 +762,7 @@ static void write_atomic(
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
+  return literal;
 }
 
 static bool periodic_strings(const SEXP* strings, R_xlen_t n);
@@ -889,6 +894,7 @@ typedef struct text_trial {
   bool deltas;           /* references as steps, as write_strings() can write them */
   uint32_t previous;     /* the id the next step is from */
   unsigned stride;       /* literal width for a trial of string planes, or zero */
+  bool fast;             /* skip the stronger text codec */
 } text_trial;
 
 static void trial_flush(text_trial* trial)
@@ -900,7 +906,7 @@ static void trial_flush(text_trial* trial)
 
   /* Text takes level 6 where the writer tries it: see text_block(). */
   uint8_t* compressed = space->work + RWS_BLOCK_SIZE;
-  bool text = trial->w->policy.text_zstd && n >= RWS_FILTER_MIN_SIZE;
+  bool text = trial->w->policy.text_zstd && !trial->fast && n >= RWS_FILTER_MIN_SIZE;
   size_t found = text ?
     rws_zstd_text(space->encoder, space->work, n, compressed, n) :
     rws_zstd_compress(space->encoder, space->work, n, compressed, n);
@@ -1712,6 +1718,35 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
+/* What write_integers() takes, or 'limit' or more if that is not less. An
+   exact payload hit costs its marker and slot. */
+static size_t integer_cost(rws_writer* w, SEXP x, size_t limit)
+{
+  size_t n = (size_t) XLENGTH(x);
+  size_t size = n * sizeof(int);
+  const uint8_t* data = (const uint8_t*) INTEGER(x);
+  const rws_payloads* cache = &w->histories.payloads;
+  uint64_t hash;
+  bool track = !w->in_data_table && rws_tracks_payload(cache, size);
+  bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+
+  /* Give the trial the same predictors as the eventual integer item.
+     A losing trial must leave nothing active for the string writer. */
+  rws_prediction saved = w->prediction;
+  begin_literal(w, RWS_INT, n, track);
+  size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), limit);
+  w->prediction = saved;
+  return cost;
+}
+
+/* An INT item in place of strings. A reference copies the keys it needs
+   before returning, so keep only the storage of a literal. */
+static void write_integers(rws_writer* w, SEXP x, bool pin)
+{
+  if (write_atomic(w, x, x, RWS_INT, sizeof(int), sizeof(int), 0, false, pin))
+    rws_writer_keep(w, x);
+}
+
 /* Try only columns of mostly new timestamps. The ordinary dictionaries
    have already had first choice of the repetitive ones. Limit the trial
    to four MiB of seconds. The writer may borrow them for later columns. */
@@ -1766,20 +1801,9 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   }
   trial_flush(&plain);
 
-  /* Price an exact payload hit as write_atomic() will write it. Leave
-     room for the timestamp marker, the INT item and a block boundary. */
-  size_t size = (size_t) n * sizeof(int);
-  const uint8_t* data = (const uint8_t*) values;
-  const rws_payloads* cache = &w->histories.payloads;
-  uint64_t hash;
-  bool track = !w->in_data_table && rws_tracks_payload(cache, size);
-  bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
-  /* Give the trial the same predictors as the eventual integer item.
-     A losing trial must leave nothing active for the string writer. */
-  rws_prediction saved = w->prediction;
-  begin_literal(w, RWS_INT, (size_t) n, track);
-  size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), plain.size);
-  w->prediction = saved;
+  /* Leave room for the timestamp marker, the INT item and a block
+     boundary. */
+  size_t cost = integer_cost(w, seconds, plain.size);
   bool use = cost + 32 < plain.size;
   if (use) {
     /* A reader needn't look up the strings it has made. Give every
@@ -1795,17 +1819,166 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       }
       w->n_strings++;
     }
-    /* Only a literal can lend its storage to later blocks. The
-       reference path copies the keys it needs before returning. */
-    if (!hit)
-      rws_writer_keep(w, seconds);
     w->versions |= RWS_VERSION_TIMESTAMPS;
     rws_put_u8(w, tag);
     rws_put_varint(w, RWS_TIMESTAMP_MARKER);
-    write_atomic(w, seconds, seconds, RWS_INT, sizeof(int), sizeof(int), 0, false, pin);
+    write_integers(w, seconds, pin);
   }
   resume_polling(w);
   UNPROTECT(1);
+  return use;
+}
+
+typedef struct dated_string {
+  SEXP string;
+  rws_day day;
+  uint32_t reference;
+} dated_string;
+
+static void extend_range(int range[2], int value)
+{
+  if (value < range[0])
+    range[0] = value;
+  if (value > range[1])
+    range[1] = value;
+}
+
+/* The width of the range packed, with a code for a missing value. */
+static unsigned range_bits(const int range[2], bool missing)
+{
+  unsigned codes = (unsigned) (range[1] - range[0]) + 1 + missing;
+  unsigned bits = 0;
+  while ((1u << bits) < codes)
+    bits++;
+  return bits;
+}
+
+/*
+ * Dates as two INT items, their years and their days within the year. A
+ * count of days saved a third as much: neither the seasons nor the few
+ * different years show in it. See tools/dates.md.
+ *
+ * write_dictionary() has numbered the column's labels by now, up to one
+ * more than it takes. Leave it the columns with fewer: their dates repeat,
+ * and trials of them found next to nothing.
+ */
+static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin)
+{
+  size_t few = (size_t) n / 2 < RWS_DICTIONARY_MAX ? (size_t) n / 2 : RWS_DICTIONARY_MAX;
+  if (!w->policy.try_dates || n < 1024 || n > RWS_TIMESTAMP_MAX || w->dictionary.count <= few ||
+      (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA)
+    return false;
+
+  unsigned present = 0;
+  for (unsigned i = 0; i < 32; i++) {
+    SEXP string = strings[i * n / 32];
+    rws_day sampled;
+    if (!rws_date(string, &sampled))
+      return false;
+    present += sampled.year != NA_INTEGER;
+  }
+  if (present < 8 || periodic_strings(strings, n))
+    return false;
+
+  /* What the strings cost, with the fast codec alone. */
+  text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  plain.fast = true;
+  plain.deltas = ordered_references(w, strings, n);
+  /* Dates in the order of an earlier column match its text. */
+  rws_prefix window = { NULL, 0, 0 };
+  if (w->policy.try_prefix) {
+    window.bytes = rws_writer_scratch(w, RWS_PREFIX_SIZE);
+    start_window(w, &window);
+    plain.window = &window;
+  }
+  if (w->policy.try_string_planes)
+    plain.stride = 11;
+
+  /* as for allocate_numbers() */
+  unsigned char suspended = rws_suspend_interrupts();
+  SEXP years = PROTECT(Rf_allocVector(INTSXP, n));
+  SEXP days = PROTECT(Rf_allocVector(INTSXP, n));
+  rws_resume_interrupts(suspended);
+
+  dated_string* entries = rws_writer_plan(w, (size_t) n * sizeof(dated_string));
+  int* year = INTEGER(years);
+  int* day = INTEGER(days);
+  int year_range[2] = { INT_MAX, INT_MIN };
+  int day_range[2] = { INT_MAX, INT_MIN };
+  bool no_year = false, no_day = false;
+
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i + RWS_PREFETCH_AHEAD < n)
+      RWS_PREFETCH(strings[i + RWS_PREFETCH_AHEAD]);
+    bool added;
+    uint32_t* id = rws_table_insert(table, strings[i], &added);
+    if (added)
+      *id = (uint32_t) table->count - 1;
+    dated_string* e = &entries[*id];
+    if (added) {
+      e->string = strings[i];
+      if (!rws_date(strings[i], &e->day)) {
+        UNPROTECT(2);
+        return false;
+      }
+      if (e->day.year == NA_INTEGER)
+        no_year = true;
+      else
+        extend_range(year_range, e->day.year);
+      if (e->day.day == NA_INTEGER)
+        no_day = true;
+      else
+        extend_range(day_range, e->day.day);
+
+      if (strings[i] == NA_STRING)
+        e->reference = RWS_REFERENCE_NA;
+      else if (!rws_table_get(&w->table, strings[i], &e->reference))
+        e->reference = plain.known;
+    }
+
+    year[i] = e->day.year;
+    day[i] = e->day.day;
+    trial_string(&plain, strings[i], e->reference);
+  }
+  trial_flush(&plain);
+
+  /* Leave a sixteenth for the text codecs that this trial left out. The
+     packed blocks are the most that the numbers can take: only measure
+     them if that much does not win already. */
+  size_t limit = plain.size - plain.size / 16;
+  size_t cost = 64 + rws_packed_size((size_t) n, range_bits(year_range, no_year)) +
+    rws_packed_size((size_t) n, range_bits(day_range, no_day));
+  if (cost >= limit) {
+    cost = 32 + integer_cost(w, years, limit);
+    if (cost < limit)
+      cost += integer_cost(w, days, limit - cost);
+  }
+  bool use = cost < limit;
+  if (use) {
+    /* Each date takes an id where the rows first use it, even if its
+       string has an older one, which a reader cannot tell. */
+    for (size_t i = 0; i < table->count; i++) {
+      SEXP string = entries[i].string;
+      if (string == NA_STRING)
+        continue;
+      bool added;
+      uint32_t* id = rws_table_insert(&w->table, string, &added);
+      if (added) {
+        *id = w->n_strings;
+        rws_writer_track_string(w, string);
+      }
+      w->n_strings++;
+    }
+    w->versions |= RWS_VERSION_DATES;
+    rws_put_u8(w, tag);
+    rws_put_varint(w, RWS_DATE_MARKER);
+    write_integers(w, years, pin);
+    write_integers(w, days, pin);
+  }
+  resume_polling(w);
+  UNPROTECT(2);
   return use;
 }
 
@@ -2189,6 +2362,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
   if (!w->blocks || (!write_digits(w, strings, n, tag, pin, column) && !write_dictionary(w, strings, n, tag, column) &&
+                     !write_dates(w, strings, n, tag, pin) &&
                      !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);
@@ -3298,7 +3472,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       RWS_PREFETCH_L2(ahead);
     }
 
-    /* A timestamp column writes an integer item. Give it the column
+    /* A timestamp or date column writes integer items. Give it the column
        name too, so a literal can pin the sources of pending row maps. */
     bool named = names && (TYPEOF(items[i]) == STRSXP || rws_row_column(w, items[i]));
     uintptr_t name = named ? (uintptr_t) STRING_ELT(names, i) : 0;
