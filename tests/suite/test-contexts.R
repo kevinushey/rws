@@ -114,6 +114,8 @@ test_that("a long numeric column is coded with up to three quarters as many valu
   # labels keep the lower limit; as.character() can give an ALTREP vector,
   # which has no dictionary
   x <- data.frame(stop = stop, spot = sprintf("%d", spot), stringsAsFactors = FALSE)
+  expect_identical(coded_columns(x), 1) # as the numbers that they spell
+  Sys.setenv(RWS_DIGITS = "0")
   expect_identical(coded_columns(x), 0)
 })
 
