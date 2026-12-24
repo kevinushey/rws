@@ -428,7 +428,7 @@ feature_bits <- c(
   recycled = 32L, transpose = 33L, missing_masks = 34L, row_maps = 35L, row_pins = 36L,
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
-  column_order = 49L, timestamps = 50L, fit = 51L, digits = 54L, missing_terms = 58L
+  column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, digits = 54L, missing_terms = 58L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -529,6 +529,13 @@ qr_roundings <- function() {
 # Whether this build replays every QR matrix, whichever way its steps round.
 replays_qr <- function() {
   all(qr_roundings())
+}
+
+# Whether this build computes the vectors of a glm() fit from the rest of
+# it, whatever its link function: its arithmetic is exact, and so is the
+# exponential that it has for the C library's.
+computes_glm <- function() {
+  packs_decimals() && .Call(rws:::r_rws_exp_exact)
 }
 
 # Computes the fused steps of a replay, until 'frame' ends, as on a

@@ -241,6 +241,27 @@ static SEXP r_rws_qr_fma(SEXP x, SEXP y, SEXP z)
   return out;
 }
 
+/* exp() of each element as a reader of a glm() fit computes it: see
+   src/rws-exp.c. */
+static SEXP r_rws_exp(SEXP x)
+{
+  if (TYPEOF(x) != REALSXP)
+    Rf_error("'x' must be a double vector");
+
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
+  for (R_xlen_t i = 0; i < XLENGTH(x); i++)
+    REAL(out)[i] = rws_exp(REAL(x)[i]);
+  UNPROTECT(1);
+  return out;
+}
+
+/* Whether this build computes that exp() exactly now, and so writes and
+   reads the vectors of a fit that need it. */
+static SEXP r_rws_exp_exact(void)
+{
+  return Rf_ScalarLogical(rws_exp_exact());
+}
+
 /* The names of the internals of R's that rws can do without. */
 static SEXP r_rws_optional_internals(void)
 {
@@ -730,6 +751,11 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
     { "fit_effects", stats.values[RWS_STAT_fit_effects] },
     { "fit_residuals", stats.values[RWS_STAT_fit_residuals] },
+    { "glm_product", stats.values[RWS_STAT_glm_product] },
+    { "glm_weights", stats.values[RWS_STAT_glm_weights] },
+    { "glm_fitted", stats.values[RWS_STAT_glm_fitted] },
+    { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
+    { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
     { "single_key_trials", (double) stats.single_key_trials }
   };
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
@@ -994,6 +1020,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_qr_exact", (DL_FUNC) &r_rws_qr_exact, 0 },
   { "r_rws_qr_test_machine", (DL_FUNC) &r_rws_qr_test_machine, 1 },
   { "r_rws_qr_fma", (DL_FUNC) &r_rws_qr_fma, 3 },
+  { "r_rws_exp", (DL_FUNC) &r_rws_exp, 1 },
+  { "r_rws_exp_exact", (DL_FUNC) &r_rws_exp_exact, 0 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },

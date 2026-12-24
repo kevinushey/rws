@@ -714,3 +714,28 @@ effects and residuals of its models took the file from 8.1 MB to
 2.7 MB. The same question that helped with a single meter reading
 applies to a whole model. Given what the reader can work out, how much
 is left to write down?
+
+**Computed vectors of glm fits** (`RWS_GLM`) ask it of the rest of the
+model, in compact mode. A fit from `glm()` keeps four vectors with a
+number for every row of the data: the linear predictors, the fitted
+values, the residuals and the weights. Each is a long fraction, and
+each follows
+from something else in the fit.
+
+```
+linear predictor = 0.25 + 0.1 × visits - 0.02 × price
+fitted value     = exp(linear predictor) / (1 + exp(linear predictor))
+residual         = (response - fitted value) / slope of that curve
+```
+
+The first line is the model matrix times the coefficients, and the
+replayed QR matrix already has the model matrix. The other two are
+functions that R applies to the linear predictors, and the reader can
+apply them too.
+
+One step needs care. Computers don't all agree on the last digit of
+`exp()`: the answer depends on the operating system's math library. So
+rws carries its own `exp()`, one that always returns the closest
+possible number, and stores the few values where your R returned its
+neighbor. About one value in a thousand needs that. A checksum of each
+vector again tells the reader whether it got the same bits.

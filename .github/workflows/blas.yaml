@@ -7,7 +7,7 @@
 # BLAS" in tools/qr-replay.md has what it found.
 #
 # Not run for pull requests or on a schedule: run it by hand before a
-# release, and after a change to src/rws-qr.c:
+# release, and after a change to src/rws-qr.c or src/rws-glm.c:
 #
 #   gh workflow run blas.yaml [--ref <branch>]
 #
@@ -145,7 +145,7 @@ jobs:
             echo "$chosen"
             # the step before ran every test with MKL_CBWR unset
             if test "$mode" != default; then
-              (cd tests && RWS_TESTS='qr|fit' Rscript run.R)
+              (cd tests && RWS_TESTS='qr|fit|glm' Rscript run.R)
             fi
             csv="$RUNNER_TEMP/qr-blas-$mode.csv"
             Rscript tools/qr-blas.R "$csv"

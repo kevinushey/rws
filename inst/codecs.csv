@@ -40,3 +40,4 @@ RWS_SHARED_DICTIONARIES,Shared numeric dictionaries,FALSE,TRUE,TRUE
 RWS_MATRIX_SELECTIONS,Matrix selections,FALSE,TRUE,TRUE
 RWS_QR,Replayed QR matrices,FALSE,TRUE,TRUE
 RWS_FIT,Replayed fit vectors,FALSE,FALSE,TRUE
+RWS_GLM,Computed vectors of glm fits,FALSE,FALSE,TRUE

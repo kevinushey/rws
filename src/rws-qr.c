@@ -46,6 +46,7 @@
  *   with RWS_QR_SCALED, the scale of each row below the first p: n - p
  *     doubles after their count, or as a row dictionary of one column
  *     after RWS_MATRIX_MARKER, as a vector's are
+ *   with RWS_QR_PRODUCT, a multiplier for each column, as doubles
  *   for each column in order,
  *     if it is raw, its n - p doubles below the first p rows;
  *     otherwise the n doubles of that column of the model matrix, a
@@ -67,6 +68,16 @@
  * it has, and puts the corrections in before any later column is computed
  * from this one.
  *
+ * The matrix can be that of a glm() fit, whose linear predictors are its
+ * model matrix times its coefficients, and whose weights are the squares
+ * of the scales. With RWS_QR_PRODUCT a reader adds each replayed column of
+ * the model matrix, every row of it, times its multiplier to a vector of
+ * zeros, in the order of the columns, rounding as a step does: that is
+ * what the reference dgemv computes. A column that is not replayed has a
+ * multiplier of zero. With RWS_QR_KEEPS_SCALES, which needs RWS_QR_SCALED,
+ * it keeps the scales. A later vector of the stream takes each: see
+ * rws-glm.c. Both flags need RWS_VERSION_GLM.
+ *
  * How a step rounds is the writer's BLAS's business: R's reference BLAS
  * fuses the multiply and the add on arm64 and rounds each on x86-64. The
  * flag says which the writer found to fit, and every reader has both.
@@ -83,6 +94,8 @@
 
 #define RWS_QR_FUSED 0x01
 #define RWS_QR_SCALED 0x02
+#define RWS_QR_PRODUCT 0x04
+#define RWS_QR_KEEPS_SCALES 0x08
 
 /* The reader runs up to this many steps on every element. */
 static bool valid_shape(uint64_t rows, uint64_t columns)
@@ -207,14 +220,21 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
    library, which a Rust program on macOS is linked without. */
 static bool has_fma(void)
 {
+  /* Asked once: rws_fma() comes here for each product, and CPUID takes a
+     hundred cycles, or thousands where a virtual machine answers it. */
+  static int known = -1;
+  if (known >= 0)
+    return known;
+
   /* the instructions, AVX, and XGETBV to ask what the system saves */
   const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
-  if ((cpu_features() & needed) != needed)
-    return false;
+  bool has = (cpu_features() & needed) == needed;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  return (saved_registers() & 0x6) == 0x6;
+  has = has && (saved_registers() & 0x6) == 0x6;
+  known = has;
+  return has;
 }
 #else
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
@@ -707,6 +727,13 @@ void rws_qr_fma(const double* x, const double* y, const double* z, double* out, 
   }
 }
 
+double rws_fma(double x, double y, double z)
+{
+  double out = z;
+  fused_steps()(&out, &y, x, 1);
+  return out;
+}
+
 /*
  * Whether 'axpy' rounds a step as 'fused' says, here and now: a compiler
  * option can fuse the separate loop, and a C library can compute fma()
@@ -943,7 +970,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   size_t p = n / rows;
   size_t below = rows - p;
   uint8_t flags = rws_get_u8(r);
-  if (flags & ~(RWS_QR_FUSED | RWS_QR_SCALED))
+  uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
+  if (r->block_versions & RWS_VERSION_GLM)
+    known |= RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES;
+  if ((flags & ~known) || ((flags & RWS_QR_KEEPS_SCALES) && !(flags & RWS_QR_SCALED)))
     rws_corrupt("invalid QR matrix flags");
 
   uint8_t kinds[RWS_QR_MAX_COLUMNS];
@@ -969,17 +999,32 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   if (flags & RWS_QR_SCALED)
     read_doubles(r, REAL(scale_), below);
 
+  /* What a vector of a glm() fit takes later. An error leaves it for the
+     reader to free. */
+  double multipliers[RWS_QR_MAX_COLUMNS];
+  double* product = NULL;
+  if (flags & (RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES)) {
+    rws_keep_qr(&r->kept_qr, rows, p, flags & RWS_QR_PRODUCT, flags & RWS_QR_KEEPS_SCALES);
+    if (flags & RWS_QR_KEEPS_SCALES)
+      memcpy(r->kept_qr.scales, scale, below * 8);
+    if (flags & RWS_QR_PRODUCT) {
+      rws_get_bytes(r, multipliers, p * 8);
+      product = r->kept_qr.product;
+    }
+  }
+
   for (size_t k = 0; k < p; k++) {
     double* column = data + k * rows;
     double* a = column + p;
     if (kinds[k] == RWS_QR_RAW) {
+      if (product != NULL && multipliers[k] != 0)
+        rws_corrupt("invalid QR matrix product");
       rws_get_bytes(r, a, below * 8);
       memcpy(column, top + k * p, p * 8);
       continue;
     }
 
     rws_get_bytes(r, column, rows * 8);
-    memcpy(column, top + k * p, p * 8);
 
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
@@ -987,6 +1032,12 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     step_loops loops;
     if (!exact_loops(fused, &loops))
       rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+
+    /* every row of the model matrix, before the first p give way to
+       those of the QR matrix */
+    if (product != NULL)
+      loops.one(product, column, multipliers[k], rows);
+    memcpy(column, top + k * p, p * 8);
 
     if (flags & RWS_QR_SCALED) {
       for (size_t i = 0; i < below; i++)
@@ -1008,7 +1059,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     }
 
     /* a step on an element takes about as long as a byte of a block */
-    r->unpolled += k * below;
+    r->unpolled += k * below + (product != NULL ? rows : 0);
     rws_reader_poll(r);
   }
   UNPROTECT(3);
@@ -2387,6 +2438,18 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
     for (size_t i = 0; i < below; i++)
       scales[i] = work->votes[i] > 0 ? work->high[i] : work->low[i];
 
+    /* The weights of a glm() fit are the squares of the scales, and the
+       root of the square of a double is that double. Where the votes took
+       another of the doubles that give the first column, the one whose
+       square is the weight spares that weight a correction: see
+       rws-glm.c. The columns below are replayed with it like any other. */
+    const double* weights = rws_glm_weights(work->w, work->qr, rows, columns);
+    for (size_t i = 0; weights != NULL && i < below; i++) {
+      double root = sqrt(weights[columns + i]);
+      if (root >= work->low[i] && root <= work->high[i])
+        scales[i] = root;
+    }
+
     for (size_t k = 0; k < columns; k++) {
       if (plan->kinds[k] != RWS_QR_REPLAYED)
         continue;
@@ -2543,11 +2606,22 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
   rws_prediction matrix = w->prediction;
 
+  /* What the vectors of a glm() fit can take from this matrix, if it is
+     that of one being written: the product only if every column with a
+     multiplier is replayed, as a reader has the model matrix of no other. */
+  double multipliers[RWS_QR_MAX_COLUMNS];
+  bool product = rws_glm_multipliers(w, qr, rows, columns, multipliers);
+  for (size_t k = 0; k < columns; k++)
+    product = product && (plan->kinds[k] == RWS_QR_REPLAYED || multipliers[k] == 0);
+  bool keeps_scales = plan->scaled && rws_glm_weights(w, qr, rows, columns) != NULL;
+  uint8_t flags = (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0) |
+                             (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0));
+
   w->versions |= RWS_VERSION_QR;
   rws_put_varint(w, RWS_QR_MARKER);
   rws_put_varint(w, rows);
   rws_put_varint(w, columns);
-  rws_put_u8(w, (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0)));
+  rws_put_u8(w, flags);
   rws_put_bytes(w, plan->kinds, columns);
   rws_category(w, RWS_STAT_numeric);
 
@@ -2584,6 +2658,18 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     work_at(&work, w, &matrix, qr, rows, columns, false);
   }
 
+  /* as a reader keeps them: see rws_read_qr() */
+  if (product || keeps_scales) {
+    w->versions |= RWS_VERSION_GLM;
+    rws_keep_qr(&w->kept_qr, rows, columns, product, keeps_scales);
+    w->kept_qr.owner = qr;
+    if (keeps_scales)
+      memcpy(w->kept_qr.scales, scale, below * sizeof(double));
+    if (product)
+      rws_put_bytes(w, multipliers, columns * sizeof(double));
+  }
+  step_loops loops = plan->fused ? work.fused : work.separate;
+
   for (size_t k = 0; k < columns; k++) {
     const double* stored = work.lower + k * rows;
     if (plan->kinds[k] == RWS_QR_RAW) {
@@ -2599,6 +2685,8 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     predict_column(&work);
     put_doubles(w, work.product, rows);
     memset(&w->prediction, 0, sizeof(w->prediction));
+    if (product)
+      loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
 
     if (plan->matched[k]) {
       rws_put_varint(w, 0);
@@ -2772,7 +2860,7 @@ static void fit_replay(double* x, size_t n, const fit_matrix* m, const double* t
 /* ---- reader ---- */
 
 /* The element of the list being read that a place leads to. */
-static SEXP fit_part(rws_reader* r)
+SEXP rws_fit_part(rws_reader* r)
 {
   unsigned depth = rws_get_u8(r);
   if (depth == 0 || depth > RWS_FIT_DEPTH || r->filling == NULL)
@@ -2808,11 +2896,11 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
   if (steps == 0 || steps > RWS_QR_MAX_COLUMNS || steps >= n)
     rws_corrupt("invalid fit steps");
 
-  SEXP qr = fit_part(r);
-  SEXP aux = fit_part(r);
-  SEXP response = fit_part(r);
-  SEXP weights = flags & RWS_FIT_WEIGHTED ? fit_part(r) : NULL;
-  SEXP offset = flags & RWS_FIT_OFFSET ? fit_part(r) : NULL;
+  SEXP qr = rws_fit_part(r);
+  SEXP aux = rws_fit_part(r);
+  SEXP response = rws_fit_part(r);
+  SEXP weights = flags & RWS_FIT_WEIGHTED ? rws_fit_part(r) : NULL;
+  SEXP offset = flags & RWS_FIT_OFFSET ? rws_fit_part(r) : NULL;
 
   fit_matrix m = { fit_doubles(qr, steps * n), n, fit_doubles(aux, steps), (size_t) steps };
   if ((uint64_t) XLENGTH(qr) % n != 0)
@@ -3070,6 +3158,13 @@ size_t rws_fit_size(const rws_fit* fit, bool residuals)
   return size + (residuals ? 2 : 1) * fit->steps * sizeof(double) + sizeof(uint64_t);
 }
 
+void rws_put_fit_place(rws_writer* w, const rws_fit_place* place)
+{
+  rws_put_u8(w, place->depth);
+  for (unsigned i = 0; i < place->depth; i++)
+    rws_put_varint(w, place->at[i]);
+}
+
 void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const double* data, size_t n)
 {
   uint8_t flags = 0;
@@ -3093,10 +3188,7 @@ void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const doub
   for (int part = 0; part < RWS_FIT_PARTS; part++) {
     if (!fit_has(fit, part))
       continue;
-    const rws_fit_place* place = &fit->places[part];
-    rws_put_u8(w, place->depth);
-    for (unsigned i = 0; i < place->depth; i++)
-      rws_put_varint(w, place->at[i]);
+    rws_put_fit_place(w, &fit->places[part]);
   }
 
   rws_category(w, RWS_STAT_numeric);

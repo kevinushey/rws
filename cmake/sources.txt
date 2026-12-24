@@ -7,8 +7,10 @@ src/rws-decompress.c
 src/rws-derived.c
 src/rws-digits.c
 src/rws-errors.c
+src/rws-exp.c
 src/rws-filter.c
 src/rws-format.c
+src/rws-glm.c
 src/rws-history.c
 src/rws-io.c
 src/rws-masks.c
