@@ -631,6 +631,51 @@ test_that("the levels of a coded vector are the row before or keys as long as it
   expect_error(context_bytes(symbols, 2L, levels = list(key, NULL, key, NULL)), "invalid 'distinct', 'model' or 'levels'")
 })
 
+test_that("a sample's bits are counted as those of a column are", {
+  # The sample's counts are numbered by row in tables of its own. Contexts
+  # are chosen by comparing the sums, so not even a rounding may differ.
+  counted <- function(symbols, distinct, model, levels, limit = Inf) {
+    .Call(rws:::r_rws_context_bits, as.integer(symbols), distinct, model, levels, limit)
+  }
+  set.seed(1)
+  n <- 16384L
+  few <- sample.int(12L, n, TRUE)
+  many <- sample.int(3000L, n, TRUE)
+  # pairs of few numbers have a place each, and those of more are hashed
+  columns <- list(few %/% 2L + sample.int(3L, n, TRUE), many %/% 3L + few, seq_len(n), rep(1L, n))
+  levels <- list(
+    list(), list(NULL), list(few), list(many), list(NULL, few), list(few, NULL),
+    list(many, few), list(few, many, NULL), list(NULL, many, few), list(many, NULL, seq_len(n) * 7L)
+  )
+  for (column in columns) {
+    for (rows in list(seq_len(n), 1:3000)) {
+      values <- column[rows]
+      symbols <- match(values, unique(values)) - 1L
+      distinct <- length(unique(values))
+      for (keys in levels) {
+        keys <- lapply(keys, function(key) key[rows])
+        for (model in c(0:2, 4:6)) {
+          bits <- counted(symbols, distinct, model, keys)
+          expect_true(is.finite(bits[1L]))
+          expect_identical(bits, rep(bits[1L], 3L))
+
+          # what is counted is what the column is coded to, but for the
+          # eight bytes at the end and what the coder's divisions round off
+          coded <- 8 * length(context_bytes(symbols, distinct, model, keys))
+          expect_lt(abs(coded - 64 - bits[1L]), 16)
+
+          # a limit is what may be reached and not passed
+          expect_identical(counted(symbols, distinct, model, keys, bits[1L]), bits)
+          if (bits[1L] > 0) {
+            for (limit in bits[1L] * c(0.5, 1 - 1e-9))
+              expect_identical(counted(symbols, distinct, model, keys, limit), rep(Inf, 3L))
+          }
+        }
+      }
+    }
+  }
+})
+
 # A stream of one vector of the kind 'tag' says, or of a list of the
 # items in 'before' and then it, in blocks that are stored as they are.
 # The vector is coded from 'symbols' with the row before as each of

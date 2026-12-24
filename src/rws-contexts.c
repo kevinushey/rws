@@ -1663,30 +1663,51 @@ static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
   return may_fit(w, estimate(w, n), budget) ? code_chosen(w, n, width) : SIZE_MAX;
 }
 
-/* What the indices of a dictionary take as write_dictionary() writes them
-   when they are not coded: a block for each piece, with the writer's
-   policy and the predictors it gives them. From the second piece on, the
-   column has pushed the oldest key out of each history that remembers it,
-   and is no key itself until its last piece. */
-static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n, size_t limit)
-{
-  rws_prediction state = { 0 };
-  if (w->histories.transform)
-    state.column_rows = n;
-  if (w->policy.try_group_lookup)
-    state.group_rows = n;
-  state.sample_savings = w->prediction.sample_savings;
+/* How far the blocks of a dictionary's indices are measured: rws_measure
+   for index_cost(). */
+typedef struct index_measure {
+  const uint32_t* index;
+  size_t n;
+  size_t offset; /* the first row that is not measured */
+  size_t size;   /* what those before it take */
+  rws_prediction state;
+} index_measure;
 
-  const uint8_t* bytes = (const uint8_t*) index;
-  size_t piece = RWS_INDEX_PIECE;
-  size_t first = n < piece ? n : piece;
-  size_t size = rws_block_cost(w, &state, bytes, 0, first * sizeof(uint32_t), sizeof(uint32_t));
-  if (n == first)
-    return size;
+static index_measure measure_index(const rws_writer* w, const uint32_t* index, size_t n)
+{
+  index_measure m = { index, n, 0, 0, { 0 } };
+  if (w->histories.transform)
+    m.state.column_rows = n;
+  if (w->policy.try_group_lookup)
+    m.state.group_rows = n;
+  m.state.sample_savings = w->prediction.sample_savings;
+  return m;
+}
+
+static void measure_piece(rws_writer* w, index_measure* m)
+{
+  size_t count = m->n - m->offset < RWS_INDEX_PIECE ? m->n - m->offset : RWS_INDEX_PIECE;
+  size_t at = m->offset * sizeof(uint32_t);
+  m->size += rws_block_cost(w, &m->state, (const uint8_t*) m->index, at, count * sizeof(uint32_t), sizeof(uint32_t));
+  m->offset += count;
+}
+
+/* What the indices of a dictionary take as write_dictionary() writes them
+   when they are not coded, or more than 'limit': a block for each piece,
+   with the writer's policy and the predictors it gives them. From the
+   second piece on, the column has pushed the oldest key out of each
+   history that remembers it, and is no key itself until its last piece.
+   Goes on from where the call before it stopped. */
+static size_t index_cost(rws_writer* w, index_measure* m, size_t limit)
+{
+  if (m->offset == 0)
+    measure_piece(w, m);
+  if (m->offset == m->n || m->size > limit)
+    return m->size;
 
   size_t* oldest[2] = {
     w->histories.predict ? &rws_oldest_key(&w->histories.lookup)->rows : NULL,
-    state.column_rows ? rws_oldest_column_rows(w->histories.columns) : NULL
+    m->state.column_rows ? rws_oldest_column_rows(w->histories.columns) : NULL
   };
   size_t rows[2] = { 0, 0 };
   for (int j = 0; j < 2; j++) {
@@ -1696,16 +1717,14 @@ static size_t index_cost(rws_writer* w, const uint32_t* index, size_t n, size_t 
     }
   }
 
-  for (size_t i = piece; i < n && size <= limit; i += piece) {
-    size_t count = n - i < piece ? n - i : piece;
-    size += rws_block_cost(w, &state, bytes, i * sizeof(uint32_t), count * sizeof(uint32_t), sizeof(uint32_t));
-  }
+  while (m->offset < m->n && m->size <= limit)
+    measure_piece(w, m);
 
   for (int j = 0; j < 2; j++) {
     if (oldest[j] != NULL)
       *oldest[j] = rows[j];
   }
-  return size;
+  return m->size;
 }
 
 /* What a coded vector of 'n' rows must save on blocks of 'literal' bytes. */
@@ -2311,7 +2330,8 @@ size_t rws_planned_index_blocks(rws_writer* w)
 {
   rws_contexts* h = w->histories.contexts;
   const plan* p = &h->chosen;
-  return varint_size(p->rows) + varint_size(p->distinct) + index_cost(w, h->symbols, p->rows, SIZE_MAX);
+  index_measure m = measure_index(w, h->symbols, p->rows);
+  return varint_size(p->rows) + varint_size(p->distinct) + index_cost(w, &m, SIZE_MAX);
 }
 
 /* The size of the indices of h->symbols coded, if that is smaller than
@@ -2350,18 +2370,15 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   const plan* p = &h->chosen;
   double estimated = estimate(w, n);
   size_t limit = literal_for(likely(estimated), n);
-  size_t literal = index_cost(w, h->symbols, n, limit);
+  index_measure m = measure_index(w, h->symbols, n);
+  size_t literal = index_cost(w, &m, limit);
   size_t size = SIZE_MAX;
   bool made = literal > limit;
   bool looked_up = lookup_won(w);
   if (made)
     size = code_chosen(w, n, sizeof(uint32_t));
   if (size == SIZE_MAX || !rws_context_saves(size, literal, n)) {
-    if (made) {
-      saved = (rws_sample_savings) { 0 };
-      literal = index_cost(w, h->symbols, n, SIZE_MAX);
-    }
-    literal += varint_size(p->rows) + varint_size(p->distinct);
+    literal = index_cost(w, &m, SIZE_MAX) + varint_size(p->rows) + varint_size(p->distinct);
     if (!may_fit(w, estimated, literal))
       size = SIZE_MAX;
     else if (!made || looked_up != lookup_won(w))
@@ -2593,6 +2610,53 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   h->out = NULL;
   rws_free_contexts(h);
   return out;
+}
+
+/* For tests: the bits of the same numbers, at most SAMPLE_ROWS of them, or
+   INFINITY past 'limit': as run() counts them, as a sample's with the last
+   level on trial, and as a sample's with every level chosen. */
+void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
+                      const uint32_t* const* ids, double limit, double bits[3])
+{
+  if (n > SAMPLE_ROWS || distinct > n)
+    rws_error("rws: a sample has at most %d rows, and no more numbers than rows", (int) SAMPLE_ROWS);
+
+  rws_contexts* h = calloc(1, sizeof(rws_contexts));
+  if (h == NULL)
+    rws_no_memory("rws: cannot allocate a context model");
+
+  sample* s = &h->sample;
+  s->m = n;
+  s->alphabet = (uint32_t) distinct;
+  s->data = grow(NULL, &s->room, (2 + (size_t) levels) * n + 1, sizeof(uint32_t));
+  memcpy(s->data + n, symbols, n * sizeof(uint32_t));
+
+  plan p = { levels, { 0 }, model, n, distinct, 0, VALUES, 0 };
+  coding k = coding_of(&p, model);
+  unsigned keys[RWS_CONTEXT_LEVELS];
+  for (unsigned j = 0; j < levels; j++) {
+    keys[j] = j + 1;
+    k.ids[j] = ids[j];
+    if (ids[j] != NULL)
+      memcpy(s->data + (2 + (size_t) j) * n, ids[j], n * sizeof(uint32_t));
+  }
+  bits[0] = count_bits(h, &k, s->data + n, n, limit);
+
+  /* A trial that stops at the limit leaves its level unfinished, as those
+     that lose do. The next one starts over. */
+  struct tally* t = start_tally(h);
+  p.levels = 0;
+  bits[1] = sample_bits(h, s, &p, -1, model, keys, levels, limit);
+  while (p.levels < levels) {
+    int pick = ids[p.levels] != NULL ? (int) keys[p.levels] : 0;
+    bits[1] = sample_bits(h, s, &p, pick, model, keys, levels, limit);
+    sample_bits(h, s, &p, pick, model, keys, levels, INFINITY);
+    keep_trial(t);
+    take_best(t, &p);
+    p.levels++;
+  }
+  bits[2] = sample_bits(h, s, &p, -1, model, keys, levels, limit);
+  rws_free_contexts(h);
 }
 
 /* For tests: the first 'count' ids whose contexts, as those of a key at

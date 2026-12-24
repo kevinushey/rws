@@ -75,6 +75,12 @@ test_that("a column that takes more than its sample says is measured to its end"
   bytes <- rws_serialize(x, "compact")
   expect_false(has_feature(bytes, "contexts"))
   expect_identical(rws_unserialize(bytes), x)
+  Sys.setenv(RWS_DIGITS = 0) # which would write the labels as numbers
+  x$label <- paste0("label", ifelse(follows, 7L * group, value))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+  Sys.unsetenv("RWS_DIGITS")
 
   # one that does follow it is coded, however little of it was measured
   x <- data.frame(group, value = 7L * group, label = paste0("label", group), stringsAsFactors = FALSE)

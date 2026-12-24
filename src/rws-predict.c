@@ -356,7 +356,6 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
      modulo 2^32. Leave the shift until the tuple is complete. Reuse
      the targets' space for 20 columns, a zero column for absent keys
      and a pair of keys combined, at most 88 KiB of 256 KiB. */
-  unsigned pair[2] = { 0 };
   uint32_t* gathered = (uint32_t*) w->workspace.wholes;
   const uint32_t* columns[RWS_KEY_COLUMNS + 1] = { gathered };
   memset(gathered, 0, samples * sizeof(uint32_t));
@@ -372,8 +371,12 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   /* Each trial has a disjoint range of ids, even if stopped early. At
      most 230 tuples times 1,024 ids fit in a uint32_t. The best pair is
      looked for whether or not it beats a single key: what a third key
-     adds to it can still make it the best. */
+     adds to it can still make it the best. That goes for a pair without
+     a hit too, as all are where the sample goes through the combinations
+     of three keys in turn, so the first pair is the best until another
+     has one. */
   key_score score = { ids, repeats, samples, possible, best, 0 };
+  unsigned pair[2] = { 2, 1 };
   size_t paired = 0;
   memset(last, 0, SLOTS * sizeof(*last));
   for (unsigned a = 1; a <= n; a++) {
@@ -405,7 +408,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
      keys there are 1,140. Add each key to the best pair. The keys go from
      the oldest to the newest, which a reader insists on. Balanced mode
      stops at a pair. */
-  if (sampled || !pair[1])
+  if (sampled || n < 3)
     return;
   score.best = best;
   for (unsigned c = 1; c <= n; c++) {

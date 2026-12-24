@@ -70,7 +70,9 @@ at best tie the earlier winner.
 
 Compact mode scores every key and every pair, then the best pair with
 each other key added. It finds that pair even where a single key beats it,
-since the third key can still make up for that. Up to 20 keys give at most
+since the third key can still make up for that. Where no pair has a hit, as
+in a sample that goes through the combinations of three keys in turn, it
+goes on with the two newest keys. Up to 20 keys give at most
 228 tuples. Scoring all 1,140 triples as well took most of the time of the
 search. Of the 29 workspaces of `tools/workspaces.R`, only `commutes` has a
 triple that saves anything to speak of, 17 kB, and the shorter search finds
