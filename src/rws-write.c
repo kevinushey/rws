@@ -3154,6 +3154,17 @@ static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
     (ALTREP(other) && R_altrep_data1(other) == data && is_wrapper(w, other, TYPEOF(other)));
 }
 
+/* Whether 'n' doubles would go out as a reference to a payload: see
+   write_atomic(). */
+static bool payload_went_out(rws_writer* w, const double* data, size_t n)
+{
+  const rws_payloads* cache = &w->histories.payloads;
+  size_t size = n * sizeof(double);
+  uint64_t hash;
+  return !w->in_data_table && rws_tracks_payload(cache, size) &&
+    find_payload(cache, RWS_REAL, (const uint8_t*) data, size, &hash) >= 0;
+}
+
 /* What the 'n' doubles of a vector of a fit take if nothing computes them. */
 static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
 {
@@ -3178,25 +3189,36 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
  */
 static bool replay_spares(rws_writer* w, const double* qr, size_t n, size_t rows, size_t bytes)
 {
+  /* A reader keeps this for one matrix at a time. A fit that this one is
+     inside of may still have to take what its own matrix kept. */
+  rws_glm* fit = w->glm;
+  const rws_kept_qr* kept = &w->kept_qr;
+  for (const rws_glm* outer = fit->outer; outer != NULL; outer = outer->outer) {
+    if (outer->qr == kept->owner && (kept->product != NULL || kept->scales != NULL))
+      return false;
+  }
+
   if (!rws_keep_planned_qr(w, qr, n, rows))
     return false;
 
-  rws_glm* fit = w->glm;
   const double* vectors[] = {
     [RWS_GLM_PRODUCT] = glm_held(fit, fit->predictors.element, fit->predictors.data, &fit->predictors.place),
     [RWS_GLM_WEIGHTS] = rws_glm_weights(w, qr, rows, n / rows)
   };
+  /* The matrix has the multipliers of a product that the linear
+     predictors turn out not to be as well. */
+  if (kept->product != NULL)
+    bytes += fit->columns * sizeof(double);
+
   size_t spared = 0;
   for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS && spared < bytes; kind++) {
-    if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX)
+    if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX || payload_went_out(w, vectors[kind], rows))
       continue;
 
     fit->kind = kind;
     size_t record = rws_plan_glm(w, fit, vectors[kind], rows);
     if (record == SIZE_MAX)
       continue;
-    if (kind == RWS_GLM_PRODUCT)
-      record += fit->columns * sizeof(double); /* the multipliers */
     size_t size = uncomputed_size(w, vectors[kind], rows);
     if (size > record)
       spared += size - record;
