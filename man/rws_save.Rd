@@ -174,10 +174,6 @@ R's own serialization writes compiled code. A vector inside the code is
 not shared with the rest of the file, and a vector that occurs in the
 code several times is written each time, as \code{\link[=serialize]{serialize()}} writes it.
 
-It also writes the class attribute of a vector whose ALTREP class is
-from a package and has R write the elements. That attribute comes back
-equal, but is not shared with the rest of the file.
-
 A pairlist with dimensions or a \code{tsp} attribute must be read at its full
 length so R can check those attributes. If its tail is also saved
 separately, the two need not share that tail after loading.

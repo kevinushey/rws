@@ -5035,7 +5035,6 @@ static void write_code(rws_writer* w, SEXP code)
 typedef struct twin_maker {
   SEXP tail;
   SEXP handle;
-  bool keep_class;
 } twin_maker;
 
 static bool is_stand_in(SEXP object, SEXP handle)
@@ -5052,19 +5051,11 @@ static SEXP take_stand_in(SEXP pointer)
   return value;
 }
 
-static bool holds_values(SEXP x, int* budget);
-
-/* How many objects holds_values() looks at before it gives up. */
-#define RWS_VALUE_WALK 64
-
 static SEXP add_stand_in(SEXP name, SEXP value, void* data)
 {
   twin_maker* maker = data;
-  int budget = RWS_VALUE_WALK;
-  bool keep = maker->keep_class && name == R_ClassSymbol && holds_values(value, &budget);
-
-  SEXP held = PROTECT(keep ? value : R_MakeExternalPtr(NULL, maker->handle, value));
-  SEXP cell = Rf_cons(held, R_NilValue);
+  SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
+  SEXP cell = Rf_cons(pointer, R_NilValue);
   SETCDR(maker->tail, cell);
   SET_TAG(cell, name);
   maker->tail = cell;
@@ -5129,8 +5120,6 @@ static bool begins_vector(const native_output* out)
 }
 
 /* In the flags that R's serialization writes of an object. */
-#define SERIALIZED_TYPE(flags) ((flags) & 0xff)
-#define SERIALIZED_ALTREP 238
 #define SERIALIZED_OBJECT (1 << 8)
 #define SERIALIZED_S4 (1 << 16)
 
@@ -5143,7 +5132,8 @@ static bool begins_vector(const native_output* out)
  * while R asks the class for the state it is to write. R has that by the
  * time it writes the flags of the vector, and reads the attributes only
  * once it has written the state. hide_attributes() puts the stand-ins in
- * their place in between.
+ * their place in between. A class that makes no state is asked for its
+ * elements after that, and then sees the stand-ins.
  *
  * What 'x' shows the class is its own attributes, unless it is a twin that
  * write_wrapper_data() has made of a vector to leave them out of the file.
@@ -5181,17 +5171,12 @@ static int hide_attributes(native_output* out, int flags)
   SEXP x = out->original;
   out->twin = NULL;
 
-  /* Without a state, R asks the class for its elements next. Those methods
-     can run R code too, so the class attribute stays, for R to write, if it
-     leads to nothing that R would write by its name. It is then not shared
-     with the rest of the file. */
-  bool keep_class = SERIALIZED_TYPE(flags) != SERIALIZED_ALTREP;
-
+  /* the object bit of the twin no longer matters: it is in the flags */
   SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-  twin_maker maker = { head, out->handle, keep_class };
+  twin_maker maker = { head, out->handle };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_clear_attributes(twin);
-  rws_attach_attributes(twin, CDR(head), keep_class && Rf_isObject(x));
+  rws_attach_attributes(twin, CDR(head), false);
   UNPROTECT(1);
 
   flags &= ~(SERIALIZED_OBJECT | SERIALIZED_S4);
@@ -5228,7 +5213,7 @@ static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
   /* Attach the stand-ins in order. Setting each by name would replace
      the first occurrence of a repeated attribute. */
   SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-  twin_maker maker = { head, handle, false };
+  twin_maker maker = { head, handle };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_attach_attributes(twin, CDR(head), object);
   UNPROTECT(1);
@@ -5597,6 +5582,11 @@ static bool is_wrapped_kind(uint8_t kind)
     return false;
   }
 }
+
+/* How many objects attributes_hold_values() looks at before it gives up. */
+#define RWS_VALUE_WALK 64
+
+static bool holds_values(SEXP x, int* budget);
 
 static SEXP attribute_holds_more(SEXP name, SEXP value, void* data)
 {

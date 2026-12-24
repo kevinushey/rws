@@ -143,8 +143,8 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_true(is_altrep(strings))
   expect_true(is_altrep(nested))
 
-  # Vectors of a package's ALTREP class. The class attribute of the first is
-  # left to R's serialization, and that of the second leads to the function.
+  # Vectors of a package's ALTREP class, whose methods see the attributes as
+  # they are. The function is an attribute, and inside the class attribute.
   formatted <- formatted_state(c(10L, 255L))
   attr(formatted, "get") <- getter
   labelled <- fresh_state(1:3)

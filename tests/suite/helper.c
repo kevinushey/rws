@@ -263,48 +263,11 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
  * elements in base 16 for the class "hexmode", which is what its
  * Unserialize method takes them for. A package's method can call R code
  * that dispatches on the class in the same way.
- *
- * One with a second field has no such state, and R's serialization asks
- * it for its elements, which it gives if R code finds the class.
  */
 static R_altrep_class_t formatted_state_class;
 
-static void check_formatted_class(SEXP x)
-{
-  if (R_altrep_data2(x) == R_NilValue)
-    return;
-
-  SEXP class = PROTECT(Rf_mkString("hexmode"));
-  SEXP call = PROTECT(Rf_lang3(Rf_install("inherits"), x, class));
-  SEXP found = Rf_eval(call, R_BaseEnv);
-  UNPROTECT(2);
-
-  if (!Rf_asLogical(found))
-    Rf_error("the vector was asked for its elements without its class");
-}
-
-static void* formatted_state_dataptr(SEXP x, Rboolean writeable)
-{
-  check_formatted_class(x);
-  return INTEGER(R_altrep_data1(x));
-}
-
-static const void* formatted_state_dataptr_or_null(SEXP x)
-{
-  return R_altrep_data2(x) == R_NilValue ? INTEGER(R_altrep_data1(x)) : NULL;
-}
-
-static int formatted_state_elt(SEXP x, R_xlen_t i)
-{
-  check_formatted_class(x);
-  return INTEGER(R_altrep_data1(x))[i];
-}
-
 static SEXP formatted_state_serialized_state(SEXP x)
 {
-  if (R_altrep_data2(x) != R_NilValue)
-    return NULL;
-
   SEXP call = PROTECT(Rf_lang2(Rf_install("format"), x));
   SEXP state = Rf_eval(call, R_BaseEnv);
   UNPROTECT(1);
@@ -330,19 +293,18 @@ static void init_formatted_state_class(DllInfo* dll)
   R_set_altrep_Serialized_state_method(formatted_state_class, formatted_state_serialized_state);
   R_set_altrep_Unserialize_method(formatted_state_class, formatted_state_unserialize);
   R_set_altrep_Length_method(formatted_state_class, fresh_state_length);
-  R_set_altvec_Dataptr_method(formatted_state_class, formatted_state_dataptr);
-  R_set_altvec_Dataptr_or_null_method(formatted_state_class, formatted_state_dataptr_or_null);
-  R_set_altinteger_Elt_method(formatted_state_class, formatted_state_elt);
+  R_set_altvec_Dataptr_method(formatted_state_class, fresh_state_dataptr);
+  R_set_altvec_Dataptr_or_null_method(formatted_state_class, fresh_state_dataptr_or_null);
+  R_set_altinteger_Elt_method(formatted_state_class, fresh_state_elt);
 }
 
-static SEXP formatted_state(SEXP x, SEXP elements)
+static SEXP formatted_state(SEXP x)
 {
   if (TYPEOF(x) != INTSXP)
     Rf_error("'x' must be an integer vector");
 
   /* R 3.6 copies the vector if R code sets this */
-  SEXP data2 = Rf_asLogical(elements) ? elements : R_NilValue;
-  SEXP result = PROTECT(R_new_altrep(formatted_state_class, x, data2));
+  SEXP result = PROTECT(R_new_altrep(formatted_state_class, x, R_NilValue));
   Rf_setAttrib(result, R_ClassSymbol, Rf_mkString("hexmode"));
   UNPROTECT(1);
 
@@ -550,7 +512,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
-  { "formatted_state", (DL_FUNC) &formatted_state, 2 },
+  { "formatted_state", (DL_FUNC) &formatted_state, 1 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
   { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },

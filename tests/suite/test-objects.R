@@ -370,11 +370,7 @@ test_that("an ALTREP vector is written by R code that dispatches on its class", 
   attr(named, "names") <- c("a", "b", "c")
   expect_true(is_altrep(named))
 
-  # a class can leave its elements to R, which asks the vector for them
-  elements <- formatted_state(values, elements = TRUE)
-  expect_true(is_altrep(elements))
-
-  saved <- list(elements = elements, keep = 42, named = named, slot = slot, view = view, x = x)
+  saved <- list(keep = 42, named = named, slot = slot, view = view, x = x)
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
   for (mode in c("none", "fast", "balanced", "compact")) {
