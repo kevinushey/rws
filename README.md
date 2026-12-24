@@ -152,6 +152,28 @@ the file is being read, but can run as soon as you use them, or when you
 call a function that they mask. The file’s checksum detects accidental
 damage, not tampering.
 
+Use `rws_info()` to check whether a file holds a workspace or a single
+object, and which versions of `rws` and R wrote it. It reads only the
+start of the file, so it restores no objects, loads no packages and runs
+no code.
+
+``` r
+x <- 1; y <- "2"; z <- list(3L)
+rws_save("workspace.rws")
+str(rws_info("workspace.rws"))
+#> List of 6
+#>  $ content    : chr "workspace"
+#>  $ format     : int 1
+#>  $ compressed : logi TRUE
+#>  $ rws_version:Classes 'package_version', 'numeric_version'  hidden list of 1
+#>   ..$ : int [1:3] 0 3 0
+#>  $ r_version  :Classes 'R_system_version', 'package_version', 'numeric_version'  hidden list of 1
+#>   ..$ : int [1:3] 4 6 1
+#>  $ encoding   : chr "UTF-8"
+```
+
+This doesn’t tell you whether the rest of the file is safe to load.
+
 ## Benchmark
 
 Consider the following R analysis, using the
