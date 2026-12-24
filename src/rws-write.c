@@ -5010,7 +5010,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 
   if (hidden && !bare) {
     /* A wrapper added mid-write can match an object already written in
-       full. Keep that id, or the id of an earlier attribute-free twin. */
+       full. Keep that id, or the id of an earlier twin. */
     if (rws_table_get(&w->table, data, &id) || rws_table_get(&w->data_written, data, &id)) {
       rws_put_u8(w, RWS_REF);
       rws_put_varint(w, id);
@@ -5029,12 +5029,16 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
 
   /* Keep deferred conversions and other ALTREP state without the
      hidden attributes. A direct reference to data still dispatches.
+     The class of a package keeps them: it can need them to write the
+     state, here and whenever what is read is written again (#675).
      Interrupts are held off as in rws_alloc_uninterrupted(). */
   unsigned char suspended = rws_suspend_interrupts();
   SEXP twin;
   if (ALTREP(data) && !is_wrapper(w, data, TYPEOF(data))) {
     R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
     twin = PROTECT(R_new_altrep(class, R_altrep_data1(data), R_altrep_data2(data)));
+    if (rws_altrep_class_package(data) != Rf_install("base"))
+      SHALLOW_DUPLICATE_ATTRIB(twin, data);
   } else {
     /* Let R duplicate a nested wrapper. Only R knows whether its
        backing data are locked and need a private copy. */
@@ -5438,25 +5442,15 @@ static bool begins_vector(const native_output* out)
  * once it has written the state. hide_attributes() puts the stand-ins in
  * their place in between. A class that makes no state is asked for its
  * elements after that, and then sees the stand-ins.
- *
- * What 'x' shows the class is its own attributes, unless it is a twin that
- * write_wrapper_data() has made of a vector to leave them out of the file.
- * The class then sees those of that vector.
  */
-static SEXP package_twin(rws_writer* w, SEXP x, native_output* out)
+static SEXP package_twin(SEXP x, native_output* out)
 {
-  SEXP shown = x;
-  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->twin == x)
-      shown = p->object;
-  }
-
-  if (!rws_has_attributes(shown))
+  if (!rws_has_attributes(x))
     return x;
 
   R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
   SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
-  SHALLOW_DUPLICATE_ATTRIB(twin, shown);
+  SHALLOW_DUPLICATE_ATTRIB(twin, x);
   out->twin = twin;
   out->original = x;
   UNPROTECT(1);
@@ -5498,7 +5492,7 @@ static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
   if (!ALTREP(x))
     return x;
   if (rws_altrep_class_package(x) != Rf_install("base"))
-    return package_twin(w, x, out);
+    return package_twin(x, out);
 
   SEXP handle = out->handle;
   bool deferred = w->blocks && deferred_numbers(x);
@@ -6167,8 +6161,10 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   if (write_ref(w, x))
     return true;
 
+  /* Nor is the twin of a hidden vector for the method of its class: see
+     write_wrapper_data(). */
   for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
-    if (p->object == x && p->twin == NULL)
+    if (p->twin == x || (p->object == x && p->twin == NULL))
       return false;
   }
 

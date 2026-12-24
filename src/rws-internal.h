@@ -1182,7 +1182,7 @@ typedef struct rws_writer {
 
   /* Vectors not written yet whose data has been, as the data of a wrapper
      around them: each is mapped to the id of that wrapper, or of the
-     attribute-free twin for a hidden ALTREP object. */
+     twin for a hidden ALTREP object. */
   rws_table data_written;
 
   /* Objects that have been searched for 'root_env', each mapped to

@@ -239,6 +239,15 @@ formatted_state <- function(x, s4 = FALSE) {
   .Call(native_routines()$formatted_state, x, s4)
 }
 
+# One of R's wrappers around 'x' that has none of its attributes, which 'x'
+# keeps, as unclass() can leave.
+hiding_view <- function(x) {
+  view <- .Internal(wrap_meta(x, 1L, 1L))
+  attributes(view) <- NULL
+
+  view
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.

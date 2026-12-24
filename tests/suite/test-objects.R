@@ -388,23 +388,57 @@ test_that("an ALTREP vector is written by R code that dispatches on its class", 
   }
 })
 
-test_that("an ALTREP vector is written by its class when it is hidden in a wrapper", {
+test_that("an ALTREP vector hidden in a wrapper keeps the attributes that its class needs", {
   # unclass() leaves the vector, with its class, inside one of R's wrappers.
-  # It is written without its attributes if the class has a session wrapper,
-  # which is not to be called for it.
+  # A session wrapper for the class is not to be called for it.
   x <- formatted_state(c(10L, 16L, 255L), s4 = TRUE)
   expect_true(is_altrep(x) && isS4(x))
-  view <- .Internal(wrap_meta(x, 1L, 1L))
-  attributes(view) <- NULL
+  view <- hiding_view(x)
   expect_true(is_altrep(view))
   expect_identical(attributes(altrep_data1(view)), attributes(x))
 
   set_wrapper("hexmode", function(x) stop("called"), identity)
   for (mode in c("none", "fast", "balanced", "compact")) {
-    out <- rws_unserialize(rws_serialize(view, compress = mode))
+    # What is read can be written again. The elements are looked at last, as
+    # some versions of R then have the wrapper replace its data with a copy.
+    out <- view
+    for (pass in 1:2) {
+      out <- rws_unserialize(rws_serialize(out, compress = mode))
+      data <- altrep_data1(out)
+      expect_true(is_altrep(data) && isS4(data))
+      expect_identical(attributes(data), attributes(x))
+      expect_null(attributes(out))
+    }
     expect_identical(as.integer(out), c(10L, 16L, 255L))
-    expect_false(is.object(altrep_data1(out)) || isS4(altrep_data1(out)))
-    expect_null(attributes(altrep_data1(out)))
+  }
+})
+
+test_that("an attribute of an ALTREP vector hidden in a wrapper can lead back to the vector", {
+  owner <- new.env(parent = emptyenv())
+  x <- formatted_state(c(10L, 16L, 255L))
+  attr(x, "owner") <- owner
+  owner$view <- hiding_view(x)
+  owner$x <- x
+  skip_if_not(is_altrep(x) && same_object(altrep_data1(owner$view), x))
+
+  # the vector itself still goes to the method, also from inside its twin
+  calls <- 0L
+  wrap <- function(x) {
+    calls <<- calls + 1L
+    as.integer(x)
+  }
+  set_wrapper("hexmode", wrap, function(x) structure(x, class = "restored"))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    calls <- 0L
+    out <- rws_unserialize(rws_serialize(hiding_view(x), compress = mode))
+    expect_identical(calls, 1L)
+
+    data <- altrep_data1(out)
+    expect_identical(class(data), "hexmode")
+    restored <- attr(data, "owner")
+    expect_true(same_object(altrep_data1(restored$view), data))
+    expect_identical(restored$x, structure(c(10L, 16L, 255L), class = "restored"))
+    expect_identical(as.integer(out), c(10L, 16L, 255L))
   }
 })
 
