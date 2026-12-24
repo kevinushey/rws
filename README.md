@@ -105,9 +105,6 @@ comparison, and [Choosing a compression
 mode](https://kevinushey.github.io/rws/articles/compression.html) for
 more details.
 
-Whichever mode you use, the file format is stable from `rws` 0.3.0 on:
-every release will read files saved by earlier releases, back to 0.3.0.
-
 ### Wrapping
 
 Some R objects are only handles to data that live outside of R. For
