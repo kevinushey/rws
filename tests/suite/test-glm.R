@@ -975,21 +975,25 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
     # so few different rows that the vectors take less than the replay
     few = glm(late ~ group, binomial, d)
   ))
-  # The vectors are references in the fit, and cost nothing: to the same
-  # data, and to copies that are too far back to predict anything from.
   parts <- c("linear.predictors", "weights")
-  sent <- lapply(fits$binomial[parts], plain)
-  after <- fits$binomial
-  for (part in parts)
-    after[[part]] <- .Internal(wrap_meta(sent[[part]], NA_integer_, 0L))
-  fits$after <- list(sent, after)
-  copies <- lapply(sent, function(x) x + 0)
   others <- replicate(40L, rnorm(4000L), simplify = FALSE)
-  fits$copied <- list(copies, others, fits$binomial)
-  # nor is anything spared by a replay that computes neither
-  fits$changed <- fits$binomial
-  for (part in parts)
-    fits$changed[[part]] <- fits$changed[[part]] * (1 + 1e-10)
+  for (name in c("binomial", "poisson")) {
+    # The vectors are references in the fit, and cost nothing: to the same
+    # data, and to copies that are too far back to predict anything from.
+    fit <- fits[[name]]
+    sent <- lapply(fit[parts], plain)
+    after <- fit
+    for (part in parts)
+      after[[part]] <- .Internal(wrap_meta(sent[[part]], NA_integer_, 0L))
+    fits[[paste(name, "after")]] <- list(sent, after)
+    copies <- lapply(sent, function(x) x + 0)
+    fits[[paste(name, "copied")]] <- list(copies, others, fit)
+    # nor is anything spared by a replay that computes neither
+    changed <- fit
+    for (part in parts)
+      changed[[part]] <- changed[[part]] * (1 + 1e-10)
+    fits[[paste(name, "changed")]] <- changed
+  }
 
   # R's serializer, which same_fit() uses, can copy what the fits share
   modes <- c("balanced", "compact")
@@ -1007,13 +1011,17 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
       }
       expect_true(same_fit(rws_unserialize(written[[i]][[name]]), fits[[name]]))
     }
-    for (name in c("few", "after", "copied", "changed"))
+    same <- c("few", "binomial after", "binomial copied", "binomial changed", "poisson copied")
+    # in compact mode these two are replayed for the bytes of the matrix alone
+    if (modes[[i]] == "balanced")
+      same <- c(same, "poisson after", "poisson changed")
+    for (name in same)
       expect_identical(written[[i]][[name]], unreplayed[[i]][[name]])
   }
 
   # The two in an element before the matrix. An equal payload is found
   # without this switch, and here only the object is.
-  inside <- fits$binomial
+  inside <- fits$poisson
   inside$rank <- list(inside[parts], others)
   scope_envvars(RWS_DEDUP_PAYLOADS = 0)
   unreplayed <- lapply(modes, rws_serialize, x = inside)
