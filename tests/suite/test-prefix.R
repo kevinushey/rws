@@ -526,3 +526,15 @@ test_that("a prefix reaches back two MiB and no further once the writer has move
   expect_true(full$written[19] < 4096)
   expect_identical(rws_unserialize(bytes), far)
 })
+
+test_that("a prefix can be tried after any amount of text that none was tried on", {
+  skip_if(under_valgrind(), "too slow")
+  set.seed(673)
+
+  # The tables hold positions of 32 bits. A string that fills a block of its
+  # own is not tried, and enough of them take the text past 4 GiB.
+  block <- as.raw(sample(97:122, 2^18, TRUE))
+  sizes <- .Call(rws:::r_rws_match_after, block, 2^14 + 8)
+  expect_identical(sizes[2], sizes[1])
+  expect_lt(sizes[1], 4096)
+})

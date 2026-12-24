@@ -284,7 +284,8 @@ size_t rws_zstd_prefix(
 struct rws_zstd_matcher {
   ZSTD_CCtx* ctx;
   bool started;
-  bool wide; /* its tables have room for a long prefix */
+  bool wide;    /* its tables have room for a long prefix */
+  size_t moved; /* how far the text has since it started */
 };
 
 rws_zstd_matcher* rws_zstd_matcher_create(void)
@@ -299,24 +300,32 @@ void rws_zstd_matcher_free(rws_zstd_matcher* matcher)
   free(matcher);
 }
 
-void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance)
-{
-  if (matcher == NULL || !matcher->started)
-    return;
-
-  /* The tables hold positions relative to 'base'. */
-  ZSTD_window_t* window = &matcher->ctx->blockState.matchState.window;
-  window->base -= distance;
-  window->dictBase -= distance;
-  window->nextSrc -= distance;
-}
-
 /* Positions are 32 bits wide. Zstandard can renumber them in the middle of
    a frame, but only does so after gigabytes. Start over well before that,
    which indexes the prefix once more. */
 #ifndef RWS_MATCHER_MAX_POSITION
 # define RWS_MATCHER_MAX_POSITION ((size_t) 1 << 30)
 #endif
+
+void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance)
+{
+  if (matcher == NULL || !matcher->started)
+    return;
+
+  /* Count here and not where a block is matched: any amount of text can go
+     by with no match tried on it. */
+  matcher->moved += distance;
+  if (matcher->moved > RWS_MATCHER_MAX_POSITION) {
+    matcher->started = false;
+    return;
+  }
+
+  /* The tables hold positions relative to 'base', which is not in the
+     buffer. 'nextSrc' is set for each block, and there is no dictionary for
+     'dictBase' to be that of. */
+  ZSTD_window_t* window = &matcher->ctx->blockState.matchState.window;
+  window->base = ZSTD_wrappedPtrSub(window->base, (ptrdiff_t) distance);
+}
 
 static bool start_matcher(rws_zstd_matcher* matcher, const uint8_t* bytes, size_t length, bool wide)
 {
@@ -349,6 +358,7 @@ static bool start_matcher(rws_zstd_matcher* matcher, const uint8_t* bytes, size_
   ms->nextToUpdate = ms->window.dictLimit;
   matcher->started = true;
   matcher->wide = wide;
+  matcher->moved = 0;
   return true;
 }
 
@@ -371,12 +381,8 @@ size_t rws_zstd_match(
     return 0;
 
   bool wide = length > 1048576;
-  bool restart = !matcher->started || (wide && !matcher->wide);
-  if (!restart) {
-    const ZSTD_window_t* window = &matcher->ctx->blockState.matchState.window;
-    restart = (size_t) (window->nextSrc - window->base) > RWS_MATCHER_MAX_POSITION;
-  }
-  if (restart && !start_matcher(matcher, bytes, length, wide || matcher->wide))
+  if ((!matcher->started || (wide && !matcher->wide)) &&
+      !start_matcher(matcher, bytes, length, wide || matcher->wide))
     return 0;
 
   /* Take in blocks that were passed over since the last call. */
