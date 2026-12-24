@@ -258,6 +258,9 @@ typedef struct rws_header {
 #define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
 /* Vectors replayed from other elements of the list that holds them. */
 #define RWS_VERSION_FIT RWS_FEATURE(51)
+/* Vectors of a glm() fit computed from other elements of its list, and
+   what a replayed QR matrix keeps for them. */
+#define RWS_VERSION_GLM RWS_FEATURE(52)
 /* Derived blocks that say what they predict where a term is missing. */
 #define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
 
@@ -275,7 +278,7 @@ typedef struct rws_header {
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_MISSING_TERMS \
+  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_MISSING_TERMS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -416,6 +419,8 @@ enum {
  * data (rws-matrix.c). QR stores a model matrix and the data needed to
  * replay its factorization (rws-qr.c). FIT stores what replays the
  * effects or the residuals of a fit from other elements of its list.
+ * GLM stores what computes a vector of a glm() fit from other elements
+ * of its list (rws-glm.c).
  *
  * STRING_DELTA precedes the length of an RWS_STR. References are zigzag
  * differences from the last non-missing string id, initially zero.
@@ -477,6 +482,48 @@ enum {
 #define RWS_FIT_WEIGHTED 0x04
 #define RWS_FIT_OFFSET 0x08
 #define RWS_FIT_DEPTH 4
+
+/*
+ * In place of the length of an RWS_REAL that is an element of a list:
+ * that length, a byte of RWS_GLM_*, and
+ *
+ *   for RWS_GLM_FITTED and RWS_GLM_RESIDUALS, a byte of RWS_LINK_* and
+ *     the place of its linear predictors, as for RWS_FIT_MARKER; for
+ *     RWS_GLM_RESIDUALS, the place of the response too. Each leads to a
+ *     vector of that length: of doubles, or for the response of doubles
+ *     or integers
+ *   a varint count of corrections and, for each, the varint distance in
+ *     elements from the one before it (from the first element for the
+ *     first) and the 8 bytes of the element
+ *   the XXH64 of the bytes of the vector, with seed 0
+ *
+ * Both of the first two come from the last replayed QR matrix with
+ * RWS_QR_PRODUCT or RWS_QR_KEEPS_SCALES, which ends what the one before
+ * it kept: RWS_GLM_PRODUCT is the product that it kept, and
+ * RWS_GLM_WEIGHTS zero for each of the first p elements and then the
+ * squares of the scales that it kept. Either is kept for one vector. The
+ * other two are functions of elements that the list has already: see
+ * rws-glm.c.
+ */
+#define RWS_GLM_MARKER (UINT64_MAX - 15)
+
+enum {
+  RWS_GLM_PRODUCT,
+  RWS_GLM_WEIGHTS,
+  RWS_GLM_FITTED,
+  RWS_GLM_RESIDUALS,
+  RWS_GLM_KINDS
+};
+
+/* The link functions that a reader computes as R does, with rws_exp()
+   for the C library's exp(). */
+enum {
+  RWS_LINK_IDENTITY,
+  RWS_LINK_LOG,
+  RWS_LINK_LOGIT,
+  RWS_LINK_INVERSE,
+  RWS_LINKS
+};
 
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the
