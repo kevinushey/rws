@@ -88,6 +88,15 @@ test_that("equal vectors that pack well share blocks once there are enough of th
     expect_identical(rws_serialize(copies(x, 100), mode), without_sharing(copies(x, 100), mode))
 })
 
+test_that("equal vectors that hardly take anything alone keep blocks of their own", {
+  scope_envvars(compression_switches)
+  vectors <- list(rep(1.5, 1000), rep_len(as.numeric(1:7), 1000), as.numeric(1:2047), 3L * seq_len(1500))
+  for (x in vectors) {
+    for (n in c(5, 20, 100))
+      expect_identical(rws_serialize(copies(x, n), "fast"), without_sharing(copies(x, n), "fast"))
+  }
+})
+
 test_that("a copy that others could not join, or too few, has blocks of its own", {
   scope_envvars(compression_switches)
   set.seed(677)

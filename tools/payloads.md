@@ -56,8 +56,8 @@ same rule, so a writer cannot give it one in format 1. Up to 4 KiB that costs
 little. Such vectors go into the writer's buffer with what surrounds them,
 and Zstandard finds those that repeat within a block. A logical, integer,
 double or complex vector from 4 KiB on has blocks of its own instead, for the
-filters, where no repeat is in sight. Raw vectors stay in the buffer
-at any length.
+filters, where no repeat is in sight. Raw vectors stay in the buffer at any
+length.
 
 From 1,024 elements on, [derived columns](columns.md) repeat an integer
 or double vector for a few bytes in balanced and compact modes. That leaves
@@ -90,20 +90,24 @@ with no other such vector in between:
 
 - A vector that compresses by less than a ninth takes about as much
   anywhere. Its second copy can go into the buffer.
-- Any other is compressed as the buffer would, once, at the third copy.
+- Any other is compressed as the buffer would, once, at the third copy. If
+  that takes over four times as much as blocks of its own, its copies stay
+  out for good. They would save little, and lose most of that where they
+  end soon after the first in the buffer.
 - Each time that too few join, the next start takes twice as many.
 
 A copy followed each time by a vector of its own is thus written as before,
 byte for byte.
 
 These are bytes for 100 equal vectors of 1,000 doubles, or 1,500 integers or
-logical values, before and after, with R 4.6.1 on macOS arm64:
+logical values, before and after, with R 4.6.1 on macOS arm64. A single
+number did not change:
 
 | Values | Fast | Balanced | Compact |
 | --- | ---: | ---: | ---: |
 | `rnorm()` | 770,345 to 38,675 | 770,345 to 38,675 | 724,445 to 38,216 |
 | two decimals | 127,045 to 14,242 | 127,045 to 14,242 | 127,045 to 14,242 |
-| `1:1000`, as doubles | 34,845 to 6,672 | 34,845 to 6,672 | 2,845 to 3,425 |
+| `1:1000`, as doubles | 34,845 to 6,672 | 34,845 to 6,672 | 2,845 |
 | sorted integers up to 5,000 | 158,645 to 14,997 | 6,555 | 5,095 |
 | logical | 19,845 to 3,582 | 19,845 to 3,582 | 19,845 to 3,582 |
 
@@ -114,7 +118,8 @@ What it cannot do:
   of data frames that each have their own predictions.
 - A few copies can come to more than before, by at most about the size of
   one in the buffer: three of 1,500 counts took 3,239 bytes instead of 2,604
-  in fast mode.
+  in fast mode. Zstandard's fast search can also miss a copy of a regular
+  sequence, depending on how far apart the two are.
 - In balanced and compact modes the derived history holds 16 vectors.
   Copies of 1,024 to 2,047 doubles that come after more than that are still
   written in full.

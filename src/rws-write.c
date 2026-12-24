@@ -668,6 +668,7 @@ static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, b
  * here costs some of the savings, and nothing else.
  */
 #define REPEAT_SLOTS (RWS_BLOCK_SIZE / RWS_FILTER_MIN_SIZE)
+#define REPEAT_MOST_COPIES 4 /* to make up for the one that starts in the buffer */
 
 typedef struct repeated_vector {
   const void* data; /* borrowed from the first until a callback */
@@ -764,14 +765,19 @@ static bool starts_copy(rws_writer* w, repeated_vector* vector, const void* data
     vector->shared *= 2;
 
   /* One that hardly compresses takes about as much anywhere. For any other,
-     a pair is not worth finding out. */
+     a pair is not worth finding out. One that packs so well that it takes
+     many copies to make up for the first saves little, and could lose most
+     of that where they end soon after. */
   if (vector->shared == 0) {
+    size_t limit = REPEAT_MOST_COPIES * vector->alone;
     if (vector->alone + vector->alone / 8 >= vector->size)
       vector->shared = vector->alone;
-    else if (vector->count >= 2)
-      vector->shared = rws_binary_cost(w, data, vector->size, SIZE_MAX);
-    else
+    else if (vector->count < 2)
       return false;
+    else {
+      size_t cost = rws_binary_cost(w, data, vector->size, limit);
+      vector->shared = cost > limit ? SIZE_MAX : cost;
+    }
   }
   return vector->count * vector->alone >= vector->shared;
 }
