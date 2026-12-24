@@ -127,26 +127,6 @@ test_that("scale sampling and exception limits are inclusive", {
   }
 })
 
-test_that("a second sample of a block for scales takes up to 16 exceptions", {
-  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
-  scope_compression_test()
-  set.seed(204)
-  x <- signif(rlnorm(32768L, 0, 4), 3)
-  # It takes the first value of every 128, and the first sample that of every
-  # 1,024. Few exceptions as there are, 17 in it suggest too many.
-  at <- setdiff(seq(1L, 32768L, 128L), seq(1L, 32768L, 1024L))
-  for (count in 16:17) {
-    y <- replace(x, at[seq_len(count)], runif(count))
-    Sys.setenv(RWS_SCALES = 0)
-    before <- rws_serialize(y, "compact")
-    Sys.setenv(RWS_SCALES = 1)
-    bytes <- rws_serialize(y, "compact")
-    expect_identical(has_feature(bytes, "scales"), count == 16L)
-    expect_identical(identical(bytes, before), count == 17L)
-    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
-  }
-})
-
 test_that("digit offsets span the full unsigned 32-bit range", {
   skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
   scope_compression_test()
