@@ -436,15 +436,18 @@ static SEXP written_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
   call->bytes = rws_writer_commit_memory(w);
+  call->left = *rws_r.interrupts_pending != 0;
+  call->held = *rws_r.interrupts_suspended != 0;
 
   return R_NilValue;
 }
 
 /* What the writer makes of 'before' and then 'object', with an interrupt
    noted between the two, where a collection looks for one, if
-   'interrupt'. No reader takes two objects: the bytes are for comparing
-   with those of a write that is not interrupted. Any sooner, and what R
-   allocates to begin with would take the interrupt. */
+   'interrupt'. Any sooner, and what R allocates to begin with would take
+   the interrupt. No reader takes two objects: the bytes are for comparing
+   with those of a write that is not interrupted. Returns them, whether
+   the interrupt is still noted, and whether interrupts are suspended. */
 static SEXP r_rws_written_interrupted(SEXP before, SEXP object, SEXP compress, SEXP interrupt)
 {
   if (rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
@@ -458,9 +461,16 @@ static SEXP r_rws_written_interrupted(SEXP before, SEXP object, SEXP compress, S
   call.suspended = *rws_r.interrupts_suspended;
   rws_set_policy(&call.writer, as_compression(compress));
 
-  /* as in run_write(), nothing allocates before this returns the bytes */
+  /* nothing allocates between the last of the write and this */
   R_UnwindProtect(written_body, &call, readied_cleanup, &call, NULL);
-  return call.bytes;
+  PROTECT(call.bytes);
+
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 3));
+  SET_VECTOR_ELT(result, 0, call.bytes);
+  SET_VECTOR_ELT(result, 1, Rf_ScalarLogical(call.left));
+  SET_VECTOR_ELT(result, 2, Rf_ScalarLogical(call.held));
+  UNPROTECT(2);
+  return result;
 }
 
 /* Fails as an allocation in C does, for a wrapper method to call. */

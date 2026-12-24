@@ -1566,6 +1566,10 @@ test_that("an interrupt waits until the writer is ready for R code, wherever the
       expected <- written_collecting(value, x, mode, interrupt = FALSE)
       result <- written_collecting(value, x, mode, interrupt = TRUE)
       expect_true(identical(result$bytes, expected$bytes))
+
+      # taken once the writer is ready, or left to R
+      expect_identical(result$taken + result$left, 1)
+      expect_false(result$suspended)
     }
 
     # R's serialization of an ALTREP vector allocates once the writer is
@@ -1576,6 +1580,34 @@ test_that("an interrupt waits until the writer is ready for R code, wherever the
     expect_identical(result$taken, 1)
     expect_true(identical(result$bytes, expected$bytes))
   }
+})
+
+test_that("an interrupt stays noted while the writer installs a name that R has not seen", {
+  # Installing a name allocates only the first time, so the interrupted
+  # write goes first, in a session that has yet to see the names: those of
+  # what scale() leaves, for a matrix, and of what glm() returns, for a list.
+  set.seed(641)
+  objects <- list(
+    matrix(rnorm(36000L, 280, 15), 4000L),
+    setNames(as.list(1:16), letters[1:16])
+  )
+  file <- tempfile(fileext = ".rds")
+  on.exit(unlink(file))
+  saveRDS(list(write = global_fn(written_collecting), value = random_integers(2048L), objects = objects), file)
+
+  in_fresh_session({
+    saved <- readRDS(file)
+    for (x in saved$objects) {
+      result <- saved$write(saved$value, x, "compact", interrupt = TRUE)
+      expected <- saved$write(saved$value, x, "compact", interrupt = FALSE)
+      stopifnot(
+        identical(result$bytes, expected$bytes),
+        result$taken == 0,
+        result$left,
+        !result$suspended
+      )
+    }
+  }, file)
 })
 
 test_that("a time limit takes effect once a compressed write is done", {
