@@ -875,6 +875,23 @@ static uint64_t read_atomic_shape(
       rws_corrupt("invalid QR matrix");
     shape->layout = RWS_LAYOUT_QR;
     return rws_qr_shape(r, &shape->rows);
+  case RWS_FIT_MARKER:
+    if (!(r->block_versions & RWS_VERSION_FIT) || kind != RWS_REAL)
+      rws_corrupt("invalid fit vector");
+    shape->layout = RWS_LAYOUT_FIT;
+    {
+      /* a step at least, and more elements than steps: a vector of none
+         would be read without what says how to replay it */
+      uint64_t n = rws_get_varint(r);
+      if (n < 2)
+        rws_corrupt("invalid fit vector");
+      return n;
+    }
+  case RWS_GLM_MARKER:
+    if (kind != RWS_REAL)
+      rws_corrupt("invalid glm vector");
+    shape->layout = RWS_LAYOUT_GLM;
+    return rws_glm_shape(r);
   case RWS_PRODUCT_MARKER:
     if (!(r->block_versions & RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
       rws_corrupt("invalid matrix product");
@@ -944,6 +961,12 @@ static void read_atomic_data(
     break;
   case RWS_LAYOUT_QR:
     rws_read_qr(r, data, n, shape->rows);
+    break;
+  case RWS_LAYOUT_FIT:
+    rws_read_fit(r, data, n);
+    break;
+  case RWS_LAYOUT_GLM:
+    rws_read_glm(r, data, n);
     break;
   case RWS_LAYOUT_PRODUCT:
     rws_read_product(r, data, &shape->as.product);

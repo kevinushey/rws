@@ -696,6 +696,18 @@ static void hold_in_progress(rws_writer* w)
   }
 }
 
+/* The vectors that went out since the last callback still have what they
+   went out with: see note_fit_source() in rws-write.c. Each has an id, so
+   the writer holds it. */
+static void hash_fit_sources(rws_writer* w)
+{
+  for (; w->fit_hashed < w->fit_sources.count; w->fit_hashed++) {
+    rws_fit_source* source = &w->fit_kept[w->fit_hashed];
+    size_t width = TYPEOF(source->vector) == INTSXP ? sizeof(int) : sizeof(double);
+    source->hash = rws_hash_bytes(DATAPTR_RO(source->vector), (size_t) XLENGTH(source->vector) * width);
+  }
+}
+
 /* A callback can change an earlier vector by reference or drop the
    last binding that keeps it alive. Compressed modes can keep histories
    for later comparisons, and every mode can borrow bytes. */
@@ -705,6 +717,10 @@ void rws_writer_before_callback(rws_writer* w)
      handles an interrupt before the rest is done, and a look that had seen
      the interrupt would then take it a second time (#639). */
   unsigned char suspended = rws_suspend_interrupts();
+
+  /* a fit's replays were compared with vectors as they were until now */
+  w->callbacks++;
+  hash_fit_sources(w);
 
   hold_in_progress(w);
   pin(&w->pinned_objects);
@@ -1047,6 +1063,10 @@ void rws_writer_close(rws_writer* w)
   free(w->records);
   free(w->scratch);
   free(w->plan);
+  free(w->fit_scalars);
+  free(w->fit_kept);
+  rws_table_free(&w->fit_sources);
+  rws_free_kept_qr(&w->kept_qr);
   free(w->prefix.bytes);
   free(w->output);
   free(w->borrowed);
@@ -1223,6 +1243,7 @@ void rws_reader_close(rws_reader* r)
   free(r->rest);
   rws_hash_free(r->rest_hash);
   free(r->scratch);
+  rws_free_kept_qr(&r->kept_qr);
   free(r->decoded);
   free(r->records);
   free(r->prefix.bytes);

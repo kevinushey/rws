@@ -187,10 +187,9 @@ version are independent.
 The suite reads format 1 files in `tests/fixtures/v1/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The
 manifest records each file's writer commit and checksum. `99b72ef`,
-the commit that set the version to 0.3.0, wrote all but the files of
-later features with R 4.6.1, `aarch64-apple-darwin23` and
-`en_US.UTF-8`. The commit that added a feature wrote its file, on the
-same machine.
+the commit that set the version to 0.3.0, wrote most of them with
+R 4.6.1, `aarch64-apple-darwin23` and `en_US.UTF-8`. The manifest
+names the later commit that wrote each file added since.
 
 Never regenerate a checked-in file: it is what the writer named in the
 manifest wrote, and the promise is that later releases read it. A

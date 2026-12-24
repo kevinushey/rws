@@ -139,7 +139,29 @@ rws_write(c(fixture_qr(), list(native = native)), path("qr"), "compact")
 bytes <- tempfile()
 writeBin(as.vector(native), bytes)
 cat("md5 of the native QR matrix:", tools::md5sum(bytes), "\n")
+
+# The vectors of a fit as this platform's glm.fit() leaves them come back
+# only as these bytes say, so the test has their checksums to go by.
+native <- fixture_glm_native()
+rws_write(c(fixture_glm(), native), path("glm"), "compact")
+for (name in names(native)) {
+  for (element in c("linear.predictors", "weights", "fitted.values", "residuals")) {
+    writeBin(as.vector(native[[name]][[element]]), bytes)
+    cat("md5 of", element, "of the native", name, "fit:", tools::md5sum(bytes), "\n")
+  }
+}
 unlink(bytes)
+
+# The same for the effects and the residuals of a fit as this platform's
+# lm.fit() leaves them.
+native <- fixture_fit_native()
+rws_write(c(fixture_fit(), list(native = native)), path("fit"), "compact")
+for (name in c("effects", "residuals")) {
+  bytes <- tempfile()
+  writeBin(as.vector(native[[name]]), bytes)
+  cat("md5 of the native", name, "of a fit:", tools::md5sum(bytes), "\n")
+  unlink(bytes)
+}
 
 # So does a product as this platform's %*% leaves it.
 native <- fixture_product_native()

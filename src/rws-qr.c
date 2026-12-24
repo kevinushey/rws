@@ -46,6 +46,7 @@
  *   with RWS_QR_SCALED, the scale of each row below the first p: n - p
  *     doubles after their count, or as a row dictionary of one column
  *     after RWS_MATRIX_MARKER, as a vector's are
+ *   with RWS_QR_PRODUCT, a multiplier for each column, as doubles
  *   for each column in order,
  *     if it is raw, its n - p doubles below the first p rows;
  *     otherwise the n doubles of that column of the model matrix, a
@@ -67,6 +68,16 @@
  * it has, and puts the corrections in before any later column is computed
  * from this one.
  *
+ * The matrix can be that of a glm() fit, whose linear predictors are its
+ * model matrix times its coefficients, and whose weights are the squares
+ * of the scales. With RWS_QR_PRODUCT a reader adds each replayed column of
+ * the model matrix, every row of it, times its multiplier to a vector of
+ * zeros, in the order of the columns, rounding as a step does: that is
+ * what the reference dgemv computes. A column that is not replayed has a
+ * multiplier of zero. With RWS_QR_KEEPS_SCALES, which needs RWS_QR_SCALED,
+ * it keeps the scales. A later vector of the stream takes each: see
+ * rws-glm.c. Both flags need RWS_VERSION_GLM.
+ *
  * How a step rounds is the writer's BLAS's business: R's reference BLAS
  * fuses the multiply and the add on arm64 and rounds each on x86-64. The
  * flag says which the writer found to fit, and every reader has both.
@@ -83,6 +94,8 @@
 
 #define RWS_QR_FUSED 0x01
 #define RWS_QR_SCALED 0x02
+#define RWS_QR_PRODUCT 0x04
+#define RWS_QR_KEEPS_SCALES 0x08
 
 /* The reader runs up to this many steps on every element. */
 static bool valid_shape(uint64_t rows, uint64_t columns)
@@ -207,14 +220,21 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
    library, which a Rust program on macOS is linked without. */
 static bool has_fma(void)
 {
+  /* Asked once: rws_fma() comes here for each product, and CPUID takes a
+     hundred cycles, or thousands where a virtual machine answers it. */
+  static int known = -1;
+  if (known >= 0)
+    return known;
+
   /* the instructions, AVX, and XGETBV to ask what the system saves */
   const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
-  if ((cpu_features() & needed) != needed)
-    return false;
+  bool has = (cpu_features() & needed) == needed;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  return (saved_registers() & 0x6) == 0x6;
+  has = has && (saved_registers() & 0x6) == 0x6;
+  known = has;
+  return has;
 }
 #else
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
@@ -707,6 +727,13 @@ void rws_qr_fma(const double* x, const double* y, const double* z, double* out, 
   }
 }
 
+double rws_fma(double x, double y, double z)
+{
+  double out = z;
+  fused_steps()(&out, &y, x, 1);
+  return out;
+}
+
 /*
  * Whether 'axpy' rounds a step as 'fused' says, here and now: a compiler
  * option can fuse the separate loop, and a C library can compute fma()
@@ -1028,7 +1055,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   size_t p = n / rows;
   size_t below = rows - p;
   uint8_t flags = rws_get_u8(r);
-  if (flags & ~(RWS_QR_FUSED | RWS_QR_SCALED))
+  uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
+  if (r->block_versions & RWS_VERSION_GLM)
+    known |= RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES;
+  if ((flags & ~known) || ((flags & RWS_QR_KEEPS_SCALES) && !(flags & RWS_QR_SCALED)))
     rws_corrupt("invalid QR matrix flags");
 
   uint8_t kinds[RWS_QR_MAX_COLUMNS];
@@ -1054,17 +1084,32 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   if (flags & RWS_QR_SCALED)
     read_doubles(r, REAL(scale_), below);
 
+  /* What a vector of a glm() fit takes later. An error leaves it for the
+     reader to free. */
+  double multipliers[RWS_QR_MAX_COLUMNS];
+  double* product = NULL;
+  if (flags & (RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES)) {
+    rws_keep_qr(&r->kept_qr, rows, p, flags & RWS_QR_PRODUCT, flags & RWS_QR_KEEPS_SCALES);
+    if (flags & RWS_QR_KEEPS_SCALES)
+      memcpy(r->kept_qr.scales, scale, below * 8);
+    if (flags & RWS_QR_PRODUCT) {
+      rws_get_bytes(r, multipliers, p * 8);
+      product = r->kept_qr.product;
+    }
+  }
+
   for (size_t k = 0; k < p; k++) {
     double* column = data + k * rows;
     double* a = column + p;
     if (kinds[k] == RWS_QR_RAW) {
+      if (product != NULL && multipliers[k] != 0)
+        rws_corrupt("invalid QR matrix product");
       rws_get_bytes(r, a, below * 8);
       memcpy(column, top + k * p, p * 8);
       continue;
     }
 
     rws_get_bytes(r, column, rows * 8);
-    memcpy(column, top + k * p, p * 8);
 
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
@@ -1072,6 +1117,12 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     step_loops loops;
     if (!exact_loops(fused, &loops))
       rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+
+    /* every row of the model matrix, before the first p give way to
+       those of the QR matrix */
+    if (product != NULL)
+      loops.one(product, column, multipliers[k], rows);
+    memcpy(column, top + k * p, p * 8);
 
     if (flags & RWS_QR_SCALED) {
       for (size_t i = 0; i < below; i++)
@@ -1093,7 +1144,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     }
 
     /* a step on an element takes about as long as a byte of a block */
-    r->unpolled += k * below;
+    r->unpolled += k * below + (product != NULL ? rows : 0);
     rws_reader_poll(r);
   }
   UNPROTECT(3);
@@ -2472,6 +2523,18 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
     for (size_t i = 0; i < below; i++)
       scales[i] = work->votes[i] > 0 ? work->high[i] : work->low[i];
 
+    /* The weights of a glm() fit are the squares of the scales, and the
+       root of the square of a double is that double. Where the votes took
+       another of the doubles that give the first column, the one whose
+       square is the weight spares that weight a correction: see
+       rws-glm.c. The columns below are replayed with it like any other. */
+    const double* weights = rws_glm_weights(work->w, work->qr, rows, columns);
+    for (size_t i = 0; weights != NULL && i < below; i++) {
+      double root = sqrt(weights[columns + i]);
+      if (root >= work->low[i] && root <= work->high[i])
+        scales[i] = root;
+    }
+
     for (size_t k = 0; k < columns; k++) {
       if (plan->kinds[k] != RWS_QR_REPLAYED)
         continue;
@@ -2628,11 +2691,22 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
   rws_prediction matrix = w->prediction;
 
+  /* What the vectors of a glm() fit can take from this matrix, if it is
+     that of one being written: the product only if every column with a
+     multiplier is replayed, as a reader has the model matrix of no other. */
+  double multipliers[RWS_QR_MAX_COLUMNS];
+  bool product = rws_glm_multipliers(w, qr, rows, columns, multipliers);
+  for (size_t k = 0; k < columns; k++)
+    product = product && (plan->kinds[k] == RWS_QR_REPLAYED || multipliers[k] == 0);
+  bool keeps_scales = plan->scaled && rws_glm_weights(w, qr, rows, columns) != NULL;
+  uint8_t flags = (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0) |
+                             (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0));
+
   w->versions |= RWS_VERSION_QR;
   rws_put_varint(w, RWS_QR_MARKER);
   rws_put_varint(w, rows);
   rws_put_varint(w, columns);
-  rws_put_u8(w, (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0)));
+  rws_put_u8(w, flags);
   rws_put_bytes(w, plan->kinds, columns);
   rws_category(w, RWS_STAT_numeric);
 
@@ -2669,6 +2743,18 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     work_at(&work, w, &matrix, qr, rows, columns, false);
   }
 
+  /* as a reader keeps them: see rws_read_qr() */
+  if (product || keeps_scales) {
+    w->versions |= RWS_VERSION_GLM;
+    rws_keep_qr(&w->kept_qr, rows, columns, product, keeps_scales);
+    w->kept_qr.owner = qr;
+    if (keeps_scales)
+      memcpy(w->kept_qr.scales, scale, below * sizeof(double));
+    if (product)
+      rws_put_bytes(w, multipliers, columns * sizeof(double));
+  }
+  step_loops loops = plan->fused ? work.fused : work.separate;
+
   for (size_t k = 0; k < columns; k++) {
     const double* stored = work.lower + k * rows;
     if (plan->kinds[k] == RWS_QR_RAW) {
@@ -2684,6 +2770,8 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     predict_column(&work);
     put_doubles(w, work.product, rows);
     memset(&w->prediction, 0, sizeof(w->prediction));
+    if (product)
+      loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
 
     if (plan->matched[k]) {
       rws_put_varint(w, 0);
@@ -2704,5 +2792,493 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   w->prediction = matrix;
 
   uint64_t hash = rws_hash_bytes(qr, n * sizeof(double));
+  rws_put_bytes(w, &hash, sizeof(hash));
+}
+
+/* ---- the effects and the residuals of a fit ---- */
+
+/*
+ * lm.fit() and lm.wfit() keep two vectors with an element for each row,
+ * which LINPACK's dqrsl computed from the response y and the QR matrix.
+ * With k the rank of the fit,
+ *
+ *   x = y, less the offset, times the square root of each row's weight
+ *   for j in 0 .. k-1:  t = -dot(v[j], x) / v[j][j];  x = x + t * v[j]
+ *   effects = x
+ *   x[0 .. k-1] = 0
+ *   for j in k-1 .. 0:  t = -dot(v[j], x) / v[j][j];  x = x + t * v[j]
+ *   residuals = x, over the square root of each row's weight
+ *
+ * over rows j and on, where v[j] is column j of the QR matrix from its
+ * diagonal down, with qraux[j] on the diagonal. Each update is one daxpy,
+ * which works on every row by itself, so a reader that has y, the matrix
+ * and the scalars gets the same bits, for 8 bytes a step where the vector
+ * takes 8 a row. dqrsl leaves out a step whose qraux[j] is zero, and daxpy
+ * returns at once for a scalar of zero: either is a scalar of zero here,
+ * and neither side takes the step of one.
+ *
+ * In the list that lm() returns, both vectors come before the matrix and
+ * the response. The writer puts those first (see write_list()), and each
+ * vector says where in the list they are: a reader has the elements of the
+ * list it is reading, and needs no id for any of them.
+ *
+ * After RWS_FIT_MARKER come
+ *
+ *   the length of the vector, as a varint
+ *   a flags byte: RWS_FIT_FUSED, RWS_FIT_RESIDUALS, RWS_FIT_WEIGHTED,
+ *     RWS_FIT_OFFSET
+ *   k, as a varint
+ *   the places of the QR matrix, of qraux, of the response and, with their
+ *     flags, of the weights and of the offset: for each, a byte of how many
+ *     positions and the positions as varints, the first in the list being
+ *     read and each later one in the list that the one before led to
+ *   the k scalars of the first loop, as doubles
+ *   with RWS_FIT_RESIDUALS, the k scalars of the second, by column
+ *   the XXH64 of the bytes of the vector, with seed 0
+ *
+ * The response is doubles or integers, and every other part is doubles.
+ * As for a QR matrix, the flag says how the writer's BLAS rounded a step,
+ * and the hash says that the reader's arithmetic gave the vector that was
+ * saved.
+ */
+
+typedef struct fit_matrix {
+  const double* qr;
+  size_t rows;
+  const double* aux;
+  size_t steps;
+} fit_matrix;
+
+/* The square root that IEEE 754 defines, which lm.wfit() scaled the rows
+   by wherever R's sqrt() gives it. A C library's need not: the one that R
+   for Windows is built with before R 4.6 is one off in the last place for
+   an argument in some thousands (issue #627), and a compiler calls it
+   where it does not use the instruction. A reader that took another root
+   than the writer could not read the file. */
+#if defined(__x86_64__) || defined(_M_X64)
+# include <emmintrin.h>
+static inline double fit_root(double x)
+{
+  return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(x)));
+}
+#else
+static inline double fit_root(double x)
+{
+  return sqrt(x);
+}
+#endif
+
+/* What the steps start from. Each operation is in a loop of its own, so
+   that no compiler makes one of two. */
+static void fit_start(double* x, size_t n, SEXP response, const double* offset, const double* weights)
+{
+  if (TYPEOF(response) == INTSXP) {
+    const int* y = DATAPTR_RO(response);
+    for (size_t i = 0; i < n; i++)
+      x[i] = y[i];
+  } else {
+    memcpy(x, DATAPTR_RO(response), n * sizeof(double));
+  }
+
+  if (offset != NULL) {
+    for (size_t i = 0; i < n; i++)
+      x[i] -= offset[i];
+  }
+  if (weights != NULL) {
+    for (size_t i = 0; i < n; i++)
+      x[i] *= fit_root(weights[i]);
+  }
+}
+
+static void fit_unweight(double* x, size_t n, const double* weights)
+{
+  for (size_t i = 0; i < n; i++)
+    x[i] /= fit_root(weights[i]);
+}
+
+/* Step j on the rows from 'first' up to 'end', of those it works on. */
+static void fit_step(double* x, const fit_matrix* m, size_t j, double t, size_t first, size_t end, step_loops loops)
+{
+  if (t == 0)
+    return;
+
+  if (first <= j) {
+    if (j >= end)
+      return;
+    loops.one(x + j, &m->aux[j], t, 1);
+    first = j + 1;
+  }
+  if (first < end)
+    loops.one(x + first, m->qr + j * m->rows + first, t, end - first);
+}
+
+/* The effects from what fit_start() left in 'x', or the residuals as
+   dqrsl leaves them: a block of rows through every step before the next,
+   as in replay_rows(). 't' has the scalars of the first loop and then
+   those of the second. */
+static void fit_replay(double* x, size_t n, const fit_matrix* m, const double* t, bool residuals, step_loops loops)
+{
+  size_t k = m->steps;
+  const double* back = t + k;
+  bool every = true;
+  for (size_t j = 0; j < k; j++)
+    every &= t[j] != 0;
+
+  for (size_t first = 0; first < n; first += STEP_ROWS) {
+    size_t end = n - first < STEP_ROWS ? n : first + STEP_ROWS;
+    if (first >= k && every) {
+      replay_steps(x + first, first, end - first, m->qr, m->rows, 0, k, t, loops);
+    } else {
+      for (size_t j = 0; j < k; j++)
+        fit_step(x, m, j, t[j], first, end, loops);
+    }
+    if (!residuals)
+      continue;
+
+    for (size_t i = first; i < end && i < k; i++)
+      x[i] = 0;
+    for (size_t j = k; j-- > 0;)
+      fit_step(x, m, j, back[j], first, end, loops);
+  }
+}
+
+/* ---- reader ---- */
+
+/* The element of the list being read that a place leads to. */
+SEXP rws_fit_part(rws_reader* r)
+{
+  unsigned depth = rws_get_u8(r);
+  if (depth == 0 || depth > RWS_FIT_DEPTH || r->filling == NULL)
+    rws_corrupt("invalid fit element");
+
+  SEXP x = r->filling->list;
+  for (unsigned i = 0; i < depth; i++) {
+    uint64_t at = rws_get_varint(r);
+    if (TYPEOF(x) != VECSXP || at >= (uint64_t) XLENGTH(x))
+      rws_corrupt("invalid fit element");
+    x = VECTOR_ELT(x, (R_xlen_t) at);
+  }
+  return x;
+}
+
+/* A writer replays from vectors that are read as such, and asking another
+   object for its data can run code. */
+static const double* fit_doubles(SEXP x, uint64_t least)
+{
+  if (TYPEOF(x) != REALSXP || ALTREP(x) || (uint64_t) XLENGTH(x) < least)
+    rws_corrupt("invalid fit element");
+  return DATAPTR_RO(x);
+}
+
+void rws_read_fit(rws_reader* r, double* data, size_t n)
+{
+  uint8_t flags = rws_get_u8(r);
+  if (flags & ~(RWS_FIT_FUSED | RWS_FIT_RESIDUALS | RWS_FIT_WEIGHTED | RWS_FIT_OFFSET))
+    rws_corrupt("invalid fit flags");
+
+  /* dqrsl takes no more steps than there are rows, less one */
+  uint64_t steps = rws_get_varint(r);
+  if (steps == 0 || steps > RWS_QR_MAX_COLUMNS || steps >= n)
+    rws_corrupt("invalid fit steps");
+
+  SEXP qr = rws_fit_part(r);
+  SEXP aux = rws_fit_part(r);
+  SEXP response = rws_fit_part(r);
+  SEXP weights = flags & RWS_FIT_WEIGHTED ? rws_fit_part(r) : NULL;
+  SEXP offset = flags & RWS_FIT_OFFSET ? rws_fit_part(r) : NULL;
+
+  fit_matrix m = { fit_doubles(qr, steps * n), n, fit_doubles(aux, steps), (size_t) steps };
+  if ((uint64_t) XLENGTH(qr) % n != 0)
+    rws_corrupt("invalid fit element");
+  if ((TYPEOF(response) != REALSXP && TYPEOF(response) != INTSXP) || ALTREP(response) ||
+      (uint64_t) XLENGTH(response) != n)
+    rws_corrupt("invalid fit element");
+  const double* weight = weights != NULL ? fit_doubles(weights, n) : NULL;
+  const double* offsets = offset != NULL ? fit_doubles(offset, n) : NULL;
+  if ((weights != NULL && (uint64_t) XLENGTH(weights) != n) || (offset != NULL && (uint64_t) XLENGTH(offset) != n))
+    rws_corrupt("invalid fit element");
+
+  bool residuals = flags & RWS_FIT_RESIDUALS;
+  double scalars[2 * RWS_QR_MAX_COLUMNS];
+  memset(scalars, 0, sizeof(scalars));
+  rws_get_bytes(r, scalars, (residuals ? 2 : 1) * m.steps * sizeof(double));
+  uint64_t expected;
+  rws_get_bytes(r, &expected, sizeof(expected));
+
+  /* After everything is read, as for a column of a QR matrix: nothing
+     runs between here and the last step. */
+  step_loops loops;
+  if (!exact_loops(flags & RWS_FIT_FUSED, &loops))
+    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+
+  fit_start(data, n, response, offsets, weight);
+  fit_replay(data, n, &m, scalars, residuals, loops);
+  if (residuals && weight != NULL)
+    fit_unweight(data, n, weight);
+
+  r->unpolled += (residuals ? 2 : 1) * m.steps * n;
+  rws_reader_poll(r);
+
+  if (rws_hash_bytes(data, n * sizeof(double)) != expected) {
+    rws_reader_check_ahead(r);
+    rws_error(
+      "rws: a vector of a fit was not restored as it was saved: "
+      "the input is corrupt or cannot be read exactly on this platform"
+    );
+  }
+}
+
+/* ---- writer ---- */
+
+/* The scalar of step j as dqrsl computes it from 'x', with a dot product
+   summed in order, as R's own BLAS sums one. */
+static double fit_scalar(const double* x, const fit_matrix* m, size_t j, size_t n, dot_fn dot)
+{
+  double sum = dot(&m->aux[j], x + j, 1, 0);
+  sum = dot(m->qr + j * m->rows + j + 1, x + j + 1, n - j - 1, sum);
+  return -sum / m->aux[j];
+}
+
+typedef struct fit_trial {
+  fit_matrix m;
+  size_t n;
+  SEXP response;
+  const double* offset;
+  const double* weights;
+  const double* effects;   /* as stored, or NULL */
+  const double* residuals;
+  double* x;               /* n: working space */
+
+  /* What two sums of one dot product can be apart, in whatever order: n
+     roundings of products that add up to no more than the length of the
+     reflection, which is under 2, times that of 'x', which the steps keep.
+     The scalar is the sum over an element that is 1 or more. */
+  double tolerance;
+} fit_trial;
+
+static bool fit_same(const double* x, const double* stored, size_t n)
+{
+  size_t wrong = 0;
+  for (size_t i = 0; i < n; i++)
+    wrong += !same_double(x[i], stored[i]);
+  return wrong == 0;
+}
+
+/*
+ * Which of the stored vectors steps that round as 'fused' says replay, as
+ * RWS_FIT_HAS_*, with their scalars in 't'.
+ *
+ * A step of the first loop leaves its own row as the effects have it,
+ * which allows its scalar a double or a few, as pin_scalar() has it for a
+ * QR matrix. The dot product chooses among those: R's own BLAS sums it in
+ * order and rounds it as it rounds a step, as this does, and another BLAS
+ * can have taken another of them. A scalar that is further from the dot
+ * product than any sum of it could be is of another vector than the one
+ * that these parts give: the effects of a glm() are of its working
+ * response. That ends the trial at its first step.
+ *
+ * A step of the second loop leaves nothing that is stored: the steps after
+ * it change its row too. Its scalar is the dot product.
+ *
+ * An interrupt ends the trial with nothing found, as it ends that of a QR
+ * matrix: see interrupted().
+ */
+static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interrupted)
+{
+  step_loops loops;
+  if (!exact_loops(fused, &loops))
+    return 0;
+
+  const fit_matrix* m = &f->m;
+  dot_fn dot = fused ? fused_dots() : dot_separate;
+  size_t n = f->n, k = m->steps;
+  double* x = f->x;
+  fit_start(x, n, f->response, f->offset, f->weights);
+
+  for (size_t j = 0; j < k; j++) {
+    t[j] = 0;
+    if (m->aux[j] == 0)
+      continue;
+    if (rws_interrupt_noted()) {
+      *interrupted = true;
+      return 0;
+    }
+
+    double want = fit_scalar(x, m, j, n, dot);
+    t[j] = want;
+    /* a step that was not taken left its row as it was */
+    if (f->effects != NULL && !(want == 0 && same_double(x[j], f->effects[j]))) {
+      double first, last;
+      if (!pin_scalar(x[j], m->aux[j], f->effects[j], loops, want, &t[j], &first, &last))
+        return 0;
+      if (fabs(t[j] - want) > f->tolerance)
+        return 0;
+    }
+    fit_step(x, m, j, t[j], j, n, loops);
+  }
+
+  unsigned found = 0;
+  if (f->effects != NULL) {
+    if (!fit_same(x, f->effects, n))
+      return 0;
+    found |= RWS_FIT_HAS_EFFECTS;
+  }
+  if (f->residuals == NULL)
+    return found;
+
+  double* back = t + k;
+  memset(x, 0, k * sizeof(double));
+  for (size_t j = k; j-- > 0;) {
+    back[j] = 0;
+    if (m->aux[j] == 0)
+      continue;
+    if (rws_interrupt_noted()) {
+      *interrupted = true;
+      return 0;
+    }
+
+    back[j] = fit_scalar(x, m, j, n, dot);
+    fit_step(x, m, j, back[j], j, n, loops);
+  }
+  if (f->weights != NULL)
+    fit_unweight(x, n, f->weights);
+  if (fit_same(x, f->residuals, n))
+    found |= RWS_FIT_HAS_RESIDUALS;
+  return found;
+}
+
+static unsigned fit_count(unsigned found)
+{
+  return (found & RWS_FIT_HAS_EFFECTS ? 1u : 0u) + (found & RWS_FIT_HAS_RESIDUALS ? 1u : 0u);
+}
+
+unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const double* residuals, double* scalars)
+{
+  size_t n = fit->rows, k = fit->steps;
+  SEXP weights = fit->parts[RWS_FIT_WEIGHTS];
+  SEXP offset = fit->parts[RWS_FIT_OFFSETS];
+  fit_trial f = {
+    { DATAPTR_RO(fit->parts[RWS_FIT_QR]), n, DATAPTR_RO(fit->parts[RWS_FIT_AUX]), k },
+    n,
+    fit->parts[RWS_FIT_RESPONSE],
+    offset != NULL ? DATAPTR_RO(offset) : NULL,
+    weights != NULL ? DATAPTR_RO(weights) : NULL,
+    effects,
+    residuals,
+    rws_writer_scratch(w, n * sizeof(double)),
+    0
+  };
+
+  fit_start(f.x, n, f.response, f.offset, f.weights);
+  double squares = 0;
+  for (size_t i = 0; i < n; i++)
+    squares += f.x[i] * f.x[i];
+  f.tolerance = 16 * (double) n * DBL_EPSILON * sqrt(squares);
+
+  /* The way of rounding whose dot product gives the first step the scalar
+     that the effects have goes first: with R's own BLAS it is the one. */
+  bool first = true;
+  size_t j = 0;
+  while (j < k && f.m.aux[j] == 0)
+    j++;
+  if (effects != NULL && j < k) {
+    step_loops loops;
+    if (exact_loops(true, &loops)) {
+      double t = fit_scalar(f.x, &f.m, j, n, fused_dots());
+      first = same_double(row_step(f.x[j], f.m.aux[j], t, loops), effects[j]);
+    }
+  }
+
+  unsigned wanted = (effects != NULL ? RWS_FIT_HAS_EFFECTS : 0u) | (residuals != NULL ? RWS_FIT_HAS_RESIDUALS : 0u);
+  unsigned best = 0;
+  bool interrupted = false;
+  double other[2 * RWS_QR_MAX_COLUMNS];
+  for (int way = 0; way < 2 && best != wanted && !interrupted; way++) {
+    bool fused = way == 0 ? first : !first;
+    double* t = best == 0 ? scalars : other;
+    unsigned found = fit_try(&f, fused, t, &interrupted);
+    if (fit_count(found) <= fit_count(best))
+      continue;
+
+    best = found;
+    fit->fused = fused;
+    if (t != scalars)
+      memcpy(scalars, t, 2 * k * sizeof(double));
+  }
+
+  /* The fit is written without a replay, by a write that may not come
+     to look for the interrupt by itself: a small fit takes it here. R
+     code that handles it can change what the trial went by. */
+  if (interrupted) {
+    rws_writer_poll(w);
+    return 0;
+  }
+  return best;
+}
+
+static size_t varint_size(uint64_t value)
+{
+  size_t size = 1;
+  for (; value >= 0x80; value >>= 7)
+    size++;
+  return size;
+}
+
+static bool fit_has(const rws_fit* fit, int part)
+{
+  return fit->parts[part] != NULL;
+}
+
+size_t rws_fit_size(const rws_fit* fit, bool residuals)
+{
+  size_t size = RWS_VARINT_MAX + varint_size(fit->rows) + 1 + varint_size(fit->steps);
+  for (int part = 0; part < RWS_FIT_PARTS; part++) {
+    if (!fit_has(fit, part))
+      continue;
+    const rws_fit_place* place = &fit->places[part];
+    size += 1;
+    for (unsigned i = 0; i < place->depth; i++)
+      size += varint_size(place->at[i]);
+  }
+  return size + (residuals ? 2 : 1) * fit->steps * sizeof(double) + sizeof(uint64_t);
+}
+
+void rws_put_fit_place(rws_writer* w, const rws_fit_place* place)
+{
+  rws_put_u8(w, place->depth);
+  for (unsigned i = 0; i < place->depth; i++)
+    rws_put_varint(w, place->at[i]);
+}
+
+void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const double* data, size_t n)
+{
+  uint8_t flags = 0;
+  if (fit->fused)
+    flags |= RWS_FIT_FUSED;
+  if (residuals)
+    flags |= RWS_FIT_RESIDUALS;
+  if (fit_has(fit, RWS_FIT_WEIGHTS))
+    flags |= RWS_FIT_WEIGHTED;
+  if (fit_has(fit, RWS_FIT_OFFSETS))
+    flags |= RWS_FIT_OFFSET;
+
+  if (w->stats != NULL)
+    w->stats->values[residuals ? RWS_STAT_fit_residuals : RWS_STAT_fit_effects]++;
+
+  w->versions |= RWS_VERSION_FIT;
+  rws_put_varint(w, RWS_FIT_MARKER);
+  rws_put_varint(w, n);
+  rws_put_u8(w, flags);
+  rws_put_varint(w, fit->steps);
+  for (int part = 0; part < RWS_FIT_PARTS; part++) {
+    if (!fit_has(fit, part))
+      continue;
+    rws_put_fit_place(w, &fit->places[part]);
+  }
+
+  rws_category(w, RWS_STAT_numeric);
+  const double* scalars = w->fit_scalars + fit->scalars;
+  rws_put_bytes(w, scalars, (residuals ? 2 : 1) * fit->steps * sizeof(double));
+  uint64_t hash = rws_hash_bytes(data, n * sizeof(double));
   rws_put_bytes(w, &hash, sizeof(hash));
 }
