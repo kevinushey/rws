@@ -81,6 +81,11 @@ test_that("equal vectors that pack well share blocks once there are enough of th
   for (x in vectors)
     expect_lt(written_size(copies(x, 100), "fast"), length(without_sharing(copies(x, 100), "fast")) / 4)
 
+  # also where two alternate, and neither is known to share at first
+  alternating <- unlist(Map(list, copies(vectors[[1]], 50), copies(vectors[[2]], 50)), recursive = FALSE)
+  for (mode in modes)
+    expect_lt(written_size(alternating, mode), length(without_sharing(alternating, mode)) / 3)
+
   # derived columns repeat integers from 1,024 on in the other modes
   x <- sort(sample(5000L, 1500))
   expect_lt(written_size(copies(x, 100), "fast"), length(without_sharing(copies(x, 100), "fast")) / 4)
@@ -123,6 +128,15 @@ test_that("a copy that others could not join, or too few, has blocks of its own"
         expect_identical(rws_serialize(apart, mode), without_sharing(apart, mode))
       }
     }
+  }
+
+  # or one that repeats, but does not share, or not yet
+  constants <- lapply(1:20, function(i) rep(i + 0, 1000))
+  before <- c(constants, unlist(Map(function(x, y) list(x, y[]), copies(as.numeric(1:1000), 20), constants), recursive = FALSE))
+  between <- list(constants[[1]], random, constants[[1]][], random[], constants[[1]][])
+  for (mode in modes) {
+    expect_identical(rws_serialize(before, mode), without_sharing(before, mode))
+    expect_identical(rws_serialize(between, mode), without_sharing(between, mode))
   }
 
   # In runs that end as soon as sharing starts, it is tried less and less.
@@ -187,6 +201,8 @@ test_that("a vector that R code changes during a write is still compared as it w
     x <- original[]
     changed <- size(x, x, mode)
     expect_identical(x[100L], -1)
-    expect_lt(abs(changed - size(original[], original[], mode)), 200)
+    # The first copy already finds the original: one alone and one that both
+    # copies share, not one more.
+    expect_lt(changed, 2 * 8000 + 500)
   }
 })

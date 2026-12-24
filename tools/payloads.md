@@ -52,12 +52,12 @@ histories, even with `RWS_DEDUP_PAYLOADS=0`.
 ## Shorter vectors
 
 A shorter payload takes no slot, and the reader numbers the slots by the
-same rule, so a writer cannot give it one in format 1. Up to 4 KiB that costs
+same rule, so a writer cannot give it one in format 1. Under 4 KiB that costs
 little. Such vectors go into the writer's buffer with what surrounds them,
 and Zstandard finds those that repeat within a block. A logical, integer,
 double or complex vector from 4 KiB on has blocks of its own instead, for the
-filters, where no repeat is in sight. Raw vectors stay in the buffer at any
-length.
+filters, where no repeat is in sight. Raw vectors get none, and stay in the
+buffer if they are smaller than it.
 
 From 1,024 elements on, [derived columns](columns.md) repeat an integer
 or double vector for a few bytes in balanced and compact modes. That leaves
@@ -97,8 +97,8 @@ with no other such vector in between:
 - Each time that too few join, the next start takes twice as many, until
   one pays off.
 
-A copy followed each time by a vector of its own is thus written as before,
-byte for byte.
+A copy followed each time by a vector that does not share is thus written as
+before, byte for byte.
 
 These are bytes for 100 equal vectors of 1,000 doubles, or 1,500 integers or
 logical values, before and after, with R 4.6.1 on macOS arm64. A single
