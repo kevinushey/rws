@@ -1655,7 +1655,7 @@ static prefix_trial start_text_block(block_search* search)
   prefix.length = (uint32_t) text->size;
   rws_keep_text(text, search->data, n);
 
-  if (rws_text_goes_on(text, n)) {
+  if (rws_text_goes_on(text)) {
     match_prefix(search, &prefix);
     prefix.suffices = prefix.found.size != 0 && rws_text_matches_as_before(text, n, prefix.found.size);
     if (prefix.suffices && search->stats != NULL)
@@ -1732,10 +1732,10 @@ static rws_encoding try_text_encodings(
   }
 
   bool won = best.codec == RWS_CODEC_PREFIX;
-  if (prefix->suffices)
-    rws_text_went_on(&w->text, n, won);
-  else if (prefix->tried)
+  if (prefix->tried && !prefix->suffices)
     rws_text_compared(&w->text, n, won ? best.size : ordinary_size, won);
+  else if (!won)
+    rws_forget_win(&w->text);
   return best;
 }
 
@@ -2397,6 +2397,8 @@ static size_t process_block(
       rws_writer_write(w, gathered.data, gathered.size);
       if (passes)
         pass_prefix_run(w, gathered.filter == RWS_FILTER_NONE);
+      else
+        rws_forget_win(&w->text);
       return bytes;
     }
   }

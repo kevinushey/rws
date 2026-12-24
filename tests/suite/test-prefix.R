@@ -517,6 +517,24 @@ test_that("strings with a layout of their own are still tried in it after a pref
   blocks <- written_blocks(rws_serialize(x, "compact"))
   expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L))
   expect_identical(unname(compact_trials(x)[c("prefix_trials", "prefix_only")]), c(2, 1))
+
+  # The block after them is compared, though a prefix does as well on it.
+  x[[4L]] <- paste0(substr(text, 1, 2^14), random_text(15 / 16, letters))
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L, 3L))
+  expect_identical(unname(compact_trials(x)[c("prefix_trials", "prefix_only")]), c(3, 1))
+})
+
+test_that("a string of one block brings the next trial of a prefix closer", {
+  scope_envvars(compression_switches)
+  trials <- function(x) compact_trials(x)[["prefix_trials"]]
+  set.seed(673)
+
+  # The second block loses, which speaks for the ninth and not the tenth.
+  # There is nothing to try on the first of a string.
+  x <- c(random_text(2), replicate(6L, random_text(1)), random_text(2))
+  expect_identical(trials(as.list(x)), 2)
+  expect_identical(trials(as.list(x[-2L])), 1)
 })
 
 test_that("a prefix reaches back two MiB and no further once the writer has moved its text", {

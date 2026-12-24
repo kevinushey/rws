@@ -30,6 +30,8 @@ void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n)
   text->size += n;
   if (text->size > RWS_PREFIX_SIZE)
     text->size = RWS_PREFIX_SIZE;
+
+  text->passed += n;
 }
 
 #define MARK_SIZE 16
@@ -78,12 +80,20 @@ static bool repeats_text(rws_text_history* text, size_t length, size_t n)
   return false;
 }
 
+/* If a prefix won the last comparison, that says nothing of the next block.
+   It was not what the last block was written with, or cannot be a prefix of
+   the next. */
+void rws_forget_win(rws_text_history* text)
+{
+  if (text->losses == 0)
+    text->compared = 0;
+}
+
 /* Nothing written so far can be a prefix of what follows. */
 void rws_end_text(rws_text_history* text)
 {
   text->size = 0;
-  if (text->losses == 0)
-    text->compared = 0;
+  rws_forget_win(text);
 }
 
 /* How many blocks of its own size a comparison speaks for, itself among them.
@@ -94,9 +104,8 @@ void rws_end_text(rws_text_history* text)
 #define TEXT_TRIAL_INTERVAL 8u
 #define TEXT_TRIAL_DOUBLINGS 3u
 
-/* Whether the last comparison speaks for a block of 'n' bytes that comes
-   next. */
-static bool in_reach(const rws_text_history* text, size_t n)
+/* Whether the last comparison speaks for the last block of the text. */
+static bool in_reach(const rws_text_history* text)
 {
   unsigned doublings = text->losses > 0 ? text->losses - 1 : 0;
   if (doublings > TEXT_TRIAL_DOUBLINGS)
@@ -104,17 +113,17 @@ static bool in_reach(const rws_text_history* text, size_t n)
 
   /* Full blocks differ by a few bytes. Half of one makes no difference. */
   size_t reach = text->compared * (TEXT_TRIAL_INTERVAL << doublings) - text->compared / 2;
-  return text->compared != 0 && text->passed + n < reach;
+  return text->compared != 0 && text->passed < reach;
 }
 
 /*
- * Whether to start with a prefix on a block of 'n' bytes. Text that a prefix
- * helps with tends to go on, and the frames without one, which took a third
- * as long as the prefix itself, then come to nothing.
+ * Whether to start with a prefix on the last block of the text. Text that a
+ * prefix helps with tends to go on, and the frames without one, which took a
+ * third as long as the prefix itself, then come to nothing.
  */
-bool rws_text_goes_on(const rws_text_history* text, size_t n)
+bool rws_text_goes_on(const rws_text_history* text)
 {
-  return text->losses == 0 && in_reach(text, n);
+  return text->losses == 0 && in_reach(text);
 }
 
 /* Whether that made as much of the block, which it takes 'size' bytes for,
@@ -123,16 +132,6 @@ bool rws_text_matches_as_before(const rws_text_history* text, size_t n, size_t s
 {
   uint64_t expected = (uint64_t) text->compared_size * n;
   return size < n && (uint64_t) size * text->compared <= expected + expected / 16;
-}
-
-/* What came of a block for which it did. A layout for strings of some kind
-   can still beat a prefix, and then the next block is compared. */
-void rws_text_went_on(rws_text_history* text, size_t n, bool won)
-{
-  if (won)
-    text->passed += n;
-  else
-    text->compared = 0;
 }
 
 /*
@@ -145,17 +144,13 @@ void rws_text_went_on(rws_text_history* text, size_t n, bool won)
  */
 bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary)
 {
-  if (text->losses == 0 || !in_reach(text, n))
+  if (text->losses == 0 || !in_reach(text))
     return true;
 
   uint64_t size = (uint64_t) ordinary * text->compared;
   uint64_t expected = (uint64_t) text->compared_size * n;
   uint64_t difference = size > expected ? size - expected : expected - size;
-  if (difference > expected / 16 || repeats_text(text, length, n))
-    return true;
-
-  text->passed += n;
-  return false;
+  return difference > expected / 16 || repeats_text(text, length, n);
 }
 
 /* What came of a block of 'n' bytes that was encoded with a prefix and

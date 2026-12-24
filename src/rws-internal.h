@@ -714,7 +714,7 @@ typedef struct rws_text_history {
   size_t compared_size; /* that of its prefix encoding if that won, or else
                            of its ordinary one */
   unsigned losses;      /* how many in a row did better without a prefix */
-  size_t passed;        /* the bytes of the blocks since */
+  size_t passed;        /* the bytes of text since */
 
   /* What repeats_text() has seen of the text, up to 'marked'. */
   uint32_t* marks;
@@ -725,10 +725,10 @@ typedef struct rws_text_history {
 #define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
 
 void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n);
+void rws_forget_win(rws_text_history* text);
 void rws_end_text(rws_text_history* text);
-bool rws_text_goes_on(const rws_text_history* text, size_t n);
+bool rws_text_goes_on(const rws_text_history* text);
 bool rws_text_matches_as_before(const rws_text_history* text, size_t n, size_t size);
-void rws_text_went_on(rws_text_history* text, size_t n, bool won);
 bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary);
 void rws_text_compared(rws_text_history* text, size_t n, size_t size, bool won);
 size_t rws_match_text(rws_text_history* text, size_t length, size_t n, uint8_t* dest, size_t capacity);
