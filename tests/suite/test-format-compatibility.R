@@ -531,17 +531,19 @@ expect_products_fixture <- function(out) {
   expect_replayed_fixture(out, fixture_products(), fixture_product_native(), "cf2dd8253ce3d638b35f9ed2d1b17cbf")
 }
 
-test_that("a processor without FMA instructions reads QR matrices whose steps were fused", {
+test_that("QR matrices whose steps were fused are read without an fma() that rounds once", {
   skip_if_not(packs_decimals())
   expected <- fixture_qr()
   near <- fixture_qr_native()
-  scope_fused_steps("without_fma")
-  for (out in read_fixture("qr"))
-    expect_qr_fixture(out, expected, near)
+  for (machine in c("without_fma", "rounds_twice")) {
+    scope_fused_steps(machine)
+    for (out in read_fixture("qr"))
+      expect_qr_fixture(out, expected, near)
+  }
 
-  # where fma() rounds twice, the matrix whose steps were fused is refused,
+  # where no steps round once, the matrix whose steps were fused is refused,
   # and with it the file
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
 })
 
@@ -630,16 +632,18 @@ test_that("rows of a replayed fit vector are corrected", {
     expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
 })
 
-test_that("a processor without FMA instructions reads a fit whose steps were fused", {
+test_that("a fit whose steps were fused is read without an fma() that rounds once", {
   skip_if_not(packs_decimals())
   expected <- fixture_fit()
   near <- fixture_fit_native()
-  scope_fused_steps("without_fma")
-  for (out in read_fixture("fit"))
-    expect_fit_fixture(out, expected, near)
+  for (machine in c("without_fma", "rounds_twice")) {
+    scope_fused_steps(machine)
+    for (out in read_fixture("fit"))
+      expect_fit_fixture(out, expected, near)
+  }
 
-  # where fma() rounds twice, what was fused is refused, and with it the file
-  scope_fused_steps("rounds_twice")
+  # where no steps round once, what was fused is refused, and with it the file
+  scope_fused_steps("never_once")
   expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
 })
 
@@ -700,17 +704,19 @@ test_that("four vectors of glm() fits are computed from the rest of each fit", {
     expect_glm_fixture(out, expected, near)
 })
 
-test_that("a processor without FMA instructions reads the vectors of glm() fits", {
+test_that("the vectors of glm() fits are read without an fma() that rounds once", {
   skip_if_not(packs_decimals())
   expected <- fixture_glm()
   near <- fixture_glm_native()
-  scope_fused_steps("without_fma")
-  for (out in read_fixture("glm"))
-    expect_glm_fixture(out, expected, near)
+  for (machine in c("without_fma", "rounds_twice")) {
+    scope_fused_steps(machine)
+    for (out in read_fixture("glm"))
+      expect_glm_fixture(out, expected, near)
+  }
 
-  # where fma() rounds twice, the exponential is not the one that the
+  # where no steps round once, the exponential is not the one that the
   # vectors were written against, and the file is refused
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   expect_error(rws_read(fixture_path("glm")), "cannot be read exactly")
 })
 
@@ -726,13 +732,15 @@ test_that("matrix products are replayed with either rounding, a center, a scale 
     expect_products_fixture(out)
 
   # The steps of the product that %*% computed where the fixture was
-  # written are fused. A processor without FMA instructions computes them
-  # all the same, and where fma() rounds twice the product is refused, and
-  # with it the file.
-  scope_fused_steps("without_fma")
-  for (out in read_fixture("products"))
-    expect_products_fixture(out)
-  scope_fused_steps("rounds_twice")
+  # written are fused. They are computed all the same without FMA
+  # instructions, and where fma() rounds twice. Where no steps round once
+  # the product is refused, and with it the file.
+  for (machine in c("without_fma", "rounds_twice")) {
+    scope_fused_steps(machine)
+    for (out in read_fixture("products"))
+      expect_products_fixture(out)
+  }
+  scope_fused_steps("never_once")
   expect_error(rws_read(fixture_path("products")), "numbers in a form that cannot be read exactly")
 })
 

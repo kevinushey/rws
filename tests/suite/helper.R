@@ -569,12 +569,28 @@ computes_glm <- function() {
 
 # Computes the fused steps of a replay, until 'frame' ends, as on a
 # processor without FMA instructions ("without_fma"), as on one whose C
-# library's fma() rounds twice ("rounds_twice"), or as on one whose loops of
-# four steps round the other way ("four_otherwise").
-scope_fused_steps <- function(machine = c("without_fma", "rounds_twice", "four_otherwise"), frame = parent.frame()) {
-  value <- match(match.arg(machine), c("this", "without_fma", "rounds_twice", "four_otherwise")) - 1L
+# library's fma() rounds twice ("rounds_twice"), as on one whose loops of
+# four steps round the other way ("four_otherwise"), or as on one that has
+# no steps that round once ("never_once"), which refuses fused ones.
+fused_machines <- c("without_fma", "rounds_twice", "four_otherwise", "never_once")
+scope_fused_steps <- function(machine = fused_machines, frame = parent.frame()) {
+  value <- match(match.arg(machine, fused_machines), fused_machines)
   before <- .Call(rws:::r_rws_qr_test_machine, value)
   do.call(on.exit, list(call(".Call", rws:::r_rws_qr_test_machine, before), TRUE, FALSE), envir = frame)
+}
+
+# Whether arithmetic treats subnormals as zero.
+flushes_subnormals <- function() {
+  .Machine$double.xmin / 2 == 0
+}
+
+# Has it do so until 'frame' ends, as after a shared library that was linked
+# with -ffast-math is loaded. Valgrind does not follow that setting.
+scope_flushed_subnormals <- function(frame = parent.frame()) {
+  flush <- native_routines()$flush_subnormals
+  do.call(on.exit, list(call(".Call", flush, FALSE), TRUE, FALSE), envir = frame)
+  .Call(flush, TRUE)
+  skip_if_not(flushes_subnormals())
 }
 
 # Whether the fits of this session are computed by R's own BLAS, which

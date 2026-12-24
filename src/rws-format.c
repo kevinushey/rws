@@ -312,8 +312,8 @@ static void read_packing(rws_reader* r, rws_block* b)
     if (packing->exponent > RWS_MAX_GRID ||
         (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
-    if (packing->exponent != 0 && !rws_exact_division())
-      rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    if (packing->exponent != 0)
+      RWS_NEED_EXACT(r, rws_exact_division());
   } else if (packing->n_special > 1) {
     rws_corrupt("invalid packing");
   }

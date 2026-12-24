@@ -15,6 +15,10 @@
 #define R_NO_REMAP
 
 #include <locale.h>
+#include <stdint.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #include <Rinternals.h>
 #include <Rversion.h>
@@ -421,6 +425,24 @@ static SEXP c_setlocale(SEXP name)
   return Rf_ScalarLogical(setlocale(LC_CTYPE, CHAR(STRING_ELT(name, 0))) != NULL);
 }
 
+/* Has arithmetic on doubles treat subnormals as zero, or no longer. Does
+   nothing on a platform that it does not know. */
+static SEXP flush_subnormals(SEXP on)
+{
+#if defined(__SSE2__)
+  const unsigned int bits = 0x8040; /* flush to zero, and denormals are zero */
+  unsigned int kept = _mm_getcsr() & ~bits;
+  _mm_setcsr(Rf_asLogical(on) ? kept | bits : kept);
+#elif defined(__aarch64__) && defined(__GNUC__)
+  const uint64_t bit = UINT64_C(1) << 24;
+  uint64_t kept;
+  __asm__ __volatile__("mrs %0, fpcr" : "=r"(kept));
+  kept &= ~bit;
+  __asm__ __volatile__("msr fpcr, %0" : : "r"(Rf_asLogical(on) ? kept | bit : kept));
+#endif
+  return R_NilValue;
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
   { "changing_state", (DL_FUNC) &changing_state, 1 },
@@ -441,6 +463,7 @@ static const R_CallMethodDef call_methods[] = {
   { "database", (DL_FUNC) &database, 0 },
   { "database_listings", (DL_FUNC) &database_listings, 0 },
   { "c_setlocale", (DL_FUNC) &c_setlocale, 1 },
+  { "flush_subnormals", (DL_FUNC) &flush_subnormals, 1 },
   { NULL, NULL, 0 }
 };
 

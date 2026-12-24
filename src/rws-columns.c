@@ -464,14 +464,14 @@ size_t rws_encode_columns(
   return t.best < n ? t.best : 0;
 }
 
-static void validate(const rws_columns* cols, const transform* p, size_t count, unsigned width)
+static void validate(rws_reader* r, const rws_columns* cols, const transform* p, size_t count, unsigned width)
 {
   if (p->method > RADIX_DIFFERENCE || p->exponent > RWS_MAX_EXPONENT ||
       p->exceptions > count / 8 || (width == 4 && (p->exponent || p->exceptions)) ||
       (p->method == LINEAR) != (p->slope != 0))
     rws_corrupt("invalid column transform");
-  if (p->exponent && !rws_exact_division())
-    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  if (p->exponent)
+    RWS_NEED_EXACT(r, rws_exact_division());
 
   if (p->method == RADIX || p->method == RADIX_DELTA) {
     if (width != 4 || p->start || p->first || p->second)
@@ -565,7 +565,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   memcpy(&p.exceptions, r->work + 12, 4);
   size_t count = n / width;
   rws_columns* cols = r->histories.columns;
-  validate(cols, &p, count, width);
+  validate(r, cols, &p, count, width);
 
   size_t length = count * 4 + p.exceptions * 8;
   if (!rws_zstd_decompress(r->decoder, r->work + HEADER, bytes - HEADER, r->codes, length))

@@ -727,14 +727,16 @@ test_that("a processor without FMA instructions reads a fit whose steps were fus
   bytes <- rws_serialize(fit, "compact")
   expect_identical(replays(fit), c(1L, 1L))
 
-  scope_fused_steps("without_fma")
-  expect_true(same_bits(rws_unserialize(bytes), fit))
-  expect_identical(replays(fit), c(1L, 1L))
+  for (machine in c("without_fma", "rounds_twice")) {
+    scope_fused_steps(machine)
+    expect_true(same_bits(rws_unserialize(bytes), fit))
+    expect_identical(replays(fit), c(1L, 1L))
+  }
 
-  # Where fma() rounds twice, a fit whose steps were fused is refused, and
+  # Where no steps round once, a fit whose steps were fused is refused, and
   # a writer leaves its vectors as they are. R's own BLAS fuses them on
   # arm64.
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   read <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
   if (is.character(read)) {
     expect_match(read, "cannot be read exactly")
@@ -1121,15 +1123,17 @@ test_that("a reader runs the steps of a fit as the stream says they were rounded
   corrected(c(-2 * (1 + e), 8), c(as.raw(c(1, 1)), doubles(8)), flags = 18, scalars = c(1 + e, -2))
 })
 
-test_that("a fit vector whose steps were fused is refused where fma() rounds twice", {
+test_that("a fit vector whose steps were fused is refused where no steps round once", {
   skip_if_not(replays_qr())
   e <- 2^-52
   separate <- c(1 + 2 * e, 2.5 + 2 * e)
   fused <- c(1 + 3 * e, 2.5 + 2 * e)
   expect_fit_read(fused, flags = 1)
+  scope_fused_steps("rounds_twice")
+  expect_fit_read(fused, flags = 1)
 
   # no QR matrix is replayed in these streams, which would be refused first
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   expect_error(rws_unserialize(fit_stream(fused, flags = 1)), "cannot be read exactly")
   expect_fit_read(separate)
 })

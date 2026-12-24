@@ -1592,7 +1592,7 @@ test_that("a processor without FMA instructions writes and reads the same vector
   expect_true(same_fit(rws_unserialize(expected), fits))
 })
 
-test_that("a machine whose fused steps round twice computes no exponential", {
+test_that("a machine that has no steps that round once computes no exponential", {
   skip_if_not(computes_glm())
   # without the QR matrices, whose replay such a machine refuses first
   scope_envvars(compression_switches, RWS_QR = 0)
@@ -1601,6 +1601,11 @@ test_that("a machine whose fused steps round twice computes no exponential", {
   expect_identical(glm_records(fits)[c("fitted", "residuals")], c(fitted = 2, residuals = 2))
 
   scope_fused_steps("rounds_twice")
+  expect_true(computes_glm())
+  expect_identical(rws_serialize(fits, "compact"), written)
+  expect_true(same_fit(rws_unserialize(written), fits))
+
+  scope_fused_steps("never_once")
   expect_false(computes_glm())
   expect_error(rws_unserialize(written), "cannot be read exactly")
   refused <- tryCatch(rws_unserialize(written), error = identity)

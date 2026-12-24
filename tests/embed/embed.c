@@ -1552,8 +1552,10 @@ static SEXP note_refusal(SEXP condition, void* data)
 }
 
 /* Whether a read of 'bytes' during which an event handler sets the
-   rounding mode downward gives something other than 'x'. It may refuse
-   the arithmetic, which '*refused' then says, and nothing else. */
+   rounding mode downward gives something other than 'x', or leaves
+   another mode than the handler's. It may refuse the arithmetic where
+   that is not exact in any mode, which '*refused' then says, and nothing
+   else. */
 static int rounded_down_read_differs(SEXP x, SEXP bytes, int* refused)
 {
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
@@ -1575,10 +1577,9 @@ static int rounded_down_read_differs(SEXP x, SEXP bytes, int* refused)
 
 /* A replayed QR matrix is steps that round to nearest. Its 20 MB take a
    reader past a look, and a reader runs R's event handlers at every look.
-   One that changes the rounding mode leaves columns still to be replayed:
-   the reader can refuse them, and must not give other bits. A writer
-   runs nothing before the matrix is written; see begin_literal() in
-   src/rws-write.c. */
+   One that changes the rounding mode leaves columns still to be replayed,
+   for which the reader goes back to nearest. A writer runs nothing before
+   the matrix is written; see begin_literal() in src/rws-write.c. */
 static int qr_rounding_fails(void)
 {
   if (rounding_mode() != FE_TONEAREST)
@@ -1593,12 +1594,9 @@ static int qr_rounding_fails(void)
   ));
   SEXP bytes = PROTECT(rws_serialize(x, &compact));
   int failed = 0;
+  int replayed = header_features(bytes) >> 42 & 1;
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
-  /* The library replays where its own steps round as they should, which
-     it has no call to tell. A C library whose fma() rounds once is
-     enough for that; without one, the read below is of ordinary blocks. */
-  volatile double e = DBL_EPSILON;
-  if (fma(1 + e, 1 + e, e / 2) == 1 + 3 * e && !(header_features(bytes) >> 42 & 1)) {
+  if (!replayed) {
     printf("FAILED: a QR matrix was not replayed\n");
     failed = 1;
   }
@@ -1607,6 +1605,10 @@ static int qr_rounding_fails(void)
   int refused;
   if (rounded_down_read_differs(x, bytes, &refused)) {
     printf("FAILED: a change of rounding mode during a read changed a replayed QR matrix\n");
+    failed = 1;
+  }
+  if (replayed && refused) {
+    printf("FAILED: a QR matrix was refused after the rounding mode changed\n");
     failed = 1;
   }
 
@@ -1665,9 +1667,8 @@ static int product_rounding_fails(void)
     printf("FAILED: a change of rounding mode during a read changed a matrix product\n");
     failed = 1;
   }
-  /* the bands that were left are not computed with another rounding */
-  if (replayed && !refused) {
-    printf("FAILED: a matrix product was computed after the rounding mode changed\n");
+  if (replayed && refused) {
+    printf("FAILED: a matrix product was refused after the rounding mode changed\n");
     failed = 1;
   }
 
@@ -2012,7 +2013,9 @@ static R_xlen_t round_down(SEXP x)
 }
 
 /* Native code can change the rounding mode between saving and loading.
-   A reader can refuse a block but must never return different bits. */
+   A reader rounds to nearest all the same, and leaves the mode as it was.
+   Where arithmetic is not exact in any mode it can refuse a block, but
+   must never return different bits. */
 static int rounding_fails(void)
 {
   if (rounding_mode() != FE_TONEAREST || fesetround(FE_DOWNWARD))
@@ -2043,8 +2046,8 @@ static int rounding_fails(void)
   /* Ordinary decimals, grids, patches, scales, deltas, a linear column,
      the sum of two columns, a matrix less one recycled table and over
      another, coded steps and differences that come to zero, and whole
-     numbers that must retain positive zero. A reader may refuse the
-     decimals under directed rounding, but must read the last two. */
+     numbers that must retain positive zero. The last two need no exact
+     arithmetic. */
   uint64_t flags[] = {
     0, 1u << 15, 1u << 16, 1u << 21, 1u << 18, 1u << 24, 1u << 26,
     UINT64_C(1) << 32, UINT64_C(1) << 45, 0
@@ -2059,7 +2062,11 @@ static int rounding_fails(void)
   int failed = 0;
   for (R_xlen_t i = 0; i < XLENGTH(cases); i++) {
     SEXP x = VECTOR_ELT(cases, i);
-    int whole = i >= XLENGTH(cases) - 2;
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
+    int readable = 1;
+#else
+    int readable = i >= XLENGTH(cases) - 2;
+#endif
     SEXP bytes = PROTECT(rws_serialize(x, &compact));
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
     if ((header_features(bytes) & flags[i]) != flags[i]) {
@@ -2073,13 +2080,15 @@ static int rounding_fails(void)
       class_check refusal = { "rws_unsupported_error", 0, 0 };
       SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, check_class, &refusal));
       int caught = refusal.caught;
+      if (rounding_mode() != modes[j])
+        failed = 1;
       SEXP directed = PROTECT(rws_serialize(x, &compact));
       if (rounding_mode() != modes[j])
         failed = 1;
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
       SEXP out = PROTECT(read_under_rounding(directed));
-      if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && whole) ||
+      if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && readable) ||
           (caught && !refusal.inherited) || !R_compute_identical(x, out, compare_bits))
         failed = 1;
       UNPROTECT(3);

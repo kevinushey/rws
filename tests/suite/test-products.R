@@ -34,10 +34,10 @@ product_marker <- as.raw(c(239, rep(255, 8), 1))
 # that does not match its hash is another error, of another class.
 inexact <- "numbers in a form that cannot be read exactly"
 
-# Whether 'bytes' has a product whose steps are fused: a machine whose
-# fma() rounds twice refuses to compute those, and reads the others.
+# Whether 'bytes' has a product whose steps are fused: a machine that has
+# no steps that round once refuses to compute those, and reads the others.
 steps_fused <- function(bytes) {
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   tryCatch(
     {
       rws_unserialize(bytes)
@@ -629,10 +629,10 @@ test_that("a reader computes the steps of a product as the stream says they were
   expect_false(steps_fused(written$wide_twice))
   expect_true(steps_fused(written$wide_once))
 
-  # A processor without FMA instructions computes fused steps all the
-  # same, and one whose loop of four steps rounds otherwise takes one step
-  # at a time.
-  for (machine in c("this", "without_fma", "four_otherwise")) {
+  # Fused steps are computed all the same without FMA instructions, and
+  # where fma() rounds twice. A machine whose loop of four steps rounds
+  # otherwise takes one step at a time.
+  for (machine in c("this", "without_fma", "rounds_twice", "four_otherwise")) {
     if (machine != "this")
       scope_fused_steps(machine)
     expect_identical(rws_serialize(list(x, factor, twice), "compact"), written$twice)
@@ -645,10 +645,10 @@ test_that("a reader computes the steps of a product as the stream says they were
     expect_true(same_bits(rws_unserialize(written$wide_once)[[3L]], wide_once))
   }
 
-  # Where fma() rounds twice, only steps that round twice are replayed:
-  # a reader whose fma() is exact would compute other bits from fused ones
+  # Where no steps round once, only steps that round twice are replayed:
+  # a reader that has the others would compute other bits from fused ones
   # than this writer did.
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   expect_identical(qr_roundings(), c(twice = TRUE, once = FALSE))
   expect_identical(rws_serialize(list(x, factor, twice), "compact"), written$twice)
   expect_true(same_bits(rws_unserialize(written$twice)[[3L]], twice))

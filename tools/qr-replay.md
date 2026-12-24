@@ -175,15 +175,19 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
 - A loop must round as IEEE 754 says: a fused step with one rounding,
   the other with two. The writer and the reader check each of their own
   loops on a product that only exact arithmetic gets right. A reader
-  checks the one that the stream's flag names, and refuses the matrix
-  if it fails. A writer tries only the ways of rounding whose loops
-  pass, and does not write the layout if neither does, as with
-  fast-math. On x86-64 the fused loop is compiled for FMA instructions,
-  by GCC, clang and MSVC alike, and used where the processor has them,
-  which it asks at run time. Without them it uses a copy of musl's
-  `fma()`, not the C library's: mingw-w64's, which Rtools links, rounds
-  twice, and UCRT's gives +0 for a product that rounds to -0 plus +0,
-  which the check cannot see. The copy matched the FMA instruction on
+  checks the one that the stream's flag names. If it fails, other code
+  can have changed the rounding mode or have subnormals flushed to
+  zero, so the reader goes on in the default mode, puts the caller's
+  back at the end, and refuses the matrix only if the loop fails there
+  too. A writer tries only the ways of rounding whose loops pass, and
+  does not write the layout if neither does, as with fast-math. On
+  x86-64 the fused loop is compiled for FMA instructions, by GCC, clang
+  and MSVC alike, and used where the processor has them, which it asks
+  at run time. Without them it uses a copy of musl's `fma()`, not the C
+  library's: mingw-w64's, which Rtools links, rounds twice, and UCRT's
+  gives +0 for a product that rounds to -0 plus +0, which the check
+  cannot see. A build for another processor calls `fma()`, and uses the
+  copy if that fails the check. The copy matched the FMA instruction on
   2.5 billion triples on arm64, 1.5 billion on x86-64 Windows built by
   GCC, and 300 million each built by MSVC and clang-cl. It is about 40
   times slower: reading the matrix of a fit of a million rows and ten
