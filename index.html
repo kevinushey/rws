@@ -154,12 +154,27 @@
 <strong>Data R serialized itself:</strong> compiled code and some ALTREP vectors are read with R’s own <code>R_Unserialize()</code>. For an ALTREP vector, this can load the package that defines its class and call its methods.</li>
 </ul>
 <p><code>rws</code> assumes that you trust the packages you have installed. That doesn’t make an untrusted file safe: a workspace can also hold functions, promises and active bindings of its own. They don’t run while the file is being read, but can run as soon as you use them, or when you call a function that they mask. The file’s checksum detects accidental damage, not tampering.</p>
+<p>Use <code><a href="reference/rws_info.html">rws_info()</a></code> to check whether a file holds a workspace or a single object, and which versions of <code>rws</code> and R wrote it. It reads only the start of the file, so it restores no objects, loads no packages and runs no code.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fl">1</span>; <span class="va">y</span> <span class="op">&lt;-</span> <span class="st">"2"</span>; <span class="va">z</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="fl">3L</span><span class="op">)</span></span>
+<span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="fu"><a href="reference/rws_info.html">rws_info</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; List of 6</span></span>
+<span><span class="co">#&gt;  $ content    : chr "workspace"</span></span>
+<span><span class="co">#&gt;  $ format     : int 1</span></span>
+<span><span class="co">#&gt;  $ compressed : logi TRUE</span></span>
+<span><span class="co">#&gt;  $ rws_version:Classes 'package_version', 'numeric_version'  hidden list of 1</span></span>
+<span><span class="co">#&gt;   ..$ : int [1:3] 0 3 0</span></span>
+<span><span class="co">#&gt;  $ r_version  :Classes 'R_system_version', 'package_version', 'numeric_version'  hidden list of 1</span></span>
+<span><span class="co">#&gt;   ..$ : int [1:3] 4 6 1</span></span>
+<span><span class="co">#&gt;  $ encoding   : chr "UTF-8"</span></span></code></pre></div>
+<p>This doesn’t tell you whether the rest of the file is safe to load.</p>
 </div>
 <div class="section level2">
 <h2 id="benchmark">Benchmark<a class="anchor" aria-label="anchor" href="#benchmark"></a>
 </h2>
 <p>Consider the following R analysis, using the <a href="https://cran.r-project.org/package=nycflights13" class="external-link">nycflights13</a> dataset.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://forcats.tidyverse.org/" class="external-link">forcats</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
@@ -213,7 +228,7 @@
 <span>    .by <span class="op">=</span> <span class="va">forecast</span></span>
 <span>  <span class="op">)</span></span></code></pre></div>
 <p>Now, suppose you wanted to save this workspace, for use at a later date. We’ll compare the performance of <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> with <code><a href="reference/rws_save.html">rws_save()</a></code> and its various compression modes.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">measure</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">save</span>, <span class="va">load</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="op">)</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/on.exit.html" class="external-link">on.exit</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span>
@@ -274,7 +289,7 @@
 <p>By default, <code>rws</code> saved this workspace 33x faster than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code>, loaded it 25x faster, and wrote a file 9x smaller. With <code>compress = "compact"</code>, the file was 38x smaller.</p>
 <p>The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full benchmark</a> covers more workspaces, and also compares <code>rws</code> with <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <a href="https://cran.r-project.org/package=qs2" class="external-link">qs2</a>.</p>
 <p>These results were produced with:</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">hardware</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.html" class="external-link">system</a></span><span class="op">(</span><span class="st">"system_profiler SPHardwareDataType"</span>, intern <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/writeLines.html" class="external-link">writeLines</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
