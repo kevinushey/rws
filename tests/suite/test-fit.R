@@ -272,6 +272,14 @@ test_that("the elements of a fit come back in their places, wherever the vectors
   expect_identical(replays(nested), c(2L, 2L))
   expect_true(same_bits(rws_unserialize(rws_serialize(nested, "compact")), nested))
 
+  # each of which keeps the rows that it corrects
+  corrected <- fixture_fit_corrected()
+  nested <- append(corrected$plain, list(inner = corrected$weighted), after = match("qr", names(corrected$plain)))
+  expect_lt(match("inner", names(nested)), match("y", names(nested)))
+  expect_identical(replays(nested), c(2L, 2L))
+  expect_identical(corrections(nested), corrections(corrected$plain) + corrections(corrected$weighted))
+  expect_true(same_bits(rws_unserialize(rws_serialize(nested, "compact")), nested))
+
   # the same fit twice
   twice <- list(fit, fit)
   expect_identical(replays(twice), c(1L, 1L))
