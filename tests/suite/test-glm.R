@@ -924,7 +924,10 @@ test_that("a vector is computed whatever else has its data, unless that went out
     for (case in cases) {
       expect_identical(computed(case), expected)
       for (mode in modes) {
-        out <- rws_unserialize(rws_serialize(case, mode))[[2L]]
+        bytes <- with_and_without_glm(case, mode)
+        # nothing is left of the plan of a fit that computes nothing
+        expect_identical(identical(bytes$with, bytes$without), !any(expected > 0))
+        out <- rws_unserialize(bytes$with)[[2L]]
         expect_identical(lapply(out[parts], plain), data)
       }
     }

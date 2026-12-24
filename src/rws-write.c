@@ -2048,14 +2048,17 @@ static bool fit_written(rws_writer* w, SEXP x)
   return rws_table_get(&w->table, x, &id) || rws_table_get(&w->data_written, x, &id);
 }
 
+static bool attributes_hold_values(SEXP x);
+
 /* The vector that holds what a reader gets as the element 'x', if a replay
    can be computed from it: 'x', or the vector inside a wrapper that
    write_held() writes as that vector. lm.fit() names the columns of a
    pivoted matrix, which wraps it. NULL for any other element, and for a
    wrapper whose data have gone out: it is written as a reference to them.
    What else has the data does not matter if it is still to be written, as
-   it then refers to what went out of 'x'. Nothing here runs package
-   code. */
+   it then refers to what went out of 'x', unless attributes that can lead
+   back make write_held() keep the wrapper for that. Nothing here runs
+   package code. */
 static SEXP fit_source(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
 {
   if (x == NULL || (SEXPTYPE) TYPEOF(x) != type)
@@ -2066,6 +2069,8 @@ static SEXP fit_source(rws_writer* w, SEXP x, SEXPTYPE type, size_t n)
     data = R_altrep_data1(x);
     /* before is_wrapper(), which would ready the writer for package code */
     if (ALTREP(data) || !is_wrapper(w, x, type) || !plain_wrapper(x) || fit_written(w, data))
+      return NULL;
+    if (rws_maybe_shared(data) && rws_has_attributes(x) && !attributes_hold_values(x))
       return NULL;
   }
 
