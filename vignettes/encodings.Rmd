@@ -84,7 +84,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
-| Missing terms | — | yes | yes | `RWS_MISSING_TERMS` | 25, 58 |
+| Missing terms | — | yes | yes | `RWS_MISSING_TERMS` | 25, 56 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
@@ -116,7 +116,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
-| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51, 59 |
+| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51, 57 |
 | Computed vectors of glm fits | — | opt-in | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
@@ -610,7 +610,7 @@ linear models were most of what compact mode had left: the file went
 from 8.1 MB to 2.7 MB. BLAS libraries sum in different orders, which
 changes the last digits of the scalars, so the writer reads each scalar
 off the element that its step left. The few rows that a library rounds
-differently from the rest are stored as corrections (bit 59)
+differently from the rest are stored as corrections (bit 57)
 ([fit-replay.md](https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md)).
 
 **Computed vectors of glm fits** store four vectors of a `glm()` fit,

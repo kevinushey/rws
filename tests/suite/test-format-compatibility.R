@@ -36,8 +36,8 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     covered[i] <- covered[i] | bits
   }
   expect_identical(covered, known)
-  # the bits between are held for encodings still under review
-  expect_identical(sort(unname(feature_bits)), c(0:55, 58:59))
+  # a new feature takes the next bit, so that none are skipped
+  expect_identical(sort(unname(feature_bits)), seq_along(feature_bits) - 1L)
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
