@@ -35,6 +35,7 @@
 
 #include "rws-zstd.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "rws-zstd-symbols.h"
@@ -277,6 +278,143 @@ size_t rws_zstd_prefix(
     return 0;
 
   size_t size = ZSTD_compress2(ctx, dest, capacity, source, n);
+  return ZSTD_isError(size) ? 0 : size;
+}
+
+struct rws_zstd_matcher {
+  ZSTD_CCtx* ctx;
+  bool started;
+  bool wide;    /* its tables have room for a long prefix */
+  size_t moved; /* how far the text has since it started */
+  size_t starts;
+};
+
+rws_zstd_matcher* rws_zstd_matcher_create(void)
+{
+  return calloc(1, sizeof(rws_zstd_matcher));
+}
+
+void rws_zstd_matcher_free(rws_zstd_matcher* matcher)
+{
+  if (matcher != NULL)
+    ZSTD_freeCCtx(matcher->ctx);
+  free(matcher);
+}
+
+size_t rws_zstd_matcher_starts(const rws_zstd_matcher* matcher)
+{
+  return matcher == NULL ? 0 : matcher->starts;
+}
+
+/* Positions are 32 bits wide. Zstandard can renumber them in the middle of
+   a frame, but only does so after gigabytes. Start over well before that,
+   which indexes the prefix once more. */
+#ifndef RWS_MATCHER_MAX_POSITION
+# define RWS_MATCHER_MAX_POSITION ((size_t) 1 << 30)
+#endif
+
+void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance)
+{
+  if (matcher == NULL || !matcher->started)
+    return;
+
+  /* Count here and not where a block is matched: any amount of text can go
+     by with no match tried on it. */
+  matcher->moved += distance;
+  if (matcher->moved > RWS_MATCHER_MAX_POSITION) {
+    matcher->started = false;
+    return;
+  }
+
+  /* The tables hold positions relative to 'base', which is not in the
+     buffer. 'nextSrc' is set for each block, and there is no dictionary for
+     'dictBase' to be that of. */
+  ZSTD_window_t* window = &matcher->ctx->blockState.matchState.window;
+  window->base = ZSTD_wrappedPtrSub(window->base, (ptrdiff_t) distance);
+}
+
+static bool start_matcher(rws_zstd_matcher* matcher, const uint8_t* bytes, size_t length, bool wide)
+{
+  /* a new context numbers positions from the start */
+  ZSTD_freeCCtx(matcher->ctx);
+  matcher->started = false;
+  matcher->ctx = ZSTD_createCCtx();
+  ZSTD_CCtx* ctx = matcher->ctx;
+
+  /* Level 6 looks at eight places for each match, in tables that lose text
+     from far back. Now that they are filled once, twice of each is worth
+     its time: see tools/text-prefixes.md.
+
+     The size is not that of a block, for which Zstandard would choose a
+     window that does not reach past it. The stable buffers are for it not
+     to allocate its own. */
+  if (ctx == NULL ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, 6)) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_windowLog, 22)) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_searchLog, 4)) ||
+      (wide && ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_hashLog, 21))) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_stableInBuffer, 1)) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_stableOutBuffer, 1)) ||
+      ZSTD_isError(ZSTD_CCtx_init_compressStream2(ctx, ZSTD_e_end, (size_t) 1 << 22)) ||
+      ctx->appliedParams.useRowMatchFinder != ZSTD_ps_enable)
+    return false;
+
+  ZSTD_MatchState_t* ms = &ctx->blockState.matchState;
+  ZSTD_window_update(&ms->window, bytes, length, 0);
+  ms->nextToUpdate = ms->window.dictLimit;
+  matcher->started = true;
+  matcher->wide = wide;
+  matcher->moved = 0;
+  matcher->starts++;
+  return true;
+}
+
+/*
+ * What rws_zstd_prefix() does in one call, by the steps that Zstandard takes
+ * in it, but for a deeper search in tables that are those the last block left.
+ * Loading the prefix into empty ones took most of the time: a block of
+ * 256 KiB came with 2 MiB to load.
+ */
+size_t rws_zstd_match(
+  rws_zstd_matcher* matcher,
+  const uint8_t* bytes,
+  size_t length,
+  size_t n,
+  void* dest,
+  size_t capacity
+)
+{
+  if (!raw_prefix(bytes, length))
+    return 0;
+
+  bool wide = length > 1048576;
+  if ((!matcher->started || (wide && !matcher->wide)) &&
+      !start_matcher(matcher, bytes, length, wide || matcher->wide))
+    return 0;
+
+  /* Take in blocks that were passed over since the last call. */
+  ZSTD_CCtx* ctx = matcher->ctx;
+  ZSTD_MatchState_t* ms = &ctx->blockState.matchState;
+  const BYTE* block = bytes + length;
+  ms->window.nextSrc = block;
+
+  /* A reader has no more than the prefix. Nothing before it can match,
+     though the tables still name it. */
+  U32 lowest = (U32) (bytes - ms->window.base);
+  ms->window.lowLimit = lowest;
+  ms->window.dictLimit = lowest;
+  if (ms->nextToUpdate < lowest)
+    ms->nextToUpdate = lowest;
+  ZSTD_row_update(ms, block);
+
+  /* The frame starts as any other does. */
+  ZSTD_reset_compressedBlockState(ctx->blockState.prevCBlock);
+  ctx->stage = ZSTDcs_init;
+  ctx->isFirstBlock = 1;
+  ctx->pledgedSrcSizePlusOne = n + 1;
+  ctx->consumedSrcSize = 0;
+  ctx->producedCSize = 0;
+  size_t size = ZSTD_compressEnd_public(ctx, dest, capacity, block, n);
   return ZSTD_isError(size) ? 0 : size;
 }
 

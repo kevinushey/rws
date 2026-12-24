@@ -1072,7 +1072,7 @@ void rws_writer_close(rws_writer* w)
   rws_table_free(&w->fit_sources);
   rws_free_kept_qr(&w->kept_qr);
   rws_free_kept_qr(&w->kept_aside);
-  free(w->prefix.bytes);
+  rws_free_text(&w->text);
   free(w->output);
   free(w->borrowed);
 

@@ -12,7 +12,9 @@ the ordinary frame, or string planes or hexadecimal keys save at least
 a sixteenth. This can miss a smaller independent frame. The higher bar
 for a prefix keeps the trial on `Lahman::Batting$playerID`, where the
 prefix saved 10% on the second block of labels and the independent
-frame saved another 1,278 bytes (#494).
+frame saved another 1,278 bytes (#494). The blocks after one that a prefix
+has won can go without either frame: see
+[Passing over the other frames](text-prefixes.md#passing-over-the-other-frames).
 
 The upper limit matters when [record streams](records.md) already
 compress the numeric fields. With 50,000 records containing decimal

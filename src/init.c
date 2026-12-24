@@ -797,6 +797,9 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "plain_trials", (double) stats.plain_trials },
     { "whole_trials", (double) stats.whole_trials },
     { "text_trials", (double) stats.text_trials },
+    { "prefix_trials", (double) stats.prefix_trials },
+    { "ordinary_trials", (double) stats.ordinary_trials },
+    { "matcher_starts", (double) stats.matcher_starts },
     { "decimal_conversions", (double) stats.decimal_conversions },
     { "context_allowance", (double) stats.context_allowance },
     { "dominant_bytes", stats.values[RWS_STAT_dominant_bytes] },
@@ -904,6 +907,54 @@ static SEXP r_rws_hash_seed(SEXP seed)
   if (TYPEOF(seed) != RAWSXP || XLENGTH(seed) != (R_xlen_t) sizeof(rws_hash_seed))
     Rf_error("'seed' must be NULL or eight bytes");
   memcpy(&rws_hash_seed, RAW(seed), sizeof(rws_hash_seed));
+  return result;
+}
+
+/* The size of a frame of 'block' with a copy of itself as its prefix, or NA
+   if that does not give the block back. */
+static double match_copy(rws_text_history* text, rws_zstd_decoder* decoder, SEXP block, uint8_t* frame, uint8_t* decoded)
+{
+  const uint8_t* data = RAW(block);
+  size_t n = (size_t) XLENGTH(block);
+  rws_end_text(text);
+  rws_keep_text(text, data, n);
+  rws_keep_text(text, data, n);
+
+  size_t size = rws_match_text(text, n, n, frame, n);
+  bool same = size != 0 && rws_zstd_unprefix(decoder, frame, size, data, n, decoded, n) && memcmp(decoded, data, n) == 0;
+  return same ? (double) size : NA_REAL;
+}
+
+/*
+ * What match_copy() gives before and after 'count' more copies of 'block'
+ * that each start a text of their own, so that no prefix is tried on them.
+ * A writer has to be given gigabytes for as many.
+ */
+static SEXP r_rws_match_after(SEXP block, SEXP count)
+{
+  if (TYPEOF(block) != RAWSXP || XLENGTH(block) < (R_xlen_t) RWS_PREFIX_MIN_SIZE || XLENGTH(block) > RWS_BLOCK_SIZE)
+    Rf_error("'block' must be the bytes of a block of text");
+
+  size_t n = (size_t) XLENGTH(block);
+  double copies = Rf_asReal(count);
+  uint8_t* frame = (uint8_t*) R_alloc(n, 1);
+  uint8_t* decoded = (uint8_t*) R_alloc(n, 1);
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, 2));
+  rws_text_history text = { 0 };
+  rws_zstd_decoder* decoder = rws_zstd_decoder_create();
+  if (decoder == NULL)
+    Rf_error("cannot allocate a decoder");
+
+  REAL(result)[0] = match_copy(&text, decoder, block, frame, decoded);
+  for (double i = 0; i < copies; i++) {
+    rws_end_text(&text);
+    rws_keep_text(&text, RAW(block), n);
+  }
+  REAL(result)[1] = match_copy(&text, decoder, block, frame, decoded);
+
+  rws_free_text(&text);
+  rws_zstd_decoder_free(decoder);
+  UNPROTECT(1);
   return result;
 }
 
@@ -1101,6 +1152,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
   { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
+  { "r_rws_match_after", (DL_FUNC) &r_rws_match_after, 2 },
   { NULL, NULL, 0 }
 };
 

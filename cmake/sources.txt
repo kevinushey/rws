@@ -22,6 +22,7 @@ src/rws-qr.c
 src/rws-read.c
 src/rws-rows.c
 src/rws-table.c
+src/rws-text.c
 src/rws-timestamps.c
 src/rws-wrappers.c
 src/rws-write.c

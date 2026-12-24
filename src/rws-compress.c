@@ -1355,7 +1355,7 @@ static size_t compress_aligned(
 static void pass_prefix_run(rws_writer* w, bool unfiltered)
 {
   if (unfiltered)
-    w->prefix.size = 0;
+    rws_end_text(&w->text);
 }
 
 /* Keep the smaller of an inner stream and its Zstandard frame,
@@ -1613,44 +1613,73 @@ size_t rws_string_planes(
   return rws_zstd_compress(space->encoder, planes, n, dest + 1, n - 1);
 }
 
-/* Text trials only run on byte blocks. Keep the prefix even when an
-   independent frame wins, so the next block can refer to it. */
+/* What came of matching a block against the text before it. */
+typedef struct prefix_trial {
+  uint32_t length;    /* of that text */
+  bool tried;
+  bool suffices;      /* no other frame needs trying */
+  rws_encoding found; /* its size is zero if there is none */
+} prefix_trial;
+
+/* The frame goes in the first buffer, which the ordinary encoding of a
+   block of bytes leaves alone: it has no packed candidate. */
+static void match_prefix(block_search* search, prefix_trial* prefix)
+{
+  uint8_t* buffer = search->writer->workspace.first;
+  size_t n = search->n;
+  prefix->tried = true;
+  if (search->stats != NULL)
+    search->stats->prefix_trials++;
+
+  size_t header = sizeof(prefix->length);
+  size_t size = rws_match_text(&search->writer->text, prefix->length, n, buffer + header, n - header);
+  if (search->stats != NULL)
+    search->stats->matcher_starts = rws_zstd_matcher_starts(search->writer->text.matcher);
+  if (size == 0)
+    return;
+
+  /* A reader can have extra bytes from a direct raw block, which
+     looks the same as text on disk. Name the exact suffix used. */
+  memcpy(buffer, &prefix->length, header);
+  prefix->found = (rws_encoding) { buffer, header + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
+}
+
+/* Add a block to the text, even if it is then encoded without a prefix, so
+   that the next can refer to it. After a block that a prefix won, start with
+   a prefix. */
+static prefix_trial start_text_block(block_search* search)
+{
+  rws_text_history* text = &search->writer->text;
+  size_t n = search->n;
+  prefix_trial prefix = { 0 };
+  prefix.length = (uint32_t) text->size;
+  rws_keep_text(text, search->data, n);
+
+  if (rws_text_goes_on(text)) {
+    match_prefix(search, &prefix);
+    prefix.suffices = prefix.found.size != 0 && rws_text_matches_as_before(text, n, prefix.found.size);
+  }
+  return prefix;
+}
+
+/* Text trials only run on byte blocks. 'best' is the ordinary encoding, or
+   that with a prefix if it suffices. */
 static rws_encoding try_text_encodings(
   block_search* search,
   rws_encoding best,
   bool eligible,
-  bool text
+  prefix_trial* prefix
 ) {
   rws_writer* w = search->writer;
   rws_block_workspace* space = &w->workspace;
-  uint8_t* buffer = space->first;
   const uint8_t* data = search->data;
   size_t n = search->n;
   size_t ordinary_size = best.size;
 
-  if (text) {
-    if (w->prefix.size) {
-      /* A width-one block has no packed candidate in the first buffer. */
-      uint32_t length = (uint32_t) w->prefix.size;
-      size_t size = rws_zstd_prefix(
-        space->encoder,
-        data,
-        n,
-        rws_prefix_suffix(&w->prefix, length, (uint8_t*) space->codes),
-        length,
-        buffer + sizeof(length),
-        n - sizeof(length)
-      );
-      if (size) {
-        /* A reader can have extra bytes from a direct raw block, which
-           looks the same as text on disk. Name the exact suffix used. */
-        memcpy(buffer, &length, sizeof(length));
-        rws_encoding candidate = { buffer, sizeof(length) + size, RWS_CODEC_PREFIX, RWS_FILTER_NONE };
-        consider(&best, &candidate, n, NULL);
-      }
-    }
-    rws_keep_prefix(&w->prefix, data, n);
-  }
+  if (!prefix->tried && prefix->length != 0 && rws_text_may_match(&w->text, prefix->length, n, ordinary_size))
+    match_prefix(search, prefix);
+  if (prefix->found.size != 0)
+    consider(&best, &prefix->found, n, NULL);
 
   /* Transpose the whole block, headers and all, when most bytes
      belong to literals of the same width. Their starting offset only
@@ -1684,7 +1713,7 @@ static rws_encoding try_text_encodings(
      Require an eighth from a prefix or a sixteenth from a specialized
      string layout to skip it. */
   size_t margin = best.codec == RWS_CODEC_PREFIX ? 8 : 16;
-  if (eligible && w->policy.text_zstd && best.size * margin > ordinary_size * (margin - 1)) {
+  if (!prefix->suffices && eligible && w->policy.text_zstd && best.size * margin > ordinary_size * (margin - 1)) {
     uint8_t* dest = spare_block(space, &best);
     if (search->stats != NULL)
       search->stats->text_trials++;
@@ -1699,6 +1728,12 @@ static rws_encoding try_text_encodings(
         consider(&best, &candidate, n, NULL);
     }
   }
+
+  bool won = best.codec == RWS_CODEC_PREFIX;
+  if (prefix->tried && !prefix->suffices)
+    rws_text_compared(&w->text, n, won ? best.size : ordinary_size, won);
+  else if (prefix->suffices && !won)
+    rws_forget_win(&w->text);
   return best;
 }
 
@@ -1726,9 +1761,20 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
     plain.size = rws_zstd_compress(space->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
-  rws_encoding ordinary = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
+  prefix_trial prefix = { 0 };
+  if (text)
+    prefix = start_text_block(search);
+
+  rws_encoding ordinary;
+  if (prefix.suffices) {
+    ordinary = prefix.found;
+  } else {
+    ordinary = use_plain ? plain : encode_block(w, stats, data, n, width, trial, follow, plan, &plain);
+    if (text && stats != NULL)
+      stats->ordinary_trials++;
+  }
   if (width == 1)
-    ordinary = try_text_encodings(search, ordinary, eligible, text);
+    ordinary = try_text_encodings(search, ordinary, eligible, &prefix);
   choose_block(search, ordinary, plan);
 
   if (follow && !packed_like_trial(trial, &search->best, best_size(search))) {
@@ -2339,8 +2385,11 @@ static size_t process_block(
     if (bytes < best_size(&search)) {
       w->versions |= rws_block_version(&gathered, NULL);
       if (stats != NULL) {
-        /* The competing text trial ran after the record snapshot. */
+        /* The competing text trials ran after the record snapshot. */
         w->records->stats.text_trials = stats->text_trials;
+        w->records->stats.prefix_trials = stats->prefix_trials;
+        w->records->stats.ordinary_trials = stats->ordinary_trials;
+        w->records->stats.matcher_starts = stats->matcher_starts;
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
       }
@@ -2349,6 +2398,8 @@ static size_t process_block(
       rws_writer_write(w, gathered.data, gathered.size);
       if (passes)
         pass_prefix_run(w, gathered.filter == RWS_FILTER_NONE);
+      else
+        rws_forget_win(&w->text);
       return bytes;
     }
   }

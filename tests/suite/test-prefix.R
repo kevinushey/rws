@@ -364,7 +364,7 @@ test_that("compact tries independent level 6 only after weak text savings", {
 
 test_that("a tied independent frame needs no prefix history", {
   scope_envvars(compression_switches)
-  set.seed(112)
+  set.seed(320)
   a <- paste(sample(letters, 2^18, TRUE), collapse = "")
   b <- paste(sample(letters[1:4], 12000L, TRUE), collapse = "")
   x <- paste0(a, b)
@@ -374,7 +374,7 @@ test_that("a tied independent frame needs no prefix history", {
   Sys.unsetenv("RWS_TEXT_PREFIX")
   Sys.setenv(RWS_TEXT_ZSTD = 0)
   prefix <- rws_serialize(x, "compact")
-  # With the bundled Zstandard, the second block takes 3,763 bytes
+  # With the bundled Zstandard, the second block takes 3,754 bytes
   # either way. Other versions can choose different matches.
   plain <- written_blocks(independent)
   matched <- written_blocks(prefix)
@@ -386,4 +386,242 @@ test_that("a tied independent frame needs no prefix history", {
     "tied text frames"
   )
   expect_true(identical(bytes, independent))
+})
+
+# Text of 'blocks' blocks, in which nothing repeats.
+random_text <- function(blocks, alphabet = c(letters, LETTERS, 0:9)) {
+  paste(sample(alphabet, blocks * 2^18, TRUE), collapse = "")
+}
+
+# Words that are too many to all be in one block, so that a prefix helps.
+random_prose <- function(blocks) {
+  words <- vapply(1:50000, function(i) paste(sample(letters, 7L), collapse = ""), "")
+  substr(paste(sample(words, ceiling(blocks * 2^15), TRUE), collapse = " "), 1, blocks * 2^18)
+}
+
+test_that("strings with nothing in common take a few prefix trials and not one for each block", {
+  scope_envvars(compression_switches)
+  trials <- function(x) compact_trials(x)[["prefix_trials"]]
+  set.seed(673)
+
+  # The second block loses, and so do the tenth and the 26th. The next
+  # would be the 58th.
+  text <- random_text(40)
+  expect_identical(trials(text), 3)
+  expect_identical(rws_unserialize(rws_serialize(text, "compact")), text)
+
+  # In prose each block after the first gets a prefix. The bytes ahead of the
+  # string are in a short block of their own.
+  prose <- random_prose(6)
+  blocks <- written_blocks(rws_serialize(prose, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^17], c(1L, 3L, 3L, 3L, 3L, 3L))
+  expect_identical(trials(prose), 5)
+})
+
+test_that("a block that repeats earlier text gets a prefix soon after one that lost", {
+  scope_envvars(compression_switches)
+  trials <- function(x) compact_trials(x)[["prefix_trials"]]
+  set.seed(673)
+  text <- random_text(5)
+  before <- substr(text, 1, 4 * 2^18)
+  expect_identical(trials(text), 1)
+
+  # An eighth of the last block is from the third. It compresses no better by
+  # itself, so only the repeat can give it away. The tables of level 6 can
+  # lose text from much further back than that.
+  repeated <- substr(text, 2 * 2^18 + 1000, 2 * 2^18 + 999 + 2^15)
+  x <- paste0(before, substr(text, 4 * 2^18 + 1, 5 * 2^18 - 2^17 - nchar(repeated)), repeated, random_text(0.5))
+  expect_identical(trials(x), 2)
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size == 2^18], c(1L, 1L, 1L, 1L, 3L))
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+})
+
+test_that("a block of another kind of text is tried soon after one that lost", {
+  scope_envvars(compression_switches)
+  set.seed(673)
+  x <- paste0(random_text(4), random_text(1, c("A", "C", "G", "T")))
+  expect_identical(compact_trials(x)[["prefix_trials"]], 2)
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+})
+
+test_that("a short block that loses says little of the full blocks after it", {
+  scope_envvars(compression_switches)
+  set.seed(673)
+  text <- random_prose(6)
+
+  # Other words that compress as well, so that nothing else gives away that
+  # the text goes on as it was. They speak for less than the next block.
+  x <- list(substr(text, 1, 2 * 2^18), random_prose(1 / 16), substr(text, 2 * 2^18 + 1, 6 * 2^18))
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 1L, 3L, 3L, 3L, 3L))
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+})
+
+test_that("a block after one that a prefix won takes no other trial while the text goes on", {
+  scope_envvars(compression_switches)
+  trials <- function(x) unname(compact_trials(x)[c("prefix_trials", "ordinary_trials", "text_trials")])
+  set.seed(673)
+
+  # The second block is compared with its ordinary encoding, and so is the
+  # tenth. Those between only take a prefix. Level 6 without one is for the
+  # first, since a prefix saves enough on the others.
+  prose <- random_prose(11)
+  expect_identical(trials(prose), c(10, 3, 1))
+  blocks <- written_blocks(rws_serialize(prose, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^17], rep(c(1L, 3L), c(1L, 10L)))
+  expect_identical(rws_unserialize(rws_serialize(prose, "compact")), prose)
+
+  # Letters that no prefix helps with take the other trials at once.
+  x <- paste0(substr(prose, 1, 3 * 2^18), random_text(2, letters))
+  expect_identical(trials(x), c(3, 4, 3))
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+
+  # A frame of noise does not fit, and then a prefix does not do.
+  noise <- as.raw(sample.int(255L, 2^18, replace = TRUE))
+  x <- rawToChar(c(charToRaw(substr(prose, 1, 2 * 2^18)), noise, noise))
+  Encoding(x) <- "bytes"
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$method[blocks$size == 2^18], c(1L, 3L, 0L, 3L))
+  expect_identical(trials(x)[1:2], c(3, 4))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # The last of the text is written once the integers have been measured,
+  # which has no say in it.
+  rows <- 6000L
+  starts <- seq(1, by = 100, length.out = rows)
+  steps <- sample(20L)
+  states <- Reduce(function(from, stay) if (stay) from else steps[from], runif(rows - 1L) < 0.3, 1L, accumulate = TRUE)
+  x <- data.frame(text = substring(prose, starts, starts + 99), state = states, stringsAsFactors = FALSE)
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 3L))
+  expect_identical(trials(x)[1:2], c(2, 2))
+})
+
+test_that("the match tables outlast the blocks that they are used for", {
+  scope_envvars(compression_switches)
+  starts <- function(x) compact_trials(x)[["matcher_starts"]]
+  set.seed(673)
+
+  # Only a prefix of more than 1 MiB needs tables of another size, and moving
+  # the text, which happens from the 17th block on, keeps them.
+  prose <- random_prose(20)
+  expect_identical(starts(substr(prose, 1, 4 * 2^18)), 1)
+  expect_identical(starts(prose), 2)
+  expect_identical(starts("text"), 0)
+})
+
+test_that("strings with a layout of their own are still tried in it after a prefix has won", {
+  scope_envvars(compression_switches)
+  set.seed(673)
+
+  # The second block repeats a little of the first, which leaves its prefix
+  # frame larger for its size than one of the keys would be.
+  text <- random_text(1, letters)
+  text <- paste0(text, substr(text, 1, 2^14), random_text(15 / 16, letters))
+  layouts <- function(keys) {
+    x <- list(text, keys)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    blocks <- written_blocks(bytes)
+    unique(blocks$method[blocks$size > 2^17][-1])
+  }
+  trials <- function(x) unname(compact_trials(x)[c("prefix_trials", "ordinary_trials")])
+  expect_identical(layouts(hex_keys(20000L)), c(3L, 6L))
+  expect_identical(trials(list(text, hex_keys(20000L))), c(3, 4))
+
+  # In planes, the digits that count up take next to nothing.
+  counted <- paste0(sprintf("%06d", 1:40000), replicate(40000, paste(sample(LETTERS, 10L), collapse = "")))
+  expect_identical(layouts(counted), c(3L, 5L))
+
+  # Records come after all of these, and leave the counts of trials alone.
+  x <- list(text, random_text(1 / 4, letters), as.list(seq_len(2000)))
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L))
+  expect_identical(trials(x), c(2, 2))
+
+  # The block after them is compared, though a prefix does as well on it.
+  x[[4L]] <- paste0(substr(text, 1, 2^14), random_text(15 / 16, letters))
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L, 3L))
+  expect_identical(trials(x), c(3, 3))
+})
+
+test_that("no number of losses puts the next trial of a prefix off for more than 64 blocks", {
+  scope_envvars(compression_switches)
+  set.seed(673)
+
+  # Only the end of each string has text before it. It is a 64th of a full
+  # block, so that each comes 65 of its own size after the last.
+  x <- replicate(8L, random_text(1 + 1 / 64))
+  expect_identical(compact_trials(as.list(x))[["prefix_trials"]], 8)
+})
+
+test_that("a string of one block brings the next trial of a prefix closer", {
+  scope_envvars(compression_switches)
+  trials <- function(x) compact_trials(x)[["prefix_trials"]]
+  set.seed(673)
+
+  # The second block loses, which speaks for the ninth and not the tenth.
+  # There is nothing to try on the first of a string.
+  x <- c(random_text(2), replicate(6L, random_text(1)), random_text(2))
+  expect_identical(trials(as.list(x)), 2)
+  expect_identical(trials(as.list(x[-2L])), 1)
+})
+
+test_that("a prefix reaches back two MiB and no further once the writer has moved its text", {
+  scope_compression_test()
+  set.seed(673)
+  Sys.setenv(RWS_TEXT_PREFIX = 1)
+
+  # The writer has room for 16 blocks. The 18th repeats the one eight blocks
+  # back, and in 'far' the one nine back. The next can copy the 18th.
+  pieces <- replicate(17L, random_text(1))
+  x <- paste0(pieces[c(1:17, 10, 10)], collapse = "")
+  far <- paste0(pieces[c(1:17, 9, 9)], collapse = "")
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  full <- blocks[blocks$size == 2^18, ]
+  expect_identical(full$method[18:19], c(3L, 3L))
+  expect_true(all(full$written[18:19] < 4096))
+  expect_identical(readBin(bytes[full$payload[18] + 0:3], integer(), 1L), 2097152L)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_serialized_as_written(x, "compact")
+
+  bytes <- rws_serialize(far, "compact")
+  blocks <- written_blocks(bytes)
+  full <- blocks[blocks$size == 2^18, ]
+  expect_true(full$written[18] > 2^17)
+  expect_true(full$written[19] < 4096)
+  expect_identical(rws_unserialize(bytes), far)
+})
+
+test_that("part of a block can repeat text from eight blocks back", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+
+  # Level 6 as it is loses text from so far back, here all of it.
+  text <- random_text(8)
+  last <- random_text(1)
+  substr(last, 98304, 98303 + 2^15) <- substr(text, 1000, 999 + 2^15)
+  x <- paste0(text, last)
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  full <- blocks[blocks$size > 2^17, ]
+  expect_identical(full$method[9], 3L)
+  expect_lt(full$written[9], full$written[1] - 2^14)
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a prefix can be tried after any amount of text that none was tried on", {
+  skip_if(under_valgrind(), "too slow")
+  set.seed(673)
+
+  # The tables hold positions of 32 bits. A string that fills a block of its
+  # own is not tried, and enough of them take the text past 4 GiB.
+  block <- as.raw(sample(97:122, 2^18, TRUE))
+  sizes <- .Call(rws:::r_rws_match_after, block, 2^14 + 8)
+  expect_identical(sizes[2], sizes[1])
+  expect_lt(sizes[1], 4096)
 })
