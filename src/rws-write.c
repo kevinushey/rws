@@ -1844,6 +1844,13 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
   text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   plain.fast = true;
   plain.deltas = ordered_references(w, strings, n);
+  /* Dates in the order of an earlier column match its text. */
+  rws_prefix window = { NULL, 0, 0 };
+  if (w->policy.try_prefix) {
+    window.bytes = rws_writer_scratch(w, RWS_PREFIX_SIZE);
+    start_window(w, &window);
+    plain.window = &window;
+  }
   if (w->policy.try_string_planes)
     plain.stride = 11;
 

@@ -120,6 +120,22 @@ test_that("dates that cost more than string deltas stay as they are", {
   expect_identical(rws_unserialize(bytes), value)
 })
 
+test_that("dates in the order of an earlier column match its text", {
+  scope_envvars(compression_switches)
+  set.seed(649)
+  days <- unique(fixture_dates())
+  days <- days[!is.na(days) & nzchar(days)]
+  years <- days[order(substr(days, 1, 4), sample(length(days)))]
+  # The extra strings keep the first two in the ordinary format. The third
+  # then takes few bytes as references in the order of the second, but not
+  # as years and days.
+  value <- list(c(days, "other"), c(years, "other"), years)
+  bytes <- rws_serialize(value, "compact")
+  expect_identical(rws_unserialize(bytes), value)
+  Sys.setenv(RWS_DATES = 0)
+  expect_identical(bytes, rws_serialize(value, "compact"))
+})
+
 test_that("later references to dates stay cheap", {
   scope_envvars(compression_switches)
   x <- fixture_dates()
