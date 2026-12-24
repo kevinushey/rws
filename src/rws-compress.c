@@ -1898,7 +1898,9 @@ static void try_local_filters(block_search* search)
   block_trial* trial = search->trial;
   const rws_packing* plan = search->plan;
 
-  if (w->policy.try_scales && width == 8 && !plan && !search->have_alternative) {
+  /* The digits alone take more than two bits per value where the values
+     have use for a scale each. */
+  if (w->policy.try_scales && width == 8 && !plan && !search->have_alternative && best_size(search) > n / 32) {
     uint8_t* dest = candidate_buffer(search);
     size_t size = rws_encode_scales(space, data, n, dest);
     consider_filter(search, dest, size, RWS_FILTER_SCALES8, trial);
@@ -1943,13 +1945,14 @@ static void try_prediction_filters(block_search* search)
   unsigned column = width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8;
   if (w->prediction.key_rows) {
     trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_prediction(w, data, n, width, search->best.size, buffers.block, buffers.frame);
+    size_t current = search->best.size, budget = best_size(search);
+    size_t size = rws_encode_prediction(w, data, n, width, current, budget, buffers.block, buffers.frame);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     consider_filter(search, buffers.block, size, filter, NULL);
   }
   if (w->prediction.column_rows) {
     trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_columns(w, data, n, width, buffers.block, buffers.frame);
+    size_t size = rws_encode_columns(w, data, n, width, best_size(search), buffers.block, buffers.frame);
     consider_filter(search, buffers.block, size, column, NULL);
   }
   if (w->prediction.derived_rows) {
@@ -1967,7 +1970,7 @@ static void try_prediction_filters(block_search* search)
 
   if (w->policy.try_ordered) {
     trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_ordered(w, data, n, buffers.block, buffers.frame);
+    size_t size = rws_encode_ordered(w, data, n, best_size(search), buffers.block, buffers.frame);
     consider_filter(search, buffers.block, size, RWS_FILTER_PREDICT8, search->trial);
   }
 
@@ -2460,8 +2463,43 @@ void rws_compress_buffer(rws_writer* w, unsigned width)
   }
 }
 
-/* Use the same block trials when measuring a payload as when writing it.
-   A trial can run while the previous metadata block is still buffered. */
+/* The blocks from '*offset' on, up to all or to more than 'limit' bytes when
+   measuring. Use the same block trials when measuring a payload as when
+   writing it. A trial can run while the previous metadata block is still
+   buffered. */
+static size_t process_blocks(
+  rws_writer* w,
+  const uint8_t* bytes,
+  size_t n,
+  unsigned width,
+  block_target target,
+  size_t limit,
+  size_t* offset
+) {
+  size_t total = 0;
+  block_trial trial = { 0 };
+  while (*offset < n) {
+    size_t at = *offset;
+    size_t size = n - at < RWS_BLOCK_SIZE ? n - at : RWS_BLOCK_SIZE;
+    *offset += RWS_BLOCK_SIZE;
+
+    /* the last full block has none to hand a trial on to, and is spared
+       sampling itself for the next; many a vector is a single block */
+    trial.lost.final = n - at < 2 * RWS_BLOCK_SIZE;
+
+    if (w->prediction.key_rows || w->prediction.column_rows || w->prediction.derived_rows)
+      w->prediction.start = at / width;
+
+    /* a last block that is shorter is tried every way: its size says
+       nothing next to that of the others */
+    block_trial* current = size == RWS_BLOCK_SIZE ? &trial : NULL;
+    total += process_block(w, bytes + at, size, width, current, target);
+    if (target == MEASURE_PAYLOAD && total > limit)
+      break;
+  }
+  return total;
+}
+
 static size_t process_payload(
   rws_writer* w,
   const void* data,
@@ -2470,27 +2508,8 @@ static size_t process_payload(
   block_target target,
   size_t limit
 ) {
-  size_t total = 0;
-  const uint8_t* bytes = data;
-  block_trial trial = { 0 };
-  for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE) {
-    size_t size = n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE;
-
-    /* the last full block has none to hand a trial on to, and is spared
-       sampling itself for the next; many a vector is a single block */
-    trial.lost.final = n - offset < 2 * RWS_BLOCK_SIZE;
-
-    if (w->prediction.key_rows || w->prediction.column_rows || w->prediction.derived_rows)
-      w->prediction.start = offset / width;
-
-    /* a last block that is shorter is tried every way: its size says
-       nothing next to that of the others */
-    block_trial* current = size == RWS_BLOCK_SIZE ? &trial : NULL;
-    total += process_block(w, bytes + offset, size, width, current, target);
-    if (target == MEASURE_PAYLOAD && total > limit)
-      break;
-  }
-  return total;
+  size_t offset = 0;
+  return process_blocks(w, data, n, width, target, limit, &offset);
 }
 
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
@@ -2571,4 +2590,40 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   w->poll_pending = pending;
   w->prediction = saved;
   return bytes + saved.recycled.cost;
+}
+
+void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width)
+{
+  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false, false };
+  m->recording = start_recording(w, data, n, width);
+  w->measured.recording = false;
+}
+
+/* Go on until everything is measured, or takes more than 'limit' bytes.
+   Returns whether everything is, which is then in the same record as
+   rws_payload_cost() leaves. A block of balanced mode can follow the one
+   before it, so there everything is measured at once. */
+bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
+{
+  if (w->policy.mode != RWS_COMPACT)
+    limit = SIZE_MAX;
+  if (m->offset < m->n && m->size <= limit) {
+    rws_prediction saved = w->prediction;
+    bool pending = w->poll_pending;
+    w->prediction = m->prediction;
+    w->poll_pending = false;
+    w->measured.recording = m->recording;
+    m->size += process_blocks(w, m->data, m->n, m->width, MEASURE_PAYLOAD, limit - m->size, &m->offset);
+    m->recording = w->measured.recording;
+    m->polled |= w->poll_pending;
+    m->prediction = w->prediction;
+    w->measured.recording = false;
+    w->poll_pending = pending;
+    w->prediction = saved;
+    if (m->offset >= m->n && m->recording) {
+      w->measured.polled = m->polled;
+      w->measured.complete = true;
+    }
+  }
+  return m->offset >= m->n;
 }

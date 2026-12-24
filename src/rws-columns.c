@@ -123,12 +123,18 @@ static inline bool clock_code(int32_t x)
   return x == INT32_MIN || (x >= 0 && x % 100 < 60);
 }
 
+/* Whether the values can be clock times, some of them past the first
+   hours. Below 100 a value is its own number of minutes, and rws-predict.c
+   tries the same differences. Small counts, codes and flags all are. */
 static bool clock_column(const int32_t* data, size_t count)
 {
-  for (size_t i = 0; i < count; i++)
+  bool hours = false;
+  for (size_t i = 0; i < count; i++) {
     if (!clock_code(data[i]))
       return false;
-  return true;
+    hours |= data[i] >= 100;
+  }
+  return hours;
 }
 
 static inline uint32_t minutes(int32_t x)
@@ -312,7 +318,10 @@ typedef struct trial {
 
 static void compress_trial(trial* t, const transform* p, size_t bytes)
 {
-  size_t size = rws_zstd_compress(t->space->encoder, t->space->wholes, bytes, t->scratch, t->best - HEADER);
+  if (t->best <= HEADER)
+    return;
+  size_t room = rws_frame_room(t->best, HEADER);
+  size_t size = rws_zstd_compress(t->space->encoder, t->space->wholes, bytes, t->scratch, room);
   if (!size || size + HEADER >= t->best)
     return;
   uint8_t* dest = t->dest;
@@ -343,6 +352,8 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
   const int32_t* a = key_at(cols, p.first, p.start);
   const int32_t* b = key_at(cols, p.second, p.start);
   uint8_t* planes = (uint8_t*) t->space->wholes;
+  /* the buffer of the frame is free until there is one */
+  uint8_t* codes = t->scratch;
 
   uint32_t previous = 0;
   for (size_t i = 0; i < count; i++) {
@@ -374,24 +385,48 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
       if (width == 8 && code == UINT32_MAX)
         return TRIAL_COLLISION;
     }
-    for (size_t k = 0; k < 4; k++)
-      planes[k * count + i] = (uint8_t) (code >> (8 * k));
+    memcpy(codes + 4 * i, &code, 4);
   }
+  rws_shuffle(codes, planes, count * 4, 4);
   compress_trial(t, &p, count * 4 + p.exceptions * 8);
   return TRIAL_ENCODED;
 }
 
+/* Whether the difference of two clock times is often far nearer to a value
+   than another row's value is, as rws-predict.c asks of other differences. */
+static bool near_difference(const rws_block_workspace* space, const rws_columns* cols, const transform* p, size_t count)
+{
+  const int32_t* a = key_at(cols, p->first, p->start);
+  const int32_t* b = key_at(cols, p->second, p->start);
+  unsigned near = 0;
+  for (size_t j = 0; j < 128; j++) {
+    size_t i = j * count / 128;
+    uint32_t x = space->codes[i];
+    uint32_t y = space->codes[(i + count / 3) % count];
+    if (x == (uint32_t) INT32_MIN || y == (uint32_t) INT32_MIN || x == y)
+      continue;
+    uint32_t error = x - (minutes(a[i]) - minutes(b[i]));
+    uint32_t gap = x - y;
+    error = error >> 31 ? 0u - error : error;
+    gap = gap >> 31 ? 0u - gap : gap;
+    near += error <= gap / 8;
+  }
+  return near >= 24;
+}
+
+/* A trial stops at 'budget' bytes, which are no use to the caller. */
 size_t rws_encode_columns(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
+  size_t budget,
   uint8_t* dest,
   uint8_t* scratch
 ) {
   size_t count = n / width;
   size_t start = w->prediction.start;
-  trial t = { &w->workspace, w->histories.columns, dest, scratch, n };
+  trial t = { &w->workspace, w->histories.columns, dest, scratch, budget < n ? budget : n };
   transform p = { 0 };
 
   /* Find usable keys before copying integers or scaling doubles. Only
@@ -420,13 +455,12 @@ size_t rws_encode_columns(
 
   if (width == 4) {
     memcpy(w->workspace.codes, data, n);
-    if (w->policy.try_radix) {
+    if (w->policy.try_radix && clock_column((const int32_t*) w->workspace.codes, count)) {
       transform direct = { 0 };
       direct.method = RADIX;
-      if (encode(&t, direct, data, count, width) == TRIAL_ENCODED) {
-        direct.method = RADIX_DELTA;
-        encode(&t, direct, data, count, width);
-      }
+      encode(&t, direct, data, count, width);
+      direct.method = RADIX_DELTA;
+      encode(&t, direct, data, count, width);
     }
   } else {
     int exponent = choose_scale(data, count);
@@ -438,7 +472,7 @@ size_t rws_encode_columns(
       w->workspace.codes[i] = (uint32_t) decimal(data + 8 * i, scale);
   }
 
-  if (p.first && !p.exponent) {
+  if (p.first && !p.exponent && near_difference(&w->workspace, w->histories.columns, &p, count)) {
     p.method = RADIX_DIFFERENCE;
     encode(&t, p, data, count, width);
   }
@@ -461,7 +495,7 @@ size_t rws_encode_columns(
       encode(&t, p, data, count, width);
     }
   }
-  return t.best < n ? t.best : 0;
+  return t.best < budget && t.best < n ? t.best : 0;
 }
 
 static void validate(rws_reader* r, const rws_columns* cols, const transform* p, size_t count, unsigned width)

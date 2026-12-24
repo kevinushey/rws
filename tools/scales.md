@@ -3,7 +3,10 @@
 For a vector such as `signif(rlnorm(1e6, 0, 4), 3)`, the values have
 few significant digits but need different powers of ten. When ordinary
 decimal packing and the outlier plan both fail, compact mode samples 32
-values before trying a separate scale for each. Set `RWS_SCALES=0` to
+values before trying a separate scale for each. Zeros have a scale whatever
+the other values are, so 256 more samples then have to suggest that the
+exceptions will fit. Blocks that already take at most two bits per value
+are left alone. Set `RWS_SCALES=0` to
 disable the trial or `RWS_SCALES=1` to enable it in balanced mode.
 Fast mode ignores the switch.
 

@@ -49,7 +49,11 @@ restoring bindings and need no switches.
   mapping to predict another column, such as a delay. The writer skips
   a key if any value in the block cannot be recoded. A missing key
   contributes zero. A missing target stays missing. There is no date,
-  time zone or midnight adjustment.
+  time zone or midnight adjustment. A block or a key needs a value of at
+  least 100. Below that the mapping changes nothing, and
+  [prediction](prediction.md) tries the same differences. The difference
+  of two columns is tried only if it comes close to the target on 24 of
+  128 sampled rows, within an eighth of the gap to a distant row.
 * **Derived columns** (`RWS_DERIVED`) use full-precision earlier numeric
   values. The writer samples 64 rows for a quotient or remainder with
   divisor 10, 60, 100 or 1,000. For example, two columns might hold the

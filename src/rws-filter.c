@@ -2598,6 +2598,26 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
 
+static inline bool regular_code(const uint8_t* from, unsigned width, const rws_packing* plan, uint32_t* code)
+{
+  int64_t whole = 0;
+  bool regular;
+  if (width == 4) {
+    int32_t value;
+    memcpy(&value, from, 4);
+    regular = value != NA_INTEGER;
+    whole = value;
+  } else {
+    double value;
+    memcpy(&value, from, 8);
+    regular = plan->exponent <= RWS_MAX_EXPONENT ? as_decimal(value, plan->exponent, &whole)
+                                                 : on_grid(value, plan->exponent, &whole);
+  }
+  uint64_t offset = (uint64_t) whole - (uint64_t) plan->base;
+  *code = (uint32_t) offset;
+  return regular && offset <= code_mask(plan->bits);
+}
+
 static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, const rws_packing* plan, size_t budget, uint8_t* dest)
 {
@@ -2610,34 +2630,35 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
   if (PATCH_HEADER + packed + 2 + width >= budget)
     return skip_trial(stats, RWS_STAT_patch_width_skipped);
   uint8_t* next = dest + PATCH_HEADER;
+  /* Past this many the exceptions alone take what is left of the budget.
+     Most blocks have far more, and are given up on early. */
+  size_t limit = (budget - PATCH_HEADER - packed - 1) / (2 + width);
+  if (limit > RWS_PATCH_LIMIT)
+    limit = RWS_PATCH_LIMIT;
+
+  /* A sample with four times as many as that rules out the block. Exceptions
+     can be evenly spaced, so the sample is not. */
+  const size_t samples = 128;
+  size_t step = count / samples;
+  size_t missed = 0;
+  for (size_t i = 0; step != 0 && i < samples; i++) {
+    uint32_t code;
+    if (!regular_code(data + (i * step + i * 37 % step) * width, width, plan, &code) &&
+        ++missed * count > 4 * samples * limit + 4 * count)
+      return 0;
+  }
   for (size_t i = 0; i < count; i++) {
     const uint8_t* from = data + i * width;
-    int64_t whole = 0;
-    bool regular;
-    if (width == 4) {
-      int32_t value;
-      memcpy(&value, from, 4);
-      regular = value != NA_INTEGER;
-      whole = value;
-    } else {
-      double value;
-      memcpy(&value, from, 8);
-      regular = exponent <= RWS_MAX_EXPONENT ? as_decimal(value, exponent, &whole)
-                                             : on_grid(value, exponent, &whole);
-    }
-    uint64_t code = (uint64_t) whole - (uint64_t) base;
-    if (regular && code <= code_mask(bits)) {
-      w->codes[i] = (uint32_t) code;
-    } else {
-      if (exceptions == RWS_PATCH_LIMIT)
-        return 0;
-      uint16_t position = (uint16_t) i;
-      memcpy(next, &position, 2);
-      memcpy(next + 2, from, width);
-      next += 2 + width;
-      exceptions++;
-      w->codes[i] = 0;
-    }
+    if (regular_code(from, width, plan, &w->codes[i]))
+      continue;
+    if (exceptions == limit)
+      return 0;
+    uint16_t position = (uint16_t) i;
+    memcpy(next, &position, 2);
+    memcpy(next + 2, from, width);
+    next += 2 + width;
+    exceptions++;
+    w->codes[i] = 0;
   }
   size_t size = (size_t) (next - dest) + packed;
   if (!exceptions || size >= n || size >= budget)
@@ -2814,11 +2835,22 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   size_t count = n / 8;
   if (!rws_exact_division())
     return 0;
+  /* A few values rule out most blocks. In one that is mostly zeros, which
+     have a scale whatever the rest is, more are needed to tell that the
+     exceptions will be too many. */
   unsigned misses = 0;
   for (size_t i = 0; i < 32; i++) {
     int32_t digits;
     uint8_t scale;
     if (!decimal_digits(&w->decimals, data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
+      return 0;
+  }
+  misses = 0;
+  for (size_t i = 0; i < 256; i++) {
+    int32_t digits;
+    uint8_t scale;
+    if (!decimal_digits(&w->decimals, data + 8 * (i * count / 256), &digits, &scale) &&
+        ++misses * count > 2 * 256 * (size_t) RWS_PATCH_LIMIT)
       return 0;
   }
 

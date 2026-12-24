@@ -188,6 +188,25 @@ test_that("compact lookup keeps a triple that wins late in the sample", {
   expect_identical(rws_unserialize(bytes), x)
 })
 
+test_that("a third key joins the best pair wherever it comes among the keys", {
+  scope_compression_test(RWS_PREDICT = 1)
+  set.seed(1)
+  n <- 32768L
+  for (minor in 1:3) {
+    # Two keys give a value for most rows, and the third changes the rest.
+    # A reader takes the keys of a tuple from the oldest to the newest only.
+    keys <- replicate(3L, sample.int(8L, n, TRUE), simplify = FALSE)
+    keys[[minor]] <- sample.int(3L, n, TRUE, prob = c(0.8, 0.1, 0.1))
+    id <- do.call(paste, keys)
+    x <- c(keys, list(runif(192L)[match(id, unique(id))]))
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("prediction competes with subdivision in both compression modes", {
   scope_compression_test()
   set.seed(98)

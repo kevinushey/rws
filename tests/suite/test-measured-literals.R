@@ -39,6 +39,54 @@ test_that("columns that lose a context trial are written as their measured block
   expect_identical(replayed_size(x, "compact", limit = 1e5), 4 * n)
 })
 
+# The rows of 'n' that contexts are chosen on: 16,384 in eight runs.
+sampled_rows <- function(n) {
+  as.vector(outer(seq_len(2048L), ((n - 2048L) * 0:7) %/% 7L, "+"))
+}
+
+test_that("a column that takes more than its sample says is measured to its end", {
+  # The blocks are measured no further than the sample says they have to be,
+  # and the column then turns out not to follow the one before it.
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 4L * 65536L
+  group <- sample.int(50L, n, TRUE)
+  rows <- sampled_rows(n)
+  value <- sample.int(2000L, n, TRUE)
+  value[rows] <- 7L * group[rows]
+  for (x in list(data.frame(group, value), data.frame(group, value = as.numeric(value)))) {
+    width <- if (is.integer(x$value)) 4 else 8
+    expect_identical(replayed_size(x, "compact"), (4 + width) * n)
+    expect_false(has_feature(rws_serialize(x, "compact"), "contexts"))
+  }
+
+  # Half of the other rows follow it: that takes more than the blocks measured
+  # at first, and less than all of them.
+  follows <- sample(c(TRUE, FALSE), n, TRUE)
+  follows[rows] <- TRUE
+  x <- data.frame(group, value = ifelse(follows, 7L * group, value))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # the indices of a dictionary are measured the same way
+  label <- paste0("label", value)
+  x <- data.frame(group, label, stringsAsFactors = FALSE)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # one that does follow it is coded, however little of it was measured
+  x <- data.frame(group, value = 7L * group, label = paste0("label", group), stringsAsFactors = FALSE)
+  x$value[sample.int(n, n / 20L)] <- 1L
+  x$label[sample.int(n, n / 20L)] <- "other"
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+  Sys.setenv(RWS_CONTEXTS = 0)
+  expect_lt(length(bytes), 0.8 * length(rws_serialize(x, "compact")))
+})
+
 test_that("writing measured blocks looks for an interrupt", {
   # Far less than the bytes between two looks, so that only the search for
   # keys asks for one, and only while the blocks are measured.
