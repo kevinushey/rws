@@ -964,6 +964,158 @@ test_that("the vectors that a QR matrix keeps are taken whatever else has their 
   }
 })
 
+test_that("a QR matrix is replayed where that costs less than the vectors it gives", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  taken <- function(x, mode) glm_records(x, mode)[c("product", "weights")]
+  fits <- with_data(glm_data(), list(
+    # not on every machine does the replay give the linear predictors of this
+    binomial = glm(late ~ group + count, binomial, d),
+    poisson = glm(events ~ group + count, poisson, d),
+    # so few different rows that the vectors take less than the replay
+    few = glm(late ~ group, binomial, d)
+  ))
+  parts <- c("linear.predictors", "weights")
+  others <- replicate(40L, rnorm(4000L), simplify = FALSE)
+  for (name in c("binomial", "poisson")) {
+    # The vectors are references in the fit, and cost nothing: to the same
+    # data, and to copies that are too far back to predict anything from.
+    fit <- fits[[name]]
+    sent <- lapply(fit[parts], plain)
+    after <- fit
+    for (part in parts)
+      after[[part]] <- .Internal(wrap_meta(sent[[part]], NA_integer_, 0L))
+    fits[[paste(name, "after")]] <- list(sent, after)
+    copies <- lapply(sent, function(x) x + 0)
+    fits[[paste(name, "copied")]] <- list(copies, others, fit)
+    # nor is anything spared by a replay that computes neither
+    changed <- fit
+    for (part in parts)
+      changed[[part]] <- changed[[part]] * (1 + 1e-10)
+    fits[[paste(name, "changed")]] <- changed
+  }
+
+  # R's serializer, which same_fit() uses, can copy what the fits share
+  modes <- c("balanced", "compact")
+  written <- lapply(modes, function(mode) lapply(fits, rws_serialize, mode))
+  counts <- lapply(modes, function(mode) lapply(fits, taken, mode))
+  scope_envvars(RWS_QR = 0)
+  unreplayed <- lapply(modes, function(mode) lapply(fits, rws_serialize, mode))
+  for (i in seq_along(modes)) {
+    for (name in c("binomial", "poisson")) {
+      if (name == "poisson" || counts[[i]][[name]][["product"]] == 1) {
+        expect_identical(counts[[i]][[name]], c(product = 1, weights = 1))
+        expect_lt(length(written[[i]][[name]]), length(unreplayed[[i]][[name]]))
+      } else {
+        expect_identical(written[[i]][[name]], unreplayed[[i]][[name]])
+      }
+      expect_true(same_fit(rws_unserialize(written[[i]][[name]]), fits[[name]]))
+    }
+    same <- c("few", "binomial after", "binomial copied", "binomial changed", "poisson copied")
+    # in compact mode these two are replayed for the bytes of the matrix alone
+    if (modes[[i]] == "balanced")
+      same <- c(same, "poisson after", "poisson changed")
+    for (name in same)
+      expect_identical(written[[i]][[name]], unreplayed[[i]][[name]])
+  }
+
+  # The two in an element before the matrix. An equal payload is found
+  # without this switch, and here only the object is.
+  inside <- fits$poisson
+  inside$rank <- list(inside[parts], others)
+  scope_envvars(RWS_DEDUP_PAYLOADS = 0)
+  unreplayed <- lapply(modes, rws_serialize, x = inside)
+  scope_envvars("RWS_QR")
+  expect_identical(lapply(modes, rws_serialize, x = inside), unreplayed)
+})
+
+test_that("the weights of a fit count for what they take after its linear predictors", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  # with an offset the replay gives the weights only
+  fit <- with_data(glm_data(24000L), glm(events ~ group + count, poisson, d, offset = log(exposure)))
+  modes <- c("balanced", "compact")
+  written <- lapply(modes, rws_serialize, x = fit)
+  counts <- lapply(modes, glm_records, x = fit)
+  # by its own bytes the matrix is a dictionary in both modes
+  for (mode in modes)
+    expect_false(has_feature(rws_serialize(fit$qr, mode), "qr"))
+
+  scope_envvars(RWS_QR = 0)
+  unreplayed <- lapply(modes, rws_serialize, x = fit)
+  # compact mode has the weights follow from the linear predictors
+  expect_identical(counts[[1L]][["weights"]], 1)
+  expect_lt(length(written[[1L]]), length(unreplayed[[1L]]))
+  expect_identical(counts[[2L]][["weights"]], 0)
+  expect_identical(written[[2L]], unreplayed[[2L]])
+  for (bytes in written)
+    expect_true(same_fit(rws_unserialize(bytes), fit))
+})
+
+test_that("tables found along a QR matrix are not tried along the vectors of its fit", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(24000L), glm(events ~ group + count, poisson, d, offset = log(exposure)))
+  qr <- fit$qr$qr
+  set.seed(666)
+  # the matrix is 'scaled' by a table of its rows, and no longer the newest key
+  scaled <- array(as.vector(qr) / (sample(10:90, nrow(qr), TRUE) / 10), dim(qr))
+  x <- list(scaled = scaled, newer = array(rnorm(length(qr)), dim(qr)), fit = fit)
+
+  expect_identical(glm_records(x, "compact")[["weights"]], 0)
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(x, mode))
+    expect_identical(out[1:2], x[1:2])
+    expect_true(same_fit(out$fit, fit))
+  }
+})
+
+test_that("a fit whose matrix is not replayed leaves a later one what an earlier matrix kept", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  # with fewer rows balanced mode does not get as far as a trial of 'between'
+  fits <- with_data(glm_data(24000L), list(
+    first = glm(late ~ group + count + price, binomial, d),
+    # the vectors of this one take less than the replay
+    between = glm(late ~ group, binomial, d)
+  ))
+  # the first does not take the product, and the last has the same matrix
+  fits$last <- fits$first
+  fits$first$linear.predictors <- fits$first$linear.predictors + rnorm(24000L)
+
+  for (mode in c("balanced", "compact")) {
+    expect_identical(glm_records(fits, mode)[["product"]], 1)
+    out <- rws_unserialize(rws_serialize(fits, mode))
+    for (name in names(fits))
+      expect_true(same_fit(out[[name]], fits[[name]]))
+  }
+})
+
+test_that("a fit inside another leaves it what its QR matrix kept", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fits <- with_data(glm_data(), list(
+    outer = glm(late ~ group + count + price, binomial, d),
+    # a matrix that goes out as a dictionary anywhere, and one that is
+    # replayed for its vectors
+    few = glm(events ~ group, poisson, d),
+    vectors = glm(events ~ group + count, poisson, d)
+  ))
+
+  for (name in c("few", "vectors")) {
+    # between the matrix and the linear predictors
+    nested <- fits$outer
+    nested$family <- list(nested$family, fits[[name]])
+    for (mode in c("balanced", "compact")) {
+      apart <- rws_serialize(fits[c("outer", name)], mode)
+      expect_lt(length(rws_serialize(nested, mode)), 1.1 * length(apart))
+      expect_identical(glm_records(nested, mode)[c("product", "weights")], c(product = 1, weights = 1))
+    }
+    for (mode in c("balanced", "compact"))
+      expect_true(same_fit(rws_unserialize(rws_serialize(nested, mode)), nested))
+  }
+})
+
 test_that("a list keeps its order where the linear predictors are a reference in it", {
   skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)

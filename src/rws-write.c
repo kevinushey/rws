@@ -430,6 +430,16 @@ static bool payload_reference(
   return true;
 }
 
+/* What the blocks of a vector of 'rows' numbers can be predicted from. */
+static void predict_literal(rws_writer* w, size_t rows)
+{
+  rws_prediction* p = &w->prediction;
+  p->key_rows = w->histories.predict ? rows : 0;
+  p->group_rows = w->policy.try_group_lookup ? rows : 0;
+  p->column_rows = w->histories.transform ? rows : 0;
+  p->derived_rows = w->histories.derive ? rows : 0;
+}
+
 /* Hold off R code that handles an interrupt until the complete literal
    and its histories agree, including a layout that borrows blocks from
    the input. A fast file writer can still poll between blocks when
@@ -437,13 +447,8 @@ static bool payload_reference(
 static void begin_literal(rws_writer* w, uint8_t kind, size_t rows, bool track_payload)
 {
   w->defer_poll = w->file == NULL || track_payload || rws_writer_guards_columns(w);
-  if (kind == RWS_INT || kind == RWS_REAL) {
-    rws_prediction* p = &w->prediction;
-    p->key_rows = w->histories.predict ? rows : 0;
-    p->group_rows = w->policy.try_group_lookup ? rows : 0;
-    p->column_rows = w->histories.transform ? rows : 0;
-    p->derived_rows = w->histories.derive ? rows : 0;
-  }
+  if (kind == RWS_INT || kind == RWS_REAL)
+    predict_literal(w, rows);
 }
 
 static void resume_polling(rws_writer* w)
@@ -481,6 +486,9 @@ typedef union literal_plan {
   rws_matrix_plan matrix;
   int mask;
 } literal_plan;
+
+static bool takes_from_replay(rws_writer* w, const double* qr);
+static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes);
 
 /* '*size' is the size of the layout, or no less than it for a mask, or
    zero if the trials left it unmeasured or need a matrix. */
@@ -531,7 +539,20 @@ static rws_layout plan_literal(
   if (rows && w->policy.try_matrix_rows) {
     if ((multiplied || replay == SIZE_MAX) && rws_plan_wide(w, data, n, width, rows, &cost, replay))
       return RWS_LAYOUT_WIDE;
-    if (rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix))
+    bool dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
+
+    /* A fit to factors has few different rows, and a dictionary of them
+       can take a little less than the replay does. The vectors that only
+       the replay gives can then cost far more than that (#666). */
+    if (dictionary && !multiplied && replay != SIZE_MAX && takes_from_replay(w, data) &&
+        rws_keep_planned_qr(w, data, n, rows)) {
+      if (replay_spares(w, data, rows, replay - plan->matrix.size))
+        return RWS_LAYOUT_QR;
+
+      /* the two took the space that the dictionary was in */
+      dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
+    }
+    if (dictionary)
       return RWS_LAYOUT_MATRIX;
   }
 
@@ -3135,6 +3156,128 @@ static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
     (ALTREP(other) && R_altrep_data1(other) == data && is_wrapper(w, other, TYPEOF(other)));
 }
 
+/* What the 'n' doubles of a vector of a fit take if nothing computes them. */
+static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
+{
+  atomic_vector v = { data, n, n * sizeof(double), sizeof(double), RWS_REAL, 0, NULL, false, NULL };
+  literal_plan plan;
+  size_t size;
+  rws_prediction saved = rws_suspend_prediction(w);
+  predict_literal(w, n);
+  plan_literal(w, &v, false, false, &plan, &size);
+  if (size == 0)
+    size = rws_payload_cost(w, v.data, v.size, v.width, SIZE_MAX);
+  w->prediction = saved;
+  return size;
+}
+
+/*
+ * What the weights of a fit take after its linear predictors 'eta', which
+ * most of them follow from: where the predictors repeat, the weights can
+ * cost next to nothing. The predictors have not gone out yet, and must not
+ * push anything out of the histories, which a reader has to match. So these
+ * are put aside for some that hold the predictors only.
+ */
+static size_t size_after(rws_writer* w, const double* eta, const double* weights, size_t n)
+{
+  /* a callback snapshots the histories in use, and would miss these */
+  bool deferred = w->defer_poll;
+  w->defer_poll = true;
+  w->aside = w->histories;
+  w->histories = (rws_histories) {
+    .borrow = w->aside.borrow,
+    .lookup.sampled = w->aside.lookup.sampled,
+    .predict = w->aside.predict,
+    .transform = w->aside.transform,
+    .derive = w->aside.derive,
+    .long_keys = w->aside.long_keys
+  };
+
+  rws_remember_literal(&w->histories, RWS_REAL, eta, n * sizeof(double), 0, 0, false, NULL);
+  size_t size = uncomputed_size(w, weights, n);
+
+  rws_free_histories(&w->histories);
+  w->histories = w->aside;
+  memset(&w->aside, 0, sizeof(w->aside));
+  w->defer_poll = deferred;
+  return size;
+}
+
+/* Whether 'qr' is the matrix of the fit being written, and what a replay of
+   it keeps would be the fit's to take. A reader keeps that for one matrix
+   at a time, and a fit that this one is inside of may still have to take
+   what its own matrix kept. */
+static bool takes_from_replay(rws_writer* w, const double* qr)
+{
+  if (w->glm == NULL || w->glm->qr != qr)
+    return false;
+
+  const rws_kept_qr* kept = &w->kept_qr;
+  for (const rws_glm* outer = w->glm->outer; outer != NULL; outer = outer->outer) {
+    if (outer->qr == kept->owner && (kept->product != NULL || kept->scales != NULL))
+      return false;
+  }
+  return true;
+}
+
+/*
+ * Whether the linear predictors and the weights of the fit being written
+ * take at least 'bytes' less, which is not zero, if its matrix 'qr' goes
+ * out as the replay that rws_keep_planned_qr() was asked for, and not as
+ * itself. Each is asked of what that kept, which this gives up for what was
+ * kept before it: with another BLAS than R's own the product is not the
+ * linear predictors, and spares nothing.
+ */
+static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes)
+{
+  rws_glm* fit = w->glm;
+  const double* vectors[] = {
+    [RWS_GLM_PRODUCT] = glm_held(fit, fit->predictors.element, fit->predictors.data, &fit->predictors.place),
+    [RWS_GLM_WEIGHTS] = rws_glm_weights(w, qr, rows, fit->columns)
+  };
+  /* The matrix has the multipliers of a product that the linear
+     predictors turn out not to be as well. */
+  if (w->kept_qr.product != NULL)
+    bytes += fit->columns * sizeof(double);
+
+  /* Tables that were found along the matrix are not along its vectors,
+     and name a key that size_after() puts aside. */
+  rws_prediction matrix = rws_suspend_prediction(w);
+  predict_literal(w, rows);
+
+  size_t spared = 0;
+  for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS && spared < bytes; kind++) {
+    if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX)
+      continue;
+
+    /* An element before the matrix can have had it, or a copy of it. */
+    SEXP element = VECTOR_ELT(fit->list, fit->at[kind]);
+    SEXP data = ALTREP(element) ? R_altrep_data1(element) : element;
+    if (fit_written(w, element) || rws_column_is_reference(w, NULL, 0, data))
+      continue;
+
+    fit->kind = kind;
+    size_t record = rws_plan_glm(w, fit, vectors[kind], rows);
+    if (record == SIZE_MAX)
+      continue;
+    size_t size = uncomputed_size(w, vectors[kind], rows);
+    /* the earlier vectors can serve the weights better than the predictors do */
+    if (kind == RWS_GLM_WEIGHTS && vectors[RWS_GLM_PRODUCT] != NULL) {
+      size_t after = size_after(w, vectors[RWS_GLM_PRODUCT], vectors[kind], rows);
+      if (after < size)
+        size = after;
+    }
+    if (size > record)
+      spared += size - record;
+  }
+
+  w->prediction = matrix;
+  rws_free_kept_qr(&w->kept_qr);
+  w->kept_qr = w->kept_aside;
+  memset(&w->kept_aside, 0, sizeof(w->kept_aside));
+  return spared >= bytes;
+}
+
 /* Whether element 'at' of a list goes out as a vector, with its 'data',
    and not as a reference. Nothing is computed from a reference, or for
    one. */
@@ -3303,6 +3446,9 @@ static RWS_NOINLINE bool plan_glm(
       fit->weights.place = (rws_fit_place) { 1, { (uint32_t) at[WEIGHTS] } };
       fit->at[RWS_GLM_WEIGHTS] = (unsigned) at[WEIGHTS];
     }
+    fit->predictors.element = eta;
+    fit->predictors.data = eta_data;
+    fit->predictors.place = (rws_fit_place) { 1, { (uint32_t) at[ETA] } };
     if (fit->coefficients.data != NULL && fit->pivot.data != NULL && !fit->offset && !fit_written(w, eta))
       fit->at[RWS_GLM_PRODUCT] = (unsigned) at[ETA];
   }

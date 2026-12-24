@@ -978,6 +978,7 @@ typedef struct rws_glm {
     rws_fit_place place;
   } coefficients,         /* in the order of the model matrix */
     pivot,                /* the column of the model matrix that each column of 'qr' is */
+    predictors,           /* the linear predictors, whether or not they may be the product */
     weights;
   bool offset;            /* the linear predictors are then not the product */
 
@@ -1053,6 +1054,7 @@ typedef struct rws_writer {
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
   rws_histories histories;
+  rws_histories aside; /* 'histories', while a trial has others there: see size_after() */
   rws_prediction prediction;
   size_t small_payloads;
   struct rws_records* records;
@@ -1112,6 +1114,7 @@ typedef struct rws_writer {
   SEXP glm_eta_name; /* and of "linear.predictors" */
   rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
   rws_kept_qr kept_qr;               /* what a reader has kept at this point of the stream */
+  rws_kept_qr kept_aside;            /* 'kept_qr', while a trial has its own there */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -1475,6 +1478,13 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
    the size of the blocks if they were measured in full. */
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost);
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
+/* Keep for the glm() fit being written what the replay that rws_plan_qr()
+   last found would keep, without writing it: rws_plan_glm() then answers
+   for its vectors. The caller frees it again, as a reader has none of it
+   yet, and puts back what 'kept_aside' then has. Returns false if there is
+   nothing to keep, and has then left that and the scratch space alone.
+   After an interrupt it keeps nothing and returns true. */
+bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /*
  * Whether the effects and the residuals of 'fit' follow from its parts, of

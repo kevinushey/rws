@@ -113,6 +113,24 @@ is.
    and so is one whose corrections would take more than its ordinary
    blocks do: a vector that is all one value, for example.
 
+The matrix of a fit to factors or whole numbers has few different rows,
+and a [dictionary of them](matrix-rows.md) can take less than the
+replay. The first two vectors are then written in full, which can cost
+far more than the dictionary saves
+([issue #666](https://github.com/kevinushey/rws/issues/666)). So where
+the dictionary is the smaller, the writer works out what the replay
+would keep, and measures the two vectors as they would be written
+without it. The weights are measured after the linear predictors, which
+they mostly follow from: where those repeat, the weights can take next
+to nothing. The replay is written if it takes no more than the
+dictionary and what it spares of the two. It spares nothing of a vector
+that goes out as a reference. Nor is anything counted for a fit inside
+another that has yet to take what its own matrix kept: a reader keeps
+that for one matrix at a time. A replay also ends what an earlier matrix
+kept for a later fit with the same one, which the choice leaves out: it
+matters only if the first of those fits did not take it, as when its
+linear predictors were changed.
+
 In the list that `glm()` returns, the residuals and the fitted values
 are elements 2 and 3, before the linear predictors and the response
 that they are computed from. The writer moves the two behind them, as
@@ -243,9 +261,16 @@ rather than return it.
   values, and what comes after them can take less for it: the `effects`
   of `binomial` and `poisson` fits, and the QR matrix of `gaussian` and
   `Gamma` ones. Such a fit can be larger with the computed vectors than
-  without: of ten fits of 4,000 rows to factors and whole numbers,
-  `binomial` on one factor by 0.6% and `gaussian` on two by 2.1%, and the
-  other eight were 0.4% to 26% smaller.
+  without: of ten fits of 4,000 rows to one factor, to two, and to one
+  with a whole number, `binomial` on one factor was by 0.4%, and the
+  other nine were 0.1% to 21% smaller.
+- What the linear predictors and the weights would take without the
+  replay is measured when the matrix is written, each by itself. What
+  goes out after the matrix and before them can make them cheap, and the
+  replay is then the larger choice. `Gamma("log")`, called in a function,
+  gives the fit's family an environment that leads to the variables of
+  that function. Where the data is one of them, a factor in it comes
+  between: [such fits](#choosing-the-replay) were up to 0.85% larger.
 - The `effects` of a `glm()` fit are those of the working response of
   the last iteration, which the fit does not keep. They are written as
   they are.
@@ -325,6 +350,40 @@ mode as `glm()` returned them, without and with the computed vectors:
 | `quasipoisson`, log | 245,864 | 138,993 | 43.5% |
 | `binomial`, logit, prior weights | 247,457 | 140,341 | 43.3% |
 | `binomial`, logit, a response of proportions | 248,291 | 141,528 | 43.0% |
+
+### Choosing the replay
+
+The vectors count in the choice between a replay and a dictionary of the
+rows since [issue #666](https://github.com/kevinushey/rws/issues/666).
+Before and after that, on the machine above, for 413 simulated
+`binomial`, `poisson` and `Gamma("log")` fits of 1,200, 4,000 and 40,000
+rows to factors, whole numbers and decimals:
+
+| Mode | All bytes | Smaller | Larger | Most saved | Most added |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compact | −4.11% | 147 | 0 | 26.0% | |
+| Compact, fitted in a function | −3.43% | 128 | 16 | 26.0% | 0.85% |
+| Balanced, `RWS_GLM=1` | −4.13% | 147 | 0 | 19.0% | |
+
+Changes of 20 bytes or less are not counted. The 16 are `Gamma("log")`
+fits: see [Limits](#limits). The smaller of the two layouts for each fit
+would have come to −4.15% in balanced mode: 12 fits keep the dictionary
+where the replay would take less, by up to 6%. On x86-64, under R 4.3
+with its own BLAS, compact mode came to −4.22%, with 144 fits smaller
+and none larger.
+
+`flight_models`, `census_income` and `health_survey`, whose matrices are
+replayed anyway, take the same bytes. Of a `binomial` fit of 40,000 rows,
+fastest of 25 writes in compact mode:
+
+| Terms | Written as | Bytes before | Bytes after | Save ms |
+| --- | --- | ---: | ---: | ---: |
+| a factor and a whole number | replay, no longer a dictionary | 187,596 | 173,477 | 33 → 38 |
+| a factor | dictionary | 142,176 | 142,176 | 34 → 38 |
+| two factors and their interaction | dictionary | 182,912 | 182,912 | 216 → 220 |
+| a factor and a decimal | replay | 439,591 | 439,591 | 50 → 50 |
+
+### Memory
 
 Peak resident memory of a fresh process, the median of three, for two
 fits of 300,000 rows (logit and log), in MiB without and with the
