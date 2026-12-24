@@ -76,6 +76,47 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("a long numeric column is coded with up to three quarters as many values as rows", {
+  scope_envvars(compression_switches)
+  set.seed(651)
+  rows <- 16384L
+  stop <- sample.int(2000L, rows, TRUE)
+  near <- sample.int(10L, rows, TRUE)
+  spot <- sample.int(1e6L, 2000L)[stop] * 64L + near
+  distinct <- length(unique(spot))
+  expect_true(distinct > 0.6 * rows && distinct < 0.75 * rows)
+
+  for (values in list(spot, stats::runif(2000L)[stop] + near / 1024)) {
+    x <- data.frame(stop = stop, spot = values)
+    expect_identical(coded_columns(x), 1)
+    bytes <- with_and_without_contexts(x)
+    expect_true(has_contexts(bytes$with))
+    expect_lt(length(bytes$with), 0.95 * length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), x))
+
+    # one row fewer has the lower limit
+    expect_identical(coded_columns(x[-1L, ]), 0)
+  }
+
+  # as many doubles as three quarters of the rows, and one more
+  most <- rows - rows %/% 4L
+  value <- stats::runif(most + 1L)
+  row <- c(sample.int(most), sample.int(most, rows - most, TRUE))
+  expect_identical(coded_columns(data.frame(row = row, value = value[row])), 1)
+  more <- c(row, 1L) # three quarters of these rows round down to as many
+  expect_identical(coded_columns(data.frame(row = more, value = value[more])), 1)
+  for (last in c(rows, rows + 1L)) {
+    over <- more[seq_len(last)]
+    over[last] <- most + 1L
+    expect_identical(coded_columns(data.frame(row = over, value = value[over])), 0)
+  }
+
+  # labels keep the lower limit; as.character() can give an ALTREP vector,
+  # which has no dictionary
+  x <- data.frame(stop = stop, spot = sprintf("%d", spot), stringsAsFactors = FALSE)
+  expect_identical(coded_columns(x), 0)
+})
+
 test_that("the columns of a table that R wrapped are coded, whatever its attributes hold", {
   # R wraps a list of 64 elements or more, rather than copying it, to
   # change the attributes of a shared one. An attribute that can lead back

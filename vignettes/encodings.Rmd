@@ -399,7 +399,7 @@ to which an adaptive model of counts gives fewer bits the likelier it
 is. The reader keeps the same counts as it goes, so nothing of the
 model is written. It suits columns of 1,024 to 2,097,152 rows: logical,
 integer and double columns of up to a quarter as many distinct values
-as rows, and character columns that take a local dictionary or have up
+as rows (three quarters from 16,384 rows on), and character columns that take a local dictionary or have up
 to a quarter as many labels as rows. The reader decodes a row at a
 time, so a file that uses them loads more slowly. On the clinical trial
 tables of the benchmark, the file went from 1.77 MB to 0.78 MB, and
