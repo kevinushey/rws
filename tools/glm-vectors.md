@@ -121,7 +121,10 @@ far more than the dictionary saves
 the dictionary is the smaller, the writer works out what the replay
 would keep, and measures the two vectors as they would be written
 without it. The replay is written if it takes no more than the
-dictionary and what it spares of the two.
+dictionary and what it spares of the two. It spares nothing of a vector
+that goes out as a reference. Nor is anything counted for a fit inside
+another that has yet to take what its own matrix kept: a reader keeps
+that for one matrix at a time.
 
 In the list that `glm()` returns, the residuals and the fitted values
 are elements 2 and 3, before the linear predictors and the response
@@ -367,10 +370,10 @@ fastest of 25 writes in compact mode:
 
 | Terms | Written as | Bytes before | Bytes after | Save ms |
 | --- | --- | ---: | ---: | ---: |
-| a factor and a whole number | replay, no longer a dictionary | 187,596 | 173,477 | 34 → 40 |
-| a factor | dictionary | 142,176 | 142,176 | 36 → 39 |
-| two factors and their interaction | dictionary | 182,912 | 182,912 | 225 → 229 |
-| a factor and a decimal | replay | 439,591 | 439,591 | 53 → 53 |
+| a factor and a whole number | replay, no longer a dictionary | 187,596 | 173,477 | 33 → 39 |
+| a factor | dictionary | 142,176 | 142,176 | 35 → 37 |
+| two factors and their interaction | dictionary | 182,912 | 182,912 | 217 → 220 |
+| a factor and a decimal | replay | 439,591 | 439,591 | 50 → 50 |
 
 ### Memory
 
