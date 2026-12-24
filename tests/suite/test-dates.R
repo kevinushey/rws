@@ -157,6 +157,24 @@ test_that("strings from before a vector of dates come back with it and after it"
   expect_identical(rws_unserialize(bytes), y)
 })
 
+test_that("years and days written before make dates cheaper than references", {
+  scope_envvars(compression_switches)
+  set.seed(649)
+  days <- unique(fixture_dates())
+  days <- days[!is.na(days) & nzchar(days)]
+  mixed <- sample(days)
+  year <- as.integer(substr(mixed, 1, 4))
+  day <- as.POSIXlt(mixed, tz = "UTC")$yday
+  # The extra string keeps the first vector in the ordinary format.
+  before <- c(days, "other")
+  expect_false(has_feature(rws_serialize(list(before, mixed), "compact"), "dates"))
+
+  value <- list(before, year, day, mixed)
+  bytes <- rws_serialize(value, "compact")
+  expect_true(has_feature(bytes, "dates"))
+  expect_identical(rws_unserialize(bytes), value)
+})
+
 test_that("years and days share the numeric payload history", {
   scope_envvars(compression_switches, RWS_DEDUP_PAYLOADS = 1)
   x <- fixture_dates()
