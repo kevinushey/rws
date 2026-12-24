@@ -779,6 +779,7 @@ bool rws_plan_matrix(
   plan->rows = rows;
   plan->distinct = distinct;
   plan->sorted = sorted;
+  plan->size = limit;
   plan->slot = slot;
   plan->added = added;
   plan->column = column;

@@ -1362,8 +1362,9 @@ test_that("a write that runs out of memory without compression leaves the file a
 })
 
 test_that("strings that a callback drops keep their ids, however many there are", {
+  scope_envvars(RWS_DIGITS = "0")
   file <- tempfile()
-  on.exit(unlink(file))
+  on.exit(unlink(file), add = TRUE)
 
   # The writer lists up to 4,096 new strings, or a sixteenth of its table's
   # slots if more, and looks for a longer run of them in the table.

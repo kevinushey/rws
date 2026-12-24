@@ -119,8 +119,8 @@ test_that("input from a version that this one cannot read is an rws_unsupported_
 
   check(10, 2, "format version 2, but rws reads only version 1")
 
-  # bit 54 is unassigned
-  check(flags_byte + 6L, 0x40, "unsupported extensions")
+  # bit 63 is unassigned
+  check(flags_byte + 7L, 0x80, "unsupported extensions")
 })
 
 test_that("a file that cannot be opened, read or written is an rws_io_error", {

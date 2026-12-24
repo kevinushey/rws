@@ -40,7 +40,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(9, 0, "unknown content type")
   check(9, charToRaw("W"), "unknown content type")
   # Reject the content byte before a feature bit that is unknown too.
-  check(c(9, flags_byte + 6L), c(0, 0x40), "unknown content type")
+  check(c(9, flags_byte + 7L), c(0, 0x80), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, writer_end(saved) + 1L), c(0, 2, 0), "unknown content type")
   check(10, 2, "format version 2, but rws reads only version 1")
@@ -157,10 +157,10 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_identical(class(tryCatch(rws_unserialize(bytes), error = identity))[1:2], c(class, "rws_error"))
   }
 
-  # Bit 54 is unassigned. Check longer bitmaps too.
-  for (n in c(7L, 8L, 9L, 255L)) {
-    bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x40))
-    message <- if (n == 7L) "format version 1 with unsupported extensions 0x40000000000000" else "unsupported"
+  # Bit 63 is unassigned. Check longer bitmaps too.
+  for (n in c(8L, 9L, 255L)) {
+    bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
+    message <- if (n == 8L) "format version 1 with unsupported extensions 0x8000000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   for (n in 10:14)
@@ -359,4 +359,80 @@ test_that("adjacent columns require a marked record block of equal integer vecto
   expect_error(rws_unserialize(record(c(128L, 128L), 0x53)), "invalid record streams")
   for (bad in list(256L, c(124L, 132L), rep(36L, 7L)))
     expect_error(rws_unserialize(record(bad)), "invalid adjacent column length")
+})
+
+test_that("a digits marker requires its feature, a valid shape and plain whole numbers", {
+  source("fixtures/values.R", local = TRUE)
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "digits")
+  marker <- as.raw(c(238, rep(255, 8), 1))
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  object <- function(numbers = 7L, form = 1L, prefix = "", suffix = "", tag = if (is.double(numbers)) 13L else 12L) {
+    affix <- c(charToRaw(prefix), charToRaw(suffix))
+    shape <- c(as.raw(c(form, nchar(prefix, "bytes"), nchar(suffix, "bytes"))), affix)
+    data <- c(as.raw(16), marker, shape, as.raw(tag), varints(length(numbers)), writeBin(numbers, raw(), endian = "little"), as.raw(31))
+    with_digest(c(header, stored(data)))
+  }
+  read <- function(...) rws_unserialize(object(...))
+
+  expect_identical(read(), "7")
+  expect_identical(read(c(0L, 7L, 1234L, NA_integer_), 3L, "a-", "/z"), c("a-000/z", "a-007/z", "a-1234/z", NA))
+  expect_identical(read(c(7L, 7L, NA_integer_, NA_integer_, 8L), 0x81L), c("7", "7", NA, NA, "8"))
+  expect_identical(read(.Machine$integer.max), "2147483647")
+  expect_identical(read(c(0, 999999999999999, NA_real_), 15L), c("000000000000000", "999999999999999", NA))
+  wide <- strrep("x", 64L)
+  expect_identical(read(prefix = wide, suffix = wide), paste0(wide, "7", wide))
+
+  # Every element takes a string id, or with 0x80 only the first of each
+  # number. The writer can leave the flag out where strings repeat.
+  for (form in c(1L, 0x81L)) {
+    whole <- object(c(7L, 7L, NA, 8L), form)
+    item <- whole[seq.int(length(header) + 3L, length(whole) - digest_size - 1L)]
+    id <- if (form == 1L) 2L else 1L
+    data <- c(as.raw(c(17, 2)), item, as.raw(c(16, 2, 2L * id + 1L, 1)), as.raw(31))
+    out <- rws_unserialize(with_digest(c(header, stored(data))))
+    expect_identical(out, list(c("7", "7", NA, "8"), c("8", "7")))
+  }
+
+  # Split anywhere, the item is the same in two blocks as in one.
+  for (numbers in list(c(5L, 12L, 5L, NA), c(5e9, NA, 5e9))) {
+    whole <- object(numbers, 0x83L, "ab-", "/z")
+    data <- whole[seq.int(length(header) + 3L, length(whole) - digest_size)]
+    expect_identical(with_digest(c(header, stored(data))), whole)
+    for (i in seq_len(length(data) - 1L)) {
+      split <- with_digest(c(header, stored(data[seq_len(i)]), stored(data[-seq_len(i)])))
+      expect_identical(rws_unserialize(split), rws_unserialize(whole))
+    }
+  }
+
+  unmarked <- redigest(set_features(object(), "digits", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "unexpected strings of digits")
+  for (form in c(0L, 16L, 0x80L, 0x90L))
+    expect_error(read(form = form), "invalid shape for strings of digits")
+  longer <- strrep("x", 65L)
+  expect_error(read(prefix = longer), "invalid shape for strings of digits")
+  expect_error(read(suffix = longer), "invalid shape for strings of digits")
+  expect_error(read(suffix = intToUtf8(233L)), "invalid text around digits")
+  zero <- object(prefix = "x")
+  at <- length(header) + 1L + 1L + 1L + length(marker) + 3L + 1L
+  expect_identical(zero[at], charToRaw("x"))
+  zero[at] <- as.raw(0)
+  expect_error(rws_unserialize(redigest(zero)), "invalid text around digits")
+
+  # a logical or character vector, and a shared or attributed one
+  for (tag in c(10, 16, 0x2c, 0x8c))
+    expect_error(read(tag = tag), "invalid numbers for strings of digits")
+  for (form in c(1L, 0x81L)) {
+    for (number in list(-1L, -1, 0.5, 1e15, -0.0, fixture_nan, Inf, -Inf))
+      expect_error(read(number, form), "invalid number for a string of digits")
+  }
+
+  # Sixteen constant blocks of 65,536 numbers reach the vector limit.
+  limit <- function(extra) {
+    prefix <- stored(c(as.raw(16), marker, as.raw(c(0x81, 0, 0, 12)), varints(2^20 + extra)))
+    zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+    last <- stored(c(raw(4L * extra), as.raw(31)))
+    with_digest(c(header, prefix, rep(zeros, 16L), last))
+  }
+  expect_identical(rws_unserialize(limit(0L)), rep("0", 2^20))
+  expect_error(rws_unserialize(limit(1L)), "too many strings of digits")
 })

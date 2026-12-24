@@ -1013,6 +1013,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
 
 void rws_writer_keep(rws_writer* w, SEXP x)
 {
+  unsigned char suspended = rws_suspend_interrupts();
   if (w->kept == NULL) {
     SEXP kept = PROTECT(Rf_cons(R_NilValue, R_NilValue));
     R_PreserveObject(kept);
@@ -1022,6 +1023,7 @@ void rws_writer_keep(rws_writer* w, SEXP x)
   }
 
   SETCDR(w->kept, Rf_cons(x, CDR(w->kept)));
+  rws_resume_interrupts(suspended);
 }
 
 /* As with unpin(): R does not lower the counts of what a collected cell

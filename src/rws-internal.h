@@ -735,6 +735,7 @@ typedef struct rws_compression_policy {
   bool try_column_order;
   bool try_timestamps;
   bool try_dates;
+  bool try_digits;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -1326,6 +1327,18 @@ typedef struct rws_day {
 bool rws_date(SEXP string, rws_day* day);
 SEXP rws_date_string(rws_day day);
 
+/* How a column of strings spells whole numbers: see rws-digits.c. */
+typedef struct rws_digits {
+  unsigned width; /* the fewest digits */
+  unsigned prefix;
+  unsigned suffix;
+  char affix[2 * RWS_DIGITS_AFFIX_MAX]; /* the prefix, then the suffix */
+} rws_digits;
+
+bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* wide);
+bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, uint64_t* value);
+SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
+
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
@@ -1421,6 +1434,7 @@ typedef struct rws_matrix_plan {
   size_t rows;
   size_t distinct;
   size_t sorted;
+  size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
   uint8_t* column;
@@ -1522,6 +1536,9 @@ void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t ro
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* The reader keeps a new mask of every literal, in blocks or coded. Call
+   this for one that is written, and not for a plan that is dropped. */
+void rws_keep_planned_mask(rws_writer* w);
 void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot);
 
 static inline void rws_put_u8(rws_writer* w, uint8_t value)

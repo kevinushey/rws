@@ -286,6 +286,9 @@ inputs$wall_times <- sprintf(
 set.seed(649)
 inputs$dates <- format(as.Date("1871-01-01") + sample.int(55883L, n, TRUE) - 1L)
 
+set.seed(648)
+inputs$accounts <- sprintf("%.0f", 5e9 + sample.int(50000L, n, replace = TRUE))
+
 set.seed(17)
 inputs$phones <- sprintf(
   "(%03d) 555-%04d",
@@ -542,10 +545,23 @@ cases <- list(
   case("text prefix", "compact", "code", "RWS_TEXT_PREFIX"),
   case("timestamp strings", "balanced", "wall_times", "RWS_TIMESTAMPS"),
   case("date strings", "compact", "dates", "RWS_DATES"),
+  case("digit strings", "balanced", "accounts", "RWS_DIGITS"),
   case("string planes", "balanced", "phones", "RWS_STRING_PLANES"),
   case("hexadecimal keys", "balanced", "hex", "RWS_HEX"),
-  case("string deltas", "balanced", "subset", "RWS_STRING_DELTAS"),
-  case("large dictionaries", "compact", "labels", "RWS_LARGE_DICTIONARIES"),
+  case(
+    "string deltas",
+    "balanced",
+    "subset",
+    "RWS_STRING_DELTAS",
+    extra = c(RWS_DIGITS = "0")
+  ),
+  case(
+    "large dictionaries",
+    "compact",
+    "labels",
+    "RWS_LARGE_DICTIONARIES",
+    extra = c(RWS_DIGITS = "0")
+  ),
   case("large dictionaries", "compact", "hex", "RWS_LARGE_DICTIONARIES"),
   case("equal payloads", "balanced", "copies", "RWS_DEDUP_PAYLOADS"),
   case(

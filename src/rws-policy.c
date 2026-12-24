@@ -87,6 +87,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_column_order = mode == RWS_COMPACT && policy.try_contexts && enabled("RWS_COLUMN_ORDER");
   policy.try_timestamps = mode != RWS_FAST && enabled("RWS_TIMESTAMPS");
   policy.try_dates = try_method(mode, "RWS_DATES");
+  policy.try_digits = mode != RWS_FAST && enabled("RWS_DIGITS");
   policy.try_radix = try_method(mode, "RWS_RADIX");
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
   policy.try_hex = search_method(mode, "RWS_HEX", RWS_FULL) == RWS_FULL;

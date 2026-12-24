@@ -19,6 +19,7 @@ struct rws_mask {
 struct rws_masks {
   rws_mask slots[RWS_MASK_SLOTS];
   unsigned next;
+  rws_mask found; /* what find_mask() did not have: its bits are in 'scratch' */
   uint8_t* block;
   uint8_t scratch[RWS_MASK_MAX_ROWS / 8];
 };
@@ -59,8 +60,12 @@ static bool missing(const uint8_t* p, unsigned width)
   return bits == missing_pattern(8);
 }
 
+/* The slot of the mask of 'data', or -1. A mask without one is left in
+   'found' for keep_mask(). */
 static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t kind)
 {
+  if (*cache != NULL)
+    (*cache)->found.rows = 0;
   if (!eligible(kind) || n < RWS_MASK_MIN_ROWS || n > RWS_MASK_MAX_ROWS)
     return -1;
 
@@ -101,18 +106,26 @@ static int find_mask(rws_masks** cache, const uint8_t* data, size_t n, uint8_t k
       return (int) j;
   }
 
+  masks->found = (rws_mask) { n, n - count, runs, hash, NULL };
+  return -1;
+}
+
+static void keep_mask(rws_masks* masks)
+{
+  if (masks == NULL || masks->found.rows == 0)
+    return;
+
   rws_mask* m = &masks->slots[masks->next];
+  size_t bytes = (masks->found.rows + 7) / 8;
   uint8_t* bits = realloc(m->bits, bytes);
   if (bits == NULL)
     rws_no_memory("rws: cannot allocate missingness mask");
-  m->bits = bits;
+
   memcpy(bits, masks->scratch, bytes);
-  m->rows = n;
-  m->dense = n - count;
-  m->runs = runs;
-  m->hash = hash;
+  *m = masks->found;
+  m->bits = bits;
+  masks->found.rows = 0;
   masks->next = (masks->next + 1) % RWS_MASK_SLOTS;
-  return -1;
 }
 
 static bool omitted(const rws_mask* m, size_t i)
@@ -195,6 +208,11 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
   return smaller ? slot : -1;
 }
 
+void rws_keep_planned_mask(rws_writer* w)
+{
+  keep_mask(w->histories.masks);
+}
+
 void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int slot)
 {
   rws_masks* masks = w->histories.masks;
@@ -213,6 +231,7 @@ void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int sl
 void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kind)
 {
   find_mask(&r->histories.masks, data, n, kind);
+  keep_mask(r->histories.masks);
 }
 
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)

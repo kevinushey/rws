@@ -5,6 +5,7 @@ src/rws-compress.c
 src/rws-contexts.c
 src/rws-decompress.c
 src/rws-derived.c
+src/rws-digits.c
 src/rws-errors.c
 src/rws-exp.c
 src/rws-filter.c
