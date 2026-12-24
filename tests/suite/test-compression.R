@@ -1547,6 +1547,7 @@ test_that("an interrupt waits until the writer is ready for R code, wherever the
     names = list2env(list(a = 1, b = 2), parent = globalenv()),
     shadowed = attached_copy(list(x = 2, x = 1, y = 3)),
     twin = viewed,
+    hidden = hiding_view(formatted_state(c(10L, 16L, 255L))),
     class = structure(1, class = "caf\xe9"),
     dictionary = sample(letters, 5000L, TRUE),
     dictionaries = sample(rep(words, 11L)),
@@ -1559,6 +1560,8 @@ test_that("an interrupt waits until the writer is ready for R code, wherever the
   Encoding(oldClass(objects$class)) <- "latin1"
   # comparing the class with this name translates it
   set_wrapper("rws_other_class", identity, identity)
+  # the class of the hidden vector
+  set_wrapper("hexmode", identity, identity)
 
   value <- random_integers(2048L)
   for (mode in c("none", "fast", "balanced", "compact")) {
