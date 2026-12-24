@@ -67,6 +67,12 @@ balanced and compact modes can save the strings as integer seconds. The
 reader recreates the original text even in a different time zone. Set
 `RWS_TIMESTAMPS=0` to skip this trial.
 
+Identifiers are often read as text even where they are numbers, such as
+`100482` or `00417`. Balanced and compact modes can save the numbers and
+spell them out again on read. For the census block identifiers of the
+`commutes` benchmark workspace, that took 20.54% off the whole file in
+balanced mode. Set `RWS_DIGITS=0` to skip this trial.
+
 Short integer columns can represent successive days of a running total.
 Compact mode can write the daily changes across each row, saving 10.17%
 of the whole `covid` benchmark workspace. Set `RWS_ADJACENT=0` to skip
@@ -152,7 +158,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640446    44726     4950     4881
+    ##   640446    44203     4950     4881
 
 ``` r
 
@@ -174,7 +180,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800274   344272   178817   170749
+    ##   800274   347882   181069   172507
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -198,7 +204,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800467   140953    31964    31744
+    ##   800467   140460    31962    31742
 
 ``` r
 

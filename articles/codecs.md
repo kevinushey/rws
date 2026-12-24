@@ -468,6 +468,20 @@ the original table of strings. After 90001 the reader needs just the
 steps 1, 3 and 1 to recover the IDs. The names themselves can look
 completely unrelated.
 
+### Store the number that a string spells
+
+**Digit strings** (`RWS_DIGITS`) are identifiers such as `100482`,
+`00417` or `ENSE00001484009`: a whole number of up to 15 digits, perhaps
+with the same text before or after it in every row. The writer keeps
+that text once, along with the least number of digits, and stores the
+numbers themselves. The integers can then use anything in this article
+that suits integers, from packing into fewer bits to the difference from
+another column.
+
+The spelling has to be recoverable. A column with both `7` and `007`
+keeps its strings, and so does one with a single entry of another form,
+such as `1e+05` or `n/a`. Missing strings become missing numbers.
+
 ### Count seconds between dates
 
 **Timestamp strings** (`RWS_TIMESTAMPS`) have the exact layout
