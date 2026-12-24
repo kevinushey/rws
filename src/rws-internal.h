@@ -338,6 +338,7 @@ typedef struct rws_diagnostics {
   size_t whole_trials;
   size_t text_trials;
   size_t prefix_trials;
+  size_t prefix_only; /* blocks that no other frame was tried on */
   size_t decimal_conversions;
   size_t context_allowance;
   size_t single_key_trials;
@@ -706,12 +707,13 @@ typedef struct rws_text_history {
   size_t size;    /* and is this long, at most RWS_PREFIX_SIZE */
   rws_zstd_matcher* matcher;
 
-  /* How many blocks in a row did better without a prefix than with one,
-     leaving out those passed over since the last. */
-  unsigned losses;
-  size_t passed;    /* the bytes of those */
-  size_t lost;      /* the size of the last to lose, */
-  size_t lost_size; /* and of its ordinary encoding */
+  /* The last block that was encoded both with a prefix and without: see
+     rws_text_compared(). */
+  size_t compared;      /* its size, or zero if there is none */
+  size_t compared_size; /* that of its prefix encoding if that won, or else
+                           of its ordinary one */
+  unsigned losses;      /* how many in a row did better without a prefix */
+  size_t passed;        /* the bytes of the blocks since */
 
   /* What repeats_text() has seen of the text, up to 'marked'. */
   uint32_t* marks;
@@ -722,8 +724,12 @@ typedef struct rws_text_history {
 #define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
 
 void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n);
+void rws_end_text(rws_text_history* text);
+bool rws_text_goes_on(const rws_text_history* text, size_t n);
+bool rws_text_matches_as_before(const rws_text_history* text, size_t n, size_t size);
+void rws_text_went_on(rws_text_history* text, size_t n, bool won);
 bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary);
-void rws_text_matched(rws_text_history* text, size_t n, size_t ordinary, bool won);
+void rws_text_compared(rws_text_history* text, size_t n, size_t size, bool won);
 size_t rws_match_text(rws_text_history* text, size_t length, size_t n, uint8_t* dest, size_t capacity);
 void rws_free_text(rws_text_history* text);
 

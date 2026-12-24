@@ -120,6 +120,21 @@ passed over: 4 KiB in one block of 256 KiB, say.
 
 `RWS_TEXT_PREFIX=1` passes over the same blocks.
 
+## Passing over the other frames
+
+Where a prefix helps, it is the frames without one that come to nothing: the
+ordinary one and, unless the prefix saves an eighth over that, one at level
+6 by itself. In shakespeare and github_events the second was tried on 26
+blocks that a prefix had helped with, and won one of them, by 181 bytes. So
+after a block that a prefix wins, the writer starts with a prefix on the
+next seven of its size. If the frame is no more than a sixteenth larger, for
+its size, than the one that won, it tries no other frame. If it is, the block
+is compared in full, as is the one after those seven.
+
+The string planes and hexadecimal keys are tried all the same. They only run
+on strings that look right for them, and can take less than a prefix that
+does as well as the last.
+
 ## What both save
 
 Random strings, one vector of each kind, in compact mode. Balanced mode

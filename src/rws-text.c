@@ -78,13 +78,62 @@ static bool repeats_text(rws_text_history* text, size_t length, size_t n)
   return false;
 }
 
-/* How many blocks of its own size a trial of a prefix speaks for if it is
-   the first to lose, itself among them. Each loss in a row doubles them, up
-   to this many times. A trial first has to take in the text since the last,
-   at most RWS_PREFIX_SIZE of it, so only those further apart than that save
-   any of the work. */
+/* Nothing written so far can be a prefix of what follows. */
+void rws_end_text(rws_text_history* text)
+{
+  text->size = 0;
+  if (text->losses == 0)
+    text->compared = 0;
+}
+
+/* How many blocks of its own size a comparison speaks for, itself among them.
+   Each loss in a row doubles them, up to this many times. A trial of a
+   prefix first has to take in the text since the last, at most
+   RWS_PREFIX_SIZE of it, so only those further apart than that save any of
+   the work. */
 #define TEXT_TRIAL_INTERVAL 8u
 #define TEXT_TRIAL_DOUBLINGS 3u
+
+/* Whether the last comparison speaks for a block of 'n' bytes that comes
+   next. */
+static bool in_reach(const rws_text_history* text, size_t n)
+{
+  unsigned doublings = text->losses > 0 ? text->losses - 1 : 0;
+  if (doublings > TEXT_TRIAL_DOUBLINGS)
+    doublings = TEXT_TRIAL_DOUBLINGS;
+
+  /* Full blocks differ by a few bytes. Half of one makes no difference. */
+  size_t reach = text->compared * (TEXT_TRIAL_INTERVAL << doublings) - text->compared / 2;
+  return text->compared != 0 && text->passed + n < reach;
+}
+
+/*
+ * Whether to start with a prefix on a block of 'n' bytes. Text that a prefix
+ * helps with tends to go on, and the frames without one, which took a third
+ * as long as the prefix itself, then come to nothing.
+ */
+bool rws_text_goes_on(const rws_text_history* text, size_t n)
+{
+  return text->losses == 0 && in_reach(text, n);
+}
+
+/* Whether that made as much of the block, which it takes 'size' bytes for,
+   as of the last one that was compared. */
+bool rws_text_matches_as_before(const rws_text_history* text, size_t n, size_t size)
+{
+  uint64_t expected = (uint64_t) text->compared_size * n;
+  return size < n && (uint64_t) size * text->compared <= expected + expected / 16;
+}
+
+/* What came of a block for which it did. A layout for strings of some kind
+   can still beat a prefix, and then the next block is compared. */
+void rws_text_went_on(rws_text_history* text, size_t n, bool won)
+{
+  if (won)
+    text->passed += n;
+  else
+    text->compared = 0;
+}
 
 /*
  * Whether to try a prefix on the last block of the text, whose ordinary
@@ -96,17 +145,11 @@ static bool repeats_text(rws_text_history* text, size_t length, size_t n)
  */
 bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary)
 {
-  if (text->losses == 0)
+  if (text->losses == 0 || !in_reach(text, n))
     return true;
 
-  unsigned doublings = text->losses - 1 < TEXT_TRIAL_DOUBLINGS ? text->losses - 1 : TEXT_TRIAL_DOUBLINGS;
-  /* Full blocks differ by a few bytes. Half of one makes no difference. */
-  size_t reach = text->lost * (TEXT_TRIAL_INTERVAL << doublings) - text->lost / 2;
-  if (text->passed + n >= reach)
-    return true;
-
-  uint64_t size = (uint64_t) ordinary * text->lost;
-  uint64_t expected = (uint64_t) text->lost_size * n;
+  uint64_t size = (uint64_t) ordinary * text->compared;
+  uint64_t expected = (uint64_t) text->compared_size * n;
   uint64_t difference = size > expected ? size - expected : expected - size;
   if (difference > expected / 16 || repeats_text(text, length, n))
     return true;
@@ -115,13 +158,15 @@ bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t 
   return false;
 }
 
-/* What came of a trial. */
-void rws_text_matched(rws_text_history* text, size_t n, size_t ordinary, bool won)
+/* What came of a block of 'n' bytes that was encoded with a prefix and
+   without. 'size' is that of its prefix encoding if that won, or else of its
+   ordinary one. */
+void rws_text_compared(rws_text_history* text, size_t n, size_t size, bool won)
 {
   text->losses = won ? 0 : text->losses + 1;
   text->passed = 0;
-  text->lost = n;
-  text->lost_size = ordinary;
+  text->compared = n;
+  text->compared_size = size;
 }
 
 /* Compress the last 'n' bytes of the text against the 'length' before

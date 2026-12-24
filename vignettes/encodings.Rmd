@@ -512,7 +512,8 @@ On an hour of GitHub events, the prefix took the file from 3,271,164 to
 2,839,889 bytes and the save from 114 to 125 ms. Text with nothing in
 common, such as random keys, gains nothing from a prefix, so after a trial
 that loses the writer tries one only now and then, unless a block repeats
-earlier text or compresses differently.
+earlier text or compresses differently. After one that wins, it tries the
+frames without a prefix only now and then, unless the prefix does worse.
 
 ### Mixed blocks
 
