@@ -679,7 +679,8 @@ typedef struct repeated_vector {
   size_t at;        /* where in the buffer the last copy started that others can join */
   size_t joined;    /* how many are there with it, or zero before the first */
   uint64_t cuts;    /* made by other vectors when the last one went out */
-  size_t count;     /* how many have gone out since the last such cut, or in all before 'shared' is known */
+  size_t count;     /* how many have gone out since the last such cut */
+  size_t seen;      /* how many have gone out in all */
 } repeated_vector;
 
 typedef struct rws_repeats {
@@ -702,6 +703,7 @@ void rws_snapshot_repeats(rws_writer* w)
     repeated_vector* vector = &repeats->vectors[slot];
     memcpy(repeats->snapshots[slot], vector->data, vector->size);
     vector->data = repeats->snapshots[slot];
+    w->histories.copied += vector->size;
   }
 }
 
@@ -714,7 +716,7 @@ static bool can_repeat(const rws_writer* w, const atomic_vector* v)
          v->size >= RWS_FILTER_MIN_SIZE && v->size < RWS_PAYLOAD_MIN;
 }
 
-/* The vector with the same bytes, or a new one, whose count is zero. As in
+/* The vector with the same bytes, or a new one, which none was seen of. As in
    a sampled search of the payloads, one candidate at most is compared in
    full. */
 static repeated_vector* find_repeated(rws_writer* w, const void* data, size_t size)
@@ -756,9 +758,10 @@ static bool joins_copy(const rws_writer* w, const repeated_vector* vector, const
 }
 
 /* One that hardly compresses takes about as much anywhere. For any other, a
-   pair is not worth finding out. One that packs so well that it takes many
-   copies to make up for the first saves little, and could lose most of that
-   where they end soon after. */
+   pair is not worth finding out. The third in all is measured, whatever went
+   out in between, as two that alternate cut each other off until then. One
+   that packs so well that it takes many copies to make up for the first
+   saves little, and could lose most of that where they end soon after. */
 static void measure_shared(rws_writer* w, repeated_vector* vector, const void* data)
 {
   if (vector->shared != 0 || vector->alone == 0)
@@ -766,7 +769,7 @@ static void measure_shared(rws_writer* w, repeated_vector* vector, const void* d
 
   if (vector->alone + vector->alone / 8 >= vector->size)
     vector->shared = vector->alone;
-  else if (vector->count >= 2) {
+  else if (vector->seen >= 2) {
     size_t limit = REPEAT_MOST_COPIES * vector->alone;
     size_t cost = rws_binary_cost(w, data, vector->size, limit);
     if (cost <= limit)
@@ -799,18 +802,16 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
 
   repeated_vector* vector = find_repeated(w, v->data, v->size);
   rws_repeats* repeats = w->repeats;
-  if (vector->count == 0) {
+  if (vector->seen == 0) {
     vector->alone = write_blocks(w, v, column, selects, tables);
     vector->cuts = w->cuts - repeats->own_cuts;
-    vector->count = 1;
+    vector->count = vector->seen = 1;
     return;
   }
 
-  /* Until then every copy counts, or two that alternate would keep each
-     other from being measured. */
   measure_shared(w, vector, v->data);
   uint64_t before = w->cuts;
-  if (vector->shared != 0 && vector->cuts != before - repeats->own_cuts)
+  if (vector->cuts != before - repeats->own_cuts)
     vector->count = 0;
 
   bool joins = joins_copy(w, vector, v->data);
@@ -829,11 +830,14 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
     write_blocks(w, v, column, selects, tables);
   }
 
-  /* Until it is known to share, it cuts the buffer short like any other. */
+  /* Until it is known to share, it cuts the buffer short like any other.
+     From then on none of its cuts count, not even where it goes out alone
+     after one: two that alternate would hold each other up for good. */
   if (vector->shared != 0)
     repeats->own_cuts += w->cuts - before;
   vector->cuts = w->cuts - repeats->own_cuts;
   vector->count++;
+  vector->seen++;
 }
 
 /* A shorter fit saves too little to ask a reader for the feature. */

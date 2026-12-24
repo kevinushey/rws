@@ -134,7 +134,10 @@ test_that("a copy that others could not join, or too few, has blocks of its own"
   constants <- lapply(1:20, function(i) rep(i + 0, 1000))
   before <- c(constants, unlist(Map(function(x, y) list(x, y[]), copies(as.numeric(1:1000), 20), constants), recursive = FALSE))
   between <- list(constants[[1]], random, constants[[1]][], random[], constants[[1]][])
+  # those ahead of such a vector do not count towards the ones after it
+  late <- list(decimals, constants[[1]], decimals[], decimals[], decimals[])
   for (mode in modes) {
+    expect_identical(rws_serialize(late, mode), without_sharing(late, mode))
     expect_identical(rws_serialize(before, mode), without_sharing(before, mode))
     expect_identical(rws_serialize(between, mode), without_sharing(between, mode))
   }
@@ -182,6 +185,34 @@ test_that("vectors that share a block keep every bit, and only equal ones are ta
     # The search looks no further than the last with the same sample.
     alternating <- unlist(Map(list, copies(x, 20), copies(others[[3]], 20)), recursive = FALSE)
     expect_identical(rws_serialize(alternating, mode), without_sharing(alternating, mode))
+  }
+})
+
+test_that("the columns of a data.table share blocks, and are still separate", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  x <- random_doubles(1000)
+  table <- structure(copies(x, 20), names = paste0("x", 1:20), class = c("data.table", "data.frame"))
+  for (mode in modes) {
+    size <- written_size(table, mode)
+    expect_lt(size, shared_limit(8000, 20) + 500)
+    expect_gt(length(without_sharing(table, mode)), 20 * 8000)
+    out <- rws_unserialize(rws_serialize(table, mode))
+    expect_false(same_object(out[[1]], out[[20]]))
+  }
+})
+
+test_that("the writer copies the short vectors it compares only before a callback", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  x <- random_doubles(1000)
+  y <- random_doubles(1000)
+  for (mode in modes) {
+    expect_identical(history_copies(list(x, y), mode), 0)
+    expect_identical(history_copies(list(x, y, x[]), mode), 0)
+    expect_identical(history_copies(list(x, base::sum, y), mode), 8000)
+    # once, however many callbacks follow, and not again for a copy
+    expect_identical(history_copies(list(x, y, base::sum, x[], base::length), mode), 16000)
   }
 })
 

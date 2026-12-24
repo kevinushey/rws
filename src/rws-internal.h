@@ -555,7 +555,7 @@ typedef struct rws_column_dictionary {
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
-  size_t copied; /* bytes of literals copied: payloads and derived keys */
+  size_t copied; /* bytes of literals copied: payloads, shorter repeats and derived keys */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;

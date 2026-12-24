@@ -97,8 +97,9 @@ with no other such vector in between:
 - Each time that too few join, the next start takes twice as many, until
   one pays off.
 
-A copy followed each time by a vector that does not share is thus written as
-before, byte for byte.
+A copy followed each time by a vector that does not repeat is thus written
+as before, byte for byte. Between copies of other vectors that do, one can
+still start there that none joins, less and less often.
 
 These are bytes for 100 equal vectors of 1,000 doubles, or 1,500 integers or
 logical values, before and after, with R 4.6.1 on macOS arm64. A single
