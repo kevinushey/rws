@@ -477,6 +477,19 @@ test_that("a block after one that a prefix won takes no other trial while the te
   expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
 })
 
+test_that("the match tables outlast the blocks that they are used for", {
+  scope_envvars(compression_switches)
+  starts <- function(x) compact_trials(x)[["matcher_starts"]]
+  set.seed(673)
+
+  # Only a prefix of more than 1 MiB needs tables of another size, and moving
+  # the text, which happens from the 17th block on, keeps them.
+  prose <- random_prose(20)
+  expect_identical(starts(substr(prose, 1, 4 * 2^18)), 1)
+  expect_identical(starts(prose), 2)
+  expect_identical(starts("text"), 0)
+})
+
 test_that("strings with a layout of their own are still tried in it after a prefix has won", {
   scope_envvars(compression_switches)
   set.seed(673)
@@ -498,6 +511,12 @@ test_that("strings with a layout of their own are still tried in it after a pref
   # In planes, the digits that count up take next to nothing.
   counted <- paste0(sprintf("%06d", 1:40000), replicate(40000, paste(sample(LETTERS, 10L), collapse = "")))
   expect_identical(layouts(counted), c(3L, 5L))
+
+  # Records come after all of these, and leave the counts of trials alone.
+  x <- list(text, random_text(1 / 4, letters), as.list(seq_len(2000)))
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L))
+  expect_identical(unname(compact_trials(x)[c("prefix_trials", "prefix_only")]), c(2, 1))
 })
 
 test_that("a prefix reaches back two MiB and no further once the writer has moved its text", {
@@ -525,6 +544,23 @@ test_that("a prefix reaches back two MiB and no further once the writer has move
   expect_true(full$written[18] > 2^17)
   expect_true(full$written[19] < 4096)
   expect_identical(rws_unserialize(bytes), far)
+})
+
+test_that("part of a block can repeat text from eight blocks back", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+
+  # Level 6 as it is loses text from so far back, here all of it.
+  text <- random_text(8)
+  last <- random_text(1)
+  substr(last, 98304, 98303 + 2^15) <- substr(text, 1000, 999 + 2^15)
+  x <- paste0(text, last)
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  full <- blocks[blocks$size > 2^17, ]
+  expect_identical(full$method[9], 3L)
+  expect_lt(full$written[9], full$written[1] - 2^14)
+  expect_identical(rws_unserialize(bytes), x)
 })
 
 test_that("a prefix can be tried after any amount of text that none was tried on", {

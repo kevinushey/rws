@@ -107,6 +107,9 @@ rws_zstd_matcher* rws_zstd_matcher_create(void);
 /* Accepts NULL. */
 void rws_zstd_matcher_free(rws_zstd_matcher* matcher);
 
+/* How many times it has had to fill its tables anew. Accepts NULL. */
+size_t rws_zstd_matcher_starts(const rws_zstd_matcher* matcher);
+
 /* The bytes that the matcher has seen are now 'distance' bytes ahead of
    where they were. Accepts NULL. */
 void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance);

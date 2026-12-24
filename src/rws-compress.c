@@ -1633,6 +1633,8 @@ static void match_prefix(block_search* search, prefix_trial* prefix)
 
   size_t header = sizeof(prefix->length);
   size_t size = rws_match_text(&search->writer->text, prefix->length, n, buffer + header, n - header);
+  if (search->stats != NULL)
+    search->stats->matcher_starts = rws_zstd_matcher_starts(search->writer->text.matcher);
   if (size == 0)
     return;
 
@@ -2382,9 +2384,11 @@ static size_t process_block(
     if (bytes < best_size(&search)) {
       w->versions |= rws_block_version(&gathered, NULL);
       if (stats != NULL) {
-        /* The competing text trial ran after the record snapshot. */
+        /* The competing text trials ran after the record snapshot. */
         w->records->stats.text_trials = stats->text_trials;
         w->records->stats.prefix_trials = stats->prefix_trials;
+        w->records->stats.prefix_only = stats->prefix_only;
+        w->records->stats.matcher_starts = stats->matcher_starts;
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
       }

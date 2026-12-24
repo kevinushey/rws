@@ -286,6 +286,7 @@ struct rws_zstd_matcher {
   bool started;
   bool wide;    /* its tables have room for a long prefix */
   size_t moved; /* how far the text has since it started */
+  size_t starts;
 };
 
 rws_zstd_matcher* rws_zstd_matcher_create(void)
@@ -298,6 +299,11 @@ void rws_zstd_matcher_free(rws_zstd_matcher* matcher)
   if (matcher != NULL)
     ZSTD_freeCCtx(matcher->ctx);
   free(matcher);
+}
+
+size_t rws_zstd_matcher_starts(const rws_zstd_matcher* matcher)
+{
+  return matcher == NULL ? 0 : matcher->starts;
 }
 
 /* Positions are 32 bits wide. Zstandard can renumber them in the middle of
@@ -359,6 +365,7 @@ static bool start_matcher(rws_zstd_matcher* matcher, const uint8_t* bytes, size_
   matcher->started = true;
   matcher->wide = wide;
   matcher->moved = 0;
+  matcher->starts++;
   return true;
 }
 
