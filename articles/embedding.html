@@ -76,6 +76,12 @@ nearest. Make all calls on the thread running R. The R package handles
 initialization automatically. Only <code>rws_version()</code> and
 <code>rws_format_version()</code> don’t use R, so neither rule applies
 to them.</p>
+<p>Other code in the process can later change the rounding mode, or have
+the processor treat subnormal numbers as zero. If a read finds that
+doubles would not come back exactly, it switches to the default mode,
+and when it ends puts back the mode that it switched from. Wrappers that
+run after the switch see the default mode, unless other code changes it
+again.</p>
 <p>Your application can use fast-math in its own sources. The CMake and
 Cargo builds disable it for rws. If you build the C sources yourself,
 use standard IEEE 754 arithmetic (<code>-fno-fast-math</code> with GCC
