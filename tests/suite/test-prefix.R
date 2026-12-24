@@ -493,7 +493,7 @@ test_that("a block after one that a prefix won takes no other trial while the te
   starts <- seq(1, by = 100, length.out = rows)
   steps <- sample(20L)
   states <- Reduce(function(from, stay) if (stay) from else steps[from], runif(rows - 1L) < 0.3, 1L, accumulate = TRUE)
-  x <- data.frame(text = substring(prose, starts, starts + 99), state = states)
+  x <- data.frame(text = substring(prose, starts, starts + 99), state = states, stringsAsFactors = FALSE)
   blocks <- written_blocks(rws_serialize(x, "compact"))
   expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 3L))
   expect_identical(trials(x)[1:2], c(2, 2))
