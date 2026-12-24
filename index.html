@@ -116,7 +116,53 @@
 <h2 id="benchmark">Benchmark<a class="anchor" aria-label="anchor" href="#benchmark"></a>
 </h2>
 <p>We analyzed delays on flights leaving New York in 2013. The workspace includes the data, two ggplots and two linear models. Compared with base R’s <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> and <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code>, rws with its default balanced compression saved this workspace <strong>about 33× faster</strong>, loaded it <strong>25× faster</strong> and wrote an <strong>88% smaller file</strong>.</p>
-<table class="table">
+<details><summary>
+R code for the workspace
+</summary><div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">flights</span> <span class="op">&lt;-</span> <span class="fu">nycflights13</span><span class="fu">::</span><span class="va">flights</span></span>
+<span></span>
+<span><span class="va">completed</span> <span class="op">&lt;-</span> <span class="va">flights</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">tidyr</span><span class="fu">::</span><span class="fu">drop_na</span><span class="op">(</span><span class="va">dep_delay</span>, <span class="va">arr_delay</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">mutate</span><span class="op">(</span>gain <span class="op">=</span> <span class="va">dep_delay</span> <span class="op">-</span> <span class="va">arr_delay</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">train</span> <span class="op">&lt;-</span> <span class="va">completed</span> <span class="op">|&gt;</span> <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">filter</span><span class="op">(</span><span class="va">month</span> <span class="op">&lt;</span> <span class="fl">12</span><span class="op">)</span></span>
+<span><span class="va">test</span> <span class="op">&lt;-</span> <span class="va">completed</span> <span class="op">|&gt;</span> <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">filter</span><span class="op">(</span><span class="va">month</span> <span class="op">==</span> <span class="fl">12</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">delay_plot</span> <span class="op">&lt;-</span> <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">ggplot</span><span class="op">(</span><span class="va">train</span>, <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">aes</span><span class="op">(</span><span class="va">dep_delay</span>, <span class="va">arr_delay</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_bin_2d</span><span class="op">(</span>binwidth <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">5</span>, <span class="fl">5</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_abline</span><span class="op">(</span>slope <span class="op">=</span> <span class="fl">1</span>, intercept <span class="op">=</span> <span class="fl">0</span>, linetype <span class="op">=</span> <span class="st">"dashed"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">coord_cartesian</span><span class="op">(</span>xlim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">30</span>, <span class="fl">120</span><span class="op">)</span>, ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">60</span>, <span class="fl">150</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">scale_fill_viridis_c</span><span class="op">(</span>transform <span class="op">=</span> <span class="st">"log10"</span>, name <span class="op">=</span> <span class="st">"Flights"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">labs</span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Departure delay (min)"</span>, y <span class="op">=</span> <span class="st">"Arrival delay (min)"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">carrier_plot</span> <span class="op">&lt;-</span> <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">ggplot</span><span class="op">(</span><span class="va">train</span>, <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">aes</span><span class="op">(</span><span class="va">gain</span>, <span class="fu">forcats</span><span class="fu">::</span><span class="fu">fct_reorder</span><span class="op">(</span><span class="va">carrier</span>, <span class="va">gain</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_vline</span><span class="op">(</span>xintercept <span class="op">=</span> <span class="fl">0</span>, linetype <span class="op">=</span> <span class="st">"dashed"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_boxplot</span><span class="op">(</span>outliers <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">labs</span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Minutes made up between departure and arrival"</span>, y <span class="op">=</span> <span class="st">"Carrier"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">simple_fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">arr_delay</span> <span class="op">~</span> <span class="va">dep_delay</span>, data <span class="op">=</span> <span class="va">train</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">adjusted_fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span></span>
+<span>  <span class="va">arr_delay</span> <span class="op">~</span> <span class="va">dep_delay</span> <span class="op">+</span> <span class="va">distance</span> <span class="op">+</span> <span class="va">hour</span> <span class="op">+</span> <span class="va">carrier</span> <span class="op">+</span> <span class="va">origin</span>,</span>
+<span>  data <span class="op">=</span> <span class="va">train</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">predictions</span> <span class="op">&lt;-</span> <span class="va">test</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">mutate</span><span class="op">(</span></span>
+<span>    simple <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">simple_fit</span>, newdata <span class="op">=</span> <span class="va">test</span><span class="op">)</span>,</span>
+<span>    adjusted <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">adjusted_fit</span>, newdata <span class="op">=</span> <span class="va">test</span><span class="op">)</span></span>
+<span>  <span class="op">)</span></span>
+<span></span>
+<span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="va">predictions</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">select</span><span class="op">(</span><span class="va">arr_delay</span>, unchanged <span class="op">=</span> <span class="va">dep_delay</span>, <span class="va">simple</span>, <span class="va">adjusted</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">tidyr</span><span class="fu">::</span><span class="fu">pivot_longer</span><span class="op">(</span><span class="op">-</span><span class="va">arr_delay</span>, names_to <span class="op">=</span> <span class="st">"forecast"</span>, values_to <span class="op">=</span> <span class="st">"estimate"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">mutate</span><span class="op">(</span>error <span class="op">=</span> <span class="va">estimate</span> <span class="op">-</span> <span class="va">arr_delay</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">summarise</span><span class="op">(</span></span>
+<span>    mae <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">error</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>    rmse <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">error</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>    .by <span class="op">=</span> <span class="va">forecast</span></span>
+<span>  <span class="op">)</span></span></code></pre></div>
+</details><table class="table">
 <colgroup>
 <col width="14%">
 <col width="11%">
@@ -186,7 +232,7 @@
 <p>Times are medians of three runs on an Apple silicon Mac with R 4.6.1 and qs2 0.5.0. Each method used one thread unless noted. We loaded the same ten objects into a fresh environment and checked whether both plots still shared the training table and both models shared its departure delays.</p>
 <p>We also tried stronger compression. <code>save.image(compress = "xz")</code> wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed <code>.RData</code> file and compressing it with <code>zstd --max</code> (Zstandard 1.6.0, one thread) took 66.4 s and produced a 36.45 MB file. The smallest archive we made from the same <code>.RData</code> file was 32.73 MB with 7-Zip (LZMA2, 256 MiB dictionary). In compact mode, rws wrote <strong>2.67 MB in 1.20 s</strong>, about a twelfth of that size.</p>
 <p>To reproduce the table, use R 4.1 or later, install rws and run the following command from the repository root. The script installs any missing benchmark packages.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/benchmark.R 3 <span class="at">--qs2</span></span></code></pre></div>
+<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/benchmark.R 3 <span class="at">--qs2</span></span></code></pre></div>
 <p>Omit <code>--qs2</code> to compare just rws and base R, or <code>3</code> for a single run. The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full benchmark</a> covers additional workspaces.</p>
 </div>
 <div class="section level2">
