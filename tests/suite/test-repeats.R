@@ -135,7 +135,7 @@ test_that("a copy that others could not join, or too few, has blocks of its own"
   before <- c(constants, unlist(Map(function(x, y) list(x, y[]), copies(as.numeric(1:1000), 20), constants), recursive = FALSE))
   between <- list(constants[[1]], random, constants[[1]][], random[], constants[[1]][])
   # those ahead of such a vector do not count towards the ones after it
-  late <- list(decimals, constants[[1]], decimals[], decimals[], decimals[])
+  late <- append(copies(as.numeric(1:1000), 4), constants[1], after = 1)
   for (mode in modes) {
     expect_identical(rws_serialize(late, mode), without_sharing(late, mode))
     expect_identical(rws_serialize(before, mode), without_sharing(before, mode))
@@ -150,6 +150,35 @@ test_that("a copy that others could not join, or too few, has blocks of its own"
   round <- lapply(1:60, function(i) rnorm(1000))
   rounds <- unlist(lapply(1:20, function(i) lapply(round, function(x) x[])), recursive = FALSE)
   expect_lt(written_size(rounds, "fast"), 1.02 * length(without_sharing(rounds, "fast")))
+})
+
+test_that("numbers share blocks where the arithmetic rules out derived columns", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  rounding_down <- function(x, mode) {
+    scope_rounding_down()
+    rws_serialize(x, mode)
+  }
+  for (x in list(random_doubles(1500), random_integers(3000))) {
+    for (mode in modes) {
+      bytes <- rounding_down(copies(x, 20), mode)
+      expect_lt(length(bytes), shared_limit(12000, 20))
+      expect_true(identical(rws_unserialize(bytes), copies(x, 20), num.eq = FALSE, single.NA = FALSE))
+    }
+  }
+})
+
+test_that("columns that are coded by an equal one keep blocks of their own", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  for (x in list(sample(c(TRUE, FALSE, NA), 4000, TRUE), runif(4000) < 0.1)) {
+    for (n in c(3, 5, 40)) {
+      table <- structure(copies(x, n), names = paste0("x", 1:n), class = "data.frame", row.names = seq_along(x))
+      expect_identical(rws_serialize(table, "compact"), without_sharing(table, "compact"))
+    }
+    # which no other mode does
+    expect_lt(written_size(table, "fast"), length(without_sharing(table, "fast")) / 2)
+  }
 })
 
 test_that("a run of equal vectors shares blocks after others that were too far apart to", {

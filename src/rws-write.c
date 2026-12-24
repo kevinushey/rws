@@ -673,7 +673,7 @@ static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, b
 typedef struct repeated_vector {
   const void* data; /* borrowed from the first until a callback */
   size_t size;
-  size_t alone;     /* what the first took in blocks of its own, or zero if copies keep to those */
+  size_t alone;     /* what the last one in blocks of its own took, or zero if copies keep to those */
   size_t shared;    /* what one takes in the buffer that no other joins, or zero if not known to */
   unsigned wasted;  /* how many in a row started there that too few joined */
   size_t at;        /* where in the buffer the last copy started that others can join */
@@ -708,10 +708,11 @@ void rws_snapshot_repeats(rws_writer* w)
 }
 
 /* Derived columns repeat a vector of RWS_KEY_MIN_ROWS numbers for a few
-   bytes, in blocks of its own. */
+   bytes, in blocks of its own, where the arithmetic is exact. */
 static bool can_repeat(const rws_writer* w, const atomic_vector* v)
 {
-  bool derived = w->histories.derive && v->n >= RWS_KEY_MIN_ROWS && (v->kind == RWS_INT || v->kind == RWS_REAL);
+  bool derived = w->histories.derive && v->n >= RWS_KEY_MIN_ROWS && (v->kind == RWS_INT || v->kind == RWS_REAL) &&
+                 rws_exact_division();
   return w->histories.payloads.enabled && !derived && rws_is_element_width(v->width) &&
          v->size >= RWS_FILTER_MIN_SIZE && v->size < RWS_PAYLOAD_MIN;
 }
@@ -826,8 +827,12 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
     }
     vector->joined++;
   } else {
+    /* A copy can take less than the first, as a column of flags does that
+       is coded by the one before it. */
     vector->joined = 0;
-    write_blocks(w, v, column, selects, tables);
+    size_t size = write_blocks(w, v, column, selects, tables);
+    if (vector->alone != 0)
+      vector->alone = size;
   }
 
   /* Until it is known to share, it cuts the buffer short like any other.
