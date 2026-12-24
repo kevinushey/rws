@@ -131,3 +131,17 @@ test_that("measured blocks borrow what they leave as it is", {
     expect_identical(borrowed_size(x, mode), 2^18)
   }
 })
+
+test_that("copies of a column written as its measured blocks can share a block", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  x <- sample(c(TRUE, FALSE, NA), 2000L, TRUE)
+  # The group takes next to nothing, which must not pass for the size of 'x'.
+  table <- data.frame(group = rep(1:5, each = 400L), x = x)
+  repeated <- c(list(table), lapply(1:100, function(i) x[seq_along(x)]))
+  expect_identical(replayed_size(repeated, "compact"), 2 * 4 * length(x))
+
+  size <- length(rws_serialize(repeated, "compact"))
+  scope_envvars(RWS_DEDUP_PAYLOADS = "0")
+  expect_lt(size, length(rws_serialize(repeated, "compact")) / 4)
+})
