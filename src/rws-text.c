@@ -78,10 +78,11 @@ static bool repeats_text(rws_text_history* text, size_t length, size_t n)
   return false;
 }
 
-/* The blocks that a trial of a prefix speaks for if it is the first to
-   lose, and the most that one does. Each loss in a row doubles them. A trial
-   first has to take in the text since the last, at most RWS_PREFIX_SIZE of
-   it, so only those further apart than that save any of the work. */
+/* How many blocks of its own size a trial of a prefix speaks for if it is
+   the first to lose, itself among them. Each loss in a row doubles them, up
+   to this many times. A trial first has to take in the text since the last,
+   at most RWS_PREFIX_SIZE of it, so only those further apart than that save
+   any of the work. */
 #define TEXT_TRIAL_INTERVAL 8u
 #define TEXT_TRIAL_DOUBLINGS 3u
 
@@ -99,7 +100,9 @@ bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t 
     return true;
 
   unsigned doublings = text->losses - 1 < TEXT_TRIAL_DOUBLINGS ? text->losses - 1 : TEXT_TRIAL_DOUBLINGS;
-  if (text->passed + 1 >= TEXT_TRIAL_INTERVAL << doublings)
+  /* Full blocks differ by a few bytes. Half of one makes no difference. */
+  size_t reach = text->lost * (TEXT_TRIAL_INTERVAL << doublings) - text->lost / 2;
+  if (text->passed + n >= reach)
     return true;
 
   uint64_t size = (uint64_t) ordinary * text->lost;
@@ -108,7 +111,7 @@ bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t 
   if (difference > expected / 16 || repeats_text(text, length, n))
     return true;
 
-  text->passed++;
+  text->passed += n;
   return false;
 }
 

@@ -97,9 +97,15 @@ from an earlier block, away from the start of a block, this many found it:
 
 Strings with nothing in common, such as random keys, lose every trial. In
 a trace of single blocks, a prefix won none of random keys, digits or UUIDs,
-56 of 57 in the shakespeare workspace and 55 of 55 in github_events. So after a block that does better without a prefix, the
-writer passes over the next seven. Each further loss in a row doubles the
-distance to the next trial, up to 64 blocks. A trial that wins ends it.
+56 of 57 in the shakespeare workspace and 55 of 55 in github_events. So
+after a block that does better without a prefix, the writer passes over the
+next seven. Each further loss in a row doubles the distance to the next
+trial, up to 64 blocks. A trial that wins ends it.
+
+These are blocks of the size of the one that lost. The writer first counted
+blocks of any size, and a short one could then speak for 2 MiB: 16 kB of
+other words in the middle of 1.5 MiB of prose cost the next four full blocks
+their prefixes, and the file came out 24% larger.
 
 A block is tried all the same if its ordinary frame is more than a
 sixteenth smaller or larger, for its size, than that of the block that

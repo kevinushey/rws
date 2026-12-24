@@ -709,7 +709,7 @@ typedef struct rws_text_history {
   /* How many blocks in a row did better without a prefix than with one,
      leaving out those passed over since the last. */
   unsigned losses;
-  unsigned passed;
+  size_t passed;    /* the bytes of those */
   size_t lost;      /* the size of the last to lose, */
   size_t lost_size; /* and of its ordinary encoding */
 

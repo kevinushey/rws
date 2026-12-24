@@ -441,6 +441,23 @@ test_that("a block of another kind of text is tried soon after one that lost", {
   expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
 })
 
+test_that("a short block that loses says little of the full blocks after it", {
+  scope_envvars(compression_switches)
+  set.seed(673)
+  prose <- function(blocks) {
+    words <- vapply(1:50000, function(i) paste(sample(letters, 7L), collapse = ""), "")
+    substr(paste(sample(words, ceiling(blocks * 2^15), TRUE), collapse = " "), 1, blocks * 2^18)
+  }
+  text <- prose(6)
+
+  # Other words that compress as well, so that nothing else gives away that
+  # the text goes on as it was. They speak for less than the next block.
+  x <- list(substr(text, 1, 2 * 2^18), prose(1 / 16), substr(text, 2 * 2^18 + 1, 6 * 2^18))
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 1L, 3L, 3L, 3L, 3L))
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+})
+
 test_that("a prefix reaches back two MiB and no further once the writer has moved its text", {
   scope_compression_test()
   set.seed(673)
