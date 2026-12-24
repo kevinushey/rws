@@ -240,6 +240,38 @@ computed again on load from the rest of the fit. Set `RWS_GLM=0` to
 store them as they are, or `RWS_GLM=1` to compute them in balanced mode
 too.
 
+The scores of a principal component analysis are computed from the data
+in the same sense. Compact mode can store the `x` of a
+[`prcomp()`](https://rdrr.io/r/stats/prcomp.html) fit, or the `scores`
+of a [`princomp()`](https://rdrr.io/r/stats/princomp.html) fit, as the
+product of the data and the rotation, and multiply again when reading.
+The data has to be a matrix that is saved with the fit and written
+before it: in a list, put the data first.
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+takes care of the order in a workspace.
+
+``` r
+
+measures <- matrix(round(rnorm(20000, 50, 10), 1), ncol = 10)
+pca <- prcomp(measures)
+sizes(list(measures, pca))
+```
+
+    ##     none     fast balanced  compact 
+    ##   321185   167727   167714    26534
+
+``` r
+
+sizes(list(pca, measures))
+```
+
+    ##     none     fast balanced  compact 
+    ##   321185   167727   167714   167714
+
+The reader does the multiplication again, which takes about as long as
+it took R, so balanced mode stores the scores as they are. Set
+`RWS_PRODUCTS=0` to do so in compact mode too.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace

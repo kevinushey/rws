@@ -99,6 +99,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
 | Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
+| Matrix products | — | opt-in | yes | `RWS_PRODUCTS` | 31, 53 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
@@ -139,8 +140,8 @@ A few switches depend on others.
   the sample and the balanced mode size estimate.
 
 A build without exact IEEE 754 double division skips decimal prediction,
-the grid, per-element scales, replayed QR matrices, replayed fit vectors
-and computed vectors of glm fits.
+the grid, per-element scales, replayed QR matrices, replayed fit
+vectors, computed vectors of glm fits and matrix products.
 
 ## What each encoding saved
 
@@ -561,6 +562,24 @@ row maps, which holds the last 32 integer or double vectors of at least
 took 31% and 35% off the file
 ([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).
 
+**Matrix products** store a double matrix that is an earlier matrix
+times another as the two it was multiplied from, with a center and a
+scale for the columns of the first where there were any. The scores of
+[`prcomp()`](https://rdrr.io/r/stats/prcomp.html) and
+[`princomp()`](https://rdrr.io/r/stats/princomp.html) are such a product
+of the data and the rotation. The reader multiplies again, one column of
+the data at a time, as the BLAS that R comes with does, and gets the
+same bits. A hash of the result follows, as for a replayed QR matrix.
+The writer compares every element first, so scores that another BLAS
+summed in another order stay as they were. The data has to be a matrix
+written before the scores and still in the history of row maps, so
+[`rws_save()`](https://kevinushey.github.io/rws/reference/rws_save.md)
+writes a model after a matrix that it may have been fitted to. On the
+handwritten digits of the benchmark, the scores took 32% off the compact
+file, and loading them took 26 ms longer, which is why balanced mode
+leaves them as they are unless `RWS_PRODUCTS=1` asks
+([matrix-products.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md)).
+
 The **matrix row dictionary** stores each distinct row of a tall integer
 or double matrix once, sorted, with an index per row. On the flight
 analysis in the benchmark, it took the QR matrix of a linear model from
@@ -726,6 +745,7 @@ which we haven’t found a paper to cite.
 | Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R’s `dqrdc2` adapts, run again from its input |
 | Replayed fit vectors | LINPACK’s `dqrsl` (Dongarra et al. 1979), which applies that factorization to a response, run again from its input |
 | Computed vectors of glm fits | The last steps of iteratively reweighted least squares, as R’s [`glm.fit()`](https://rdrr.io/r/stats/glm.html) takes them, run again from the fit; correctly rounded elementary functions (Sibidanov, Zimmermann and Glondu 2022) |
+| Matrix products | The matrix product of the Level 3 BLAS (Dongarra et al. 1990), in the order of its reference implementation, run again from its operands |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Adjacent columns | Horizontal differencing in [TIFF 6.0, §14](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64) and [Polypress column groups](https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794) |
 | Hexadecimal keys | The binary form of a UUID (Davis, Peabody and Leach 2024) |
@@ -784,6 +804,10 @@ encodings themselves:
   <https://doi.org/10.17487/RFC8878>
 - Davis, K., Peabody, B. and Leach, P. (2024). Universally unique
   identifiers (UUIDs). RFC 9562. <https://doi.org/10.17487/RFC9562>
+- Dongarra, J. J., Du Croz, J., Hammarling, S. and Duff, I. S. (1990). A
+  set of level 3 basic linear algebra subprograms. *ACM Transactions on
+  Mathematical Software* 16(1), 1–17.
+  <https://doi.org/10.1145/77626.79170>
 - Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W. (1979).
   *LINPACK users’ guide*. Society for Industrial and Applied
   Mathematics. <https://doi.org/10.1137/1.9781611971811>

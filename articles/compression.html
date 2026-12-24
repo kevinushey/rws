@@ -287,6 +287,27 @@ way: the linear predictors, the weights, the fitted values and the
 residuals are computed again on load from the rest of the fit. Set
 <code>RWS_GLM=0</code> to store them as they are, or
 <code>RWS_GLM=1</code> to compute them in balanced mode too.</p>
+<p>The scores of a principal component analysis are computed from the
+data in the same sense. Compact mode can store the <code>x</code> of a
+<code><a href="https://rdrr.io/r/stats/prcomp.html" class="external-link">prcomp()</a></code> fit, or the <code>scores</code> of a
+<code><a href="https://rdrr.io/r/stats/princomp.html" class="external-link">princomp()</a></code> fit, as the product of the data and the
+rotation, and multiply again when reading. The data has to be a matrix
+that is saved with the fit and written before it: in a list, put the
+data first. <code><a href="../reference/rws_save.html">rws_save()</a></code> takes care of the order in a
+workspace.</p>
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">measures</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">20000</span>, <span class="fl">50</span>, <span class="fl">10</span><span class="op">)</span>, <span class="fl">1</span><span class="op">)</span>, ncol <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span>
+<span><span class="va">pca</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/prcomp.html" class="external-link">prcomp</a></span><span class="op">(</span><span class="va">measures</span><span class="op">)</span></span>
+<span><span class="fu">sizes</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">measures</span>, <span class="va">pca</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
+<span><span class="co">##   321185   167727   167714    26534</span></span></code></pre>
+<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu">sizes</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="va">pca</span>, <span class="va">measures</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
+<span><span class="co">##   321185   167727   167714   167714</span></span></code></pre>
+<p>The reader does the multiplication again, which takes about as long
+as it took R, so balanced mode stores the scores as they are. Set
+<code>RWS_PRODUCTS=0</code> to do so in compact mode too.</p>
 </div>
 <div class="section level2">
 <h2 id="measure-file-size-and-time">Measure file size and time<a class="anchor" aria-label="anchor" href="#measure-file-size-and-time"></a>
@@ -294,7 +315,7 @@ residuals are computed again on load from the rest of the fit. Set
 <p>For a file on disk, measure save and load times separately. Replace
 <code>reading</code> below with a representative object. Times are in
 seconds and can round to zero for small objects.</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">measure</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span>, <span class="va">mode</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span>fileext <span class="op">=</span> <span class="st">".rws"</span><span class="op">)</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/on.exit.html" class="external-link">on.exit</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span>
@@ -360,11 +381,11 @@ their computer?</p>
 <p>Consider two ways to calculate three tenths. R normally prints both
 results as <code>0.3</code>. Printing more digits reveals the
 difference.</p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">3</span> <span class="op">/</span> <span class="fl">10</span>, <span class="fl">3</span> <span class="op">*</span> <span class="fl">0.1</span><span class="op">)</span></span>
 <span><span class="va">x</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] 0.3 0.3</span></span></code></pre>
-<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb24"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">x</span>, digits <span class="op">=</span> <span class="fl">17</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] 0.29999999999999999 0.30000000000000004</span></span></code></pre>
 <p>In the second calculation, R rounds <code>0.1</code> to a double

@@ -537,6 +537,14 @@ exceptions</td>
 <td align="right">31, 41</td>
 </tr>
 <tr class="odd">
+<td align="left">Matrix products</td>
+<td align="center">—</td>
+<td align="center">opt-in</td>
+<td align="center">yes</td>
+<td align="left"><code>RWS_PRODUCTS</code></td>
+<td align="right">31, 53</td>
+</tr>
+<tr class="even">
 <td align="left">Matrix row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -544,7 +552,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">One-column row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -552,7 +560,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37, 38</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Shared numeric dictionaries</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -560,7 +568,7 @@ exceptions</td>
 <td align="left"><code>RWS_SHARED_DICTIONARIES</code></td>
 <td align="right">28, 37, 38</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -568,7 +576,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">39, 40</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Replayed QR matrices</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -576,7 +584,7 @@ exceptions</td>
 <td align="left"><code>RWS_QR</code></td>
 <td align="right">42</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed fit vectors</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -584,7 +592,7 @@ exceptions</td>
 <td align="left"><code>RWS_FIT</code></td>
 <td align="right">49, 51</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Computed vectors of glm fits</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -636,7 +644,7 @@ mode size estimate.</li>
 </ul>
 <p>A build without exact IEEE 754 double division skips decimal
 prediction, the grid, per-element scales, replayed QR matrices, replayed
-fit vectors and computed vectors of glm fits.</p>
+fit vectors, computed vectors of glm fits and matrix products.</p>
 </div>
 <div class="section level2">
 <h2 id="what-each-encoding-saved">What each encoding saved<a class="anchor" aria-label="anchor" href="#what-each-encoding-saved"></a>
@@ -1599,6 +1607,21 @@ it was split from. The earlier matrix has to be at most 64 MiB and still
 in the history of row maps, which holds the last 32 integer or double
 vectors of at least 1,024 elements within 48 MiB. On two of the
 benchmark’s workspaces they took 31% and 35% off the file (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md" class="external-link">matrix-selections.md</a>).</p>
+<p><strong>Matrix products</strong> store a double matrix that is an
+earlier matrix times another as the two it was multiplied from, with a
+center and a scale for the columns of the first where there were any.
+The scores of <code><a href="https://rdrr.io/r/stats/prcomp.html" class="external-link">prcomp()</a></code> and <code><a href="https://rdrr.io/r/stats/princomp.html" class="external-link">princomp()</a></code> are such
+a product of the data and the rotation. The reader multiplies again, one
+column of the data at a time, as the BLAS that R comes with does, and
+gets the same bits. A hash of the result follows, as for a replayed QR
+matrix. The writer compares every element first, so scores that another
+BLAS summed in another order stay as they were. The data has to be a
+matrix written before the scores and still in the history of row maps,
+so <code><a href="../reference/rws_save.html">rws_save()</a></code> writes a model after a matrix that it may
+have been fitted to. On the handwritten digits of the benchmark, the
+scores took 32% off the compact file, and loading them took 26 ms
+longer, which is why balanced mode leaves them as they are unless
+<code>RWS_PRODUCTS=1</code> asks (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md" class="external-link">matrix-products.md</a>).</p>
 <p>The <strong>matrix row dictionary</strong> stores each distinct row
 of a tall integer or double matrix once, sorted, with an index per row.
 On the flight analysis in the benchmark, it took the QR matrix of a
@@ -1905,28 +1928,34 @@ correctly rounded elementary functions (Sibidanov, Zimmermann and Glondu
 2022)</td>
 </tr>
 <tr class="odd">
+<td align="left">Matrix products</td>
+<td align="left">The matrix product of the Level 3 BLAS (Dongarra et
+al. 1990), in the order of its reference implementation, run again from
+its operands</td>
+</tr>
+<tr class="even">
 <td align="left">Records</td>
 <td align="left">Splitting nested records into columns (Melnik et
 al. 2010)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Adjacent columns</td>
 <td align="left">Horizontal differencing in <a href="https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64" class="external-link">TIFF
 6.0, §14</a> and <a href="https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794" class="external-link">Polypress
 column groups</a>
 </td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Hexadecimal keys</td>
 <td align="left">The binary form of a UUID (Davis, Peabody and Leach
 2024)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Equal payloads</td>
 <td align="left">Storing each block once, identified by its content
 (Quinlan and Dorward 2002)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Zstandard, level 6 for text, text prefix</td>
 <td align="left">Zstandard and its dictionaries (Collet and Kucherawy
 2021)</td>
@@ -1988,6 +2017,10 @@ Communications</em> 32(4), 396–402. <a href="https://doi.org/10.1109/TCOM.1984
 </li>
 <li>Davis, K., Peabody, B. and Leach, P. (2024). Universally unique
 identifiers (UUIDs). RFC 9562. <a href="https://doi.org/10.17487/RFC9562" class="external-link uri">https://doi.org/10.17487/RFC9562</a>
+</li>
+<li>Dongarra, J. J., Du Croz, J., Hammarling, S. and Duff, I. S. (1990).
+A set of level 3 basic linear algebra subprograms. <em>ACM Transactions
+on Mathematical Software</em> 16(1), 1–17. <a href="https://doi.org/10.1145/77626.79170" class="external-link uri">https://doi.org/10.1145/77626.79170</a>
 </li>
 <li>Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W.
 (1979). <em>LINPACK users’ guide</em>. Society for Industrial and

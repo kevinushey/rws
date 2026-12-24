@@ -696,3 +696,20 @@ operating system’s math library. So rws carries its own
 closest possible number, and stores the few values where your R returned
 its neighbor. About one value in a thousand needs that. A checksum of
 each vector again tells the reader whether it got the same bits.
+
+**Matrix products** (`RWS_PRODUCTS`) replay a simpler calculation. A
+principal component analysis turns a table of measurements into
+*scores*: each row of the data is multiplied by a table of weights, the
+*rotation*, after the mean of each column is taken away.
+[`prcomp()`](https://rdrr.io/r/stats/prcomp.html) keeps the scores, the
+rotation and the means, and a workspace often still holds the data. The
+scores are long fractions again, and there is one for every row and
+component.
+
+R adds the columns of the data into each score one at a time. rws does
+the same sums in the same order and compares the result with the scores,
+bit for bit. If they agree, the file names the data and the rotation and
+keeps the means, and the reader multiplies again. A checksum tells it
+whether it got the same bits. A different linear algebra library can add
+in another order and round differently. Then the comparison fails and
+rws stores the scores as usual.
