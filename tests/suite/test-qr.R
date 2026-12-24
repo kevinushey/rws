@@ -648,9 +648,14 @@ test_that("a weighted fit is replayed after the square roots of its weights", {
   expect_true(same_bits(rws_unserialize(bytes), list(roots, m)))
 })
 
+# How many steps the search for the scalars of the matrices in 'x' takes,
+# in balanced mode.
+qr_steps <- function(x) .Call(rws:::r_rws_diagnostics, x)[["qr_steps"]]
+
 test_that("the search for the scalars of a matrix is bounded by its size", {
   skip_if_not(replays_qr())
-  scope_envvars(compression_switches)
+  # a dictionary of the few different rows below would end it (#676)
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   # The first column replays, and every other one comes to negative
   # zeros where the matrix has positive ones, which no scalar mends.
   # Unbounded, the search takes hundreds of times the steps that
@@ -660,12 +665,52 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
   m <- matrix(0, rows, columns)
   diag(m) <- c(-1, rep(1, columns - 1L))
   m <- off_above(m)
-  steps <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
+  steps <- qr_steps(m)
   expect_gt(steps, 0)
   expect_lte(steps, 64 * rows * columns^2)
 
   bytes <- with_and_without_replay(m)
   expect_true(same_bits(rws_unserialize(bytes$with), m))
+
+  # The matrix is mostly zeros, which its blocks take next to nothing for,
+  # and the first rows and the scalars of a replay take more than those.
+  scope_envvars("RWS_MATRIX_ROWS")
+  expect_identical(qr_steps(m), 0)
+})
+
+test_that("scalars are searched for only as far as a replay can beat a dictionary of the rows", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # A fit to a factor of many levels has few different rows, and a replay
+  # has the first rows and the scalars to write, a number for each pair of
+  # columns and more. The search took seconds for nothing (#676).
+  set.seed(676)
+  n <- 8000L
+  d <- data.frame(group = factor(sample.int(100L, n, TRUE)), y = rnorm(n))
+  d$late <- as.integer(d$y > 0)
+  fits <- list(
+    known = lm(y ~ group, d)$qr$qr,
+    # with a scale for each row few columns replay, and the others take
+    # more than the dictionary after a few of them
+    found = glm(late ~ group, binomial, d)$qr$qr
+  )
+  most <- c(known = 0, found = 0.05)
+  for (name in names(fits)) {
+    m <- fits[[name]]
+    steps <- qr_steps(m)
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without_replay(m, mode)
+      expect_true(has_feature(bytes$with, "matrix_rows"))
+      expect_identical(bytes$with, bytes$without)
+    }
+
+    # the dictionary is what ends the search
+    scope_envvars(RWS_MATRIX_ROWS = 0)
+    whole <- qr_steps(m)
+    expect_gt(whole, 0)
+    expect_lte(steps, most[[name]] * whole)
+    scope_envvars("RWS_MATRIX_ROWS")
+  }
 })
 
 test_that("the trial of a QR matrix gives way to an interrupt", {
@@ -735,7 +780,7 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
   skip_if(.Platform$OS.type == "windows")
   skip_if(!takes_sigint(), "this process ignores SIGINT, as one started with '&' does")
   skip_if(under_valgrind(), "too slow")
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
 
   # The search spends all that it may on this matrix, as above, which
   # takes most of a second: far longer than the interrupt takes to come.
@@ -744,7 +789,7 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
   m <- matrix(0, rows, columns)
   diag(m) <- c(-1, rep(1, columns - 1L))
   m <- off_above(m)
-  whole <- .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]]
+  whole <- qr_steps(m)
   expect_gt(whole, 32 * rows * columns^2)
 
   # Makes the file $2 once it is running, and sends the interrupt $4
@@ -787,7 +832,7 @@ test_that("an interrupt ends the search for the scalars of a matrix", {
       {
         file.create(begun)
         spent <- withCallingHandlers(
-          .Call(rws:::r_rws_diagnostics, m)[["qr_steps"]],
+          qr_steps(m),
           interrupt = function(condition) {
             taken <<- taken + 1
             invokeRestart("resume")

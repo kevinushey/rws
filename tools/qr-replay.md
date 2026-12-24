@@ -110,6 +110,22 @@ factor. The limit also gives up a fit whose first four columns are all
 unknown, as one without an intercept that starts with four spline terms
 would be.
 
+The search for scalars takes most of the trial's time, and a fit to a
+factor of many levels has no use for it: its matrix has few different
+rows, and a replay writes the first p rows and a scalar for each pair of
+columns, whatever they hold. So for a matrix of 8 columns or more whose
+sampled rows have at most four different ones for each column, the
+[row dictionary](matrix-rows.md) is planned before the search. What it
+takes, or what the ordinary blocks do if they take less, is then the most
+that a replay may come to. A column takes at least its scalars or, written
+as it is, its blocks. Where those and the first p rows are already too
+much, there is no search. Otherwise it ends at the first column that
+brings the replay over the limit. The limit is on the size that the
+writer estimates, by which it has always chosen between the two, so the
+choice is the same as after a whole search. A narrower matrix is searched
+in less time than its dictionary takes, and most matrices with more
+different rows have no dictionary to lose to: both are tried as before.
+
 The replay is written only if it is smaller than the ordinary blocks.
 Those are measured first, as far as the most that the replay can come
 to, and then the columns that the replay leaves as they are, until they
@@ -254,6 +270,17 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   5.0 seconds later before, and 0.11 seconds later now, which is what
   the rest of the save takes. Under an R whose flags rws cannot find,
   the trial runs to its end as before.
+- A fit to a factor of many levels no longer reaches it
+  ([issue #676](https://github.com/kevinushey/rws/issues/676)), as a
+  dictionary of its rows ends the search. A fit with many columns and
+  more than four different rows for each, as one with a continuous
+  predictor as well, is searched as before.
+- The size that the writer estimates for a replay takes the first p rows
+  as doubles that do not pack. Those of a fit to factors do, so a
+  dictionary can be written where the replay would have taken less: for
+  the matrix of 200 columns [below](#measurements), 366,959 bytes where a
+  replay takes 257,996, in balanced mode. The estimate was the same
+  before the dictionary ended the search.
 - The trial took from half as long as `qr()` does on the same matrix, in
   `electricity`, to five times as long, in `census_income` and
   `baseball`. It is why saves of the workspaces below take longer. It works in the
@@ -428,6 +455,42 @@ That is 30 ms for each MiB saved, over the 25 that the scorecard
 proposes; the other workspaces were not measured there. Most of what is
 left is least squares, whose sums are added in order: adding them in
 lanes would be faster, and would find other scalars.
+
+[Issue #676](https://github.com/kevinushey/rws/issues/676) had the
+dictionary end the search. Commit `78d0623` and the change, on macOS
+arm64 with R 4.6.1, each fit written to memory by both builds in turn in
+one process, the fastest of seven, or of two for a save over half a
+second. `g` is a factor of the levels given, in 8,000 rows where no other
+number is. The bytes are of the whole fit, and are the same before,
+after, and with `RWS_QR=0`; the last column has the time with that.
+
+| Fit | Mode | Bytes | Save ms, R's own BLAS | Save ms, OpenBLAS | `RWS_QR=0` |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `lm(y ~ g)`, 10 levels | balanced | 135,863 | 4.7 → 5.3 | 7.7 → 5.5 | 3.9 |
+| | compact | 66,110 | 5.4 → 5.1 | 5.7 → 5.4 | 3.3 |
+| `lm(y ~ g)`, 50 levels | balanced | 169,262 | 20 → 17 | 23 → 17 | 5.5 |
+| | compact | 93,495 | 25 → 15 | 31 → 18 | 7.0 |
+| `lm(y ~ g)`, 100 levels | balanced | 243,344 | 49 → 14 | 65 → 14 | 8.1 |
+| | compact | 160,027 | 63 → 22 | 89 → 30 | 17 |
+| `lm(y ~ g)`, 200 levels | balanced | 510,550 | 144 → 20 | 2,279 → 21 | 13 |
+| | compact | 410,538 | 176 → 40 | 2,328 → 58 | 36 |
+| `lm(y ~ g)`, 300 levels | balanced | 3,284,126 | 30 → 30 | 30 → 30 | 30 |
+| | compact | 3,266,678 | 62 → 63 | 63 → 63 | 62 |
+| `aov(y ~ g)`, 99 levels, 7,382 rows | balanced | 228,607 | 48 → 13 | 68 → 13 | 7.8 |
+| | compact | 152,318 | 60 → 18 | 86 → 25 | 14 |
+| binomial `glm()`, 100 levels | balanced | 440,544 | 650 → 16 | 672 → 22 | 7.0 |
+| | compact | 357,497 | 685 → 35 | 717 → 41 | 24 |
+| binomial `glm()`, 50 levels, 40,000 rows | balanced | 1,054,019 | 714 → 24 | 718 → 26 | 16 |
+| | compact | 981,786 | 767 → 57 | 769 → 58 | 44 |
+
+The bytes and the last column are with R's own BLAS. With 300 levels a
+matrix has more columns than a replay takes. Fits with continuous
+predictors, `lm()`, `aov()`, weighted and binomial, took the same bytes
+and within 3% of the time, or 0.2 ms. 841 writes of fits of all these
+kinds came to the same bytes with both builds, with R's own BLAS, with
+Accelerate and with OpenBLAS, as did 600 on x86-64 with R 4.3, and the
+eight workspaces of `tools/workspaces.R` that were measured, `flights`,
+`flight_models` and `census_income` among them.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

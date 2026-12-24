@@ -499,6 +499,16 @@ void* rws_writer_scratch(rws_writer* w, size_t n)
   return w->scratch;
 }
 
+void rws_writer_swap_scratch(rws_writer* w)
+{
+  void* scratch = w->scratch;
+  size_t capacity = w->scratch_capacity;
+  w->scratch = w->scratch_aside;
+  w->scratch_capacity = w->scratch_aside_capacity;
+  w->scratch_aside = scratch;
+  w->scratch_aside_capacity = capacity;
+}
+
 void* rws_writer_plan(rws_writer* w, size_t n)
 {
   if (n <= w->plan_capacity)
@@ -1066,6 +1076,7 @@ void rws_writer_close(rws_writer* w)
   free(w->measured.spans);
   free(w->records);
   free(w->scratch);
+  free(w->scratch_aside);
   free(w->plan);
   free(w->fit_scalars);
   free(w->fit_kept);

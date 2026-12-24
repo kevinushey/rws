@@ -300,6 +300,32 @@ static inline bool same_column(const uint8_t* column, const int* first, size_t r
   return !differ;
 }
 
+/* Rows that share a hash count as one: a wrong answer costs time only. */
+bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width)
+{
+  uint64_t hashes[2048] = { 0 };
+  uint32_t seen[4096] = { 0 };
+  size_t count = rows < 2048 ? rows : 2048;
+  for (size_t j = 0; j < n; j += rows) {
+    for (size_t i = 0; i < count; i++) {
+      uint64_t k = element_bits(data + (j + i * rows / count) * width, width);
+      hashes[i] = hashes[i] * UINT64_C(0x9e3779b97f4a7c15) + (k ^ (k >> 32));
+    }
+  }
+
+  size_t distinct = 0;
+  for (size_t i = 0; i < count; i++) {
+    size_t slot = hash_slot(hashes[i], 12);
+    while (seen[slot] && hashes[seen[slot] - 1] != hashes[i])
+      slot = (slot + 1) % 4096;
+    if (!seen[slot]) {
+      seen[slot] = (uint32_t) i + 1;
+      distinct++;
+    }
+  }
+  return distinct <= 4 * (n / rows);
+}
+
 /* Rows of several columns are numbered as a single column's values are,
    by a hash of each row in place of its key. The hash reads one column at
    a time, in order, as do the checks that every row equals the first row

@@ -2433,10 +2433,17 @@ static double last_multiplier(double diagonal)
   return isfinite(reciprocal) ? reciprocal : 0;
 }
 
-/* The trial of rws_plan_qr(), which leaves the writer's prediction to its
-   caller to put back. 'exact' says which ways of rounding a step this
-   machine replays exactly: [0] twice, [1] once. */
-static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
+/* What a replay takes besides its columns and its scales. The first p rows
+   are taken not to pack, and neither are the scalars of a column. */
+static size_t fixed_size(size_t columns)
+{
+  return 2 + 3 * RWS_VARINT_MAX + columns + sizeof(uint64_t) + columns * columns * sizeof(double);
+}
+
+/* The trial of rws_plan_qr(), which clears the writer's prediction and
+   puts it back. 'exact' says which ways of rounding a step this machine
+   replays exactly: [0] twice, [1] once. */
+static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t rival)
 {
   size_t rows = work->rows, columns = work->columns, below = work->below;
   for (size_t k = 0; k < columns; k++)
@@ -2459,22 +2466,32 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
      once, if a column shows that the writer's BLAS rounds a step the other
      way: the columns before that one fit both, but not with one set of
      scalars. A way that this machine does not replay is never tried, as
-     a reader would compute other bits from it than this writer's. */
+     a reader would compute other bits from it than this writer's.
+
+     With a rival, what the columns so far take ends the trial once it is
+     too much. 'raw' is that of the columns written as they are, which
+     rws_plan_qr() measures again for a trial that comes to its end. With
+     scales, the column of the model matrix counts as it is known here:
+     the scales that the votes choose are within a few ulps of these, and
+     give the same decimals. */
   const double* scale = plan->scaled ? work->low : NULL;
   size_t tolerated = work->n_sample / CORRECTION_SHARE;
   bool chosen = !exact[!plan->fused];
-  size_t replayed = 0, size = 0;
+  size_t replayed = 0, size = 0, raw = 0;
   for (bool again = true; again;) {
     again = false;
     replayed = 0;
-    size = 2 + 3 * RWS_VARINT_MAX + columns + sizeof(uint64_t);
+    size = fixed_size(columns);
+    raw = 0;
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int32_t));
     work->n_kept[0] = work->n_kept[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
-      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0))
+      if (rival != SIZE_MAX && k > 0 && plan->kinds[k - 1] == RWS_QR_RAW)
+        raw += rws_matrix_cost(work->w, (const uint8_t*) (work->lower + (k - 1) * rows), below * 8, 8);
+      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0) || size + raw > rival)
         return SIZE_MAX;
       if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
         continue;
@@ -2504,6 +2521,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
       if (scale != NULL) {
         plan->kinds[k] = RWS_QR_REPLAYED;
         replayed++;
+        if (rival != SIZE_MAX)
+          size += k * sizeof(double) + column_cost(work);
         replay_plan(plan, work, k, work->high, work->other);
         replay_plan(plan, work, k, work->low, work->a);
         const double* stored = work->lower + k * rows;
@@ -2519,13 +2538,14 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
       plan->kinds[k] = RWS_QR_REPLAYED;
       plan->matched[k] = wrong == 0;
       replayed++;
-      size += column_cost(work);
+      size += k * sizeof(double) + column_cost(work);
       size += misses == 0 ? corrections_size(NULL, NULL, 0)
                           : corrections_size(work->a, work->lower + k * rows, below);
     }
   }
 
   if (plan->scaled) {
+    size = fixed_size(columns) + RWS_VARINT_MAX;
     double* scales = plan->scale + columns;
     for (size_t i = 0; i < below; i++)
       scales[i] = work->votes[i] > 0 ? work->high[i] : work->low[i];
@@ -2557,21 +2577,10 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2])
         continue;
       }
       plan->matched[k] = wrong == 0;
-      size += column_cost(work) + corrections_size(work->a, work->lower + k * rows, below);
+      size += k * sizeof(double) + column_cost(work) + corrections_size(work->a, work->lower + k * rows, below);
     }
   }
-  if (replayed == 0)
-    return SIZE_MAX;
-
-  /* the first p rows and the scalars do not pack */
-  size += columns * columns * 8;
-  for (size_t k = 0; k < columns; k++) {
-    if (plan->kinds[k] == RWS_QR_REPLAYED)
-      size += k * 8;
-  }
-  if (plan->scaled)
-    size += RWS_VARINT_MAX;
-  return size;
+  return replayed > 0 && size <= rival ? size : SIZE_MAX;
 }
 
 /* The most that unreplayed_size() adds for a column, as far as is known:
@@ -2611,16 +2620,16 @@ static size_t unreplayed_size(rws_writer* w, const qr_plan* plan, const double* 
   return size < limit ? size : SIZE_MAX;
 }
 
-size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost)
+bool rws_begin_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 {
   size_t columns = n / rows;
   if (!valid_shape(rows, columns) || columns < 2 || rows - columns < MIN_ROWS)
-    return SIZE_MAX;
+    return false;
 
   /* The plan and the working space take under 64 bytes a row and 64 MiB
      more, which a size_t must hold. */
   if (rows > (SIZE_MAX >> 1) / 64)
-    return SIZE_MAX;
+    return false;
 
   /* plan_qr() gives up a matrix like this, one of zeros for example, but
      only once it has the working space for it. */
@@ -2628,21 +2637,54 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   for (size_t k = 0; k < columns && k < LEADING_COLUMNS; k++)
     usable |= last_multiplier(qr[k * rows + k]) != 0;
   if (!usable)
-    return SIZE_MAX;
+    return false;
 
   /* Most matrices end here, before anything is allocated for them. */
   bool exact[2] = { rws_qr_exact(false), rws_qr_exact(true) };
   double aux[RWS_QR_MAX_COLUMNS];
   if (!(exact[0] || exact[1]) || !reflections(qr, rows, columns, aux))
-    return SIZE_MAX;
+    return false;
 
   qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
   memcpy(plan->aux, aux, columns * sizeof(double));
+  return true;
+}
+
+/* Every column takes at least its scalars or, written as it is, what its
+   doubles take. Those are measured from the column of the most scalars
+   down, and only while the 'left' scalars of the others can still change
+   the answer. */
+size_t rws_least_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival)
+{
+  size_t columns = n / rows, below = rows - columns;
+  size_t left = 0;
+  for (size_t k = 0; k < columns; k++)
+    left += k * sizeof(double) + RWS_VARINT_MAX;
+  size_t size = fixed_size(columns) + left;
 
   rws_prediction matrix = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  for (size_t k = columns; k-- > 0 && size > rival && size - left <= rival;) {
+    size_t scalars = k * sizeof(double) + RWS_VARINT_MAX;
+    size_t cost = rws_payload_cost(w, (const uint8_t*) (qr + k * rows + columns), below * 8, 8, scalars);
+    if (cost < scalars)
+      size -= scalars - cost;
+    left -= scalars;
+  }
+  w->prediction = matrix;
+  return size;
+}
+
+size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival, size_t* cost)
+{
+  size_t columns = n / rows;
+  bool exact[2] = { rws_qr_exact(false), rws_qr_exact(true) };
+  qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
+  rws_prediction matrix = w->prediction;
+  memset(&w->prediction, 0, sizeof(w->prediction));
   qr_work work;
   work_at(&work, w, &matrix, qr, rows, columns, true);
-  size_t known = plan_qr(plan, &work, exact);
+  size_t known = plan_qr(plan, &work, exact, rival);
   w->prediction = matrix;
 
   /* An interrupt ends the trial wherever it was seen. The literal has yet

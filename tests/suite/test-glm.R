@@ -1029,6 +1029,23 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
   expect_identical(lapply(modes, rws_serialize, x = inside), unreplayed)
 })
 
+test_that("the vectors that a replay gives count before the scalars of its matrix are searched for", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  # A dictionary of the few rows of this matrix takes less than its replay
+  # by itself. It must not end the trial, as the fit is smaller with that.
+  data <- glm_data(8000L)
+  data$region <- factor(sample.int(10L, nrow(data), TRUE))
+  fit <- with_data(data, glm(cost ~ region, Gamma("log"), d))
+  expect_true(has_feature(rws_serialize(fit$qr), "matrix_rows"))
+  expect_identical(glm_records(fit, "balanced")[c("product", "weights")], c(product = 1, weights = 0))
+
+  bytes <- rws_serialize(fit)
+  scope_envvars(RWS_QR = 0)
+  expect_lt(length(bytes), length(rws_serialize(fit)))
+  expect_true(same_fit(rws_unserialize(bytes), fit))
+})
+
 test_that("the weights of a fit count for what they take after its linear predictors", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
   scope_envvars(compression_switches, RWS_GLM = 1)

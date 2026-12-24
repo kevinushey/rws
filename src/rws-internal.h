@@ -1133,6 +1133,8 @@ typedef struct rws_writer {
   /* Working space for the trial of a layout; see rws_writer_scratch(). */
   void* scratch;
   size_t scratch_capacity;
+  void* scratch_aside; /* see rws_writer_swap_scratch() */
+  size_t scratch_aside_capacity;
 
   /* What a trial keeps for its write; see rws_writer_plan(). */
   void* plan;
@@ -1293,6 +1295,10 @@ static inline void rws_writer_progress(rws_writer* w, size_t n)
  * leave a trial midway.
  */
 void* rws_writer_scratch(rws_writer* w, size_t n);
+
+/* Put the working space aside for another one, and with a second call
+   back, so that a plan in it outlasts the trials in between. */
+void rws_writer_swap_scratch(rws_writer* w);
 
 /*
  * 'n' bytes that a trial fills and the write of the same vector reads,
@@ -1529,10 +1535,26 @@ bool rws_plan_matrix(
 );
 void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan);
 
+/* Whether a sample of the rows of a matrix has at most four different ones
+   for each column, as that of a fit to factors does. */
+bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width);
+
+/* Whether this can be a QR matrix, which rules out most others within a
+   few rows. The two below are for a matrix that passed, with no other
+   matrix asked about in between. */
+bool rws_begin_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
+
+/* The least that rws_plan_qr() can come to, worked out only as far as it
+   takes to tell whether that is over 'rival'. It searches for nothing, and
+   takes no longer than measuring the matrix as blocks. */
+size_t rws_least_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival);
+
 /* The size of the replay of a QR matrix if that is smaller than its
    ordinary blocks, for rws_write_qr() to write, or SIZE_MAX. '*cost' gets
-   the size of the blocks if they were measured in full. */
-size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t* cost);
+   the size of the blocks if they were measured in full. The search for the
+   scalars, which can take seconds, ends once the replay is sure to take
+   more than 'rival': a larger size than that may still be returned. */
+size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival, size_t* cost);
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 /* Keep for the glm() fit being written what the replay that rws_plan_qr()
    last found would keep, without writing it: rws_plan_glm() then answers
