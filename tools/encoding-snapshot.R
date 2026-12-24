@@ -57,6 +57,7 @@ labels <- c(
   hex = "mixed keys and UUIDs",
   phones = "phone numbers",
   wall_times = "timestamp strings from one month",
+  accounts = "ten-digit account numbers, with repeats",
   subset = "identifiers and a sorted half",
   labels = "8,000 labels after 100,000 strings",
   copies = "`list(x, x + 0)`",

@@ -75,6 +75,12 @@ balanced and compact modes can save the strings as integer seconds.
 The reader recreates the original text even in a different time zone.
 Set `RWS_TIMESTAMPS=0` to skip this trial.
 
+Identifiers are often read as text even where they are numbers, such
+as `100482` or `00417`. Balanced and compact modes can save the numbers
+and spell them out again on read. For the census block identifiers of
+the `commutes` benchmark workspace, that took 20.54% off the whole file
+in balanced mode. Set `RWS_DIGITS=0` to skip this trial.
+
 Short integer columns can represent successive days of a running
 total. Compact mode can write the daily changes across each row,
 saving 10.17% of the whole `covid` benchmark workspace. Set

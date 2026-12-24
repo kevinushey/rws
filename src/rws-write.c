@@ -479,16 +479,20 @@ typedef union literal_plan {
   int mask;
 } literal_plan;
 
+/* '*size' is the size of the layout, or no less than it for a mask, or
+   zero if the trials left it unmeasured or need a matrix. */
 static rws_layout plan_literal(
   rws_writer* w,
   const atomic_vector* v,
   bool column,
   bool selects,
-  literal_plan* plan
+  literal_plan* plan,
+  size_t* size
 ) {
   const void* data = v->data;
   size_t n = v->n, rows = v->rows;
   unsigned width = v->width;
+  *size = 0;
 
   /* What a replay takes is known, so the blocks are measured only as far
      as that: a vector of one value takes less. */
@@ -528,11 +532,14 @@ static rws_layout plan_literal(
      after a losing trial on the original matrix (#404). */
   size_t rival = replay < coded ? replay : coded;
   if (w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS && (v->kind == RWS_REAL || v->kind == RWS_INT) &&
-      rws_plan_matrix(w, data, n, width, n, &cost, rival, &plan->matrix))
+      rws_plan_matrix(w, data, n, width, n, &cost, rival, &plan->matrix)) {
+    *size = plan->matrix.size;
     return RWS_LAYOUT_MATRIX;
+  }
 
   if (replay != SIZE_MAX)
     return RWS_LAYOUT_QR;
+  *size = coded != SIZE_MAX ? coded : cost;
   if (w->policy.try_masks) {
     plan->mask = rws_plan_mask(w, data, n, v->kind, coded != SIZE_MAX ? coded : cost);
     if (plan->mask >= 0)
@@ -541,11 +548,13 @@ static rws_layout plan_literal(
   return coded != SIZE_MAX ? RWS_LAYOUT_CONTEXT : RWS_LAYOUT_LITERAL;
 }
 
-static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
+/* What plan_literal() chose. Its plan is in the writer's buffers, and the
+   blocks of a literal are kept if they were measured: write nothing else
+   in between that uses either. */
+static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layout, const literal_plan* plan, SEXP tables)
 {
-  literal_plan plan;
-  rws_measure_literal(w, v->data, v->size);
-  rws_layout layout = plan_literal(w, v, column, selects, &plan);
+  if (layout == RWS_LAYOUT_LITERAL || layout == RWS_LAYOUT_CONTEXT)
+    rws_keep_planned_mask(w);
 
   /* blocks that will not be written need not take memory meanwhile */
   if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
@@ -553,13 +562,13 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
 
   switch (layout) {
   case RWS_LAYOUT_SELECTION:
-    rws_write_selection(w, &plan.selection, v->n, v->width);
+    rws_write_selection(w, &plan->selection, v->n, v->width);
     break;
   case RWS_LAYOUT_WIDE:
     rws_write_wide(w, v->data, v->n, v->width, v->rows);
     break;
   case RWS_LAYOUT_MATRIX:
-    rws_write_matrix(w, v->data, v->n, v->width, &plan.matrix);
+    rws_write_matrix(w, v->data, v->n, v->width, &plan->matrix);
     break;
   case RWS_LAYOUT_QR:
     rws_write_qr(w, v->data, v->n, v->rows);
@@ -571,7 +580,7 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
     rws_write_glm(w, v->glm, v->data, v->n);
     break;
   case RWS_LAYOUT_MASK:
-    rws_write_masked(w, v->data, v->width, plan.mask);
+    rws_write_masked(w, v->data, v->width, plan->mask);
     break;
   case RWS_LAYOUT_CONTEXT:
     rws_write_contexts(w, v->data, v->width);
@@ -587,6 +596,15 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
     rws_error("rws: internal error: unexpected reference in a literal");
   }
   rws_forget_measured(w);
+}
+
+static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
+{
+  literal_plan plan;
+  size_t size;
+  rws_measure_literal(w, v->data, v->size);
+  rws_layout layout = plan_literal(w, v, column, selects, &plan, &size);
+  write_planned(w, v, layout, &plan, tables);
 }
 
 /* A shorter fit saves too little to ask a reader for the feature. */
@@ -1791,6 +1809,376 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   return use;
 }
 
+/*
+ * A column of strings that spell whole numbers, while it is weighed.
+ *
+ * A column with few labels is left to the dictionaries. In one where
+ * strings repeat, each is read once: 'first' has the row that each comes
+ * from, in order of first use, and 'ids' its position there for each row.
+ */
+typedef struct digits_column {
+  const SEXP* strings;
+  R_xlen_t n;
+  rws_digits shape;
+  bool repeat;
+  bool real;         /* the numbers are doubles, not integers */
+  void* numbers;     /* of an R vector */
+  unsigned longest;  /* number of digits */
+  uint32_t* ids;     /* both NULL unless strings repeat */
+  uint32_t* first;
+  uint32_t distinct;
+} digits_column;
+
+/* Whether a sample has enough different strings that are not in the
+   stream already, and whether any of them repeat. A column that repeats
+   an earlier one in its order is next to nothing as steps between
+   references. */
+static bool sample_digits(rws_writer* w, digits_column* c)
+{
+  /* a table of the size that write_dictionary() keeps */
+  rws_table* table = &w->dictionary;
+  if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
+    rws_table_free(table);
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+
+  size_t n = (size_t) c->n;
+  size_t count = n < 8192 ? n : 8192, present = 0, known = 0;
+  uint64_t state = 0;
+  for (size_t i = 0; i < count; i++) {
+    /* Even steps can pass over every repeat of a sequence that comes
+       round again, so take any row between two of them. */
+    size_t start = i * n / count, next = (i + 1) * n / count;
+    state = (state + i + 1) * UINT64_C(0x9e3779b97f4a7c15);
+    SEXP string = c->strings[start + (size_t) (state >> 32) % (next - start)];
+    if (string == NA_STRING)
+      continue;
+
+    bool added;
+    uint32_t id;
+    present++;
+    *rws_table_insert(table, string, &added) = 0;
+    if (added)
+      known += rws_table_get(&w->table, string, &id);
+  }
+
+  c->repeat = table->count < present;
+  size_t least = count < 2048 ? count / 2 : 1024;
+  return table->count > least && !(known == table->count && ordered_references(w, c->strings, c->n));
+}
+
+/* A vector for the numbers. Taking an interrupt here would run R code
+   while the writer's histories still borrow what it has written. */
+static SEXP allocate_numbers(const digits_column* c)
+{
+  unsigned char suspended = rws_suspend_interrupts();
+  SEXP numbers = Rf_allocVector(c->real ? REALSXP : INTSXP, c->n);
+  rws_resume_interrupts(suspended);
+  return numbers;
+}
+
+static void put_number(const digits_column* c, R_xlen_t i, uint64_t value, bool missing)
+{
+  if (!c->real) {
+    ((int*) c->numbers)[i] = missing ? NA_INTEGER : (int) value;
+    return;
+  }
+
+  double number = (double) value;
+  uint64_t bits;
+  memcpy(&bits, &number, sizeof(bits));
+  if (missing)
+    bits = RWS_DIGITS_NA;
+  memcpy((double*) c->numbers + i, &bits, sizeof(bits));
+}
+
+/* The numbers of the column and their least number of digits, or false if
+   a string is not of its shape. '*wide' is then whether that is only for
+   a number that is no int. */
+static bool parse_digits(rws_writer* w, digits_column* c, bool* wide)
+{
+  rws_table* table = &w->dictionary;
+  c->distinct = 0;
+  if (c->repeat)
+    rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+
+  *wide = false;
+  c->longest = 0;
+  unsigned least = RWS_DIGITS_MAX, padded = 0;
+  for (R_xlen_t i = 0; i < c->n; i++) {
+    SEXP string = c->strings[i];
+    if (c->repeat) {
+      bool added;
+      uint32_t* id = rws_table_insert(table, string, &added);
+      if (added) {
+        *id = c->distinct++;
+        c->first[*id] = (uint32_t) i;
+      }
+      c->ids[i] = *id;
+      if (!added) {
+        if (c->real)
+          memcpy((double*) c->numbers + i, (double*) c->numbers + c->first[*id], sizeof(double));
+        else
+          ((int*) c->numbers)[i] = ((int*) c->numbers)[c->first[*id]];
+        continue;
+      }
+    } else if (i + RWS_PREFETCH_AHEAD < c->n) {
+      RWS_PREFETCH(c->strings[i + RWS_PREFETCH_AHEAD]);
+    }
+
+    if (string == NA_STRING) {
+      put_number(c, i, 0, true);
+      continue;
+    }
+
+    unsigned length;
+    uint64_t value;
+    if (!rws_digits_value(&c->shape, string, &length, &value))
+      return false;
+    if (!c->real && value > INT32_MAX) {
+      *wide = true;
+      return false;
+    }
+    put_number(c, i, value, false);
+
+    if (length < least)
+      least = length;
+    if (length > c->longest)
+      c->longest = length;
+    if (length > padded && length > 1 && CHAR(string)[c->shape.prefix] == '0')
+      padded = length;
+  }
+
+  /* "007" and "7" would be the same number */
+  c->shape.width = least;
+  return padded <= least;
+}
+
+/* The reference that the ordinary writer has for a string, or a new one. */
+static uint32_t trial_reference(const text_trial* trial, SEXP string)
+{
+  uint32_t reference;
+  if (string == NA_STRING)
+    return RWS_REFERENCE_NA;
+  if (!rws_table_get(&trial->w->table, string, &reference))
+    reference = trial->known;
+  return reference;
+}
+
+/* About what 'n' strings take written out, from four blocks of them spread
+   evenly, or from all of them if they fill no more: '*exact'. They are
+   the column's, or those that 'rows' has if it is not NULL. */
+static size_t text_cost(rws_writer* w, const digits_column* c, const uint32_t* rows, size_t n, bool* exact)
+{
+  text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  if (rows == NULL)
+    trial.deltas = ordered_references(w, c->strings, c->n);
+
+  /* the header takes a byte for up to 15 bytes of text, or two */
+  size_t text = c->shape.prefix + c->longest + c->shape.suffix;
+  uint8_t header[RWS_VARINT_MAX];
+  SEXP sample = R_NilValue;
+  for (size_t i = 0; i < n && (sample == R_NilValue || sample == NA_STRING); i++)
+    sample = c->strings[rows != NULL ? rows[i] : i];
+  size_t stride = text + (size_t) (rws_encode_varint(header, string_header(sample)) - header);
+  if (w->policy.try_string_planes && c->shape.width == c->longest && stride <= RWS_MAX_STRING_STRIDE)
+    trial.stride = (unsigned) stride;
+
+  size_t block = RWS_BLOCK_SIZE / (stride + 1);
+  unsigned pieces = n > 4 * block ? 4 : 1;
+  size_t take = pieces == 1 ? n : block;
+  *exact = pieces == 1;
+  for (unsigned p = 0; p < pieces; p++) {
+    size_t start = pieces == 1 ? 0 : (n - take) / (pieces - 1) * p;
+    for (size_t i = start; i < start + take; i++) {
+      SEXP string = c->strings[rows != NULL ? rows[i] : i];
+      trial_string(&trial, string, trial_reference(&trial, string));
+    }
+    trial_flush(&trial);
+  }
+  return (size_t) ((uint64_t) trial.size * n / (take * pieces));
+}
+
+/*
+ * About what a column that repeats strings takes past its labels: the
+ * less of references, as write_strings() writes them, and indices, as a
+ * dictionary has them. Both are compressed for one block of indices, three
+ * quarters of the way down, and counted for every row.
+ *
+ * Compact mode matches references against those before them, which can
+ * leave little of a sequence that comes round again. Numbers have no such
+ * window, so this is what tells the two apart.
+ */
+static size_t repeat_cost(rws_writer* w, const digits_column* c)
+{
+  size_t n = (size_t) c->n;
+  size_t take = n < RWS_INDEX_PIECE ? n : RWS_INDEX_PIECE;
+  size_t start = n - take < n / 4 * 3 ? n - take : n / 4 * 3;
+  size_t before = w->policy.try_prefix ? start : 0;
+  if (before > RWS_PREFIX_SIZE / 4)
+    before = RWS_PREFIX_SIZE / 4;
+
+  size_t room = c->distinct * sizeof(uint32_t);
+  uint32_t* references = rws_writer_scratch(w, room + (w->policy.try_prefix ? RWS_PREFIX_SIZE : 0));
+  rws_prefix window = { (uint8_t*) references + room, 0, 0 };
+  text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };
+  for (uint32_t j = 0; j < c->distinct; j++) {
+    references[j] = trial_reference(&trial, c->strings[c->first[j]]);
+    if (references[j] == trial.known)
+      trial.known++;
+  }
+
+  uint8_t* work = w->workspace.work;
+  for (size_t i = start - before; i < start; i++) {
+    uint32_t reference = references[c->ids[i]];
+    if (reference == RWS_REFERENCE_NA)
+      *trial.end++ = 0;
+    else
+      trial.end = encode_reference(trial.end, reference, trial.known);
+    if ((size_t) (trial.end - work) > RWS_BLOCK_SIZE - RWS_VARINT_MAX || i + 1 == start) {
+      rws_keep_prefix(&window, work, (size_t) (trial.end - work));
+      trial.end = work;
+    }
+  }
+  if (window.size != 0)
+    trial.window = &window;
+  trial.deltas = ordered_references(w, c->strings, c->n);
+  for (size_t i = start; i < start + take; i++)
+    trial_string(&trial, c->strings[i], references[c->ids[i]]);
+  trial_flush(&trial);
+
+  rws_prediction saved = rws_suspend_prediction(w);
+  size_t indices = rws_matrix_cost(w, (const uint8_t*) (c->ids + start), take * sizeof(uint32_t), sizeof(uint32_t));
+  w->prediction = saved;
+  size_t least = trial.size < indices ? trial.size : indices;
+  return (size_t) ((uint64_t) least * n / take);
+}
+
+/* Number the strings as a reader that makes them from their numbers does. */
+static void track_digits(rws_writer* w, const digits_column* c)
+{
+  size_t n = c->repeat ? c->distinct : (size_t) c->n;
+  uint32_t start = w->n_strings;
+  for (size_t i = 0; i < n; i++) {
+    SEXP string = c->strings[c->repeat ? c->first[i] : i];
+    if (string == NA_STRING)
+      continue;
+
+    bool added;
+    uint32_t* id = rws_table_insert(&w->table, string, &added);
+    if (added)
+      rws_writer_track_string(w, string);
+    /* the first of these has the shortest steps to what comes next */
+    if (added || *id < start)
+      *id = w->n_strings;
+    w->n_strings++;
+  }
+}
+
+/*
+ * Try the numbers that the strings of a column spell. This comes before
+ * the dictionaries: the numbers have layouts of their own for values that
+ * repeat, and are compared with what a dictionary would take.
+ */
+static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool pin, bool column)
+{
+  digits_column c = { .strings = strings, .n = n };
+  if (!w->policy.try_digits || n < 1024 || n > RWS_DIGITS_ROWS || (uint64_t) w->n_strings + n >= RWS_REFERENCE_NA ||
+      !rws_digits_shape(strings, n, &c.shape, &c.real) || !sample_digits(w, &c))
+    return false;
+
+  if (c.repeat) {
+    /* which of the layouts below only QR takes, for a matrix */
+    c.ids = rws_writer_plan(w, 2 * (size_t) n * sizeof(uint32_t));
+    c.first = c.ids + n;
+  }
+
+  /* Allocate before reading the strings: a collection runs finalizers,
+     which are R code that can change them. */
+  PROTECT_INDEX held;
+  SEXP numbers = allocate_numbers(&c);
+  PROTECT_WITH_INDEX(numbers, &held);
+  w->defer_poll = true;
+  c.numbers = c.real ? (void*) REAL(numbers) : (void*) INTEGER(numbers);
+  bool wide;
+  bool use = parse_digits(w, &c, &wide);
+  if (!use && wide) {
+    c.real = true;
+    REPROTECT(numbers = allocate_numbers(&c), held);
+    c.numbers = REAL(numbers);
+    use = parse_digits(w, &c, &wide);
+  }
+  if (!use) {
+    resume_polling(w);
+    UNPROTECT(1);
+    return false;
+  }
+
+  uint8_t kind = c.real ? RWS_REAL : RWS_INT;
+  unsigned width = c.real ? sizeof(double) : sizeof(int);
+  atomic_vector v = { c.numbers, (size_t) n, (size_t) n * width, width, kind, 0, NULL, false, NULL };
+  uint64_t hash = 0;
+  bool track = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, v.size);
+  bool hit = track && find_payload(&w->histories.payloads, kind, v.data, v.size, &hash) >= 0;
+
+  /* The strings first, as the plan for the numbers stays in the buffers. */
+  bool exact;
+  size_t text = text_cost(w, &c, c.first, c.repeat ? c.distinct : (size_t) n, &exact);
+  if (c.repeat) {
+    text += repeat_cost(w, &c);
+    exact = false;
+  }
+
+  rws_layout layout = RWS_LAYOUT_REFERENCE;
+  literal_plan plan;
+  size_t cost = RWS_VARINT_MAX + 1;
+  if (!hit) {
+    rws_prediction saved = w->prediction;
+    begin_literal(w, kind, v.n, track);
+    w->defer_poll = true;
+    rws_measure_literal(w, v.data, v.size);
+    layout = plan_literal(w, &v, column, false, &plan, &cost);
+    if (cost == 0)
+      cost = rws_payload_cost(w, v.data, v.size, width, SIZE_MAX);
+    w->prediction = saved;
+  }
+
+  /* Leave room for the marker, the text around the digits and a block
+     boundary, and more where the strings were only sampled. */
+  cost += 32 + c.shape.prefix + c.shape.suffix;
+  if (cost >= text - (exact ? 0 : text / 20)) {
+    rws_forget_measured(w);
+    resume_polling(w);
+    UNPROTECT(1);
+    return false;
+  }
+
+  track_digits(w, &c);
+  w->versions |= RWS_VERSION_DIGITS;
+  rws_put_u8(w, tag);
+  rws_put_varint(w, RWS_DIGITS_MARKER);
+  rws_put_u8(w, (uint8_t) (c.shape.width | (c.repeat ? RWS_DIGITS_REPEAT : 0)));
+  rws_put_u8(w, (uint8_t) c.shape.prefix);
+  rws_put_u8(w, (uint8_t) c.shape.suffix);
+  rws_put_bytes(w, c.shape.affix, c.shape.prefix + c.shape.suffix);
+
+  /* as write_atomic() writes a vector without attributes */
+  rws_put_u8(w, kind);
+  if (!hit || !payload_reference(w, kind, v.data, v.size, 0, &hash)) {
+    /* Only a literal can lend its storage to later blocks. */
+    rws_writer_keep(w, numbers);
+    begin_literal(w, kind, v.n, track);
+    if (pin)
+      rws_pin_rows(w, v.data, v.n, width);
+    write_planned(w, &v, layout, &plan, R_NilValue);
+    rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, w->in_data_table, NULL);
+    rws_remember_context(&w->histories, kind, v.data, v.n);
+    finish_literal(w);
+  }
+  resume_polling(w);
+  UNPROTECT(1);
+  return true;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool pin, bool column)
 {
@@ -1800,7 +2188,7 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || (!write_dictionary(w, strings, n, tag, column) &&
+  if (!w->blocks || (!write_digits(w, strings, n, tag, pin, column) && !write_dictionary(w, strings, n, tag, column) &&
                      !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
     write_strings(w, strings, n, tag);
   rws_category(w, RWS_STAT_metadata);

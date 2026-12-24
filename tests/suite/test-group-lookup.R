@@ -117,7 +117,7 @@ test_that("dictionary lookup respects history eviction and the row limit", {
 })
 
 test_that("a marginal dictionary win does not activate prediction history", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Lookup saves 3,910 bytes with three words, just short of 4 KiB.
   for (words in 3:4) {
     set.seed(761)
@@ -178,7 +178,7 @@ test_that("sampled repeats within runs do not count toward the lookup threshold"
 })
 
 test_that("a group lookup win on blocks leaves room for better column contexts", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   set.seed(494)
   id <- sample.int(8000L, 131072L, TRUE)
   value <- sample.int(3000L, 8000L, TRUE)[id]

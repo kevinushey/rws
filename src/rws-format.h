@@ -261,6 +261,8 @@ typedef struct rws_header {
 /* Vectors of a glm() fit computed from other elements of its list, and
    what a replayed QR matrix keeps for them. */
 #define RWS_VERSION_GLM RWS_FEATURE(52)
+/* Character vectors that spell whole numbers. */
+#define RWS_VERSION_DIGITS RWS_FEATURE(54)
 /* Derived blocks that say what they predict where a term is missing. */
 #define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
 
@@ -278,7 +280,8 @@ typedef struct rws_header {
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_MISSING_TERMS \
+  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_DIGITS | \
+  RWS_VERSION_MISSING_TERMS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -524,6 +527,24 @@ enum {
   RWS_LINK_INVERSE,
   RWS_LINKS
 };
+
+/* In place of a STR length, a byte with the least number of digits (1 to
+   RWS_DIGITS_MAX) and perhaps RWS_DIGITS_REPEAT, a byte each for the sizes
+   of a prefix and a suffix, their ASCII bytes, and an unshared INT or REAL
+   item without attributes of at most RWS_DIGITS_ROWS whole numbers. Each
+   stands for the prefix, its digits, with zeros in front up to the least
+   number, and the suffix. NA_INTEGER, or a double with the bits of
+   RWS_DIGITS_NA, stands for NA_STRING.
+
+   With RWS_DIGITS_REPEAT, each number takes a string id where it first
+   occurs. Without it, every nonmissing element takes one. Either way
+   that is so even for a string that has an id already. */
+#define RWS_DIGITS_ROWS (1024 * 1024)
+#define RWS_DIGITS_MARKER (UINT64_MAX - 17)
+#define RWS_DIGITS_MAX 15
+#define RWS_DIGITS_AFFIX_MAX 64
+#define RWS_DIGITS_REPEAT 0x80
+#define RWS_DIGITS_NA UINT64_C(0x7ff00000000007a2)
 
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the
