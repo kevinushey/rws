@@ -513,15 +513,21 @@ numeric data came out within 1% of the same size and took two to six
 times as long to write. For blocks with at least 4 KiB of text or
 metadata and at most a quarter of the block occupied by atomic vector
 data, compact mode can also try a **text prefix** at **level 6** from up
-to 2 MiB of the preceding text blocks. [The
+to 2 MiB of the preceding text blocks, with a deeper search and larger
+tables than that level has. [The
 writer](https://github.com/kevinushey/rws/blob/main/src/rws-compress.c)
 skips the independent level 6 trial if the prefix saved at least an
 eighth or string planes or hexadecimal keys saved at least a sixteenth
 over the ordinary frame
 ([text-compression.md](https://github.com/kevinushey/rws/blob/main/tools/text-compression.md),
 [text-prefixes.md](https://github.com/kevinushey/rws/blob/main/tools/text-prefixes.md)).
-On a million ordered identifiers, the prefix took the file from 518,770
-to 219,300 bytes and the save from 114 to 319 ms.
+On an hour of GitHub events, the prefix took the file from 3,271,164 to
+2,839,889 bytes and the save from 114 to 125 ms. Text with nothing in
+common, such as random keys, gains nothing from a prefix, so after a
+trial that loses the writer tries one only now and then, unless a block
+repeats earlier text or compresses differently. After one that wins, it
+tries the frames without a prefix only now and then, unless the prefix
+does worse.
 
 ### Mixed blocks
 

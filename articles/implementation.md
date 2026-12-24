@@ -892,8 +892,12 @@ An ineligible block without a filter clears the writer’s history. One
 with a filter, such as packed numbers or the index of a string
 dictionary, is left out of the history, which continues after it. The
 writer uses the dictionary only if it saves space after counting the
-four bytes for the prefix length. The reader keeps this history only for
-streams that use it.
+four bytes for the prefix length. After a block where it does not, as
+with random keys, the writer passes over the next few blocks that
+compress about as well and repeat none of the text before them. After a
+block where it does, the writer leaves out the frames without a
+dictionary for the next few that compress about as well. The reader
+keeps this history only for streams that use it.
 
 A vector can have several possible layouts. The writer measures their
 sizes one block at a time and writes the chosen layout once. Measuring
