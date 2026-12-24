@@ -136,7 +136,13 @@ makes a place safe to compute from is the same:
   written as it is.
 - One that was written before its place in the fit was reached, by
   itself or as the data of a wrapper, goes out of that place as a
-  reference. Nothing is computed from it.
+  reference. Nothing is computed from it, or for it.
+- R wraps a vector of a fit that it names while something else has it.
+  In a fit that `glm()` has just made that is the response under the
+  gaussian family, which the model frame has too, and with some links
+  the fitted values. Such a vector is computed, or computed from, as any
+  other: what else has the data is written later, as a reference to what
+  went out of the fit.
 - A reader computes from vectors in memory. Once it has handed something
   that it read to other code, which an unwrap method or a package's
   ALTREP class is, that code can have changed them. No fitted values or
@@ -220,23 +226,26 @@ rather than return it.
   neither vector computed from it. Its fitted values and residuals are
   computed.
 - Vectors of fewer than 1,024 rows are written as they are.
-- R wraps the vectors of a fit to name them, and a wrapper is computed,
-  or computed from, only if nothing else has its data. In a fit that
-  `glm()` has just made, R counts a second reference to the vector
-  inside some of them: the fitted values with the log link under the
-  quasipoisson, Gamma and gaussian families, and the response under
-  gaussian. Those are written as they are, and so are the residuals of
-  a response that is, until R has copied the vector, as `summary()`
-  makes it do, or the fit has been read back from a file. The
-  [measurements](#measurements) have what that costs. Before R 4.0
-  nothing says whether anything else has the data, and a fit that
-  `glm()` made there is written as it is. Every R reads what a later
-  one wrote.
+- Before R 4.0 the fitted values and the linear predictors of a fit with
+  the identity link are two wrappers of one vector, until something
+  copies it, as `summary()` does. The fitted values are written first,
+  and the linear predictors as a reference to them, so neither they nor
+  the residuals are computed in such a fit there. Later versions keep a
+  vector for each.
 - A QR matrix keeps the product before the writer has compared it with
   the linear predictors. Where another BLAS rounded those otherwise, they
   are written as they are, and the coefficients that the matrix kept for
   the product take some 80 bytes for nothing. A fit of which no other
   vector is computed either is that much larger than without `RWS_GLM`.
+- The fitted values and the residuals come before the `effects` and the
+  QR matrix in a fit, and behind them once they are moved. Where the
+  predictors have few different values, as factors do, so have the fitted
+  values, and what comes after them can take less for it: the `effects`
+  of `binomial` and `poisson` fits, and the QR matrix of `gaussian` and
+  `Gamma` ones. Such a fit can be larger with the computed vectors than
+  without: of ten fits of 4,000 rows to factors and whole numbers,
+  `binomial` on one factor by 0.6% and `gaussian` on two by 2.1%, and the
+  other eight were 0.4% to 26% smaller.
 - The `effects` of a `glm()` fit are those of the working response of
   the last iteration, which the fit does not keep. They are written as
   they are.
@@ -302,21 +311,20 @@ compact mode, with the four workspaces of the first table as they are
 there, and 192,008,259 with both in balanced mode.
 
 Fits of 4,000 rows and four predictors, written by themselves in compact
-mode: without the computed vectors, as `glm()` returned them, and after
-`summary()` had looked at them (see [Limits](#limits)).
+mode as `glm()` returned them, without and with the computed vectors:
 
-| Fit | Bytes without | As returned | After `summary()` |
+| Fit | Bytes without | Bytes with | Saved |
 | --- | ---: | ---: | ---: |
-| `binomial`, logit | 245,066 | 138,650 | 138,650 |
-| `poisson`, log | 246,364 | 139,505 | 139,505 |
-| `Gamma`, inverse | 248,029 | 140,109 | 140,109 |
-| `Gamma`, log | 194,520 | 139,837 | 113,376 |
-| `gaussian`, identity | 139,594 | 113,258 | 112,417 |
-| `gaussian`, log | 247,765 | 194,040 | 139,589 |
-| `quasibinomial`, logit | 242,975 | 136,559 | 136,559 |
-| `quasipoisson`, log | 245,859 | 166,016 | 138,989 |
-| `binomial`, logit, prior weights | 247,462 | 140,347 | 140,347 |
-| `binomial`, logit, a response of proportions | 248,295 | 141,535 | 141,535 |
+| `binomial`, logit | 245,062 | 138,645 | 43.4% |
+| `poisson`, log | 246,360 | 139,500 | 43.4% |
+| `Gamma`, inverse | 248,029 | 140,108 | 43.5% |
+| `Gamma`, log | 194,658 | 113,974 | 41.4% |
+| `gaussian`, identity | 139,594 | 112,419 | 19.5% |
+| `gaussian`, log | 247,931 | 140,363 | 43.4% |
+| `quasibinomial`, logit | 242,972 | 136,556 | 43.8% |
+| `quasipoisson`, log | 245,864 | 138,993 | 43.5% |
+| `binomial`, logit, prior weights | 247,457 | 140,341 | 43.3% |
+| `binomial`, logit, a response of proportions | 248,291 | 141,528 | 43.0% |
 
 Peak resident memory of a fresh process, the median of three, for two
 fits of 300,000 rows (logit and log), in MiB without and with the

@@ -597,6 +597,26 @@ test_that("a response whose data went out with a wrapper around it is not replay
   input <- c(fit, list(copy = copy))
   expect_identical(replays(input), c(1L, 1L))
   expect_true(same_bits(rws_unserialize(rws_serialize(input, "compact")), input))
+
+  # The other way around, the response is the wrapper: it is replayed from
+  # while its data are still to go out by themselves. Each case has its own
+  # wrapper, as comparing one can make R copy the data for it.
+  data <- fit$y
+  fit$y <- .Internal(wrap_meta(data, NA_integer_, 0L))
+  expect_true(same_object(altrep_data1(fit$y), data))
+  input <- list(fit, data)
+  expect_identical(replays(input), c(1L, 1L))
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes), input))
+
+  fit$y <- .Internal(wrap_meta(data, NA_integer_, 0L))
+  expect_true(same_object(altrep_data1(fit$y), data))
+  input <- list(data, fit)
+  expect_identical(replays(input), c(0L, 0L))
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "fit"))
+  expect_true(same_bits(rws_unserialize(bytes), input))
 })
 
 test_that("a fit inside the list of its QR matrix, which is still being written, is written as it is", {

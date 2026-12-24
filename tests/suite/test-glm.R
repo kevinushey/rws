@@ -2,15 +2,6 @@ source("fixtures/values.R", local = TRUE)
 
 has_glm <- function(bytes) has_feature(bytes, "glm")
 
-# Whether the writer computes the vectors of a fit that glm() made. What a
-# vector is computed from is one that a reader has as it is, and R wraps
-# the vectors of a fit to name them. Before R 4.0 nothing says whether a
-# wrapper's data is its own, so there such a fit is written as it is: see
-# fit_source() in src/rws-write.c.
-computes_fits <- function() {
-  computes_glm() && getRversion() >= "4.0.0"
-}
-
 # How many vectors of each kind a mode computes from the rest of the fits
 # in 'x', and how many of their elements it writes as they are.
 glm_records <- function(x, mode = "compact") {
@@ -76,21 +67,25 @@ with_data <- function(data, expr) {
 # QR matrix are computed only where R's own BLAS made it, and are not
 # counted for a fit whose matrix is 'small' enough to be written as it is.
 #
-# R's own serializer copies the vectors that R counts as shared in a fit
-# that glm() has just made, as summary() does: its format 2 in every
-# version of R, and format 3 only in later ones than R 4.0. Which vectors
-# those are depends on the version of R, and they are not computed: see
-# "Limits" in tools/glm-vectors.md.
+# R's own serializer copies the vectors of a fit whose data R counts as
+# shared, as summary() does, and same_fit() uses it: both modes write the fit
+# as glm() returned it before anything is compared.
+#
+# A 'small' fit saves little, and can be larger where another BLAS rounded
+# its linear predictors: see "Limits" in tools/glm-vectors.md.
 expect_computed <- function(fit, product = 1, weights = 1, fitted = 1, residuals = 1, small = FALSE) {
-  serialize(fit, NULL, version = 2L)
-  for (mode in c("balanced", "compact")) {
-    bytes <- with_and_without_glm(fit, mode)
+  modes <- c("balanced", "compact")
+  written <- lapply(modes, with_and_without_glm, x = fit)
+  counted <- lapply(modes, glm_records, x = fit)
+  for (i in seq_along(modes)) {
+    bytes <- written[[i]]
     expect_true(has_glm(bytes$with))
     expect_false(has_glm(bytes$without))
-    expect_lt(length(bytes$with), length(bytes$without))
+    if (own_blas() || !small)
+      expect_lt(length(bytes$with), length(bytes$without))
     expect_true(same_fit(rws_unserialize(bytes$with), fit))
 
-    records <- glm_records(fit, mode)
+    records <- counted[[i]]
     expect_identical(records[c("fitted", "residuals")], c(fitted = fitted, residuals = residuals))
     if (own_blas() && replays_qr() && !small)
       expect_identical(records[c("product", "weights")], c(product = product, weights = weights))
@@ -98,7 +93,7 @@ expect_computed <- function(fit, product = 1, weights = 1, fitted = 1, residuals
 }
 
 test_that("four vectors of a glm() fit are computed from the rest of it", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   fits <- with_data(glm_data(), list(
     logit = glm(late ~ group + count + price, binomial, d),
@@ -137,10 +132,12 @@ test_that("four vectors of a glm() fit are computed from the rest of it", {
 })
 
 test_that("a fit with the identity link has the linear predictors as its fitted values", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   d <- glm_data()
   fit <- with_data(d, glm(cost ~ group + count + price, gaussian, d))
+  # Before R 4.0 the two share their data until something copies them, as
+  # this does there: see "Limits" in tools/glm-vectors.md.
   expect_identical(fit$fitted.values, fit$linear.predictors)
   expect_false(same_object(fit$fitted.values, fit$linear.predictors))
 
@@ -161,7 +158,7 @@ test_that("a fit with the identity link has the linear predictors as its fitted 
 })
 
 test_that("a link function that is not computed leaves the fit as it was", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   fits <- with_data(glm_data(), list(
     glm(late ~ noise, binomial("probit"), d),
@@ -193,7 +190,7 @@ test_that("a link function that is not computed leaves the fit as it was", {
 })
 
 test_that("an offset, rows of no weight and a fit of less than full rank", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   d <- glm_data()
   d$none <- replace(d$times, d$count == 7L, 0L)
@@ -217,7 +214,7 @@ test_that("an offset, rows of no weight and a fit of less than full rank", {
 })
 
 test_that("a fit takes its linear predictors from predictors written before it", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   skip_if_not(own_blas() && replays_qr())
   scope_envvars(compression_switches, RWS_GLM = 1)
   d <- glm_data()
@@ -237,7 +234,7 @@ test_that("a fit takes its linear predictors from predictors written before it",
 })
 
 test_that("the vectors are written as before without the switches and in the other modes", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   none <- c(product = 0, weights = 0, fitted = 0, residuals = 0, corrections = 0)
@@ -281,7 +278,7 @@ test_that("the vectors are written as before without the switches and in the oth
 })
 
 test_that("elements that a reader computes otherwise are written as they are", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_QR = 0)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   n <- length(fit$y)
@@ -341,7 +338,7 @@ test_that("elements that a reader computes otherwise are written as they are", {
 })
 
 test_that("vectors that fits share, and copies of them, come back as they were", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches)
   fit <- with_data(glm_data(), glm(events ~ group + count + price, poisson, d))
   alone <- length(rws_serialize(fit, "compact"))
@@ -408,7 +405,7 @@ test_that("vectors that fits share, and copies of them, come back as they were",
 })
 
 test_that("a fit that follows an object that a reader hands to other code keeps two vectors", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   set_wrapper("rws_handed", unclass, function(x) structure(x, class = "rws_handed"))
@@ -463,12 +460,13 @@ test_that("a fit that follows an object that a reader hands to other code keeps 
 })
 
 test_that("a vector that other code changes while the fit is written is not computed from", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   # without the QR matrix, the feature says whether the fitted values or
   # the residuals were computed in the write that the code ran in
   scope_envvars(compression_switches, RWS_QR = 0)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   expect_identical(match(c("linear.predictors", "aic", "y"), names(fit)), c(9L, 11L, 18L))
+  fit$y <- plain(fit$y)
   expect_false(is_altrep(fit$y))
 
   # R's serialization of an element between the linear predictors and the
@@ -513,7 +511,7 @@ test_that("a vector that other code changes while the fit is written is not comp
 })
 
 test_that("a vector that other code takes out of the fit and puts back is not computed from", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_QR = 0)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   expect_identical(match(c("rank", "linear.predictors", "deviance"), names(fit)), c(6L, 9L, 10L))
@@ -539,7 +537,7 @@ test_that("a vector that other code takes out of the fit and puts back is not co
 })
 
 test_that("a fit of lm() and one of glm() are each written in their own way", {
-  skip_if_not(computes_fits() && replays_qr())
+  skip_if_not(computes_glm() && replays_qr())
   scope_envvars(compression_switches)
   fits <- with_data(glm_data(), list(
     lm = lm(cost ~ group + count + price, d),
@@ -547,7 +545,9 @@ test_that("a fit of lm() and one of glm() are each written in their own way", {
   ))
   bytes <- rws_serialize(fits, "compact")
   expect_true(has_glm(bytes))
-  if (own_blas())
+  # R before 4.0 keeps both vectors of the lm() as wrappers, which are not
+  # replayed: see "Limits" in tools/fit-replay.md
+  if (own_blas() && getRversion() >= "4.0.0")
     expect_true(has_feature(bytes, "fit"))
   expect_true(same_fit(rws_unserialize(bytes), fits))
   expect_identical(glm_records(fits)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
@@ -562,7 +562,7 @@ test_that("a fit of lm() and one of glm() are each written in their own way", {
 })
 
 test_that("a list that only looks like a fit is written as any list is", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(events ~ group + count + price, poisson, d))
   n <- length(fit$y)
@@ -644,7 +644,7 @@ test_that("a list that only looks like a fit is written as any list is", {
 })
 
 test_that("a fit whose vectors come before its QR matrix asks nothing of the matrix", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   none <- c(product = 0, weights = 0, fitted = 0, residuals = 0)
 
@@ -763,9 +763,7 @@ test_that("a list that is a fit of lm() and one of glm() is written as the first
   scope_envvars(RWS_FIT = 0)
   expect_identical(replays(both), c(0L, 0L))
   expect_identical(glm_records(both)[c("fitted", "residuals")], c(fitted = 1, residuals = 0))
-  # the residuals are in a wrapper, which before R 4.0 is not computed
-  wrappers <- as.double(getRversion() >= "4.0.0")
-  expect_identical(glm_records(ahead)[c("fitted", "residuals")], c(fitted = 1, residuals = wrappers))
+  expect_identical(glm_records(ahead)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
   for (x in list(both, ahead)) {
     for (mode in c("balanced", "compact")) {
       bytes <- rws_serialize(x, mode)
@@ -818,14 +816,12 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(fits, mode)
     expect_true(same_fit(rws_unserialize(bytes), fits))
-    # R wraps the vectors of these fits, and before R 4.0 nothing says
-    # that a wrapper's data is its own
-    if (getRversion() < "4.0.0")
-      expect_false(has_glm(bytes))
+    if (computes_glm())
+      expect_true(has_glm(bytes))
   }
 
-  # Vectors that R did not wrap are computed under every R: those of the
-  # fixture are made without glm().
+  # and so do vectors that R did not wrap: those of the fixture are made
+  # without glm()
   skip_if_not(computes_glm())
   made <- fixture_glm()
   expect_identical(names(made), c("inverse", "identity"))
@@ -839,7 +835,7 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
 })
 
 test_that("a vector whose data a wrapper lent before it is not computed from", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_QR = 0, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   fit$linear.predictors <- plain(fit$linear.predictors)
@@ -871,8 +867,141 @@ test_that("a vector whose data a wrapper lent before it is not computed from", {
   }
 })
 
+test_that("a vector is computed whatever else has its data, unless that went out first", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches, RWS_QR = 0, RWS_GLM = 1)
+  made <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  computed <- function(x) glm_records(x)[c("fitted", "residuals")]
+  shares <- function(x, data) is_altrep(x) && same_object(altrep_data1(x), data)
+  modes <- c("balanced", "compact")
+
+  # Each of the four is a wrapper, with its data in 'data' as well. R's
+  # serializer and, in some versions, identical() copy such data for the
+  # wrapper, so only what was read is compared with 'data'.
+  parts <- c("fitted.values", "residuals", "linear.predictors", "y")
+  data <- lapply(made[parts], plain)
+  fit <- made
+  for (part in parts)
+    fit[[part]] <- .Internal(wrap_meta(data[[part]], NA_integer_, 0L))
+  skip_if_not(all(mapply(shares, fit[parts], data)))
+  expect_identical(computed(fit), c(fitted = 1, residuals = 1))
+
+  # what comes after the fit has the data that the fit went out with
+  expect_identical(computed(list(fit, data)), c(fitted = 1, residuals = 1))
+  for (mode in modes) {
+    out <- rws_unserialize(rws_serialize(list(fit, data), mode))
+    expect_true(all(mapply(shares, out[[2L]], out[[1L]][parts])))
+    expect_identical(lapply(out[[1L]][parts], plain), data)
+  }
+
+  # and what comes before it lends the fit its data
+  expect_identical(computed(list(data, fit)), c(fitted = 0, residuals = 0))
+  for (mode in modes) {
+    out <- rws_unserialize(rws_serialize(list(data, fit), mode))
+    expect_true(all(mapply(shares, out[[2L]][parts], out[[1L]])))
+    expect_identical(out[[1L]], data)
+  }
+
+  # The vectors that are not computed where one of the four goes out ahead
+  # of its place, before the fit or in it, or is written as a wrapper.
+  # That is one whose attributes can lead back to it, and a reader computes
+  # from no wrapper.
+  lost <- list(
+    fitted.values = "fitted",
+    residuals = "residuals",
+    linear.predictors = c("fitted", "residuals"),
+    y = "residuals"
+  )
+  for (part in parts) {
+    scope <- new.env(parent = emptyenv())
+    view <- .Internal(wrap_meta(data[[part]], NA_integer_, 0L))
+    attr(view, "scope") <- scope
+    expect_true(shares(view, data[[part]]))
+    scope$held <- list(view, data[[part]])
+
+    expected <- replace(c(fitted = 1, residuals = 1), lost[[part]], 0)
+    cases <- list(
+      list(data[[part]], fit),
+      list(NULL, replace(fit, "coefficients", list(data[[part]]))),
+      list(NULL, replace(fit, part, list(view)))
+    )
+    for (case in cases) {
+      expect_identical(computed(case), expected)
+      for (mode in modes) {
+        bytes <- with_and_without_glm(case, mode)
+        # nothing is left of the plan of a fit that computes nothing
+        expect_identical(identical(bytes$with, bytes$without), !any(expected > 0))
+        out <- rws_unserialize(bytes$with)[[2L]]
+        expect_identical(lapply(out[parts], plain), data)
+      }
+    }
+  }
+})
+
+test_that("the vectors that a QR matrix keeps are taken whatever else has their data", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  parts <- c("linear.predictors", "weights")
+  data <- lapply(fit[parts], plain)
+  for (part in parts)
+    fit[[part]] <- .Internal(wrap_meta(data[[part]], NA_integer_, 0L))
+  taken <- function(x) glm_records(x)[c("product", "weights")]
+
+  expect_identical(taken(list(fit, data)), c(product = 1, weights = 1))
+  expect_identical(taken(list(data$weights, fit)), c(product = 1, weights = 0))
+  # a fit is told by its linear predictors, which are a reference here
+  expect_identical(taken(list(data$linear.predictors, fit)), c(product = 0, weights = 0))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(list(fit, data), mode))
+    expect_identical(lapply(out[[1L]][parts], plain), data)
+
+    # with both gone out, the matrix keeps nothing for them
+    bytes <- with_and_without_glm(list(data, fit), mode)
+    expect_identical(bytes$with, bytes$without)
+    out <- rws_unserialize(bytes$with)
+    expect_identical(lapply(out[[2L]][parts], plain), data)
+  }
+})
+
+test_that("a list keeps its order where the linear predictors are a reference in it", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(), glm(cost ~ group + count + price, gaussian, d))
+  data <- plain(fit$linear.predictors)
+  response <- plain(fit$y)
+
+  # one vector for the two, as R before 4.0 has them, or one object
+  view <- .Internal(wrap_meta(data, NA_integer_, 0L))
+  other <- .Internal(wrap_meta(data, NA_integer_, 0L))
+  expect_true(same_object(altrep_data1(view), altrep_data1(other)))
+  expect_false(same_object(view, other))
+  fit$y <- response
+  for (fitted in list(view, other, data)) {
+    fit$fitted.values <- fitted
+    fit$linear.predictors <- view
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without_glm(fit, mode)
+      expect_identical(bytes$with, bytes$without)
+      expect_identical(plain(rws_unserialize(bytes$with)$linear.predictors), data)
+    }
+  }
+})
+
+test_that("a fit is written as glm() returned it, with data that the model frame shares", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(), glm(cost ~ group + count + price, gaussian("log"), d))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(fit, mode))
+    expect_identical(out$residuals, fit$residuals)
+    expect_identical(out$model$cost, fit$model$cost)
+  }
+  expect_identical(glm_records(fit)[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
+})
+
 test_that("a fit that follows what R reads through a package's ALTREP class keeps two vectors", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   # only this trial counts what is handed over
   scope_envvars(compression_switches, RWS_FIT = 0, RWS_QR = 0)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
@@ -1312,7 +1441,7 @@ test_that("a processor without FMA instructions writes and reads the same vector
 })
 
 test_that("a machine whose fused steps round twice computes no exponential", {
-  skip_if_not(computes_fits())
+  skip_if_not(computes_glm())
   # without the QR matrices, whose replay such a machine refuses first
   scope_envvars(compression_switches, RWS_QR = 0)
   fits <- fixture_glm_native()
