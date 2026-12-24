@@ -230,6 +230,15 @@ replacing_when_written <- function(list, at, value) {
   .Call(native_routines()$replacing_when_written, list, as.integer(at), value)
 }
 
+# An ALTREP vector of the integers in 'x', of class "hexmode" and with names,
+# and with the S4 bit if 's4' says so. R's serialization writes the strings
+# that format() makes of it, which are in base 16 only if format() finds that
+# class, and it is read back from those. It is an error to write it if the
+# class does not find the names.
+formatted_state <- function(x, s4 = FALSE) {
+  .Call(native_routines()$formatted_state, x, s4)
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.

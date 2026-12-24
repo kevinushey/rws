@@ -257,6 +257,67 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
   return x;
 }
 
+/*
+ * An ALTREP integer vector that has R's serialization write what format()
+ * makes of it, and so what the class attribute of the vector says: its
+ * elements in base 16 for the class "hexmode", which is what its
+ * Unserialize method takes them for. A package's method can call R code
+ * that dispatches on the class in the same way. It can read any other
+ * attribute too, and is an error here unless it finds names.
+ */
+static R_altrep_class_t formatted_state_class;
+
+static SEXP formatted_state_serialized_state(SEXP x)
+{
+  if (TYPEOF(Rf_getAttrib(x, R_NamesSymbol)) != STRSXP)
+    Rf_error("the class was not shown the names of the vector");
+
+  SEXP call = PROTECT(Rf_lang2(Rf_install("format"), x));
+  SEXP state = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+
+  return state;
+}
+
+static SEXP formatted_state_unserialize(SEXP class, SEXP state)
+{
+  SEXP base = PROTECT(Rf_ScalarInteger(16));
+  SEXP call = PROTECT(Rf_lang3(Rf_install("strtoi"), state, base));
+  SEXP value = PROTECT(Rf_eval(call, R_BaseEnv));
+  SEXP x = R_new_altrep(formatted_state_class, value, R_NilValue);
+  UNPROTECT(3);
+
+  return x;
+}
+
+static void init_formatted_state_class(DllInfo* dll)
+{
+  formatted_state_class = R_make_altinteger_class("formatted_state", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Serialized_state_method(formatted_state_class, formatted_state_serialized_state);
+  R_set_altrep_Unserialize_method(formatted_state_class, formatted_state_unserialize);
+  R_set_altrep_Length_method(formatted_state_class, fresh_state_length);
+  R_set_altvec_Dataptr_method(formatted_state_class, fresh_state_dataptr);
+  R_set_altvec_Dataptr_or_null_method(formatted_state_class, fresh_state_dataptr_or_null);
+  R_set_altinteger_Elt_method(formatted_state_class, fresh_state_elt);
+}
+
+static SEXP formatted_state(SEXP x, SEXP s4)
+{
+  if (TYPEOF(x) != INTSXP)
+    Rf_error("'x' must be an integer vector");
+
+  /* R 3.6 copies the vector if R code sets these */
+  SEXP result = PROTECT(R_new_altrep(formatted_state_class, x, R_NilValue));
+  Rf_setAttrib(result, R_NamesSymbol, PROTECT(Rf_coerceVector(x, STRSXP)));
+  Rf_setAttrib(result, R_ClassSymbol, PROTECT(Rf_mkString("hexmode")));
+  if (Rf_asLogical(s4))
+    result = Rf_asS4(result, TRUE, 0);
+  UNPROTECT(3);
+
+  return result;
+}
+
 /* ---- objects that R code cannot make, or cannot tell apart ---- */
 
 static SEXP same_object(SEXP x, SEXP y)
@@ -458,6 +519,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
+  { "formatted_state", (DL_FUNC) &formatted_state, 2 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
   { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },
@@ -489,4 +551,5 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_changing_state_class(dll);
   init_changing_when_written_class(dll);
   init_replacing_when_written_class(dll);
+  init_formatted_state_class(dll);
 }
