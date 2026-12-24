@@ -102,13 +102,13 @@ compression saved this workspace **about 33× faster**, loaded it
 
 | Method | Save | Load | File size | Sharing after loading |
 |:-------|-----:|-----:|----------:|:---------------------:|
-| `save.image()` | 9.406 s | 1.288 s | 100.12 MB | No |
-| qs2 (default) | 0.862 s | 0.500 s | 95.35 MB | No |
-| qs2 (4 threads) | 0.284 s | 0.318 s | 95.35 MB | No |
-| qs2 (4 threads, level 22) | 21.411 s | 0.325 s | 73.83 MB | No |
-| `rws_save(compress = "fast")` | 0.158 s | 0.071 s | 65.11 MB | Yes |
-| `rws_save(compress = "balanced")` | 0.288 s | 0.052 s | 11.54 MB | Yes |
-| `rws_save(compress = "compact")` | 1.335 s | 0.211 s | 8.11 MB | Yes |
+| `save.image()` | 9.515 s | 1.314 s | 100.12 MB | No |
+| qs2 (default) | 0.863 s | 0.505 s | 95.01 MB | No |
+| qs2 (4 threads) | 0.284 s | 0.316 s | 95.01 MB | No |
+| qs2 (4 threads, level 22) | 21.634 s | 0.322 s | 73.78 MB | No |
+| `rws_save(compress = "fast")` | 0.148 s | 0.075 s | 65.12 MB | Yes |
+| `rws_save(compress = "balanced")` | 0.290 s | 0.053 s | 11.54 MB | Yes |
+| `rws_save(compress = "compact")` | 1.200 s | 0.208 s | 2.67 MB | Yes |
 
 Times are medians of three runs on an Apple silicon Mac with R 4.6.1
 and qs2 0.5.0. Each method used one thread unless noted. We loaded the
@@ -120,8 +120,8 @@ wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed
 `.RData` file and compressing it with `zstd --max` (Zstandard 1.6.0,
 one thread) took 66.4 s and produced a 36.45 MB file. The smallest
 archive we made from the same `.RData` file was 32.73 MB with 7-Zip
-(LZMA2, 256 MiB dictionary). In compact mode, rws wrote **8.11 MB
-in 1.34 s**, about a quarter of that size.
+(LZMA2, 256 MiB dictionary). In compact mode, rws wrote **2.67 MB
+in 1.20 s**, about a twelfth of that size.
 
 To reproduce the table, use R 4.1 or later, install rws and run the
 following command from the repository root. The script installs any
