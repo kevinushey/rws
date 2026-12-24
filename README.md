@@ -100,6 +100,57 @@ base R's `save.image()` and `load()`, rws with its default balanced
 compression saved this workspace **about 33× faster**, loaded it
 **25× faster** and wrote an **88% smaller file**.
 
+<details>
+<summary>R code for the workspace</summary>
+
+```r
+flights <- nycflights13::flights
+
+completed <- flights |>
+  tidyr::drop_na(dep_delay, arr_delay) |>
+  dplyr::mutate(gain = dep_delay - arr_delay)
+
+train <- completed |> dplyr::filter(month < 12)
+test <- completed |> dplyr::filter(month == 12)
+
+delay_plot <- ggplot2::ggplot(train, ggplot2::aes(dep_delay, arr_delay)) +
+  ggplot2::geom_bin_2d(binwidth = c(5, 5)) +
+  ggplot2::geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+  ggplot2::coord_cartesian(xlim = c(-30, 120), ylim = c(-60, 150)) +
+  ggplot2::scale_fill_viridis_c(transform = "log10", name = "Flights") +
+  ggplot2::labs(x = "Departure delay (min)", y = "Arrival delay (min)")
+
+carrier_plot <- ggplot2::ggplot(train, ggplot2::aes(gain, forcats::fct_reorder(carrier, gain))) +
+  ggplot2::geom_vline(xintercept = 0, linetype = "dashed") +
+  ggplot2::geom_boxplot(outliers = FALSE) +
+  ggplot2::labs(x = "Minutes made up between departure and arrival", y = "Carrier")
+
+simple_fit <- lm(arr_delay ~ dep_delay, data = train)
+
+adjusted_fit <- lm(
+  arr_delay ~ dep_delay + distance + hour + carrier + origin,
+  data = train
+)
+
+predictions <- test |>
+  dplyr::mutate(
+    simple = predict(simple_fit, newdata = test),
+    adjusted = predict(adjusted_fit, newdata = test)
+  )
+
+scores <- predictions |>
+  dplyr::select(arr_delay, unchanged = dep_delay, simple, adjusted) |>
+  tidyr::pivot_longer(-arr_delay, names_to = "forecast", values_to = "estimate") |>
+  dplyr::mutate(error = estimate - arr_delay) |>
+  dplyr::summarise(
+    mae = mean(abs(error)),
+    rmse = sqrt(mean(error^2)),
+    .by = forecast
+  )
+```
+
+</details>
+
 | Method | Save | Load | File size | Sharing after loading |
 |:-------|-----:|-----:|----------:|:---------------------:|
 | `save.image()` | 9.515 s | 1.314 s | 100.12 MB | No |
