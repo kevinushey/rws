@@ -797,6 +797,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "plain_trials", (double) stats.plain_trials },
     { "whole_trials", (double) stats.whole_trials },
     { "text_trials", (double) stats.text_trials },
+    { "prefix_trials", (double) stats.prefix_trials },
     { "decimal_conversions", (double) stats.decimal_conversions },
     { "context_allowance", (double) stats.context_allowance },
     { "dominant_bytes", stats.values[RWS_STAT_dominant_bytes] },

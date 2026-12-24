@@ -1329,10 +1329,8 @@ static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
 static void start_window(rws_writer* w, rws_prefix* window)
 {
   window->size = 0;
-  if (w->prefix.size != 0) {
-    const uint8_t* kept = rws_prefix_suffix(&w->prefix, w->prefix.size, (uint8_t*) w->workspace.codes);
-    rws_keep_prefix(window, kept, w->prefix.size);
-  }
+  if (w->text.size != 0)
+    rws_keep_prefix(window, w->text.bytes + (w->text.end - w->text.size), w->text.size);
   size_t pending = w->size < RWS_PREFIX_SIZE ? w->size : RWS_PREFIX_SIZE;
   rws_keep_prefix(window, w->buffer + (w->size - pending), pending);
 }

@@ -337,6 +337,7 @@ typedef struct rws_diagnostics {
   size_t plain_trials;
   size_t whole_trials;
   size_t text_trials;
+  size_t prefix_trials;
   size_t decimal_conversions;
   size_t context_allowance;
   size_t single_key_trials;
@@ -696,6 +697,35 @@ typedef struct rws_prefix {
 
 const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
+
+/* What a reader's rws_prefix will hold, as the writer keeps it: in one
+   piece, so that its tables of the text stay good from block to block. */
+typedef struct rws_text_history {
+  uint8_t* bytes; /* RWS_TEXT_HISTORY_SIZE of them */
+  size_t end;     /* the text ends here, */
+  size_t size;    /* and is this long, at most RWS_PREFIX_SIZE */
+  rws_zstd_matcher* matcher;
+
+  /* How many blocks in a row did better without a prefix than with one,
+     leaving out those passed over since the last. */
+  unsigned losses;
+  unsigned passed;
+  size_t lost;      /* the size of the last to lose, */
+  size_t lost_size; /* and of its ordinary encoding */
+
+  /* What repeats_text() has seen of the text, up to 'marked'. */
+  uint32_t* marks;
+  size_t marked;
+} rws_text_history;
+
+/* Room for the text to be moved once in several blocks. */
+#define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
+
+void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n);
+bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary);
+void rws_text_matched(rws_text_history* text, size_t n, size_t ordinary, bool won);
+size_t rws_match_text(rws_text_history* text, size_t length, size_t n, uint8_t* dest, size_t capacity);
+void rws_free_text(rws_text_history* text);
 
 /* Resolved once, before the first block. Restrictions on a particular
    candidate belong to its trial and leave this policy unchanged. */
@@ -1063,7 +1093,7 @@ typedef struct rws_writer {
   size_t payload_bytes; /* atomic vector data in the current block */
   bool in_data_table; /* its columns can change by reference */
   bool table_column; /* the next item is a column of a data frame; see write_held() */
-  rws_prefix prefix;
+  rws_text_history text;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
   size_t output_size; /* bytes emitted, excluding spans still borrowed */
   size_t output_capacity;

@@ -94,6 +94,38 @@ size_t rws_zstd_prefix(
   size_t capacity
 );
 
+/*
+ * The same for one block after another of a text that is all in one buffer,
+ * without going over the prefix again for each. A matcher keeps the tables
+ * of what it has seen.
+ */
+typedef struct rws_zstd_matcher rws_zstd_matcher;
+
+/* NULL if there is no memory for it. */
+rws_zstd_matcher* rws_zstd_matcher_create(void);
+
+/* Accepts NULL. */
+void rws_zstd_matcher_free(rws_zstd_matcher* matcher);
+
+/* The bytes that the matcher has seen are now 'distance' bytes ahead of
+   where they were. Accepts NULL. */
+void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance);
+
+/*
+ * Compress the 'n' bytes that follow the 'length' bytes at 'bytes', and give
+ * a frame for rws_zstd_unprefix() with those as its prefix. The block has to
+ * come after that of the last call in the same buffer. Blocks between the
+ * two are taken in as part of the prefix.
+ */
+size_t rws_zstd_match(
+  rws_zstd_matcher* matcher,
+  const uint8_t* bytes,
+  size_t length,
+  size_t n,
+  void* dest,
+  size_t capacity
+);
+
 bool rws_zstd_unprefix(
   rws_zstd_decoder* decoder,
   const void* source,

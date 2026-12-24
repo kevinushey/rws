@@ -68,6 +68,87 @@ was slower by more than that. Balanced mode tries no prefix and wrote
 the same bytes. With the change, large dictionaries make github_events
 10.4 kB smaller instead of 60.7 kB larger.
 
+## One set of tables for all blocks
+
+At first each trial gave Zstandard the prefix as a raw dictionary, which
+it loads into empty match tables. A block of 256 KiB came with up to 2 MiB
+to load, so all text was indexed eight times over. In a profile of a
+million random strings that took more than half of the save.
+
+The writer now keeps its text in one buffer of 4 MiB, which it moves down
+when it is full, and one Zstandard context whose tables outlast a block
+(`rws_zstd_match()`). Each byte is indexed once. A frame still starts with
+fresh entropy tables and offsets and names the length of its prefix, so
+the format is the same and an older reader reads it. The writer puts the
+limit that the reader has on every block: nothing before the prefix can
+match, even where the tables still name it.
+
+The tables of level 6 have room for 2^19 positions, or 2^20 past 1 MiB of
+text. Text from far back can be gone from them before it is out of the
+window. Of 12 blocks of random letters and digits that each repeated 32 KiB
+from an earlier block, away from the start of a block, this many found it:
+
+| Blocks back | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 12 | 12 | 11 | 1 | 12 | 11 | 5 | 3 |
+| After | 12 | 12 | 12 | 11 | 12 | 11 | 5 | 3 |
+
+## Passing over blocks
+
+Strings with nothing in common, such as random keys, lose every trial. In
+a trace of single blocks, a prefix won none of random keys, digits or UUIDs,
+56 of 57 in the shakespeare workspace and 55 of 55 in github_events. So after a block that does better without a prefix, the
+writer passes over the next seven. Each further loss in a row doubles the
+distance to the next trial, up to 64 blocks. A trial that wins ends it.
+
+A block is tried all the same if its ordinary frame is more than a
+sixteenth smaller or larger, for its size, than that of the block that
+lost, since that is likely to be another kind of text. It is also tried if
+it repeats something. The writer marks every 16th place of its text with
+a hash of 16 bytes and looks for one in 64 parts of the block, which finds
+a key of 32 digits or more that comes up again in a web address. The marks
+take 512 KiB and are only made once a trial has lost.
+
+A repeat that is short and rare can be missed for as long as blocks are
+passed over: 4 KiB in one block of 256 KiB, say.
+
+`RWS_TEXT_PREFIX=1` passes over the same blocks.
+
+## What both save
+
+Random strings, one vector of each kind, in compact mode. Balanced mode
+wrote the same bytes and is there for its time:
+
+| Strings | Balanced | Compact before | Compact after | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000,000 of 20 letters and digits | 49 ms | 428 ms | 68 ms | 14,959,534 |
+| 1,000,000 of 5 to 20 letters and digits | 42 ms | 211 ms | 60 ms | 10,517,955 |
+| 1,000,000 of 12 digits | 65 ms | 384 ms | 93 ms | 5,198,169 |
+| 300,000 of 32 hexadecimal digits | 20 ms | 223 ms | 35 ms | 4,840,640 |
+| 300,000 UUIDs | 22 ms | 255 ms | 36 ms | 4,887,709 |
+
+Five million strings of 20 letters and digits took `rws_save()` 2.23 s
+before and 0.31 s after, with 0.25 s in balanced mode and 3.46 s for
+`save.image()`.
+
+Workspaces with text, in compact mode:
+
+| Workspace | Save before | Save after | Bytes before | Bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| shakespeare | 393 ms | 244 ms | 7,109,832 | 7,109,862 |
+| github_events | 250 ms | 138 ms | 2,970,307 | 2,969,953 |
+| health_records | 320 ms | 300 ms | 1,933,832 | 1,933,832 |
+| email_network | 126 ms | 115 ms | 1,070,988 | 1,070,971 |
+| bike_trips | 153 ms | 146 ms | 1,016,780 | 1,016,780 |
+| hospital_events | 331 ms | 329 ms | 191,448 | 191,443 |
+| baseball | 654 ms | 654 ms | 2,492,719 | 2,493,087 |
+
+All 29 workspaces came back identical in both modes. Balanced mode wrote
+the same number of bytes for each, and compact mode 140,894,554 in all
+where it had written 140,894,792. The largest increase was that of baseball,
+368 bytes. These are the fastest of five in-memory writes by
+`tools/compare-builds.R`, with R 4.6.1 on Apple silicon, against 5cf116f8.
+
 ## Mixed blocks after the record and text changes
 
 On main at 6753fb1, record streams already won on 50,000 records with
@@ -83,7 +164,8 @@ five in-memory writes after warm-up on macOS arm64 with R 4.6.1.
 
 ## Choosing the window
 
-Measurements for [#202](https://github.com/kevinushey/rws/issues/202)
+The times in this section and the next are from before the writer kept its
+tables. Measurements for [#202](https://github.com/kevinushey/rws/issues/202)
 used R 4.6.1 on Apple silicon and bundled Zstandard 1.6.0. The prototype
 included independent level 6 trials on mixed buffers in every arm.
 These sizes precede the four-byte length in each winning frame.
@@ -116,12 +198,12 @@ disabled. Shuffled identifiers stayed at 3,565,534 bytes and writes
 rose from 142 to 445 ms. A million uniform doubles took 4,137,555
 bytes and about 28 ms either way.
 
-The history itself costs at most 2 MiB per reader or writer. The
-writer also needs space for Zstandard's match tables. Median peak
-resident sizes in MiB across three fresh R processes, including the
-R session and objects, with prefixes disabled and enabled.
+The history costs a reader at most 2 MiB. The writer has 4 MiB for it, a
+Zstandard context of its own and the marks. Median peak resident sizes in
+MiB of three fresh R processes that write a file in compact mode, including
+the R session and the object, before and after the writer kept its tables:
 
-| Object | In-memory serialization | File write | File read |
+| Object | No write | Before | After |
 | --- | ---: | ---: | ---: |
-| Ordered identifiers | 211 → 219 | 211 → 220 | 170 → 171 |
-| tools namespace | 178 → 185 | 175 → 182 | 98 → 98 |
+| Lines of Shakespeare | 90 | 103 | 108 |
+| 100,000 random strings | 134 | 138 | 141 |

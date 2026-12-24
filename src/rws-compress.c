@@ -1355,7 +1355,7 @@ static size_t compress_aligned(
 static void pass_prefix_run(rws_writer* w, bool unfiltered)
 {
   if (unfiltered)
-    w->prefix.size = 0;
+    w->text.size = 0;
 }
 
 /* Keep the smaller of an inner stream and its Zstandard frame,
@@ -1627,20 +1627,18 @@ static rws_encoding try_text_encodings(
   const uint8_t* data = search->data;
   size_t n = search->n;
   size_t ordinary_size = best.size;
+  bool matching = false;
 
   if (text) {
-    if (w->prefix.size) {
+    uint32_t length = (uint32_t) w->text.size;
+    rws_keep_text(&w->text, data, n);
+    matching = length && rws_text_may_match(&w->text, length, n, ordinary_size);
+    if (matching) {
+      if (search->stats != NULL)
+        search->stats->prefix_trials++;
+
       /* A width-one block has no packed candidate in the first buffer. */
-      uint32_t length = (uint32_t) w->prefix.size;
-      size_t size = rws_zstd_prefix(
-        space->encoder,
-        data,
-        n,
-        rws_prefix_suffix(&w->prefix, length, (uint8_t*) space->codes),
-        length,
-        buffer + sizeof(length),
-        n - sizeof(length)
-      );
+      size_t size = rws_match_text(&w->text, length, n, buffer + sizeof(length), n - sizeof(length));
       if (size) {
         /* A reader can have extra bytes from a direct raw block, which
            looks the same as text on disk. Name the exact suffix used. */
@@ -1649,7 +1647,6 @@ static rws_encoding try_text_encodings(
         consider(&best, &candidate, n, NULL);
       }
     }
-    rws_keep_prefix(&w->prefix, data, n);
   }
 
   /* Transpose the whole block, headers and all, when most bytes
@@ -1699,6 +1696,9 @@ static rws_encoding try_text_encodings(
         consider(&best, &candidate, n, NULL);
     }
   }
+
+  if (matching)
+    rws_text_matched(&w->text, n, ordinary_size, best.codec == RWS_CODEC_PREFIX);
   return best;
 }
 
@@ -2341,6 +2341,7 @@ static size_t process_block(
       if (stats != NULL) {
         /* The competing text trial ran after the record snapshot. */
         w->records->stats.text_trials = stats->text_trials;
+        w->records->stats.prefix_trials = stats->prefix_trials;
         *stats = w->records->stats;
         account_block(w, stats, data, &gathered, bytes);
       }
