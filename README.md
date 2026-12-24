@@ -129,8 +129,31 @@ rather than the rebuilt object.
 
 ## Security
 
-Only read files and raw vectors you trust. Restoring an object can load
-a package and run its code, even with `unwrap = FALSE`.
+Only read files and raw vectors you trust, as you would with `load()`
+and `readRDS()`.
+
+Reading a file can load installed packages and run their code:
+
+- **Wrappers:** an object saved with a package’s wrapper is restored by
+  loading that package and calling its `unwrap` method. Use
+  `unwrap = FALSE` to skip this; the cases below still apply.
+- **Namespaces:** a function from a package is saved with a reference to
+  that package’s namespace. Restoring it calls `..getNamespace()`, as
+  `unserialize()` does, which loads the package and runs its
+  `.onLoad()`.
+- **Attached packages:** a reference to an attached package’s
+  environment goes through R’s `findPackageEnv()`, which can attach the
+  package.
+- **Data R serialized itself:** compiled code and some ALTREP vectors
+  are read with R’s own `R_Unserialize()`. For an ALTREP vector, this
+  can load the package that defines its class and call its methods.
+
+`rws` assumes that you trust the packages you have installed. That
+doesn’t make an untrusted file safe: a workspace can also hold
+functions, promises and active bindings of its own. They don’t run while
+the file is being read, but can run as soon as you use them, or when you
+call a function that they mask. The file’s checksum detects accidental
+damage, not tampering.
 
 ## Benchmark
 
