@@ -2969,6 +2969,29 @@ static void fit_step(double* x, const fit_matrix* m, size_t j, double t, size_t 
     loops.one(x + first, m->qr + j * m->rows + first, t, end - first);
 }
 
+/* The steps of a loop on the rows from 'first' up to 'end': those of the
+   first loop, or with 'back' of the second, which takes them in reverse. */
+static void fit_loop(double* x, const fit_matrix* m, const double* t, bool back, size_t first, size_t end,
+                     step_loops loops)
+{
+  size_t k = m->steps;
+  if (back) {
+    for (size_t j = k; j-- > 0;)
+      fit_step(x, m, j, t[j], first, end, loops);
+    return;
+  }
+
+  bool every = first >= k;
+  for (size_t j = 0; j < k && every; j++)
+    every = t[j] != 0;
+  if (every) {
+    replay_steps(x + first, first, end - first, m->qr, m->rows, 0, k, t, loops);
+    return;
+  }
+  for (size_t j = 0; j < k; j++)
+    fit_step(x, m, j, t[j], first, end, loops);
+}
+
 /* The effects from what fit_start() left in 'x', or the residuals as
    dqrsl leaves them: a block of rows through every step before the next,
    as in replay_rows(). 't' has the scalars of the first loop and then
@@ -2976,26 +2999,15 @@ static void fit_step(double* x, const fit_matrix* m, size_t j, double t, size_t 
 static void fit_replay(double* x, size_t n, const fit_matrix* m, const double* t, bool residuals, step_loops loops)
 {
   size_t k = m->steps;
-  const double* back = t + k;
-  bool every = true;
-  for (size_t j = 0; j < k; j++)
-    every &= t[j] != 0;
-
   for (size_t first = 0; first < n; first += STEP_ROWS) {
     size_t end = n - first < STEP_ROWS ? n : first + STEP_ROWS;
-    if (first >= k && every) {
-      replay_steps(x + first, first, end - first, m->qr, m->rows, 0, k, t, loops);
-    } else {
-      for (size_t j = 0; j < k; j++)
-        fit_step(x, m, j, t[j], first, end, loops);
-    }
+    fit_loop(x, m, t, false, first, end, loops);
     if (!residuals)
       continue;
 
     for (size_t i = first; i < end && i < k; i++)
       x[i] = 0;
-    for (size_t j = k; j-- > 0;)
-      fit_step(x, m, j, back[j], first, end, loops);
+    fit_loop(x, m, t + k, true, first, end, loops);
   }
 }
 
@@ -3123,19 +3135,17 @@ static bool fit_same(const double* x, const double* stored, size_t n)
 
 /*
  * Which of the stored vectors steps that round as 'fused' says replay, as
- * RWS_FIT_HAS_*, with their scalars in 't'.
+ * RWS_FIT_HAS_*, with their scalars in 't', where the BLAS that computed
+ * them sums a dot product in order, as R's own does, and rounds it as it
+ * rounds a step. The scalars are then these dot products to the bit, and
+ * fit_solve() has no search to make.
  *
  * A step of the first loop leaves its own row as the effects have it,
  * which allows its scalar a double or a few, as pin_scalar() has it for a
- * QR matrix. The dot product chooses among those: R's own BLAS sums it in
- * order and rounds it as it rounds a step, as this does, and another BLAS
- * can have taken another of them. A scalar that is further from the dot
- * product than any sum of it could be is of another vector than the one
- * that these parts give: the effects of a glm() are of its working
- * response. That ends the trial at its first step.
- *
- * A step of the second loop leaves nothing that is stored: the steps after
- * it change its row too. Its scalar is the dot product.
+ * QR matrix, and the nearest of those to the dot product is taken. A
+ * scalar that is further from the dot product than any sum of it could be
+ * is of another vector than the one that these parts give. That ends the
+ * trial.
  *
  * An interrupt ends the trial with nothing found, as it ends that of a QR
  * matrix: see interrupted().
@@ -3204,6 +3214,365 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
   return found;
 }
 
+/*
+ * The scalars of a fit whichever BLAS computed them.
+ *
+ * A dot product comes out as the order that a BLAS sums it in, which is
+ * its own business, and nothing here asks for one. A step works on its own
+ * row and the rows after it, so row i, of the first k, is left by steps 0
+ * to i and no other. Once the scalars of the steps before i are known, what
+ * is stored of row i says that of step i: a greater scalar leaves no less
+ * there, so those that leave what is stored are a run of doubles, and most
+ * often one or two. Taken from row 0 on, the first k rows give the scalars
+ * of either loop, though the second takes its steps from the last to the
+ * first: row i is then zero until step i.
+ *
+ * Where a row allows more than one double, the rows below the first k
+ * choose, by how far a replay is from what is stored of them. One scalar
+ * at a time moves along its run, with those after it pinned again, for as
+ * long as that brings a sample of the rows nearer. The distance and not
+ * the count of rows that differ, since every row can differ at first, and
+ * a row that differs by less is still a sign of the right way.
+ */
+typedef struct fit_search {
+  fit_matrix m;     /* the first k rows, and then the sampled ones */
+  step_loops loops;
+  bool back;        /* whether the loop is the second */
+  size_t* rows;     /* per row of 'm': which of the fit it is */
+  double* start;    /* what the loop starts from */
+  double* stored;   /* what the fit keeps of what it leaves */
+  double* roots;    /* what that was divided by */
+  double* unit;     /* one over the size of the row */
+  double* x;        /* a replay */
+  double* tried;    /* k: scalars */
+  double steps_left;
+  bool divided;     /* whether 'roots' counts */
+  bool interrupted;
+} fit_search;
+
+/* What the search may take, in steps on an element for each row of the
+   fit. The fits measured (tools/fit-replay.md) spend a few, and those of
+   a hundred columns and more some thousands. */
+#define FIT_SEARCH_WORK 8192
+
+/* Rows that differ by more than this share of their size, on average, are
+   of another vector, and not of other scalars. */
+#define FIT_FOREIGN 1e-8
+
+/* Lays the working space out at 'base' and returns its size, as
+   work_layout() does. */
+static size_t fit_search_layout(fit_search* s, uint8_t* base, size_t k, size_t sampled)
+{
+  size_t rows = k + sampled, used = 0;
+  double* columns = carve(base, &used, rows * k, sizeof(double));
+  s->start = carve(base, &used, rows, sizeof(double));
+  s->stored = carve(base, &used, rows, sizeof(double));
+  s->roots = carve(base, &used, rows, sizeof(double));
+  s->unit = carve(base, &used, rows, sizeof(double));
+  s->x = carve(base, &used, rows, sizeof(double));
+  s->tried = carve(base, &used, k, sizeof(double));
+  s->rows = carve(base, &used, rows, sizeof(size_t));
+  s->m.qr = columns;
+  s->m.rows = rows;
+  s->m.steps = k;
+  return used;
+}
+
+/* Takes the first k rows of the matrix, and 'sampled' more that are spread
+   evenly over the rest. */
+static void fit_sample(fit_search* s, const fit_trial* f, size_t sampled)
+{
+  size_t k = f->m.steps, below = f->n - k;
+  for (size_t i = 0; i < k; i++)
+    s->rows[i] = i;
+  for (size_t i = 0; i < sampled; i++)
+    s->rows[k + i] = k + (size_t) ((uint64_t) i * below / sampled);
+
+  double* columns = (double*) s->m.qr;
+  for (size_t j = 0; j < k; j++) {
+    for (size_t i = 0; i < s->m.rows; i++)
+      columns[j * s->m.rows + i] = f->m.qr[j * f->n + s->rows[i]];
+  }
+  s->m.aux = f->m.aux;
+}
+
+/* Turns to the first loop, or with 'back' to the second, which starts from
+   'x', a vector of the fit, or if that is NULL from the replay in 's'. */
+static void fit_search_loop(fit_search* s, const fit_trial* f, const double* x, bool back)
+{
+  const double* stored = back ? f->residuals : f->effects;
+  s->back = back;
+  s->divided = back && f->weights != NULL;
+  for (size_t i = 0; i < s->m.rows; i++) {
+    size_t row = s->rows[i];
+    s->start[i] = x != NULL ? x[row] : s->x[i];
+    if (back && i < s->m.steps)
+      s->start[i] = 0;
+    s->stored[i] = stored[row];
+    s->roots[i] = s->divided ? fit_root(f->weights[row]) : 1;
+
+    double before = fabs(s->start[i]), after = fabs(s->stored[i]) * s->roots[i];
+    double size = before > after ? before : after;
+    s->unit[i] = size > 0 ? s->roots[i] / size : 0;
+  }
+}
+
+/* How far a replay with the scalars 't' is from the rows, each by its own
+   size, or INFINITY once that is 'limit' or more. */
+static double fit_distance(fit_search* s, const double* t, double limit)
+{
+  double distance = 0;
+  size_t rows = s->m.rows;
+  for (size_t first = 0; first < rows; first += STEP_ROWS) {
+    size_t end = rows - first < STEP_ROWS ? rows : first + STEP_ROWS;
+    memcpy(s->x + first, s->start + first, (end - first) * sizeof(double));
+    fit_loop(s->x, &s->m, t, s->back, first, end, s->loops);
+    s->steps_left -= (double) (end - first) * (double) s->m.steps;
+    if (s->divided) {
+      for (size_t i = first; i < end; i++)
+        s->x[i] /= s->roots[i];
+    }
+    for (size_t i = first; i < end; i++)
+      distance += fabs(s->x[i] - s->stored[i]) * s->unit[i];
+    if (!(distance < limit))
+      return INFINITY;
+  }
+  return distance;
+}
+
+/* What the steps leave on row i, one of the first k, if the scalar of step
+   i is 'own' and those of the steps before it are in 't'. */
+static double fit_left(const fit_search* s, const double* t, size_t i, double own)
+{
+  const double* v = s->m.qr + i;
+  double x = s->start[i];
+  if (s->back && own != 0)
+    x = row_step(x, s->m.aux[i], own, s->loops);
+  for (size_t l = 0; l < i; l++) {
+    size_t j = s->back ? i - 1 - l : l;
+    if (t[j] != 0)
+      x = row_step(x, v[j * s->m.rows], t[j], s->loops);
+  }
+  if (!s->back && own != 0)
+    x = row_step(x, s->m.aux[i], own, s->loops);
+  return s->divided ? x / s->roots[i] : x;
+}
+
+static bool fit_reaches(const fit_search* s, const double* t, size_t i, int64_t key, bool past)
+{
+  double left = fit_left(s, t, i, from_ordinal(key));
+  return past ? left > s->stored[i] : left >= s->stored[i];
+}
+
+/* The ordinal of the least scalar of step i that leaves its row at what is
+   stored or more, or with 'past' at more, looked for up to RUN_REACH places
+   or so from 'key'. */
+static int64_t fit_bound(const fit_search* s, const double* t, size_t i, int64_t key, bool past)
+{
+  int64_t under = key, over = key;
+  if (fit_reaches(s, t, i, key, past)) {
+    for (int64_t gap = 1;; gap *= 2) {
+      under = over - gap;
+      if (!fit_reaches(s, t, i, under, past))
+        break;
+      if (gap >= RUN_REACH)
+        return under;
+      over = under;
+    }
+  } else {
+    for (int64_t gap = 1;; gap *= 2) {
+      over = under + gap;
+      if (fit_reaches(s, t, i, over, past))
+        break;
+      if (gap >= RUN_REACH)
+        return over;
+      under = over;
+    }
+  }
+
+  while (over - under > 1) {
+    int64_t middle = under + (over - under) / 2;
+    if (fit_reaches(s, t, i, middle, past))
+      over = middle;
+    else
+      under = middle;
+  }
+  return over;
+}
+
+/* The run of scalars of step i that leave its row as stored, as ordinals,
+   or the two that it falls between where none does. False if the row says
+   nothing. */
+static bool fit_run(const fit_search* s, const double* t, size_t i, int64_t* first, int64_t* last)
+{
+  double center = s->stored[i] * s->roots[i] - s->start[i];
+  for (size_t j = 0; j < i; j++)
+    center -= t[j] * s->m.qr[j * s->m.rows + i];
+  center /= s->m.aux[i];
+  if (!isfinite(center))
+    return false;
+
+  int64_t least = fit_bound(s, t, i, ordinal(center), false);
+  int64_t past = fit_bound(s, t, i, least, true);
+  *first = least < past ? least : past - 1;
+  *last = least < past ? past - 1 : least;
+  return true;
+}
+
+/* Pins the scalars of the steps from 'from' on, each by its row. One that
+   leaves its row as stored stays. Another gives way to the nearest that
+   does, and a NaN to the middle of the run. */
+static void fit_pin(const fit_search* s, double* t, size_t from)
+{
+  for (size_t i = from; i < s->m.steps; i++) {
+    bool known = t[i] == t[i];
+    int64_t first, last;
+    if (s->m.aux[i] == 0) {
+      t[i] = 0;
+    } else if (!known || !same_double(fit_left(s, t, i, t[i]), s->stored[i])) {
+      if (!fit_run(s, t, i, &first, &last)) {
+        t[i] = 0;
+        continue;
+      }
+      int64_t key = known ? ordinal(t[i]) : first + (last - first) / 2;
+      t[i] = from_ordinal(key < first ? first : key > last ? last : key);
+    }
+  }
+}
+
+/* The scalars that the first k rows give by themselves, and how far they
+   are from the sampled ones. */
+static double fit_pinned(fit_search* s, double* t)
+{
+  for (size_t j = 0; j < s->m.steps; j++)
+    t[j] = NAN;
+  fit_pin(s, t, 0);
+  return fit_distance(s, t, INFINITY);
+}
+
+/* Moves one scalar at a time along its run, by half of it at first and by
+   less each time, for as long as that brings the sampled rows nearer than
+   'distance'. */
+static void fit_settle(fit_search* s, double* t, double distance)
+{
+  size_t k = s->m.steps;
+  bool moved = true;
+  while (moved && distance > 0) {
+    moved = false;
+    for (size_t j = 0; j < k && distance > 0; j++) {
+      int64_t first, last;
+      if (s->m.aux[j] == 0 || !fit_run(s, t, j, &first, &last))
+        continue;
+
+      int64_t gap = 1;
+      while (gap <= (last - first) / 2)
+        gap *= 2;
+      for (; gap > 0 && distance > 0; gap /= 2) {
+        for (int side = -1; side <= 1; side += 2) {
+          int64_t key = ordinal(t[j]) + side * gap;
+          if (key < first || key > last)
+            continue;
+          if (rws_interrupt_noted())
+            s->interrupted = true;
+          if (s->interrupted || s->steps_left <= 0)
+            return;
+
+          memcpy(s->tried, t, k * sizeof(double));
+          s->tried[j] = from_ordinal(key);
+          fit_pin(s, s->tried, j + 1);
+          double now = fit_distance(s, s->tried, distance);
+          if (now < distance) {
+            distance = now;
+            memcpy(t, s->tried, k * sizeof(double));
+            moved = true;
+          }
+        }
+      }
+    }
+  }
+}
+
+/* A loop on every row of 'x'. */
+static void fit_every_row(double* x, const fit_trial* f, const double* t, bool back, step_loops loops)
+{
+  for (size_t first = 0; first < f->n; first += STEP_ROWS)
+    fit_loop(x, &f->m, t, back, first, f->n - first < STEP_ROWS ? f->n : first + STEP_ROWS, loops);
+}
+
+/*
+ * What fit_try() finds, from the stored vectors alone: see fit_search. It
+ * takes the way of rounding whose pinned scalars come nearest to the
+ * effects, and of two that come as near the one that does to the
+ * residuals. The effects have to be there: without them nothing pins the
+ * scalars of the first loop, which the residuals start from.
+ */
+static unsigned fit_solve(rws_writer* w, fit_trial* f, double* t, bool* fused, bool* interrupted)
+{
+  if (f->effects == NULL)
+    return 0;
+
+  size_t n = f->n, k = f->m.steps;
+  size_t sampled = sample_rows(n - k, k);
+  fit_search s;
+  memset(&s, 0, sizeof(s));
+  size_t vector = n * sizeof(double);
+  uint8_t* space = rws_writer_scratch(w, vector + fit_search_layout(&s, NULL, k, sampled));
+  fit_search_layout(&s, space + vector, k, sampled);
+  double* x = f->x = (double*) space;
+  s.steps_left = FIT_SEARCH_WORK * (double) n;
+  fit_sample(&s, f, sampled);
+  fit_start(x, n, f->response, f->offset, f->weights);
+
+  /* 't' has room for the scalars of both loops */
+  step_loops loops[2];
+  double nearest = INFINITY, nearest_back = INFINITY;
+  for (int way = 0; way < 2; way++) {
+    if (!exact_loops(way, &loops[way]))
+      continue;
+    s.loops = loops[way];
+    fit_search_loop(&s, f, x, false);
+    double distance = fit_pinned(&s, t);
+    double back = 0;
+    if (f->residuals != NULL && distance <= nearest) {
+      fit_search_loop(&s, f, NULL, true);
+      back = fit_pinned(&s, t + k);
+    }
+    if (distance < nearest || (distance == nearest && back < nearest_back)) {
+      nearest = distance;
+      nearest_back = back;
+      *fused = way;
+    }
+  }
+  if (!(nearest < FIT_FOREIGN * (double) s.m.rows))
+    return 0;
+
+  s.loops = loops[*fused];
+  unsigned found = 0;
+  for (int back = 0; back <= (f->residuals != NULL); back++) {
+    const double* stored = back ? f->residuals : f->effects;
+    fit_search_loop(&s, f, x, back);
+    double distance = fit_pinned(&s, t);
+    if (!(distance < FIT_FOREIGN * (double) s.m.rows))
+      return found;
+    fit_settle(&s, t, distance);
+    if (s.interrupted || rws_interrupt_noted()) {
+      *interrupted = true;
+      return 0;
+    }
+
+    if (back)
+      memset(x, 0, k * sizeof(double));
+    fit_every_row(x, f, t, back, s.loops);
+    if (back && f->weights != NULL)
+      fit_unweight(x, n, f->weights);
+    if (!fit_same(x, stored, n))
+      return found;
+    found |= back ? RWS_FIT_HAS_RESIDUALS : RWS_FIT_HAS_EFFECTS;
+    t += k;
+  }
+  return found;
+}
+
 static unsigned fit_count(unsigned found)
 {
   return (found & RWS_FIT_HAS_EFFECTS ? 1u : 0u) + (found & RWS_FIT_HAS_RESIDUALS ? 1u : 0u);
@@ -3232,17 +3601,26 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
     squares += f.x[i] * f.x[i];
   f.tolerance = 16 * (double) n * DBL_EPSILON * sqrt(squares);
 
-  /* The way of rounding whose dot product gives the first step the scalar
-     that the effects have goes first: with R's own BLAS it is the one. */
-  bool first = true;
+  /* A BLAS that sums in order, as R's own does, gives the first step the
+     scalar that its row of the effects has: the trial then has the rest
+     from their dot products too. One that sums otherwise, or rounds the
+     other way, seldom does. Effects that no sum gives are of another
+     vector, as those of a glm() are, and nothing follows from them. */
+  bool in_order[2] = { true, true };
   size_t j = 0;
   while (j < k && f.m.aux[j] == 0)
     j++;
   if (effects != NULL && j < k) {
-    step_loops loops;
-    if (exact_loops(true, &loops)) {
-      double t = fit_scalar(f.x, &f.m, j, n, fused_dots());
-      first = same_double(row_step(f.x[j], f.m.aux[j], t, loops), effects[j]);
+    for (int way = 0; way < 2; way++) {
+      step_loops loops;
+      in_order[way] = false;
+      if (!exact_loops(way, &loops))
+        continue;
+      double t = fit_scalar(f.x, &f.m, j, n, way ? fused_dots() : dot_separate);
+      double pinned = (effects[j] - f.x[j]) / f.m.aux[j];
+      if (!(fabs(pinned - t) <= f.tolerance))
+        return 0;
+      in_order[way] = same_double(row_step(f.x[j], f.m.aux[j], t, loops), effects[j]);
     }
   }
 
@@ -3250,10 +3628,14 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
   unsigned best = 0;
   bool interrupted = false;
   double other[2 * RWS_QR_MAX_COLUMNS];
-  for (int way = 0; way < 2 && best != wanted && !interrupted; way++) {
-    bool fused = way == 0 ? first : !first;
+  for (int way = 2; way >= 0 && best != wanted && !interrupted; way--) {
+    /* fused steps, then those that round twice, and then whichever the
+       stored vectors say */
+    bool fused = way == 2;
+    if (way > 0 && !in_order[fused])
+      continue;
     double* t = best == 0 ? scalars : other;
-    unsigned found = fit_try(&f, fused, t, &interrupted);
+    unsigned found = way > 0 ? fit_try(&f, fused, t, &interrupted) : fit_solve(w, &f, t, &fused, &interrupted);
     if (fit_count(found) <= fit_count(best))
       continue;
 

@@ -735,26 +735,47 @@ test_that("a processor without FMA instructions reads a fit whose steps were fus
   expect_true(same_bits(rws_unserialize(rws_serialize(fit, "compact")), fit))
 })
 
-test_that("the effects of a fit are replayed whatever order its BLAS summed in", {
+# The fit 'fit' as a BLAS that sums a dot product as 'dot' does computes it.
+summed_as <- function(fit, dot) {
+  steps <- seq_len(fit$rank)
+  roots <- if (is.null(fit$weights)) 1 else fixture_sqrt(fit$weights)
+  y <- if (is.null(fit$y)) fit$model[[1L]] else fit$y
+  start <- (if (is.null(fit$offset)) y else y - fit$offset) * roots
+  fit$effects <- fixture_reflect(start, fit$qr, steps, dot)
+  fit$residuals <- fixture_reflect(replace(fit$effects, steps, 0), fit$qr, rev(steps), dot) / roots
+  fit
+}
+
+test_that("a fit is replayed whatever order its BLAS summed in", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
-  fit <- fixture_fit()$plain
 
-  # The sums of other BLAS libraries, in four lanes. The scalar of each
-  # step of the effects is found from the element it left, and that of
-  # each step of the residuals is summed again, in order.
-  steps <- seq_len(fit$rank)
-  lanes <- fit
-  lanes$effects <- fixture_reflect(fit$y, fit$qr, steps, fixture_dot_lanes)
-  lanes$residuals <- fixture_reflect(replace(lanes$effects, steps, 0), fit$qr, rev(steps), fixture_dot_lanes)
-  expect_false(same_bits(lanes$effects, fit$effects))
-  expect_false(same_bits(lanes$residuals, fit$residuals))
+  # The scalars of both loops are found from what the steps left. No BLAS
+  # sums as the last of these does, whose scalars are off by more than any
+  # order of the sum makes them.
+  orders <- list(
+    lanes = fixture_dot_lanes,
+    backwards = function(x, y) fixture_dot(rev(x), rev(y)),
+    halves = function(x, y) {
+      half <- seq_len(length(x) %/% 2L)
+      fixture_dot(x[half], y[half]) + fixture_dot(x[-half], y[-half])
+    },
+    off = function(x, y) fixture_dot(x, y) * (1 + 2^-44)
+  )
+  fits <- fixture_fit()
+  for (dot in orders) {
+    for (fit in fits) {
+      other <- summed_as(fit, dot)
+      expect_false(same_bits(other$effects, fit$effects))
+      expect_false(same_bits(other$residuals, fit$residuals))
 
-  bytes <- with_and_without_fit(lanes)
-  expect_true(has_feature(bytes$with, "fit"))
-  expect_identical(replays(lanes), c(1L, 0L))
-  expect_lt(length(bytes$with), length(bytes$without) - 4 * length(fit$y))
-  expect_true(same_bits(rws_unserialize(bytes$with), lanes))
+      bytes <- with_and_without_fit(other)
+      expect_true(has_feature(bytes$with, "fit"))
+      expect_identical(replays(other), c(1L, 1L))
+      expect_lt(length(bytes$with), length(bytes$without) - 11 * length(fit$effects))
+      expect_true(same_bits(rws_unserialize(bytes$with), other))
+    }
+  }
 })
 
 # A stream of a list of the QR matrix of a fit of two rows and one column,
