@@ -548,6 +548,16 @@ test_that("strings with a layout of their own are still tried in it after a pref
   expect_identical(trials(x), c(3, 3))
 })
 
+test_that("no number of losses puts the next trial of a prefix off for more than 64 blocks", {
+  scope_envvars(compression_switches)
+  set.seed(673)
+
+  # Only the end of each string has text before it. It is a 64th of a full
+  # block, so that each comes 65 of its own size after the last.
+  x <- replicate(8L, random_text(1 + 1 / 64))
+  expect_identical(compact_trials(as.list(x))[["prefix_trials"]], 8)
+})
+
 test_that("a string of one block brings the next trial of a prefix closer", {
   scope_envvars(compression_switches)
   trials <- function(x) compact_trials(x)[["prefix_trials"]]
