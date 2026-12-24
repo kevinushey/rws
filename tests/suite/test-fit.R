@@ -780,6 +780,45 @@ test_that("a fit is replayed whatever order its BLAS summed in", {
   }
 })
 
+test_that("a fit that is all but exact is replayed whatever order its BLAS summed in", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  # The last scalars are of what the steps before them rounded off, so the
+  # search has to start from scalars that are near the right ones.
+  fit <- fixture_fit()$plain
+  fit$y <- as.vector(fixture_model_matrix()[, 1:5] %*% c(0.1, 0, 0, 0.3, 0))
+  backwards <- function(x, y) fixture_dot(rev(x), rev(y))
+  for (dot in list(fixture_dot_lanes, backwards)) {
+    other <- summed_as(fit, dot)
+    expect_lt(max(abs(other$residuals)), 1e-12)
+    expect_identical(replays(other), c(1L, 1L))
+    expect_true(same_bits(rws_unserialize(rws_serialize(other, "compact")), other))
+  }
+})
+
+test_that("a fit is replayed where the squares of its response are too small for a double", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- fixture_fit()$plain
+  for (scale in c(1e-160, 1e-170, 1e-305)) {
+    small <- fit
+    small$y <- fit$y * scale
+    small <- summed_as(small, fixture_dot)
+    expect_identical(replays(small), c(1L, 1L))
+    expect_true(same_bits(rws_unserialize(rws_serialize(small, "compact")), small))
+  }
+
+  # the first scalar is less than what its row can show
+  y <- replace(numeric(1024L), 1:3, 2^-600 * c(1, -33, 2^-51))
+  qr <- c(fixture_householder(matrix(1, 1024L, 1L), aux = TRUE), rank = 1L)
+  small <- summed_as(list(residuals = NULL, effects = NULL, rank = 1L, qr = qr, y = y), fixture_dot)
+  expect_identical(small$effects[1L], y[1L])
+  expect_false(same_bits(small$effects, y))
+  expect_identical(.Call(rws:::r_rws_compact_trials, small)[["fit_effects"]], 1)
+  expect_true(same_bits(rws_unserialize(rws_serialize(small, "compact")), small))
+})
+
 test_that("rows that the steps get wrong are corrected, unless they are too many", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)

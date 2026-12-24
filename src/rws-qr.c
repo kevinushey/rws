@@ -3161,21 +3161,24 @@ static bool fit_same(const double* x, const double* stored, size_t n)
  * Which of the stored vectors steps that round as 'fused' says replay, as
  * RWS_FIT_HAS_*, with their scalars in 't', where the BLAS that computed
  * them sums a dot product in order, as R's own does, and rounds it as it
- * rounds a step. The scalars are then these dot products to the bit, and
- * fit_solve() has no search to make.
+ * rounds a step. The scalars are then these dot products to the bit.
+ * Another BLAS has others, and fit_solve() looks for them from the ones
+ * left here: 't' has a NaN for each step that the trial did not come to.
  *
  * A step of the first loop leaves its own row as the effects have it,
  * which allows its scalar a double or a few, as pin_scalar() has it for a
  * QR matrix, and the nearest of those to the dot product is taken. A
  * scalar that is further from the dot product than any sum of it could be
- * is of another vector than the one that these parts give. That ends the
- * trial.
+ * is of another vector than the one that these parts give, as the effects
+ * of a glm() are. That ends the trial, with a NaN for that step too.
  *
  * An interrupt ends the trial with nothing found, as it ends that of a QR
  * matrix: see interrupted().
  */
 static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interrupted)
 {
+  for (size_t j = 0; j < 2 * f->m.steps; j++)
+    t[j] = NAN;
   step_loops loops;
   if (!exact_loops(fused, &loops))
     return 0;
@@ -3187,9 +3190,10 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
   fit_start(x, n, f->response, f->offset, f->weights);
 
   for (size_t j = 0; j < k; j++) {
-    t[j] = 0;
-    if (m->aux[j] == 0)
+    if (m->aux[j] == 0) {
+      t[j] = 0;
       continue;
+    }
     if (rws_interrupt_noted()) {
       *interrupted = true;
       return 0;
@@ -3200,9 +3204,11 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
     /* a step that was not taken left its row as it was */
     if (f->effects != NULL && !(want == 0 && same_double(x[j], f->effects[j]))) {
       double first, last;
-      if (!pin_scalar(x[j], m->aux[j], f->effects[j], loops, want, &t[j], &first, &last))
-        return 0;
-      if (fabs(t[j] - want) > f->tolerance)
+      bool pinned = pin_scalar(x[j], m->aux[j], f->effects[j], loops, want, &t[j], &first, &last);
+      double left = pinned ? t[j] : (f->effects[j] - x[j]) / m->aux[j];
+      if (!(fabs(left - want) <= f->tolerance))
+        t[j] = NAN;
+      if (!pinned || t[j] != t[j])
         return 0;
     }
     fit_step(x, m, j, t[j], j, n, loops);
@@ -3251,12 +3257,19 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
  * of either loop, though the second takes its steps from the last to the
  * first: row i is then zero until step i.
  *
- * Where a row allows more than one double, the rows below the first k
- * choose, by how far a replay is from what is stored of them. One scalar
- * at a time moves along its run, with those after it pinned again, for as
- * long as that brings a sample of the rows nearer. The distance and not
- * the count of rows that differ, since every row can differ at first, and
- * a row that differs by less is still a sign of the right way.
+ * Where a row allows more than one double, the search starts from the one
+ * nearest what fit_try() left, or from the middle of the run if that left
+ * none, and the rows below the first k choose, by how far a replay is from
+ * what is stored of them. One scalar at a time moves along its run, with
+ * those after it pinned again, for as long as that brings a sample of the
+ * rows nearer. The distance and not the count of rows that differ, since
+ * every row can differ at first, and a row that differs by less is still a
+ * sign of the right way.
+ *
+ * Where it starts matters for a fit that is all but exact. Its later
+ * scalars are of what the steps before them rounded off, so one of those
+ * that is a double away changes them altogether, and no move of one scalar
+ * by itself then brings the rows nearer.
  */
 typedef struct fit_search {
   fit_matrix m;     /* the first k rows, and then the sampled ones */
@@ -3473,12 +3486,11 @@ static void fit_pin(const fit_search* s, double* t, size_t from)
   }
 }
 
-/* The scalars that the first k rows give by themselves, and how far they
-   are from the sampled ones, or INFINITY if those are of another vector. */
+/* The scalars that the first k rows give, from those in 't', and how far
+   they are from the sampled ones, or INFINITY if those are of another
+   vector. */
 static double fit_pinned(fit_search* s, double* t)
 {
-  for (size_t j = 0; j < s->m.steps; j++)
-    t[j] = NAN;
   fit_pin(s, t, 0);
   return fit_distance(s, t, FIT_FOREIGN * (double) (s->m.rows / CORRECTION_SHARE));
 }
@@ -3526,9 +3538,10 @@ static double fit_settle(fit_search* s, double* t, double distance)
   return distance;
 }
 
-/* The scalars of both loops for steps that round as 'loops' do, as the
-   sampled rows have them, and how far those are from the effects and from
-   the residuals, or INFINITY for a vector that they are not of. */
+/* Turns the scalars of both loops in 't' into those that the sampled rows
+   have, for steps that round as 'loops' do. Sets 'distance' to how far they
+   are from the effects and from the residuals, or to INFINITY for a vector
+   that they are not of. */
 static void fit_find(fit_search* s, const fit_trial* f, step_loops loops, double* t, double* distance)
 {
   s->loops = loops;
@@ -3569,16 +3582,27 @@ static size_t fit_wrong(const double* x, const double* stored, size_t n, size_t 
 }
 
 /*
- * What fit_try() finds, from the stored vectors alone: see fit_search. Rows
- * that the BLAS rounded the other way, or that no sampled row spoke for, are
- * left to corrections.
+ * What fit_try() finds, for a BLAS that sums otherwise: see fit_search. The
+ * scalars that it left for each way of rounding are in 'tried', and give way
+ * to those that this finds. Sets 'fused' to the way that they are of, and
+ * notes in 'rows' the elements that they get wrong, 'corrected' of the
+ * effects and then of the residuals: rows that the BLAS rounded the other
+ * way, or that no sampled row spoke for.
  *
  * The effects have to be there: without them nothing pins the scalars of
  * the first loop, which the residuals start from.
  */
-static unsigned fit_solve(rws_writer* w, rws_fit* fit, fit_trial* f, double* t, bool* interrupted)
-{
-  if (f->effects == NULL)
+static unsigned fit_solve(
+  rws_writer* w,
+  fit_trial* f,
+  double (*tried)[2 * RWS_QR_MAX_COLUMNS],
+  bool* fused,
+  size_t* corrected,
+  double* rows,
+  bool* interrupted
+) {
+  /* a NaN for the first step of both ways: the effects are of another vector */
+  if (f->effects == NULL || (tried[0][0] != tried[0][0] && tried[1][0] != tried[1][0]))
     return 0;
 
   size_t n = f->n, k = f->m.steps;
@@ -3604,37 +3628,31 @@ static unsigned fit_solve(rws_writer* w, rws_fit* fit, fit_trial* f, double* t, 
       continue;
     s.loops = loops[way];
     fit_search_loop(&s, f, false);
-    pinned[way] = fit_pinned(&s, t);
+    pinned[way] = fit_pinned(&s, tried[way]);
   }
-  int fused = pinned[1] <= pinned[0], other = !fused;
-  if (pinned[fused] == INFINITY)
+  int best = pinned[1] <= pinned[0], other = !best;
+  if (pinned[best] == INFINITY)
     return 0;
 
-  double distance[2], others[2];
-  fit_find(&s, f, loops[fused], t, distance);
+  double distance[2][2];
+  fit_find(&s, f, loops[best], tried[best], distance[best]);
   double ulps = DBL_EPSILON * (double) s.m.rows;
-  bool certain = (distance[0] == 0 && distance[1] == 0) || (distance[0] < ulps / 64 && pinned[other] > ulps / 8);
+  bool certain = (distance[best][0] == 0 && distance[best][1] == 0) ||
+    (distance[best][0] < ulps / 64 && pinned[other] > ulps / 8);
   if (!certain && pinned[other] < INFINITY) {
-    double found[2 * RWS_QR_MAX_COLUMNS];
-    fit_find(&s, f, loops[other], found, others);
-    if (others[0] < distance[0] || (others[0] == distance[0] && others[1] < distance[1])) {
-      memcpy(t, found, 2 * k * sizeof(double));
-      memcpy(distance, others, sizeof(distance));
-      fused = other;
-    }
+    fit_find(&s, f, loops[other], tried[other], distance[other]);
+    if (distance[other][0] < distance[best][0] ||
+        (distance[other][0] == distance[best][0] && distance[other][1] < distance[best][1]))
+      best = other;
   }
-  if (s.interrupted || rws_interrupt_noted()) {
-    *interrupted = true;
-    return 0;
-  }
+  *interrupted = s.interrupted || rws_interrupt_noted();
 
-  double* rows = t + 2 * k;
-  size_t corrected[2] = { 0, 0 };
   unsigned found = 0;
-  for (int back = 0; back < 2 && distance[back] < INFINITY; back++) {
+  *fused = best;
+  for (int back = 0; back < 2 && distance[best][back] < INFINITY && !*interrupted; back++) {
     if (back)
       memset(x, 0, k * sizeof(double));
-    fit_every_row(x, f, t + back * k, back, loops[fused]);
+    fit_every_row(x, f, tried[best] + back * k, back, loops[best]);
     if (back && f->weights != NULL)
       fit_unweight(x, n, f->weights);
     size_t wrong = fit_wrong(x, back ? f->residuals : f->effects, n, most_corrections(n), rows);
@@ -3643,10 +3661,6 @@ static unsigned fit_solve(rws_writer* w, rws_fit* fit, fit_trial* f, double* t, 
     corrected[back] = wrong;
     rows += wrong;
     found |= back ? RWS_FIT_HAS_RESIDUALS : RWS_FIT_HAS_EFFECTS;
-  }
-  if (found != 0) {
-    fit->fused = fused;
-    memcpy(fit->corrected, corrected, sizeof(corrected));
   }
   return found;
 }
@@ -3689,56 +3703,44 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
     squares += f.x[i] * f.x[i];
   f.tolerance = 16 * (double) n * DBL_EPSILON * sqrt(squares);
 
-  /* A BLAS that sums in order, as R's own does, gives the first step the
-     scalar that its row of the effects has: the trial then has the rest
-     from their dot products too. One that sums otherwise, or rounds the
-     other way, seldom does. Effects that no sum gives are of another
-     vector, as those of a glm() are, and nothing follows from them. */
-  bool in_order[2] = { true, true };
+  /* The way of rounding whose dot product gives the first step the scalar
+     that the effects have goes first: with R's own BLAS it is the one. */
+  bool first = true;
   size_t j = 0;
   while (j < k && f.m.aux[j] == 0)
     j++;
   if (effects != NULL && j < k) {
-    for (int way = 0; way < 2; way++) {
-      step_loops loops;
-      in_order[way] = false;
-      if (!exact_loops(way, &loops))
-        continue;
-      double t = fit_scalar(f.x, &f.m, j, n, way ? fused_dots() : dot_separate);
-      double pinned = (effects[j] - f.x[j]) / f.m.aux[j];
-      if (!(fabs(pinned - t) <= f.tolerance))
-        return 0;
-      in_order[way] = same_double(row_step(f.x[j], f.m.aux[j], t, loops), effects[j]);
+    step_loops loops;
+    if (exact_loops(true, &loops)) {
+      double t = fit_scalar(f.x, &f.m, j, n, fused_dots());
+      first = same_double(row_step(f.x[j], f.m.aux[j], t, loops), effects[j]);
     }
   }
 
   unsigned wanted = (effects != NULL ? RWS_FIT_HAS_EFFECTS : 0u) | (residuals != NULL ? RWS_FIT_HAS_RESIDUALS : 0u);
   unsigned best = 0;
   bool interrupted = false;
-  double other[2 * RWS_QR_MAX_COLUMNS];
-  for (int fused = 1; fused >= 0 && best != wanted && !interrupted; fused--) {
-    if (!in_order[fused])
-      continue;
-    double* t = best == 0 ? scalars : other;
-    unsigned found = fit_try(&f, fused, t, &interrupted);
+  double tried[2][2 * RWS_QR_MAX_COLUMNS];
+  for (int way = 0; way < 2 && best != wanted && !interrupted; way++) {
+    bool fused = way == 0 ? first : !first;
+    unsigned found = fit_try(&f, fused, tried[fused], &interrupted);
     if (fit_count(found) <= fit_count(best))
       continue;
 
     best = found;
     fit->fused = fused;
-    if (t != scalars)
-      memcpy(scalars, t, 2 * k * sizeof(double));
+    memcpy(scalars, tried[fused], 2 * k * sizeof(double));
   }
 
   if (best != wanted && !interrupted) {
-    rws_fit before = *fit;
-    memcpy(other, scalars, 2 * k * sizeof(double));
-    unsigned found = fit_solve(w, fit, &f, scalars, &interrupted);
+    bool fused = false;
+    size_t corrected[2] = { 0, 0 };
+    unsigned found = fit_solve(w, &f, tried, &fused, corrected, scalars + 2 * k, &interrupted);
     if (fit_count(found) > fit_count(best)) {
       best = found;
-    } else {
-      *fit = before;
-      memcpy(scalars, other, 2 * k * sizeof(double));
+      fit->fused = fused;
+      memcpy(fit->corrected, corrected, sizeof(corrected));
+      memcpy(scalars, tried[fused], 2 * k * sizeof(double));
     }
   }
 

@@ -63,16 +63,19 @@ class: the fits of `lm()` and `aov()` are such lists.
 3. Each of these is a plain vector of as many rows, or a wrapper that R
    made around one when it changed an attribute, as `lm.fit()` does to
    the QR matrix of a fit that left a column out.
-4. The scalar of the first step is a dot product of the response. If
-   the effects have one that is further from it than any way of summing
-   it could be, the trial ends: they are then of another fit than these
-   elements give, as the effects of a `glm()` are, which come from its
-   working response.
-5. If that dot product, summed in order, gives the first row of the
-   effects to the bit, the BLAS may be R's own. Both loops are then run
-   with their scalars summed that way.
-6. If that does not give every element of both vectors, the scalars are
-   found from the vectors alone, as described
+4. The first loop is run from the response, with the dot products summed
+   in order, as R's own BLAS sums them. Each step leaves its own row as
+   the effects have it, which pins its scalar to a double or a few, as a
+   step of the [QR replay](qr-replay.md) is pinned. Among those, the one
+   nearest the dot product is taken. If the first scalar is further from
+   the dot product than any way of summing it could be, the trial ends:
+   the vectors are then of another fit than these elements give, as the
+   effects of a `glm()` are, which come from its working response.
+5. If that gives the effects to the bit, the second loop is run, with
+   its dot products for scalars. The way of rounding that gives the first
+   step its scalar is tried first, then the other.
+6. If neither way gives every element of both vectors, the BLAS was
+   another one. The scalars are then found from the vectors, as described
    [below](#finding-the-scalars-without-the-blas).
 7. A vector is written as a replay if its ordinary blocks would take
    more than the scalars and the corrections. No more than one row in
@@ -103,7 +106,9 @@ on, the first k rows of the effects give the scalars of the first loop,
 and those of the residuals give the scalars of the second.
 
 Where a row allows more than one, the rows below the first k choose. The
-writer replays up to 30,000 of them, spread evenly, and adds up how far
+search starts from the double nearest the scalar that the dot products
+in order gave, or from the middle of the run where they gave none. The
+writer replays up to 30,000 rows, spread evenly, and adds up how far
 each is from what is stored, by its own size. Then it moves one scalar
 at a time along its run, by half of the run at first and by less each
 time, pins the scalars after it again, and keeps what brings the sample
@@ -111,6 +116,13 @@ nearer. It goes by that distance and not by how many rows differ, since
 at first all of them can. A row counts for a share of 1e-8 of its size
 at most, so that one the BLAS rounded otherwise does not outweigh the
 rest.
+
+Where the search starts matters for a fit that is all but exact. The
+scalars of its last steps are of what the steps before them rounded off.
+One of those that is a double away changes the later ones altogether, and
+moving one scalar at a time then finds nothing nearer. Starting from the
+middle of each run, the writer replayed neither vector of such a fit of
+5,000 rows that OpenBLAS or Accelerate had computed.
 
 This is done for steps that are fused and for steps that round twice,
 and the nearer of the two is taken. The second is left out if the first
