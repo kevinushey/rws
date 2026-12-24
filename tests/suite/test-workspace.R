@@ -126,7 +126,7 @@ test_that("searching compiled constants stops at the C stack limit", {
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
-  on.exit(rm(list = c("value", "strings", "nested", "formatted", "labelled", "direct"), envir = globalenv()))
+  on.exit(rm(list = c("value", "strings", "nested", "formatted", "labelled", "view", "direct"), envir = globalenv()))
 
   assign("value", "saved", globalenv())
   getter <- global_fn(function() value)
@@ -152,10 +152,19 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_true(is_altrep(formatted))
   expect_true(is_altrep(labelled))
 
+  # And one that is hidden in a wrapper from the method for its class.
+  hidden <- formatted_state(c(10L, 255L))
+  attr(hidden, "get") <- getter
+  attr(hidden, "class") <- c("rws_hidden", "hexmode")
+  view <- hiding_view(hidden)
+  expect_true(is_altrep(hidden) && same_object(altrep_data1(view), hidden))
+  set_wrapper("rws_hidden", function(x) stop("called"), identity)
+
   assign("strings", strings, globalenv())
   assign("nested", nested, globalenv())
   assign("formatted", formatted, globalenv())
   assign("labelled", labelled, globalenv())
+  assign("view", view, globalenv())
   assign("direct", getter, globalenv())
 
   file <- tempfile(fileext = ".rws")
@@ -180,6 +189,7 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_true(same_object(attr(target$nested, "get")[[2]][[1]], target$direct))
   expect_true(same_object(attr(target$formatted, "get"), target$direct))
   expect_true(same_object(attr(attr(target$labelled, "class"), "get"), target$direct))
+  expect_true(same_object(attr(altrep_data1(target$view), "get"), target$direct))
 
   # and the vectors are what they were
   expect_true(is_altrep(target$strings))
@@ -190,7 +200,9 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_identical(as.vector(target$nested), as.character(1:10))
   expect_true(is_altrep(target$formatted))
   expect_true(is_altrep(target$labelled))
+  expect_true(is_altrep(altrep_data1(target$view)))
   expect_identical(as.integer(target$formatted), c(10L, 255L))
+  expect_identical(as.integer(target$view), c(10L, 255L))
   expect_identical(class(target$formatted), "hexmode")
   expect_identical(as.integer(target$labelled), 1:3)
 })
