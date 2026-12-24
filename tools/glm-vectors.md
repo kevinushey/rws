@@ -237,6 +237,13 @@ rather than return it.
   are written as they are, and the coefficients that the matrix kept for
   the product take some 80 bytes for nothing. A fit of which no other
   vector is computed either is that much larger than without `RWS_GLM`.
+- The fitted values and the residuals come before the `effects` in a
+  fit, and behind them once they are moved. Where the predictors have few
+  different values, as factors do, so have all three, and the `effects`
+  take less after the other two. Such a fit can be larger with the
+  computed vectors than without: of ten fits of 4,000 rows to factors
+  and whole numbers, `binomial` on one factor by 0.6% and `gaussian` on
+  two by 2.1%, and the other eight were 0.4% to 26% smaller.
 - The `effects` of a `glm()` fit are those of the working response of
   the last iteration, which the fit does not keep. They are written as
   they are.

@@ -70,6 +70,9 @@ with_data <- function(data, expr) {
 # R's own serializer copies the vectors of a fit whose data R counts as
 # shared, as summary() does, and same_fit() uses it: both modes write the fit
 # as glm() returned it before anything is compared.
+#
+# A 'small' fit saves little, and can be larger where another BLAS rounded
+# its linear predictors: see "Limits" in tools/glm-vectors.md.
 expect_computed <- function(fit, product = 1, weights = 1, fitted = 1, residuals = 1, small = FALSE) {
   modes <- c("balanced", "compact")
   written <- lapply(modes, with_and_without_glm, x = fit)
@@ -78,7 +81,8 @@ expect_computed <- function(fit, product = 1, weights = 1, fitted = 1, residuals
     bytes <- written[[i]]
     expect_true(has_glm(bytes$with))
     expect_false(has_glm(bytes$without))
-    expect_lt(length(bytes$with), length(bytes$without))
+    if (own_blas() || !small)
+      expect_lt(length(bytes$with), length(bytes$without))
     expect_true(same_fit(rws_unserialize(bytes$with), fit))
 
     records <- counted[[i]]
