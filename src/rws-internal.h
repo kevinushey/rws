@@ -978,7 +978,7 @@ typedef struct rws_glm {
     rws_fit_place place;
   } coefficients,         /* in the order of the model matrix */
     pivot,                /* the column of the model matrix that each column of 'qr' is */
-    predictors,           /* the linear predictors, if they may be the product */
+    predictors,           /* the linear predictors, whether or not they may be the product */
     weights;
   bool offset;            /* the linear predictors are then not the product */
 
@@ -1054,6 +1054,7 @@ typedef struct rws_writer {
   size_t string_stride; /* candidate literal width including the header */
   size_t string_votes;
   rws_histories histories;
+  rws_histories aside; /* 'histories', while a trial has others there: see size_after() */
   rws_prediction prediction;
   size_t small_payloads;
   struct rws_records* records;

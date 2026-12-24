@@ -969,6 +969,7 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
   scope_envvars(compression_switches, RWS_GLM = 1)
   taken <- function(x, mode) glm_records(x, mode)[c("product", "weights")]
   fits <- with_data(glm_data(), list(
+    # not on every machine does the replay give the linear predictors of this
     binomial = glm(late ~ group + count, binomial, d),
     poisson = glm(events ~ group + count, poisson, d),
     # so few different rows that the vectors take less than the replay
@@ -998,8 +999,12 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
   unreplayed <- lapply(modes, function(mode) lapply(fits, rws_serialize, mode))
   for (i in seq_along(modes)) {
     for (name in c("binomial", "poisson")) {
-      expect_identical(counts[[i]][[name]], c(product = 1, weights = 1))
-      expect_lt(length(written[[i]][[name]]), length(unreplayed[[i]][[name]]))
+      if (name == "poisson" || counts[[i]][[name]][["product"]] == 1) {
+        expect_identical(counts[[i]][[name]], c(product = 1, weights = 1))
+        expect_lt(length(written[[i]][[name]]), length(unreplayed[[i]][[name]]))
+      } else {
+        expect_identical(written[[i]][[name]], unreplayed[[i]][[name]])
+      }
       expect_true(same_fit(rws_unserialize(written[[i]][[name]]), fits[[name]]))
     }
     for (name in c("few", "after", "copied", "changed"))
@@ -1014,6 +1019,28 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
   unreplayed <- lapply(modes, rws_serialize, x = inside)
   scope_envvars("RWS_QR")
   expect_identical(lapply(modes, rws_serialize, x = inside), unreplayed)
+})
+
+test_that("the weights of a fit count for what they take after its linear predictors", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  # with an offset the replay gives the weights only
+  fits <- with_data(glm_data(24000L), list(
+    # as many different ones as predictors, which are written before them
+    few = glm(events ~ group + count, poisson, d, offset = log(exposure)),
+    many = glm(events ~ group, poisson, d, offset = log(price * count + noise^2))
+  ))
+  written <- lapply(fits, rws_serialize, "compact")
+  counts <- lapply(fits, glm_records)
+  scope_envvars(RWS_QR = 0)
+  unreplayed <- lapply(fits, rws_serialize, "compact")
+
+  expect_identical(counts$few[["weights"]], 0)
+  expect_identical(written$few, unreplayed$few)
+  expect_identical(counts$many[["weights"]], 1)
+  expect_lt(length(written$many), 0.9 * length(unreplayed$many))
+  for (name in names(fits))
+    expect_true(same_fit(rws_unserialize(written[[name]]), fits[[name]]))
 })
 
 test_that("a fit inside another leaves it what its QR matrix kept", {

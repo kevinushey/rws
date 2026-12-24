@@ -1060,6 +1060,7 @@ void rws_writer_close(rws_writer* w)
   free(w->path);
   free(w->temp_path);
   rws_free_histories(&w->histories);
+  rws_free_histories(&w->aside);
   free_workspace(&w->workspace);
   free(w->measured.bytes);
   free(w->measured.spans);

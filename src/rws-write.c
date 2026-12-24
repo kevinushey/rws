@@ -3171,6 +3171,38 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
   return size;
 }
 
+/*
+ * What the weights of a fit take after its linear predictors 'eta', which
+ * most of them follow from: where the predictors repeat, the weights can
+ * cost next to nothing. The predictors have not gone out yet, and must not
+ * push anything out of the histories, which a reader has to match. So these
+ * are put aside for some that hold the predictors only.
+ */
+static size_t size_after(rws_writer* w, const double* eta, const double* weights, size_t n)
+{
+  /* a callback snapshots the histories in use, and would miss these */
+  bool deferred = w->defer_poll;
+  w->defer_poll = true;
+  w->aside = w->histories;
+  w->histories = (rws_histories) {
+    .borrow = w->aside.borrow,
+    .lookup.sampled = w->aside.lookup.sampled,
+    .predict = w->aside.predict,
+    .transform = w->aside.transform,
+    .derive = w->aside.derive,
+    .long_keys = w->aside.long_keys
+  };
+
+  rws_remember_literal(&w->histories, RWS_REAL, eta, n * sizeof(double), 0, 0, false, NULL);
+  size_t size = uncomputed_size(w, weights, n);
+
+  rws_free_histories(&w->histories);
+  w->histories = w->aside;
+  memset(&w->aside, 0, sizeof(w->aside));
+  w->defer_poll = deferred;
+  return size;
+}
+
 /* Whether 'qr' is the matrix of the fit being written, and what a replay of
    it keeps would be the fit's to take. A reader keeps that for one matrix
    at a time, and a fit that this one is inside of may still have to take
@@ -3224,6 +3256,12 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
     if (record == SIZE_MAX)
       continue;
     size_t size = uncomputed_size(w, vectors[kind], rows);
+    /* the earlier vectors can serve the weights better than the predictors do */
+    if (kind == RWS_GLM_WEIGHTS && vectors[RWS_GLM_PRODUCT] != NULL) {
+      size_t after = size_after(w, vectors[RWS_GLM_PRODUCT], vectors[kind], rows);
+      if (after < size)
+        size = after;
+    }
     if (size > record)
       spared += size - record;
   }
@@ -3400,12 +3438,11 @@ static RWS_NOINLINE bool plan_glm(
       fit->weights.place = (rws_fit_place) { 1, { (uint32_t) at[WEIGHTS] } };
       fit->at[RWS_GLM_WEIGHTS] = (unsigned) at[WEIGHTS];
     }
-    if (fit->coefficients.data != NULL && fit->pivot.data != NULL && !fit->offset && !fit_written(w, eta)) {
-      fit->predictors.element = eta;
-      fit->predictors.data = eta_data;
-      fit->predictors.place = (rws_fit_place) { 1, { (uint32_t) at[ETA] } };
+    fit->predictors.element = eta;
+    fit->predictors.data = eta_data;
+    fit->predictors.place = (rws_fit_place) { 1, { (uint32_t) at[ETA] } };
+    if (fit->coefficients.data != NULL && fit->pivot.data != NULL && !fit->offset && !fit_written(w, eta))
       fit->at[RWS_GLM_PRODUCT] = (unsigned) at[ETA];
-    }
   }
 
   /* With an identity link R can have one vector be the linear predictors

@@ -120,7 +120,9 @@ far more than the dictionary saves
 ([issue #666](https://github.com/kevinushey/rws/issues/666)). So where
 the dictionary is the smaller, the writer works out what the replay
 would keep, and measures the two vectors as they would be written
-without it. The replay is written if it takes no more than the
+without it. The weights are measured after the linear predictors, which
+they mostly follow from: where those repeat, the weights can take next
+to nothing. The replay is written if it takes no more than the
 dictionary and what it spares of the two. It spares nothing of a vector
 that goes out as a reference. Nor is anything counted for a fit inside
 another that has yet to take what its own matrix kept: a reader keeps
@@ -356,13 +358,16 @@ rows to factors, whole numbers and decimals:
 
 | Mode | All bytes | Smaller | Larger | Most saved | Most added |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Compact | −4.14% | 161 | 0 | 26.0% | |
-| Compact, fitted in a function | −3.45% | 142 | 16 | 26.0% | 0.85% |
-| Balanced, `RWS_GLM=1` | −4.14% | 156 | 4 | 19.0% | 0.85% |
+| Compact | −4.11% | 147 | 0 | 26.0% | |
+| Compact, fitted in a function | −3.43% | 128 | 16 | 26.0% | 0.85% |
+| Balanced, `RWS_GLM=1` | −4.13% | 147 | 0 | 19.0% | |
 
 Changes of 20 bytes or less are not counted. The 16 are `Gamma("log")`
 fits: see [Limits](#limits). The smaller of the two layouts for each fit
-would have come to −4.15% in balanced mode.
+would have come to −4.15% in balanced mode: 12 fits keep the dictionary
+where the replay would take less, by up to 6%. On x86-64, under R 4.3
+with its own BLAS, compact mode came to −4.22%, with 144 fits smaller
+and none larger.
 
 `flight_models`, `census_income` and `health_survey`, whose matrices are
 replayed anyway, take the same bytes. Of a `binomial` fit of 40,000 rows,
@@ -370,9 +375,9 @@ fastest of 25 writes in compact mode:
 
 | Terms | Written as | Bytes before | Bytes after | Save ms |
 | --- | --- | ---: | ---: | ---: |
-| a factor and a whole number | replay, no longer a dictionary | 187,596 | 173,477 | 33 → 39 |
-| a factor | dictionary | 142,176 | 142,176 | 35 → 37 |
-| two factors and their interaction | dictionary | 182,912 | 182,912 | 217 → 220 |
+| a factor and a whole number | replay, no longer a dictionary | 187,596 | 173,477 | 33 → 38 |
+| a factor | dictionary | 142,176 | 142,176 | 34 → 38 |
+| two factors and their interaction | dictionary | 182,912 | 182,912 | 216 → 220 |
 | a factor and a decimal | replay | 439,591 | 439,591 | 50 → 50 |
 
 ### Memory
