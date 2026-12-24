@@ -347,6 +347,43 @@ test_that("environments that exist only while an ALTREP vector is written are to
   expect_identical(unlist(rws_unserialize(serialize_collecting(x))), 1:50)
 })
 
+test_that("an ALTREP vector is written by R code that dispatches on its class", {
+  # as the vectors of the s2 package are (#675)
+  values <- c(10L, 16L, 255L)
+  x <- formatted_state(values)
+  attr(x, "note") <- c(1, 2)
+  expect_true(is_altrep(x))
+  expect_identical(unserialize(serialize(x, NULL)), x)
+
+  # the class of an S4 object has an attribute of its own, which names a package
+  slot <- formatted_state(values)
+  attr(slot, "class") <- structure("hexmode", package = "base")
+  expect_true(is_altrep(slot))
+
+  # and the vector can be inside one of R's wrappers
+  view <- .Internal(wrap_meta(formatted_state(values), NA_integer_, 0L))
+  attr(view, "note") <- "a view"
+  expect_true(is_altrep(view))
+
+  saved <- list(keep = 42, slot = slot, view = view, x = x)
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    for (object in saved)
+      expect_identical(rws_unserialize(rws_serialize(object, compress = mode)), object)
+
+    # its other attributes are still shared with what else is written
+    pair <- rws_unserialize(rws_serialize(list(x, attr(x, "note")), compress = mode))
+    expect_true(is_altrep(pair[[1L]]))
+    expect_true(same_object(attr(pair[[1L]], "note"), pair[[2L]]))
+
+    rws_save(file, list2env(saved), compress = mode)
+    target <- new.env()
+    rws_load(file, target)
+    expect_identical(as.list(target, sorted = TRUE), saved)
+  }
+})
+
 test_that("R finds no ALTREP class in the package when a stream names one of the suite's as the package's", {
   # The file is from the last build whose library registered the suite's
   # two classes as its own, 722c7db3:

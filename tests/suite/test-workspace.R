@@ -126,7 +126,7 @@ test_that("searching compiled constants stops at the C stack limit", {
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
-  on.exit(rm(list = c("value", "strings", "nested", "direct"), envir = globalenv()))
+  on.exit(rm(list = c("value", "strings", "nested", "formatted", "labelled", "direct"), envir = globalenv()))
 
   assign("value", "saved", globalenv())
   getter <- global_fn(function() value)
@@ -142,8 +142,20 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   attr(nested, ".Data") <- 1L
   expect_true(is_altrep(strings))
   expect_true(is_altrep(nested))
+
+  # Vectors of a package's ALTREP class. The class attribute of the first is
+  # left to R's serialization, and that of the second leads to the function.
+  formatted <- formatted_state(c(10L, 255L))
+  attr(formatted, "get") <- getter
+  labelled <- fresh_state(1:3)
+  attr(labelled, "class") <- structure("rws_test", get = getter)
+  expect_true(is_altrep(formatted))
+  expect_true(is_altrep(labelled))
+
   assign("strings", strings, globalenv())
   assign("nested", nested, globalenv())
+  assign("formatted", formatted, globalenv())
+  assign("labelled", labelled, globalenv())
   assign("direct", getter, globalenv())
 
   file <- tempfile(fileext = ".rws")
@@ -166,6 +178,8 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   # the function is the one function that it was
   expect_true(same_object(attr(target$strings, "get"), target$direct))
   expect_true(same_object(attr(target$nested, "get")[[2]][[1]], target$direct))
+  expect_true(same_object(attr(target$formatted, "get"), target$direct))
+  expect_true(same_object(attr(attr(target$labelled, "class"), "get"), target$direct))
 
   # and the vectors are what they were
   expect_true(is_altrep(target$strings))
@@ -174,6 +188,11 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_identical(attr(target$nested, ".Data"), 1L)
   expect_identical(as.vector(target$strings), as.character(1:1e5))
   expect_identical(as.vector(target$nested), as.character(1:10))
+  expect_true(is_altrep(target$formatted))
+  expect_true(is_altrep(target$labelled))
+  expect_identical(as.integer(target$formatted), c(10L, 255L))
+  expect_identical(class(target$formatted), "hexmode")
+  expect_identical(as.integer(target$labelled), 1:3)
 })
 
 test_that("arguments that are not evaluated are evaluated where they are loaded", {

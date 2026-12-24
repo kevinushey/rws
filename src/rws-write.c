@@ -5008,10 +5008,16 @@ static void write_code(rws_writer* w, SEXP code)
  * and write_native() writes the attribute where it would have written the
  * pointer. A reader hands R what was written there, as it does for
  * anything R asks it for, and so needs to know nothing of this.
+ *
+ * A package's ALTREP class can have R code make the state that is written.
+ * That code is given the twin, and UseMethod() fails on a pointer in the
+ * place of the class (#675). So the twin of such a vector keeps its class,
+ * for R to write, unless that leads to more than plain values.
  */
 typedef struct twin_maker {
   SEXP tail;
   SEXP handle;
+  bool keep_class;
 } twin_maker;
 
 static bool is_stand_in(SEXP object, SEXP handle)
@@ -5028,11 +5034,19 @@ static SEXP take_stand_in(SEXP pointer)
   return value;
 }
 
+static bool holds_values(SEXP x, int* budget);
+
+/* How many objects holds_values() looks at before it gives up. */
+#define RWS_VALUE_WALK 64
+
 static SEXP add_stand_in(SEXP name, SEXP value, void* data)
 {
   twin_maker* maker = data;
-  SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
-  SEXP cell = Rf_cons(pointer, R_NilValue);
+  int budget = RWS_VALUE_WALK;
+  bool keep = maker->keep_class && name == R_ClassSymbol && holds_values(value, &budget);
+
+  SEXP held = PROTECT(keep ? value : R_MakeExternalPtr(NULL, maker->handle, value));
+  SEXP cell = Rf_cons(held, R_NilValue);
   SETCDR(maker->tail, cell);
   SET_TAG(cell, name);
   maker->tail = cell;
@@ -5106,7 +5120,8 @@ static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
   /* Attach the stand-ins in order. Setting each by name would replace
      the first occurrence of a repeated attribute. */
   SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-  twin_maker maker = { head, handle };
+  bool keep_class = rws_altrep_class_package(x) != Rf_install("base");
+  twin_maker maker = { head, handle, keep_class };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_attach_attributes(twin, CDR(head), object);
   UNPROTECT(1);
@@ -5472,11 +5487,6 @@ static bool is_wrapped_kind(uint8_t kind)
     return false;
   }
 }
-
-/* How many objects attributes_hold_values() looks at before it gives up. */
-#define RWS_VALUE_WALK 64
-
-static bool holds_values(SEXP x, int* budget);
 
 static SEXP attribute_holds_more(SEXP name, SEXP value, void* data)
 {
