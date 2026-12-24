@@ -424,6 +424,7 @@ test_that("repeated strings are written once", {
 })
 
 test_that("a string is found again after the tables of strings have grown", {
+  scope_envvars(RWS_DIGITS = "0")
   # More strings than either table starts with room for. Each one is
   # followed by itself and by the first, so that there is a string read
   # before and a string read after every time a table grows.
@@ -435,6 +436,7 @@ test_that("a string is found again after the tables of strings have grown", {
 })
 
 test_that("string references on both sides of page boundaries still resolve", {
+  scope_envvars(RWS_DIGITS = "0")
   # Ids start at zero. At 16384 the directory of four pages grows.
   distinct <- paste0("label-", seq_len(16386L))
   labels <- distinct[1L + c(4095:4097, 16383:16385)]
@@ -458,6 +460,7 @@ test_that("strings that are new and strings that repeat round-trip in any mix", 
 })
 
 test_that("strings that repeat are written as references of any size, and NA as nothing", {
+  scope_envvars(RWS_DIGITS = "0")
   # The 64th string is the last with a reference of one byte, and the
   # 8192nd the last with one of two.
   for (count in c(1L, 2L, 63L, 64L, 65L, 8192L, 8193L)) {
@@ -511,6 +514,7 @@ test_that("a vector that starts with NA round-trips, as the first strings that t
 })
 
 test_that("a batch of string references can end at a new string or the end of a vector", {
+  scope_envvars(RWS_DIGITS = "0")
   distinct <- sprintf("batch-%d", seq_len(65537L))
   labels <- c(distinct[c(1, 4096, 4097, 65536, 65537)], NA)
   runs <- lapply(c(31L, 32L, 33L), function(n) rep_len(labels, n))
@@ -559,6 +563,7 @@ test_that("strings that repeat round-trip where a buffer ends inside one of them
 })
 
 test_that("a column of labels round-trips after more strings than it has labels", {
+  scope_envvars(RWS_DIGITS = "0")
   # which leaves the labels with references of three bytes
   ids <- sprintf("id-%d", seq_len(1e5))
   labels <- c("yes", "no", NA)
@@ -658,6 +663,7 @@ test_that("lists of every length around how far the writer looks ahead round-tri
 })
 
 test_that("objects and strings keep their own ids as the writer's table grows", {
+  scope_envvars(RWS_DIGITS = "0")
   # Both kinds of key go in the same table. Grow it with one kind, then
   # the other, and look up the keys of both kinds in reverse order.
   objects <- lapply(seq_len(2000), function(i) c(i, -i))
