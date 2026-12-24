@@ -3559,11 +3559,15 @@ static void fit_find(fit_search* s, const fit_trial* f, step_loops loops, double
   }
 }
 
-/* A loop on every row of 'x'. */
-static void fit_every_row(double* x, const fit_trial* f, const double* t, bool back, step_loops loops)
+/* A loop on every row of 'x'. False if an interrupt ended it. */
+static bool fit_every_row(double* x, const fit_trial* f, const double* t, bool back, step_loops loops)
 {
-  for (size_t first = 0; first < f->n; first += STEP_ROWS)
+  for (size_t first = 0; first < f->n; first += STEP_ROWS) {
+    if (rws_interrupt_noted())
+      return false;
     fit_loop(x, &f->m, t, back, first, f->n - first < STEP_ROWS ? f->n : first + STEP_ROWS, loops);
+  }
+  return true;
 }
 
 /* Notes in 'rows' which elements of 'x' are not what is stored, and returns
@@ -3645,14 +3649,17 @@ static unsigned fit_solve(
         (distance[other][0] == distance[best][0] && distance[other][1] < distance[best][1]))
       best = other;
   }
-  *interrupted = s.interrupted || rws_interrupt_noted();
+  *interrupted = s.interrupted;
 
   unsigned found = 0;
   *fused = best;
   for (int back = 0; back < 2 && distance[best][back] < INFINITY && !*interrupted; back++) {
     if (back)
       memset(x, 0, k * sizeof(double));
-    fit_every_row(x, f, tried[best] + back * k, back, loops[best]);
+    if (!fit_every_row(x, f, tried[best] + back * k, back, loops[best])) {
+      *interrupted = true;
+      break;
+    }
     if (back && f->weights != NULL)
       fit_unweight(x, n, f->weights);
     size_t wrong = fit_wrong(x, back ? f->residuals : f->effects, n, most_corrections(n), rows);
