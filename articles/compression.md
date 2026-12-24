@@ -228,10 +228,10 @@ environment variable `RWS_QR=0` to skip it.
 A fit of [`lm()`](https://rdrr.io/r/stats/lm.html) also keeps its
 effects and residuals, which R computed from the response and the QR
 matrix. Compact mode can store the scalars of that computation, one for
-each coefficient, and compute the two vectors again when reading. If R
-used OpenBLAS or Accelerate for the fit, only the effects are stored
-this way. Set `RWS_FIT=0` to skip it, or `RWS_FIT=1` to have balanced
-mode do the same.
+each coefficient, and compute the two vectors again when reading. The
+writer finds the scalars from the vectors themselves, so this works
+whichever BLAS library R used for the fit. Set `RWS_FIT=0` to skip it,
+or `RWS_FIT=1` to have balanced mode do the same.
 
 Compact mode stores four vectors of a
 [`glm()`](https://rdrr.io/r/stats/glm.html) fit the same way: the linear

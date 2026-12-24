@@ -590,7 +590,7 @@ exceptions</td>
 <td align="center">opt-in</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_FIT</code></td>
-<td align="right">49, 51</td>
+<td align="right">49, 51, 59</td>
 </tr>
 <tr class="even">
 <td align="left">Computed vectors of glm fits</td>
@@ -1658,9 +1658,11 @@ they are in the fit, and the writer puts them ahead of the two vectors,
 as it moves the columns of a data frame (bit 49). The reader runs the
 steps again and checks a hash of each vector. On the flight analysis in
 the benchmark, the four vectors of its two linear models were most of
-what compact mode had left: the file went from 8.1 MB to 2.7 MB. Where
-OpenBLAS or Accelerate computed the fit, only the effects are replayed
-(<a href="https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md" class="external-link">fit-replay.md</a>).</p>
+what compact mode had left: the file went from 8.1 MB to 2.7 MB. BLAS
+libraries sum in different orders, which changes the last digits of the
+scalars, so the writer reads each scalar off the element that its step
+left. The few rows that a library rounds differently from the rest are
+stored as corrections (bit 59) (<a href="https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md" class="external-link">fit-replay.md</a>).</p>
 <p><strong>Computed vectors of glm fits</strong> store four vectors of a
 <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit, each with a double for every observation, as
 what follows from the rest of the fit. The linear predictors are the

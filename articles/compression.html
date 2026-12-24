@@ -278,10 +278,10 @@ it.</p>
 <p>A fit of <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> also keeps its effects and residuals,
 which R computed from the response and the QR matrix. Compact mode can
 store the scalars of that computation, one for each coefficient, and
-compute the two vectors again when reading. If R used OpenBLAS or
-Accelerate for the fit, only the effects are stored this way. Set
-<code>RWS_FIT=0</code> to skip it, or <code>RWS_FIT=1</code> to have
-balanced mode do the same.</p>
+compute the two vectors again when reading. The writer finds the scalars
+from the vectors themselves, so this works whichever BLAS library R used
+for the fit. Set <code>RWS_FIT=0</code> to skip it, or
+<code>RWS_FIT=1</code> to have balanced mode do the same.</p>
 <p>Compact mode stores four vectors of a <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit the same
 way: the linear predictors, the weights, the fitted values and the
 residuals are computed again on load from the rest of the fit. Set
