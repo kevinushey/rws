@@ -268,9 +268,9 @@ typedef struct rws_header {
 /* Character vectors of dates, as years and days within them. */
 #define RWS_VERSION_DATES RWS_FEATURE(55)
 /* Derived blocks that say what they predict where a term is missing. */
-#define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
+#define RWS_VERSION_MISSING_TERMS RWS_FEATURE(56)
 /* Corrections of a vector that RWS_VERSION_FIT replays. */
-#define RWS_VERSION_FIT_CORRECTIONS RWS_FEATURE(59)
+#define RWS_VERSION_FIT_CORRECTIONS RWS_FEATURE(57)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \

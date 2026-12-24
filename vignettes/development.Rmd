@@ -209,7 +209,7 @@ encodings can change output bytes. It must preserve the meaning of
 every existing encoding. This includes implicit rules such as which
 payloads enter a history and when they leave it.
 
-1. If decoding requires a new rule, allocate an unused feature bit in
+1. If decoding requires a new rule, allocate the next feature bit in
    `src/rws-format.h` and record its position in `feature_bits` in
    `tests/suite/helper.R`. Keep existing assignments and decoding rules.
    Mark the feature only when the writer uses it. Validate dependencies

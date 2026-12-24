@@ -1970,7 +1970,7 @@ static int flushed_subnormal_keys_fail(void)
     SEXP bytes = PROTECT(rws_serialize(x, &compact));
     restore_subnormals(setting);
 
-    if (!(header_features(bytes) >> 58 & 1)) {
+    if (!(header_features(bytes) >> 56 & 1)) {
       printf("FAILED: a quotient of subnormal keys was written without a fill\n");
       failed = 1;
     }

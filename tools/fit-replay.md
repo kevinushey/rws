@@ -7,7 +7,7 @@ keeps. Set `RWS_FIT=0` to skip the trial, or `RWS_FIT=1` to have
 balanced mode run it too. Fast and uncompressed writes skip it. The
 reader always recognizes the layout. Only a file that uses it sets
 feature bit 51, and only one with [corrections](#stream-layout) sets
-bit 59, so older readers reject those files before restoring workspace
+bit 57, so older readers reject those files before restoring workspace
 bindings.
 
 ## Why a replay gives the same bits
@@ -160,7 +160,7 @@ list that the one before led to, counted from 0 in the list's own order.
 list it is reading, so a place needs no id, and an element that is
 written nowhere else needs none either.
 
-Flag 16 needs feature bit 59, which only a file that has corrections
+Flag 16 needs feature bit 57, which only a file that has corrections
 sets, and which needs bit 51. The corrections of the effects are not used for the residuals,
 which start from what the steps leave.
 
