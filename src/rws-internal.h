@@ -555,7 +555,7 @@ typedef struct rws_column_dictionary {
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
-  size_t copied; /* bytes of literals copied: payloads and derived keys */
+  size_t copied; /* bytes of literals copied: payloads, shorter repeats and derived keys */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
@@ -1115,6 +1115,9 @@ typedef struct rws_writer {
   size_t small_payloads;
   struct rws_records* records;
   size_t payload_bytes; /* atomic vector data in the current block */
+  size_t payload_size;  /* what the last vector that rws_compress_payload() wrote took */
+  uint64_t cuts;        /* how often the buffer went out before it was full */
+  struct rws_repeats* repeats; /* see find_repeated(), or NULL before the first */
   bool in_data_table; /* its columns can change by reference */
   bool table_column; /* the next item is a column of a data frame; see write_held() */
   rws_text_history text;
@@ -1267,6 +1270,8 @@ void rws_writer_start_blocks(rws_writer* w);
 /* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
+/* Copy the vectors that find_repeated() still borrows. */
+void rws_snapshot_repeats(rws_writer* w);
 void rws_writer_poll(rws_writer* w);
 
 /* Charge input bytes once, after choosing their layout. An atomic payload

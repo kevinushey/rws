@@ -736,6 +736,7 @@ void rws_writer_before_callback(rws_writer* w)
     rws_snapshot_keys(&w->histories);
     rws_snapshot_derived(&w->histories);
   }
+  rws_snapshot_repeats(w);
 
   if (w->n_borrowed != 0) {
     /* Match the offsets recorded by rws_writer_borrow(). */
@@ -773,7 +774,7 @@ static bool writer_streams(const rws_writer* w)
   return w->file != NULL || w->blocks;
 }
 
-void rws_writer_flush(rws_writer* w, unsigned width)
+static void flush_buffer(rws_writer* w, unsigned width)
 {
   if (w->size == 0)
     return;
@@ -787,6 +788,13 @@ void rws_writer_flush(rws_writer* w, unsigned width)
   w->string_votes = 0;
   w->payload_bytes = 0;
   w->small_payloads = 0;
+}
+
+void rws_writer_flush(rws_writer* w, unsigned width)
+{
+  if (w->size != 0)
+    w->cuts++;
+  flush_buffer(w, width);
 }
 
 /* Allocate directly into the writer so unwind cleanup owns even a
@@ -842,7 +850,7 @@ void rws_writer_reserve(rws_writer* w, size_t n)
     return;
 
   if (writer_streams(w))
-    rws_writer_flush(w, 1);
+    flush_buffer(w, 1);
   else
     grow(&w->buffer, &w->capacity, w->size, n);
 }
@@ -1065,6 +1073,7 @@ void rws_writer_close(rws_writer* w)
   free(w->measured.bytes);
   free(w->measured.spans);
   free(w->records);
+  free(w->repeats);
   free(w->scratch);
   free(w->plan);
   free(w->fit_scalars);

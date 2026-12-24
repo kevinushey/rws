@@ -2226,6 +2226,9 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
 
   m->complete = false;
   m->replayed += n;
+  w->payload_size = m->size;
+  for (size_t i = 0; i < m->n_spans; i++)
+    w->payload_size += m->spans[i].n;
   w->versions |= m->versions;
   pass_prefix_run(w, m->unfiltered);
   write_spans(w, m->bytes, m->size, m->spans, m->n_spans);
@@ -2494,7 +2497,7 @@ void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned wi
 {
   if (stable && replay_measured(w, data, n, width))
     return;
-  process_payload(w, data, n, width, stable ? EMIT_STABLE : EMIT_BLOCK, SIZE_MAX);
+  w->payload_size = process_payload(w, data, n, width, stable ? EMIT_STABLE : EMIT_BLOCK, SIZE_MAX);
 }
 
 /* The data may be a temporary index or column, so never borrow it. */
