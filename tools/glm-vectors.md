@@ -126,7 +126,10 @@ to nothing. The replay is written if it takes no more than the
 dictionary and what it spares of the two. It spares nothing of a vector
 that goes out as a reference. Nor is anything counted for a fit inside
 another that has yet to take what its own matrix kept: a reader keeps
-that for one matrix at a time.
+that for one matrix at a time. A replay also ends what an earlier matrix
+kept for a later fit with the same one, which the choice leaves out: it
+matters only if the first of those fits did not take it, as when its
+linear predictors were changed.
 
 In the list that `glm()` returns, the residuals and the fitted values
 are elements 2 and 3, before the linear predictors and the response

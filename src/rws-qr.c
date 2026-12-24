@@ -2717,6 +2717,9 @@ bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   if (!product && !scales)
     return false;
 
+  /* a later fit can have the matrix that these were kept from */
+  w->kept_aside = w->kept_qr;
+  memset(&w->kept_qr, 0, sizeof(w->kept_qr));
   rws_keep_qr(&w->kept_qr, rows, columns, product, scales);
   w->kept_qr.owner = qr;
   const double* scale = plan->scaled ? plan->scale + columns : NULL;

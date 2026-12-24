@@ -1114,6 +1114,7 @@ typedef struct rws_writer {
   SEXP glm_eta_name; /* and of "linear.predictors" */
   rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
   rws_kept_qr kept_qr;               /* what a reader has kept at this point of the stream */
+  rws_kept_qr kept_aside;            /* 'kept_qr', while a trial has its own there */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
   rws_table table;   /* objects and strings; their addresses never collide */
   uint32_t n_objects;
@@ -1480,8 +1481,9 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 /* Keep for the glm() fit being written what the replay that rws_plan_qr()
    last found would keep, without writing it: rws_plan_glm() then answers
    for its vectors. The caller frees it again, as a reader has none of it
-   yet. Returns false if that is nothing, and has then left the scratch
-   space alone. After an interrupt it keeps nothing and returns true. */
+   yet, and puts back what 'kept_aside' then has. Returns false if there is
+   nothing to keep, and has then left that and the scratch space alone.
+   After an interrupt it keeps nothing and returns true. */
 bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /*

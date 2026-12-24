@@ -1062,6 +1062,27 @@ test_that("tables found along a QR matrix are not tried along the vectors of its
   }
 })
 
+test_that("a fit whose matrix is not replayed leaves a later one what an earlier matrix kept", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  # with fewer rows balanced mode does not get as far as a trial of 'between'
+  fits <- with_data(glm_data(24000L), list(
+    first = glm(late ~ group + count + price, binomial, d),
+    # the vectors of this one take less than the replay
+    between = glm(late ~ group, binomial, d)
+  ))
+  # the first does not take the product, and the last has the same matrix
+  fits$last <- fits$first
+  fits$first$linear.predictors <- fits$first$linear.predictors + rnorm(24000L)
+
+  for (mode in c("balanced", "compact")) {
+    expect_identical(glm_records(fits, mode)[["product"]], 1)
+    out <- rws_unserialize(rws_serialize(fits, mode))
+    for (name in names(fits))
+      expect_true(same_fit(out[[name]], fits[[name]]))
+  }
+})
+
 test_that("a fit inside another leaves it what its QR matrix kept", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
   scope_envvars(compression_switches, RWS_GLM = 1)

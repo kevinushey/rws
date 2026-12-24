@@ -3224,9 +3224,9 @@ static bool takes_from_replay(rws_writer* w, const double* qr)
  * Whether the linear predictors and the weights of the fit being written
  * take at least 'bytes' less, which is not zero, if its matrix 'qr' goes
  * out as the replay that rws_keep_planned_qr() was asked for, and not as
- * itself. Each is asked of what that kept, which this frees: with another
- * BLAS than R's own the product is not the linear predictors, and spares
- * nothing.
+ * itself. Each is asked of what that kept, which this gives up for what was
+ * kept before it: with another BLAS than R's own the product is not the
+ * linear predictors, and spares nothing.
  */
 static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes)
 {
@@ -3273,6 +3273,8 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
 
   w->prediction = matrix;
   rws_free_kept_qr(&w->kept_qr);
+  w->kept_qr = w->kept_aside;
+  memset(&w->kept_aside, 0, sizeof(w->kept_aside));
   return spared >= bytes;
 }
 
