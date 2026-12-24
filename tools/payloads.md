@@ -60,8 +60,9 @@ filters, where no repeat is in sight. Raw vectors get none, and stay in the
 buffer if they are smaller than it.
 
 From 1,024 elements on, [derived columns](columns.md) repeat an integer
-or double vector for a few bytes in balanced and compact modes. That leaves
-these vectors, which were written in full each time
+or double vector for a few bytes in balanced and compact modes. In compact
+mode [contexts](contexts.md) do the same for the logical columns of a data
+frame. That leaves these vectors, which were written in full each time
 ([#677](https://github.com/kevinushey/rws/issues/677)):
 
 | Type | Fast | Balanced and compact |
