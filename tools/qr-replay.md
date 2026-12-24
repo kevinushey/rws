@@ -118,7 +118,10 @@ take by themselves does not decide it: a column of two values packs into
 a bit an element by itself, and not in a block that it shares with a
 column that does not pack.
 A [row dictionary](matrix-rows.md), for the matrix or for all its values
-as one column, is written instead where that is smaller still.
+as one column, is written instead where that is smaller still. For the
+matrix of a `glm()` fit a dictionary of its rows must also save more
+than the [vectors that only the replay gives](glm-vectors.md#what-the-writer-looks-for)
+would take.
 
 ## Stream layout
 

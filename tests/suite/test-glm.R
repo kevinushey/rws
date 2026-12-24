@@ -964,6 +964,39 @@ test_that("the vectors that a QR matrix keeps are taken whatever else has their 
   }
 })
 
+test_that("a QR matrix is replayed where that costs less than the vectors it gives", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  taken <- function(x, mode) glm_records(x, mode)[c("product", "weights")]
+  fits <- with_data(glm_data(), list(
+    binomial = glm(late ~ group + count, binomial, d),
+    poisson = glm(events ~ group + count, poisson, d),
+    # so few different rows that the vectors take less than the replay
+    few = glm(late ~ group, binomial, d)
+  ))
+  # the vectors are references in the fit, and cost nothing
+  sent <- lapply(fits$binomial[c("linear.predictors", "weights")], plain)
+  for (part in names(sent))
+    fits$binomial[[part]] <- .Internal(wrap_meta(sent[[part]], NA_integer_, 0L))
+  fits$after <- list(sent, fits$binomial)
+
+  for (mode in c("balanced", "compact")) {
+    scope_envvars("RWS_QR")
+    written <- lapply(fits, rws_serialize, mode)
+    counts <- lapply(fits, taken, mode)
+    scope_envvars(RWS_QR = 0)
+    unreplayed <- lapply(fits, rws_serialize, mode)
+
+    for (name in c("binomial", "poisson")) {
+      expect_identical(counts[[name]], c(product = 1, weights = 1))
+      expect_lt(length(written[[name]]), length(unreplayed[[name]]))
+      expect_true(same_fit(rws_unserialize(written[[name]]), fits[[name]]))
+    }
+    for (name in c("few", "after"))
+      expect_identical(written[[name]], unreplayed[[name]])
+  }
+})
+
 test_that("a list keeps its order where the linear predictors are a reference in it", {
   skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)

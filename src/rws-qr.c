@@ -2684,6 +2684,63 @@ static void put_doubles(rws_writer* w, const double* data, size_t n)
   rws_matrix_blocks(w, (const uint8_t*) data, n * 8, 8);
 }
 
+/* Whether the matrix can keep the product for the linear predictors of the
+   glm() fit being written, with the multiplier of each column: only if
+   every column with one is replayed, as a reader has the model matrix of
+   no other. */
+static bool gives_product(
+  rws_writer* w,
+  const qr_plan* plan,
+  const double* qr,
+  size_t rows,
+  size_t columns,
+  double* multipliers
+) {
+  if (!rws_glm_multipliers(w, qr, rows, columns, multipliers))
+    return false;
+
+  for (size_t k = 0; k < columns; k++) {
+    if (plan->kinds[k] != RWS_QR_REPLAYED && multipliers[k] != 0)
+      return false;
+  }
+  return true;
+}
+
+bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
+{
+  size_t columns = n / rows;
+  size_t below = rows - columns;
+  const qr_plan* plan = plan_at(rws_writer_plan(w, plan_size(rows, columns)), rows, columns);
+  double multipliers[RWS_QR_MAX_COLUMNS];
+  bool product = gives_product(w, plan, qr, rows, columns, multipliers);
+  bool scales = plan->scaled && rws_glm_weights(w, qr, rows, columns) != NULL;
+  if (!product && !scales)
+    return false;
+
+  rws_keep_qr(&w->kept_qr, rows, columns, product, scales);
+  w->kept_qr.owner = qr;
+  const double* scale = plan->scaled ? plan->scale + columns : NULL;
+  if (scales)
+    memcpy(w->kept_qr.scales, scale, below * sizeof(double));
+  if (!product)
+    return true;
+
+  /* as rws_write_qr() makes it */
+  qr_work work;
+  work_at(&work, w, &w->prediction, qr, rows, columns, false);
+  step_loops loops = plan->fused ? work.fused : work.separate;
+  for (size_t k = 0; k < columns; k++) {
+    if (interrupted(&work)) {
+      rws_free_kept_qr(&w->kept_qr);
+      rws_writer_poll(w);
+      return false;
+    }
+    if (plan->kinds[k] == RWS_QR_REPLAYED && model_column(&work, plan, k, scale))
+      loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
+  }
+  return true;
+}
+
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 {
   size_t columns = n / rows;
@@ -2692,12 +2749,9 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   rws_prediction matrix = w->prediction;
 
   /* What the vectors of a glm() fit can take from this matrix, if it is
-     that of one being written: the product only if every column with a
-     multiplier is replayed, as a reader has the model matrix of no other. */
+     that of one being written. */
   double multipliers[RWS_QR_MAX_COLUMNS];
-  bool product = rws_glm_multipliers(w, qr, rows, columns, multipliers);
-  for (size_t k = 0; k < columns; k++)
-    product = product && (plan->kinds[k] == RWS_QR_REPLAYED || multipliers[k] == 0);
+  bool product = gives_product(w, plan, qr, rows, columns, multipliers);
   bool keeps_scales = plan->scaled && rws_glm_weights(w, qr, rows, columns) != NULL;
   uint8_t flags = (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0) |
                              (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0));
