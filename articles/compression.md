@@ -65,7 +65,9 @@ steps and differences, or `RWS_CONTEXTS=0` to skip all three.
 When an event log stores times as text such as `2023-01-28 09:18:10`,
 balanced and compact modes can save the strings as integer seconds. The
 reader recreates the original text even in a different time zone. Set
-`RWS_TIMESTAMPS=0` to skip this trial.
+`RWS_TIMESTAMPS=0` to skip this trial. Compact mode can save dates such
+as `2023-01-28` as years and days in the same way, unless `RWS_DATES=0`
+is set.
 
 Identifiers are often read as text even where they are numbers, such as
 `100482` or `00417`. Balanced and compact modes can save the numbers and
@@ -158,7 +160,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640446    44203     4950     4881
+    ##   640446    44726     4950     4881
 
 ``` r
 
@@ -180,7 +182,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800274   347882   181069   172507
+    ##   800274   344272   178817   170749
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -204,7 +206,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800467   140460    31962    31742
+    ##   800467   140953    31964    31744
 
 ``` r
 
