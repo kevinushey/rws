@@ -950,8 +950,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
   if (decimal) {
     if (!p.parameter || p.parameter > RWS_MAX_EXPONENT || p.keys[0] || p.keys[1] || p.keys[2])
       rws_corrupt("invalid decimal prediction");
-    if (!rws_exact_division())
-      rws_unsupported("rws: decimal prediction cannot be read exactly on this platform");
+    RWS_NEED_EXACT(r, rws_exact_division());
   } else if (p.method == ADJACENT || p.method == STRIDE) {
     if (!p.parameter || p.parameter > INT32_MAX || p.keys[0] || p.keys[1] || p.keys[2])
       rws_corrupt("invalid prediction stride");

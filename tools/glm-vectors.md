@@ -277,8 +277,9 @@ rather than return it.
 - The arithmetic must be exact. A build with fast-math, or a processor
   mode that rounds a division or a fused step otherwise, fails the
   checks that the writer and the reader run before each vector. The
-  writer then writes the vector as it is. The reader refuses the file,
-  as it does a QR matrix that it cannot replay. `tools/test-fast-math.sh`
+  writer then writes the vector as it is. The reader goes on in the
+  default mode, and refuses the file if that fails as well, as it does
+  a QR matrix that it cannot replay. `tools/test-fast-math.sh`
   compiles the library with regrouped arithmetic and asks for the same
   records.
 - A reader looks for an interrupt after each vector, and counts an

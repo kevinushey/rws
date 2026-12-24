@@ -153,17 +153,11 @@ int main(void)
 
   /* Where the steps that round twice are exact, the arithmetic is as IEEE
      754 says, and soft_fma() is exact with it. So are the fused steps of
-     any build for x86-64: one that is not compiled for FMA instructions
-     chooses between them and soft_fma() at run time. */
+     any build, which takes it where there is no other fma() that is. */
   bool ieee = rws_qr_exact(false);
-#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC))
-  bool native_required = ieee;
-#else
-  bool native_required = false;
-#endif
 
   int checked = 0;
-  bool this_machine = exact("on this machine", native_required);
+  bool this_machine = exact("on this machine", ieee);
   if (this_machine) {
     check_cases("on this machine");
     rws_qr_fma(x, y, z, native, TRIPLES);
@@ -185,6 +179,18 @@ int main(void)
         failures++;
       }
     }
+  }
+
+  rws_qr_test_machine(RWS_QR_FMA_ROUNDS_TWICE);
+  if (exact("where fma() rounds twice", ieee)) {
+    check_cases("where fma() rounds twice");
+    checked++;
+  }
+
+  rws_qr_test_machine(RWS_QR_NEVER_ROUNDS_ONCE);
+  if (rws_qr_exact(true)) {
+    printf("FAILED: steps that round twice pass for fused ones\n");
+    failures++;
   }
   rws_qr_test_machine(RWS_QR_THIS_MACHINE);
 

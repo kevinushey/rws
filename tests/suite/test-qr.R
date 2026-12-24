@@ -1109,9 +1109,14 @@ test_that("a processor without FMA instructions computes fused steps exactly", {
     expect_identical(is.nan(without), nan)
     expect_true(same_bits(without[!nan], native[!nan]))
   }
+
+  # an fma() that rounds twice is passed over for the same steps
+  scope_fused_steps("rounds_twice")
+  expect_identical(qr_roundings(), c(twice = TRUE, once = TRUE))
+  expect_true(same_bits(fused_fma(x, y, z), without))
 })
 
-test_that("a processor without FMA instructions writes and reads every replay", {
+test_that("every replay is written and read without an fma() that rounds once", {
   skip_if_not(packs_decimals())
   scope_envvars(compression_switches)
   plain <- fixture_qr()$plain
@@ -1123,21 +1128,23 @@ test_that("a processor without FMA instructions writes and reads every replay", 
   # what this machine writes, where it replays every matrix
   expected <- if (replays_qr()) rws_serialize(x, "compact")
 
-  scope_fused_steps("without_fma")
   e <- 2^-52
   lower <- c(1 + e, 2, 4)
   rest <- c(0.5, -1) + (1 + e) * lower[2:3]
-  expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest), 0)
-  expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest), 1)
+  for (machine in c("without_fma", "rounds_twice")) {
+    scope_fused_steps(machine)
+    expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest), 0)
+    expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 3 * e, rest), 1)
 
-  bytes <- rws_serialize(x, "compact")
-  expect_true(has_replay(bytes))
-  expect_true(same_bits(rws_unserialize(bytes), x))
-  if (!is.null(expected))
-    expect_identical(bytes, expected)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_replay(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+    if (!is.null(expected))
+      expect_identical(bytes, expected)
+  }
 })
 
-test_that("a machine whose fused steps round twice replays only steps that round twice", {
+test_that("a machine that has no steps that round once replays only steps that round twice", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
   e <- 2^-52
@@ -1152,16 +1159,16 @@ test_that("a machine whose fused steps round twice replays only steps that round
   k <- sample.int(1000L, n, TRUE)
   native <- qr(cbind(1, k %% 2L, k %% 7L, round(runif(n, 0, 50), 2)))$qr
 
-  scope_fused_steps("rounds_twice")
+  scope_fused_steps("never_once")
   expect_identical(qr_roundings(), c(twice = TRUE, once = FALSE))
   expect_false(replays_qr())
 
   # A stream says which way its steps round, and only that loop is needed.
   expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest), 0)
-  expect_error(rws_unserialize(qr_stream(1)), "cannot be read exactly")
+  expect_error(rws_unserialize(qr_stream(1)), "numbers in a form that cannot be read exactly")
 
-  # The writer never replays fused steps here: a reader whose fma() is
-  # exact would compute other bits from them than this writer did.
+  # The writer never replays fused steps here: a reader that has steps that
+  # round once would compute other bits from them than this writer did.
   bytes <- rws_serialize(plain, "compact")
   expect_identical(replay_flags(bytes, nrow(plain), ncol(plain)), 0L)
   expect_true(same_bits(rws_unserialize(bytes), plain))
@@ -1174,7 +1181,7 @@ test_that("a machine whose fused steps round twice replays only steps that round
 
 test_that("a replayed matrix requires exact arithmetic", {
   skip_if(any(qr_roundings()))
-  expect_error(rws_unserialize(qr_stream()), "cannot be read exactly")
+  expect_error(rws_unserialize(qr_stream()), "numbers in a form that cannot be read exactly")
   m <- fixture_qr()$plain
   expect_false(has_replay(rws_serialize(m, "compact")))
   expect_true(same_bits(rws_unserialize(rws_serialize(m, "compact")), m))

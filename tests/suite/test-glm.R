@@ -1302,6 +1302,21 @@ test_that("a reader computes each link function as R does", {
   )
 })
 
+test_that("a computed vector is read where subnormals are flushed to zero", {
+  skip_if_not(computes_glm())
+  eta <- c(0.5, 1, 2, 4)
+  expected <- link_vectors("log", eta, c(3, 5, 7, 9))
+  fitted <- glm_stream(glm_record(2, expected$fitted, 1, 0))
+  residuals <- glm_stream(glm_record(3, expected$residuals, 1, c(0, 1)))
+
+  # no QR matrix is in these streams, which would have the reader leave that mode
+  scope_flushed_subnormals()
+  expect_identical(rws_unserialize(fitted)[[3L]], expected$fitted)
+  expect_true(flushes_subnormals())
+  expect_identical(rws_unserialize(residuals)[[3L]], expected$residuals)
+  expect_true(flushes_subnormals())
+})
+
 test_that("the kind, link, positions, corrections and hash of a computed vector are checked", {
   skip_if_not(computes_glm())
   fitted <- c(2, 1, 0.5, 0.25)
@@ -1592,7 +1607,7 @@ test_that("a processor without FMA instructions writes and reads the same vector
   expect_true(same_fit(rws_unserialize(expected), fits))
 })
 
-test_that("a machine whose fused steps round twice computes no exponential", {
+test_that("a machine that has no steps that round once computes no exponential", {
   skip_if_not(computes_glm())
   # without the QR matrices, whose replay such a machine refuses first
   scope_envvars(compression_switches, RWS_QR = 0)
@@ -1601,8 +1616,13 @@ test_that("a machine whose fused steps round twice computes no exponential", {
   expect_identical(glm_records(fits)[c("fitted", "residuals")], c(fitted = 2, residuals = 2))
 
   scope_fused_steps("rounds_twice")
+  expect_true(computes_glm())
+  expect_identical(rws_serialize(fits, "compact"), written)
+  expect_true(same_fit(rws_unserialize(written), fits))
+
+  scope_fused_steps("never_once")
   expect_false(computes_glm())
-  expect_error(rws_unserialize(written), "cannot be read exactly")
+  expect_error(rws_unserialize(written), "numbers in a form that cannot be read exactly")
   refused <- tryCatch(rws_unserialize(written), error = identity)
   expect_identical(class(refused)[1:2], c("rws_unsupported_error", "rws_error"))
 
@@ -1623,5 +1643,8 @@ test_that("the vectors of a fit require exact arithmetic", {
   fit <- fixture_glm_native()$logit
   expect_false(has_glm(rws_serialize(fit, "compact")))
   expect_true(same_fit(rws_unserialize(rws_serialize(fit, "compact")), fit))
-  expect_error(rws_unserialize(glm_stream(glm_record(2, c(2, 1, 0.5, 0.25), 2, 0))), "cannot be read exactly")
+  expect_error(
+    rws_unserialize(glm_stream(glm_record(2, c(2, 1, 0.5, 0.25), 2, 0))),
+    "numbers in a form that cannot be read exactly"
+  )
 })

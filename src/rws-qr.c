@@ -220,21 +220,13 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
    library, which a Rust program on macOS is linked without. */
 static bool has_fma(void)
 {
-  /* Asked once: rws_fma() comes here for each product, and CPUID takes a
-     hundred cycles, or thousands where a virtual machine answers it. */
-  static int known = -1;
-  if (known >= 0)
-    return known;
-
   /* the instructions, AVX, and XGETBV to ask what the system saves */
   const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
   bool has = (cpu_features() & needed) == needed;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  has = has && (saved_registers() & 0x6) == 0x6;
-  known = has;
-  return has;
+  return has && (saved_registers() & 0x6) == 0x6;
 }
 #else
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
@@ -665,75 +657,6 @@ static double dot_fused(const double* x, const double* y, size_t n, double sum)
 }
 #endif
 
-/* Set by tests, to see on any machine what one reads and writes whose
-   processor has no FMA instructions, or whose fma() rounds twice: the
-   fused loops are then the separate ones. Or whose loops of four steps
-   round the other way: each is then the other. */
-static rws_qr_machine test_machine = RWS_QR_THIS_MACHINE;
-
-rws_qr_machine rws_qr_test_machine(rws_qr_machine machine)
-{
-  rws_qr_machine before = test_machine;
-  test_machine = machine;
-  return before;
-}
-
-/* Whether the processor computes fused steps itself. Where the loop is not
-   chosen at run time, fma() is an instruction or the C library's. */
-static bool fused_instructions(void)
-{
-  if (test_machine == RWS_QR_WITHOUT_FMA)
-    return false;
-#ifdef RWS_QR_FMA_TARGET
-  return has_fma();
-#else
-  return true;
-#endif
-}
-
-static axpy_fn fused_steps(void)
-{
-  if (test_machine == RWS_QR_FMA_ROUNDS_TWICE)
-    return axpy_separate;
-  if (!fused_instructions())
-    return axpy_fused_soft;
-#ifdef RWS_QR_FMA_TARGET
-  return axpy_fused_target;
-#else
-  return axpy_fused;
-#endif
-}
-
-static dot_fn fused_dots(void)
-{
-  if (test_machine == RWS_QR_FMA_ROUNDS_TWICE)
-    return dot_separate;
-  if (!fused_instructions())
-    return dot_fused_soft;
-#ifdef RWS_QR_FMA_TARGET
-  return dot_fused_target;
-#else
-  return dot_fused;
-#endif
-}
-
-/* For tests: fma() of each element, as the fused steps compute it. */
-void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n)
-{
-  axpy_fn steps = fused_steps();
-  for (size_t i = 0; i < n; i++) {
-    out[i] = z[i];
-    steps(&out[i], &y[i], x[i], 1);
-  }
-}
-
-double rws_fma(double x, double y, double z)
-{
-  double out = z;
-  fused_steps()(&out, &y, x, 1);
-  return out;
-}
-
 /*
  * Whether 'axpy' rounds a step as 'fused' says, here and now: a compiler
  * option can fuse the separate loop, and a C library can compute fma()
@@ -768,6 +691,98 @@ static bool exact_steps(axpy_fn axpy, bool fused)
       return false;
   }
   return true;
+}
+
+/* Set by tests, to see on any machine what another one reads and writes. */
+static rws_qr_machine test_machine = RWS_QR_THIS_MACHINE;
+
+/* What native_fma() found, or -1. */
+static int known_native_fma = -1;
+
+rws_qr_machine rws_qr_test_machine(rws_qr_machine machine)
+{
+  rws_qr_machine before = test_machine;
+  test_machine = machine;
+  known_native_fma = -1;
+  return before;
+}
+
+/* The loops whose steps are the processor's instruction, or the C
+   library's fma(). */
+static axpy_fn native_steps(void)
+{
+  if (test_machine == RWS_QR_FMA_ROUNDS_TWICE || test_machine == RWS_QR_NEVER_ROUNDS_ONCE)
+    return axpy_separate;
+#ifdef RWS_QR_FMA_TARGET
+  return axpy_fused_target;
+#else
+  return axpy_fused;
+#endif
+}
+
+static dot_fn native_dots(void)
+{
+#ifdef RWS_QR_FMA_TARGET
+  return dot_fused_target;
+#else
+  return dot_fused;
+#endif
+}
+
+/*
+ * Whether fused steps are computed by the loops above, and not by
+ * soft_fma(): where the processor has the instructions, or else where the
+ * C library's fma() rounds once.
+ *
+ * Asked once, as rws_fma() comes here for each product. In a mode that
+ * exact_steps() refuses, neither passes, which says nothing of what does
+ * in another.
+ */
+static bool native_fma(void)
+{
+  if (known_native_fma >= 0)
+    return known_native_fma;
+
+  bool has = test_machine != RWS_QR_WITHOUT_FMA;
+#ifdef RWS_QR_FMA_TARGET
+  has = has && has_fma();
+#endif
+
+  bool native = has && exact_steps(native_steps(), true);
+  if (native || exact_steps(axpy_fused_soft, true))
+    known_native_fma = native;
+  return native;
+}
+
+static axpy_fn fused_steps(void)
+{
+  if (native_fma())
+    return native_steps();
+  return test_machine == RWS_QR_NEVER_ROUNDS_ONCE ? axpy_separate : axpy_fused_soft;
+}
+
+static dot_fn fused_dots(void)
+{
+  if (native_fma())
+    return native_dots();
+  return test_machine == RWS_QR_NEVER_ROUNDS_ONCE ? dot_separate : dot_fused_soft;
+}
+
+/* For tests: fma() of each element, as the fused steps compute it. */
+void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n)
+{
+  axpy_fn steps = fused_steps();
+  for (size_t i = 0; i < n; i++) {
+    out[i] = z[i];
+    steps(&out[i], &y[i], x[i], 1);
+  }
+}
+
+double rws_fma(double x, double y, double z)
+{
+  double out = z;
+  fused_steps()(&out, &y, x, 1);
+  return out;
 }
 
 /* Whether each of the four steps of 'axpy4' rounds as exact_steps() asks
@@ -828,7 +843,7 @@ static axpy4_fn four_steps(axpy_fn one)
 
   if (test_machine == RWS_QR_FOUR_ROUND_OTHERWISE) {
     if (one == axpy_separate)
-      return fused_instructions() ? four_fused : NULL;
+      return native_fma() ? four_fused : NULL;
     return axpy4_separate;
   }
 
@@ -1115,8 +1130,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
        interrupt, and the event handlers that run then can change the
        rounding mode. Nothing runs between here and the last step. */
     step_loops loops;
-    if (!exact_loops(fused, &loops))
-      rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    RWS_NEED_EXACT(r, exact_loops(fused, &loops));
 
     /* every row of the model matrix, before the first p give way to
        those of the QR matrix */
@@ -1151,15 +1165,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
-  if (rws_hash_bytes(data, n * sizeof(double)) != expected) {
-    /* damage is the likelier cause, and the digest of a file tells it
-       from the other one */
-    rws_reader_check_ahead(r);
-    rws_error(
-      "rws: a QR matrix was not restored as it was saved: "
-      "the input is corrupt or cannot be read exactly on this platform"
-    );
-  }
+  if (rws_hash_bytes(data, n * sizeof(double)) != expected)
+    rws_not_restored(r, "a QR matrix");
 }
 
 /* ---- writer ---- */
@@ -3085,8 +3092,7 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
   /* After what the steps need is read, as for a column of a QR matrix:
      nothing runs between here and the last step. */
   step_loops loops;
-  if (!exact_loops(flags & RWS_FIT_FUSED, &loops))
-    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  RWS_NEED_EXACT(r, exact_loops(flags & RWS_FIT_FUSED, &loops));
 
   fit_start(data, n, response, offsets, weight);
   fit_replay(data, n, &m, scalars, residuals, loops);
@@ -3112,13 +3118,8 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
   r->unpolled += (residuals ? 2 : 1) * m.steps * n;
   rws_reader_poll(r);
 
-  if (rws_hash_bytes(data, n * sizeof(double)) != expected) {
-    rws_reader_check_ahead(r);
-    rws_error(
-      "rws: a vector of a fit was not restored as it was saved: "
-      "the input is corrupt or cannot be read exactly on this platform"
-    );
-  }
+  if (rws_hash_bytes(data, n * sizeof(double)) != expected)
+    rws_not_restored(r, "a vector of a fit");
 }
 
 /* ---- writer ---- */

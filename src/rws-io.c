@@ -1238,8 +1238,85 @@ void rws_reader_check_ahead(rws_reader* r)
   r->checked_ahead = true;
 }
 
+#ifdef RWS_MXCSR
+/* the rounding mode, flush to zero, and denormals are zero */
+# define ARITHMETIC_BITS 0xe040u
+
+/* fesetround() sets the bits that round in MXCSR too, so it goes first. */
+static void set_arithmetic(int rounding, unsigned int bits)
+{
+  fesetround(rounding);
+  _mm_setcsr((_mm_getcsr() & ~ARITHMETIC_BITS) | bits);
+}
+#endif
+
+/* A second call finds this function's own mode, unless other code has
+   changed it since. Keep the one from before the first, and in the reader
+   that rws_reader_close() is called for. */
+bool rws_default_arithmetic(rws_reader* r)
+{
+  if (r->outer != NULL)
+    return rws_default_arithmetic(r->outer);
+
+#ifdef RWS_MXCSR
+  if (!r->changed_arithmetic) {
+    r->arithmetic.rounding = fegetround();
+    r->arithmetic.mxcsr = _mm_getcsr() & ARITHMETIC_BITS;
+  }
+  set_arithmetic(FE_TONEAREST, 0);
+#else
+  if ((!r->changed_arithmetic && fegetenv(&r->arithmetic)) || fesetenv(FE_DFL_ENV))
+    return false;
+#endif
+  r->changed_arithmetic = true;
+  return true;
+}
+
+static void restore_arithmetic(const rws_reader* r)
+{
+#ifdef RWS_MXCSR
+  set_arithmetic(r->arithmetic.rounding, r->arithmetic.mxcsr);
+#else
+  fesetenv(&r->arithmetic);
+#endif
+}
+
+/* The reader of a block inside a block has no variable to name: the outer
+   one's can be another, as records gather the numbers of several. */
+void rws_inexact(const rws_reader* r)
+{
+  if (r->variable != NULL)
+    rws_unsupported(
+      "rws: cannot load '%s', which holds numbers in a form that cannot be read exactly on this platform",
+      r->variable
+    );
+  rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+}
+
+void rws_not_restored(rws_reader* r, const char* what)
+{
+  /* damage is the likelier cause, and the digest of a file tells it from
+     the other one */
+  rws_reader_check_ahead(r);
+
+  if (r->variable != NULL)
+    rws_error(
+      "rws: cannot load '%s': %s was not restored as it was saved: "
+      "the input is corrupt or cannot be read exactly on this platform",
+      r->variable, what
+    );
+  rws_error(
+    "rws: %s was not restored as it was saved: "
+    "the input is corrupt or cannot be read exactly on this platform",
+    what
+  );
+}
+
 void rws_reader_close(rws_reader* r)
 {
+  if (r->changed_arithmetic)
+    restore_arithmetic(r);
+
   if (r->file != NULL)
     fclose(r->file);
 

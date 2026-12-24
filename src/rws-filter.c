@@ -2560,8 +2560,8 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
       exponent > RWS_MAX_EXPONENT || (exponent && width == 4) ||
       missing > 1 || (missing && (width == 8 || bits == 0)))
     rws_corrupt("invalid delta packing");
-  if (exponent && !rws_exact_division())
-    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  if (exponent)
+    RWS_NEED_EXACT(r, rws_exact_division());
 
   int64_t value, low;
   memcpy(&value, r->work, 8);
@@ -2706,8 +2706,8 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
       !exceptions || exceptions > RWS_PATCH_LIMIT || exceptions > count ||
       bytes != offset + rws_packed_size(count, bits))
     rws_corrupt("invalid patch parameters");
-  if (exponent && !rws_exact_division())
-    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  if (exponent)
+    RWS_NEED_EXACT(r, rws_exact_division());
 
   unpack_codes(r->work + offset, count, bits, r->codes);
   for (size_t i = 0; i < count; i++) {
@@ -2868,8 +2868,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
 
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
-  if (!rws_exact_division())
-    rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+  RWS_NEED_EXACT(r, rws_exact_division());
   if (bytes < SCALES_HEADER)
     rws_corrupt("invalid scale header");
   int32_t min;

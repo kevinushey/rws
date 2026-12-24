@@ -152,8 +152,7 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
   size_t band = band_rows(columns, terms);
   for (size_t first = 0; first < rows; first += band) {
     size_t count = rows - first < band ? rows - first : band;
-    if (!rws_product_rows(&m, first, count, data + first, rows, next))
-      rws_unsupported("rws: input holds numbers in a form that cannot be read exactly on this platform");
+    RWS_NEED_EXACT(r, rws_product_rows(&m, first, count, data + first, rows, next));
 
     /* a step on an element takes about as long as a byte of a block */
     r->unpolled += count * columns * terms;
@@ -163,15 +162,8 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
-  if (rws_hash_bytes(data, rows * columns * sizeof(double)) != expected) {
-    /* damage is the likelier cause, and the digest of a file tells it
-       from the other one */
-    rws_reader_check_ahead(r);
-    rws_error(
-      "rws: a matrix product was not restored as it was saved: "
-      "the input is corrupt or cannot be read exactly on this platform"
-    );
-  }
+  if (rws_hash_bytes(data, rows * columns * sizeof(double)) != expected)
+    rws_not_restored(r, "a matrix product");
 }
 
 /* ---- writer ---- */

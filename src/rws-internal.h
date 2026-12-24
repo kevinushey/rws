@@ -8,6 +8,23 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <fenv.h>
+
+/* What says how arithmetic on doubles rounds, and whether it flushes
+   subnormals to zero. On x86-64 that is MXCSR, which not every C library
+   puts back with the default environment of fenv.h. Long doubles have a
+   rounding mode of their own there, which fesetround() sets as well. */
+#if (defined(__SSE2__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+# include <emmintrin.h>
+# define RWS_MXCSR 1
+typedef struct rws_arithmetic {
+  int rounding;
+  unsigned int mxcsr;
+} rws_arithmetic;
+#else
+typedef fenv_t rws_arithmetic;
+#endif
+
 /* ahead of rws.h, which rws-r.h has leave R's headers out */
 #include "rws-compat.h"
 #include "rws.h"
@@ -1584,12 +1601,14 @@ bool rws_glm_multipliers(rws_writer* w, const double* qr, size_t rows, size_t co
 const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size_t columns);
 /* For tests: the machine that fused steps are computed as on, this one,
    one whose processor has no FMA instructions, one whose fma() rounds
-   twice, or one whose loops of four steps round the other way. */
+   twice, one whose loops of four steps round the other way, or one that
+   has no loop whose steps round once, and so refuses fused steps. */
 typedef enum rws_qr_machine {
   RWS_QR_THIS_MACHINE,
   RWS_QR_WITHOUT_FMA,
   RWS_QR_FMA_ROUNDS_TWICE,
-  RWS_QR_FOUR_ROUND_OTHERWISE
+  RWS_QR_FOUR_ROUND_OTHERWISE,
+  RWS_QR_NEVER_ROUNDS_ONCE
 } rws_qr_machine;
 /* Sets the machine that fused steps are computed as on, and returns what
    it was. */
@@ -1858,6 +1877,14 @@ typedef struct rws_reader {
   /* The variable of a workspace that is being read, for a message. */
   const char* variable;
 
+  /* The reader that this one takes a block inside a block for, or NULL.
+     Only the outer one is closed, so only it has the two fields below. */
+  struct rws_reader* outer;
+
+  /* What rws_default_arithmetic() has to put back at the end. */
+  rws_arithmetic arithmetic;
+  bool changed_arithmetic;
+
   /* For strings in the native encoding of a session whose encoding was
      another one than this session's; see read_native_string(). */
   char encoding[RWS_ENCODING_MAX + 1];
@@ -1927,6 +1954,25 @@ void rws_reader_check_end(rws_reader* r);
 /* Compare a file with its digest now, and go on reading from here if they
    match. Does nothing for memory, which rws_reader_check_memory() checked. */
 void rws_reader_check_ahead(rws_reader* r);
+
+/*
+ * Go on with 'exact', which says whether arithmetic here, and now, gives
+ * what a file relies on. Other code can have changed how it rounds, or have
+ * subnormals flushed to zero, as a shared library linked with -ffast-math
+ * can by being loaded. If 'exact' is false, ask again in the default mode,
+ * which then stays until rws_reader_close(), and stop if it still is.
+ */
+#define RWS_NEED_EXACT(r, exact) \
+  do { \
+    if (!(exact) && !(rws_default_arithmetic(r) && (exact))) \
+      rws_inexact(r); \
+  } while (0)
+
+bool rws_default_arithmetic(rws_reader* r);
+RWS_NORETURN void rws_inexact(const rws_reader* r);
+
+/* Stop because 'what', as it was computed, does not match its hash. */
+RWS_NORETURN void rws_not_restored(rws_reader* r, const char* what);
 
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
 void rws_reader_fill(rws_reader* r, size_t n);
