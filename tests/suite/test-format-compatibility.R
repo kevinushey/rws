@@ -504,7 +504,7 @@ test_that("restores rows and columns selected from an earlier matrix", {
 
 test_that("replayed QR matrices require exact arithmetic", {
   skip_if(replays_qr())
-  expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("qr")), "numbers in a form that cannot be read exactly")
 })
 
 # What a reader makes of a fixture of replayed matrices: the 'expected'
@@ -544,7 +544,7 @@ test_that("QR matrices whose steps were fused are read without an fma() that rou
   # where no steps round once, the matrix whose steps were fused is refused,
   # and with it the file
   scope_fused_steps("never_once")
-  expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("qr")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("QR matrices are replayed with either rounding, with scales and with a correction", {
@@ -604,7 +604,7 @@ expect_fit_fixture <- function(out, expected, near) {
 
 test_that("replayed fit vectors require exact arithmetic", {
   skip_if(replays_qr())
-  expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("fit")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("the effects and residuals of fits are replayed with either rounding", {
@@ -644,7 +644,7 @@ test_that("a fit whose steps were fused is read without an fma() that rounds onc
 
   # where no steps round once, what was fused is refused, and with it the file
   scope_fused_steps("never_once")
-  expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("fit")), "numbers in a form that cannot be read exactly")
 })
 
 # What a reader makes of the glm fixture: the fits of fixture_glm() to the
@@ -683,7 +683,7 @@ expect_glm_fixture <- function(out, expected, near) {
 
 test_that("the vectors of glm() fits require exact arithmetic", {
   skip_if(computes_glm() && replays_qr())
-  expect_error(rws_read(fixture_path("glm")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("glm")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("four vectors of glm() fits are computed from the rest of each fit", {
@@ -717,7 +717,7 @@ test_that("the vectors of glm() fits are read without an fma() that rounds once"
   # where no steps round once, the exponential is not the one that the
   # vectors were written against, and the file is refused
   scope_fused_steps("never_once")
-  expect_error(rws_read(fixture_path("glm")), "cannot be read exactly")
+  expect_error(rws_read(fixture_path("glm")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("matrix products require exact arithmetic", {

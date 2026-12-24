@@ -106,7 +106,7 @@ test_that("a read that fails puts the setting for subnormals back", {
   # The products whose steps round twice are read once subnormals are kept.
   # The fused one is then refused, which is not a second setting to go back to.
   scope_fused_steps("never_once")
-  expect_error(rws_read(file.path("fixtures", "v1", "products.rws")), "cannot be read exactly")
+  expect_error(rws_read(file.path("fixtures", "v1", "products.rws")), "numbers in a form that cannot be read exactly")
   expect_true(flushes_subnormals())
 })
 

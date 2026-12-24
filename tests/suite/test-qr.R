@@ -1165,7 +1165,7 @@ test_that("a machine that has no steps that round once replays only steps that r
 
   # A stream says which way its steps round, and only that loop is needed.
   expect_replayed(c(-1, 0.5, lower, 7, -1, 1 + 2 * e, rest), 0)
-  expect_error(rws_unserialize(qr_stream(1)), "cannot be read exactly")
+  expect_error(rws_unserialize(qr_stream(1)), "numbers in a form that cannot be read exactly")
 
   # The writer never replays fused steps here: a reader that has steps that
   # round once would compute other bits from them than this writer did.
@@ -1181,7 +1181,7 @@ test_that("a machine that has no steps that round once replays only steps that r
 
 test_that("a replayed matrix requires exact arithmetic", {
   skip_if(any(qr_roundings()))
-  expect_error(rws_unserialize(qr_stream()), "cannot be read exactly")
+  expect_error(rws_unserialize(qr_stream()), "numbers in a form that cannot be read exactly")
   m <- fixture_qr()$plain
   expect_false(has_replay(rws_serialize(m, "compact")))
   expect_true(same_bits(rws_unserialize(rws_serialize(m, "compact")), m))
