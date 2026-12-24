@@ -284,7 +284,7 @@ size_t rws_zstd_prefix(
 struct rws_zstd_matcher {
   ZSTD_CCtx* ctx;
   bool started;
-  bool wide; /* its tables have the extra bit of a long prefix */
+  bool wide; /* its tables have room for a long prefix */
 };
 
 rws_zstd_matcher* rws_zstd_matcher_create(void)
@@ -326,13 +326,18 @@ static bool start_matcher(rws_zstd_matcher* matcher, const uint8_t* bytes, size_
   matcher->ctx = ZSTD_createCCtx();
   ZSTD_CCtx* ctx = matcher->ctx;
 
-  /* The size is not that of a block, for which Zstandard would choose a
+  /* Level 6 looks at eight places for each match, in tables that lose text
+     from far back. Now that they are filled once, twice of each is worth
+     its time: see tools/text-prefixes.md.
+
+     The size is not that of a block, for which Zstandard would choose a
      window that does not reach past it. The stable buffers are for it not
      to allocate its own. */
   if (ctx == NULL ||
       ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, 6)) ||
       ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_windowLog, 22)) ||
-      (wide && ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_hashLog, 20))) ||
+      ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_searchLog, 4)) ||
+      (wide && ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_hashLog, 21))) ||
       ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_stableInBuffer, 1)) ||
       ZSTD_isError(ZSTD_CCtx_setParameter(ctx, ZSTD_c_stableOutBuffer, 1)) ||
       ZSTD_isError(ZSTD_CCtx_init_compressStream2(ctx, ZSTD_e_end, (size_t) 1 << 22)) ||
@@ -349,7 +354,7 @@ static bool start_matcher(rws_zstd_matcher* matcher, const uint8_t* bytes, size_
 
 /*
  * What rws_zstd_prefix() does in one call, by the steps that Zstandard takes
- * in it, but for the tables, which are those that the last block left.
+ * in it, but for a deeper search in tables that are those the last block left.
  * Loading the prefix into empty ones took most of the time: a block of
  * 256 KiB came with 2 MiB to load.
  */

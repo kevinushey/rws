@@ -364,7 +364,7 @@ test_that("compact tries independent level 6 only after weak text savings", {
 
 test_that("a tied independent frame needs no prefix history", {
   scope_envvars(compression_switches)
-  set.seed(112)
+  set.seed(320)
   a <- paste(sample(letters, 2^18, TRUE), collapse = "")
   b <- paste(sample(letters[1:4], 12000L, TRUE), collapse = "")
   x <- paste0(a, b)
@@ -374,7 +374,7 @@ test_that("a tied independent frame needs no prefix history", {
   Sys.unsetenv("RWS_TEXT_PREFIX")
   Sys.setenv(RWS_TEXT_ZSTD = 0)
   prefix <- rws_serialize(x, "compact")
-  # With the bundled Zstandard, the second block takes 3,763 bytes
+  # With the bundled Zstandard, the second block takes 3,754 bytes
   # either way. Other versions can choose different matches.
   plain <- written_blocks(independent)
   matched <- written_blocks(prefix)

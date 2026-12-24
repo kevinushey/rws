@@ -83,15 +83,27 @@ the format is the same and an older reader reads it. The writer puts the
 limit that the reader has on every block: nothing before the prefix can
 match, even where the tables still name it.
 
-The tables of level 6 have room for 2^19 positions, or 2^20 past 1 MiB of
-text. Text from far back can be gone from them before it is out of the
-window. Of 12 blocks of random letters and digits that each repeated 32 KiB
-from an earlier block, away from the start of a block, this many found it:
+The tables of level 6 have room for 2^19 positions, and text from far back
+can be gone from them before it is out of the window. Tables that were filled
+for every block had 2^20 past 1 MiB of text. Those that last have 2^21, and
+the writer looks at 16 places for each match where level 6 looks at eight. Of
+12 blocks of random letters and digits that each repeated 32 KiB from an
+earlier block, away from the start of a block, this many found it:
 
 | Blocks back | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Before | 12 | 12 | 11 | 1 | 12 | 11 | 5 | 3 |
-| After | 12 | 12 | 12 | 11 | 12 | 11 | 5 | 3 |
+| Tables for each block | 12 | 12 | 11 | 1 | 12 | 11 | 5 | 3 |
+| Tables that last | 12 | 12 | 12 | 11 | 12 | 11 | 5 | 3 |
+| Larger, with a deeper search | 12 | 12 | 12 | 11 | 12 | 12 | 12 | 12 |
+
+The last step took shakespeare from 7,109,862 to 7,019,304 bytes and its save
+from 196 to 216 ms, and github_events from 2,969,953 to 2,943,601 bytes and
+from 119 to 129 ms. Passing over the other frames, below, had saved more time
+than that in both.
+
+A longer prefix was tried as well. One of 4 MiB took another 0.5% off
+shakespeare and 1.1% off github_events, and one of 8 MiB 1.0% and 2.0%. It
+would be a change to the format, and a reader would have to keep as much.
 
 ## Passing over blocks
 
@@ -135,40 +147,44 @@ The string planes and hexadecimal keys are tried all the same. They only run
 on strings that look right for them, and can take less than a prefix that
 does as well as the last.
 
-## What both save
+## What it all saves
 
 Random strings, one vector of each kind, in compact mode. Balanced mode
 wrote the same bytes and is there for its time:
 
 | Strings | Balanced | Compact before | Compact after | Bytes |
 | --- | ---: | ---: | ---: | ---: |
-| 1,000,000 of 20 letters and digits | 49 ms | 428 ms | 68 ms | 14,959,534 |
-| 1,000,000 of 5 to 20 letters and digits | 42 ms | 211 ms | 60 ms | 10,517,955 |
-| 1,000,000 of 12 digits | 65 ms | 384 ms | 93 ms | 5,198,169 |
-| 300,000 of 32 hexadecimal digits | 20 ms | 223 ms | 35 ms | 4,840,640 |
-| 300,000 UUIDs | 22 ms | 255 ms | 36 ms | 4,887,709 |
+| 1,000,000 of 20 letters and digits | 51 ms | 433 ms | 76 ms | 14,959,534 |
+| 1,000,000 of 5 to 20 letters and digits | 43 ms | 211 ms | 63 ms | 10,517,955 |
+| 1,000,000 of 12 digits | 67 ms | 387 ms | 99 ms | 5,198,169 |
+| 300,000 of 32 hexadecimal digits | 20 ms | 222 ms | 38 ms | 4,840,640 |
+| 300,000 UUIDs | 22 ms | 255 ms | 39 ms | 4,887,709 |
 
-Five million strings of 20 letters and digits took `rws_save()` 2.23 s
-before and 0.31 s after, with 0.25 s in balanced mode and 3.46 s for
+Five million strings of 20 letters and digits took `rws_save()` 2.41 s
+before and 0.36 s after, with 0.29 s in balanced mode and 3.48 s for
 `save.image()`.
 
 Workspaces with text, in compact mode:
 
 | Workspace | Save before | Save after | Bytes before | Bytes after |
 | --- | ---: | ---: | ---: | ---: |
-| shakespeare | 393 ms | 244 ms | 7,109,832 | 7,109,862 |
-| github_events | 250 ms | 138 ms | 2,970,307 | 2,969,953 |
-| health_records | 320 ms | 300 ms | 1,933,832 | 1,933,832 |
-| email_network | 126 ms | 115 ms | 1,070,988 | 1,070,971 |
-| bike_trips | 153 ms | 146 ms | 1,016,780 | 1,016,780 |
-| hospital_events | 331 ms | 329 ms | 191,448 | 191,443 |
-| baseball | 654 ms | 654 ms | 2,492,719 | 2,493,087 |
+| shakespeare | 416 ms | 233 ms | 7,109,832 | 7,019,304 |
+| github_events | 265 ms | 135 ms | 2,970,307 | 2,943,601 |
+| health_records | 326 ms | 308 ms | 1,933,832 | 1,933,832 |
+| email_network | 131 ms | 114 ms | 1,070,988 | 1,068,191 |
+| bike_trips | 159 ms | 150 ms | 1,016,780 | 1,016,338 |
+| hospital_events | 336 ms | 331 ms | 191,448 | 191,444 |
+| baseball | 674 ms | 670 ms | 2,492,719 | 2,493,038 |
 
-All 29 workspaces came back identical in both modes. Balanced mode wrote
-the same number of bytes for each, and compact mode 140,894,554 in all
-where it had written 140,894,792. The largest increase was that of baseball,
-368 bytes. These are the fastest of five in-memory writes by
-`tools/compare-builds.R`, with R 4.6.1 on Apple silicon, against 5cf116f8.
+These are the fastest of five in-memory writes by `tools/compare-builds.R`,
+with R 4.6.1 on Apple silicon, against 5cf116f8.
+
+The files that `rws_save()` writes for all 29 workspaces went from
+140,867,524 to 140,739,437 bytes, and the largest increase was that of
+baseball, 313 bytes. What shares a block depends on the order of the objects,
+so they were also written as lists in the order of their names: 151,936,623
+bytes became 151,807,003, and baseball grew by 686. Balanced mode is not
+affected.
 
 ## Mixed blocks after the record and text changes
 
@@ -222,9 +238,10 @@ bytes and about 28 ms either way.
 The history costs a reader at most 2 MiB. The writer has 4 MiB for it, a
 Zstandard context of its own and the marks. Median peak resident sizes in
 MiB of three fresh R processes that write a file in compact mode, including
-the R session and the object, before and after the writer kept its tables:
+the R session and the object, before and after the writer kept its tables
+and made them larger:
 
 | Object | No write | Before | After |
 | --- | ---: | ---: | ---: |
-| Lines of Shakespeare | 90 | 103 | 108 |
-| 100,000 random strings | 134 | 138 | 141 |
+| Lines of Shakespeare | 90 | 104 | 113 |
+| 100,000 random strings | 134 | 138 | 142 |

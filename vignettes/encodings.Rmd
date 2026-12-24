@@ -501,7 +501,8 @@ numeric data came out within 1% of the same size and took two to six
 times as long to write. For blocks with at least 4 KiB of text or
 metadata and at most a quarter of the block occupied by atomic vector
 data, compact mode can also try a **text prefix** at **level 6**
-from up to 2 MiB of the preceding text blocks.
+from up to 2 MiB of the preceding text blocks, with a deeper search and
+larger tables than that level has.
 [The writer](https://github.com/kevinushey/rws/blob/main/src/rws-compress.c)
 skips the independent level 6 trial if the prefix saved at least an
 eighth or string planes or hexadecimal keys saved at least a sixteenth
