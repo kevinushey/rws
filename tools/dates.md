@@ -82,7 +82,7 @@ birth dates seemed likely to suit it.
 |:--|--:|--:|--:|--:|--:|--:|
 | [Olympic athletes](https://github.com/KeithGalli/Olympics-Dataset) | 145,500 | 2,099,130 | 1,957,410 | 6.75% | 185 → 175 | 43 → 41 |
 | [Former members of Congress](https://github.com/unitedstates/congress-legislators) | 12,234 | 325,346 | 309,520 | 4.86% | 39 → 44 | 4 → 5 |
-| [NFL players](https://github.com/nflverse/nflverse-data) | 26,513 | 1,778,922 | 1,739,953 | 2.19% | 311 → 311 | 34 → 33 |
+| [NFL players](https://github.com/nflverse/nflverse-data) | 26,513 | 1,749,787 | 1,710,818 | 2.23% | 325 → 315 | 38 → 38 |
 | [Daily weather in Central Park](https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily) | 57,683 | 274,446 | 269,532 | 1.79% | 342 → 348 | 26 → 26 |
 
 All three tables of people have empty strings among their dates. Without
