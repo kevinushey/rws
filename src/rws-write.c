@@ -2540,11 +2540,42 @@ const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size
   return glm_held(fit, fit->weights.element, fit->weights.data, &fit->weights.place);
 }
 
+/* Whether 'element' is a reference once 'other' has gone out: that is the
+   same object, or goes out with its 'data'. Other ALTREP classes than
+   wrappers can hold the data without writing them. */
+static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
+{
+  return other == element || other == data ||
+    (ALTREP(other) && R_altrep_data1(other) == data && is_wrapper(w, other, TYPEOF(other)));
+}
+
+/* Whether element 'at' of a list goes out as a vector, with its 'data',
+   and not as a reference. Nothing is computed from a reference, or for
+   one. */
+static bool glm_goes_out(rws_writer* w, const SEXP* items, R_xlen_t at, SEXP data)
+{
+  if (fit_written(w, items[at]))
+    return false;
+
+  for (R_xlen_t i = 0; i < at; i++) {
+    if (glm_shares(w, items[i], items[at], data))
+      return false;
+  }
+  return true;
+}
+
 /* Whether element 'at' of a list that is written in 'order' goes out
-   after element 'qr', and before any other element that is the same
-   object or has its 'data': after such a one it is a reference, which
-   takes nothing that the matrix keeps. */
-static bool glm_follows(const SEXP* items, R_xlen_t n, rws_column_order order, R_xlen_t qr, R_xlen_t at, SEXP data)
+   after element 'qr', and before any other element that shares its
+   'data': a reference takes nothing that the matrix keeps. */
+static bool glm_follows(
+  rws_writer* w,
+  const SEXP* items,
+  R_xlen_t n,
+  rws_column_order order,
+  R_xlen_t qr,
+  R_xlen_t at,
+  SEXP data
+)
 {
   bool after = false;
   for (R_xlen_t i = 0; i < n; i++) {
@@ -2552,8 +2583,7 @@ static bool glm_follows(const SEXP* items, R_xlen_t n, rws_column_order order, R
     if (element == at)
       return after;
 
-    SEXP other = items[element];
-    if (other == items[at] || other == data || (ALTREP(other) && R_altrep_data1(other) == data))
+    if (glm_shares(w, items[element], items[at], data))
       return false;
     after = after || element == qr;
   }
@@ -2682,7 +2712,7 @@ static RWS_NOINLINE bool plan_glm(
     }
     SEXP weights = at[WEIGHTS] >= 0 ? items[at[WEIGHTS]] : NULL;
     fit->weights.data = fit_source(w, weights, REALSXP, rows);
-    if (fit->weights.data != NULL && fit->weights.data != eta_data && !fit_written(w, weights)) {
+    if (fit->weights.data != NULL && !fit_written(w, weights)) {
       fit->weights.element = weights;
       fit->weights.place = (rws_fit_place) { 1, { (uint32_t) at[WEIGHTS] } };
       fit->at[RWS_GLM_WEIGHTS] = (unsigned) at[WEIGHTS];
@@ -2691,27 +2721,26 @@ static RWS_NOINLINE bool plan_glm(
       fit->at[RWS_GLM_PRODUCT] = (unsigned) at[ETA];
   }
 
-  /* An element that has gone out is written as a reference, and nothing is
-     computed for it. With an identity link R can have one vector be the
-     linear predictors and the fitted values: the second of the two to go
-     out is then a reference to the first. */
+  /* With an identity link R can have one vector be the linear predictors
+     and the fitted values: the second of the two to go out is then a
+     reference to the first. */
   SEXP response = at[RESPONSE] >= 0 ? items[at[RESPONSE]] : NULL;
   SEXP response_data = fit_source(w, response, REALSXP, rows);
   if (response_data == NULL)
     response_data = fit_source(w, response, INTSXP, rows);
   SEXP fitted = at[FITTED] >= 0 ? items[at[FITTED]] : NULL;
   SEXP fitted_data = fit_source(w, fitted, REALSXP, rows);
-  if (w->handed_over || fitted_data == NULL || fitted_data == eta_data || fit_written(w, fitted))
+  if (w->handed_over || fitted_data == NULL || !glm_goes_out(w, items, at[FITTED], fitted_data))
     fitted = NULL;
   SEXP residuals = at[RESIDUALS] >= 0 ? items[at[RESIDUALS]] : NULL;
   SEXP residuals_data = fit_source(w, residuals, REALSXP, rows);
-  if (w->handed_over || response_data == NULL || residuals_data == NULL || residuals_data == eta_data ||
-      residuals_data == response_data || residuals_data == fitted_data || fit_written(w, residuals))
+  if (w->handed_over || response_data == NULL || residuals_data == NULL ||
+      !glm_goes_out(w, items, at[RESIDUALS], residuals_data))
     residuals = NULL;
 
   /* Each is still to go out, from its own place: see glm_unchanged(). */
   if (fitted != NULL || residuals != NULL) {
-    if (!fit_written(w, eta)) {
+    if (glm_goes_out(w, items, at[ETA], eta_data)) {
       fit->parts[RWS_GLM_ETA] = eta_data;
       fit->elements[RWS_GLM_ETA] = eta;
       fit->places[RWS_GLM_ETA] = (rws_fit_place) { 1, { (uint32_t) at[ETA] } };
@@ -2720,7 +2749,7 @@ static RWS_NOINLINE bool plan_glm(
     }
   }
   if (residuals != NULL) {
-    if (!fit_written(w, response)) {
+    if (glm_goes_out(w, items, at[RESPONSE], response_data)) {
       fit->parts[RWS_GLM_RESPONSE] = response_data;
       fit->elements[RWS_GLM_RESPONSE] = response;
       fit->places[RWS_GLM_RESPONSE] = (rws_fit_place) { 1, { (uint32_t) at[RESPONSE] } };
@@ -2767,10 +2796,10 @@ static RWS_NOINLINE bool plan_glm(
     }
   }
   /* a reader keeps what the QR matrix gives only for a vector to take */
-  if (fit->at[RWS_GLM_PRODUCT] != UINT_MAX && !glm_follows(items, n, *order, at[QR], at[ETA], eta_data))
+  if (fit->at[RWS_GLM_PRODUCT] != UINT_MAX && !glm_follows(w, items, n, *order, at[QR], at[ETA], eta_data))
     fit->at[RWS_GLM_PRODUCT] = UINT_MAX;
   if (fit->at[RWS_GLM_WEIGHTS] != UINT_MAX &&
-      !glm_follows(items, n, *order, at[QR], at[WEIGHTS], fit->weights.data))
+      !glm_follows(w, items, n, *order, at[QR], at[WEIGHTS], fit->weights.data))
     fit->at[RWS_GLM_WEIGHTS] = UINT_MAX;
 
   if (fitted != NULL && written[FITTED] > written[ETA])

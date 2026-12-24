@@ -229,8 +229,9 @@ rather than return it.
 - Before R 4.0 the fitted values and the linear predictors of a fit with
   the identity link are two wrappers of one vector, until something
   copies it, as `summary()` does. The fitted values are written first,
-  and the linear predictors as a reference to them, so no vector is
-  computed in such a fit there. Later versions keep a vector for each.
+  and the linear predictors as a reference to them, so neither they nor
+  the residuals are computed in such a fit there. Later versions keep a
+  vector for each.
 - A QR matrix keeps the product before the writer has compared it with
   the linear predictors. Where another BLAS rounded those otherwise, they
   are written as they are, and the coefficients that the matrix kept for

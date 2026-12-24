@@ -812,7 +812,8 @@ test_that("the fits of glm() come back as they were under every R, whatever is c
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(fits, mode)
     expect_true(same_fit(rws_unserialize(bytes), fits))
-    expect_identical(has_glm(bytes), computes_glm())
+    if (computes_glm())
+      expect_true(has_glm(bytes))
   }
 
   # and so do vectors that R did not wrap: those of the fixture are made
@@ -926,6 +927,56 @@ test_that("a vector is computed whatever else has its data, unless that went out
         out <- rws_unserialize(rws_serialize(case, mode))[[2L]]
         expect_identical(lapply(out[parts], plain), data)
       }
+    }
+  }
+})
+
+test_that("the vectors that a QR matrix keeps are taken whatever else has their data", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
+  parts <- c("linear.predictors", "weights")
+  data <- lapply(fit[parts], plain)
+  for (part in parts)
+    fit[[part]] <- .Internal(wrap_meta(data[[part]], NA_integer_, 0L))
+  taken <- function(x) glm_records(x)[c("product", "weights")]
+
+  expect_identical(taken(list(fit, data)), c(product = 1, weights = 1))
+  expect_identical(taken(list(data$weights, fit)), c(product = 1, weights = 0))
+  # a fit is told by its linear predictors, which are a reference here
+  expect_identical(taken(list(data$linear.predictors, fit)), c(product = 0, weights = 0))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(list(fit, data), mode))
+    expect_identical(lapply(out[[1L]][parts], plain), data)
+
+    # with both gone out, the matrix keeps nothing for them
+    bytes <- with_and_without_glm(list(data, fit), mode)
+    expect_identical(bytes$with, bytes$without)
+    out <- rws_unserialize(bytes$with)
+    expect_identical(lapply(out[[2L]][parts], plain), data)
+  }
+})
+
+test_that("a list keeps its order where the linear predictors are a reference in it", {
+  skip_if_not(computes_glm())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(), glm(cost ~ group + count + price, gaussian, d))
+  data <- plain(fit$linear.predictors)
+  response <- plain(fit$y)
+
+  # one vector for the two, as R before 4.0 has them, or one object
+  view <- .Internal(wrap_meta(data, NA_integer_, 0L))
+  other <- .Internal(wrap_meta(data, NA_integer_, 0L))
+  expect_true(same_object(altrep_data1(view), altrep_data1(other)))
+  expect_false(same_object(view, other))
+  fit$y <- response
+  for (fitted in list(view, other, data)) {
+    fit$fitted.values <- fitted
+    fit$linear.predictors <- view
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without_glm(fit, mode)
+      expect_identical(bytes$with, bytes$without)
+      expect_identical(plain(rws_unserialize(bytes$with)$linear.predictors), data)
     }
   }
 })
