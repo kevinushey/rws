@@ -126,7 +126,10 @@ In place of the vector's length, the writer emits the varint
 `UINT64_MAX - 10`, then:
 
 - the rows and columns, as varints;
-- a flags byte: 1 if a step is fused, 2 if rows have scales;
+- a flags byte: 1 if a step is fused, 2 if rows have scales, and under
+  feature bit 52 two more for the matrix of a `glm()` fit: 4 if a
+  multiplier for each column follows the scales, and 8 if a reader
+  keeps the scales ([glm-vectors.md](glm-vectors.md#stream-layout));
 - a byte for each column: 0 if it is written as it is, 1 if replayed;
 - the first p rows, as p × p doubles in column order;
 - the scalars of each replayed column k, k of them;

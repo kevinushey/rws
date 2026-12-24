@@ -37,7 +37,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
   }
   expect_identical(covered, known)
   # the bits between are held for encodings still under review
-  expect_identical(sort(unname(feature_bits)), c(0:51, 55L, 58L))
+  expect_identical(sort(unname(feature_bits)), c(0:52, 55L, 58L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
@@ -614,6 +614,77 @@ test_that("a processor without FMA instructions reads a fit whose steps were fus
   # where fma() rounds twice, what was fused is refused, and with it the file
   scope_fused_steps("rounds_twice")
   expect_error(rws_read(fixture_path("fit")), "cannot be read exactly")
+})
+
+# What a reader makes of the glm fixture: the fits of fixture_glm() to the
+# bit, and the two that glm.fit() computed where the fixture was written,
+# whose four vectors are 'near', this platform's, to within what a BLAS
+# and a C library round otherwise.
+expect_glm_fixture <- function(out, expected, near) {
+  expect_identical(names(out), c(names(expected), names(near)))
+  expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
+
+  elements <- c("linear.predictors", "weights", "fitted.values", "residuals")
+  checksums <- list(
+    logit = c(
+      "896a38f6040028cf257cf40eef314e11", "abd0509da5af670903d065d825944f7f",
+      "7b7d732752f3e326f959550954bfec0c", "10a146189e6652c4c239aa8a5c6d6f80"
+    ),
+    counts = c(
+      "2b4e575eb39463b91abfea368a970d8a", "f1679520944319d4503a0bb952bbc4b5",
+      "f975115a09f0c8e7390a37d7c5784512", "977f76d54e6eb3f18fa5960aef77e23e"
+    )
+  )
+  scratch <- tempfile()
+  for (name in names(near)) {
+    fit <- out[[name]]
+    expect_identical(names(fit), names(near[[name]]))
+    expect_identical(fit$y, near[[name]]$y)
+    for (i in seq_along(elements)) {
+      writeBin(as.vector(fit[[elements[i]]]), scratch)
+      expect_identical(unname(tools::md5sum(scratch)), checksums[[name]][i])
+      theirs <- near[[name]][[elements[i]]]
+      expect_lt(max(abs(fit[[elements[i]]] - theirs) / (1 + abs(theirs))), 1e-6)
+    }
+  }
+  unlink(scratch)
+}
+
+test_that("the vectors of glm() fits require exact arithmetic", {
+  skip_if(computes_glm() && replays_qr())
+  expect_error(rws_read(fixture_path("glm")), "cannot be read exactly")
+})
+
+test_that("four vectors of glm() fits are computed from the rest of each fit", {
+  skip_if_not(computes_glm() && replays_qr())
+  file <- fixture_path("glm")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_true(has_feature(bytes, "glm"))
+  expect_true(has_feature(bytes, "qr"))
+  expect_true(has_feature(bytes, "column_order"))
+
+  # the first replayed matrix keeps something for a vector of its fit
+  expect_error(rws_unserialize(redigest(set_features(bytes, "glm", value = FALSE))), "invalid QR matrix flags")
+
+  expected <- fixture_glm()
+  near <- fixture_glm_native()
+  expect_identical(typeof(near$counts$y), "integer")
+  for (out in read_fixture("glm"))
+    expect_glm_fixture(out, expected, near)
+})
+
+test_that("a processor without FMA instructions reads the vectors of glm() fits", {
+  skip_if_not(packs_decimals())
+  expected <- fixture_glm()
+  near <- fixture_glm_native()
+  scope_fused_steps("without_fma")
+  for (out in read_fixture("glm"))
+    expect_glm_fixture(out, expected, near)
+
+  # where fma() rounds twice, the exponential is not the one that the
+  # vectors were written against, and the file is refused
+  scope_fused_steps("rounds_twice")
+  expect_error(rws_read(fixture_path("glm")), "cannot be read exactly")
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {

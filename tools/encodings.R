@@ -338,6 +338,16 @@ inputs$model <- c(
   list(y = response)
 )
 
+# What a fit of glm() to those predictors keeps for each observation,
+# with what the four vectors follow from. Its family and its terms are
+# closures and environments, which are left out.
+set.seed(643)
+late <- as.double(runif(50000) < plogis(visits / 30 + price / 80 - 0.6))
+inputs$glm <- unclass(glm(late ~ group + visits + price, binomial))[c(
+  "coefficients", "residuals", "fitted.values", "effects", "R", "rank", "qr", "linear.predictors", "deviance",
+  "aic", "null.deviance", "iter", "weights", "prior.weights", "df.residual", "df.null", "y", "converged", "boundary"
+)]
+
 set.seed(374)
 dose <- sample(1:3000 / 10, 100000, replace = TRUE)
 inputs$fitted <- unname(fitted(lm(log(dose) + rnorm(length(dose)) ~ log(dose))))
@@ -558,6 +568,7 @@ cases <- list(
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
   case("replayed fit vectors", "compact", "model", "RWS_FIT"),
+  case("computed vectors of glm fits", "compact", "glm", "RWS_GLM"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),

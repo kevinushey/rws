@@ -1,4 +1,5 @@
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 
 #include "rws-internal.h"
@@ -14,6 +15,7 @@ static bool write_value(rws_writer* w, SEXP x, bool force_shared, uintptr_t name
 static bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name);
 static bool fit_unchanged(rws_writer* w, const rws_fit* fit, SEXP x);
 static void fit_went_out(rws_writer* w, SEXP x, const void* data, size_t size);
+static bool glm_unchanged(rws_writer* w, const rws_glm* fit);
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   return write_value(w, x, force_shared, 0);
@@ -467,6 +469,7 @@ typedef struct atomic_vector {
   uint32_t rows;
   const rws_fit* fit; /* the list that this is the effects or the residuals of, or NULL */
   bool residuals;
+  rws_glm* glm;       /* the list that this is a vector to compute of, or NULL */
 } atomic_vector;
 
 /* QR and context trials keep their plans in the writer while a dictionary
@@ -495,6 +498,9 @@ static rws_layout plan_literal(
     if (rws_payload_cost(w, data, v->size, width, replay) > replay)
       return RWS_LAYOUT_FIT;
   }
+
+  if (v->glm != NULL && rws_plan_glm(w, v->glm, data, n) != SIZE_MAX)
+    return RWS_LAYOUT_GLM;
 
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
@@ -562,6 +568,9 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
   case RWS_LAYOUT_FIT:
     rws_write_fit(w, v->fit, v->residuals, v->data, v->n);
     break;
+  case RWS_LAYOUT_GLM:
+    rws_write_glm(w, v->glm, v->data, v->n);
+    break;
   case RWS_LAYOUT_MASK:
     rws_write_masked(w, v->data, v->width, plan.mask);
     break;
@@ -586,7 +595,9 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
 
 /*
  * The effects and the residuals of a fit are replayed from other vectors
- * (see plan_fit()), which a reader has as they went out. One that went
+ * (see plan_fit()), and the fitted values and the residuals of a glm() fit
+ * are computed from others (see plan_glm()), which a reader has as they
+ * went out. One that went
  * out before the fit is reached can have been changed since, by R code
  * that ran in between. So each one that has an id is kept as it goes out,
  * and the next callback takes the hash of what it has, which is what it
@@ -669,6 +680,13 @@ static bool write_atomic(
     note_fit_source(w, x, data, size);
   if (w->fit != NULL)
     fit_went_out(w, x, data, size);
+  /* what a reader will have at the place that a glm vector names: these
+     bytes, and nothing runs before they are written */
+  rws_glm* sender = w->glm;
+  if (sender != NULL && sender->sending >= 0 && sender->elements[sender->sending] == x) {
+    sender->sent[sender->sending] = rws_hash_bytes(data, size);
+    sender->went |= 1u << sender->sending;
+  }
   bool literal = !track_payload || !payload_reference(w, kind, data, size, rows, &hash);
   if (literal) {
     begin_literal(w, kind, (size_t) n, track_payload);
@@ -700,12 +718,16 @@ static bool write_atomic(
       if (selects && size <= RWS_DERIVED_BUDGET)
         w->histories.row_maps = true;
       selects = selects && (w->histories.row_maps || w->histories.derive);
-      atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false };
+      atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false, NULL };
       rws_fit* fit = w->fit;
       if (fit != NULL && fit->writing == x && elements == x && fit_unchanged(w, fit, x)) {
         vector.fit = fit;
         vector.residuals = x == fit->residuals;
       }
+      /* such a vector can be inside a wrapper: see plan_glm() */
+      rws_glm* glm = w->glm;
+      if (glm != NULL && glm->writing == x && kind == RWS_REAL && glm_unchanged(w, glm))
+        vector.glm = glm;
       write_literal(w, &vector, column, selects, tables);
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
@@ -1960,6 +1982,22 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, b
 static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type);
 static bool plain_wrapper(SEXP x);
 
+/* The vector that holds the elements of 'x' as they are written: 'x', or
+   the vector inside a wrapper that knows nothing about it, which is
+   written as that vector. NULL for any other ALTREP object. Asking such a
+   wrapper for its data would make it copy what it shares, as of R 4.6.2.
+   Nothing here runs package code. */
+static SEXP plain_elements(rws_writer* w, SEXP x)
+{
+  if (!ALTREP(x))
+    return x;
+
+  /* before is_wrapper(), which would ready the writer for package code */
+  if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
+    return NULL;
+  return R_altrep_data1(x);
+}
+
 /* The vector that holds the bytes of a column of a table, if the column
    can take part in row maps: the column, or the vector inside a wrapper
    that write_held() writes as that vector. Asking such a wrapper for its
@@ -1969,13 +2007,9 @@ static bool plain_wrapper(SEXP x);
    frame. Nothing here runs package code. */
 SEXP rws_row_column(rws_writer* w, SEXP x)
 {
-  SEXP elements = x;
-  if (ALTREP(x)) {
-    /* before is_wrapper(), which would ready the writer for package code */
-    if (ALTREP(R_altrep_data1(x)) || !is_wrapper(w, x, TYPEOF(x)) || !plain_wrapper(x))
-      return NULL;
-    elements = R_altrep_data1(x);
-  }
+  SEXP elements = plain_elements(w, x);
+  if (elements == NULL)
+    return NULL;
 
   bool numeric = TYPEOF(elements) == INTSXP || TYPEOF(elements) == REALSXP;
   return numeric && rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL ? elements : NULL;
@@ -2565,6 +2599,366 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
   return true;
 }
 
+/* ---- glm fits ---- */
+
+/* A fit has at least the elements that glm.fit() returns, and a reader
+   takes another order for no more than 256. */
+#define GLM_MIN_ELEMENTS 16
+#define GLM_MAX_ELEMENTS 256
+
+/* The element of the list that a place leads to, or NULL if the lists on
+   the way are no longer what they were. */
+static SEXP glm_element(SEXP list, const rws_fit_place* place)
+{
+  SEXP x = list;
+  for (unsigned i = 0; i < place->depth; i++) {
+    if (TYPEOF(x) != VECSXP || ALTREP(x) || (R_xlen_t) place->at[i] >= XLENGTH(x))
+      return NULL;
+    x = VECTOR_ELT(x, (R_xlen_t) place->at[i]);
+  }
+  return x;
+}
+
+/* The data of an element that 'fit' found at 'place', if its list still
+   has the element there, with the vector that had its data: C code that
+   ran at a look for an interrupt can have put another in its place, and
+   nothing else then keeps the vector. */
+static const void* glm_held(const rws_glm* fit, SEXP element, SEXP data, const rws_fit_place* place)
+{
+  if (element == NULL || glm_element(fit->list, place) != element)
+    return NULL;
+  if (element != data && R_altrep_data1(element) != data)
+    return NULL;
+  return DATAPTR_RO(data);
+}
+
+/*
+ * Whether a reader has what the element that the list of 'fit' is writing
+ * is computed from as it is here. The linear predictors and the weights
+ * are computed from what the stream holds of a QR matrix, whatever has
+ * run. The fitted values and the residuals are computed from vectors that
+ * a reader has in memory, at places in the list.
+ *
+ * A reader has at a place the bytes that went out of it, and write_atomic()
+ * took their hash as they did. So a vector counts only if its bytes went
+ * out of its own place, and it has those bytes now. R code that ran in
+ * between can have changed it, or put another in its place for a while:
+ * then nothing went out of the place, or the hash differs. One that was
+ * written before its place was reached goes out of it as a reference, and
+ * is not computed from, whatever a reader makes of the reference.
+ *
+ * A reader computes from what it has read, which other code can reach
+ * once the reader hands that code something: see fit_unchanged().
+ */
+static bool glm_unchanged(rws_writer* w, const rws_glm* fit)
+{
+  if (fit->kind < RWS_GLM_FITTED)
+    return true;
+  if (w->handed_over)
+    return false;
+
+  int parts = fit->kind == RWS_GLM_RESIDUALS ? RWS_GLM_PARTS : RWS_GLM_ETA + 1;
+  for (int part = 0; part < parts; part++) {
+    SEXP source = fit->parts[part];
+    if (source == NULL || !(fit->went & (1u << part)))
+      return false;
+
+    /* still in the list, which is what holds it */
+    if (glm_held(fit, fit->elements[part], source, &fit->places[part]) == NULL)
+      return false;
+    if (fit_hash(source) != fit->sent[part])
+      return false;
+  }
+  return true;
+}
+
+bool rws_glm_multipliers(rws_writer* w, const double* qr, size_t rows, size_t columns, double* out)
+{
+  const rws_glm* fit = w->glm;
+  if (fit == NULL || fit->qr != qr || fit->rows != rows || fit->columns != columns ||
+      fit->at[RWS_GLM_PRODUCT] == UINT_MAX)
+    return false;
+
+  const double* coefficients = glm_held(fit, fit->coefficients.element, fit->coefficients.data, &fit->coefficients.place);
+  const int* pivot = glm_held(fit, fit->pivot.element, fit->pivot.data, &fit->pivot.place);
+  if (coefficients == NULL || pivot == NULL)
+    return false;
+
+  /* glm.fit() multiplies by zero where a coefficient is NA */
+  for (size_t k = 0; k < columns; k++) {
+    int column = pivot[k];
+    if (column < 1 || (size_t) column > columns)
+      return false;
+
+    double coefficient = coefficients[column - 1];
+    if (isinf(coefficient))
+      return false;
+    out[k] = isnan(coefficient) ? 0 : coefficient;
+  }
+  return true;
+}
+
+const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size_t columns)
+{
+  const rws_glm* fit = w->glm;
+  if (fit == NULL || fit->qr != qr || fit->rows != rows || fit->columns != columns ||
+      fit->at[RWS_GLM_WEIGHTS] == UINT_MAX)
+    return NULL;
+  return glm_held(fit, fit->weights.element, fit->weights.data, &fit->weights.place);
+}
+
+/* Whether 'element' of a fit, with its data in 'data', is still to go out
+   as a vector: one that has gone out, or whose data has, is written as a
+   reference, and nothing is computed for it. */
+static bool glm_to_write(rws_writer* w, SEXP element, SEXP data)
+{
+  return !fit_written(w, element) && (element == data || !fit_written(w, data));
+}
+
+/* Whether element 'at' of a list that is written in 'order' goes out
+   after element 'qr', and before any other element that is the same
+   object or has its 'data': after such a one it is a reference, which
+   takes nothing that the matrix keeps. */
+static bool glm_follows(const SEXP* items, R_xlen_t n, rws_column_order order, R_xlen_t qr, R_xlen_t at, SEXP data)
+{
+  bool after = false;
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t element = rws_column_at(order, i);
+    if (element == at)
+      return after;
+
+    SEXP other = items[element];
+    if (other == items[at] || other == data || (ALTREP(other) && R_altrep_data1(other) == data))
+      return false;
+    after = after || element == qr;
+  }
+  return false;
+}
+
+/* The QR matrix of a fit and what it was pivoted by, from its 'qr', which
+   is element 'at' of its list. */
+static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
+{
+  SEXP names = has_class_wrapper(w, qr, true) ? NULL : fit_names(qr);
+  R_xlen_t at_matrix = names != NULL ? fit_position(names, "qr") : -1;
+  if (at_matrix < 0)
+    return;
+
+  /* lm.fit() names the columns of a pivoted matrix, which wraps it */
+  SEXP matrix = VECTOR_ELT(qr, at_matrix);
+  SEXP inside = TYPEOF(matrix) == REALSXP ? plain_elements(w, matrix) : NULL;
+  SEXP dim = inside != NULL ? rws_map_attributes(matrix, find_attribute, R_DimSymbol) : NULL;
+  if (!readable_dim(dim) || XLENGTH(dim) != 2)
+    return;
+
+  /* Rows of no weight are not in the QR matrix, which is then the matrix
+     of other rows than the vectors have. */
+  int rows = INTEGER_ELT(dim, 0), columns = INTEGER_ELT(dim, 1);
+  if (columns < 1 || rows <= columns || (size_t) rows != fit->rows || (R_xlen_t) rows * columns != XLENGTH(inside))
+    return;
+
+  fit->qr = DATAPTR_RO(inside);
+  fit->columns = (size_t) columns;
+  R_xlen_t at_pivot = fit_position(names, "pivot");
+  SEXP pivot = at_pivot >= 0 ? VECTOR_ELT(qr, at_pivot) : NULL;
+  fit->pivot.data = fit_source(w, pivot, INTSXP, fit->columns);
+  if (fit->pivot.data != NULL) {
+    fit->pivot.element = pivot;
+    fit->pivot.place = (rws_fit_place) { 2, { (uint32_t) at, (uint32_t) at_pivot } };
+  }
+}
+
+/*
+ * Whether the list 'x' holds a fit as glm() returns one, some of whose
+ * vectors follow from its other elements (see rws-glm.c): then 'fit' has
+ * what writes them. The linear predictors and the weights follow from
+ * what the QR matrix keeps as it is replayed, and come after it in the
+ * list. The fitted values and the residuals follow from the linear
+ * predictors and the response, which a reader has to have read: in a fit
+ * they come before those, so unless 'order' is taken already it puts them
+ * behind, where another order is allowed. One that comes before what it
+ * follows from in the order that the list is written in is written as it
+ * is. The elements are found by name, and nothing is asked of the class.
+ * R wraps a vector of a fit that it names while something else refers to
+ * it, as the response often is, so each is taken as fit_source() takes a
+ * vector, whether it is computed or computed from.
+ * Out of line, to keep it out of the way of every other list.
+ */
+static RWS_NOINLINE bool plan_glm(
+  rws_writer* w,
+  SEXP x,
+  const SEXP* items,
+  R_xlen_t n,
+  rws_glm* fit,
+  rws_column_order* order
+) {
+  SEXP names = fit_names(x);
+  if (names == NULL)
+    return false;
+
+  /* Every named list of this size comes here, and parsed JSON is made of
+     them: all but a fit are turned away by the string of a name, as
+     plan_fit() turns them away. */
+  if (w->glm_eta_name == NULL)
+    w->glm_eta_name = PRINTNAME(Rf_install("linear.predictors"));
+  const SEXP* strings = STRING_PTR_RO(names);
+  R_xlen_t named_eta = 0;
+  while (named_eta < n && strings[named_eta] != w->glm_eta_name)
+    named_eta++;
+  if (named_eta == n)
+    return false;
+
+  /* A data frame is no fit, whatever its columns are called, and its
+     columns are planned in the order that they have. */
+  if (is_table(x))
+    return false;
+
+  enum { QR, COEFFICIENTS, ETA, WEIGHTS, FITTED, RESIDUALS, RESPONSE, OFFSET, ELEMENTS };
+  static const char* const element_names[ELEMENTS] = {
+    "qr", "coefficients", "linear.predictors", "weights", "fitted.values", "residuals", "y", "offset"
+  };
+  R_xlen_t at[ELEMENTS];
+  for (int element = 0; element < ELEMENTS; element++)
+    at[element] = -1;
+  for (R_xlen_t i = 0; i < n; i++) {
+    const char* name = CHAR(STRING_ELT(names, i));
+    for (int element = 0; element < ELEMENTS; element++) {
+      if (strcmp(name, element_names[element]) == 0)
+        at[element] = i;
+    }
+  }
+  if (at[ETA] < 0)
+    return false;
+
+  /* asked of the few lists that have the name */
+  SEXP eta = items[at[ETA]];
+  SEXP inside = TYPEOF(eta) == REALSXP ? plain_elements(w, eta) : NULL;
+  size_t rows = inside != NULL ? (size_t) XLENGTH(inside) : 0;
+  SEXP eta_data = rows >= FIT_MIN_ROWS && !has_class_wrapper(w, x, true) ? fit_source(w, eta, REALSXP, rows) : NULL;
+  if (eta_data == NULL)
+    return false;
+
+  memset(fit, 0, sizeof(*fit));
+  fit->list = x;
+  fit->rows = rows;
+  fit->sending = -1;
+  for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++)
+    fit->at[kind] = UINT_MAX;
+
+  if (at[QR] >= 0)
+    glm_qr(w, items[at[QR]], at[QR], fit);
+  fit->offset = at[OFFSET] >= 0 && items[at[OFFSET]] != R_NilValue;
+  if (fit->qr != NULL) {
+    SEXP coefficients = at[COEFFICIENTS] >= 0 ? items[at[COEFFICIENTS]] : NULL;
+    fit->coefficients.data = fit_source(w, coefficients, REALSXP, fit->columns);
+    if (fit->coefficients.data != NULL) {
+      fit->coefficients.element = coefficients;
+      fit->coefficients.place = (rws_fit_place) { 1, { (uint32_t) at[COEFFICIENTS] } };
+    }
+    SEXP weights = at[WEIGHTS] >= 0 && items[at[WEIGHTS]] != eta ? items[at[WEIGHTS]] : NULL;
+    fit->weights.data = fit_source(w, weights, REALSXP, rows);
+    if (fit->weights.data != NULL && glm_to_write(w, weights, fit->weights.data)) {
+      fit->weights.element = weights;
+      fit->weights.place = (rws_fit_place) { 1, { (uint32_t) at[WEIGHTS] } };
+      fit->at[RWS_GLM_WEIGHTS] = (unsigned) at[WEIGHTS];
+    }
+    if (fit->coefficients.data != NULL && fit->pivot.data != NULL && !fit->offset && glm_to_write(w, eta, eta_data))
+      fit->at[RWS_GLM_PRODUCT] = (unsigned) at[ETA];
+  }
+
+  /* With an identity link R can have one vector be the linear predictors
+     and the fitted values: the second of the two to go out is then a
+     reference to the first. */
+  SEXP response = at[RESPONSE] >= 0 ? items[at[RESPONSE]] : NULL;
+  SEXP response_data = fit_source(w, response, REALSXP, rows);
+  if (response_data == NULL)
+    response_data = fit_source(w, response, INTSXP, rows);
+  SEXP fitted = at[FITTED] >= 0 ? items[at[FITTED]] : NULL;
+  SEXP fitted_data = fit_source(w, fitted, REALSXP, rows);
+  if (w->handed_over || fitted == eta || fitted_data == NULL || !glm_to_write(w, fitted, fitted_data))
+    fitted = NULL;
+  SEXP residuals = at[RESIDUALS] >= 0 ? items[at[RESIDUALS]] : NULL;
+  SEXP residuals_data = fit_source(w, residuals, REALSXP, rows);
+  if (w->handed_over || response_data == NULL || residuals == eta || residuals == response || residuals == fitted ||
+      residuals_data == NULL || !glm_to_write(w, residuals, residuals_data))
+    residuals = NULL;
+
+  /* Each is still to go out, from its own place: see glm_unchanged(). */
+  if (fitted != NULL || residuals != NULL) {
+    if (glm_to_write(w, eta, eta_data)) {
+      fit->parts[RWS_GLM_ETA] = eta_data;
+      fit->elements[RWS_GLM_ETA] = eta;
+      fit->places[RWS_GLM_ETA] = (rws_fit_place) { 1, { (uint32_t) at[ETA] } };
+    } else {
+      fitted = residuals = NULL;
+    }
+  }
+  if (residuals != NULL) {
+    if (glm_to_write(w, response, response_data)) {
+      fit->parts[RWS_GLM_RESPONSE] = response_data;
+      fit->elements[RWS_GLM_RESPONSE] = response;
+      fit->places[RWS_GLM_RESPONSE] = (rws_fit_place) { 1, { (uint32_t) at[RESPONSE] } };
+    } else {
+      residuals = NULL;
+    }
+  }
+
+  /* Not with a link function that a reader does not have, for which the
+     order of the list is then left as it is. */
+  if (fitted != NULL && !rws_glm_has_link(fit, false, DATAPTR_RO(fitted_data)))
+    fitted = NULL;
+  if (residuals != NULL && !rws_glm_has_link(fit, true, DATAPTR_RO(residuals_data)))
+    residuals = NULL;
+
+  /* In a fit the two are next to one another, ahead of what they are
+     computed from: the elements from the first of them to the last are
+     moved behind the last of that, unless some of it is among them. */
+  R_xlen_t sources = residuals != NULL && at[RESPONSE] > at[ETA] ? at[RESPONSE] : at[ETA];
+  bool fitted_early = fitted != NULL && at[FITTED] < at[ETA];
+  bool residuals_early = residuals != NULL && at[RESIDUALS] < sources;
+  if (fitted_early || residuals_early) {
+    R_xlen_t first = n, middle = 0;
+    if (fitted_early) {
+      first = at[FITTED];
+      middle = at[FITTED] + 1;
+    }
+    if (residuals_early) {
+      first = at[RESIDUALS] < first ? at[RESIDUALS] : first;
+      middle = at[RESIDUALS] + 1 > middle ? at[RESIDUALS] + 1 : middle;
+    }
+    R_xlen_t end = (residuals_early ? sources : at[ETA]) + 1;
+    if (at[ETA] >= middle && (!residuals_early || at[RESPONSE] >= middle))
+      *order = (rws_column_order) { (unsigned) first, (unsigned) middle, (unsigned) end };
+  }
+
+  /* where each element comes in the order that the list is written in */
+  R_xlen_t written[ELEMENTS] = { 0 };
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t element = rws_column_at(*order, i);
+    for (int e = 0; e < ELEMENTS; e++) {
+      if (at[e] == element)
+        written[e] = i;
+    }
+  }
+  /* a reader keeps what the QR matrix gives only for a vector to take */
+  if (fit->at[RWS_GLM_PRODUCT] != UINT_MAX && !glm_follows(items, n, *order, at[QR], at[ETA], eta_data))
+    fit->at[RWS_GLM_PRODUCT] = UINT_MAX;
+  if (fit->at[RWS_GLM_WEIGHTS] != UINT_MAX &&
+      !glm_follows(items, n, *order, at[QR], at[WEIGHTS], fit->weights.data))
+    fit->at[RWS_GLM_WEIGHTS] = UINT_MAX;
+
+  if (fitted != NULL && written[FITTED] > written[ETA])
+    fit->at[RWS_GLM_FITTED] = (unsigned) at[FITTED];
+  if (residuals != NULL && written[RESIDUALS] > written[ETA] && written[RESIDUALS] > written[RESPONSE])
+    fit->at[RWS_GLM_RESIDUALS] = (unsigned) at[RESIDUALS];
+
+  for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++) {
+    if (fit->at[kind] != UINT_MAX)
+      return true;
+  }
+  return false;
+}
+
 static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
 
 /* 'elements' as for write_atomic() */
@@ -2615,6 +3009,17 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->fit = &fit;
   }
 
+  /* A list that plan_fit() took is that one's alone: its vectors follow
+     from elements in the order that it chose, or left. */
+  rws_glm glm;
+  bool computed = !table && !fitted && w->policy.try_glm && !w->in_data_table && elements == x && !ALTREP(x) &&
+    tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
+    plan_glm(w, x, items, n, &glm, &order);
+  if (computed) {
+    glm.outer = w->glm;
+    w->glm = &glm;
+  }
+
   if (order.end) {
     w->versions |= RWS_VERSION_COLUMN_ORDER;
     rws_put_varint(w, RWS_COLUMN_ORDER_MARKER);
@@ -2661,6 +3066,20 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       SEXP planned = i == fit.effects_at ? fit.effects : i == fit.residuals_at ? fit.residuals : NULL;
       fit.writing = items[i] == planned ? planned : NULL;
     }
+    if (computed) {
+      glm.writing = NULL;
+      for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++) {
+        if (glm.at[kind] == (unsigned) i) {
+          glm.writing = items[i];
+          glm.kind = kind;
+        }
+      }
+      glm.sending = -1;
+      for (int part = 0; part < RWS_GLM_PARTS; part++) {
+        if (glm.parts[part] != NULL && glm.places[part].at[0] == (uint32_t) i && items[i] == glm.elements[part])
+          glm.sending = part;
+      }
+    }
     looked_up = write_value(w, items[i], filling.ids, name);
   }
   w->filling = filling.previous;
@@ -2669,6 +3088,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->fit = fit.outer;
     w->n_fit_scalars = fit.scalars;
   }
+  if (computed)
+    w->glm = glm.outer;
 
   if (names != NULL) {
     rws_end_plan(w->histories.derived);
@@ -4116,7 +4537,7 @@ static void write_native(rws_writer* w, SEXP x)
      and before any such code runs here, which can change what 'x' leads
      to: R's serialization runs it, and so does writing what that found. */
   bool reads_altrep = false;
-  if (w->policy.try_fit && !w->handed_over) {
+  if ((w->policy.try_fit || w->policy.try_glm) && !w->handed_over) {
     /* what R is given to write: a stand-in is in place of what the
        writer writes itself, which is asked about when it is written */
     int budget = RWS_NATIVE_WALK;

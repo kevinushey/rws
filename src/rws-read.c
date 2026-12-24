@@ -886,6 +886,11 @@ static uint64_t read_atomic_shape(
         rws_corrupt("invalid fit vector");
       return n;
     }
+  case RWS_GLM_MARKER:
+    if (kind != RWS_REAL)
+      rws_corrupt("invalid glm vector");
+    shape->layout = RWS_LAYOUT_GLM;
+    return rws_glm_shape(r);
   case RWS_PAYLOAD_MARKER:
   case RWS_TRANSPOSE_MARKER: {
     const rws_payloads* cache = &r->histories.payloads;
@@ -953,6 +958,9 @@ static void read_atomic_data(
     break;
   case RWS_LAYOUT_FIT:
     rws_read_fit(r, data, n);
+    break;
+  case RWS_LAYOUT_GLM:
+    rws_read_glm(r, data, n);
     break;
   case RWS_LAYOUT_WIDE:
     rws_read_wide(r, data, n, width, shape->rows);

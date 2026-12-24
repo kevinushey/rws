@@ -115,6 +115,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
 | Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51 |
+| Computed vectors of glm fits | — | opt-in | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
 
@@ -131,18 +132,25 @@ A few switches depend on others.
   keeps the one-column eligibility checks and the sample of 32 distinct
   values used to estimate overlap.
 - `RWS_RECORDS=0` turns off both records and adjacent columns.
+- Computed vectors of glm fits take the linear predictors and the
+  weights from a replayed QR matrix, so `RWS_QR=0` leaves those two as
+  they are. The fitted values and the residuals need the list of the
+  fit in another order, which `RWS_GLM=0` keeps as it is.
+  `RWS_COLUMN_ORDER=0` is for the columns of data frames, and does not.
+  Balanced mode computes all four with `RWS_GLM=1`.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
   `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
-  data frame. The elements of a fit are reordered by `RWS_FIT` alone.
+  data frame. The elements of a fit are reordered by `RWS_FIT` and
+  `RWS_GLM` alone.
 - `RWS_DERIVED=0` disables differences, missing terms and scattered
   changes. `RWS_MISSING_TERMS=0` disables just missing terms.
   `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1`
   keeps the sample and the balanced mode size estimate.
 
 A build without exact IEEE 754 double division skips decimal
-prediction, the grid, per-element scales, replayed QR matrices and
-replayed fit vectors.
+prediction, the grid, per-element scales, replayed QR matrices,
+replayed fit vectors and computed vectors of glm fits.
 
 ## What each encoding saved
 
@@ -392,7 +400,7 @@ to which an adaptive model of counts gives fewer bits the likelier it
 is. The reader keeps the same counts as it goes, so nothing of the
 model is written. It suits columns of 1,024 to 2,097,152 rows: logical,
 integer and double columns of up to a quarter as many distinct values
-as rows, and character columns that take a local dictionary or have up
+as rows (three quarters from 16,384 rows on), and character columns that take a local dictionary or have up
 to a quarter as many labels as rows. The reader decodes a row at a
 time, so a file that uses them loads more slowly. On the clinical trial
 tables of the benchmark, the file went from 1.77 MB to 0.78 MB, and
@@ -414,9 +422,9 @@ and delay. A sample can also suggest bringing related columns closer
 together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
 on disk. That is the order of the columns of a data frame. Replayed fit
-vectors write the elements of a fit in another order with the same
-marker, whatever these two settings are, and `RWS_FIT=0` keeps the fit
-in its own order.
+vectors and computed vectors of glm fits write the elements of a fit in
+another order with the same marker, whatever these two settings are,
+and `RWS_FIT=0` and `RWS_GLM=0` keep the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
@@ -574,6 +582,19 @@ from 8.1 MB to 2.7 MB. Where OpenBLAS or Accelerate computed the fit,
 only the effects are replayed
 ([fit-replay.md](https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md)).
 
+**Computed vectors of glm fits** store four vectors of a `glm()` fit,
+each with a double for every observation, as what follows from the rest
+of the fit. The linear predictors are the model matrix times the
+coefficients, and the weights are the squares of what each row was
+multiplied by: a replayed QR matrix has both. The fitted values and the
+residuals are functions of the linear predictors and the response,
+through the identity, log, logit or inverse link. The reader computes
+the exponential with correctly rounded code of its own, since the C
+library's differs in the last bit from one platform to the next, and
+the few elements where the writer's R got another double are stored.
+A hash of each vector follows it, as for the QR matrix
+([glm-vectors.md](https://github.com/kevinushey/rws/blob/main/tools/glm-vectors.md)).
+
 ## Measuring an encoding on your own data
 
 The writer reads the switches at the start of each write. This helper
@@ -669,6 +690,7 @@ which we haven't found a paper to cite.
 | Matrix row dictionary | Coding correlated columns together (Raman and Swart 2006) |
 | Replayed QR matrices | The Householder factorization of LINPACK (Dongarra et al. 1979), which R's `dqrdc2` adapts, run again from its input |
 | Replayed fit vectors | LINPACK's `dqrsl` (Dongarra et al. 1979), which applies that factorization to a response, run again from its input |
+| Computed vectors of glm fits | The last steps of iteratively reweighted least squares, as R's `glm.fit()` takes them, run again from the fit; correctly rounded elementary functions (Sibidanov, Zimmermann and Glondu 2022) |
 | Records | Splitting nested records into columns (Melnik et al. 2010) |
 | Adjacent columns | Horizontal differencing in [TIFF 6.0, §14](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf#page=64) and [Polypress column groups](https://github.com/potJim80/PolyPressApp/blob/372a9de792284d862c91c882ee5fa6054338bb29/work/csrc/ppz_encode.c#L738-L794) |
 | Hexadecimal keys | The binary form of a UUID (Davis, Peabody and Leach 2024) |
@@ -689,6 +711,9 @@ encodings themselves:
   [a hash function by degski](https://gist.github.com/degski/6e2069d6035ae04d5d6f64981c995ec2).
 - Replaying a QR matrix on a processor without a fused multiply-add uses
   the `fma()` that Szabolcs Nagy wrote for [musl](https://www.musl-libc.org).
+- The fitted values and residuals of a glm fit with a log or logit link
+  are computed with the correctly rounded `exp()` that Alexei Sibidanov
+  wrote for [CORE-MATH](https://core-math.gitlabpages.inria.fr/).
 
 ### References
 
@@ -784,6 +809,9 @@ encodings themselves:
   compression of relations and querying of compressed relations.
   *Proceedings of the 32nd International Conference on Very Large Data
   Bases*, 858–869. <https://www.vldb.org/conf/2006/p858-raman.pdf>
+- Sibidanov, A., Zimmermann, P. and Glondu, S. (2022). The CORE-MATH
+  project. *2022 IEEE 29th Symposium on Computer Arithmetic (ARITH)*,
+  26–34. <https://doi.org/10.1109/ARITH54963.2022.00014>
 - Silvestri, F. and Venturini, R. (2010). VSEncoding: Efficient coding
   and fast decoding of integer lists via dynamic programming.
   *Proceedings of the 19th ACM International Conference on Information
