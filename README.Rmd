@@ -44,8 +44,6 @@ renv::install("kevinushey/rws")
 
 ## Usage
 
-Only read files and raw vectors you trust: restoring an object can load a package and run its code.
-
 ### Save a workspace
 
 Use `rws_save()` and `rws_load()` to save an R environment / workspace.
@@ -101,6 +99,11 @@ Whichever mode you use, the file format is stable from `rws` 0.3.0 on: every rel
 Some R objects are only handles to data that live outside of R. For example, a raster from the [terra](https://cran.r-project.org/package=terra) package holds an external pointer to a C++ object. That pointer means nothing in a new session, so a raster saved with `save.image()` can't be used after it's loaded. To avoid this, `rws` _wraps_ such objects when saving, converting them to regular R data, and _unwraps_ them when loading, rebuilding the original object. `rws` does this for terra objects by default, and packages can [declare wrappers](https://kevinushey.github.io/rws/articles/packages.html) for their own classes.
 
 If you'd rather save objects exactly as they are, use `wrap = FALSE` when saving; note that any data behind external pointers can then be lost. Use `unwrap = FALSE` when loading to get the wrapped data itself, rather than the rebuilt object.
+
+
+## Security
+
+Only read files and raw vectors you trust. Restoring an object can load a package and run its code, even with `unwrap = FALSE`.
 
 
 ## Benchmark

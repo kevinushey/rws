@@ -39,9 +39,6 @@ renv::install("kevinushey/rws")
 
 ## Usage
 
-Only read files and raw vectors you trust: restoring an object can load
-a package and run its code.
-
 ### Save a workspace
 
 Use `rws_save()` and `rws_load()` to save an R environment / workspace.
@@ -129,6 +126,11 @@ If you’d rather save objects exactly as they are, use `wrap = FALSE`
 when saving; note that any data behind external pointers can then be
 lost. Use `unwrap = FALSE` when loading to get the wrapped data itself,
 rather than the rebuilt object.
+
+## Security
+
+Only read files and raw vectors you trust. Restoring an object can load
+a package and run its code, even with `unwrap = FALSE`.
 
 ## Benchmark
 
