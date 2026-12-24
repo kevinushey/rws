@@ -112,6 +112,16 @@ Reading a file can load installed packages and run their code:
 
 `rws` assumes that you trust the packages you have installed. That doesn't make an untrusted file safe: a workspace can also hold functions, promises and active bindings of its own. They don't run while the file is being read, but can run as soon as you use them, or when you call a function that they mask. The file's checksum detects accidental damage, not tampering.
 
+Use `rws_info()` to check whether a file holds a workspace or a single object, and which versions of `rws` and R wrote it. It reads only the start of the file, so it restores no objects, loads no packages and runs no code.
+
+```{r}
+x <- 1; y <- "2"; z <- list(3L)
+rws_save("workspace.rws")
+str(rws_info("workspace.rws"))
+```
+
+This doesn't tell you whether the rest of the file is safe to load.
+
 
 ## Benchmark
 
