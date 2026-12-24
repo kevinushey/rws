@@ -704,13 +704,210 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
   rws_forget_measured(w);
 }
 
-static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
+/* Returns the size of what it wrote, or zero for a layout that leaves it
+   unmeasured. */
+static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
 {
   literal_plan plan;
   size_t size;
   rws_measure_literal(w, v->data, v->size);
   rws_layout layout = plan_literal(w, v, column, selects, &plan, &size);
   write_planned(w, v, layout, &plan, tables);
+  return layout == RWS_LAYOUT_LITERAL ? w->payload_size : size;
+}
+
+/*
+ * Vectors of a few KiB that went out lately. Each has blocks of its own and
+ * is too short for a payload slot, so a copy of one would be written in
+ * full. Shorter vectors go into the writer's buffer, where Zstandard finds
+ * those that repeat within a block, and so can copies of these (#677). A
+ * reader takes a vector from whichever blocks have its bytes, and has the
+ * same histories after it either way.
+ *
+ * The first copy in the buffer can take several times what it does in
+ * blocks of its own, which suit numbers better, and pays only if others
+ * join it before the buffer goes out. Any other vector with blocks of its
+ * own cuts the buffer short. So a copy starts there only once as many as
+ * would take that much on their own have gone out with no such cut in
+ * between, and after twice as many each time that too few join it.
+ *
+ * All this decides is where bytes go that are written in full. A mistake
+ * here costs some of the savings, and nothing else.
+ */
+#define REPEAT_SLOTS (RWS_BLOCK_SIZE / RWS_FILTER_MIN_SIZE)
+#define REPEAT_MOST_COPIES 4 /* to make up for the one that starts in the buffer */
+
+typedef struct repeated_vector {
+  const void* data; /* borrowed from the first until a callback */
+  size_t size;
+  size_t alone;     /* what the first took in blocks of its own, or zero if copies keep to those */
+  size_t shared;    /* what one takes in the buffer that no other joins, or zero if not known to */
+  unsigned wasted;  /* how many in a row started there that too few joined */
+  size_t at;        /* where in the buffer the last copy started that others can join */
+  size_t joined;    /* how many are there with it, or zero before the first */
+  uint64_t cuts;    /* made by other vectors when the last one went out */
+  size_t count;     /* how many have gone out since the last such cut */
+  size_t seen;      /* how many have gone out in all */
+} repeated_vector;
+
+typedef struct rws_repeats {
+  uint64_t hashes[REPEAT_SLOTS]; /* apart from the rest, as every search reads them */
+  repeated_vector vectors[REPEAT_SLOTS];
+  unsigned next;
+  unsigned pending;  /* the newest slots, whose data is still borrowed */
+  uint64_t own_cuts; /* those of the writer's cuts made for copies that can share */
+  uint8_t snapshots[REPEAT_SLOTS][RWS_PAYLOAD_MIN];
+} rws_repeats;
+
+void rws_snapshot_repeats(rws_writer* w)
+{
+  rws_repeats* repeats = w->repeats;
+  if (repeats == NULL)
+    return;
+
+  for (; repeats->pending != 0; repeats->pending--) {
+    unsigned slot = (repeats->next + REPEAT_SLOTS - repeats->pending) % REPEAT_SLOTS;
+    repeated_vector* vector = &repeats->vectors[slot];
+    memcpy(repeats->snapshots[slot], vector->data, vector->size);
+    vector->data = repeats->snapshots[slot];
+    w->histories.copied += vector->size;
+  }
+}
+
+/* Leaves out what the mode already repeats for a few bytes in blocks of
+   its own: numbers through derived columns, and the logical columns of a
+   table through contexts. */
+static bool can_repeat(const rws_writer* w, const atomic_vector* v, bool column)
+{
+  bool number = v->kind == RWS_INT || v->kind == RWS_REAL;
+  bool derived = w->histories.derive && number && v->n >= RWS_KEY_MIN_ROWS;
+  bool coded = w->policy.try_contexts && column && v->kind == RWS_LGL && v->n >= RWS_CONTEXT_MIN_ROWS;
+  return w->histories.payloads.enabled && !derived && !coded && rws_is_element_width(v->width) &&
+         v->size >= RWS_FILTER_MIN_SIZE && v->size < RWS_PAYLOAD_MIN;
+}
+
+/* The vector with the same bytes, or a new one, which none was seen of. As in
+   a sampled search of the payloads, one candidate at most is compared in
+   full. */
+static repeated_vector* find_repeated(rws_writer* w, const void* data, size_t size)
+{
+  if (w->repeats == NULL) {
+    w->repeats = calloc(1, sizeof(rws_repeats));
+    if (w->repeats == NULL)
+      rws_no_memory("rws: cannot allocate memory");
+  }
+
+  rws_repeats* repeats = w->repeats;
+  uint64_t hash = payload_sample(data, size);
+  for (unsigned i = 1; i <= REPEAT_SLOTS; i++) {
+    unsigned slot = (repeats->next + REPEAT_SLOTS - i) % REPEAT_SLOTS;
+    repeated_vector* vector = &repeats->vectors[slot];
+    if (repeats->hashes[slot] != hash || vector->size != size)
+      continue;
+    if (memcmp(vector->data, data, size) != 0)
+      break;
+    return vector;
+  }
+
+  unsigned slot = repeats->next;
+  repeats->next = (slot + 1) % REPEAT_SLOTS;
+  if (repeats->pending < REPEAT_SLOTS)
+    repeats->pending++;
+  repeats->hashes[slot] = hash;
+  repeats->vectors[slot] = (repeated_vector) { .data = data, .size = size };
+  return &repeats->vectors[slot];
+}
+
+/* Whether the buffer still has the last copy that started there, and room
+   for another: without it, the buffer goes out ahead of that one. */
+static bool joins_copy(const rws_writer* w, const repeated_vector* vector, const void* data)
+{
+  size_t size = vector->size;
+  return vector->joined != 0 && w->capacity - w->size >= RWS_VARINT_MAX + size &&
+         vector->at + size <= w->size && memcmp(w->buffer + vector->at, data, size) == 0;
+}
+
+/* One that hardly compresses takes about as much anywhere. For any other, a
+   pair is not worth finding out. The third in all is measured, whatever went
+   out in between, as two that alternate cut each other off until then. One
+   that packs so well that it takes many copies to make up for the first
+   saves little, and could lose most of that where they end soon after. */
+static void measure_shared(rws_writer* w, repeated_vector* vector, const void* data)
+{
+  if (vector->shared != 0 || vector->alone == 0)
+    return;
+
+  if (vector->alone + vector->alone / 8 >= vector->size)
+    vector->shared = vector->alone;
+  else if (vector->seen >= 2) {
+    size_t limit = REPEAT_MOST_COPIES * vector->alone;
+    size_t cost = rws_binary_cost(w, data, vector->size, limit);
+    if (cost <= limit)
+      vector->shared = cost;
+    else
+      vector->alone = 0;
+  }
+}
+
+static bool starts_copy(repeated_vector* vector)
+{
+  if (vector->shared == 0)
+    return false;
+
+  /* Where more goes out between two copies than a block has room for, none
+     can join the last one though nothing cut the buffer short. */
+  if (vector->joined != 0) {
+    bool paid = vector->joined > 1 && vector->joined * vector->alone >= vector->shared;
+    vector->wasted = paid ? 0 : vector->wasted + 1;
+  }
+  return vector->count * vector->alone >= vector->shared << vector->wasted;
+}
+
+static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
+{
+  if (!can_repeat(w, v, column)) {
+    write_blocks(w, v, column, selects, tables);
+    return;
+  }
+
+  repeated_vector* vector = find_repeated(w, v->data, v->size);
+  rws_repeats* repeats = w->repeats;
+  if (vector->seen == 0) {
+    vector->alone = write_blocks(w, v, column, selects, tables);
+    vector->cuts = w->cuts - repeats->own_cuts;
+    vector->count = vector->seen = 1;
+    return;
+  }
+
+  measure_shared(w, vector, v->data);
+  uint64_t before = w->cuts;
+  if (vector->cuts != before - repeats->own_cuts)
+    vector->count = 0;
+
+  bool joins = joins_copy(w, vector, v->data);
+  if (joins || starts_copy(vector)) {
+    rws_put_varint(w, v->n);
+    rws_category(w, RWS_STAT_numeric);
+    /* as single bytes, which share a block whatever their number */
+    rws_put_payload(w, v->data, v->size, 1, v->kind);
+    if (!joins) {
+      vector->at = w->size - v->size;
+      vector->joined = 0;
+    }
+    vector->joined++;
+  } else {
+    vector->joined = 0;
+    write_blocks(w, v, column, selects, tables);
+  }
+
+  /* Until it is known to share, it cuts the buffer short like any other.
+     From then on none of its cuts count, not even where it goes out alone
+     after one: two that alternate would hold each other up for good. */
+  if (vector->shared != 0)
+    repeats->own_cuts += w->cuts - before;
+  vector->cuts = w->cuts - repeats->own_cuts;
+  vector->count++;
+  vector->seen++;
 }
 
 /* A shorter fit saves too little to ask a reader for the feature. */
@@ -4893,6 +5090,12 @@ typedef struct native_output {
   SEXP hooks;
   PROTECT_INDEX hooks_index;
   R_xlen_t n_hooks;
+
+  /* while the methods of a package's ALTREP class see the attributes of
+     the vector: see package_twin() */
+  SEXP twin;
+  SEXP original;
+  SEXP handle;
 } native_output;
 
 static void native_append(native_output* out, const void* data, size_t n)
@@ -4918,9 +5121,23 @@ static void native_put_char(R_outpstream_t stream, int c)
   native_append(stream->data, &byte, 1);
 }
 
+static bool begins_vector(const native_output* out);
+static int hide_attributes(native_output* out, int flags);
+
 static void native_put_bytes(R_outpstream_t stream, void* data, int n)
 {
-  native_append(stream->data, data, (size_t) n);
+  native_output* out = stream->data;
+  if (out->twin != NULL && n > 0 && begins_vector(out)) {
+    int flags;
+    if (n != (int) sizeof(flags))
+      rws_error("rws: internal error: R did not write the flags of a vector");
+    memcpy(&flags, data, sizeof(flags));
+    flags = hide_attributes(out, flags);
+    native_append(out, &flags, sizeof(flags));
+    return;
+  }
+
+  native_append(out, data, (size_t) n);
 }
 
 /*
@@ -5115,6 +5332,9 @@ static void write_code(rws_writer* w, SEXP code)
  * and write_native() writes the attribute where it would have written the
  * pointer. A reader hands R what was written there, as it does for
  * anything R asks it for, and so needs to know nothing of this.
+ *
+ * The methods of R's own classes do not look at the attributes. Those of a
+ * package can, for which see package_twin().
  */
 typedef struct twin_maker {
   SEXP tail;
@@ -5191,12 +5411,96 @@ static bool deferred_numbers(SEXP x)
           (size_t) XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(double));
 }
 
+/* Whether R has written the header of a stream, which ends with the name
+   of the encoding after its length, and so writes the vector next. */
+static bool begins_vector(const native_output* out)
+{
+  int length;
+  if (out->size < 14 + sizeof(length))
+    return false;
+
+  memcpy(&length, RAW(out->bytes) + 14, sizeof(length));
+  return out->size == 14 + sizeof(length) + (size_t) length;
+}
+
+/* In the flags that R's serialization writes of an object. */
+#define SERIALIZED_OBJECT (1 << 8)
+#define SERIALIZED_S4 (1 << 16)
+
+/*
+ * The twin of a vector whose ALTREP class is from a package.
+ *
+ * The methods of such a class can run R code on the vector they are given,
+ * and that can ask for any attribute: UseMethod() fails on a pointer in the
+ * place of the class (#675). So this twin has the attributes themselves
+ * while R asks the class for the state it is to write. R has that by the
+ * time it writes the flags of the vector, and reads the attributes only
+ * once it has written the state. hide_attributes() puts the stand-ins in
+ * their place in between. A class that makes no state is asked for its
+ * elements after that, and then sees the stand-ins.
+ *
+ * What 'x' shows the class is its own attributes, unless it is a twin that
+ * write_wrapper_data() has made of a vector to leave them out of the file.
+ * The class then sees those of that vector.
+ */
+static SEXP package_twin(rws_writer* w, SEXP x, native_output* out)
+{
+  SEXP shown = x;
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->twin == x)
+      shown = p->object;
+  }
+
+  if (!rws_has_attributes(shown))
+    return x;
+
+  R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
+  SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
+  SHALLOW_DUPLICATE_ATTRIB(twin, shown);
+  out->twin = twin;
+  out->original = x;
+  UNPROTECT(1);
+
+  return twin;
+}
+
+/*
+ * Give the twin that package_twin() made the stand-ins for the attributes
+ * of the original. Returns the flags for R's serialization to write of it,
+ * which has made them out of what the twin had until now.
+ */
+static int hide_attributes(native_output* out, int flags)
+{
+  SEXP twin = out->twin;
+  SEXP x = out->original;
+  out->twin = NULL;
+
+  /* the object bit of the twin no longer matters: it is in the flags */
+  SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+  twin_maker maker = { head, out->handle };
+  rws_map_attributes(x, add_stand_in, &maker);
+  rws_clear_attributes(twin);
+  rws_attach_attributes(twin, CDR(head), false);
+  UNPROTECT(1);
+
+  flags &= ~(SERIALIZED_OBJECT | SERIALIZED_S4);
+  if (Rf_isObject(x))
+    flags |= SERIALIZED_OBJECT;
+  if (Rf_isS4(x))
+    flags |= SERIALIZED_S4;
+
+  return flags;
+}
+
 /* The twin described above, or 'x' if it does not need or cannot use one. */
-static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
+static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
 {
   if (!ALTREP(x))
     return x;
+  if (rws_altrep_class_package(x) != Rf_install("base"))
+    return package_twin(w, x, out);
 
+  SEXP handle = out->handle;
   bool deferred = w->blocks && deferred_numbers(x);
   if (!deferred && !rws_has_attributes(x))
     return x;
@@ -5352,7 +5656,8 @@ static void write_native(rws_writer* w, SEXP x)
   PROTECT_WITH_INDEX(out.bytes = Rf_allocVector(RAWSXP, 256), &out.bytes_index);
   PROTECT_WITH_INDEX(out.hooks = Rf_allocVector(VECSXP, 4), &out.hooks_index);
   SEXP handle = PROTECT(R_MakeExternalPtr(&out, R_NilValue, R_NilValue));
-  SEXP subject = PROTECT(native_subject(w, x, handle));
+  out.handle = handle;
+  SEXP subject = PROTECT(native_subject(w, x, &out));
 
   /* Whether a reader's R gives what it is handed to the code of a
      package: see fit_unchanged(). Only a writer that replays fits asks,
@@ -5378,6 +5683,8 @@ static void write_native(rws_writer* w, SEXP x)
     handle
   );
   R_Serialize(subject, &stream);
+  if (out.twin != NULL)
+    rws_error("rws: internal error: R did not write a vector where it does");
   if (subject != x)
     release_twin(subject);
 

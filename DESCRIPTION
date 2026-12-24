@@ -57,6 +57,7 @@ Config/Needs/packages:
     lme4,
     lubridate,
     ranger,
+    s2,
     sf,
     sp,
     stars,

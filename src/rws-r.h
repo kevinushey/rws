@@ -181,6 +181,7 @@ struct R_inpstream_st {
   X(Rcomplex, Rf_asComplex, (SEXP))                                               \
   X(Rboolean, Rf_inherits, (SEXP, const char*))                                   \
   X(SEXP, Rf_shallow_duplicate, (SEXP))                                           \
+  X(void, SHALLOW_DUPLICATE_ATTRIB, (SEXP, SEXP))                                 \
   X(Rboolean, R_compute_identical, (SEXP, SEXP, int))                             \
   X(const char*, Rf_type2char, (SEXPTYPE))                                        \
   X(Rboolean, Rf_isFunction, (SEXP))                                              \
@@ -378,6 +379,7 @@ struct R_inpstream_st {
 # define Rf_asComplex rws_r.r_Rf_asComplex
 # define Rf_inherits rws_r.r_Rf_inherits
 # define Rf_shallow_duplicate rws_r.r_Rf_shallow_duplicate
+# define SHALLOW_DUPLICATE_ATTRIB rws_r.r_SHALLOW_DUPLICATE_ATTRIB
 # define R_compute_identical rws_r.r_R_compute_identical
 # define Rf_type2char rws_r.r_Rf_type2char
 # define Rf_isFunction rws_r.r_Rf_isFunction
