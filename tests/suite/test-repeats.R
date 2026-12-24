@@ -177,7 +177,8 @@ test_that("columns that are coded by an equal one keep blocks of their own", {
 test_that("a run of equal vectors shares blocks after others that were too far apart to", {
   scope_envvars(compression_switches)
   set.seed(677)
-  x <- random_doubles(1500)
+  # which no mode has another way to repeat
+  x <- complex(real = random_doubles(750), imaginary = random_doubles(750))
   far <- unlist(lapply(copies(x, 18), function(x) list(x, random_raw(251 * 1024))), recursive = FALSE)
   for (mode in modes[c(1, 3)]) {
     apart <- length(rws_serialize(far, mode))

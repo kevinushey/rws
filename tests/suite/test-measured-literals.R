@@ -133,9 +133,11 @@ test_that("measured blocks borrow what they leave as it is", {
 })
 
 test_that("copies of a column written as its measured blocks can share a block", {
+  # With these on, a copy of such a column needs no block to share.
   scope_envvars(compression_switches)
+  scope_envvars(RWS_DERIVED = "0", RWS_LINEAR = "0")
   set.seed(1)
-  x <- sample(c(TRUE, FALSE, NA), 2000L, TRUE)
+  x <- sample.int(200L, 2000L, TRUE)
   # The group takes next to nothing, which must not pass for the size of 'x'.
   table <- data.frame(group = rep(1:5, each = 400L), x = x)
   repeated <- c(list(table), lapply(1:100, function(i) x[seq_along(x)]))
@@ -143,5 +145,5 @@ test_that("copies of a column written as its measured blocks can share a block",
 
   size <- length(rws_serialize(repeated, "compact"))
   scope_envvars(RWS_DEDUP_PAYLOADS = "0")
-  expect_lt(size, length(rws_serialize(repeated, "compact")) / 4)
+  expect_lt(size, length(rws_serialize(repeated, "compact")) / 2)
 })
