@@ -431,6 +431,15 @@ void rws_take_interrupt(void);
 unsigned char rws_suspend_interrupts(void);
 void rws_resume_interrupts(unsigned char suspended);
 
+/*
+ * Rf_allocVector() and Rf_install() with an interrupt left noted, for a
+ * writer that has not readied itself for R code: a handler could change or
+ * drop what it has borrowed, or has yet to hold, and resume the write
+ * (#641). Rf_install() allocates the first time that R sees a name.
+ */
+SEXP rws_alloc_uninterrupted(SEXPTYPE type, R_xlen_t n);
+SEXP rws_install_uninterrupted(const char* name);
+
 /* Whether the flags say that an interrupt is waiting to be taken, for code
    that cannot have R code run where it looks: never, under an R whose
    flags rws cannot find. */

@@ -250,6 +250,33 @@ readied_collecting <- function(x, compress, suspend) {
   .Call(rws:::r_rws_readied_interrupted, x, compress, suspend)
 }
 
+# What the writer makes of an environment that binds 'first' to 'value', and
+# then of 'x': see r_rws_written_interrupted(). With 'interrupt', one is noted
+# between the two while R collects at every allocation. Its handler changes
+# 'first', which the writer has borrowed by then, in place, and resumes the
+# write. Returns the bytes, and how often the handler ran.
+written_collecting <- function(value, x, compress, interrupt) {
+  # the global environment is written by name, and this one in full
+  env <- new.env(hash = FALSE, parent = globalenv())
+  assign("first", value + 0L, envir = env)
+
+  taken <- 0
+  change <- function(condition) {
+    gctorture(FALSE)
+    taken <<- taken + 1
+    evalq(first[1L] <- 0L, env)
+    invokeRestart("resume")
+  }
+
+  old <- gctorture(interrupt)
+  on.exit(gctorture(old))
+  bytes <- withCallingHandlers(
+    .Call(rws:::r_rws_written_interrupted, env, x, compress, interrupt),
+    interrupt = change
+  )
+  list(bytes = bytes, taken = taken)
+}
+
 # The value of 'expr', and the message of each warning it gives, in order.
 with_warnings <- function(expr) {
   messages <- character()
