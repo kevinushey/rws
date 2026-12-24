@@ -664,11 +664,13 @@ records an interrupt. It does not run R’s event handlers first, as
 check would then be a callback that copies what is borrowed so far. A
 check is a callback only when it finds an interrupt, since R code that
 handles one can resume the write. R itself takes an interrupt when a
-garbage collection ends, and getting ready for a callback allocates, so
-the writer has R leave interrupts alone until it is ready. Ctrl-C in a
-terminal sets those flags, and so do RStudio and Positron, from outside
-R’s event loop. A check misses an interrupt that only an event handler
-records, as Rgui does for its Stop button, and the time limits of
+garbage collection ends, which any allocation can bring about. So the
+writer has R leave interrupts alone while it allocates, both to get
+ready for a callback and between callbacks, where it can have borrowed
+data or objects it has yet to hold. Ctrl-C in a terminal sets those
+flags, and so do RStudio and Positron, from outside R’s event loop. A
+check misses an interrupt that only an event handler records, as Rgui
+does for its Stop button, and the time limits of
 <code><a href="https://rdrr.io/r/base/setTimeLimit.html" class="external-link">setTimeLimit()</a></code>. The reader still calls
 <code>R_CheckUserInterrupt()</code>.</p>
 <p>In our example, the writer holds a few bytes of metadata and a
