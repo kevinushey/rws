@@ -147,7 +147,7 @@ test_that("later references to dates stay cheap", {
   expect_identical(rws_unserialize(bytes), y)
 })
 
-test_that("strings from before a vector of dates keep their own ids", {
+test_that("strings from before a vector of dates come back with it and after it", {
   scope_envvars(compression_switches)
   x <- fixture_dates()
   # Half of the dates have an id by the time the column gives them another.
