@@ -356,26 +356,24 @@ test_that("an ALTREP vector is written by R code that dispatches on its class", 
   expect_identical(unserialize(serialize(x, NULL)), x)
 
   # the class of an S4 object has an attribute of its own, which names a package
-  slot <- formatted_state(values)
-  attr(slot, "class") <- structure("hexmode", package = "base")
-  expect_true(is_altrep(slot))
+  s4 <- formatted_state(values, s4 = TRUE)
+  attr(s4, "class") <- structure("hexmode", package = "base")
+  expect_true(is_altrep(s4) && isS4(s4))
 
   # and the vector can be inside one of R's wrappers
   view <- .Internal(wrap_meta(formatted_state(values), NA_integer_, 0L))
   attr(view, "note") <- "a view"
   expect_true(is_altrep(view))
 
-  # format() asks for the names as well, and fails if they are not names
-  named <- formatted_state(values)
-  attr(named, "names") <- c("a", "b", "c")
-  expect_true(is_altrep(named))
-
-  saved <- list(keep = 42, named = named, slot = slot, view = view, x = x)
+  saved <- list(keep = 42, s4 = s4, view = view, x = x)
   file <- tempfile(fileext = ".rws")
   on.exit(unlink(file))
   for (mode in c("none", "fast", "balanced", "compact")) {
-    for (object in saved)
-      expect_identical(rws_unserialize(rws_serialize(object, compress = mode)), object)
+    for (object in saved) {
+      out <- rws_unserialize(rws_serialize(object, compress = mode))
+      expect_identical(out, object)
+      expect_identical(isS4(out), isS4(object))
+    }
 
     # its attributes are shared with what else is written, in either order
     out <- rws_unserialize(rws_serialize(list(attr(x, "class"), x, attr(x, "note")), compress = mode))
@@ -394,19 +392,18 @@ test_that("an ALTREP vector is written by its class when it is hidden in a wrapp
   # unclass() leaves the vector, with its class, inside one of R's wrappers.
   # It is written without its attributes if the class has a session wrapper,
   # which is not to be called for it.
-  x <- formatted_state(c(10L, 16L, 255L))
-  attr(x, "names") <- c("a", "b", "c")
-  expect_true(is_altrep(x))
+  x <- formatted_state(c(10L, 16L, 255L), s4 = TRUE)
+  expect_true(is_altrep(x) && isS4(x))
   view <- .Internal(wrap_meta(x, 1L, 1L))
   attributes(view) <- NULL
   expect_true(is_altrep(view))
-  expect_identical(attr(altrep_data1(view), "class"), "hexmode")
+  expect_identical(attributes(altrep_data1(view)), attributes(x))
 
   set_wrapper("hexmode", function(x) stop("called"), identity)
   for (mode in c("none", "fast", "balanced", "compact")) {
     out <- rws_unserialize(rws_serialize(view, compress = mode))
     expect_identical(as.integer(out), c(10L, 16L, 255L))
-    expect_false(is.object(altrep_data1(out)))
+    expect_false(is.object(altrep_data1(out)) || isS4(altrep_data1(out)))
     expect_null(attributes(altrep_data1(out)))
   }
 })

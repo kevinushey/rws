@@ -262,12 +262,16 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
  * makes of it, and so what the class attribute of the vector says: its
  * elements in base 16 for the class "hexmode", which is what its
  * Unserialize method takes them for. A package's method can call R code
- * that dispatches on the class in the same way.
+ * that dispatches on the class in the same way. It can read any other
+ * attribute too, and is an error here unless it finds names.
  */
 static R_altrep_class_t formatted_state_class;
 
 static SEXP formatted_state_serialized_state(SEXP x)
 {
+  if (TYPEOF(Rf_getAttrib(x, R_NamesSymbol)) != STRSXP)
+    Rf_error("the class was not shown the names of the vector");
+
   SEXP call = PROTECT(Rf_lang2(Rf_install("format"), x));
   SEXP state = Rf_eval(call, R_BaseEnv);
   UNPROTECT(1);
@@ -298,15 +302,18 @@ static void init_formatted_state_class(DllInfo* dll)
   R_set_altinteger_Elt_method(formatted_state_class, fresh_state_elt);
 }
 
-static SEXP formatted_state(SEXP x)
+static SEXP formatted_state(SEXP x, SEXP s4)
 {
   if (TYPEOF(x) != INTSXP)
     Rf_error("'x' must be an integer vector");
 
-  /* R 3.6 copies the vector if R code sets this */
+  /* R 3.6 copies the vector if R code sets these */
   SEXP result = PROTECT(R_new_altrep(formatted_state_class, x, R_NilValue));
-  Rf_setAttrib(result, R_ClassSymbol, Rf_mkString("hexmode"));
-  UNPROTECT(1);
+  Rf_setAttrib(result, R_NamesSymbol, PROTECT(Rf_coerceVector(x, STRSXP)));
+  Rf_setAttrib(result, R_ClassSymbol, PROTECT(Rf_mkString("hexmode")));
+  if (Rf_asLogical(s4))
+    result = Rf_asS4(result, TRUE, 0);
+  UNPROTECT(3);
 
   return result;
 }
@@ -512,7 +519,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
-  { "formatted_state", (DL_FUNC) &formatted_state, 1 },
+  { "formatted_state", (DL_FUNC) &formatted_state, 2 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
   { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },
