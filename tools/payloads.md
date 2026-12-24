@@ -49,6 +49,76 @@ For example, the writer still checks between blocks of a vector over
 16 MiB. Balanced and compact modes must also finish their prediction
 histories, even with `RWS_DEDUP_PAYLOADS=0`.
 
+## Shorter vectors
+
+A shorter payload takes no slot, and the reader numbers the slots by the
+same rule, so a writer cannot give it one in format 1. Up to 4 KiB that costs
+little. Such vectors go into the writer's buffer with what surrounds them,
+and Zstandard finds those that repeat within a block. A logical, integer,
+double or complex vector from 4 KiB on has blocks of its own instead, for the
+filters, where no repeat is in sight. Raw vectors stay in the buffer
+at any length.
+
+From 1,024 elements on, [derived columns](columns.md) repeat an integer
+or double vector for a few bytes in balanced and compact modes. That leaves
+these vectors, which were written in full each time
+([#677](https://github.com/kevinushey/rws/issues/677)):
+
+| Type | Fast | Balanced and compact |
+| --- | ---: | ---: |
+| double | 512 to 2,047 elements | 512 to 1,023 |
+| integer | 1,024 to 4,095 | none |
+| logical | 1,024 to 4,095 | 1,024 to 4,095 |
+| complex | 256 to 1,023 | 256 to 1,023 |
+
+The writer remembers the last 64 of them, as many as a block has room for,
+and puts a copy of one into the buffer. A reader needs nothing new for
+that: it takes a vector from whichever blocks have its bytes, and the
+histories depend on the vector and not on its blocks. The search samples
+nine words and compares one candidate in full, as above.
+`RWS_DEDUP_PAYLOADS=0` turns it off. It also runs inside a `data.table`,
+since every copy is still written in full. The vectors are borrowed until
+the first callback after them.
+
+The first copy in the buffer can cost more than one in blocks of its own.
+Whole numbers from 1 to 1,000, as doubles, take 349 bytes packed and
+shuffled and about 950 in the buffer, and in compact mode 29 against 950.
+That pays only if others join it before the buffer goes out, and any other
+vector with blocks of its own sends it out. So a copy starts in the
+buffer only when as many as would take that much on their own have gone out
+with no other such vector in between:
+
+- A vector that compresses by less than a ninth takes about as much
+  anywhere. Its second copy can go into the buffer.
+- Any other is compressed as the buffer would, once, at the third copy.
+- Each time that too few join, the next start takes twice as many.
+
+A copy followed each time by a vector of its own is thus written as before,
+byte for byte.
+
+These are bytes for 100 equal vectors of 1,000 doubles, or 1,500 integers or
+logical values, before and after, with R 4.6.1 on macOS arm64:
+
+| Values | Fast | Balanced | Compact |
+| --- | ---: | ---: | ---: |
+| `rnorm()` | 770,345 to 38,675 | 770,345 to 38,675 | 724,445 to 38,216 |
+| two decimals | 127,045 to 14,242 | 127,045 to 14,242 | 127,045 to 14,242 |
+| `1:1000`, as doubles | 34,845 to 6,672 | 34,845 to 6,672 | 2,845 to 3,425 |
+| sorted integers up to 5,000 | 158,645 to 14,997 | 6,555 | 5,095 |
+| logical | 19,845 to 3,582 | 19,845 to 3,582 | 19,845 to 3,582 |
+
+What it cannot do:
+
+- Repeats that never meet in a block of 256 KiB stay as they were. So do
+  those with other long vectors in between, such as the outcomes in a list
+  of data frames that each have their own predictions.
+- A few copies can come to more than before, by at most about the size of
+  one in the buffer: three of 1,500 counts took 3,239 bytes instead of 2,604
+  in fast mode.
+- In balanced and compact modes the derived history holds 16 vectors.
+  Copies of 1,024 to 2,047 doubles that come after more than that are still
+  written in full.
+
 ## A reference as a column key
 
 A vector written as a reference is not a literal, and enters no history

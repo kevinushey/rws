@@ -541,7 +541,8 @@ restored vectors still occupy separate memory.
 **Equal payloads** refer to an earlier vector with the same bytes. Both
 sides keep up to 256 recent vectors of at least 16 KiB, within 16 MiB.
 Fast and balanced modes compare a sample of nine words before checking
-every byte
+every byte. Copies of a vector of 4 to 16 KiB that come close together
+share a compressed block instead
 ([payloads.md](https://github.com/kevinushey/rws/blob/main/tools/payloads.md)).
 **Transposed matrices** refer to an earlier integer or double matrix
 whose transpose has the same bytes

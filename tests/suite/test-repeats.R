@@ -1,0 +1,155 @@
+# Equal vectors in separate allocations, too short for a payload slot (#677).
+# Copies of one go into the writer's buffer, where they share a block. With
+# RWS_DEDUP_PAYLOADS=0 each has blocks of its own.
+
+modes <- c("fast", "balanced", "compact")
+
+copies <- function(x, n) {
+  lapply(seq_len(n), function(i) x[seq_along(x)])
+}
+
+written_size <- function(x, mode) {
+  bytes <- rws_serialize(x, mode)
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  length(bytes)
+}
+
+without_sharing <- function(x, mode) {
+  scope_envvars(RWS_DEDUP_PAYLOADS = "0")
+  rws_serialize(x, mode)
+}
+
+# What 'n' copies of a vector of 'size' bytes that do not compress may take:
+# one in a block of its own, one in each block that the rest share, and a
+# little for each.
+shared_limit <- function(size, n) {
+  per_block <- 2^18 %/% (size + 16)
+  size * (1 + ceiling(n / per_block)) + 64 * n
+}
+
+test_that("equal vectors of 4 to 16 KiB are written about once for each block", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  for (size in c(4096, 6328, 8000, 8184, 8192, 12000, 16376)) {
+    vectors <- list(random_doubles(size / 8), random_integers(size / 4))
+    if (size %% 16 == 0)
+      vectors <- c(vectors, list(complex(real = random_doubles(size / 16), imaginary = random_doubles(size / 16))))
+
+    for (x in vectors) {
+      repeated <- copies(x, 100)
+      expect_false(same_object(repeated[[1]], repeated[[2]]))
+      for (mode in modes)
+        expect_lt(written_size(repeated, mode), shared_limit(size, 100))
+    }
+  }
+})
+
+test_that("equal vectors share blocks with others that repeat and with what is between them", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  x <- random_doubles(1000)
+  y <- random_doubles(791)
+  mixed <- unlist(
+    lapply(1:50, function(i) list(structure(x[], id = i), "between", 1:3 + i, y[])),
+    recursive = FALSE
+  )
+  # x goes out alone once more, as the first y comes between two of them
+  blocks <- ceiling(50 * (8000 + 6328) / 2^18)
+  for (mode in modes)
+    expect_lt(written_size(mixed, mode), (1 + blocks) * (8000 + 6328) + 8000 + 50 * 128)
+})
+
+test_that("equal vectors go on sharing after shorter ones fill a block", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  x <- random_doubles(1000)
+  filled <- unlist(lapply(copies(x, 90), function(x) list(x, random_raw(3000))), recursive = FALSE)
+  blocks <- ceiling(90 * (8000 + 3000) / 2^18)
+  for (mode in modes)
+    expect_lt(written_size(filled, mode), 90 * 3000 + (1 + blocks) * 8000 + 90 * 64)
+})
+
+test_that("equal vectors that pack well share blocks once there are enough of them", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  vectors <- list(
+    round(rnorm(1000), 2),
+    as.numeric(rpois(1000, 5)),
+    seq_len(1000) / 10,
+    sample(c(TRUE, FALSE, NA), 1500, TRUE)
+  )
+  for (x in vectors)
+    expect_lt(written_size(copies(x, 100), "fast"), length(without_sharing(copies(x, 100), "fast")) / 4)
+
+  # derived columns repeat integers from 1,024 on in the other modes
+  x <- sort(sample(5000L, 1500))
+  expect_lt(written_size(copies(x, 100), "fast"), length(without_sharing(copies(x, 100), "fast")) / 4)
+  for (mode in modes[-1])
+    expect_identical(rws_serialize(copies(x, 100), mode), without_sharing(copies(x, 100), mode))
+})
+
+test_that("a copy that others could not join, or too few, has blocks of its own", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  random <- rnorm(1000)
+  decimals <- round(rnorm(1000), 2)
+  grid <- seq_len(1000) / 10
+  for (mode in modes) {
+    # too few to make up for the first in the buffer
+    for (x in list(decimals, grid))
+      expect_identical(rws_serialize(copies(x, 2), mode), without_sharing(copies(x, 2), mode))
+
+    # a vector with blocks of its own after each, or an index of strings
+    for (x in list(random, decimals, grid)) {
+      others <- list(lapply(1:20, function(i) rnorm(700)), lapply(1:20, function(i) sample(letters, 6000, TRUE)))
+      for (other in others) {
+        apart <- unlist(Map(list, copies(x, 20), other), recursive = FALSE)
+        expect_identical(rws_serialize(apart, mode), without_sharing(apart, mode))
+      }
+    }
+  }
+
+  # In runs that end as soon as sharing starts, it is tried less and less.
+  runs <- unlist(lapply(1:40, function(i) c(copies(sort(random), 3), list(rnorm(700)))), recursive = FALSE)
+  expect_lt(written_size(runs, "fast"), 1.01 * length(without_sharing(runs, "fast")))
+
+  # So it is where more goes out between two copies than a block holds.
+  round <- lapply(1:60, function(i) rnorm(1000))
+  rounds <- unlist(lapply(1:20, function(i) lapply(round, function(x) x[])), recursive = FALSE)
+  expect_lt(written_size(rounds, "fast"), 1.02 * length(without_sharing(rounds, "fast")))
+})
+
+test_that("vectors that share a block keep every bit, and only equal ones are taken for copies", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  x <- random_doubles(1000)
+  x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
+  # the second differs at a value that the search samples, the third not
+  others <- list(x, replace(x, 1, -0), replace(x, 500, 1))
+  for (mode in modes) {
+    size <- written_size(unlist(lapply(others, copies, 5), recursive = FALSE), mode)
+    expect_gt(size, 4 * 8000)
+    written_size(unlist(rep(others, 5), recursive = FALSE), mode)
+  }
+  written_size(rep(list(rep(others, 5)), 2), "fast")
+})
+
+test_that("a vector that R code changes during a write is still compared as it was written", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  original <- rnorm(1000)
+  size <- function(x, changing, mode) {
+    bytes <- rws_serialize(c(list(x, changing_when_written(changing)), copies(original, 2)), mode)
+    out <- rws_unserialize(bytes)
+    for (i in c(1L, 3L, 4L))
+      expect_identical(out[[i]], original)
+    length(bytes)
+  }
+
+  for (mode in modes) {
+    x <- original[]
+    changed <- size(x, x, mode)
+    expect_identical(x[100L], -1)
+    expect_lt(abs(changed - size(original[], original[], mode)), 200)
+  }
+})
