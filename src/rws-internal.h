@@ -8,15 +8,20 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <fenv.h>
+
 /* What says how arithmetic on doubles rounds, and whether it flushes
    subnormals to zero. On x86-64 that is MXCSR, which not every C library
-   puts back with the default environment of fenv.h. */
+   puts back with the default environment of fenv.h. Long doubles have a
+   rounding mode of their own there, which fesetround() sets as well. */
 #if (defined(__SSE2__) || defined(_M_X64)) && !defined(_M_ARM64EC)
 # include <emmintrin.h>
 # define RWS_MXCSR 1
-typedef unsigned int rws_arithmetic;
+typedef struct rws_arithmetic {
+  int rounding;
+  unsigned int mxcsr;
+} rws_arithmetic;
 #else
-# include <fenv.h>
 typedef fenv_t rws_arithmetic;
 #endif
 
@@ -1836,7 +1841,7 @@ typedef struct rws_reader {
   const char* variable;
 
   /* The reader that this one takes a block inside a block for, or NULL.
-     Only the outer one has the two fields below, and 'variable'. */
+     Only the outer one is closed, so only it has the two fields below. */
   struct rws_reader* outer;
 
   /* What rws_default_arithmetic() has to put back at the end. */

@@ -1242,8 +1242,10 @@ void rws_reader_check_ahead(rws_reader* r)
 /* the rounding mode, flush to zero, and denormals are zero */
 # define ARITHMETIC_BITS 0xe040u
 
-static void set_arithmetic(unsigned int bits)
+/* fesetround() sets the bits that round in MXCSR too, so it goes first. */
+static void set_arithmetic(int rounding, unsigned int bits)
 {
+  fesetround(rounding);
   _mm_setcsr((_mm_getcsr() & ~ARITHMETIC_BITS) | bits);
 }
 #endif
@@ -1257,9 +1259,11 @@ bool rws_default_arithmetic(rws_reader* r)
     return rws_default_arithmetic(r->outer);
 
 #ifdef RWS_MXCSR
-  if (!r->changed_arithmetic)
-    r->arithmetic = _mm_getcsr() & ARITHMETIC_BITS;
-  set_arithmetic(0);
+  if (!r->changed_arithmetic) {
+    r->arithmetic.rounding = fegetround();
+    r->arithmetic.mxcsr = _mm_getcsr() & ARITHMETIC_BITS;
+  }
+  set_arithmetic(FE_TONEAREST, 0);
 #else
   if ((!r->changed_arithmetic && fegetenv(&r->arithmetic)) || fesetenv(FE_DFL_ENV))
     return false;
@@ -1271,17 +1275,16 @@ bool rws_default_arithmetic(rws_reader* r)
 static void restore_arithmetic(const rws_reader* r)
 {
 #ifdef RWS_MXCSR
-  set_arithmetic(r->arithmetic);
+  set_arithmetic(r->arithmetic.rounding, r->arithmetic.mxcsr);
 #else
   fesetenv(&r->arithmetic);
 #endif
 }
 
+/* The reader of a block inside a block has no variable to name: the outer
+   one's can be another, as records gather the numbers of several. */
 void rws_inexact(const rws_reader* r)
 {
-  if (r->outer != NULL)
-    rws_inexact(r->outer);
-
   if (r->variable != NULL)
     rws_unsupported(
       "rws: cannot load '%s', which holds numbers in a form that cannot be read exactly on this platform",

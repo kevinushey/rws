@@ -1531,6 +1531,27 @@ static void round_down_at_look(void)
     Rf_error("cannot set the rounding mode");
 }
 
+/* fesetround() sets two modes on x86-64, and fegetround() need not read the
+   one that rounding_mode() does. R for Windows resets the other. */
+static int modes_disagree(void)
+{
+#ifdef _WIN32
+  return 0;
+#else
+  return fegetround() != rounding_mode();
+#endif
+}
+
+static int looks_disagreed;
+
+static void round_up_at_look(void)
+{
+  event_called = 1;
+  looks_disagreed |= modes_disagree();
+  if (fesetround(FE_UPWARD))
+    Rf_error("cannot set the rounding mode");
+}
+
 static SEXP unserialize_bytes(void* data)
 {
   SEXP bytes = data;
@@ -1610,6 +1631,28 @@ static int qr_rounding_fails(void)
   if (replayed && refused) {
     printf("FAILED: a QR matrix was refused after the rounding mode changed\n");
     failed = 1;
+  }
+
+  /* The reader leaves the mode that it was called in, then the handler's,
+     and puts back the first. */
+  if (replayed) {
+    void (*old_events)(void) = ptr_R_ProcessEvents;
+    ptr_R_ProcessEvents = round_up_at_look;
+    event_called = 0;
+    looks_disagreed = 0;
+    if (fesetround(FE_DOWNWARD))
+      Rf_error("cannot set the rounding mode");
+    SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+    int restored = rounding_mode() == FE_DOWNWARD && !modes_disagree();
+    ptr_R_ProcessEvents = old_events;
+    if (fesetround(FE_TONEAREST))
+      Rf_error("cannot restore the rounding mode");
+
+    if (!event_called || looks_disagreed || !restored || !R_compute_identical(x, y, 3)) {
+      printf("FAILED: a read under another rounding mode did not leave and put back all of it\n");
+      failed = 1;
+    }
+    UNPROTECT(1);
   }
 
   UNPROTECT(2);
