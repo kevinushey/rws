@@ -58,88 +58,137 @@
 </h1></div>
 <!-- badges: start -->
 
-<p>rws saves and loads R workspaces and single R objects. It preserves sharing and offers lossless compression.</p>
+<p>Fast, compact serialization for R objects and workspaces.</p>
+<p>Compared to <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code>, <code>rws</code> can save a workspace up to 100x faster, and up to 20x smaller. <code>rws</code> is heavily optimized for workspaces containing:</p>
 <ul>
-<li>
-<strong>Shared objects.</strong> A ggplot can share its data frame with another plot, and two models can share columns of the same data. Base R’s <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> and <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> can write a shared vector or list once for each reference to it. rws writes a shared column once and restores it as one vector. R still copies the column when you modify it in one data frame. Changes to a shared environment remain visible through every reference.</li>
-<li>
-<strong>Separate copies.</strong> With compression on, rws can also store matching data from independent vectors once. The vectors stay independent after loading.</li>
+<li>Multiple copies, or transformations, of data sets,</li>
+<li>Multiple shared instances of the same objects,</li>
+<li>Model fits, whose larger components (e.g. matrix outputs) can be replayed from their inputs.</li>
 </ul>
+<p><code>rws</code> also provides hooks for wrapping and unwrapping objects during serialization, so that objects containing e.g. external pointers can be re-materialized after serialization, and continue functioning without issue.</p>
 <div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
-<p>rws requires R 3.6 or later on a little-endian platform. To install the development version from GitHub, you’ll need a C compiler and the <code>remotes</code> package.</p>
+<p><code>rws</code> is not yet on CRAN. Install <code>rws</code> with your favourite R package installer.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"remotes"</span><span class="op">)</span>  <span class="co"># if needed</span></span>
-<span><span class="fu">remotes</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"kevinushey/rws"</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="co"># using pak</span></span>
+<span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pkg_install.html" class="external-link">pkg_install</a></span><span class="op">(</span><span class="st">"kevinushey/rws"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># using renv</span></span>
+<span><span class="fu">renv</span><span class="fu">::</span><span class="fu">install</span><span class="op">(</span><span class="st">"kevinushey/rws"</span><span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a>
 </h2>
-<p>Only read files and raw vectors you trust. Restoring an object can load a package and run its code.</p>
 <div class="section level3">
 <h3 id="save-a-workspace">Save a workspace<a class="anchor" aria-label="anchor" href="#save-a-workspace"></a>
 </h3>
-<p><code><a href="reference/rws_save.html">rws_save()</a></code> saves the global environment by default, including hidden names. To inspect a saved workspace separately, load it into a new environment. <code><a href="reference/rws_save.html">rws_load()</a></code> invisibly returns the names it loaded.</p>
+<p>Use <code><a href="reference/rws_save.html">rws_save()</a></code> and <code><a href="reference/rws_save.html">rws_load()</a></code> to save an R environment / workspace.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://kevinushey.github.io/rws/">rws</a></span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">mpg</span> <span class="op">~</span> <span class="va">wt</span>, data <span class="op">=</span> <span class="va">mtcars</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="st">"workspace.rws"</span><span class="op">)</span></span>
+<span><span class="co"># some example data</span></span>
+<span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fl">1</span>; <span class="va">y</span> <span class="op">&lt;-</span> <span class="st">"2"</span>; <span class="va">z</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="fl">3L</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/ls_str.html" class="external-link">ls.str</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="co">#&gt; x :  num 1</span></span>
+<span><span class="co">#&gt; y :  chr "2"</span></span>
+<span><span class="co">#&gt; z : List of 1</span></span>
+<span><span class="co">#&gt;  $ : int 3</span></span>
 <span></span>
-<span><span class="va">ws</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="va">loaded</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_save.html">rws_load</a></span><span class="op">(</span><span class="st">"workspace.rws"</span>, envir <span class="op">=</span> <span class="va">ws</span><span class="op">)</span></span>
-<span><span class="va">loaded</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">ws</span><span class="op">$</span><span class="va">fit</span><span class="op">)</span></span></code></pre></div>
-<p><strong>By default, <code>rws_load("workspace.rws")</code> loads into the global environment, even inside a function.</strong> It can replace variables with the same names and leaves other variables alone. To load into the current function call, as base R’s <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code> does by default, pass <code>envir = environment()</code>.</p>
+<span><span class="co"># save to workspace, and clean up</span></span>
+<span><span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/rm.html" class="external-link">rm</a></span><span class="op">(</span>list <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/ls.html" class="external-link">ls</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/ls_str.html" class="external-link">ls.str</a></span><span class="op">(</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># load the workspace, and confirm everything was restored</span></span>
+<span><span class="fu"><a href="reference/rws_save.html">rws_load</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/ls_str.html" class="external-link">ls.str</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="co">#&gt; x :  num 1</span></span>
+<span><span class="co">#&gt; y :  chr "2"</span></span>
+<span><span class="co">#&gt; z : List of 1</span></span>
+<span><span class="co">#&gt;  $ : int 3</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="save-a-single-object">Save a single object<a class="anchor" aria-label="anchor" href="#save-a-single-object"></a>
 </h3>
-<p><code><a href="reference/rws_write.html">rws_write()</a></code> and <code><a href="reference/rws_write.html">rws_read()</a></code> work like <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>. <code><a href="reference/rws_write.html">rws_serialize()</a></code> and <code><a href="reference/rws_write.html">rws_unserialize()</a></code> use a raw vector instead of a file.</p>
+<p>Use <code><a href="reference/rws_write.html">rws_write()</a></code> to write a single R object to file, and <code><a href="reference/rws_write.html">rws_read()</a></code> to read a single object originally saved via <code><a href="reference/rws_write.html">rws_write()</a></code>.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="reference/rws_write.html">rws_write</a></span><span class="op">(</span><span class="va">mtcars</span>, <span class="st">"cars.rws"</span><span class="op">)</span></span>
 <span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_read</a></span><span class="op">(</span><span class="st">"cars.rws"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">mtcars</span><span class="op">)</span></span>
-<span><span class="va">cars</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="va">bytes</span><span class="op">)</span></span></code></pre></div>
-<p>All three writers use balanced compression by default. Pass <code>compress = "fast"</code> for quicker saves, <code>compress = "compact"</code> for smaller files or <code>compress = FALSE</code> to turn compression off.</p>
-<p>By default, rws uses <a href="https://kevinushey.github.io/rws/reference/rws_wrappers.html">class-specific wrappers</a> to save and restore objects such as terra rasters. Pass <code>unwrap = FALSE</code> to any reader to inspect the packed values. Pass <code>wrap = FALSE</code> to any writer to skip all wrappers for that call. This can lose data behind external pointers.</p>
+<span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">cars</span>, <span class="va">mtcars</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
+<p>Alternatively, if you’d like to serialize an R object to memory instead of a file, you can use <code><a href="reference/rws_write.html">rws_serialize()</a></code> and <code><a href="reference/rws_write.html">rws_unserialize()</a></code>.</p>
+</div>
+<div class="section level3">
+<h3 id="compression">Compression<a class="anchor" aria-label="anchor" href="#compression"></a>
+</h3>
+<p><code>rws</code> includes a number of different codecs for compressing the data in your workspace during serialization. Different codecs are optimized for different data formats, and <code>rws</code> tries to pick the best codecs for your data. You can control the codecs considered using the <code>compress</code> argument:</p>
+<ul>
+<li>Use <code>compress = "none"</code> to turn compression off, for the fastest saves and the largest files.</li>
+<li>Use <code>compress = "fast"</code> to use a minimal set of codecs which offer fast but minimal compression.</li>
+<li>Use <code>compress = "balanced"</code> to use codecs which maintain high performance while offering reasonable compression.</li>
+<li>Use <code>compress = "compact"</code> to further trade off computational time for storage space.</li>
+</ul>
+<p>The default is <code>"balanced"</code>. See the <a href="#benchmark">benchmark</a> below for a comparison, and <a href="https://kevinushey.github.io/rws/articles/compression.html">Choosing a compression mode</a> for more details.</p>
+</div>
+<div class="section level3">
+<h3 id="wrapping">Wrapping<a class="anchor" aria-label="anchor" href="#wrapping"></a>
+</h3>
+<p>Some R objects are only handles to data that live outside of R. For example, a raster from the <a href="https://cran.r-project.org/package=terra" class="external-link">terra</a> package holds an external pointer to a C++ object. That pointer means nothing in a new session, so a raster saved with <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> can’t be used after it’s loaded. To avoid this, <code>rws</code> <em>wraps</em> such objects when saving, converting them to regular R data, and <em>unwraps</em> them when loading, rebuilding the original object. <code>rws</code> does this for terra objects by default, and packages can <a href="https://kevinushey.github.io/rws/articles/packages.html">declare wrappers</a> for their own classes.</p>
+<p>If you’d rather save objects exactly as they are, use <code>wrap = FALSE</code> when saving; note that any data behind external pointers can then be lost. Use <code>unwrap = FALSE</code> when loading to get the wrapped data itself, rather than the rebuilt object.</p>
 </div>
 </div>
 <div class="section level2">
-<h2 id="format-stability">Format stability<a class="anchor" aria-label="anchor" href="#format-stability"></a>
+<h2 id="security">Security<a class="anchor" aria-label="anchor" href="#security"></a>
 </h2>
-<p>The file format is stable from rws 0.3.0 on: every release will read files saved by earlier releases, back to 0.3.0. Builds older than 0.3.0 wrote formats that this one may not read.</p>
+<p>Only read files and raw vectors you trust, as you would with <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code> and <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>.</p>
+<p>Reading a file can load installed packages and run their code:</p>
+<ul>
+<li>
+<strong>Wrappers:</strong> an object saved with a package’s wrapper is restored by loading that package and calling its <code>unwrap</code> method. Use <code>unwrap = FALSE</code> to skip this; the cases below still apply.</li>
+<li>
+<strong>Namespaces:</strong> a function from a package is saved with a reference to that package’s namespace. Restoring it calls <code><a href="https://rdrr.io/r/base/ns-internal.html" class="external-link">..getNamespace()</a></code>, as <code><a href="https://rdrr.io/r/base/serialize.html" class="external-link">unserialize()</a></code> does, which loads the package and runs its <code>.onLoad()</code>.</li>
+<li>
+<strong>Attached packages:</strong> a reference to an attached package’s environment goes through R’s <code><a href="https://rdrr.io/r/base/base-internal.html" class="external-link">findPackageEnv()</a></code>, which can attach the package.</li>
+<li>
+<strong>Data R serialized itself:</strong> compiled code and some ALTREP vectors are read with R’s own <code>R_Unserialize()</code>. For an ALTREP vector, this can load the package that defines its class and call its methods.</li>
+</ul>
+<p><code>rws</code> assumes that you trust the packages you have installed. That doesn’t make an untrusted file safe: a workspace can also hold functions, promises and active bindings of its own. They don’t run while the file is being read, but can run as soon as you use them, or when you call a function that they mask. The file’s checksum detects accidental damage, not tampering.</p>
 </div>
 <div class="section level2">
 <h2 id="benchmark">Benchmark<a class="anchor" aria-label="anchor" href="#benchmark"></a>
 </h2>
-<p>We analyzed delays on flights leaving New York in 2013. The workspace includes the data, two ggplots and two linear models. Compared with base R’s <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> and <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code>, rws with its default balanced compression saved this workspace <strong>about 33× faster</strong>, loaded it <strong>25× faster</strong> and wrote an <strong>88% smaller file</strong>.</p>
-<details><summary>
-R code for the workspace
-</summary><div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">flights</span> <span class="op">&lt;-</span> <span class="fu">nycflights13</span><span class="fu">::</span><span class="va">flights</span></span>
+<p>Consider the following R analysis, using the <a href="https://cran.r-project.org/package=nycflights13" class="external-link">nycflights13</a> dataset.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
+<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://forcats.tidyverse.org/" class="external-link">forcats</a></span><span class="op">)</span></span>
+<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
+<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://tidyr.tidyverse.org" class="external-link">tidyr</a></span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># the data, and some transformations of it</span></span>
+<span><span class="va">flights</span> <span class="op">&lt;-</span> <span class="fu">nycflights13</span><span class="fu">::</span><span class="va">flights</span></span>
 <span></span>
 <span><span class="va">completed</span> <span class="op">&lt;-</span> <span class="va">flights</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">tidyr</span><span class="fu">::</span><span class="fu">drop_na</span><span class="op">(</span><span class="va">dep_delay</span>, <span class="va">arr_delay</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">mutate</span><span class="op">(</span>gain <span class="op">=</span> <span class="va">dep_delay</span> <span class="op">-</span> <span class="va">arr_delay</span><span class="op">)</span></span>
+<span>  <span class="fu">drop_na</span><span class="op">(</span><span class="va">dep_delay</span>, <span class="va">arr_delay</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">mutate</span><span class="op">(</span>gain <span class="op">=</span> <span class="va">dep_delay</span> <span class="op">-</span> <span class="va">arr_delay</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">train</span> <span class="op">&lt;-</span> <span class="va">completed</span> <span class="op">|&gt;</span> <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">filter</span><span class="op">(</span><span class="va">month</span> <span class="op">&lt;</span> <span class="fl">12</span><span class="op">)</span></span>
-<span><span class="va">test</span> <span class="op">&lt;-</span> <span class="va">completed</span> <span class="op">|&gt;</span> <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">filter</span><span class="op">(</span><span class="va">month</span> <span class="op">==</span> <span class="fl">12</span><span class="op">)</span></span>
+<span><span class="va">train</span> <span class="op">&lt;-</span> <span class="va">completed</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">month</span> <span class="op">&lt;</span> <span class="fl">12</span><span class="op">)</span></span>
+<span><span class="va">test</span> <span class="op">&lt;-</span> <span class="va">completed</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">month</span> <span class="op">==</span> <span class="fl">12</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">delay_plot</span> <span class="op">&lt;-</span> <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">ggplot</span><span class="op">(</span><span class="va">train</span>, <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">aes</span><span class="op">(</span><span class="va">dep_delay</span>, <span class="va">arr_delay</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_bin_2d</span><span class="op">(</span>binwidth <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">5</span>, <span class="fl">5</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_abline</span><span class="op">(</span>slope <span class="op">=</span> <span class="fl">1</span>, intercept <span class="op">=</span> <span class="fl">0</span>, linetype <span class="op">=</span> <span class="st">"dashed"</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">coord_cartesian</span><span class="op">(</span>xlim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">30</span>, <span class="fl">120</span><span class="op">)</span>, ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">60</span>, <span class="fl">150</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">scale_fill_viridis_c</span><span class="op">(</span>transform <span class="op">=</span> <span class="st">"log10"</span>, name <span class="op">=</span> <span class="st">"Flights"</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">labs</span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Departure delay (min)"</span>, y <span class="op">=</span> <span class="st">"Arrival delay (min)"</span><span class="op">)</span></span>
+<span><span class="co"># plots</span></span>
+<span><span class="va">delay_plot</span> <span class="op">&lt;-</span> <span class="fu">ggplot</span><span class="op">(</span><span class="va">train</span>, <span class="fu">aes</span><span class="op">(</span><span class="va">dep_delay</span>, <span class="va">arr_delay</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">geom_bin_2d</span><span class="op">(</span>binwidth <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">5</span>, <span class="fl">5</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">geom_abline</span><span class="op">(</span>slope <span class="op">=</span> <span class="fl">1</span>, intercept <span class="op">=</span> <span class="fl">0</span>, linetype <span class="op">=</span> <span class="st">"dashed"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">coord_cartesian</span><span class="op">(</span>xlim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">30</span>, <span class="fl">120</span><span class="op">)</span>, ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">60</span>, <span class="fl">150</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">scale_fill_viridis_c</span><span class="op">(</span>transform <span class="op">=</span> <span class="st">"log10"</span>, name <span class="op">=</span> <span class="st">"Flights"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">labs</span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Departure delay (min)"</span>, y <span class="op">=</span> <span class="st">"Arrival delay (min)"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">carrier_plot</span> <span class="op">&lt;-</span> <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">ggplot</span><span class="op">(</span><span class="va">train</span>, <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">aes</span><span class="op">(</span><span class="va">gain</span>, <span class="fu">forcats</span><span class="fu">::</span><span class="fu">fct_reorder</span><span class="op">(</span><span class="va">carrier</span>, <span class="va">gain</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_vline</span><span class="op">(</span>xintercept <span class="op">=</span> <span class="fl">0</span>, linetype <span class="op">=</span> <span class="st">"dashed"</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">geom_boxplot</span><span class="op">(</span>outliers <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span> <span class="op">+</span></span>
-<span>  <span class="fu">ggplot2</span><span class="fu">::</span><span class="fu">labs</span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Minutes made up between departure and arrival"</span>, y <span class="op">=</span> <span class="st">"Carrier"</span><span class="op">)</span></span>
+<span><span class="va">carrier_plot</span> <span class="op">&lt;-</span> <span class="fu">ggplot</span><span class="op">(</span><span class="va">train</span>, <span class="fu">aes</span><span class="op">(</span><span class="va">gain</span>, <span class="fu">fct_reorder</span><span class="op">(</span><span class="va">carrier</span>, <span class="va">gain</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">geom_vline</span><span class="op">(</span>xintercept <span class="op">=</span> <span class="fl">0</span>, linetype <span class="op">=</span> <span class="st">"dashed"</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">geom_boxplot</span><span class="op">(</span>outliers <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span> <span class="op">+</span></span>
+<span>  <span class="fu">labs</span><span class="op">(</span>x <span class="op">=</span> <span class="st">"Minutes made up between departure and arrival"</span>, y <span class="op">=</span> <span class="st">"Carrier"</span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># model fits</span></span>
 <span><span class="va">simple_fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">arr_delay</span> <span class="op">~</span> <span class="va">dep_delay</span>, data <span class="op">=</span> <span class="va">train</span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">adjusted_fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span></span>
@@ -147,93 +196,97 @@ R code for the workspace
 <span>  data <span class="op">=</span> <span class="va">train</span></span>
 <span><span class="op">)</span></span>
 <span></span>
+<span><span class="co"># predictions, and how well each model did</span></span>
 <span><span class="va">predictions</span> <span class="op">&lt;-</span> <span class="va">test</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">mutate</span><span class="op">(</span></span>
+<span>  <span class="fu">mutate</span><span class="op">(</span></span>
 <span>    simple <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">simple_fit</span>, newdata <span class="op">=</span> <span class="va">test</span><span class="op">)</span>,</span>
 <span>    adjusted <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">adjusted_fit</span>, newdata <span class="op">=</span> <span class="va">test</span><span class="op">)</span></span>
 <span>  <span class="op">)</span></span>
 <span></span>
 <span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="va">predictions</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">select</span><span class="op">(</span><span class="va">arr_delay</span>, unchanged <span class="op">=</span> <span class="va">dep_delay</span>, <span class="va">simple</span>, <span class="va">adjusted</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">tidyr</span><span class="fu">::</span><span class="fu">pivot_longer</span><span class="op">(</span><span class="op">-</span><span class="va">arr_delay</span>, names_to <span class="op">=</span> <span class="st">"forecast"</span>, values_to <span class="op">=</span> <span class="st">"estimate"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">mutate</span><span class="op">(</span>error <span class="op">=</span> <span class="va">estimate</span> <span class="op">-</span> <span class="va">arr_delay</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">dplyr</span><span class="fu">::</span><span class="fu">summarise</span><span class="op">(</span></span>
+<span>  <span class="fu">select</span><span class="op">(</span><span class="va">arr_delay</span>, unchanged <span class="op">=</span> <span class="va">dep_delay</span>, <span class="va">simple</span>, <span class="va">adjusted</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">pivot_longer</span><span class="op">(</span><span class="op">-</span><span class="va">arr_delay</span>, names_to <span class="op">=</span> <span class="st">"forecast"</span>, values_to <span class="op">=</span> <span class="st">"estimate"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">mutate</span><span class="op">(</span>error <span class="op">=</span> <span class="va">estimate</span> <span class="op">-</span> <span class="va">arr_delay</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu">summarise</span><span class="op">(</span></span>
 <span>    mae <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">error</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>    rmse <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">error</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>    .by <span class="op">=</span> <span class="va">forecast</span></span>
 <span>  <span class="op">)</span></span></code></pre></div>
-</details><table class="table">
-<colgroup>
-<col width="14%">
-<col width="11%">
-<col width="11%">
-<col width="20%">
-<col width="42%">
-</colgroup>
+<p>Now, suppose you wanted to save this workspace, for use at a later date. We’ll compare the performance of <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> with <code><a href="reference/rws_save.html">rws_save()</a></code> and its various compression modes.</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">measure</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">save</span>, <span class="va">load</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/on.exit.html" class="external-link">on.exit</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span></span>
+<span></span>
+<span>  <span class="va">saves</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">replicate</a></span><span class="op">(</span><span class="fl">3</span>, <span class="fu"><a href="https://rdrr.io/r/base/system.time.html" class="external-link">system.time</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/save.html" class="external-link">save</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span><span class="op">)</span><span class="op">[[</span><span class="st">"elapsed"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
+<span>  <span class="va">loads</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">replicate</a></span><span class="op">(</span><span class="fl">3</span>, <span class="fu"><a href="https://rdrr.io/r/base/system.time.html" class="external-link">system.time</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/load.html" class="external-link">load</a></span><span class="op">(</span><span class="va">path</span>, envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/environment.html" class="external-link">new.env</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">[[</span><span class="st">"elapsed"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
+<span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>save <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/median.html" class="external-link">median</a></span><span class="op">(</span><span class="va">saves</span><span class="op">)</span>, load <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/median.html" class="external-link">median</a></span><span class="op">(</span><span class="va">loads</span><span class="op">)</span>, size <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.info.html" class="external-link">file.size</a></span><span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="op">/</span> <span class="fl">1e6</span><span class="op">)</span></span>
+<span><span class="op">}</span></span>
+<span></span>
+<span><span class="va">results</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span></span>
+<span>  <span class="st">"save.image()"</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span><span class="va">save.image</span>, <span class="va">load</span><span class="op">)</span>,</span>
+<span>  <span class="st">'rws_save(compress = "none")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"none"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span>,</span>
+<span>  <span class="st">'rws_save(compress = "fast")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"fast"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span>,</span>
+<span>  <span class="st">'rws_save(compress = "balanced")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"balanced"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span>,</span>
+<span>  <span class="st">'rws_save(compress = "compact")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"compact"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+<table class="table">
 <thead><tr>
 <th align="left">Method</th>
 <th align="right">Save</th>
 <th align="right">Load</th>
 <th align="right">File size</th>
-<th align="center">Sharing after loading</th>
 </tr></thead>
 <tbody>
 <tr>
 <td align="left"><code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code></td>
-<td align="right">9.515 s</td>
-<td align="right">1.314 s</td>
+<td align="right">9.452 s</td>
+<td align="right">1.296 s</td>
 <td align="right">100.12 MB</td>
-<td align="center">No</td>
 </tr>
 <tr>
-<td align="left">qs2 (default)</td>
-<td align="right">0.863 s</td>
-<td align="right">0.505 s</td>
-<td align="right">95.01 MB</td>
-<td align="center">No</td>
-</tr>
-<tr>
-<td align="left">qs2 (4 threads)</td>
-<td align="right">0.284 s</td>
-<td align="right">0.316 s</td>
-<td align="right">95.01 MB</td>
-<td align="center">No</td>
-</tr>
-<tr>
-<td align="left">qs2 (4 threads, level 22)</td>
-<td align="right">21.634 s</td>
-<td align="right">0.322 s</td>
-<td align="right">73.78 MB</td>
-<td align="center">No</td>
+<td align="left"><code>rws_save(compress = "none")</code></td>
+<td align="right">0.049 s</td>
+<td align="right">0.042 s</td>
+<td align="right">172.78 MB</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "fast")</code></td>
-<td align="right">0.148 s</td>
-<td align="right">0.075 s</td>
+<td align="right">0.149 s</td>
+<td align="right">0.072 s</td>
 <td align="right">65.12 MB</td>
-<td align="center">Yes</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "balanced")</code></td>
-<td align="right">0.290 s</td>
-<td align="right">0.053 s</td>
+<td align="right">0.283 s</td>
+<td align="right">0.052 s</td>
 <td align="right">11.54 MB</td>
-<td align="center">Yes</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "compact")</code></td>
-<td align="right">1.200 s</td>
-<td align="right">0.208 s</td>
+<td align="right">1.176 s</td>
+<td align="right">0.207 s</td>
 <td align="right">2.67 MB</td>
-<td align="center">Yes</td>
 </tr>
 </tbody>
 </table>
-<p>Times are medians of three runs on an Apple silicon Mac with R 4.6.1 and qs2 0.5.0. Each method used one thread unless noted. We loaded the same ten objects into a fresh environment and checked whether both plots still shared the training table and both models shared its departure delays.</p>
-<p>We also tried stronger compression. <code>save.image(compress = "xz")</code> wrote 38.63 MB. In a separate run, writing the 410 MB uncompressed <code>.RData</code> file and compressing it with <code>zstd --max</code> (Zstandard 1.6.0, one thread) took 66.4 s and produced a 36.45 MB file. The smallest archive we made from the same <code>.RData</code> file was 32.73 MB with 7-Zip (LZMA2, 256 MiB dictionary). In compact mode, rws wrote <strong>2.67 MB in 1.20 s</strong>, about a twelfth of that size.</p>
-<p>To reproduce the table, use R 4.1 or later, install rws and run the following command from the repository root. The script installs any missing benchmark packages.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/benchmark.R 3 <span class="at">--qs2</span></span></code></pre></div>
-<p>Omit <code>--qs2</code> to compare just rws and base R, or <code>3</code> for a single run. The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full benchmark</a> covers additional workspaces.</p>
+<p>By default, <code>rws</code> saved this workspace 33x faster than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code>, loaded it 25x faster, and wrote a file 9x smaller. With <code>compress = "compact"</code>, the file was 38x smaller.</p>
+<p>The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full benchmark</a> covers more workspaces, and also compares <code>rws</code> with <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <a href="https://cran.r-project.org/package=qs2" class="external-link">qs2</a>.</p>
+<p>These results were produced with:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">hardware</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.html" class="external-link">system</a></span><span class="op">(</span><span class="st">"system_profiler SPHardwareDataType"</span>, intern <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/writeLines.html" class="external-link">writeLines</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
+<span>  <span class="va">R.version.string</span>,</span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/utils/sessionInfo.html" class="external-link">sessionInfo</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="va">running</span>,</span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/trimws.html" class="external-link">trimws</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">grep</a></span><span class="op">(</span><span class="st">"Chip|Cores|Memory"</span>, <span class="va">hardware</span>, value <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; R version 4.6.1 (2026-06-24)</span></span>
+<span><span class="co">#&gt; macOS Golden Gate 27.2.1</span></span>
+<span><span class="co">#&gt; Chip: Apple M4 Pro</span></span>
+<span><span class="co">#&gt; Total Number of Cores: 14 (10 Performance and 4 Efficiency)</span></span>
+<span><span class="co">#&gt; Memory: 48 GB</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="learn-more">Learn more<a class="anchor" aria-label="anchor" href="#learn-more"></a>

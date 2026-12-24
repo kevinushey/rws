@@ -298,10 +298,13 @@ t(vapply(modes, function(mode) measure(reading, mode), numeric(3)))
 ```
 
 The [README benchmark](https://github.com/kevinushey/rws#benchmark)
-compares the compressed modes with
-[`save.image()`](https://rdrr.io/r/base/save.html) and qs2 on a flight
-analysis. How much you save depends on the data. Random bytes barely
-compress at all.
+compares all four modes with
+[`save.image()`](https://rdrr.io/r/base/save.html) on a flight analysis.
+The [full
+benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
+covers more workspaces and adds
+[`saveRDS()`](https://rdrr.io/r/base/readRDS.html) and qs2. How much you
+save depends on the data. Random bytes barely compress at all.
 
 ## How rws chooses a Zstandard level
 
@@ -327,13 +330,9 @@ later, but
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 assigns nothing until it has read the whole file.
 
-The format is stable from rws 0.3.0 on. Every release will be able to
-read files and raw vectors written by earlier releases, back to 0.3.0,
-in any compression mode. A writer may choose a different encoding for
-the same object. The guarantee covers restored values and documented
-sharing and binding behavior. It excludes development builds, among them
-every build older than 0.3.0, and assumes a supported platform and
-compatible R, packages and wrapper methods.
+There is no guarantee yet that later releases of rws can read files and
+raw vectors written by this one. A writer may also choose a different
+encoding for the same object.
 
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding to

@@ -222,11 +222,11 @@ workspaces it measures, with the repetition count set by its
 <div class="section level2">
 <h2 id="check-format-compatibility">Check format compatibility<a class="anchor" aria-label="anchor" href="#check-format-compatibility"></a>
 </h2>
-<p>Format 1 is stable from rws 0.3.0 on. That release sets the
-compatibility boundary: every release must read files and raw vectors
-written by earlier releases, back to 0.3.0, preserving the documented
-sharing and binding behavior. The format version and the package version
-are independent.</p>
+<p>We don’t guarantee to users yet that later releases can read files
+written by earlier ones. The suite checks it all the same, against files
+written by rws 0.3.0 and later, so that the format never changes by
+accident. The format version and the package version are
+independent.</p>
 <p>The suite reads format 1 files in <code>tests/fixtures/v1/</code> and
 checks them against the object definitions in
 <code>tests/fixtures/values.R</code>. The manifest records each file’s
@@ -235,8 +235,8 @@ the version to 0.3.0, wrote most of them with R 4.6.1,
 <code>aarch64-apple-darwin23</code> and <code>en_US.UTF-8</code>. The
 manifest names the later commit that wrote each file added since.</p>
 <p>Never regenerate a checked-in file: it is what the writer named in
-the manifest wrote, and the promise is that later releases read it. A
-later writer adds files beside these, as described below.</p>
+the manifest wrote, and the tests check that later builds still read it.
+A later writer adds files beside these, as described below.</p>
 <p>After installing the package under test, run the compatibility and
 header tests from the repository root.</p>
 <div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
