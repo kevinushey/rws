@@ -593,6 +593,19 @@ scope_flushed_subnormals <- function(frame = parent.frame()) {
   skip_if_not(flushes_subnormals())
 }
 
+# Whether arithmetic rounds down, and not to nearest.
+rounds_down <- function() {
+  1 - .Machine$double.eps / 64 < 1
+}
+
+# Has it do so until 'frame' ends. Valgrind does not follow that mode either.
+scope_rounding_down <- function(frame = parent.frame()) {
+  down <- native_routines()$round_down
+  do.call(on.exit, list(call(".Call", down, FALSE), TRUE, FALSE), envir = frame)
+  .Call(down, TRUE)
+  skip_if_not(rounds_down())
+}
+
 # Whether the fits of this session are computed by R's own BLAS, which
 # rounds a step of a QR matrix in one of the two ways that a replay knows.
 # Another BLAS may round some rows in neither way. Its matrices come back

@@ -1835,6 +1835,10 @@ typedef struct rws_reader {
   /* The variable of a workspace that is being read, for a message. */
   const char* variable;
 
+  /* The reader that this one takes a block inside a block for, or NULL.
+     Only the outer one has the two fields below, and 'variable'. */
+  struct rws_reader* outer;
+
   /* What rws_default_arithmetic() has to put back at the end. */
   rws_arithmetic arithmetic;
   bool changed_arithmetic;

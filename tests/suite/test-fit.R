@@ -1138,6 +1138,17 @@ test_that("a fit vector whose steps were fused is refused where no steps round o
   expect_fit_read(separate)
 })
 
+test_that("a fit vector is read where subnormals are flushed to zero", {
+  skip_if_not(replays_qr())
+  e <- 2^-52
+  # as above, nothing before the vector has the reader leave that mode
+  scope_flushed_subnormals()
+  expect_fit_read(c(1 + 3 * e, 2.5 + 2 * e), flags = 1)
+  expect_true(flushes_subnormals())
+  expect_fit_read(c(1 + 2 * e, 2.5 + 2 * e))
+  expect_true(flushes_subnormals())
+})
+
 test_that("a fit vector that the stream does not say how to replay is refused", {
   skip_if_not(replays_qr())
   e <- 2^-52

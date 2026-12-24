@@ -1249,9 +1249,13 @@ static void set_arithmetic(unsigned int bits)
 #endif
 
 /* A second call finds this function's own mode, unless other code has
-   changed it since. Keep the one from before the first. */
+   changed it since. Keep the one from before the first, and in the reader
+   that rws_reader_close() is called for. */
 bool rws_default_arithmetic(rws_reader* r)
 {
+  if (r->outer != NULL)
+    return rws_default_arithmetic(r->outer);
+
 #ifdef RWS_MXCSR
   if (!r->changed_arithmetic)
     r->arithmetic = _mm_getcsr() & ARITHMETIC_BITS;
@@ -1275,6 +1279,9 @@ static void restore_arithmetic(const rws_reader* r)
 
 void rws_inexact(const rws_reader* r)
 {
+  if (r->outer != NULL)
+    rws_inexact(r->outer);
+
   if (r->variable != NULL)
     rws_unsupported(
       "rws: cannot load '%s', which holds numbers in a form that cannot be read exactly on this platform",

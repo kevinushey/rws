@@ -14,6 +14,7 @@
 /* Rinternals.h otherwise makes cons() below another name for Rf_cons(). */
 #define R_NO_REMAP
 
+#include <fenv.h>
 #include <locale.h>
 #include <stdint.h>
 #ifdef __SSE2__
@@ -443,6 +444,15 @@ static SEXP flush_subnormals(SEXP on)
   return R_NilValue;
 }
 
+/* Has arithmetic round down, or to nearest again. */
+static SEXP round_down(SEXP on)
+{
+#ifdef FE_DOWNWARD
+  fesetround(Rf_asLogical(on) ? FE_DOWNWARD : FE_TONEAREST);
+#endif
+  return R_NilValue;
+}
+
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
   { "changing_state", (DL_FUNC) &changing_state, 1 },
@@ -464,6 +474,7 @@ static const R_CallMethodDef call_methods[] = {
   { "database_listings", (DL_FUNC) &database_listings, 0 },
   { "c_setlocale", (DL_FUNC) &c_setlocale, 1 },
   { "flush_subnormals", (DL_FUNC) &flush_subnormals, 1 },
+  { "round_down", (DL_FUNC) &round_down, 1 },
   { NULL, NULL, 0 }
 };
 

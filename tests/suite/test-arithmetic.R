@@ -1,7 +1,6 @@
 # What a reader computes, it computes as every machine does: rounded to
 # nearest, with subnormals kept. Other code in the process can have set
-# another mode. tests/embed/embed.c does the same with the rounding mode,
-# which R has no way to set.
+# another mode. tests/embed/embed.c has it change during a read.
 
 source("fixtures/values.R", local = TRUE)
 
@@ -56,6 +55,29 @@ test_that("a workspace is read where subnormals are flushed to zero", {
   expect_identical(names(read), names(values))
   for (name in names(values))
     expect_true(same_bits(read[[name]], values[[name]]))
+})
+
+# These have an example of every encoding, each in a file of its own, so that
+# no other one has the reader leave the mode first.
+test_that("every fixture is read where arithmetic rounds down", {
+  skip_if_not(replays_qr())
+  # two are workspaces, and one needs a wrapper
+  others <- c("bindings.rws", "workspace.rws", "wrapper.rws")
+  files <- setdiff(list.files(file.path("fixtures", "v1"), pattern = "[.]rws$"), others)
+  for (file in file.path("fixtures", "v1", files)) {
+    bytes <- readBin(file, "raw", file.size(file))
+    expected <- rws_unserialize(bytes)
+    read <- local({
+      scope_rounding_down()
+      read <- rws_unserialize(bytes)
+      if (!rounds_down())
+        stop("the rounding mode was not put back: ", basename(file))
+      read
+    })
+    if (!identical(rws_serialize(read, FALSE), rws_serialize(expected, FALSE)))
+      stop("not read as it is in the default mode: ", basename(file))
+  }
+  expect_false(rounds_down())
 })
 
 # A file with a workspace of 'keep' and a matrix 'm', whose hash is wrong:

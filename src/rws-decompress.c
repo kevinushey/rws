@@ -58,14 +58,23 @@ static bool numeric_block(const rws_block* b, unsigned width, size_t room)
          b->filtered_size + RWS_PACK_SLACK <= room;
 }
 
+/* A reader of the blocks from 'begin' to 'end', which are inside one that
+   'r' reads. It has no feature bits, and nothing of its own to close. */
+static rws_reader inner_reader(rws_reader* r, const uint8_t* begin, const uint8_t* end, uint8_t* work)
+{
+  rws_reader inner = { 0 };
+  inner.outer = r;
+  inner.raw_cur = begin;
+  inner.raw_end = end;
+  inner.decoder = r->decoder;
+  inner.work = work;
+  inner.codes = r->codes;
+  return inner;
+}
+
 static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
-  rws_reader child = { 0 };
-  child.raw_cur = r->work;
-  child.raw_end = r->work + bytes;
-  child.decoder = r->decoder;
-  child.work = dest;
-  child.codes = r->codes;
+  rws_reader child = inner_reader(r, r->work, r->work + bytes, dest);
 
   /* A code, a length and a value per run fit in the codes buffer
      at either width, with at most one run per three elements. */
@@ -121,12 +130,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 
   /* Each exception needs at most one code, one value and three gap
      bytes. The count limit leaves room for all three at either width. */
-  rws_reader child = { 0 };
-  child.raw_cur = r->work + header;
-  child.raw_end = r->work + bytes;
-  child.decoder = r->decoder;
-  child.work = dest;
-  child.codes = r->codes;
+  rws_reader child = inner_reader(r, r->work + header, r->work + bytes, dest);
   uint8_t* values = (uint8_t*) (child.codes + exceptions);
   uint8_t* gaps = values + exceptions * width;
 
@@ -329,13 +333,8 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
       rws_no_memory("rws: cannot allocate memory");
   }
 
-  rws_reader child = { 0 };
-  child.raw_cur = r->raw_cur;
+  rws_reader child = inner_reader(r, r->raw_cur, r->raw_cur + b->stored_size, r->work);
   r->raw_cur += b->stored_size;
-  child.raw_end = r->raw_cur;
-  child.work = r->work;
-  child.decoder = r->decoder;
-  child.codes = r->codes;
 
   unsigned mask = rws_raw_u8(&child);
   bool adjacent = mask & RWS_RECORD_ADJACENT;

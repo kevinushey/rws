@@ -1302,6 +1302,21 @@ test_that("a reader computes each link function as R does", {
   )
 })
 
+test_that("a computed vector is read where subnormals are flushed to zero", {
+  skip_if_not(computes_glm())
+  eta <- c(0.5, 1, 2, 4)
+  expected <- link_vectors("log", eta, c(3, 5, 7, 9))
+  fitted <- glm_stream(glm_record(2, expected$fitted, 1, 0))
+  residuals <- glm_stream(glm_record(3, expected$residuals, 1, c(0, 1)))
+
+  # no QR matrix is in these streams, which would have the reader leave that mode
+  scope_flushed_subnormals()
+  expect_identical(rws_unserialize(fitted)[[3L]], expected$fitted)
+  expect_true(flushes_subnormals())
+  expect_identical(rws_unserialize(residuals)[[3L]], expected$residuals)
+  expect_true(flushes_subnormals())
+})
+
 test_that("the kind, link, positions, corrections and hash of a computed vector are checked", {
   skip_if_not(computes_glm())
   fitted <- c(2, 1, 0.5, 0.25)
