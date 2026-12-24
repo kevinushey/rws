@@ -116,7 +116,7 @@ hashes. The last column gives the header bits set by each encoding.
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
-| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51 |
+| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51, 59 |
 | Computed vectors of glm fits | — | opt-in | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
@@ -607,8 +607,10 @@ ahead of the two vectors, as it moves the columns of a data frame (bit
 49). The reader runs the steps again and checks a hash of each vector.
 On the flight analysis in the benchmark, the four vectors of its two
 linear models were most of what compact mode had left: the file went
-from 8.1 MB to 2.7 MB. Where OpenBLAS or Accelerate computed the fit,
-only the effects are replayed
+from 8.1 MB to 2.7 MB. BLAS libraries sum in different orders, which
+changes the last digits of the scalars, so the writer reads each scalar
+off the element that its step left. The few rows that a library rounds
+differently from the rest are stored as corrections (bit 59)
 ([fit-replay.md](https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md)).
 
 **Computed vectors of glm fits** store four vectors of a `glm()` fit,

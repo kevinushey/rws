@@ -165,6 +165,8 @@ for (name in c("effects", "residuals")) {
   unlink(bytes)
 }
 
+rws_write(fixture_fit_corrected(), path("fit-corrections"), "compact")
+
 # So does a product as this platform's %*% leaves it.
 native <- fixture_product_native()
 rws_write(c(fixture_products(), list(native = native)), path("products"), "compact")

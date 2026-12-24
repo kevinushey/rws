@@ -98,6 +98,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("scattered changes require derived columns");
   if ((extensions & RWS_VERSION_MISSING_TERMS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("missing terms require derived columns");
+  if ((extensions & RWS_VERSION_FIT_CORRECTIONS) && !(extensions & RWS_VERSION_FIT))
+    rws_corrupt("fit corrections require replayed fit vectors");
   if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
     rws_corrupt("coded steps require coded columns");
   if ((extensions & RWS_VERSION_ADJACENT) && !(extensions & RWS_VERSION_RECORDS))

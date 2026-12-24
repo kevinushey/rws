@@ -308,6 +308,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(qr_steps) \
   X(fit_effects) \
   X(fit_residuals) \
+  X(fit_corrections) \
   X(glm_product) \
   X(glm_weights) \
   X(glm_fitted) \
@@ -924,6 +925,7 @@ typedef struct rws_fit {
   size_t steps;
   bool fused;
   size_t scalars;      /* where its scalars start in the writer's 'fit_scalars' */
+  size_t corrected[2]; /* how many elements of the effects, and then of the residuals, a replay gets wrong */
 
   /* What says that a reader has the vectors as the trial computed from
      them, and that the two are as it compared them; see fit_unchanged(). */
@@ -1095,7 +1097,7 @@ typedef struct rws_writer {
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
   rws_fit* fit;                      /* the innermost of them that holds a fit to replay */
-  double* fit_scalars;               /* the scalars of every fit in 'fit', outermost first */
+  double* fit_scalars;               /* what rws_plan_fit() left of every fit in 'fit', outermost first */
   size_t n_fit_scalars;
   size_t fit_scalars_capacity;
   uint64_t callbacks;                /* how often rws_writer_before_callback() has run */
@@ -1489,15 +1491,20 @@ bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 /*
  * Whether the effects and the residuals of 'fit' follow from its parts, of
  * which 'effects' and 'residuals' are the data, or NULL for one that the
- * list does not have: sets 'fused' and leaves the scalars in 'scalars',
- * which has room for two for each step. Returns RWS_FIT_HAS_EFFECTS and
- * RWS_FIT_HAS_RESIDUALS for those that do.
+ * list does not have. Sets 'fused' and 'corrected', and leaves in
+ * 'scalars', which has room for as many as rws_fit_room() says, two for
+ * each step and then, as doubles, the elements to correct: those of the
+ * effects, and those of the residuals. Returns RWS_FIT_HAS_EFFECTS and
+ * RWS_FIT_HAS_RESIDUALS for those that follow.
  */
 #define RWS_FIT_HAS_EFFECTS 0x01
 #define RWS_FIT_HAS_RESIDUALS 0x02
+size_t rws_fit_room(const rws_fit* fit);
 unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const double* residuals, double* scalars);
+/* How many doubles of that room the fit takes. */
+size_t rws_fit_taken(const rws_fit* fit);
 /* The bytes that rws_write_fit() writes. */
-size_t rws_fit_size(const rws_fit* fit, bool residuals);
+size_t rws_fit_size(const rws_writer* w, const rws_fit* fit, bool residuals);
 void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const double* data, size_t n);
 void rws_put_fit_place(rws_writer* w, const rws_fit_place* place);
 
