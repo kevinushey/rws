@@ -540,6 +540,23 @@ timestamps. If any entry has an invalid date, fractional seconds or
 a value outside the signed integer range, the whole column keeps its
 ordinary string encoding.
 
+**Date strings** (`RWS_DATES`) have the exact layout `YYYY-MM-DD`. The
+writer splits each date into its year and its day within the year,
+counting from zero.
+
+```
+Date       2004-04-02   2004-09-10   2010-09-13
+Year             2004         2004         2010
+Day                92          253          255
+```
+
+A single count of days would hide both patterns that dates tend to
+have: a few years that come up again and again, and a season that every
+year shares. Compact mode tries this on columns with too many different
+dates for a dictionary. A partial date such as `2014-01` or one that
+doesn't exist, such as `2023-02-29`, keeps the whole column as strings.
+A missing or empty string doesn't.
+
 ### Group similar bytes
 
 **String planes** (`RWS_STRING_PLANES`) apply byte shuffling to

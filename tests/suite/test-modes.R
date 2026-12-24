@@ -362,6 +362,7 @@ test_that("compact enables every size optimization by default", {
   cases <- list(
     RWS_COLUMN_ORDER = fixture_column_order(),
     RWS_TIMESTAMPS = fixture_timestamps(),
+    RWS_DATES = fixture_dates(),
     RWS_DIGITS = fixture_digits()$padded,
     RWS_ADJACENT = fixture_adjacent(),
     RWS_DECIMAL_PREDICTION = fixture_decimal_prediction(),

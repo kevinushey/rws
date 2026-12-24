@@ -12,7 +12,8 @@ original strings after loading.
 stores timestamps as milliseconds and remembers their format. rws
 recognizes one layout at second precision. The integer column can
 participate in the same predictions as other integers, including
-predicting a numeric time elsewhere in the table.
+predicting a numeric time elsewhere in the table. Dates without a time
+have [an encoding of their own](dates.md).
 
 ## When to try it
 

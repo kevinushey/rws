@@ -73,7 +73,9 @@ skip steps and differences, or `RWS_CONTEXTS=0` to skip all three.
 When an event log stores times as text such as `2023-01-28 09:18:10`,
 balanced and compact modes can save the strings as integer seconds.
 The reader recreates the original text even in a different time zone.
-Set `RWS_TIMESTAMPS=0` to skip this trial.
+Set `RWS_TIMESTAMPS=0` to skip this trial. Compact mode can save dates
+such as `2023-01-28` as years and days in the same way, unless
+`RWS_DATES=0` is set.
 
 Identifiers are often read as text even where they are numbers, such
 as `100482` or `00417`. Balanced and compact modes can save the numbers
