@@ -57,6 +57,26 @@ test_that("a workspace is read where subnormals are flushed to zero", {
     expect_true(same_bits(read[[name]], values[[name]]))
 })
 
+# Each difference is subnormal, and would come back as zero, with no hash to
+# tell, if the reader did not see that they are flushed.
+test_that("a derived column of subnormals is read where they are flushed to zero", {
+  skip_if_not(packs_decimals())
+  scope_envvars(compression_switches)
+  k <- fixture_keys(5000L)
+  least <- .Machine$double.xmin
+  x <- list(least * (1 + k / 2^20), least * (1 + rev(k) / 2^20))
+  x[[3L]] <- x[[1L]] - x[[2L]]
+  skip_if_not(all(x[[3L]] != 0))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "sums"))
+
+  read <- local({
+    scope_flushed_subnormals()
+    rws_unserialize(bytes)
+  })
+  expect_true(same_bits(read, x))
+})
+
 # These have an example of every encoding, each in a file of its own, so that
 # no other one has the reader leave the mode first.
 test_that("every fixture is read where arithmetic rounds down", {
