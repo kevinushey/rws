@@ -257,6 +257,51 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
   return x;
 }
 
+/*
+ * An ALTREP vector of integers that holds a function. Its Serialized_state
+ * method calls the function with the vector, and its state is the integers
+ * that the function returns: what a package's method written in R does.
+ */
+static R_altrep_class_t computed_state_class;
+
+static SEXP computed_state_serialized_state(SEXP x)
+{
+  SEXP call = PROTECT(Rf_lang2(R_altrep_data2(x), x));
+  SEXP state = Rf_eval(call, R_GlobalEnv);
+  UNPROTECT(1);
+  if (TYPEOF(state) != INTSXP)
+    Rf_error("the state must be an integer vector");
+
+  return state;
+}
+
+static SEXP computed_state_unserialize(SEXP class, SEXP state)
+{
+  return R_new_altrep(computed_state_class, state, R_NilValue);
+}
+
+static void init_computed_state_class(DllInfo* dll)
+{
+  computed_state_class = R_make_altinteger_class("computed_state", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Serialized_state_method(computed_state_class, computed_state_serialized_state);
+  R_set_altrep_Unserialize_method(computed_state_class, computed_state_unserialize);
+  R_set_altrep_Length_method(computed_state_class, fresh_state_length);
+  R_set_altvec_Dataptr_method(computed_state_class, fresh_state_dataptr);
+  R_set_altvec_Dataptr_or_null_method(computed_state_class, fresh_state_dataptr_or_null);
+  R_set_altinteger_Elt_method(computed_state_class, fresh_state_elt);
+}
+
+static SEXP computed_state(SEXP x, SEXP state)
+{
+  if (TYPEOF(x) != INTSXP)
+    Rf_error("'x' must be an integer vector");
+  if (!Rf_isFunction(state))
+    Rf_error("'state' must be a function");
+
+  return R_new_altrep(computed_state_class, x, state);
+}
+
 /* ---- objects that R code cannot make, or cannot tell apart ---- */
 
 static SEXP same_object(SEXP x, SEXP y)
@@ -458,6 +503,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
+  { "computed_state", (DL_FUNC) &computed_state, 2 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
   { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },
@@ -489,4 +535,5 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_changing_state_class(dll);
   init_changing_when_written_class(dll);
   init_replacing_when_written_class(dll);
+  init_computed_state_class(dll);
 }

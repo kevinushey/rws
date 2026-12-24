@@ -347,6 +347,30 @@ test_that("environments that exist only while an ALTREP vector is written are to
   expect_identical(unlist(rws_unserialize(serialize_collecting(x))), 1:50)
 })
 
+test_that("code that gives the state of an ALTREP vector finds the class of the vector", {
+  state <- function(x) UseMethod("state")
+  state.default <- function(x) stop("no method for this class")
+  state.rws_test_state <- function(x) rev(as.integer(x))
+
+  note <- runif(5000)
+  # called from here, where R finds the methods
+  x <- computed_state(1:3, function(x) state(x))
+  class(x) <- c("rws_test_state", "rws_test_parent")
+  attr(x, "note") <- note
+  expect_true(is_altrep(x))
+  expected <- unserialize(serialize(x, NULL))
+  expect_identical(as.integer(expected), 3:1)
+
+  for (compress in list(FALSE, "fast", TRUE, "compact")) {
+    out <- rws_unserialize(rws_serialize(list(note, x), compress = compress))
+    expect_true(is_altrep(out[[2]]))
+    expect_identical(out[[2]], expected)
+
+    # its other attributes are still shared with the rest of the file
+    expect_true(same_object(attr(out[[2]], "note"), out[[1]]))
+  }
+})
+
 test_that("R finds no ALTREP class in the package when a stream names one of the suite's as the package's", {
   # The file is from the last build whose library registered the suite's
   # two classes as its own, 722c7db3:

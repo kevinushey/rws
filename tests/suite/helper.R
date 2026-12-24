@@ -230,6 +230,12 @@ replacing_when_written <- function(list, at, value) {
   .Call(native_routines()$replacing_when_written, list, as.integer(at), value)
 }
 
+# An ALTREP vector of the integers in 'x'. R's serialization calls 'state'
+# with the vector, and writes the integers that it returns.
+computed_state <- function(x, state) {
+  .Call(native_routines()$computed_state, x, state)
+}
+
 # What rws_serialize() makes of 'x' when R collects at every allocation, so
 # that an object is gone as soon as nothing holds it, and the next one is
 # made where it was. The setting is put back to what it was.

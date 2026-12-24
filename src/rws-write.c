@@ -5008,10 +5008,15 @@ static void write_code(rws_writer* w, SEXP code)
  * and write_native() writes the attribute where it would have written the
  * pointer. A reader hands R what was written there, as it does for
  * anything R asks it for, and so needs to know nothing of this.
+ *
+ * The method that gives R the state of a vector is handed the twin, and a
+ * package's can call R code that dispatches on its class. The twin of a
+ * vector of such a class has its 'class' as it is, which R then writes.
  */
 typedef struct twin_maker {
   SEXP tail;
   SEXP handle;
+  bool keep_class;
 } twin_maker;
 
 static bool is_stand_in(SEXP object, SEXP handle)
@@ -5031,8 +5036,9 @@ static SEXP take_stand_in(SEXP pointer)
 static SEXP add_stand_in(SEXP name, SEXP value, void* data)
 {
   twin_maker* maker = data;
-  SEXP pointer = PROTECT(R_MakeExternalPtr(NULL, maker->handle, value));
-  SEXP cell = Rf_cons(pointer, R_NilValue);
+  bool keep = maker->keep_class && name == R_ClassSymbol;
+  SEXP written = PROTECT(keep ? value : R_MakeExternalPtr(NULL, maker->handle, value));
+  SEXP cell = Rf_cons(written, R_NilValue);
   SETCDR(maker->tail, cell);
   SET_TAG(cell, name);
   maker->tail = cell;
@@ -5106,7 +5112,7 @@ static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
   /* Attach the stand-ins in order. Setting each by name would replace
      the first occurrence of a repeated attribute. */
   SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-  twin_maker maker = { head, handle };
+  twin_maker maker = { head, handle, rws_altrep_class_package(x) != Rf_install("base") };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_attach_attributes(twin, CDR(head), object);
   UNPROTECT(1);

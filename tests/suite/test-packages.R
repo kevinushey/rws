@@ -595,6 +595,32 @@ test_that("graphs round-trip, and are rebuilt from what they kept", {
   expect_true(igraph::identical_graphs(out, graph))
 })
 
+test_that("the geographies of s2 round-trip, and do not keep a workspace from being saved", {
+  skip_if_not_installed("s2")
+
+  # an ALTREP list whose state is made by R code that dispatches on its class
+  shapes <- s2::as_s2_geography(c("POINT (1 2)", "LINESTRING (0 0, 1 1)"))
+  skip_if_not(is_altrep(shapes), "this s2 makes a list that is not ALTREP")
+  text <- s2::s2_as_text(shapes)
+
+  for (compress in list(FALSE, "fast", TRUE, "compact")) {
+    out <- rws_unserialize(rws_serialize(shapes, compress = compress))
+    expect_identical(class(out), class(shapes))
+    expect_identical(s2::s2_as_text(out), text)
+  }
+
+  envir <- new.env()
+  envir$shapes <- shapes
+  envir$other <- 42
+  file <- tempfile(fileext = ".rws")
+  on.exit(unlink(file))
+  rws_save(file, envir)
+  target <- new.env()
+  rws_load(file, target)
+  expect_identical(target$other, 42)
+  expect_identical(s2::s2_as_text(target$shapes), text)
+})
+
 test_that("Bioconductor's vectors and ranges round-trip", {
   skip_if_not_installed("S4Vectors")
   skip_if_not_installed("IRanges")
