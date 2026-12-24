@@ -159,7 +159,7 @@ list it is reading, so a place needs no id, and an element that is
 written nowhere else needs none either.
 
 Flag 16 needs feature bit 59, which only a file that has corrections
-sets. The corrections of the effects are not used for the residuals,
+sets, and which needs bit 51. The corrections of the effects are not used for the residuals,
 which start from what the steps leave.
 
 The reader checks the flags, that there are 1 to 256 steps and fewer
