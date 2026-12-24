@@ -1536,7 +1536,8 @@ bool rws_plan_matrix(
 void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan);
 
 /* Whether a sample of the rows of a matrix has at most four different ones
-   for each column, as that of a fit to factors does. */
+   for each column, as that of a fit to factors does. Says no of one that
+   rws_plan_matrix() does not take. */
 bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width);
 
 /* Whether this can be a QR matrix, which rules out most others within a

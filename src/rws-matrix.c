@@ -303,6 +303,9 @@ static inline bool same_column(const uint8_t* column, const int* first, size_t r
 /* Rows that share a hash count as one: a wrong answer costs time only. */
 bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
+  if (!valid_shape(rows, n / rows, width))
+    return false;
+
   uint64_t hashes[2048] = { 0 };
   uint32_t seen[4096] = { 0 };
   size_t count = rows < 2048 ? rows : 2048;

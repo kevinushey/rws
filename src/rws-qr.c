@@ -2488,10 +2488,11 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
      bring a column under what is counted for it. So one that no way of
      rounding replays counts as it is, and any other for its replay with
      every row right, less the column of the model matrix if that has yet
-     to be divided by the scales that the votes choose. Unless it is 'settled' that it is replayed, it can
-     still be written as it is, seldom in less. That is measured only where
-     it can keep the trial going, against the replay in 'replays', and has
-     been for the columns before 'measured'. */
+     to be divided by the scales that the votes choose. Unless it is
+     'settled' that it is replayed, it can still be written as it is,
+     seldom in less. That is measured only where it can keep the trial
+     going, against the replay in 'replays', and has been for the columns
+     before 'measured'. */
   const double* scale = plan->scaled ? work->low : NULL;
   bool chosen = !exact[!plan->fused], settled = false;
   size_t replayed = 0, size = 0, least = 0, measured = 0;

@@ -488,18 +488,28 @@ after, and with `RWS_QR=0`; the last column has the time with that.
 | | compact | 981,786 | 786 → 59 | 761 → 59 | 45 |
 
 The bytes and the last column are with R's own BLAS. With 300 levels a
-matrix has more columns than a replay takes. Fits with continuous
-predictors, `lm()`, `aov()`, weighted and binomial, took the same bytes
-and within 3% of the time, or 0.2 ms. 841 writes of fits of all these
-kinds came to the same bytes with both builds, with R's own BLAS, with
-Accelerate and with OpenBLAS, as did 600 on x86-64 with R 4.3, and the
-eight workspaces of `tools/workspaces.R` that were measured, `flights`,
-`flight_models` and `census_income` among them. Those are not the matrices
-where such a limit goes wrong: a first version of it wrote all of them as
-before too, and about one in a hundred of the matrices of random fits
-with sorted factors and rare levels otherwise. The change wrote each of
-10,478 of those as before, some computed with R's own BLAS, some with
-OpenBLAS and some in R arithmetic, which rounds each step twice.
+matrix has more columns than a replay takes.
+
+Planning the dictionary first costs balanced mode a millisecond or two
+where the search was short: an `lm()` fit to two factors, with 10 to 14
+columns, took up to a fifth more, 4.7 → 5.6 ms for 8,000 rows and 15.9 →
+18.4 for 40,000. A `glm()` fit to the same factors gains more than that,
+since it takes the long search: 28 → 14 ms for the latter, and 56 → 14
+for factors of 12 and 3 levels. That is why the dictionary goes first
+from 8 columns on, and not only from 16.
+
+Fits with continuous predictors, `lm()`, `aov()`, weighted and binomial,
+took the same bytes and within 3% of the time, or 0.2 ms. 841 writes of
+fits of all these kinds came to the same bytes with both builds, with
+R's own BLAS, with Accelerate and with OpenBLAS, as did 600 on x86-64
+with R 4.3, and the eight workspaces of `tools/workspaces.R` that were
+measured, `flights`, `flight_models` and `census_income` among them.
+Those are not the matrices where such a limit goes wrong: a first
+version of it wrote all of them as before too, and about one in a
+hundred of the matrices of random fits with sorted factors and rare
+levels otherwise. The change wrote each of 10,478 of those as before,
+some computed with R's own BLAS, some with OpenBLAS and some in R
+arithmetic, which rounds each step twice.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
