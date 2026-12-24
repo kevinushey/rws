@@ -94,7 +94,8 @@ with no other such vector in between:
   that takes over four times as much as blocks of its own, its copies stay
   out for good. They would save little, and lose most of that where they
   end soon after the first in the buffer.
-- Each time that too few join, the next start takes twice as many.
+- Each time that too few join, the next start takes twice as many, until
+  one pays off.
 
 A copy followed each time by a vector of its own is thus written as before,
 byte for byte.

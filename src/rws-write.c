@@ -673,8 +673,9 @@ static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, b
 typedef struct repeated_vector {
   const void* data; /* borrowed from the first until a callback */
   size_t size;
-  size_t alone;     /* what the first took in blocks of its own, or zero if not known */
-  size_t shared;    /* what a copy in the buffer has to make up for, or zero if not known yet */
+  size_t alone;     /* what the first took in blocks of its own, or zero if copies keep to those */
+  size_t shared;    /* what one takes in the buffer that no other joins, or zero if not known yet */
+  unsigned wasted;  /* how many in a row started there that too few joined */
   size_t at;        /* where in the buffer the last copy started that others can join */
   size_t joined;    /* how many are there with it, or zero before the first */
   uint64_t cuts;    /* made by other vectors when the last one went out */
@@ -686,7 +687,7 @@ typedef struct rws_repeats {
   repeated_vector vectors[REPEAT_SLOTS];
   unsigned next;
   unsigned pending;  /* the newest slots, whose data is still borrowed */
-  uint64_t own_cuts; /* those of the writer's cuts that were made for a copy */
+  uint64_t own_cuts; /* those of the writer's cuts made for copies that can share */
   uint8_t snapshots[REPEAT_SLOTS][RWS_PAYLOAD_MIN];
 } rws_repeats;
 
@@ -761,8 +762,10 @@ static bool starts_copy(rws_writer* w, repeated_vector* vector, const void* data
 
   /* Where more goes out between two copies than a block has room for, none
      can join the last one though nothing cut the buffer short. */
-  if (vector->joined == 1 || (vector->joined != 0 && vector->joined * vector->alone < vector->shared))
-    vector->shared *= 2;
+  if (vector->joined != 0) {
+    bool paid = vector->joined > 1 && vector->joined * vector->alone >= vector->shared;
+    vector->wasted = paid ? 0 : vector->wasted + 1;
+  }
 
   /* One that hardly compresses takes about as much anywhere. For any other,
      a pair is not worth finding out. One that packs so well that it takes
@@ -774,12 +777,12 @@ static bool starts_copy(rws_writer* w, repeated_vector* vector, const void* data
       vector->shared = vector->alone;
     else if (vector->count < 2)
       return false;
-    else {
-      size_t cost = rws_binary_cost(w, data, vector->size, limit);
-      vector->shared = cost > limit ? SIZE_MAX : cost;
+    else if ((vector->shared = rws_binary_cost(w, data, vector->size, limit)) > limit) {
+      vector->alone = 0;
+      return false;
     }
   }
-  return vector->count * vector->alone >= vector->shared;
+  return vector->count * vector->alone >= vector->shared << vector->wasted;
 }
 
 static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
@@ -819,7 +822,9 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
     write_blocks(w, v, column, selects, tables);
   }
 
-  repeats->own_cuts += w->cuts - before;
+  /* One that keeps to blocks of its own cuts the buffer short for the others. */
+  if (vector->alone != 0)
+    repeats->own_cuts += w->cuts - before;
   vector->cuts = cuts;
   vector->count++;
 }

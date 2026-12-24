@@ -95,6 +95,13 @@ test_that("equal vectors that hardly take anything alone keep blocks of their ow
     for (n in c(5, 20, 100))
       expect_identical(rws_serialize(copies(x, n), "fast"), without_sharing(copies(x, n), "fast"))
   }
+
+  # and end the sharing of others like any vector that does not repeat
+  for (x in vectors[c(1, 4)]) {
+    alternating <- unlist(Map(list, copies(as.numeric(1:1000), 40), copies(x, 40)), recursive = FALSE)
+    for (mode in modes)
+      expect_identical(rws_serialize(alternating, mode), without_sharing(alternating, mode))
+  }
 })
 
 test_that("a copy that others could not join, or too few, has blocks of its own", {
@@ -128,19 +135,40 @@ test_that("a copy that others could not join, or too few, has blocks of its own"
   expect_lt(written_size(rounds, "fast"), 1.02 * length(without_sharing(rounds, "fast")))
 })
 
+test_that("a run of equal vectors shares blocks after others that were too far apart to", {
+  scope_envvars(compression_switches)
+  set.seed(677)
+  x <- random_doubles(1500)
+  far <- unlist(lapply(copies(x, 18), function(x) list(x, random_raw(251 * 1024))), recursive = FALSE)
+  for (mode in modes[c(1, 3)]) {
+    apart <- length(rws_serialize(far, mode))
+    run <- written_size(c(far, copies(x, 200)), mode) - apart
+    # at most as many go out alone again as did before
+    expect_lt(run, 18 * 12000 + shared_limit(12000, 200))
+
+    # A run that paid off makes up for those: short ones share at once.
+    short <- unlist(lapply(1:10, function(i) c(list(rnorm(700)), copies(x, 10))), recursive = FALSE)
+    all <- written_size(c(far, copies(x, 200), short), mode) - apart - run
+    expect_lt(all, 10 * (5600 + 3 * 12000 + 10 * 64))
+  }
+})
+
 test_that("vectors that share a block keep every bit, and only equal ones are taken for copies", {
   scope_envvars(compression_switches)
   set.seed(677)
   x <- random_doubles(1000)
   x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
   # the second differs at a value that the search samples, the third not
-  others <- list(x, replace(x, 1, -0), replace(x, 500, 1))
+  others <- list(x, replace(x, 1, -0), replace(x, 100, 1))
   for (mode in modes) {
     size <- written_size(unlist(lapply(others, copies, 5), recursive = FALSE), mode)
     expect_gt(size, 4 * 8000)
-    written_size(unlist(rep(others, 5), recursive = FALSE), mode)
+    written_size(rep(others, 5), mode)
+
+    # The search looks no further than the last with the same sample.
+    alternating <- unlist(Map(list, copies(x, 20), copies(others[[3]], 20)), recursive = FALSE)
+    expect_identical(rws_serialize(alternating, mode), without_sharing(alternating, mode))
   }
-  written_size(rep(list(rep(others, 5)), 2), "fast")
 })
 
 test_that("a vector that R code changes during a write is still compared as it was written", {
