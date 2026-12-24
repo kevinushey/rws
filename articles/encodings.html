@@ -1602,7 +1602,8 @@ restored vectors still occupy separate memory.</p>
 <p><strong>Equal payloads</strong> refer to an earlier vector with the
 same bytes. Both sides keep up to 256 recent vectors of at least 16 KiB,
 within 16 MiB. Fast and balanced modes compare a sample of nine words
-before checking every byte (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
+before checking every byte. Copies of a vector of 4 to 16 KiB that come
+close together share a compressed block instead (<a href="https://github.com/kevinushey/rws/blob/main/tools/payloads.md" class="external-link">payloads.md</a>).
 <strong>Transposed matrices</strong> refer to an earlier integer or
 double matrix whose transpose has the same bytes (<a href="https://github.com/kevinushey/rws/blob/main/tools/matrix-transpose.md" class="external-link">matrix-transpose.md</a>).
 <strong>Matrix selections</strong> store an integer or double matrix

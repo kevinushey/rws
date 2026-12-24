@@ -931,16 +931,23 @@ vector. They compare every byte of the most recent vector with a
 matching type, length and sample fingerprint. Compact mode hashes all
 the bytes and checks every candidate until it finds a match.
 
-All three modes skip the search inside a `data.table`, where columns can
-change by reference. A column extracted from a table can look like an
-ordinary vector. Before inspecting ALTREP metadata such as a class or
-namespace spec, calling a class wrapper, invoking R’s serializer or
-handling an interrupt, the writer copies any candidates it still
-borrows. It can then compare against their original bytes even if the
-callback changes a vector. It also copies the keys of derived columns
-and of row maps at that point, having left them in their vectors until
-then. All modes finish copying any blocks still waiting on the original
-data.
+A shorter vector has no such entry, as the reader would have to count it
+too. Under 4 KiB it shares a compressed block with what surrounds it,
+and a copy in the same block costs next to nothing. The writer puts
+copies of a vector of 4 to 16 KiB there as well, once there have been
+enough of them close together to make up for the filters that the first
+one goes without. The reader finds the bytes either way.
+
+All three modes skip the search for entries inside a `data.table`, where
+columns can change by reference. A column extracted from a table can
+look like an ordinary vector. Before inspecting ALTREP metadata such as
+a class or namespace spec, calling a class wrapper, invoking R’s
+serializer or handling an interrupt, the writer copies any candidates it
+still borrows. It can then compare against their original bytes even if
+the callback changes a vector. It also copies the keys of derived
+columns and of row maps at that point, having left them in their vectors
+until then. All modes finish copying any blocks still waiting on the
+original data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
