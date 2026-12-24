@@ -375,14 +375,16 @@ both vectors replayed
 OpenBLAS had neither vector replayed before that: the rows at the end of
 each call that it rounds otherwise were enough to rule a vector out.
 
-Accelerate and arm64 have not been measured since. Before it, R 4.6.1 on
-macOS arm64 (Apple M4 Pro), rws at `c1022da`, gave:
+R 4.6.1 on macOS arm64 (Apple M4 Pro), rws at `fa2bfac`:
 
-| BLAS | `lm()` | Weighted `lm()` | Replayed |
-| --- | ---: | ---: | --- |
-| R's own | 1,413,988 → 571,287 | 1,448,361 → 602,886 | effects and residuals |
-| OpenBLAS 0.3.34 | 1,413,956 → 994,849 | 1,447,333 → 1,025,337 | effects |
-| Accelerate | 1,413,842 → 994,849 | 1,447,431 → 1,025,502 | effects |
+| BLAS | `lm()` | Weighted `lm()` | Corrections of each |
+| --- | ---: | ---: | ---: |
+| R's own | 1,413,989 → 571,288 | 1,448,362 → 602,887 | 0 |
+| OpenBLAS 0.3.34 | 1,413,957 → 571,287 | 1,447,334 → 601,838 | 0 |
+| Accelerate | 1,413,843 → 571,287 | 1,447,432 → 602,003 | 0 |
+
+Before that, at `c1022da`, OpenBLAS and Accelerate had only the effects
+replayed there, in 994,849 bytes for the `lm()` fit.
 
 Every fit came back to the bit, and the `glm()` fit took the same bytes
 with and without, before and after. The tests ask for both vectors of
