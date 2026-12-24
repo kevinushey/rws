@@ -476,6 +476,27 @@ test_that("a block after one that a prefix won takes no other trial while the te
   x <- paste0(substr(prose, 1, 3 * 2^18), random_text(2, letters))
   expect_identical(trials(x), c(3, 4, 3))
   expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+
+  # A frame of noise does not fit, and then a prefix does not do.
+  noise <- as.raw(sample.int(255L, 2^18, replace = TRUE))
+  x <- rawToChar(c(charToRaw(substr(prose, 1, 2 * 2^18)), noise, noise))
+  Encoding(x) <- "bytes"
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$method[blocks$size == 2^18], c(1L, 3L, 0L, 3L))
+  expect_identical(trials(x)[1:2], c(3, 4))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # The last of the text is written once the integers have been measured,
+  # which has no say in it.
+  rows <- 6000L
+  starts <- seq(1, by = 100, length.out = rows)
+  steps <- sample(20L)
+  states <- Reduce(function(from, stay) if (stay) from else steps[from], runif(rows - 1L) < 0.3, 1L, accumulate = TRUE)
+  x <- data.frame(text = substring(prose, starts, starts + 99), state = states)
+  blocks <- written_blocks(rws_serialize(x, "compact"))
+  expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 3L))
+  expect_identical(trials(x)[1:2], c(2, 2))
 })
 
 test_that("the match tables outlast the blocks that they are used for", {

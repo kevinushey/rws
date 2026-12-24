@@ -1732,7 +1732,7 @@ static rws_encoding try_text_encodings(
   bool won = best.codec == RWS_CODEC_PREFIX;
   if (prefix->tried && !prefix->suffices)
     rws_text_compared(&w->text, n, won ? best.size : ordinary_size, won);
-  else if (!won)
+  else if (prefix->suffices && !won)
     rws_forget_win(&w->text);
   return best;
 }
