@@ -1550,10 +1550,11 @@ bool rws_begin_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 size_t rws_least_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival);
 
 /* The size of the replay of a QR matrix if that is smaller than its
-   ordinary blocks, for rws_write_qr() to write, or SIZE_MAX. '*cost' gets
-   the size of the blocks if they were measured in full. The search for the
-   scalars, which can take seconds, ends once the replay is sure to take
-   more than 'rival': a larger size than that may still be returned. */
+   ordinary blocks, for rws_write_qr() to write, or SIZE_MAX. '*cost' is
+   the size of the blocks, or zero for one to measure: it then gets that if
+   they were measured in full. The search for the scalars, which can take
+   seconds, ends once the replay is sure to take more than 'rival': a larger
+   size than that may still be returned. */
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival, size_t* cost);
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 /* Keep for the glm() fit being written what the replay that rws_plan_qr()

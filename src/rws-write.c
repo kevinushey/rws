@@ -605,7 +605,7 @@ static rws_layout plan_literal(
        mode asks less of a dictionary that has a rival. */
     if (dictionary)
       dictionary = plan->matrix.size < replay;
-    else if (!tried || replay != SIZE_MAX)
+    else if (!tried || (replay != SIZE_MAX && w->policy.try_matrix_rows == RWS_SAMPLE))
       dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
 
     /* A fit to factors has few different rows, and a dictionary of them

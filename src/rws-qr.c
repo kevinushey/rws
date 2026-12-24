@@ -2731,12 +2731,13 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
      leaves as they are, so that measuring those stops once the replay has
      lost. In a fit with only its intercept replayed they were most of the
      trial, and came to four times the ordinary blocks. Those are measured
-     as far as the most that the replay can come to. */
+     as far as the most that the replay can come to, unless a dictionary
+     that lost to them has their cost. */
   size_t unreplayed = plan->scaled;
   for (size_t k = 0; k < columns; k++)
     unreplayed += plan->kinds[k] != RWS_QR_REPLAYED;
-  size_t most = known + unreplayed * most_unreplayed(rows - columns);
-  size_t literal = rws_payload_cost(w, (const uint8_t*) qr, n * 8, 8, most);
+  size_t most = *cost > 0 ? SIZE_MAX : known + unreplayed * most_unreplayed(rows - columns);
+  size_t literal = *cost > 0 ? *cost : rws_payload_cost(w, (const uint8_t*) qr, n * 8, 8, most);
 
   size_t size = unreplayed_size(w, plan, qr, known, literal <= most ? literal : SIZE_MAX);
   if (size == SIZE_MAX) {

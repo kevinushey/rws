@@ -683,7 +683,7 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
 
 test_that("scalars are searched for only as far as a replay can beat a dictionary of the rows", {
   skip_if_not(replays_qr())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   # A fit to a factor of many levels has few different rows, and a replay
   # has the first rows and the scalars to write, a number for each pair of
   # columns and more. The search took seconds for nothing (#676).
@@ -691,13 +691,16 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
   n <- 8000L
   d <- data.frame(group = factor(sample.int(100L, n, TRUE)), y = rnorm(n))
   d$late <- as.integer(d$y > 0)
+  scaled <- glm(late ~ group, binomial, d)
   fits <- list(
     known = lm(y ~ group, d)$qr$qr,
     # with a scale for each row few columns replay, and the others take
     # more than the dictionary after a few of them
-    found = glm(late ~ group, binomial, d)$qr$qr
+    found = scaled$qr$qr,
+    # a few more, for the vectors that only a replay would give
+    fit = scaled
   )
-  most <- c(known = 0, found = 0.05)
+  most <- c(known = 0, found = 0.05, fit = 0.05)
   for (name in names(fits)) {
     m <- fits[[name]]
     for (mode in c("balanced", "compact")) {
