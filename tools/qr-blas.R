@@ -117,14 +117,16 @@ for (name in names(fits)) {
       stop("the ", name, " fit does not come back to the bit")
   }
 
-  # how many of its vectors of effects and of residuals are replays
-  replayed <- .Call(rws:::r_rws_compact_trials, fit)[c("fit_effects", "fit_residuals")]
+  # how many of its vectors of effects and of residuals are replays, and
+  # how many elements of the two are corrected
+  replayed <- .Call(rws:::r_rws_compact_trials, fit)[c("fit_effects", "fit_residuals", "fit_corrections")]
   rows[[name]] <- cbind(
     rows[[name]],
     fit_without = length(without),
     fit_with = length(with),
     effects = replayed[[1L]] == 1,
-    residuals = replayed[[2L]] == 1
+    residuals = replayed[[2L]] == 1,
+    corrections = replayed[[3L]]
   )
 }
 

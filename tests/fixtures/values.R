@@ -604,6 +604,19 @@ fixture_fit <- function(weights = NULL) {
   list(plain = plain[lengths(plain) > 0L], weighted = weighted)
 }
 
+# The fits of fixture_fit() with elements that no step gives: the first of
+# the effects below those of the coefficients, one further down and the last
+# two, and others of the residuals.
+fixture_fit_corrected <- function() {
+  lapply(fixture_fit(), function(fit) {
+    n <- length(fit$effects)
+    rows <- c(fit$rank + 1L, 700L, n - 1L, n)
+    fit$effects[rows] <- fit$effects[rows] * (1 + 2^-52)
+    fit$residuals[c(30L, 400L)] <- c(NA, -0.5)
+    fit
+  })
+}
+
 # A fit as lm.fit() computes it, with its response, as for
 # fixture_qr_native(): the fixture's only where the steps are fused.
 fixture_fit_native <- function() {

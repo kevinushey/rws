@@ -37,7 +37,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
   }
   expect_identical(covered, known)
   # the bits between are held for encodings still under review
-  expect_identical(sort(unname(feature_bits)), c(0:55, 58L))
+  expect_identical(sort(unname(feature_bits)), c(0:55, 58:59))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
@@ -616,6 +616,18 @@ test_that("the effects and residuals of fits are replayed with either rounding",
   near <- fixture_fit_native()
   for (out in read_fixture("fit"))
     expect_fit_fixture(out, expected, near)
+})
+
+test_that("rows of a replayed fit vector are corrected", {
+  skip_if_not(replays_qr())
+  header <- fixture_header(fixture_path("fit-corrections"))
+  expect_true(has_feature(header, "fit"))
+  expect_true(has_feature(header, "fit_corrections"))
+  expect_false(has_feature(fixture_header(fixture_path("fit")), "fit_corrections"))
+
+  expected <- fixture_fit_corrected()
+  for (out in read_fixture("fit-corrections"))
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("a processor without FMA instructions reads a fit whose steps were fused", {

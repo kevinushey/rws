@@ -6,8 +6,9 @@ again on read from the response and the QR matrix that the fit also
 keeps. Set `RWS_FIT=0` to skip the trial, or `RWS_FIT=1` to have
 balanced mode run it too. Fast and uncompressed writes skip it. The
 reader always recognizes the layout. Only a file that uses it sets
-feature bit 51, so older readers reject those files before restoring
-workspace bindings.
+feature bit 51, and only one with [corrections](#stream-layout) sets
+bit 59, so older readers reject those files before restoring workspace
+bindings.
 
 ## Why a replay gives the same bits
 
@@ -35,7 +36,16 @@ matrix.
 As for the QR matrix, how a step rounds depends on the BLAS that R was
 using: R's own fuses the multiply and the add on arm64, and rounds the
 product first on x86-64. The stream says which, and every reader has
-both loops.
+both loops. A BLAS can do both in one call. OpenBLAS fuses the steps of
+16 rows at a time on x86-64 processors with AVX2, and rounds the rows
+left over at the end twice. Those rows are corrections.
+
+The scalars are in the stream, so a reader needs no dot product. That
+matters, because a BLAS sums one in whatever order suits it: R's own
+goes from the first row to the last, and others keep many partial sums.
+For a fit of 60,000 rows, a scalar of the second loop from OpenBLAS or
+oneMKL is a median of 45 units in the last place from the sum in order,
+and at times more than a thousand.
 
 ## What the writer looks for
 
@@ -53,22 +63,22 @@ class: the fits of `lm()` and `aov()` are such lists.
 3. Each of these is a plain vector of as many rows, or a wrapper that R
    made around one when it changed an attribute, as `lm.fit()` does to
    the QR matrix of a fit that left a column out.
-4. The first loop is run from the response. Each step leaves its own
-   row as the effects have it, which pins its scalar to a double or a
-   few, as a step of the [QR replay](qr-replay.md) is pinned. Among
-   those, the one nearest the dot product is taken. A scalar that is
-   further from the dot product than any way of summing it could be ends
-   the trial: the vectors are then of another fit than these elements
-   give, as the effects of a `glm()` are, which come from its working
-   response.
-5. The second loop leaves nothing to pin a scalar by, since the steps
-   after it change its row too. Its scalars are the dot products, summed
-   in order and rounded as the steps are, which is what R's own BLAS
-   computes.
-6. A vector is written as a replay if every element comes out to the
-   bit, and if its ordinary blocks would take more than the scalars. The
-   way of rounding that gives the first step its scalar is tried first,
-   then the other. Either vector can be a replay without the other.
+4. The scalar of the first step is a dot product of the response. If
+   the effects have one that is further from it than any way of summing
+   it could be, the trial ends: they are then of another fit than these
+   elements give, as the effects of a `glm()` are, which come from its
+   working response.
+5. If that dot product, summed in order, gives the first row of the
+   effects to the bit, the BLAS may be R's own. Both loops are then run
+   with their scalars summed that way.
+6. If that does not give every element of both vectors, the scalars are
+   found from the vectors alone, as described
+   [below](#finding-the-scalars-without-the-blas).
+7. A vector is written as a replay if its ordinary blocks would take
+   more than the scalars and the corrections. No more than one row in
+   eight is corrected. The residuals can be written as they are where
+   the effects are a replay, but not the other way around, unless the
+   fit has no effects.
 
 In the list that `lm()` returns, `residuals` and `effects` come before
 `qr`, `model`, `weights` and `offset`. A reader computes a vector from
@@ -80,6 +90,37 @@ from the earlier of the two vectors up to there. What follows the last
 of them stays where it is. The list comes back in its own order.
 `RWS_COLUMN_ORDER=0` does not turn this off, and `RWS_FIT=0` does.
 
+## Finding the scalars without the BLAS
+
+A step changes its own row and the rows after it. So row i, of the first
+k, is changed by steps 0 to i and by no other, in either loop: the
+second takes its steps in reverse, and its row i is zero until step i.
+Once the scalars of the steps before i are known, what the vector has in
+row i says that of step i. A greater scalar leaves no less there, so
+those that leave what is stored are a run of neighbouring doubles, which
+bisection finds. Most runs are of one or two. Taken from the first row
+on, the first k rows of the effects give the scalars of the first loop,
+and those of the residuals give the scalars of the second.
+
+Where a row allows more than one, the rows below the first k choose. The
+writer replays up to 30,000 of them, spread evenly, and adds up how far
+each is from what is stored, by its own size. Then it moves one scalar
+at a time along its run, by half of the run at first and by less each
+time, pins the scalars after it again, and keeps what brings the sample
+nearer. It goes by that distance and not by how many rows differ, since
+at first all of them can. A row counts for a share of 1e-8 of its size
+at most, so that one the BLAS rounded otherwise does not outweigh the
+rest.
+
+This is done for steps that are fused and for steps that round twice,
+and the nearer of the two is taken. The second is left out if the first
+already gets at most a few rows wrong and the other nearly all. Then
+both loops are run once over every row, and the rows that differ are
+the corrections.
+
+What this costs is bounded at 8,192 steps on an element for each row of
+the fit. A fit of a few columns takes a few of those.
+
 ## Stream layout
 
 In place of the vector's length, the writer emits the varint
@@ -87,12 +128,15 @@ In place of the vector's length, the writer emits the varint
 
 - the length of the vector, as a varint;
 - a flags byte: 1 if a step is fused, 2 for the residuals, 4 if the fit
-  has weights, 8 if it has an offset;
+  has weights, 8 if it has an offset, 16 for corrections;
 - the number of steps, as a varint;
 - the place of the QR matrix, of `qraux`, of the response and, with their
   flags, of the weights and of the offset;
 - a double for each step of the first loop, and with flag 2 one for each
   step of the second, by column;
+- with flag 16, a varint count of corrections, one or more, and for each
+  the varint distance in rows from the one before it, from the first row
+  for the first, and the 8 bytes of the element;
 - the XXH64 of the bytes of the vector.
 
 A place is a byte of how many positions, 1 to 4, and the positions as
@@ -101,6 +145,10 @@ list that the one before led to, counted from 0 in the list's own order.
 `fit$qr$qr` is position 6, then 0. The reader has the elements of the
 list it is reading, so a place needs no id, and an element that is
 written nowhere else needs none either.
+
+Flag 16 needs feature bit 59, which only a file that has corrections
+sets. The corrections of the effects are not used for the residuals,
+which start from what the steps leave.
 
 The reader checks the flags, that there are 1 to 256 steps and fewer
 than the vector has elements, and that each place leads to a vector of
@@ -154,11 +202,21 @@ compared. Three things can come between them.
 
 ## Limits
 
-- With a BLAS that sums a dot product in another order than R's own,
-  only the effects are replayed: the scalars of the second loop are then
-  a few units in the last place from the ones that this writer computes,
-  and the residuals are written as they are. That is OpenBLAS and
-  Accelerate, among others: see [Other BLAS](#other-blas).
+- The first k rows of each vector give its scalars, so they have to be
+  as the steps leave them, all rounded one way. A BLAS that took the first
+  few rows of a call by themselves, and rounded them otherwise, would have
+  some of its fits written with many corrections and others as before. None
+  of those [measured](#other-blas) does.
+- A BLAS that shares a call out among threads leaves rows over at the end
+  of each thread's part. One that took 64 parts of 16 rows at a time, as
+  OpenBLAS would with as many threads, was tried in place of the BLAS: fits
+  of 12,000 to 200,000 rows had 232 to 1,522 corrections.
+- A fit of more than a hundred columns or so can run into the bound of
+  the search if it has few rows for them: one of 5,000 rows and 200
+  columns that R's own BLAS did not compute is written as before. The
+  two vectors are 1% of such a fit.
+- Without its effects, a fit has its residuals replayed only if the BLAS
+  sums in order: nothing else gives the scalars of the first loop.
 - `lm()` with several responses keeps matrices, and `glm()` keeps the
   effects of its last iteration and residuals on another scale. Both are
   written as before.
@@ -288,8 +346,25 @@ arm64 is read there, with the steps of its `lm.fit()` fused in software.
 
 `tools/qr-blas.R` also writes the elements of its three fits of 60,000
 rows in compact mode, with and without this replay, and says which
-vectors were replayed. R 4.6.1 on macOS arm64 (Apple M4 Pro), rws at
-`c1022da`:
+vectors were replayed and how many elements were corrected. R 4.3.3 on
+Ubuntu 24.04, on an Intel Xeon with AVX-512, where every fit now has
+both vectors replayed
+([issue #660](https://github.com/kevinushey/rws/issues/660)):
+
+| BLAS | `lm()` | Weighted `lm()` | Corrections of each |
+| --- | ---: | ---: | ---: |
+| Reference 3.12.0 | 1,399,641 → 571,319 | 1,432,678 → 601,647 | 0 |
+| ATLAS 3.10.3 | 1,399,689 → 571,317 | 1,446,829 → 615,793 | 0 |
+| OpenBLAS 0.3.26 | 1,414,073 → 571,621 | 1,448,649 → 603,494 | 16 |
+| OpenBLAS 0.3.26, code for SSE4.2 | 1,399,777 → 571,321 | 1,432,791 → 601,651 | 0 |
+| BLIS 0.9.0 | 1,414,046 → 571,383 | 1,451,137 → 605,702 | 2 |
+| oneMKL 2026.3 | 1,414,012 → 571,318 | 1,447,285 → 601,868 | 0 |
+
+OpenBLAS had neither vector replayed before that: the rows at the end of
+each call that it rounds otherwise were enough to rule a vector out.
+
+Accelerate and arm64 have not been measured since. Before it, R 4.6.1 on
+macOS arm64 (Apple M4 Pro), rws at `c1022da`, gave:
 
 | BLAS | `lm()` | Weighted `lm()` | Replayed |
 | --- | ---: | ---: | --- |
@@ -298,14 +373,15 @@ vectors were replayed. R 4.6.1 on macOS arm64 (Apple M4 Pro), rws at
 | Accelerate | 1,413,842 → 994,849 | 1,447,431 → 1,025,502 | effects |
 
 Every fit came back to the bit, and the `glm()` fit took the same bytes
-with and without. The tests ask for both vectors, and for a size, only
-of fits that R's own BLAS computed and of the fits that
-`tests/fixtures/values.R` computes in R arithmetic; with another BLAS
-they ask that a fit comes back to the bit in no more bytes.
+with and without, before and after. The tests ask for both vectors of
+the fits that this session's BLAS computes, whichever it is, and of fits
+computed in R arithmetic with dot products summed in four other ways and
+with the steps of some rows fused.
 
-Taking the scalars of the second loop from the dot product of the
-session's own BLAS replayed the residuals of all four fits tried with
-OpenBLAS, and of none with Accelerate. Moving each scalar by up to six
-units in the last place for as long as fewer sampled rows differ, as the
-QR replay settles its scalars, found them for a fit of 2,000 rows and
-two columns and for none of 60,000 rows. Neither is in the writer.
+An earlier attempt moved each scalar by up to six units in the last
+place from the dot product summed in order, for as long as fewer sampled
+rows differed. It found those of a fit of 2,000 rows and two columns,
+and stalled for 60,000 rows, where the right ones are further away than
+that. Taking the dot products of the session's own BLAS replayed all
+four fits tried with OpenBLAS on arm64 and none with Accelerate, and
+would replay no fit that another BLAS had computed.

@@ -508,7 +508,7 @@ static rws_layout plan_literal(
   /* What a replay takes is known, so the blocks are measured only as far
      as that: a vector of one value takes less. */
   if (v->fit != NULL) {
-    size_t replay = rws_fit_size(v->fit, v->residuals);
+    size_t replay = rws_fit_size(w, v->fit, v->residuals);
     if (rws_payload_cost(w, data, v->size, width, replay) > replay)
       return RWS_LAYOUT_FIT;
   }
@@ -2826,7 +2826,7 @@ static bool fit_unchanged(rws_writer* w, const rws_fit* fit, SEXP x)
     fit_hash(x) == (x == fit->residuals ? fit->residuals_hash : fit->effects_hash);
 }
 
-/* Room for 'count' more scalars after those of the fits being written. */
+/* Room for 'count' more doubles after those of the fits being written. */
 static double* fit_scalars(rws_writer* w, size_t count)
 {
   size_t needed = w->n_fit_scalars + count;
@@ -3005,7 +3005,7 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
   if (residuals != NULL && at_residuals > middle)
     residuals = NULL;
 
-  double* scalars = fit_scalars(w, 2 * fit->steps);
+  double* scalars = fit_scalars(w, rws_fit_room(fit));
   unsigned found = rws_plan_fit(
     w,
     fit,
@@ -3584,7 +3584,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      or the one that has it on the way to a vector */
   rws_fit* seeing = fitted ? &fit : w->fit != NULL && fit_way(w->fit, x) ? w->fit : NULL;
   if (fitted) {
-    w->n_fit_scalars += 2 * fit.steps;
+    w->n_fit_scalars += rws_fit_taken(&fit);
     fit.outer = w->fit;
     w->fit = &fit;
   }

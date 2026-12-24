@@ -805,6 +805,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
     { "fit_effects", stats.values[RWS_STAT_fit_effects] },
     { "fit_residuals", stats.values[RWS_STAT_fit_residuals] },
+    { "fit_corrections", stats.values[RWS_STAT_fit_corrections] },
     { "glm_product", stats.values[RWS_STAT_glm_product] },
     { "glm_weights", stats.values[RWS_STAT_glm_weights] },
     { "glm_fitted", stats.values[RWS_STAT_glm_fitted] },

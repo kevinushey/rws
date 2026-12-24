@@ -2,8 +2,8 @@
 # tools/qr-blas.R and matrix products with tools/product-blas.R, with R
 # loading each of several BLAS libraries. A replayed QR matrix
 # (tools/qr-replay.md) takes more or fewer bytes with the BLAS that
-# computed the fit, the residuals of a fit are replayed only with some
-# (tools/fit-replay.md), a matrix product (tools/matrix-products.md) is
+# computed the fit, the effects and residuals of a fit are replayed with
+# corrections with some (tools/fit-replay.md), a matrix product (tools/matrix-products.md) is
 # replayed only where the BLAS summed it in the reference order, and
 # CRAN's additional checks run R with Intel MKL and with ATLAS, which no
 # other job here does. "Other BLAS" in tools/qr-replay.md and in

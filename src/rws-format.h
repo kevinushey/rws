@@ -269,6 +269,8 @@ typedef struct rws_header {
 #define RWS_VERSION_DATES RWS_FEATURE(55)
 /* Derived blocks that say what they predict where a term is missing. */
 #define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
+/* Corrections of a vector that RWS_VERSION_FIT replays. */
+#define RWS_VERSION_FIT_CORRECTIONS RWS_FEATURE(59)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -286,7 +288,7 @@ typedef struct rws_header {
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
-  RWS_VERSION_MISSING_TERMS \
+  RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -487,8 +489,10 @@ enum {
  * that length, a byte of RWS_FIT_*, the number of steps, the places of
  * the QR matrix, of its auxiliary vector, of the response and, with their
  * flags, of the weights and of the offset, the scalars of the steps as
- * doubles, as many again with RWS_FIT_RESIDUALS, and the XXH64 of the
- * bytes of the vector, with seed 0.
+ * doubles, as many again with RWS_FIT_RESIDUALS, corrections as those of
+ * RWS_GLM_MARKER with RWS_FIT_CORRECTED, and the XXH64 of the bytes of the
+ * vector, with seed 0. RWS_FIT_CORRECTED needs
+ * RWS_VERSION_FIT_CORRECTIONS, and at least one correction.
  *
  * A place is a count from 1 to RWS_FIT_DEPTH and that many varint
  * positions: the first in the list whose elements are being read, which
@@ -500,6 +504,7 @@ enum {
 #define RWS_FIT_RESIDUALS 0x02
 #define RWS_FIT_WEIGHTED 0x04
 #define RWS_FIT_OFFSET 0x08
+#define RWS_FIT_CORRECTED 0x10
 #define RWS_FIT_DEPTH 4
 
 /*

@@ -12,6 +12,9 @@ replays <- function(x) {
   as.integer(compact_trials(x)[c("fit_effects", "fit_residuals")])
 }
 
+# How many elements of those vectors the steps get wrong.
+corrections <- function(x) compact_trials(x)[["fit_corrections"]]
+
 # lm() takes the environment of its formula with the fit, and that of a
 # test would be written with it.
 global <- function(formula) {
@@ -28,10 +31,9 @@ with_and_without_fit <- function(x, mode = "compact") {
   list(with = rws_serialize(x, mode), without = without)
 }
 
-# What a fit that this session computed comes to: both vectors replayed,
-# in less than 'share' of the bytes that the fit took, where the BLAS is
-# R's own, and no more bytes than it took where it is another. It comes
-# back as R's serialization has it either way.
+# What a fit that this session computed comes to, whichever BLAS it has:
+# both vectors replayed, in less than 'share' of the bytes that the fit
+# took. It comes back as R's serialization has it either way.
 expect_fit_replayed <- function(fit, share) {
   bytes <- with_and_without_fit(fit)
   expect_false(has_feature(bytes$without, "fit"))
@@ -42,7 +44,7 @@ expect_fit_replayed <- function(fit, share) {
   # of what it computed, and a wrapper is written as it is
   wrapped <- is_altrep(fit[["effects"]]) || is_altrep(fit[["fit"]][["effects"]])
   expect_identical(wrapped && getRversion() >= "4.0.0", FALSE)
-  if (!own_blas() || !replays_qr() || wrapped) {
+  if (!replays_qr() || wrapped) {
     expect_lte(length(bytes$with), length(bytes$without))
     return(invisible(bytes))
   }
@@ -225,12 +227,12 @@ test_that("one of the two vectors is replayed where the fit has no other, or ano
 
   # the steps are found from the effects, where the fit has them
   changed <- fit
-  changed$effects[700L] <- changed$effects[700L] * (1 + 2^-52)
+  changed$effects <- rev(changed$effects)
   expect_identical(replays(changed), c(0L, 0L))
   expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
 
   changed <- fit
-  changed$residuals[700L] <- changed$residuals[700L] * (1 + 2^-52)
+  changed$residuals <- rev(changed$residuals)
   expect_identical(replays(changed), c(1L, 0L))
   expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
 
@@ -778,13 +780,123 @@ test_that("a fit is replayed whatever order its BLAS summed in", {
   }
 })
 
+test_that("rows that the steps get wrong are corrected, unless they are too many", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fits <- fixture_fit()
+  expect_identical(corrections(fits), 0)
+  expect_false(has_feature(rws_serialize(fits, "compact"), "fit_corrections"))
+
+  # The first row below those that the scalars are found from, one further
+  # down, and the last two, in one of the vectors or in both.
+  n <- length(fits$plain$effects)
+  rows <- c(fits$plain$rank + 1L, 700L, n - 1L, n)
+  off <- function(x, rows) replace(x, rows, x[rows] * (1 + 2^-52))
+  for (fit in fits) {
+    for (names in list("effects", "residuals", c("effects", "residuals"))) {
+      changed <- fit
+      changed[names] <- lapply(changed[names], off, rows)
+      bytes <- with_and_without_fit(changed)
+      expect_true(has_feature(bytes$with, "fit_corrections"))
+      expect_identical(replays(changed), c(1L, 1L))
+      expect_identical(corrections(changed), 4 * length(names))
+      expect_lt(length(bytes$with), length(bytes$without) - 11 * n)
+      expect_true(same_bits(rws_unserialize(bytes$with), changed))
+    }
+  }
+
+  # other numbers altogether, those that a double can be and an lm() has not
+  changed <- fits$plain
+  changed$effects[c(6L, 90L, 1000L)] <- c(NA, -Inf, fixture_negative_zero)
+  changed$residuals[c(6L, 90L, 1000L)] <- c(NaN, 1e300, 0)
+  expect_identical(replays(changed), c(1L, 1L))
+  expect_identical(corrections(changed), 6)
+  expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+
+  # one row in eight is as many as are corrected
+  limit <- n %/% 8L
+  changed <- fits$plain
+  changed$residuals <- off(changed$residuals, n - seq_len(limit) + 1L)
+  expect_identical(replays(changed), c(1L, 1L))
+  expect_identical(corrections(changed), as.double(limit))
+  expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+  changed$residuals <- off(fits$plain$residuals, n - seq_len(limit + 1L) + 1L)
+  expect_identical(replays(changed), c(1L, 0L))
+  expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+})
+
+test_that("a fit is replayed where its BLAS fuses the steps of some rows only", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  # The kernels of OpenBLAS for processors with AVX2 and AVX-512 fuse the
+  # steps of 16 rows at a time, and round those of the rows left over twice.
+  fused <- function(x, y, z) .Call(rws:::r_rws_qr_fma, x, y, z)
+  reflect <- function(x, qr, steps) {
+    n <- length(x)
+    for (j in steps) {
+      rows <- j:n
+      v <- qr$qr[rows, j]
+      v[1L] <- qr$qraux[j]
+      t <- -fixture_dot_lanes(v, x[rows]) / qr$qraux[j]
+      most <- seq_len(length(rows) %/% 16L * 16L)
+      sums <- x[rows] + t * v
+      sums[most] <- fused(rep(t, length(most)), v[most], x[rows][most])
+      x[rows] <- sums
+    }
+    x
+  }
+
+  fit <- fixture_fit()$plain
+  n <- length(fit$y)
+  steps <- seq_len(fit$rank)
+  fit$effects <- reflect(fit$y, fit$qr, steps)
+  fit$residuals <- reflect(replace(fit$effects, steps, 0), fit$qr, rev(steps))
+  bytes <- with_and_without_fit(fit)
+  expect_identical(replays(fit), c(1L, 1L))
+  expect_true(corrections(fit) > 0 && corrections(fit) <= 2 * 16)
+  expect_lt(length(bytes$with), length(bytes$without) - 11 * n)
+  expect_true(same_bits(rws_unserialize(bytes$with), fit))
+
+  # residuals that are no more than what the steps rounded off, of which a
+  # row that is rounded otherwise is another number altogether
+  exact <- fit
+  exact$y <- as.vector(fixture_model_matrix()[, 1:5] %*% c(3, 1, 4, 1.5, 9.2))
+  exact$effects <- reflect(exact$y, fit$qr, steps)
+  exact$residuals <- reflect(replace(exact$effects, steps, 0), fit$qr, rev(steps))
+  expect_lt(max(abs(exact$residuals)), 1e-9)
+  expect_identical(replays(exact), c(1L, 1L))
+  expect_true(same_bits(rws_unserialize(rws_serialize(exact, "compact")), exact))
+})
+
+test_that("the way that a fit's steps round is found where the two are hard to tell apart", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  # The mean of numbers around zero: the first row allows its scalar many
+  # doubles, and either way of rounding a step gets most rows right.
+  x <- matrix(1, 1500L, 1L)
+  qr <- c(fixture_householder(x, aux = TRUE), rank = 1L)
+  wrong <- 0
+  for (i in 1:40) {
+    y <- (fixture_keys(1500L) * i) %% 4093 / 256 - 8
+    fit <- summed_as(list(residuals = NULL, effects = NULL, rank = 1L, qr = qr, y = y), fixture_dot_lanes)
+    expect_identical(replays(fit), c(1L, 1L))
+    wrong <- wrong + corrections(fit)
+    expect_true(same_bits(rws_unserialize(rws_serialize(fit, "compact")), fit))
+  }
+  expect_identical(wrong, 0)
+})
+
 # A stream of a list of the QR matrix of a fit of two rows and one column,
 # what dqrdc2 kept beside it, a response and a replayed vector, in one block
-# that is stored as it is. The hash at its end is that of 'result'.
+# that is stored as it is. The hash at its end is that of 'result'. Where
+# there are 'corrections', they are the bytes between that and the scalars.
 fit_stream <- function(result = numeric(), flags = 0, steps = 1, places = list(0, 1, 2), scalars = 1 + 2^-52,
                        length = 2, tag = 13, feature = TRUE, response = c(2^-53, 0.5), extra = raw(),
-                       items = 4 + (length(extra) > 0), list_tag = 17) {
+                       items = 4 + (length(extra) > 0), list_tag = 17, corrections = raw(), corrected = FALSE) {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "fit", value = feature)
+  header <- set_features(header, "fit_corrections", value = corrected)
   doubles <- function(x) writeBin(as.double(x), raw())
   vector <- function(x) {
     if (is.integer(x))
@@ -797,7 +909,7 @@ fit_stream <- function(result = numeric(), flags = 0, steps = 1, places = list(0
     as.raw(list_tag), varints(items),
     vector(c(-1, 2)), vector(1 + 2^-52), vector(response), extra,
     as.raw(tag), fit_marker, varints(length), as.raw(flags), varints(steps),
-    unlist(lapply(places, place)), doubles(scalars),
+    unlist(lapply(places, place)), doubles(scalars), corrections,
     .Call(rws:::r_rws_qr_hash, as.double(result)), as.raw(31)
   )
 
@@ -843,6 +955,16 @@ test_that("a reader runs the steps of a fit as the stream says they were rounded
   # an element of a list in the list
   inner <- c(as.raw(17), varints(2), real(7), real(c(e / 2, 0.5)))
   expect_fit_read(c(1 + 2 * e, 2.5 + 2 * e), places = list(0, 1, c(3, 1)), extra = inner)
+
+  # corrections of either row, and of both, take the place of what the steps
+  # leave, and the residuals do not start from those of the effects
+  corrected <- function(result, corrections, ...) {
+    expect_fit_read(result, corrections = corrections, corrected = TRUE, ...)
+  }
+  corrected(c(7, 2.5 + 2 * e), c(as.raw(c(1, 0)), doubles(7)), flags = 16)
+  corrected(c(1 + 2 * e, NA), c(as.raw(c(1, 1)), doubles(NA_real_)), flags = 16)
+  corrected(c(7, 8), c(as.raw(c(2, 0)), doubles(7), as.raw(1), doubles(8)), flags = 16)
+  corrected(c(-2 * (1 + e), 8), c(as.raw(c(1, 1)), doubles(8)), flags = 18, scalars = c(1 + e, -2))
 })
 
 test_that("a fit vector whose steps were fused is refused where fma() rounds twice", {
@@ -891,6 +1013,19 @@ test_that("a fit vector that the stream does not say how to replay is refused", 
   real <- function(x) c(as.raw(13), varints(length(x)), doubles(x))
   refused("invalid fit element", flags = 4, places = list(0, 1, 2, 3), extra = real(1))
   refused("invalid fit element", flags = 8, places = list(0, 1, 2, 3), extra = c(as.raw(12), varints(2), raw(8)))
+
+  # corrections that the header does not announce, or none, or more than
+  # there are rows, and a row past the end, or a row twice
+  one <- function(gap, x = 1) c(varints(gap), doubles(x))
+  refused("invalid fit flags", flags = 16, corrections = c(as.raw(1), one(0)))
+  refused("invalid fit flags", flags = 32, corrected = TRUE)
+  wrong <- function(message, ...) refused(message, flags = 16, corrections = c(...), corrected = TRUE)
+  wrong("invalid fit corrections", as.raw(0))
+  wrong("invalid fit corrections", as.raw(3), one(0), one(1), one(1))
+  wrong("invalid fit correction", as.raw(1), one(2))
+  wrong("invalid fit correction", as.raw(2), one(1), one(1))
+  wrong("invalid fit correction", as.raw(2), one(0), one(0))
+  wrong("not restored as it was saved", as.raw(1), one(1, 3))
 
   # a vector that is in no list, or in an expression vector
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "fit")
