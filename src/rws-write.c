@@ -5012,7 +5012,8 @@ static void write_code(rws_writer* w, SEXP code)
  * A package's ALTREP class can have R code make the state that is written.
  * That code is given the twin, and UseMethod() fails on a pointer in the
  * place of the class (#675). So the twin of such a vector keeps its class,
- * for R to write, unless that leads to more than plain values.
+ * for R to write, unless that leads to more than plain values. The class
+ * is then not shared with the rest of the file.
  */
 typedef struct twin_maker {
   SEXP tail;
