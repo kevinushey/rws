@@ -65,6 +65,10 @@ bindings stay behind the visible binding of their name. `rws_load()`
 sorts the names it returns, so they still come back in the order
 `ls()` gives them. Objects nested inside one binding keep their order.
 
+One more binding moves: a list that may hold the
+[product](matrix-products.md#order-of-a-workspace) of a matrix whose
+name sorts after its own is written right behind that matrix.
+
 ## History and memory
 
 The trial reuses the [derived column history](columns.md). From the first

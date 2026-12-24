@@ -261,6 +261,8 @@ typedef struct rws_header {
 /* Vectors of a glm() fit computed from other elements of its list, and
    what a replayed QR matrix keeps for them. */
 #define RWS_VERSION_GLM RWS_FEATURE(52)
+/* Double matrices that are the product of an earlier matrix and another. */
+#define RWS_VERSION_PRODUCTS RWS_FEATURE(53)
 /* Character vectors that spell whole numbers. */
 #define RWS_VERSION_DIGITS RWS_FEATURE(54)
 /* Character vectors of dates, as years and days within them. */
@@ -282,8 +284,8 @@ typedef struct rws_header {
   RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_DIGITS | \
-  RWS_VERSION_DATES | \
+  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
+  RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS \
 )
 
@@ -436,7 +438,8 @@ enum {
  * keys to keep until the enclosing list ends. ROW_MAP selects elements
  * of an earlier column. SELECTION selects rows or columns of an earlier
  * matrix. All three require the row map history from the start of the
- * stream (rws-rows.c).
+ * stream (rws-rows.c), and so does PRODUCT, which multiplies an earlier
+ * matrix by another (rws-product.c).
  *
  * CONTEXT replaces a logical, integer or double vector's length or the
  * row count of RWS_STR_DICT. The rows, distinct count, model, contexts,
@@ -540,6 +543,21 @@ enum {
   RWS_LINK_INVERSE,
   RWS_LINKS
 };
+
+/* In place of the length of a double vector: a matrix that is an earlier
+   matrix times another, as prcomp() computes its scores. The rows and
+   columns of the result as varints, a byte of RWS_PRODUCT_*, and the slot
+   of the source in the history of row maps, whose length over the rows
+   gives its columns. Then the factor, with a row for each column of the
+   source: its slot in that history with RWS_PRODUCT_FACTOR_KEY, and
+   otherwise its doubles. Then a center and a scale for each column of the
+   source, as doubles, where the flags name them, and the XXH64 of the
+   bytes of the result, with seed 0. See rws-product.c. */
+#define RWS_PRODUCT_MARKER (UINT64_MAX - 16)
+#define RWS_PRODUCT_FUSED 0x01
+#define RWS_PRODUCT_CENTER 0x02
+#define RWS_PRODUCT_SCALE 0x04
+#define RWS_PRODUCT_FACTOR_KEY 0x08
 
 /* In place of a STR length, a byte with the least number of digits (1 to
    RWS_DIGITS_MAX) and perhaps RWS_DIGITS_REPEAT, a byte each for the sizes

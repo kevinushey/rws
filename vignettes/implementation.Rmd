@@ -951,6 +951,24 @@ The reader copies the lines into a new vector, which enters the
 histories as a literal on both sides. Set `RWS_MATRIX_SELECTIONS=0` to
 skip this search.
 
+In compact mode, a double matrix of at least 1,024 rows can be the
+product of an earlier matrix with as many rows, among the same keys,
+and a factor: another key, or a vector that the list of the matrix
+wrote before it, as a `prcomp()` fit has its rotation before its
+scores. Up to four such vectors are tried as a center and a scale for
+the columns of the earlier matrix. The writer computes 16 rows of each
+candidate in the order of the reference BLAS, with fused steps and
+with steps that round twice, two columns first. For one that matches,
+it measures the ordinary blocks, and then computes and compares every
+row. A row dictionary can still take less. Otherwise the writer writes
+the slot of the source, the factor or its slot, the center, the scale
+and a hash of the result. The reader computes the product in bands
+and checks the hash. A workspace writes a list that may hold such a
+product right behind the matrix it would be a product of. Set
+`RWS_PRODUCTS=0` to skip the search and keep the order of the names,
+and `RWS_PRODUCTS=1` to search in balanced mode, which leaves the time
+of the product out of its loads otherwise.
+
 ## Choosing what to measure
 
 In the example, compression shrinks the stream but the restored

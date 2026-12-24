@@ -37,7 +37,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
   }
   expect_identical(covered, known)
   # the bits between are held for encodings still under review
-  expect_identical(sort(unname(feature_bits)), c(0:52, 54L, 55L, 58L))
+  expect_identical(sort(unname(feature_bits)), c(0:55, 58L))
   expect_identical(which(as.logical(rawToBits(known))) - 1L, sort(unname(feature_bits)))
 })
 
@@ -507,19 +507,28 @@ test_that("replayed QR matrices require exact arithmetic", {
   expect_error(rws_read(fixture_path("qr")), "cannot be read exactly")
 })
 
-# What a reader makes of the qr fixture: the matrices of fixture_qr() to the
-# bit, and the one that qr() gave where the fixture was written, which is
-# 'near', this platform's, to within rounding.
-expect_qr_fixture <- function(out, expected, near) {
+# What a reader makes of a fixture of replayed matrices: the 'expected'
+# ones to the bit, and the one that this platform's BLAS gave where the
+# fixture was written, which has the checksum 'md5' and is 'near', this
+# platform's, to within rounding.
+expect_replayed_fixture <- function(out, expected, near, md5) {
   expect_identical(names(out), c(names(expected), "native"))
   expect_true(identical(out[names(expected)], expected, num.eq = FALSE, single.NA = FALSE))
 
   scratch <- tempfile()
   writeBin(as.vector(out$native), scratch)
-  expect_identical(unname(tools::md5sum(scratch)), "211b826db139ba809a45cce4a6c26a4b")
+  expect_identical(unname(tools::md5sum(scratch)), md5)
   unlink(scratch)
   expect_identical(dim(out$native), dim(near))
   expect_lt(max(abs(out$native - near)), 1e-9)
+}
+
+expect_qr_fixture <- function(out, expected, near) {
+  expect_replayed_fixture(out, expected, near, "211b826db139ba809a45cce4a6c26a4b")
+}
+
+expect_products_fixture <- function(out) {
+  expect_replayed_fixture(out, fixture_products(), fixture_product_native(), "cf2dd8253ce3d638b35f9ed2d1b17cbf")
 }
 
 test_that("a processor without FMA instructions reads QR matrices whose steps were fused", {
@@ -691,6 +700,28 @@ test_that("a processor without FMA instructions reads the vectors of glm() fits"
   # vectors were written against, and the file is refused
   scope_fused_steps("rounds_twice")
   expect_error(rws_read(fixture_path("glm")), "cannot be read exactly")
+})
+
+test_that("matrix products require exact arithmetic", {
+  skip_if(replays_qr())
+  expect_error(rws_read(fixture_path("products")), "numbers in a form that cannot be read exactly")
+})
+
+test_that("matrix products are replayed with either rounding, a center, a scale and either kind of factor", {
+  skip_if_not(replays_qr())
+  expect_true(has_feature(fixture_header(fixture_path("products")), "products"))
+  for (out in read_fixture("products"))
+    expect_products_fixture(out)
+
+  # The steps of the product that %*% computed where the fixture was
+  # written are fused. A processor without FMA instructions computes them
+  # all the same, and where fma() rounds twice the product is refused, and
+  # with it the file.
+  scope_fused_steps("without_fma")
+  for (out in read_fixture("products"))
+    expect_products_fixture(out)
+  scope_fused_steps("rounds_twice")
+  expect_error(rws_read(fixture_path("products")), "numbers in a form that cannot be read exactly")
 })
 
 test_that("a transpose has its own dimensions, attributes and aliases", {

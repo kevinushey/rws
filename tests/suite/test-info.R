@@ -83,9 +83,9 @@ test_that("rws_info() describes a file that this build cannot read like any othe
     expect_error(rws_load(file, new.env()), "unsupported")
   }
 
-  # a bitmap too short for bit 63
-  free <- max(setdiff(48:55, feature_bits))
-  bits <- c(saved[flags_byte], raw(5L), as.raw(bitwShiftL(1L, free - 48L)))
+  # the first bit without a use yet, in the shortest bitmap that has it
+  free <- min(setdiff(0:62, feature_bits))
+  bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
   writeBin(with_bitmap(saved, bits), file)
   expect_identical(rws_info(file), expected)
   expect_error(rws_load(file, new.env()), "unsupported")

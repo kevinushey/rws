@@ -165,6 +165,14 @@ for (name in c("effects", "residuals")) {
   unlink(bytes)
 }
 
+# So does a product as this platform's %*% leaves it.
+native <- fixture_product_native()
+rws_write(c(fixture_products(), list(native = native)), path("products"), "compact")
+bytes <- tempfile()
+writeBin(as.vector(native), bytes)
+cat("md5 of the native matrix product:", tools::md5sum(bytes), "\n")
+unlink(bytes)
+
 # A derived difference displaces the difference of two prediction keys,
 # which no other file has. derived.rws has the quotient instead.
 Sys.setenv(RWS_DERIVED = 0)

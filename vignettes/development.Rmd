@@ -191,9 +191,9 @@ the commit that set the version to 0.3.0, wrote most of them with
 R 4.6.1, `aarch64-apple-darwin23` and `en_US.UTF-8`. The manifest
 names the later commit that wrote each file added since.
 
-Never regenerate a checked-in file: it is what a release wrote, and
-the promise is that later releases read it. A later writer adds files
-beside these, as described below.
+Never regenerate a checked-in file: it is what the writer named in the
+manifest wrote, and the promise is that later releases read it. A
+later writer adds files beside these, as described below.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.

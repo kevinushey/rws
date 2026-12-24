@@ -378,6 +378,11 @@ x <- matrix(rnorm(2e5), nrow = 2000)
 in_train <- sample(nrow(x), 1600)
 inputs$split <- list(x, x[in_train, ], x[-in_train, ])
 
+# The scores that prcomp() keeps, beside the data it was given (#644).
+set.seed(644)
+measures <- matrix(round(rnorm(4e5, 50, 10), 2), nrow = 8000)
+inputs$scores <- list(measures, prcomp(measures, rank. = 10))
+
 # A unit that follows from the test nine times in ten, and a flag that
 # follows from the visit but for one row in twenty (#476).
 set.seed(476)
@@ -587,6 +592,7 @@ cases <- list(
   case("computed vectors of glm fits", "compact", "glm", "RWS_GLM"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
+  case("matrix products", "compact", "scores", "RWS_PRODUCTS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),
   case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS"),
   case("column order", "compact", "arrivals", "RWS_COLUMN_ORDER")

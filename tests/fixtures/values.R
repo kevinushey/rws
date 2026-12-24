@@ -691,6 +691,53 @@ fixture_glm_native <- function() {
   list(logit = logit, counts = counts)
 }
 
+# 'x' times 'factor' as the reference BLAS computes it where no step is
+# fused: each column from zero, a column of 'x' at a time, each product
+# rounded before it is added. Every platform rounds this arithmetic alike,
+# which is not so for that of %*%.
+fixture_product <- function(x, factor) {
+  out <- matrix(0, nrow(x), ncol(factor))
+  for (l in seq_len(ncol(x))) {
+    for (j in seq_len(ncol(factor)))
+      out[, j] <- out[, j] + factor[l, j] * x[, l]
+  }
+  out
+}
+
+# Counts times loadings that are too few for a key: as they are, centred,
+# and centred and scaled, as prcomp() leaves its scores. Then measures
+# times a rotation that is long enough for one. The measures are most of
+# the file and have few columns: the fuzzer starts from whole fixtures,
+# of no more than the max_len of tests/fuzz/unserialize.options.
+fixture_products <- function() {
+  n <- 1100L
+  counts <- matrix(fixture_keys(6L * n) %% 97L, n)
+  center <- (fixture_keys(6L) %% 50L) / 8
+  scale <- 1 + (fixture_keys(6L) %% 7L) / 3
+  loadings <- matrix((fixture_keys(18L) %% 201L - 100) / 77, 6L)
+  centred <- counts - rep(center, each = n)
+  measures <- matrix(fixture_keys(8L * n) / 128, n)
+  rotation <- matrix((fixture_keys(1200L) %% 2001L - 1000) / 977, 8L)
+
+  list(
+    counts = counts,
+    loadings = loadings,
+    center = center,
+    scale = scale,
+    plain = fixture_product(counts, loadings),
+    centred = fixture_product(centred, loadings),
+    scaled = fixture_product(centred / rep(scale, each = n), loadings),
+    measures = measures,
+    rotation = rotation,
+    rotated = fixture_product(measures, rotation)
+  )
+}
+
+fixture_product_native <- function() {
+  x <- fixture_products()
+  x$measures %*% x$rotation
+}
+
 fixture_dominant <- function() {
   keys <- fixture_keys(4096L)
   at <- keys %% 20L == 0L

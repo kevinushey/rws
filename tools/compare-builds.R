@@ -36,7 +36,13 @@
 # A workspace is built in the global environment. Each build writes it to
 # memory as a named list of its variables, in the order rws_save() writes
 # them, and reads it back. This leaves out file I/O and the few bytes in
-# which a workspace's bindings differ from a list's names. mget() reads the
+# which a workspace's bindings differ from a list's names. The order is
+# that of the working tree's rws_save() in the mode measured, for both
+# builds: the two write the same list, so the comparison is of what they
+# make of it. Where a build orders a workspace otherwise, as one from
+# before matrix products does in compact mode, what the order itself
+# changes is not measured: compare the files that each build's
+# rws_save() writes for that. mget() reads the
 # variables, so a delayed binding, such as data() leaves, or an active one
 # is measured as its value. The rws package
 # itself is not loaded, so no class-specific methods run, not even its
@@ -177,10 +183,45 @@ local(envir = compare_builds, {
     if (rows >= 1024) rows else 0
   }
 
+  # The rows and columns of a matrix long enough to be the source of a matrix
+  # product, or NULL, as long_matrix() in src/rws-write.c finds them.
+  long_matrix <- function(x, build, types = c("integer", "double")) {
+    if (!typeof(x) %in% types || build$is_altrep(x))
+      return(NULL)
+
+    dim <- attr(x, "dim", exact = TRUE)
+    if (typeof(dim) != "integer" || length(dim) != 2 || build$is_altrep(dim) || dim[[1]] < 1024 || dim[[2]] < 2)
+      return(NULL)
+
+    dim
+  }
+
+  # Whether a list holds a double matrix of that many rows after a double
+  # vector with an element for each of its columns and each of 'terms', as
+  # holds_product() in src/rws-write.c asks. That also counts a vector in
+  # one of R's wrappers, which nothing here can see into.
+  holds_product <- function(x, rows, terms, build) {
+    if (typeof(x) != "list" || build$is_altrep(x) || length(x) > 64)
+      return(FALSE)
+
+    items <- unclass(x)
+    for (i in seq_along(items)) {
+      dim <- long_matrix(items[[i]], build, "double")
+      if (is.null(dim) || dim[[1]] != rows || dim[[2]] > 4096)
+        next
+
+      for (j in seq_len(i - 1L))
+        if (typeof(items[[j]]) == "double" && !build$is_altrep(items[[j]]) &&
+            length(items[[j]]) == as.double(terms) * dim[[2]])
+          return(TRUE)
+    }
+    FALSE
+  }
+
   # Evaluate the workspace's code in the global environment and return its
-  # variables in the order rws_save() writes them: by name, with data frames
-  # of at least 1,024 rows first, longest first (tables_first() in
-  # src/rws-write.c).
+  # variables in the order rws_save() writes them where it tries no matrix
+  # product: by name, with data frames of at least 1,024 rows first,
+  # longest first (tables_first() in src/rws-write.c).
   build_workspace <- function(workspace, data, build) {
     # what a new session starts without
     if (exists(".Random.seed", envir = globalenv(), inherits = FALSE))
@@ -198,7 +239,40 @@ local(envir = compare_builds, {
 
     created <- setdiff(ls(globalenv(), all.names = TRUE, sorted = TRUE), before)
     variables <- mget(created, envir = globalenv())
-    variables[order(-vapply(variables, table_rows, 0, build = build))]
+    rows <- vapply(variables, table_rows, 0, build = build)
+    variables[order(-rows)]
+  }
+
+  # The variables of build_workspace() in the order rws_save() writes them
+  # in 'mode'. Compact mode tries matrix products, and there a list that
+  # may hold a product of a matrix that comes after it goes right behind
+  # that matrix (tables_first() in src/rws-write.c). No table is such a
+  # list or such a matrix, so the tables stay first. The writer stops
+  # after 2^24 vectors of such lists, which no workspace measured here
+  # comes near, and this does not.
+  write_order <- function(variables, mode, build) {
+    if (mode != "compact")
+      return(variables)
+
+    rows <- vapply(variables, table_rows, 0, build = build)
+    position <- seq_along(variables)
+    moved <- logical(length(variables))
+    for (j in rev(seq_along(variables)[-1])) {
+      dim <- long_matrix(variables[[j]], build)
+      if (is.null(dim))
+        next
+      # over 64 MiB, a matrix is no source
+      if (length(variables[[j]]) * (if (is.integer(variables[[j]])) 4 else 8) > 64 * 2^20)
+        next
+
+      for (i in seq_len(j - 1)) {
+        if (rows[[i]] == 0 && !moved[[i]] && holds_product(variables[[i]], dim[[1]], dim[[2]], build)) {
+          position[[i]] <- j
+          moved[[i]] <- TRUE
+        }
+      }
+    }
+    variables[order(-rows, position, moved)]
   }
 
   # Everything that was not there before, even what reading a delayed
@@ -365,7 +439,13 @@ local(envir = compare_builds, {
         message("measuring ", name, ", ", mode)
         results[[length(results) + 1]] <- cbind(
           workspace = name,
-          measure(builds, variables, mode, settings$runs, label = paste(name, mode))
+          measure(
+            builds,
+            write_order(variables, mode, builds$after),
+            mode,
+            settings$runs,
+            label = paste(name, mode)
+          )
         )
       }
       rm(variables)

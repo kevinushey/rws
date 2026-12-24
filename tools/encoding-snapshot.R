@@ -72,6 +72,7 @@ labels <- c(
   glm = "vectors, QR matrix and response of a logistic model of them",
   selection = "table and a sorted copy",
   split = "matrix, training rows and test rows",
+  scores = "decimals and their first 10 principal components",
   labs = "units by test and flags by visit",
   visits = "visits with common gaps and durations",
   arrivals = "arrival before scheduled time and delay"

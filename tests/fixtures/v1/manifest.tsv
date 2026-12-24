@@ -51,5 +51,6 @@ adjacent.rws	99b72ef	compact	b6da02b8a3a9c416b8c501beea3483eb	Adjacent integer c
 decimal-prediction.rws	99b72ef	balanced	94cb120cbdbc5dba3b84811de10ba17b	Adjacent prices at scale two with repeated missing values
 fit.rws	6587c4f	compact	51536c29484f206821be9e621ee78b59	The effects and residuals of fits replayed from their other elements: steps rounded once and twice, a response in integers, weights and an offset, with the order of the elements restored on read
 glm.rws	94525dc	compact	d2dec122d29068dbdd8d8eedfe7ff287	Four vectors of glm fits computed from a replayed QR matrix, the linear predictors and the response, with each link, an integer response and corrections
+products.rws	458f4e4	compact	8554719c84eb7b25bc3f04c53f22889c	Matrix products: steps rounded once and twice, a center, a center and a scale, a carried factor and a factor that is a key
 digits.rws	4112245	compact	60c62dd2514d36d39e962ec782ba2a92	Integer strings and doubles with text on both sides, missing strings and repeats
 missing-terms.rws	832ffa1	compact	4a8a1b1fb7017caf5224180703632726	Derived columns that predict NA, the quiet NA or zero for a missing term, with missing targets of their own and a correction equal to their marker

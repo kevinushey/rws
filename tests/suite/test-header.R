@@ -68,7 +68,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("column quotients require derived columns", "blocks", "ratios")
   require_features("scattered changes require derived columns", "blocks", "changes")
   require_features("missing terms require derived columns", "blocks", "missing_terms")
-  require_features("long keys require derived columns or matrix selections", "blocks", "long_keys")
+  require_features("long keys require derived columns, matrix selections or matrix products", "blocks", "long_keys")
   require_features("coded steps require coded columns", "blocks", "context_steps")
 
   mapped <- "mapped derived keys require derived columns and row maps"
@@ -163,9 +163,9 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     message <- if (n == 8L) "format version 1 with unsupported extensions 0x8000000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
-  # a bitmap too short for bit 63, with a bit of its last byte that has no use yet
-  free <- max(setdiff(48:55, feature_bits))
-  bits <- c(saved[flags_byte], raw(5L), as.raw(bitwShiftL(1L, free - 48L)))
+  # the first bit without a use yet, in the shortest bitmap that has it
+  free <- min(setdiff(0:62, feature_bits))
+  bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
   reject(with_bitmap(saved, bits), "unsupported extensions", "rws_unsupported_error")
   for (n in 10:14)
     reject(saved[seq_len(n)], "unexpected end of input", "rws_corrupt_error")
