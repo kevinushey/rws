@@ -3288,9 +3288,11 @@ typedef struct fit_search {
   bool interrupted;
 } fit_search;
 
-/* What the search may take, in steps on an element for each row of the
-   fit. The fits measured (tools/fit-replay.md) spend a few, and those of
-   a hundred columns and more some thousands. */
+/* What moving the scalars may take, in steps on an element for each row of
+   the fit. The fits measured (tools/fit-replay.md) spend a few, and those
+   of a hundred columns and more some thousands. What starts and ends the
+   search of a loop is counted, and done whatever is left: a few replays of
+   the sampled rows. */
 #define FIT_SEARCH_WORK 8192
 
 /* A row counts for this share of its size at most. Scalars that are near
@@ -3488,11 +3490,11 @@ static void fit_pin(const fit_search* s, double* t, size_t from)
 
 /* The scalars that the first k rows give, from those in 't', and how far
    they are from the sampled ones, or INFINITY if those are of another
-   vector. */
+   vector: one with more rows of other numbers than are corrected. */
 static double fit_pinned(fit_search* s, double* t)
 {
   fit_pin(s, t, 0);
-  return fit_distance(s, t, FIT_FOREIGN * (double) (s->m.rows / CORRECTION_SHARE));
+  return fit_distance(s, t, FIT_FOREIGN * (double) (s->m.rows / CORRECTION_SHARE + 1));
 }
 
 /* Moves one scalar at a time along its run, by half of it at first and by

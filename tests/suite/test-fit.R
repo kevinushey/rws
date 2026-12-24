@@ -756,6 +756,13 @@ summed_as <- function(fit, dot) {
   fit
 }
 
+# A fit of 'n' numbers to their mean, as a BLAS that sums in lanes does it.
+mean_fit <- function(n) {
+  qr <- c(fixture_householder(matrix(1, n, 1L), aux = TRUE), rank = 1L)
+  y <- (fixture_keys(n) %% 4093) / 16
+  summed_as(list(residuals = NULL, effects = NULL, rank = 1L, qr = qr, y = y), fixture_dot_lanes)
+}
+
 test_that("a fit is replayed whatever order its BLAS summed in", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -912,6 +919,40 @@ test_that("rows that the steps get wrong are corrected, unless they are too many
   expect_identical(corrections(changed), as.double(limit))
   expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
   changed$residuals <- off(fits$plain$residuals, n - seq_len(limit + 1L) + 1L)
+  expect_identical(replays(changed), c(1L, 0L))
+  expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+
+  # whatever numbers they are: each of these counts for as much as a row
+  # can, and together they are no sign of another vector
+  n <- 16384L
+  changed <- mean_fit(n)
+  rows <- n - seq_len(n %/% 8L) + 1L
+  changed$residuals[rows] <- 1e10 + sqrt(rows)
+  expect_identical(replays(changed), c(1L, 1L))
+  expect_identical(corrections(changed), as.double(length(rows)))
+  expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+})
+
+test_that("rows that the search for the scalars did not look at are corrected", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  # The search looks at 30,000 rows, spread evenly: at 6 or so of any 20
+  # neighbours here.
+  n <- 100000L
+  fit <- mean_fit(n)
+  expect_identical(replays(fit), c(1L, 1L))
+  expect_identical(corrections(fit), 0)
+
+  off <- function(x, rows) replace(x, rows, x[rows] * (1 + 2^-52))
+  changed <- fit
+  changed$effects <- off(fit$effects, 50001:50020)
+  changed$residuals <- off(fit$residuals, 70001:70020)
+  expect_identical(replays(changed), c(1L, 1L))
+  expect_identical(corrections(changed), 40)
+  expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
+
+  changed$residuals <- off(fit$residuals, n - seq_len(n %/% 8L + 1L) + 1L)
   expect_identical(replays(changed), c(1L, 0L))
   expect_true(same_bits(rws_unserialize(rws_serialize(changed, "compact")), changed))
 })
