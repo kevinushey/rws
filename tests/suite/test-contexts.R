@@ -76,6 +76,49 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("a long numeric column is coded with up to three quarters as many values as rows", {
+  scope_envvars(compression_switches)
+  set.seed(651)
+  rows <- 16384L
+  stop <- sample.int(2000L, rows, TRUE)
+  near <- sample.int(10L, rows, TRUE)
+  spot <- sample.int(1e6L, 2000L)[stop] * 64L + near
+  distinct <- length(unique(spot))
+  expect_true(distinct > 0.6 * rows && distinct < 0.75 * rows)
+
+  for (values in list(spot, stats::runif(2000L)[stop] + near / 1024)) {
+    x <- data.frame(stop = stop, spot = values)
+    expect_identical(coded_columns(x), 1)
+    bytes <- with_and_without_contexts(x)
+    expect_true(has_contexts(bytes$with))
+    expect_lt(length(bytes$with), 0.95 * length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), x))
+
+    # one row fewer has the lower limit
+    expect_identical(coded_columns(x[-1L, ]), 0)
+  }
+
+  # as many doubles as three quarters of the rows, and one more
+  most <- rows - rows %/% 4L
+  value <- stats::runif(most + 1L)
+  row <- c(sample.int(most), sample.int(most, rows - most, TRUE))
+  expect_identical(coded_columns(data.frame(row = row, value = value[row])), 1)
+  more <- c(row, 1L) # three quarters of these rows round down to as many
+  expect_identical(coded_columns(data.frame(row = more, value = value[more])), 1)
+  for (last in c(rows, rows + 1L)) {
+    over <- more[seq_len(last)]
+    over[last] <- most + 1L
+    expect_identical(coded_columns(data.frame(row = over, value = value[over])), 0)
+  }
+
+  # labels keep the lower limit; as.character() can give an ALTREP vector,
+  # which has no dictionary
+  x <- data.frame(stop = stop, spot = sprintf("%d", spot), stringsAsFactors = FALSE)
+  expect_identical(coded_columns(x), 1) # as the numbers that they spell
+  Sys.setenv(RWS_DIGITS = "0")
+  expect_identical(coded_columns(x), 0)
+})
+
 test_that("the columns of a table that R wrapped are coded, whatever its attributes hold", {
   # R wraps a list of 64 elements or more, rather than copying it, to
   # change the attributes of a shared one. An attribute that can lead back
@@ -414,7 +457,7 @@ test_that("a column of more labels than a local dictionary holds is coded from t
 })
 
 test_that("a column of many labels that chunks write in fewer bytes is left to them", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Players in runs of their seasons, as in a table of batting lines.
   # The labels' first uses number them in order, so that their indices
   # take far less as blocks than coded, and chunks write them so. Coded,
@@ -439,7 +482,7 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
 })
 
 test_that("indices that blocks would take nothing for are weighed against chunks", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Labels that the key numbers as their first uses do, so that indices as
   # blocks take next to nothing and the coded ones do not beat them. More
   # labels than a region of chunks holds make chunks write the rest as
@@ -456,7 +499,7 @@ test_that("indices that blocks would take nothing for are weighed against chunks
 })
 
 test_that("a column of earlier strings in small steps is left to the steps", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   # Labels that walk through 6,000 strings written before them, nearly
   # always one at a time. Written as steps from one reference to the next,
   # the column takes less than its labels alone do in a dictionary, which
@@ -483,7 +526,7 @@ test_that("a column that repeats itself further apart than a block is weighed wi
 })
 
 test_that("a column whose strings an earlier vector has in the same order keeps them", {
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
   scope_envvars(RWS_LARGE_DICTIONARIES = "0")
   # The strings match the earlier vector's in the writer's text prefix.
   # Coded, the list took 12% more.

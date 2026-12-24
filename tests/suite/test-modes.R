@@ -362,6 +362,8 @@ test_that("compact enables every size optimization by default", {
   cases <- list(
     RWS_COLUMN_ORDER = fixture_column_order(),
     RWS_TIMESTAMPS = fixture_timestamps(),
+    RWS_DATES = fixture_dates(),
+    RWS_DIGITS = fixture_digits()$padded,
     RWS_ADJACENT = fixture_adjacent(),
     RWS_DECIMAL_PREDICTION = fixture_decimal_prediction(),
     RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),
@@ -419,16 +421,20 @@ test_that("compact enables every size optimization by default", {
   # A one-column row dictionary finds these values too, since they
   # repeat far apart. Without it, each switch still has to pay.
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
+  # and these strings are written as the numbers in them
+  digits <- c("RWS_LARGE_DICTIONARIES", "RWS_STRING_DELTAS", "RWS_STRING_PLANES")
   for (option in names(cases)) {
     if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
       next
     if (option %in% overlapping)
       Sys.setenv(RWS_MATRIX_ROWS = 0)
+    if (option %in% digits)
+      Sys.setenv(RWS_DIGITS = 0)
     x <- cases[[option]]
     bytes <- rws_serialize(x, "compact")
     set_compression_switches("0", option)
     without <- rws_serialize(x, "compact")
-    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS"))
+    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS"))
     expect_lt(length(bytes), length(without))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   }

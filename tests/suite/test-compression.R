@@ -1878,6 +1878,7 @@ test_that("blocks with a filter that makes no sense are rejected", {
 })
 
 test_that("a column of labels uses its own indices and the stream's strings", {
+  scope_envvars(RWS_DIGITS = "0")
   set.seed(74)
   before <- sprintf("before-%05d", 1:10000)
   labels <- c(before[1], before[4096], "new", NA_character_)
@@ -1894,7 +1895,7 @@ test_that("a column of labels uses its own indices and the stream's strings", {
   expect_serialized_as_written(values, compress = TRUE)
 
   file <- tempfile()
-  on.exit(unlink(file))
+  on.exit(unlink(file), add = TRUE)
   workspace <- list2env(list(a = before, b = x, c = x, d = "new"), parent = emptyenv())
   rws_save(file, workspace, compress = TRUE)
   target <- new.env(parent = emptyenv())
@@ -1919,6 +1920,7 @@ test_that("dictionary entries keep their encoding marks, missing values and empt
 })
 
 test_that("the dictionary is bounded and falls back without changing the stream's ids", {
+  scope_envvars(RWS_DIGITS = "0")
   set.seed(76)
   uses_dictionary <- function(x, compress = TRUE) {
     bytes <- rws_serialize(x, compress = compress)
@@ -2000,6 +2002,7 @@ test_that("outliers can use the remaining special codes without changing their b
 })
 
 test_that("a short column can save bytes even with few uses per label", {
+  scope_envvars(RWS_DIGITS = "0")
   set.seed(94)
   before <- sprintf("id-%05d", 1:12000)
   labels <- c(before[9000:9299], "fresh", NA_character_)
@@ -2017,6 +2020,7 @@ test_that("a short column can save bytes even with few uses per label", {
 })
 
 test_that("diagnostics account for exactly the compressed stream", {
+  scope_envvars(RWS_DIGITS = "0")
   set.seed(101)
   diagnose <- function(x) {
     bytes <- rws_serialize(x, TRUE)
@@ -2193,7 +2197,7 @@ test_that("delta headers and reconstructed ranges are checked independently", {
 })
 
 test_that("large and long-tailed dictionaries have bounded chunks and explicit escapes", {
-  scope_envvars(RWS_LARGE_DICTIONARIES = "1")
+  scope_envvars(RWS_LARGE_DICTIONARIES = "1", RWS_DIGITS = "0")
   set.seed(95)
   labels <- sprintf("id-%05d", 1:12000)
   large <- sample(rep(labels[1:5500], 11))
@@ -2238,7 +2242,7 @@ test_that("the index of a large dictionary does not cut later text off from earl
 })
 
 test_that("a large dictionary is kept only where its index is smaller than the references", {
-  scope_envvars("RWS_LARGE_DICTIONARIES")
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
   compact_size <- function(x, value) {
     if (is.na(value))
       Sys.unsetenv("RWS_LARGE_DICTIONARIES")

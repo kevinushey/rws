@@ -263,6 +263,10 @@ typedef struct rws_header {
 #define RWS_VERSION_GLM RWS_FEATURE(52)
 /* Double matrices that are the product of an earlier matrix and another. */
 #define RWS_VERSION_PRODUCTS RWS_FEATURE(53)
+/* Character vectors that spell whole numbers. */
+#define RWS_VERSION_DIGITS RWS_FEATURE(54)
+/* Character vectors of dates, as years and days within them. */
+#define RWS_VERSION_DATES RWS_FEATURE(55)
 /* Derived blocks that say what they predict where a term is missing. */
 #define RWS_VERSION_MISSING_TERMS RWS_FEATURE(58)
 
@@ -281,6 +285,7 @@ typedef struct rws_header {
   RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
+  RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS \
 )
 
@@ -467,6 +472,16 @@ enum {
 #define RWS_TIMESTAMP_MAX (1024 * 1024)
 #define RWS_TIMESTAMP_MARKER (UINT64_MAX - 13)
 
+/* In place of a STR length, two unshared INT items of the same length
+   without attributes: years from 0 to 9999, and days within them from
+   zero. NA_INTEGER in both stands for NA_STRING, and in the year alone,
+   with a day of zero, for an empty string. The result uses the native
+   ASCII spelling YYYY-MM-DD. Each date takes a string id where the
+   vector first has it, even if an earlier vector had the string. No more
+   than RWS_TIMESTAMP_MAX elements. */
+#define RWS_DATE_MARKER (UINT64_MAX - 18)
+#define RWS_DATE_YEARS 10000
+
 /*
  * In place of the length of an RWS_REAL that is an element of a list:
  * that length, a byte of RWS_FIT_*, the number of steps, the places of
@@ -543,6 +558,24 @@ enum {
 #define RWS_PRODUCT_CENTER 0x02
 #define RWS_PRODUCT_SCALE 0x04
 #define RWS_PRODUCT_FACTOR_KEY 0x08
+
+/* In place of a STR length, a byte with the least number of digits (1 to
+   RWS_DIGITS_MAX) and perhaps RWS_DIGITS_REPEAT, a byte each for the sizes
+   of a prefix and a suffix, their ASCII bytes, and an unshared INT or REAL
+   item without attributes of at most RWS_DIGITS_ROWS whole numbers. Each
+   stands for the prefix, its digits, with zeros in front up to the least
+   number, and the suffix. NA_INTEGER, or a double with the bits of
+   RWS_DIGITS_NA, stands for NA_STRING.
+
+   With RWS_DIGITS_REPEAT, each number takes a string id where it first
+   occurs. Without it, every nonmissing element takes one. Either way
+   that is so even for a string that has an id already. */
+#define RWS_DIGITS_ROWS (1024 * 1024)
+#define RWS_DIGITS_MARKER (UINT64_MAX - 17)
+#define RWS_DIGITS_MAX 15
+#define RWS_DIGITS_AFFIX_MAX 64
+#define RWS_DIGITS_REPEAT 0x80
+#define RWS_DIGITS_NA UINT64_C(0x7ff00000000007a2)
 
 /* A derived key less, or over, a table that is recycled along it, as
    sweep() and scale() compute an array. The tables come in place of the

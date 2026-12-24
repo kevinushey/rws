@@ -629,8 +629,9 @@ static void pin_strings(rws_writer* w)
     return;
   }
 
-  /* An upper bound, as write_timestamps() skips ids. Hold them in pieces,
-     so that one vector need not be as large as the bound. */
+  /* An upper bound, as write_timestamps() and write_dates() skip ids.
+     Hold them in pieces, so that one vector need not be as large as the
+     bound. */
   size_t left = w->n_strings - strings->first;
   const rws_table* table = &w->table;
   for (size_t i = 0; i < table->capacity; i++) {
@@ -1012,6 +1013,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
 
 void rws_writer_keep(rws_writer* w, SEXP x)
 {
+  unsigned char suspended = rws_suspend_interrupts();
   if (w->kept == NULL) {
     SEXP kept = PROTECT(Rf_cons(R_NilValue, R_NilValue));
     R_PreserveObject(kept);
@@ -1021,6 +1023,7 @@ void rws_writer_keep(rws_writer* w, SEXP x)
   }
 
   SETCDR(w->kept, Rf_cons(x, CDR(w->kept)));
+  rws_resume_interrupts(suspended);
 }
 
 /* As with unpin(): R does not lower the counts of what a collected cell
