@@ -119,9 +119,9 @@
 #' not shared with the rest of the file, and a vector that occurs in the
 #' code several times is written each time, as [serialize()] writes it.
 #'
-#' It writes the class attribute of a vector with an ALTREP class from a
-#' package too, such as those of s2. That attribute comes back equal, but
-#' is not shared with the rest of the file. The other attributes are.
+#' It also writes the class attribute of a vector whose ALTREP class is
+#' from a package and has R write the elements. That attribute comes back
+#' equal, but is not shared with the rest of the file.
 #'
 #' A pairlist with dimensions or a `tsp` attribute must be read at its full
 #' length so R can check those attributes. If its tail is also saved

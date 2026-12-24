@@ -4786,6 +4786,12 @@ typedef struct native_output {
   SEXP hooks;
   PROTECT_INDEX hooks_index;
   R_xlen_t n_hooks;
+
+  /* while the methods of a package's ALTREP class see the attributes of
+     the vector: see package_twin() */
+  SEXP twin;
+  SEXP original;
+  SEXP handle;
 } native_output;
 
 static void native_append(native_output* out, const void* data, size_t n)
@@ -4811,9 +4817,23 @@ static void native_put_char(R_outpstream_t stream, int c)
   native_append(stream->data, &byte, 1);
 }
 
+static bool begins_vector(const native_output* out);
+static int hide_attributes(native_output* out, int flags);
+
 static void native_put_bytes(R_outpstream_t stream, void* data, int n)
 {
-  native_append(stream->data, data, (size_t) n);
+  native_output* out = stream->data;
+  if (out->twin != NULL && n > 0 && begins_vector(out)) {
+    int flags;
+    if (n != (int) sizeof(flags))
+      rws_error("rws: internal error: R did not write the flags of a vector");
+    memcpy(&flags, data, sizeof(flags));
+    flags = hide_attributes(out, flags);
+    native_append(out, &flags, sizeof(flags));
+    return;
+  }
+
+  native_append(out, data, (size_t) n);
 }
 
 /*
@@ -5009,11 +5029,8 @@ static void write_code(rws_writer* w, SEXP code)
  * pointer. A reader hands R what was written there, as it does for
  * anything R asks it for, and so needs to know nothing of this.
  *
- * A package's ALTREP class can have R code make the state that is written.
- * That code is given the twin, and UseMethod() fails on a pointer in the
- * place of the class (#675). So the twin of such a vector keeps its class,
- * for R to write, unless that leads to more than plain values. The class
- * is then not shared with the rest of the file.
+ * The methods of R's own classes do not look at the attributes. Those of a
+ * package can, for which see package_twin().
  */
 typedef struct twin_maker {
   SEXP tail;
@@ -5099,12 +5116,102 @@ static bool deferred_numbers(SEXP x)
           (size_t) XLENGTH(numbers) >= RWS_FILTER_MIN_SIZE / sizeof(double));
 }
 
+/* Whether R has written the header of a stream, which ends with the name
+   of the encoding after its length, and so writes the vector next. */
+static bool begins_vector(const native_output* out)
+{
+  int length;
+  if (out->size < 14 + sizeof(length))
+    return false;
+
+  memcpy(&length, RAW(out->bytes) + 14, sizeof(length));
+  return out->size == 14 + sizeof(length) + (size_t) length;
+}
+
+/* In the flags that R's serialization writes of an object. */
+#define SERIALIZED_TYPE(flags) ((flags) & 0xff)
+#define SERIALIZED_ALTREP 238
+#define SERIALIZED_OBJECT (1 << 8)
+#define SERIALIZED_S4 (1 << 16)
+
+/*
+ * The twin of a vector whose ALTREP class is from a package.
+ *
+ * The methods of such a class can run R code on the vector they are given,
+ * and that can ask for any attribute: UseMethod() fails on a pointer in the
+ * place of the class (#675). So this twin has the attributes themselves
+ * while R asks the class for the state it is to write. R has that by the
+ * time it writes the flags of the vector, and reads the attributes only
+ * once it has written the state. hide_attributes() puts the stand-ins in
+ * their place in between.
+ *
+ * What 'x' shows the class is its own attributes, unless it is a twin that
+ * write_wrapper_data() has made of a vector to leave them out of the file.
+ * The class then sees those of that vector.
+ */
+static SEXP package_twin(rws_writer* w, SEXP x, native_output* out)
+{
+  SEXP shown = x;
+  for (const rws_pending* p = w->pending; p != NULL; p = p->previous) {
+    if (p->twin == x)
+      shown = p->object;
+  }
+
+  if (!rws_has_attributes(shown))
+    return x;
+
+  R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
+  SEXP twin = PROTECT(R_new_altrep(class, R_altrep_data1(x), R_altrep_data2(x)));
+  SHALLOW_DUPLICATE_ATTRIB(twin, shown);
+  out->twin = twin;
+  out->original = x;
+  UNPROTECT(1);
+
+  return twin;
+}
+
+/*
+ * Give the twin that package_twin() made the stand-ins for the attributes
+ * of the original. Returns the flags for R's serialization to write of it,
+ * which has made them out of what the twin had until now.
+ */
+static int hide_attributes(native_output* out, int flags)
+{
+  SEXP twin = out->twin;
+  SEXP x = out->original;
+  out->twin = NULL;
+
+  /* Without a state, R asks the class for its elements next. Those methods
+     can run R code too, so the class attribute stays, for R to write, if it
+     leads to nothing that R would write by its name. It is then not shared
+     with the rest of the file. */
+  bool keep_class = SERIALIZED_TYPE(flags) != SERIALIZED_ALTREP;
+
+  SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+  twin_maker maker = { head, out->handle, keep_class };
+  rws_map_attributes(x, add_stand_in, &maker);
+  rws_clear_attributes(twin);
+  rws_attach_attributes(twin, CDR(head), keep_class && Rf_isObject(x));
+  UNPROTECT(1);
+
+  flags &= ~(SERIALIZED_OBJECT | SERIALIZED_S4);
+  if (Rf_isObject(x))
+    flags |= SERIALIZED_OBJECT;
+  if (Rf_isS4(x))
+    flags |= SERIALIZED_S4;
+
+  return flags;
+}
+
 /* The twin described above, or 'x' if it does not need or cannot use one. */
-static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
+static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
 {
   if (!ALTREP(x))
     return x;
+  if (rws_altrep_class_package(x) != Rf_install("base"))
+    return package_twin(w, x, out);
 
+  SEXP handle = out->handle;
   bool deferred = w->blocks && deferred_numbers(x);
   if (!deferred && !rws_has_attributes(x))
     return x;
@@ -5121,8 +5228,7 @@ static SEXP native_subject(rws_writer* w, SEXP x, SEXP handle)
   /* Attach the stand-ins in order. Setting each by name would replace
      the first occurrence of a repeated attribute. */
   SEXP head = PROTECT(Rf_cons(R_NilValue, R_NilValue));
-  bool keep_class = rws_altrep_class_package(x) != Rf_install("base");
-  twin_maker maker = { head, handle, keep_class };
+  twin_maker maker = { head, handle, false };
   rws_map_attributes(x, add_stand_in, &maker);
   rws_attach_attributes(twin, CDR(head), object);
   UNPROTECT(1);
@@ -5261,7 +5367,8 @@ static void write_native(rws_writer* w, SEXP x)
   PROTECT_WITH_INDEX(out.bytes = Rf_allocVector(RAWSXP, 256), &out.bytes_index);
   PROTECT_WITH_INDEX(out.hooks = Rf_allocVector(VECSXP, 4), &out.hooks_index);
   SEXP handle = PROTECT(R_MakeExternalPtr(&out, R_NilValue, R_NilValue));
-  SEXP subject = PROTECT(native_subject(w, x, handle));
+  out.handle = handle;
+  SEXP subject = PROTECT(native_subject(w, x, &out));
 
   /* Whether a reader's R gives what it is handed to the code of a
      package: see fit_unchanged(). Only a writer that replays fits asks,
@@ -5287,6 +5394,8 @@ static void write_native(rws_writer* w, SEXP x)
     handle
   );
   R_Serialize(subject, &stream);
+  if (out.twin != NULL)
+    rws_error("rws: internal error: R did not write a vector where it does");
   if (subject != x)
     release_twin(subject);
 
