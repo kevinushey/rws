@@ -487,8 +487,68 @@ typedef union literal_plan {
   int mask;
 } literal_plan;
 
-static bool takes_from_replay(rws_writer* w, const double* qr);
+static bool takes_from_replay(rws_writer* w, const double* qr, size_t rows, size_t columns);
+static size_t most_spared(rws_writer* w, const double* qr, size_t rows);
 static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes);
+
+/* The search for the scalars of a narrower matrix takes less time than a
+   dictionary of its rows does. */
+#define SEARCH_MIN_COLUMNS 8
+
+/*
+ * rws_plan_qr() for a matrix that may not be one of QR. Its search can take
+ * a hundred times as long as everything else that is done for a fit, and
+ * for nothing where the fit is to a factor of many levels: that matrix has
+ * few different rows, and a replay writes the first p of them and a scalar
+ * for every pair of columns (#676). So a dictionary of few rows is planned
+ * before the search, which then ends once the replay cannot win.
+ *
+ * '*tried' says whether the dictionary was planned, and '*dictionary'
+ * whether it beats the ordinary blocks. Its plan is then in the working
+ * space, and the search takes another.
+ */
+static size_t plan_replay(
+  rws_writer* w,
+  const void* data,
+  size_t n,
+  size_t rows,
+  size_t* cost,
+  rws_matrix_plan* plan,
+  bool* tried,
+  bool* dictionary
+) {
+  if (!rws_begin_qr(w, data, n, rows))
+    return SIZE_MAX;
+
+  size_t rival = SIZE_MAX;
+  *tried = w->policy.try_matrix_rows && n / rows >= SEARCH_MIN_COLUMNS &&
+    rws_few_rows(data, n, rows, sizeof(double));
+  if (*tried) {
+    *dictionary = rws_plan_matrix(w, data, n, sizeof(double), rows, cost, SIZE_MAX, plan);
+    if (*dictionary)
+      rival = plan->size;
+    else if (*cost > 0)
+      rival = *cost;
+  }
+
+  if (*dictionary)
+    rws_writer_swap_scratch(w);
+
+  /* the vectors that only a replay gives are for it to win with (#666) */
+  if (*dictionary && takes_from_replay(w, data, rows, n / rows))
+    rival += most_spared(w, data, rows);
+  size_t replay = SIZE_MAX;
+  if (rws_least_qr(w, data, n, rows, rival) <= rival)
+    replay = rws_plan_qr(w, data, n, rows, rival, cost);
+
+  if (*dictionary)
+    rws_writer_swap_scratch(w);
+
+  /* a dictionary has only the replay to beat then, and not the blocks */
+  if (replay != SIZE_MAX)
+    *cost = 0;
+  return replay;
+}
 
 /* '*size' is the size of the layout, or no less than it for a mask, or
    zero if the trials left it unmeasured or need a matrix. */
@@ -528,10 +588,11 @@ static rws_layout plan_literal(
   rws_product_plan product;
   bool multiplied = rows && v->kind == RWS_REAL && w->policy.try_products && !w->in_data_table &&
     rws_plan_product(w, data, n, rows, &product);
+  bool tried = false, dictionary = false;
   if (multiplied)
     replay = product.cost;
   else if (rows && v->kind == RWS_REAL && w->policy.try_qr)
-    replay = rws_plan_qr(w, data, n, rows, &cost);
+    replay = plan_replay(w, data, n, rows, &cost, &plan->matrix, &tried, &dictionary);
 
   /* A wide layout competes with the literal or with a product, and is
      no shape that a QR matrix has. A matrix that skips or loses that
@@ -539,18 +600,24 @@ static rws_layout plan_literal(
   if (rows && w->policy.try_matrix_rows) {
     if ((multiplied || replay == SIZE_MAX) && rws_plan_wide(w, data, n, width, rows, &cost, replay))
       return RWS_LAYOUT_WIDE;
-    bool dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
+
+    /* One that lost to the blocks can still beat the replay: balanced
+       mode asks less of a dictionary that has a rival. */
+    if (dictionary)
+      dictionary = plan->matrix.size < replay;
+    else if (!tried || (replay != SIZE_MAX && w->policy.try_matrix_rows == RWS_SAMPLE))
+      dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
 
     /* A fit to factors has few different rows, and a dictionary of them
        can take a little less than the replay does. The vectors that only
        the replay gives can then cost far more than that (#666). */
-    if (dictionary && !multiplied && replay != SIZE_MAX && takes_from_replay(w, data) &&
-        rws_keep_planned_qr(w, data, n, rows)) {
-      if (replay_spares(w, data, rows, replay - plan->matrix.size))
+    if (dictionary && !multiplied && replay != SIZE_MAX && takes_from_replay(w, data, rows, n / rows)) {
+      rws_writer_swap_scratch(w);
+      bool spares = rws_keep_planned_qr(w, data, n, rows) &&
+        replay_spares(w, data, rows, replay - plan->matrix.size);
+      rws_writer_swap_scratch(w);
+      if (spares)
         return RWS_LAYOUT_QR;
-
-      /* the two took the space that the dictionary was in */
-      dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
     }
     if (dictionary)
       return RWS_LAYOUT_MATRIX;
@@ -3394,10 +3461,11 @@ static size_t size_after(rws_writer* w, const double* eta, const double* weights
 /* Whether 'qr' is the matrix of the fit being written, and what a replay of
    it keeps would be the fit's to take. A reader keeps that for one matrix
    at a time, and a fit that this one is inside of may still have to take
-   what its own matrix kept. */
-static bool takes_from_replay(rws_writer* w, const double* qr)
+   what its own matrix kept. Another matrix can have the same data in
+   another shape. */
+static bool takes_from_replay(rws_writer* w, const double* qr, size_t rows, size_t columns)
 {
-  if (w->glm == NULL || w->glm->qr != qr)
+  if (w->glm == NULL || w->glm->qr != qr || w->glm->rows != rows || w->glm->columns != columns)
     return false;
 
   const rws_kept_qr* kept = &w->kept_qr;
@@ -3406,6 +3474,40 @@ static bool takes_from_replay(rws_writer* w, const double* qr)
       return false;
   }
   return true;
+}
+
+/* The linear predictors and the weights of the fit being written, whose
+   matrix is 'qr': NULL for one that it does not hold. */
+static void spared_vectors(rws_writer* w, const double* qr, size_t rows, const double* vectors[2])
+{
+  const rws_glm* fit = w->glm;
+  vectors[RWS_GLM_PRODUCT] = glm_held(fit, fit->predictors.element, fit->predictors.data, &fit->predictors.place);
+  vectors[RWS_GLM_WEIGHTS] = rws_glm_weights(w, qr, rows, fit->columns);
+}
+
+/* Whether a replay that gives one of them spares anything. */
+static bool can_spare(rws_writer* w, const double* const vectors[2], unsigned kind)
+{
+  const rws_glm* fit = w->glm;
+  if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX)
+    return false;
+
+  /* An element before the matrix can have had it, or a copy of it. */
+  SEXP element = VECTOR_ELT(fit->list, fit->at[kind]);
+  SEXP data = ALTREP(element) ? R_altrep_data1(element) : element;
+  return !fit_written(w, element) && !rws_column_is_reference(w, NULL, 0, data);
+}
+
+/* What one of them takes if no replay gives it. */
+static size_t spared_size(rws_writer* w, const double* const vectors[2], unsigned kind, size_t rows)
+{
+  size_t size = uncomputed_size(w, vectors[kind], rows);
+  if (kind != RWS_GLM_WEIGHTS || vectors[RWS_GLM_PRODUCT] == NULL)
+    return size;
+
+  /* the earlier vectors can serve the weights better than the predictors do */
+  size_t after = size_after(w, vectors[RWS_GLM_PRODUCT], vectors[kind], rows);
+  return after < size ? after : size;
 }
 
 /*
@@ -3419,10 +3521,8 @@ static bool takes_from_replay(rws_writer* w, const double* qr)
 static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes)
 {
   rws_glm* fit = w->glm;
-  const double* vectors[] = {
-    [RWS_GLM_PRODUCT] = glm_held(fit, fit->predictors.element, fit->predictors.data, &fit->predictors.place),
-    [RWS_GLM_WEIGHTS] = rws_glm_weights(w, qr, rows, fit->columns)
-  };
+  const double* vectors[2];
+  spared_vectors(w, qr, rows, vectors);
   /* The matrix has the multipliers of a product that the linear
      predictors turn out not to be as well. */
   if (w->kept_qr.product != NULL)
@@ -3435,26 +3535,14 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
 
   size_t spared = 0;
   for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS && spared < bytes; kind++) {
-    if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX)
-      continue;
-
-    /* An element before the matrix can have had it, or a copy of it. */
-    SEXP element = VECTOR_ELT(fit->list, fit->at[kind]);
-    SEXP data = ALTREP(element) ? R_altrep_data1(element) : element;
-    if (fit_written(w, element) || rws_column_is_reference(w, NULL, 0, data))
+    if (!can_spare(w, vectors, kind))
       continue;
 
     fit->kind = kind;
     size_t record = rws_plan_glm(w, fit, vectors[kind], rows);
     if (record == SIZE_MAX)
       continue;
-    size_t size = uncomputed_size(w, vectors[kind], rows);
-    /* the earlier vectors can serve the weights better than the predictors do */
-    if (kind == RWS_GLM_WEIGHTS && vectors[RWS_GLM_PRODUCT] != NULL) {
-      size_t after = size_after(w, vectors[RWS_GLM_PRODUCT], vectors[kind], rows);
-      if (after < size)
-        size = after;
-    }
+    size_t size = spared_size(w, vectors, kind, rows);
     if (size > record)
       spared += size - record;
   }
@@ -3464,6 +3552,25 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
   w->kept_qr = w->kept_aside;
   memset(&w->kept_aside, 0, sizeof(w->kept_aside));
   return spared >= bytes;
+}
+
+/* The most that replay_spares() can find to be spared, whatever the replay
+   turns out to give. */
+static size_t most_spared(rws_writer* w, const double* qr, size_t rows)
+{
+  const double* vectors[2];
+  spared_vectors(w, qr, rows, vectors);
+  rws_prediction matrix = rws_suspend_prediction(w);
+  predict_literal(w, rows);
+
+  size_t spared = 0;
+  for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS; kind++) {
+    if (can_spare(w, vectors, kind))
+      spared += spared_size(w, vectors, kind, rows);
+  }
+
+  w->prediction = matrix;
+  return spared;
 }
 
 /* Whether element 'at' of a list goes out as a vector, with its 'data',

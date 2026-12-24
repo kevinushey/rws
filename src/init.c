@@ -814,7 +814,8 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "glm_fitted", stats.values[RWS_STAT_glm_fitted] },
     { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
     { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
-    { "single_key_trials", (double) stats.single_key_trials }
+    { "single_key_trials", (double) stats.single_key_trials },
+    { "qr_steps", stats.values[RWS_STAT_qr_steps] }
   };
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
 }

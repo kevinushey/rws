@@ -1029,6 +1029,48 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
   expect_identical(lapply(modes, rws_serialize, x = inside), unreplayed)
 })
 
+test_that("the vectors that a replay gives count before the scalars of its matrix are searched for", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  # A dictionary of the few rows of this matrix takes less than its replay
+  # by itself. It must not end the trial, as the fit is smaller with that.
+  data <- glm_data(8000L)
+  data$region <- factor(sample.int(10L, nrow(data), TRUE))
+  fit <- with_data(data, glm(cost ~ region, Gamma("log"), d))
+  expect_true(has_feature(rws_serialize(fit$qr), "matrix_rows"))
+  expect_identical(glm_records(fit, "balanced")[c("product", "weights")], c(product = 1, weights = 0))
+
+  bytes <- rws_serialize(fit)
+  scope_envvars(RWS_QR = 0)
+  expect_lt(length(bytes), length(rws_serialize(fit)))
+  expect_true(same_fit(rws_unserialize(bytes), fit))
+})
+
+test_that("the vectors of a fit do not count for its matrix in another shape", {
+  skip_if_not(computes_glm() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  data <- glm_data(4000L)
+  data$region <- factor(sample.int(16L, nrow(data), TRUE))
+  fit <- with_data(data, glm(late ~ region, binomial, d))
+  # Few different rows, short enough columns for a QR matrix, and twice as
+  # many rows as the fit in the shape that goes out first. Measuring the
+  # linear predictors for that one read past their end, which only a
+  # memory checker is sure to see.
+  few <- matrix(round(runif(64L), 6) / 1000, 8L)
+  view <- few[sample.int(8L, 8000L, TRUE), ]
+  fit$qr$qr <- matrix(view, 4000L)
+  view <- .Internal(wrap_meta(fit$qr$qr, NA_integer_, 0L))
+  dim(view) <- c(8000L, 8L)
+  skip_if_not(is_altrep(view))
+  expect_true(same_object(altrep_data1(view), fit$qr$qr))
+  fit$rank <- view
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(fit, mode)
+    expect_true(has_feature(bytes, "matrix_rows"))
+    expect_true(same_fit(rws_unserialize(bytes), fit))
+  }
+})
+
 test_that("the weights of a fit count for what they take after its linear predictors", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
   scope_envvars(compression_switches, RWS_GLM = 1)
