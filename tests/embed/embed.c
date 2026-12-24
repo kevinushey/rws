@@ -94,6 +94,23 @@ static int rounding_mode(void)
   return fegetround();
 #endif
 }
+
+typedef struct rounded_read {
+  SEXP bytes;
+  int mode; /* that the read left, or -1 if it failed */
+} rounded_read;
+
+/* R_tryCatchError() leaves even a body that returns by a longjmp(), which
+   on x86-64 macOS puts back the rounding mode of the setjmp(). So the mode
+   that a read leaves is taken here, and not after the call. */
+static SEXP read_and_note_mode(void* data)
+{
+  rounded_read* read = data;
+  read->mode = -1;
+  SEXP x = rws_unserialize(RAW(read->bytes), (size_t) XLENGTH(read->bytes), NULL);
+  read->mode = rounding_mode();
+  return x;
+}
 #endif
 
 static SEXP note_error(SEXP condition, void* data);
@@ -1552,12 +1569,6 @@ static void round_up_at_look(void)
     Rf_error("cannot set the rounding mode");
 }
 
-static SEXP unserialize_bytes(void* data)
-{
-  SEXP bytes = data;
-  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
-}
-
 /* The handler of an error of a read: 1 if it refuses arithmetic that is
    not exact, and 2 if it is any other, such as that of a result which
    does not match its hash. */
@@ -1576,7 +1587,7 @@ static SEXP note_refusal(SEXP condition, void* data)
    rounding mode downward gives something other than 'x', or leaves
    another mode than the handler's. It may refuse the arithmetic where
    that is not exact in any mode, which '*refused' then says, and nothing
-   else. */
+   else. test-arithmetic.R looks at the mode after a read that fails. */
 static int rounded_down_read_differs(SEXP x, SEXP bytes, int* refused)
 {
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
@@ -1584,13 +1595,14 @@ static int rounded_down_read_differs(SEXP x, SEXP bytes, int* refused)
   ptr_R_ProcessEvents = round_down_at_look;
   event_called = 0;
   int caught = 0;
-  SEXP y = PROTECT(R_tryCatchError(unserialize_bytes, bytes, note_refusal, &caught));
+  rounded_read read = { bytes, -1 };
+  SEXP y = PROTECT(R_tryCatchError(read_and_note_mode, &read, note_refusal, &caught));
   ptr_R_ProcessEvents = old_events;
-  int changed = event_called && rounding_mode() == FE_DOWNWARD;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
 
-  int differs = !changed || caught == 2 || (!caught && !R_compute_identical(x, y, compare_bits));
+  int differs = !event_called || caught == 2 ||
+    (!caught && (read.mode != FE_DOWNWARD || !R_compute_identical(x, y, compare_bits)));
   *refused = caught == 1;
   UNPROTECT(1);
   return differs;
@@ -2040,12 +2052,6 @@ static int flushed_subnormal_keys_fail(void)
 }
 #endif
 
-static SEXP read_under_rounding(void* data)
-{
-  SEXP bytes = data;
-  return rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL);
-}
-
 /* A class lookup changes the mode partway through a write. */
 static R_xlen_t round_down(SEXP x)
 {
@@ -2121,16 +2127,17 @@ static int rounding_fails(void)
       if (fesetround(modes[j]))
         continue;
       class_check refusal = { "rws_unsupported_error", 0, 0 };
-      SEXP y = PROTECT(R_tryCatchError(read_under_rounding, bytes, check_class, &refusal));
+      rounded_read read = { bytes, -1 };
+      SEXP y = PROTECT(R_tryCatchError(read_and_note_mode, &read, check_class, &refusal));
       int caught = refusal.caught;
-      if (rounding_mode() != modes[j])
+      if ((!caught && read.mode != modes[j]) || rounding_mode() != modes[j])
         failed = 1;
       SEXP directed = PROTECT(rws_serialize(x, &compact));
       if (rounding_mode() != modes[j])
         failed = 1;
       if (fesetround(FE_TONEAREST))
         Rf_error("cannot restore the rounding mode");
-      SEXP out = PROTECT(read_under_rounding(directed));
+      SEXP out = PROTECT(rws_unserialize(RAW(directed), (size_t) XLENGTH(directed), NULL));
       if ((!caught && !R_compute_identical(x, y, compare_bits)) || (caught && readable) ||
           (caught && !refusal.inherited) || !R_compute_identical(x, out, compare_bits))
         failed = 1;
@@ -2158,7 +2165,7 @@ static int rounding_fails(void)
     failed = 1;
   if (fesetround(FE_TONEAREST))
     Rf_error("cannot restore the rounding mode");
-  SEXP restored = PROTECT(read_under_rounding(bytes));
+  SEXP restored = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   if (!R_compute_identical(smaller, VECTOR_ELT(restored, 1), compare_bits))
     failed = 1;
   if (failed)
