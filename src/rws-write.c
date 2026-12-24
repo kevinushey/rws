@@ -3154,17 +3154,6 @@ static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
     (ALTREP(other) && R_altrep_data1(other) == data && is_wrapper(w, other, TYPEOF(other)));
 }
 
-/* Whether 'n' doubles would go out as a reference to a payload: see
-   write_atomic(). */
-static bool payload_went_out(rws_writer* w, const double* data, size_t n)
-{
-  const rws_payloads* cache = &w->histories.payloads;
-  size_t size = n * sizeof(double);
-  uint64_t hash;
-  return !w->in_data_table && rws_tracks_payload(cache, size) &&
-    find_payload(cache, RWS_REAL, (const uint8_t*) data, size, &hash) >= 0;
-}
-
 /* What the 'n' doubles of a vector of a fit take if nothing computes them. */
 static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
 {
@@ -3212,7 +3201,13 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t n, size_t rows
 
   size_t spared = 0;
   for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS && spared < bytes; kind++) {
-    if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX || payload_went_out(w, vectors[kind], rows))
+    if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX)
+      continue;
+
+    /* An element before the matrix can have had it, or a copy of it. */
+    SEXP element = VECTOR_ELT(fit->list, fit->at[kind]);
+    SEXP data = ALTREP(element) ? R_altrep_data1(element) : element;
+    if (fit_written(w, element) || rws_column_is_reference(w, NULL, 0, data))
       continue;
 
     fit->kind = kind;

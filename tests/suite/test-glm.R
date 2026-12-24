@@ -983,7 +983,12 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
     after[[part]] <- .Internal(wrap_meta(sent[[part]], NA_integer_, 0L))
   fits$after <- list(sent, after)
   copies <- lapply(sent, function(x) x + 0)
-  fits$copied <- list(copies, replicate(40L, rnorm(4000L), simplify = FALSE), fits$binomial)
+  others <- replicate(40L, rnorm(4000L), simplify = FALSE)
+  fits$copied <- list(copies, others, fits$binomial)
+  # nor is anything spared by a replay that computes neither
+  fits$changed <- fits$binomial
+  for (part in parts)
+    fits$changed[[part]] <- fits$changed[[part]] * (1 + 1e-10)
 
   # R's serializer, which same_fit() uses, can copy what the fits share
   modes <- c("balanced", "compact")
@@ -997,9 +1002,18 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
       expect_lt(length(written[[i]][[name]]), length(unreplayed[[i]][[name]]))
       expect_true(same_fit(rws_unserialize(written[[i]][[name]]), fits[[name]]))
     }
-    for (name in c("few", "after", "copied"))
+    for (name in c("few", "after", "copied", "changed"))
       expect_identical(written[[i]][[name]], unreplayed[[i]][[name]])
   }
+
+  # The two in an element before the matrix. An equal payload is found
+  # without this switch, and here only the object is.
+  inside <- fits$binomial
+  inside$rank <- list(inside[parts], others)
+  scope_envvars(RWS_DEDUP_PAYLOADS = 0)
+  unreplayed <- lapply(modes, rws_serialize, x = inside)
+  scope_envvars("RWS_QR")
+  expect_identical(lapply(modes, rws_serialize, x = inside), unreplayed)
 })
 
 test_that("a fit inside another leaves it what its QR matrix kept", {
