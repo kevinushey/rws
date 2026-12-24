@@ -114,17 +114,20 @@ The search for scalars takes most of the trial's time, and a fit to a
 factor of many levels has no use for it: its matrix has few different
 rows, and a replay writes the first p rows and a scalar for each pair of
 columns, whatever they hold. So for a matrix of 8 columns or more whose
-sampled rows have at most four different ones for each column, the
-[row dictionary](matrix-rows.md) is planned before the search. What it
-takes, or what the ordinary blocks do if they take less, is then the most
-that a replay may come to. A column takes at least its scalars or, written
-as it is, its blocks. Where those and the first p rows are already too
-much, there is no search. Otherwise it ends at the first column that
-brings the replay over the limit. The limit is on the size that the
-writer estimates, by which it has always chosen between the two, so the
-choice is the same as after a whole search. A narrower matrix is searched
-in less time than its dictionary takes, and most matrices with more
-different rows have no dictionary to lose to: both are tried as before.
+sampled rows have at most four different ones for each column, the [row
+dictionary](matrix-rows.md) is planned before the search. What it takes,
+or what the ordinary blocks do if they take less, is then the most that
+a replay may come to. A column takes at least its scalars or, written as
+it is, its blocks. Where those and the first p rows are already too
+much, there is no search. Otherwise it ends at the first column where
+the least that the columns so far can take is over the limit: what
+neither the other way of rounding nor another choice of the scales can
+bring down, so a row that is still wrong does not count. The limit is on
+the size that the writer estimates, by which it has always chosen
+between the two, so the choice is the same as after a whole search. A
+narrower matrix is searched in less time than its dictionary takes, and
+most matrices with more different rows have no dictionary to lose to:
+both are tried as before.
 
 The replay is written only if it is smaller than the ordinary blocks.
 Those are measured first, as far as the most that the replay can come
@@ -284,7 +287,8 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
 - The trial took from half as long as `qr()` does on the same matrix, in
   `electricity`, to five times as long, in `census_income` and
   `baseball`. It is why saves of the workspaces below take longer. It works in the
-  writer's scratch space, which is kept until the save ends: six doubles
+  writer's scratch space, or in a second one if that has the plan of a
+  dictionary, and both are kept until the save ends: six doubles
   for each row, up to 8 MiB for the sample and its factorization, and
   80 kB a column for the rows that the scalars are settled on.
   A sample of 100,000 rows took four times that for the sample, and
@@ -466,22 +470,22 @@ after, and with `RWS_QR=0`; the last column has the time with that.
 
 | Fit | Mode | Bytes | Save ms, R's own BLAS | Save ms, OpenBLAS | `RWS_QR=0` |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `lm(y ~ g)`, 10 levels | balanced | 135,863 | 4.7 → 5.3 | 7.7 → 5.5 | 3.9 |
-| | compact | 66,110 | 5.4 → 5.1 | 5.7 → 5.4 | 3.3 |
-| `lm(y ~ g)`, 50 levels | balanced | 169,262 | 20 → 17 | 23 → 17 | 5.5 |
-| | compact | 93,495 | 25 → 15 | 31 → 18 | 7.0 |
-| `lm(y ~ g)`, 100 levels | balanced | 243,344 | 49 → 14 | 65 → 14 | 8.1 |
-| | compact | 160,027 | 63 → 22 | 89 → 30 | 17 |
-| `lm(y ~ g)`, 200 levels | balanced | 510,550 | 144 → 20 | 2,279 → 21 | 13 |
-| | compact | 410,538 | 176 → 40 | 2,328 → 58 | 36 |
-| `lm(y ~ g)`, 300 levels | balanced | 3,284,126 | 30 → 30 | 30 → 30 | 30 |
-| | compact | 3,266,678 | 62 → 63 | 63 → 63 | 62 |
-| `aov(y ~ g)`, 99 levels, 7,382 rows | balanced | 228,607 | 48 → 13 | 68 → 13 | 7.8 |
-| | compact | 152,318 | 60 → 18 | 86 → 25 | 14 |
-| binomial `glm()`, 100 levels | balanced | 440,544 | 650 → 16 | 672 → 22 | 7.0 |
-| | compact | 357,497 | 685 → 35 | 717 → 41 | 24 |
-| binomial `glm()`, 50 levels, 40,000 rows | balanced | 1,054,019 | 714 → 24 | 718 → 26 | 16 |
-| | compact | 981,786 | 767 → 57 | 769 → 58 | 44 |
+| `lm(y ~ g)`, 10 levels | balanced | 135,863 | 4.6 → 5.2 | 7.9 → 5.7 | 3.9 |
+| | compact | 66,110 | 5.6 → 5.1 | 5.7 → 5.2 | 3.4 |
+| `lm(y ~ g)`, 50 levels | balanced | 169,262 | 19 → 17 | 23 → 17 | 5.2 |
+| | compact | 93,495 | 25 → 15 | 31 → 17 | 6.9 |
+| `lm(y ~ g)`, 100 levels | balanced | 243,344 | 48 → 14 | 64 → 14 | 8.1 |
+| | compact | 160,027 | 64 → 21 | 88 → 30 | 16 |
+| `lm(y ~ g)`, 200 levels | balanced | 510,550 | 147 → 21 | 2,316 → 22 | 14 |
+| | compact | 410,538 | 179 → 41 | 2,362 → 59 | 36 |
+| `lm(y ~ g)`, 300 levels | balanced | 3,284,126 | 31 → 31 | 30 → 30 | 31 |
+| | compact | 3,266,678 | 63 → 63 | 64 → 64 | 63 |
+| `aov(y ~ g)`, 99 levels, 7,382 rows | balanced | 228,607 | 49 → 13 | 69 → 13 | 7.8 |
+| | compact | 152,318 | 61 → 18 | 88 → 26 | 14 |
+| binomial `glm()`, 100 levels | balanced | 440,544 | 660 → 17 | 684 → 23 | 7.3 |
+| | compact | 357,497 | 694 → 36 | 713 → 43 | 24 |
+| binomial `glm()`, 50 levels, 40,000 rows | balanced | 1,054,019 | 731 → 25 | 704 → 27 | 17 |
+| | compact | 981,786 | 786 → 59 | 761 → 59 | 45 |
 
 The bytes and the last column are with R's own BLAS. With 300 levels a
 matrix has more columns than a replay takes. Fits with continuous
@@ -490,7 +494,12 @@ and within 3% of the time, or 0.2 ms. 841 writes of fits of all these
 kinds came to the same bytes with both builds, with R's own BLAS, with
 Accelerate and with OpenBLAS, as did 600 on x86-64 with R 4.3, and the
 eight workspaces of `tools/workspaces.R` that were measured, `flights`,
-`flight_models` and `census_income` among them.
+`flight_models` and `census_income` among them. Those are not the matrices
+where such a limit goes wrong: a first version of it wrote all of them as
+before too, and about one in a hundred of the matrices of random fits
+with sorted factors and rare levels otherwise. The change wrote each of
+10,478 of those as before, some computed with R's own BLAS, some with
+OpenBLAS and some in R arithmetic, which rounds each step twice.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

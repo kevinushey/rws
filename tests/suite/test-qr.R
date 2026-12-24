@@ -648,9 +648,11 @@ test_that("a weighted fit is replayed after the square roots of its weights", {
   expect_true(same_bits(rws_unserialize(bytes), list(roots, m)))
 })
 
-# How many steps the search for the scalars of the matrices in 'x' takes,
-# in balanced mode.
-qr_steps <- function(x) .Call(rws:::r_rws_diagnostics, x)[["qr_steps"]]
+# How many steps the search for the scalars of the matrices in 'x' takes.
+qr_steps <- function(x, mode = "balanced") {
+  counts <- if (mode == "compact") compact_trials(x) else .Call(rws:::r_rws_diagnostics, x)
+  counts[["qr_steps"]]
+}
 
 test_that("the search for the scalars of a matrix is bounded by its size", {
   skip_if_not(replays_qr())
@@ -676,6 +678,7 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
   # and the first rows and the scalars of a replay take more than those.
   scope_envvars("RWS_MATRIX_ROWS")
   expect_identical(qr_steps(m), 0)
+  expect_identical(qr_steps(m, "compact"), 0)
 })
 
 test_that("scalars are searched for only as far as a replay can beat a dictionary of the rows", {
@@ -697,20 +700,61 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
   most <- c(known = 0, found = 0.05)
   for (name in names(fits)) {
     m <- fits[[name]]
-    steps <- qr_steps(m)
     for (mode in c("balanced", "compact")) {
       bytes <- with_and_without_replay(m, mode)
       expect_true(has_feature(bytes$with, "matrix_rows"))
       expect_identical(bytes$with, bytes$without)
-    }
 
-    # the dictionary is what ends the search
-    scope_envvars(RWS_MATRIX_ROWS = 0)
-    whole <- qr_steps(m)
-    expect_gt(whole, 0)
-    expect_lte(steps, most[[name]] * whole)
-    scope_envvars("RWS_MATRIX_ROWS")
+      # the dictionary is what ends the search
+      steps <- qr_steps(m, mode)
+      scope_envvars(RWS_MATRIX_ROWS = 0)
+      whole <- qr_steps(m, mode)
+      expect_gt(whole, 0)
+      expect_lte(steps, most[[name]] * whole)
+      scope_envvars("RWS_MATRIX_ROWS")
+    }
   }
+})
+
+test_that("a way of rounding that is given up counts nothing against a replay", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # On arm64 a step is first taken to round once, and these round twice. Up
+  # to the column of whole numbers only rare rows tell the two apart, and
+  # their corrections would bring the replay over the dictionary.
+  set.seed(145)
+  group <- sample.int(8L, 3000L, TRUE, c(0.9, rep(0.0125, 7L)))
+  x <- cbind(1, outer(group, 2:8, `==`) + 0)
+  x[, 4L] <- sample.int(3L, 3000L, TRUE)
+  x[1:8, ] <- diag(8L)
+  m <- fixture_householder(x)
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_replay(m, mode)
+    expect_true(has_replay(bytes$with))
+    expect_true(has_feature(bytes$without, "matrix_rows"))
+    expect_lt(length(bytes$with), length(bytes$without))
+    expect_true(same_bits(rws_unserialize(bytes$with), m))
+  }
+})
+
+test_that("a dictionary that lost to the blocks is still tried against a replay", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # Balanced mode leaves blocks alone that take under two bits an element.
+  # The start of these columns takes more, which is what it samples, and so
+  # it measures the blocks only once it has the dictionary. That one takes
+  # less than the replay, which takes less than the blocks.
+  set.seed(1)
+  group <- sample.int(8L, 8000L, TRUE)
+  group[2049:8000] <- sort(group[2049:8000])
+  x <- cbind(1, outer(group, 2:8, `==`) + 0)
+  x[1:8, ] <- cbind(1, diag(8L)[, -1L])
+  m <- fixture_householder(x)
+  bytes <- with_and_without_replay(m, "balanced")
+  expect_false(has_feature(bytes$without, "matrix_rows"))
+  expect_true(has_feature(bytes$with, "matrix_rows"))
+  expect_false(has_replay(bytes$with))
+  expect_true(same_bits(rws_unserialize(bytes$with), m))
 })
 
 test_that("the trial of a QR matrix gives way to an interrupt", {

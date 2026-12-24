@@ -487,7 +487,7 @@ typedef union literal_plan {
   int mask;
 } literal_plan;
 
-static bool takes_from_replay(rws_writer* w, const double* qr);
+static bool takes_from_replay(rws_writer* w, const double* qr, size_t rows, size_t columns);
 static size_t most_spared(rws_writer* w, const double* qr, size_t rows);
 static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes);
 
@@ -531,15 +531,22 @@ static size_t plan_replay(
       rival = *cost;
   }
 
-  rws_writer_swap_scratch(w);
+  if (*dictionary)
+    rws_writer_swap_scratch(w);
 
   /* the vectors that only a replay gives are for it to win with (#666) */
-  if (*dictionary && takes_from_replay(w, data))
+  if (*dictionary && takes_from_replay(w, data, rows, n / rows))
     rival += most_spared(w, data, rows);
   size_t replay = SIZE_MAX;
   if (rws_least_qr(w, data, n, rows, rival) <= rival)
     replay = rws_plan_qr(w, data, n, rows, rival, cost);
-  rws_writer_swap_scratch(w);
+
+  if (*dictionary)
+    rws_writer_swap_scratch(w);
+
+  /* a dictionary has only the replay to beat then, and not the blocks */
+  if (replay != SIZE_MAX)
+    *cost = 0;
   return replay;
 }
 
@@ -604,7 +611,7 @@ static rws_layout plan_literal(
     /* A fit to factors has few different rows, and a dictionary of them
        can take a little less than the replay does. The vectors that only
        the replay gives can then cost far more than that (#666). */
-    if (dictionary && !multiplied && replay != SIZE_MAX && takes_from_replay(w, data)) {
+    if (dictionary && !multiplied && replay != SIZE_MAX && takes_from_replay(w, data, rows, n / rows)) {
       rws_writer_swap_scratch(w);
       bool spares = rws_keep_planned_qr(w, data, n, rows) &&
         replay_spares(w, data, rows, replay - plan->matrix.size);
@@ -3257,10 +3264,11 @@ static size_t size_after(rws_writer* w, const double* eta, const double* weights
 /* Whether 'qr' is the matrix of the fit being written, and what a replay of
    it keeps would be the fit's to take. A reader keeps that for one matrix
    at a time, and a fit that this one is inside of may still have to take
-   what its own matrix kept. */
-static bool takes_from_replay(rws_writer* w, const double* qr)
+   what its own matrix kept. Another matrix can have the same data in
+   another shape. */
+static bool takes_from_replay(rws_writer* w, const double* qr, size_t rows, size_t columns)
 {
-  if (w->glm == NULL || w->glm->qr != qr)
+  if (w->glm == NULL || w->glm->qr != qr || w->glm->rows != rows || w->glm->columns != columns)
     return false;
 
   const rws_kept_qr* kept = &w->kept_qr;

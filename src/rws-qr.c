@@ -2440,6 +2440,21 @@ static size_t fixed_size(size_t columns)
   return 2 + 3 * RWS_VARINT_MAX + columns + sizeof(uint64_t) + columns * columns * sizeof(double);
 }
 
+/* Whether a column whose scalars get 'missed' of the sampled rows wrong is
+   written as it is. Where every row was counted, 'misses' is how many are
+   wrong, and the sample need not answer for them. */
+static bool too_many(const qr_work* work, size_t missed, size_t misses)
+{
+  return misses == SIZE_MAX ? missed > work->n_sample / CORRECTION_SHARE : misses > work->below / CORRECTION_SHARE;
+}
+
+/* What a column takes written as it is, if that is less than 'replayed'. */
+static size_t least_column(rws_writer* w, const double* column, size_t below, size_t replayed)
+{
+  size_t raw = rws_payload_cost(w, (const uint8_t*) column, below * 8, 8, replayed);
+  return raw < replayed ? raw : replayed;
+}
+
 /* The trial of rws_plan_qr(), which clears the writer's prediction and
    puts it back. 'exact' says which ways of rounding a step this machine
    replays exactly: [0] twice, [1] once. */
@@ -2468,31 +2483,42 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
      scalars. A way that this machine does not replay is never tried, as
      a reader would compute other bits from it than this writer's.
 
-     With a rival, what the columns so far take ends the trial once it is
-     too much. 'raw' is that of the columns written as they are, which
-     rws_plan_qr() measures again for a trial that comes to its end. With
-     scales, the column of the model matrix counts as it is known here:
-     the scales that the votes choose are within a few ulps of these, and
-     give the same decimals. */
+     With a rival, the trial ends once the least that the columns so far
+     can take is too much. Neither starting over nor the second pass may
+     bring a column under what is counted for it. So one that no way of
+     rounding replays counts as it is, and any other for its replay with
+     every row right. Unless it is 'settled' that it is replayed, it can
+     still be written as it is, seldom in less. That is measured only where
+     it can keep the trial going, against the replay in 'replays', and has
+     been for the columns before 'measured'. */
   const double* scale = plan->scaled ? work->low : NULL;
-  size_t tolerated = work->n_sample / CORRECTION_SHARE;
-  bool chosen = !exact[!plan->fused];
-  size_t replayed = 0, size = 0, raw = 0;
+  bool chosen = !exact[!plan->fused], settled = false;
+  size_t replayed = 0, size = 0, least = 0, measured = 0;
+  size_t replays[RWS_QR_MAX_COLUMNS];
   for (bool again = true; again;) {
     again = false;
-    replayed = 0;
-    size = fixed_size(columns);
-    raw = 0;
+    replayed = measured = 0;
+    size = least = fixed_size(columns);
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int32_t));
     work->n_kept[0] = work->n_kept[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
-      if (rival != SIZE_MAX && k > 0 && plan->kinds[k - 1] == RWS_QR_RAW)
-        raw += rws_matrix_cost(work->w, (const uint8_t*) (work->lower + (k - 1) * rows), below * 8, 8);
-      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0) || size + raw > rival)
+      if (rival != SIZE_MAX && k > 0) {
+        bool raw = replays[k - 1] == SIZE_MAX;
+        least += raw ? least_column(work->w, work->lower + (k - 1) * rows, below, SIZE_MAX) : replays[k - 1];
+        if (settled)
+          replays[k - 1] = SIZE_MAX;
+      }
+      for (; least > rival && measured < k; measured++) {
+        if (replays[measured] != SIZE_MAX)
+          least -= replays[measured] - least_column(work->w, work->lower + measured * rows, below, replays[measured]);
+      }
+      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0) || least > rival)
         return SIZE_MAX;
+
+      replays[k] = SIZE_MAX;
       if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
         continue;
 
@@ -2503,10 +2529,13 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       }
 
       double* t = plan->scalars + k * columns;
-      size_t misses, other_misses;
+      size_t misses;
       size_t missed = column_scalars(work, plan, k, plan->fused, t, &misses);
+      size_t other_misses = misses;
+      bool fails = too_many(work, missed, misses), other_fails = fails;
       if (!chosen && k > 0) {
         size_t other = column_scalars(work, plan, k, !plan->fused, work->square, &other_misses);
+        other_fails = too_many(work, other, other_misses);
         chosen = decisive(missed, other, work->n_sample);
         if (decisive(other, missed, work->n_sample)) {
           plan->fused = !plan->fused;
@@ -2514,15 +2543,18 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
           continue;
         }
       }
-      /* where every row was counted, the sample need not answer for them */
-      if (misses == SIZE_MAX ? missed > tolerated : misses > below / CORRECTION_SHARE)
+      if (fails && other_fails)
+        continue;
+
+      settled = scale == NULL && !fails && !other_fails && misses != SIZE_MAX && other_misses != SIZE_MAX;
+      if (rival != SIZE_MAX || scale == NULL)
+        replays[k] = k * sizeof(double) + column_cost(work);
+      if (fails)
         continue;
 
       if (scale != NULL) {
         plan->kinds[k] = RWS_QR_REPLAYED;
         replayed++;
-        if (rival != SIZE_MAX)
-          size += k * sizeof(double) + column_cost(work);
         replay_plan(plan, work, k, work->high, work->other);
         replay_plan(plan, work, k, work->low, work->a);
         const double* stored = work->lower + k * rows;
@@ -2538,7 +2570,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       plan->kinds[k] = RWS_QR_REPLAYED;
       plan->matched[k] = wrong == 0;
       replayed++;
-      size += k * sizeof(double) + column_cost(work);
+      size += replays[k];
       size += misses == 0 ? corrections_size(NULL, NULL, 0)
                           : corrections_size(work->a, work->lower + k * rows, below);
     }
@@ -2666,9 +2698,7 @@ size_t rws_least_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size
   memset(&w->prediction, 0, sizeof(w->prediction));
   for (size_t k = columns; k-- > 0 && size > rival && size - left <= rival;) {
     size_t scalars = k * sizeof(double) + RWS_VARINT_MAX;
-    size_t cost = rws_payload_cost(w, (const uint8_t*) (qr + k * rows + columns), below * 8, 8, scalars);
-    if (cost < scalars)
-      size -= scalars - cost;
+    size -= scalars - least_column(w, qr + k * rows + columns, below, scalars);
     left -= scalars;
   }
   w->prediction = matrix;
