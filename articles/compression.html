@@ -272,9 +272,11 @@ fit a weighted model with 20,000 rows and 250 columns. Saving it took 9
 seconds. Most of that time went into trying different multipliers for
 each step. rws limits this search to 64 times the number of arithmetic
 operations in the QR factorization. Weighted fits and <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code>
-fits with many columns can reach that limit. Interrupting the save ends
-the search. Set the environment variable <code>RWS_QR=0</code> to skip
-it.</p>
+fits with many columns can reach that limit. The search ends early once
+rws estimates that storing each different row once takes less, as it
+often does for a factor with many levels. Interrupting the save also
+ends the search. Set the environment variable <code>RWS_QR=0</code> to
+skip it.</p>
 <p>A fit of <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> also keeps its effects and residuals,
 which R computed from the response and the QR matrix. Compact mode can
 store the scalars of that computation, one for each coefficient, and

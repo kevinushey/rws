@@ -222,7 +222,9 @@ Saving it took 9 seconds. Most of that time went into trying different
 multipliers for each step. rws limits this search to 64 times the number
 of arithmetic operations in the QR factorization. Weighted fits and
 [`glm()`](https://rdrr.io/r/stats/glm.html) fits with many columns can
-reach that limit. Interrupting the save ends the search. Set the
+reach that limit. The search ends early once rws estimates that storing
+each different row once takes less, as it often does for a factor with
+many levels. Interrupting the save also ends the search. Set the
 environment variable `RWS_QR=0` to skip it.
 
 A fit of [`lm()`](https://rdrr.io/r/stats/lm.html) also keeps its
