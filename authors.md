@@ -20,6 +20,9 @@
 - **Rich Felker, et al.**. Copyright holder.  
   Copyright holders of musl
 
+- **Alexei Sibidanov**. Contributor, copyright holder.  
+  Author of the exp() of CORE-MATH, which src/rws-exp.c adapts
+
 - **Austin Appleby**. Contributor.  
   Author of MurmurHash3, whose finalizer src/rws-contexts.c uses
 

@@ -231,9 +231,10 @@ are independent.</p>
 checks them against the object definitions in
 <code>tests/fixtures/values.R</code>. The manifest records each file’s
 writer commit and checksum. <code>99b72ef</code>, the commit that set
-the version to 0.3.0, wrote all of them with R 4.6.1,
-<code>aarch64-apple-darwin23</code> and <code>en_US.UTF-8</code>.</p>
-<p>Never regenerate a checked-in file: it is what rws 0.3.0 wrote, and
+the version to 0.3.0, wrote most of them with R 4.6.1,
+<code>aarch64-apple-darwin23</code> and <code>en_US.UTF-8</code>. The
+manifest names the later commit that wrote each file added since.</p>
+<p>Never regenerate a checked-in file: it is what a release wrote, and
 the promise is that later releases read it. A later writer adds files
 beside these, as described below.</p>
 <p>After installing the package under test, run the compatibility and

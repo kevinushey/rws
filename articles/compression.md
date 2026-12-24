@@ -152,7 +152,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640446    44726     4950     4881
+    ##   640446    44203     4950     4881
 
 ``` r
 
@@ -174,7 +174,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800274   344272   178817   170749
+    ##   800274   347882   181069   172507
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -198,7 +198,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800467   140953    31964    31744
+    ##   800467   140460    31962    31742
 
 ``` r
 
@@ -224,6 +224,13 @@ each coefficient, and compute the two vectors again when reading. If R
 used OpenBLAS or Accelerate for the fit, only the effects are stored
 this way. Set `RWS_FIT=0` to skip it, or `RWS_FIT=1` to have balanced
 mode do the same.
+
+Compact mode stores four vectors of a
+[`glm()`](https://rdrr.io/r/stats/glm.html) fit the same way: the linear
+predictors, the weights, the fitted values and the residuals are
+computed again on load from the rest of the fit. Set `RWS_GLM=0` to
+store them as they are, or `RWS_GLM=1` to compute them in balanced mode
+too.
 
 ## Measure file size and time
 
@@ -337,10 +344,12 @@ used to fit the model can affect the file size.
 **When your colleague reads the file**, rws repeats the calculation and
 applies the corrections. The format fixes the order of operations, and
 IEEE 754 specifies how to round each result. For these calculations rws
-uses its own arithmetic, independent of R’s BLAS. It avoids functions
-such as [`exp()`](https://rdrr.io/r/base/Log.html) and
-[`log()`](https://rdrr.io/r/base/Log.html) that can vary across
-libraries.
+uses its own arithmetic, independent of R’s BLAS. It avoids the system’s
+functions such as [`exp()`](https://rdrr.io/r/base/Log.html) and
+[`log()`](https://rdrr.io/r/base/Log.html), which can vary across
+libraries. The vectors of a [`glm()`](https://rdrr.io/r/stats/glm.html)
+fit need [`exp()`](https://rdrr.io/r/base/Log.html), so rws carries its
+own, which returns the correctly rounded result on every computer.
 
 Rounding matters in a QR step such as `a + b * c`, too. Separate
 operations round the product and then the sum. A fused multiply-add
