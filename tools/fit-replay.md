@@ -79,9 +79,11 @@ class: the fits of `lm()` and `aov()` are such lists.
    [below](#finding-the-scalars-without-the-blas).
 7. A vector is written as a replay if its ordinary blocks would take
    more than the scalars and the corrections. No more than one row in
-   eight is corrected. The residuals can be written as they are where
-   the effects are a replay, but not the other way around, unless the
-   fit has no effects.
+   eight is corrected. Either vector can be a replay without the other.
+   But only the effects give the scalars of the first loop, so without
+   them the residuals are a replay only if step 5 finds it. That is a fit
+   that has no effects, or keeps them where a reader comes to them before
+   it has what they follow from.
 
 In the list that `lm()` returns, `residuals` and `effects` come before
 `qr`, `model`, `weights` and `offset`. A reader computes a vector from
@@ -130,8 +132,8 @@ already gets at most a few rows wrong and the other nearly all. Then
 both loops are run once over every row, and the rows that differ are
 the corrections.
 
-What this costs is bounded at 8,192 steps on an element for each row of
-the fit. A fit of a few columns takes a few of those.
+Moving the scalars is bounded at 8,192 steps on an element for each row
+of the fit. A fit of a few columns takes a few of those.
 
 ## Stream layout
 
