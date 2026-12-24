@@ -2733,7 +2733,7 @@ bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     if (interrupted(&work)) {
       rws_free_kept_qr(&w->kept_qr);
       rws_writer_poll(w);
-      return false;
+      return true;
     }
     if (plan->kinds[k] == RWS_QR_REPLAYED && model_column(&work, plan, k, scale))
       loops.one(w->kept_qr.product, work.product, multipliers[k], rows);

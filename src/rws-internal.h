@@ -1478,8 +1478,9 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 /* Keep for the glm() fit being written what the replay that rws_plan_qr()
    last found would keep, without writing it: rws_plan_glm() then answers
-   for its vectors. Returns whether that is anything. The caller frees it
-   again, as a reader has none of it yet. Takes the scratch space. */
+   for its vectors. The caller frees it again, as a reader has none of it
+   yet. Returns false if that is nothing, and has then left the scratch
+   space alone. After an interrupt it keeps nothing and returns true. */
 bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /*

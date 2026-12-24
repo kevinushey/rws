@@ -487,7 +487,8 @@ typedef union literal_plan {
   int mask;
 } literal_plan;
 
-static bool replay_spares(rws_writer* w, const double* qr, size_t n, size_t rows, size_t bytes);
+static bool takes_from_replay(rws_writer* w, const double* qr);
+static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes);
 
 /* '*size' is the size of the layout, or no less than it for a mask, or
    zero if the trials left it unmeasured or need a matrix. */
@@ -543,11 +544,12 @@ static rws_layout plan_literal(
     /* A fit to factors has few different rows, and a dictionary of them
        can take a little less than the replay does. The vectors that only
        the replay gives can then cost far more than that (#666). */
-    if (dictionary && !multiplied && replay != SIZE_MAX && w->glm != NULL && w->glm->qr == data) {
-      if (replay_spares(w, data, n, rows, replay - plan->matrix.size))
+    if (dictionary && !multiplied && replay != SIZE_MAX && takes_from_replay(w, data) &&
+        rws_keep_planned_qr(w, data, n, rows)) {
+      if (replay_spares(w, data, rows, replay - plan->matrix.size))
         return RWS_LAYOUT_QR;
 
-      /* what that measured took the space that the dictionary was in */
+      /* the two took the space that the dictionary was in */
       dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
     }
     if (dictionary)
@@ -3169,34 +3171,41 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
   return size;
 }
 
-/*
- * Whether the linear predictors and the weights of the fit being written
- * take at least 'bytes' less, which is not zero, if its matrix 'qr' goes
- * out as the replay that rws_plan_qr() last found, and not as itself. Each
- * is asked of what the replay would keep: with another BLAS than R's own
- * the product is not the linear predictors, and spares nothing.
- */
-static bool replay_spares(rws_writer* w, const double* qr, size_t n, size_t rows, size_t bytes)
+/* Whether 'qr' is the matrix of the fit being written, and what a replay of
+   it keeps would be the fit's to take. A reader keeps that for one matrix
+   at a time, and a fit that this one is inside of may still have to take
+   what its own matrix kept. */
+static bool takes_from_replay(rws_writer* w, const double* qr)
 {
-  /* A reader keeps this for one matrix at a time. A fit that this one is
-     inside of may still have to take what its own matrix kept. */
-  rws_glm* fit = w->glm;
+  if (w->glm == NULL || w->glm->qr != qr)
+    return false;
+
   const rws_kept_qr* kept = &w->kept_qr;
-  for (const rws_glm* outer = fit->outer; outer != NULL; outer = outer->outer) {
+  for (const rws_glm* outer = w->glm->outer; outer != NULL; outer = outer->outer) {
     if (outer->qr == kept->owner && (kept->product != NULL || kept->scales != NULL))
       return false;
   }
+  return true;
+}
 
-  if (!rws_keep_planned_qr(w, qr, n, rows))
-    return false;
-
+/*
+ * Whether the linear predictors and the weights of the fit being written
+ * take at least 'bytes' less, which is not zero, if its matrix 'qr' goes
+ * out as the replay that rws_keep_planned_qr() was asked for, and not as
+ * itself. Each is asked of what that kept, which this frees: with another
+ * BLAS than R's own the product is not the linear predictors, and spares
+ * nothing.
+ */
+static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes)
+{
+  rws_glm* fit = w->glm;
   const double* vectors[] = {
     [RWS_GLM_PRODUCT] = glm_held(fit, fit->predictors.element, fit->predictors.data, &fit->predictors.place),
-    [RWS_GLM_WEIGHTS] = rws_glm_weights(w, qr, rows, n / rows)
+    [RWS_GLM_WEIGHTS] = rws_glm_weights(w, qr, rows, fit->columns)
   };
   /* The matrix has the multipliers of a product that the linear
      predictors turn out not to be as well. */
-  if (kept->product != NULL)
+  if (w->kept_qr.product != NULL)
     bytes += fit->columns * sizeof(double);
 
   size_t spared = 0;
