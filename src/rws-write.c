@@ -323,7 +323,7 @@ static rws_float32_strides float32_strides(SEXP dim, size_t n)
 /* What scale() left in an attribute of its result: a double for each column. */
 static const double* column_table(SEXP x, const char* name, size_t columns)
 {
-  SEXP value = rws_map_attributes(x, find_attribute, Rf_install(name));
+  SEXP value = rws_map_attributes(x, find_attribute, rws_install_uninterrupted(name));
   if (value == NULL || TYPEOF(value) != REALSXP || ALTREP(value) || (size_t) XLENGTH(value) != columns)
     return NULL;
 
@@ -1180,13 +1180,13 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   if (!w->policy.try_chunks || n < 4096 || periodic_strings(strings, n))
     return false;
 
-  SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_CHUNK_LABELS));
+  SEXP labels = PROTECT(rws_alloc_uninterrupted(STRSXP, RWS_CHUNK_LABELS));
 
   /* The indices of a region and the context of its trial. Most columns
      with many strings have no dictionary to try, so make these only for
-     one that has. Allocating them runs no R code, as a collection leaves
-     finalizers to the evaluator, so the strings are still what
-     plan_chunk() saw. */
+     one that has. Allocating them runs no R code, as an interrupt stays
+     noted and a collection leaves finalizers to the evaluator, so the
+     strings are still what plan_chunk() saw. */
   PROTECT_INDEX held;
   SEXP scratch = R_NilValue;
   PROTECT_WITH_INDEX(scratch, &held);
@@ -1200,7 +1200,8 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
     size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
     if (start == 0 && count != 0) {
-      REPROTECT(scratch = Rf_allocVector(RAWSXP, RWS_CHUNK_ROWS * sizeof(uint32_t) + RWS_BLOCK_SIZE), held);
+      size_t size = RWS_CHUNK_ROWS * sizeof(uint32_t) + RWS_BLOCK_SIZE;
+      REPROTECT(scratch = rws_alloc_uninterrupted(RAWSXP, (R_xlen_t) size), held);
       indices = (uint32_t*) RAW(scratch);
       context.bytes = RAW(scratch) + RWS_CHUNK_ROWS * sizeof(uint32_t);
     }
@@ -1473,12 +1474,11 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     rws_table_free(table);
   rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
 
-  /* Room for the labels, made before the first pass: a collection takes
-     a pending interrupt, whose handlers are R code. More labels than
-     'limit' go in the writer's plan, and the room is then for those of
-     the region that chunks_cost() tries. */
+  /* Room for the labels. More of them than 'limit' go in the writer's
+     plan, and the room is then for those of the region that chunks_cost()
+     tries. */
   size_t room = most > limit ? RWS_CHUNK_LABELS : limit;
-  SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) room));
+  SEXP labels = PROTECT(rws_alloc_uninterrupted(STRSXP, (R_xlen_t) room));
 
   /* The second pass looks up every string in the first pass's table.
      R code that handles an interrupt between them could introduce a
@@ -1809,7 +1809,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   if (hits < 24 || periodic_strings(strings, n))
     return false;
 
-  SEXP seconds = PROTECT(Rf_allocVector(INTSXP, n));
+  SEXP seconds = PROTECT(rws_alloc_uninterrupted(INTSXP, n));
   int* values = INTEGER(seconds);
   /* What the ordinary string writer would do, without changing its
      table. The two-byte header and the 19 characters form one row. */
@@ -1934,11 +1934,8 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
   if (w->policy.try_string_planes)
     plain.stride = 11;
 
-  /* as for allocate_numbers() */
-  unsigned char suspended = rws_suspend_interrupts();
-  SEXP years = PROTECT(Rf_allocVector(INTSXP, n));
-  SEXP days = PROTECT(Rf_allocVector(INTSXP, n));
-  rws_resume_interrupts(suspended);
+  SEXP years = PROTECT(rws_alloc_uninterrupted(INTSXP, n));
+  SEXP days = PROTECT(rws_alloc_uninterrupted(INTSXP, n));
 
   dated_string* entries = rws_writer_plan(w, (size_t) n * sizeof(dated_string));
   int* year = INTEGER(years);
@@ -2079,14 +2076,10 @@ static bool sample_digits(rws_writer* w, digits_column* c)
   return table->count > least && !(known == table->count && ordered_references(w, c->strings, c->n));
 }
 
-/* A vector for the numbers. Taking an interrupt here would run R code
-   while the writer's histories still borrow what it has written. */
+/* A vector for the numbers. */
 static SEXP allocate_numbers(const digits_column* c)
 {
-  unsigned char suspended = rws_suspend_interrupts();
-  SEXP numbers = Rf_allocVector(c->real ? REALSXP : INTSXP, c->n);
-  rws_resume_interrupts(suspended);
-  return numbers;
+  return rws_alloc_uninterrupted(c->real ? REALSXP : INTSXP, c->n);
 }
 
 static void put_number(const digits_column* c, R_xlen_t i, uint64_t value, bool missing)
@@ -2867,7 +2860,7 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
      those. R keeps one string of a name that is in ASCII, so most are
      turned away without reading a name. */
   if (w->fit_qr_name == NULL)
-    w->fit_qr_name = PRINTNAME(Rf_install("qr"));
+    w->fit_qr_name = PRINTNAME(rws_install_uninterrupted("qr"));
   const SEXP* strings = STRING_PTR_RO(names);
   R_xlen_t named_qr = 0;
   while (named_qr < n && strings[named_qr] != w->fit_qr_name)
@@ -3384,7 +3377,7 @@ static RWS_NOINLINE bool plan_glm(
      them: all but a fit are turned away by the string of a name, as
      plan_fit() turns them away. */
   if (w->glm_eta_name == NULL)
-    w->glm_eta_name = PRINTNAME(Rf_install("linear.predictors"));
+    w->glm_eta_name = PRINTNAME(rws_install_uninterrupted("linear.predictors"));
   const SEXP* strings = STRING_PTR_RO(names);
   R_xlen_t named_eta = 0;
   while (named_eta < n && strings[named_eta] != w->glm_eta_name)
@@ -4017,7 +4010,11 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
   if (n > INT_MAX)
     rws_error("rws: too many bindings");
 
+  /* as in rws_alloc_uninterrupted() */
+  unsigned char suspended = rws_suspend_interrupts();
   SEXP first = PROTECT(Rf_match(names, names, 0));
+  rws_resume_interrupts(suspended);
+
   SEXP cells = R_NilValue;
   for (R_xlen_t i = 0; i < n; i++) {
     R_xlen_t j = INTEGER(first)[i] - 1;
@@ -4025,8 +4022,8 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
       continue;
 
     if (cells == R_NilValue) {
-      cells = PROTECT(Rf_allocVector(VECSXP, n));
-      *visible = PROTECT(Rf_allocVector(VECSXP, n));
+      cells = PROTECT(rws_alloc_uninterrupted(VECSXP, n));
+      *visible = PROTECT(rws_alloc_uninterrupted(VECSXP, n));
     }
 
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
@@ -4507,8 +4504,11 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
   SEXP names = R_NilValue;
   bool cells = hash_size == 0 && needs_frame_cells(rws_frame(x, RWS_USE_ENVIRONMENTS));
   if (!cells) {
+    /* as in rws_alloc_uninterrupted() */
+    unsigned char suspended = rws_suspend_interrupts();
     names = PROTECT(R_lsInternal3(x, TRUE, FALSE));
     cells = hash_size == 0 && XLENGTH(names) > 1 && Rf_any_duplicated(names, FALSE);
+    rws_resume_interrupts(suspended);
   }
 
   if (cells) {
@@ -4726,7 +4726,9 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
   }
 
   /* Keep deferred conversions and other ALTREP state without the
-     hidden attributes. A direct reference to data still dispatches. */
+     hidden attributes. A direct reference to data still dispatches.
+     Interrupts are held off as in rws_alloc_uninterrupted(). */
+  unsigned char suspended = rws_suspend_interrupts();
   SEXP twin;
   if (ALTREP(data) && !is_wrapper(w, data, TYPEOF(data))) {
     R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(data));
@@ -4736,6 +4738,7 @@ static void write_wrapper_data(rws_writer* w, SEXP x, uint8_t flags)
        backing data are locked and need a private copy. */
     twin = PROTECT(rws_wrap(data));
   }
+  rws_resume_interrupts(suspended);
   rws_writer_keep(w, twin);
   rws_pending pending = { data, twin, w->pending };
   w->pending = &pending;
@@ -5645,6 +5648,16 @@ static bool is_data_table(rws_writer* w, SEXP x)
   return false;
 }
 
+/* Comparing names in different encodings translates them, which can
+   allocate: interrupts are held off as in rws_alloc_uninterrupted(). */
+static bool same_class_name(SEXP x, SEXP y)
+{
+  unsigned char suspended = rws_suspend_interrupts();
+  bool same = R_compute_identical(x, y, 0);
+  rws_resume_interrupts(suspended);
+  return same;
+}
+
 /* Match the explicit classes in order, including names in another encoding. */
 static R_xlen_t class_index(rws_writer* w, SEXP classes)
 {
@@ -5655,7 +5668,7 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes)
   for (R_xlen_t i = 0; i < XLENGTH(classes); i++) {
     SEXP name = STRING_ELT(classes, i);
     for (R_xlen_t j = 0; j < XLENGTH(names); j++) {
-      if (R_compute_identical(name, STRING_ELT(names, j), 0))
+      if (same_class_name(name, STRING_ELT(names, j)))
         return j;
     }
   }

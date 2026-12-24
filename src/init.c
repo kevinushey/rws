@@ -357,11 +357,14 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
 
 typedef struct readied_call {
   rws_writer writer;
+  SEXP before;
   SEXP object;
+  bool interrupt;
   bool suspend;
   unsigned char suspended;
   bool left;
   bool held;
+  SEXP bytes;
 } readied_call;
 
 static SEXP readied_body(void* data)
@@ -416,6 +419,57 @@ static SEXP r_rws_readied_interrupted(SEXP object, SEXP compress, SEXP suspend)
   SEXP result = Rf_allocVector(LGLSXP, 2);
   LOGICAL(result)[0] = call.left;
   LOGICAL(result)[1] = call.held;
+  return result;
+}
+
+static SEXP written_body(void* data)
+{
+  readied_call* call = data;
+  rws_writer* w = &call->writer;
+
+  rws_writer_open_memory(w);
+  rws_write_header(w, RWS_CONTENT_OBJECT);
+  rws_write_object(w, call->before);
+
+  if (call->interrupt)
+    *rws_r.interrupts_pending = 1;
+  rws_write_object(w, call->object);
+  rws_put_u8(w, RWS_END);
+  call->bytes = rws_writer_commit_memory(w);
+  call->left = *rws_r.interrupts_pending != 0;
+  call->held = *rws_r.interrupts_suspended != 0;
+
+  return R_NilValue;
+}
+
+/* What the writer makes of 'before' and then 'object', with an interrupt
+   noted between the two, where a collection looks for one, if
+   'interrupt'. Any sooner, and what R allocates to begin with would take
+   the interrupt. No reader takes two objects: the bytes are for comparing
+   with those of a write that is not interrupted. Returns them, whether
+   the interrupt is still noted, and whether interrupts are suspended. */
+static SEXP r_rws_written_interrupted(SEXP before, SEXP object, SEXP compress, SEXP interrupt)
+{
+  if (rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
+    Rf_error("rws: R's interrupt flags are not known");
+
+  readied_call call;
+  memset(&call, 0, sizeof(call));
+  call.before = before;
+  call.object = object;
+  call.interrupt = Rf_asLogical(interrupt) == TRUE;
+  call.suspended = *rws_r.interrupts_suspended;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  /* nothing allocates between the last of the write and this */
+  R_UnwindProtect(written_body, &call, readied_cleanup, &call, NULL);
+  PROTECT(call.bytes);
+
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 3));
+  SET_VECTOR_ELT(result, 0, call.bytes);
+  SET_VECTOR_ELT(result, 1, Rf_ScalarLogical(call.left));
+  SET_VECTOR_ELT(result, 2, Rf_ScalarLogical(call.held));
+  UNPROTECT(2);
   return result;
 }
 
@@ -1027,6 +1081,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 3 },
+  { "r_rws_written_interrupted", (DL_FUNC) &r_rws_written_interrupted, 4 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },

@@ -1526,6 +1526,90 @@ test_that("a collection while the writer readies itself for R code leaves an int
   expect_identical(taken, 0)
 })
 
+test_that("an interrupt waits until the writer is ready for R code, wherever the writer allocates", {
+  # One object for each place where the writer allocates while it borrows
+  # from what came before, or has yet to hold it (#641). R would run the
+  # handler when a collection there ends.
+  set.seed(641)
+  table <- data.frame(id = sample.int(20003L), x = rnorm(20003L), y = rnorm(20003L))
+  grid <- matrix(rnorm(36000L, 280, 15), 4000L)
+  words <- vapply(1:5500, function(i) paste(sample(letters, 7L, TRUE), collapse = ""), "")
+  # An element of the list leads to a wrapper of the list. The writer keeps
+  # the wrapper as one because an environment in an attribute can lead back.
+  viewed <- list(new.env(parent = emptyenv()), 1)
+  viewed[3:100] <- list(2)
+  view <- viewed
+  attr(view, "back") <- new.env(parent = emptyenv())
+  assign("view", view, envir = viewed[[1L]])
+  times <- as.POSIXct("2024-01-01", tz = "UTC") + cumsum(sample.int(5000L, 4000L, TRUE))
+  objects <- list(
+    result = 1:3 + 0L,
+    names = list2env(list(a = 1, b = 2), parent = globalenv()),
+    shadowed = attached_copy(list(x = 2, x = 1, y = 3)),
+    twin = viewed,
+    class = structure(1, class = "caf\xe9"),
+    dictionary = sample(letters, 5000L, TRUE),
+    dictionaries = sample(rep(words, 11L)),
+    timestamps = format(times, "%Y-%m-%d %H:%M:%S"),
+    dates = format(as.Date("1900-01-01") + sample.int(40000L, 3000L)),
+    digits = sprintf("%d", sample.int(1000000L, 4000L)),
+    selection = list(table, table[sort(sample.int(20003L, 9000L)), ]),
+    recycled = list(grid, sweep(grid, 2, rnorm(9L)))
+  )
+  Encoding(oldClass(objects$class)) <- "latin1"
+  # comparing the class with this name translates it
+  set_wrapper("rws_other_class", identity, identity)
+
+  value <- random_integers(2048L)
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    for (x in objects) {
+      expected <- written_collecting(value, x, mode, interrupt = FALSE)
+      result <- written_collecting(value, x, mode, interrupt = TRUE)
+      expect_true(identical(result$bytes, expected$bytes))
+
+      # taken once the writer is ready, or left to R
+      expect_identical(result$taken + result$left, 1)
+      expect_false(result$suspended)
+    }
+
+    # R's serialization of an ALTREP vector allocates once the writer is
+    # ready, so the handler does run there, and changes nothing written.
+    x <- as.character(1:3 + 0L)
+    expected <- written_collecting(value, x, mode, interrupt = FALSE)
+    result <- written_collecting(value, x, mode, interrupt = TRUE)
+    expect_identical(result$taken, 1)
+    expect_true(identical(result$bytes, expected$bytes))
+  }
+})
+
+test_that("an interrupt stays noted while the writer installs a name that R has not seen", {
+  # Installing a name allocates only the first time, so the interrupted
+  # write goes first, in a session that has yet to see the names: those of
+  # what scale() leaves, for a matrix, and of what glm() returns, for a list.
+  set.seed(641)
+  objects <- list(
+    matrix(rnorm(36000L, 280, 15), 4000L),
+    setNames(as.list(1:16), letters[1:16])
+  )
+  file <- tempfile(fileext = ".rds")
+  on.exit(unlink(file))
+  saveRDS(list(write = global_fn(written_collecting), value = random_integers(2048L), objects = objects), file)
+
+  in_fresh_session({
+    saved <- readRDS(file)
+    for (x in saved$objects) {
+      result <- saved$write(saved$value, x, "compact", interrupt = TRUE)
+      expected <- saved$write(saved$value, x, "compact", interrupt = FALSE)
+      stopifnot(
+        identical(result$bytes, expected$bytes),
+        result$taken == 0,
+        result$left,
+        !result$suspended
+      )
+    }
+  }, file)
+})
+
 test_that("a time limit takes effect once a compressed write is done", {
   workspace <- long_workspace()
   file <- tempfile(fileext = ".rws")

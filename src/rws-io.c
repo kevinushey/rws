@@ -986,7 +986,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   check_result_size(w, size + RWS_DIGEST_SIZE);
 
   size_t stream_size = size + (size_t) w->borrowed_size;
-  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
+  SEXP bytes = rws_alloc_uninterrupted(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
   uint8_t* out = RAW(bytes);
 
   /* what the writer holds, with all that it borrowed where it belongs */

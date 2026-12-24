@@ -817,6 +817,22 @@ void rws_resume_interrupts(unsigned char suspended)
     *rws_r.interrupts_suspended = suspended;
 }
 
+SEXP rws_alloc_uninterrupted(SEXPTYPE type, R_xlen_t n)
+{
+  unsigned char suspended = rws_suspend_interrupts();
+  SEXP x = Rf_allocVector(type, n);
+  rws_resume_interrupts(suspended);
+  return x;
+}
+
+SEXP rws_install_uninterrupted(const char* name)
+{
+  unsigned char suspended = rws_suspend_interrupts();
+  SEXP symbol = Rf_install(name);
+  rws_resume_interrupts(suspended);
+  return symbol;
+}
+
 void rws_take_interrupt(void)
 {
   if (!has_interrupt_flags()) {
