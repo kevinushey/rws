@@ -3162,7 +3162,7 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
   atomic_vector v = { data, n, n * sizeof(double), sizeof(double), RWS_REAL, 0, NULL, false, NULL };
   literal_plan plan;
   size_t size;
-  rws_prediction saved = w->prediction;
+  rws_prediction saved = rws_suspend_prediction(w);
   predict_literal(w, n);
   plan_literal(w, &v, false, false, &plan, &size);
   if (size == 0)
@@ -3240,6 +3240,11 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
   if (w->kept_qr.product != NULL)
     bytes += fit->columns * sizeof(double);
 
+  /* Tables that were found along the matrix are not along its vectors,
+     and name a key that size_after() puts aside. */
+  rws_prediction matrix = rws_suspend_prediction(w);
+  predict_literal(w, rows);
+
   size_t spared = 0;
   for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS && spared < bytes; kind++) {
     if (vectors[kind] == NULL || fit->at[kind] == UINT_MAX)
@@ -3266,6 +3271,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
       spared += size - record;
   }
 
+  w->prediction = matrix;
   rws_free_kept_qr(&w->kept_qr);
   return spared >= bytes;
 }

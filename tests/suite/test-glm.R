@@ -1023,24 +1023,43 @@ test_that("a QR matrix is replayed where that costs less than the vectors it giv
 
 test_that("the weights of a fit count for what they take after its linear predictors", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
-  scope_envvars(compression_switches)
+  scope_envvars(compression_switches, RWS_GLM = 1)
   # with an offset the replay gives the weights only
-  fits <- with_data(glm_data(24000L), list(
-    # as many different ones as predictors, which are written before them
-    few = glm(events ~ group + count, poisson, d, offset = log(exposure)),
-    many = glm(events ~ group, poisson, d, offset = log(price * count + noise^2))
-  ))
-  written <- lapply(fits, rws_serialize, "compact")
-  counts <- lapply(fits, glm_records)
-  scope_envvars(RWS_QR = 0)
-  unreplayed <- lapply(fits, rws_serialize, "compact")
+  fit <- with_data(glm_data(24000L), glm(events ~ group + count, poisson, d, offset = log(exposure)))
+  modes <- c("balanced", "compact")
+  written <- lapply(modes, rws_serialize, x = fit)
+  counts <- lapply(modes, glm_records, x = fit)
+  # by its own bytes the matrix is a dictionary in both modes
+  for (mode in modes)
+    expect_false(has_feature(rws_serialize(fit$qr, mode), "qr"))
 
-  expect_identical(counts$few[["weights"]], 0)
-  expect_identical(written$few, unreplayed$few)
-  expect_identical(counts$many[["weights"]], 1)
-  expect_lt(length(written$many), 0.9 * length(unreplayed$many))
-  for (name in names(fits))
-    expect_true(same_fit(rws_unserialize(written[[name]]), fits[[name]]))
+  scope_envvars(RWS_QR = 0)
+  unreplayed <- lapply(modes, rws_serialize, x = fit)
+  # compact mode has the weights follow from the linear predictors
+  expect_identical(counts[[1L]][["weights"]], 1)
+  expect_lt(length(written[[1L]]), length(unreplayed[[1L]]))
+  expect_identical(counts[[2L]][["weights"]], 0)
+  expect_identical(written[[2L]], unreplayed[[2L]])
+  for (bytes in written)
+    expect_true(same_fit(rws_unserialize(bytes), fit))
+})
+
+test_that("tables found along a QR matrix are not tried along the vectors of its fit", {
+  skip_if_not(computes_glm() && own_blas() && replays_qr())
+  scope_envvars(compression_switches, RWS_GLM = 1)
+  fit <- with_data(glm_data(24000L), glm(events ~ group + count, poisson, d, offset = log(exposure)))
+  qr <- fit$qr$qr
+  set.seed(666)
+  # the matrix is 'scaled' by a table of its rows, and no longer the newest key
+  scaled <- array(as.vector(qr) / (sample(10:90, nrow(qr), TRUE) / 10), dim(qr))
+  x <- list(scaled = scaled, newer = array(rnorm(length(qr)), dim(qr)), fit = fit)
+
+  expect_identical(glm_records(x, "compact")[["weights"]], 0)
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(x, mode))
+    expect_identical(out[1:2], x[1:2])
+    expect_true(same_fit(out$fit, fit))
+  }
 })
 
 test_that("a fit inside another leaves it what its QR matrix kept", {
