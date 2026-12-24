@@ -131,6 +131,11 @@ kept for a later fit with the same one, which the choice leaves out: it
 matters only if the first of those fits did not take it, as when its
 linear predictors were changed.
 
+A dictionary can also end the [search for the
+replay](qr-replay.md#what-the-writer-looks-for) before it is known what
+the replay would keep. There the most that it can spare counts for it:
+all that the two vectors take without it.
+
 In the list that `glm()` returns, the residuals and the fitted values
 are elements 2 and 3, before the linear predictors and the response
 that they are computed from. The writer moves the two behind them, as

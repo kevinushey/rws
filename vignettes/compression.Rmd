@@ -184,13 +184,14 @@ identical(rws_unserialize(rws_serialize(priced)), priced)
 
 Working out how to rebuild the matrix can take much longer than
 fitting the model. For example, `lm()` took 0.7 seconds to fit a
-weighted model with 20,000 rows and 250 columns. Saving it took
-9 seconds. Most of that time went into trying different multipliers
-for each step. rws limits this search to 64 times the number of
-arithmetic operations in the QR factorization. Weighted fits and
-`glm()` fits with many columns can reach that limit. Interrupting the
-save ends the search. Set the environment variable `RWS_QR=0` to
-skip it.
+weighted model with 20,000 rows and 250 columns. Saving it took 9
+seconds. Most of that time went into trying different multipliers for
+each step. rws limits this search to 64 times the number of arithmetic
+operations in the QR factorization. Weighted fits and `glm()` fits
+with many columns can reach that limit. The search ends early once rws
+estimates that storing each different row once takes less, as it often
+does for a factor with many levels. Interrupting the save also ends
+the search. Set the environment variable `RWS_QR=0` to skip it.
 
 A fit of `lm()` also keeps its effects and residuals, which R computed
 from the response and the QR matrix. Compact mode can store the scalars
