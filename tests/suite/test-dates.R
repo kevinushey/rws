@@ -158,7 +158,8 @@ test_that("strings from before a vector of dates come back with it and after it"
 })
 
 test_that("years and days written before make dates cheaper than references", {
-  scope_envvars(compression_switches)
+  # without the predictors, which would find the same integers again
+  scope_compression_test(RWS_DATES = 1, RWS_DEDUP_PAYLOADS = 1)
   set.seed(649)
   days <- unique(fixture_dates())
   days <- days[!is.na(days) & nzchar(days)]
@@ -167,11 +168,14 @@ test_that("years and days written before make dates cheaper than references", {
   day <- as.POSIXlt(mixed, tz = "UTC")$yday
   # The extra string keeps the first vector in the ordinary format.
   before <- c(days, "other")
-  expect_false(has_feature(rws_serialize(list(before, mixed), "compact"), "dates"))
-
   value <- list(before, year, day, mixed)
   bytes <- rws_serialize(value, "compact")
   expect_true(has_feature(bytes, "dates"))
+  expect_identical(rws_unserialize(bytes), value)
+
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 0)
+  bytes <- rws_serialize(value, "compact")
+  expect_false(has_feature(bytes, "dates"))
   expect_identical(rws_unserialize(bytes), value)
 })
 

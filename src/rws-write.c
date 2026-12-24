@@ -1894,8 +1894,12 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
   if (w->policy.try_string_planes)
     plain.stride = 11;
 
+  /* as for allocate_numbers() */
+  unsigned char suspended = rws_suspend_interrupts();
   SEXP years = PROTECT(Rf_allocVector(INTSXP, n));
   SEXP days = PROTECT(Rf_allocVector(INTSXP, n));
+  rws_resume_interrupts(suspended);
+
   dated_string* entries = rws_writer_plan(w, (size_t) n * sizeof(dated_string));
   int* year = INTEGER(years);
   int* day = INTEGER(days);
