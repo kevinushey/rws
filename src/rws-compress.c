@@ -2280,6 +2280,8 @@ static size_t process_block(
   rws_diagnostics* stats = emit ? w->stats : NULL;
   if (emit)
     rws_writer_progress(w, n);
+  else if (w->stats != NULL)
+    w->stats->measured_blocks++;
 
   /* Only a block that is emitted joins, ends or is passed over by the
      prefix run: see pass_prefix_run(). */

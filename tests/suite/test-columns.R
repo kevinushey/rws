@@ -313,6 +313,25 @@ test_that("mixed radix is left to values that have hours", {
   expect_false(has_feature(rws_serialize(minutes %% 60L, "compact"), "columns"))
 })
 
+test_that("the difference of two clock times has to come near 24 of 128 sampled values", {
+  scope_compression_test(RWS_RADIX = 1)
+  set.seed(1)
+  n <- 65536L
+  i <- sample.int(1440L, n, TRUE) - 1L
+  j <- sample.int(1440L, n, TRUE) - 1L
+  clock <- function(m) m %/% 60L * 100L + m %% 60L
+  sampled <- seq(1L, n, n / 128L)
+  for (near in 23:24) {
+    # All other rows are the difference, and make up for these.
+    x <- i - j
+    x[sampled[-seq_len(near)]] <- 10000L
+    keys <- list(clock(i), clock(j))
+    bytes <- rws_serialize(c(keys, list(x)), "compact")
+    expect_identical(as.raw(3) %in% bytes[column_headers(bytes)], near == 24L)
+    expect_identical(rws_unserialize(bytes), c(keys, list(x)))
+  }
+})
+
 test_that("column history is bounded and only emitted trials change the format", {
   scope_compression_test()
   set.seed(120)

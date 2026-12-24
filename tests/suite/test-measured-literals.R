@@ -93,6 +93,28 @@ test_that("a column that takes more than its sample says is measured to its end"
   expect_lt(length(bytes), 0.8 * length(rws_serialize(x, "compact")))
 })
 
+test_that("no block of a column is measured twice, and few of one that codes well", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(1)
+  n <- 8L * 65536L
+  group <- sample.int(50L, n, TRUE)
+  value <- sample.int(2000L, n, TRUE)
+  misleading <- value
+  misleading[sampled_rows(n)] <- 7L * group[sampled_rows(n)]
+
+  # Each column has eight blocks, or as many of a dictionary's indices. The
+  # others measured are one of a column's distinct numbers, and the first of
+  # the bytes it is coded to.
+  measured <- function(x) compact_trials(data.frame(group, x))[["measured_blocks"]]
+  labels <- function(x) paste0("label", x)
+  for (x in list(value, misleading)) {
+    expect_identical(measured(x), 10 + 10)
+    expect_identical(measured(labels(x)), 10 + 9)
+  }
+  expect_lt(measured(7L * group), 10 + 5)
+  expect_lt(measured(labels(group)), 10 + 5)
+})
+
 test_that("writing measured blocks looks for an interrupt", {
   # Far less than the bytes between two looks, so that only the search for
   # keys asks for one, and only while the blocks are measured.
