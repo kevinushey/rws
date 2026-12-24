@@ -147,17 +147,14 @@ save. The existing file is then left untouched.
 
 \section{Format compatibility}{
 
-The file format is stable from rws 0.3.0 on. Files and raw vectors
-written by rws 0.3.0 or a later release, in any compression mode, will
-be readable by every release after the one that wrote them. This
-covers restored values and documented sharing and binding behavior on
-supported platforms. Objects that rely on R's own serialization,
-packages or wrappers still require compatible versions of those
-dependencies.
+There is no guarantee yet that later releases of rws can read files
+and raw vectors written by this one. Objects that rely on R's own
+serialization, packages or wrappers also require compatible versions
+of those dependencies.
 
-The guarantee excludes development builds. A build older than 0.3.0
-wrote a format that this one may not read: files and raw vectors from
-those builds are not supported, even if their version is 1.
+A build older than 0.3.0 wrote a format that this one may not read:
+files and raw vectors from those builds are not supported, even if
+their version is 1.
 
 This build reads and writes only format 1, even with compression off,
 and rejects other format versions. The reader checks the header before

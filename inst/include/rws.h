@@ -109,9 +109,8 @@ extern "C" {
 /* The three as one number, to compare with rws_version(): 300 for 0.3.0. */
 #define RWS_VERSION (RWS_VERSION_MAJOR * 10000 + RWS_VERSION_MINOR * 100 + RWS_VERSION_PATCH)
 
-/* On-disk format read and written by this library. It is stable from
-   rws 0.3.0 on: a release reads the files that earlier releases wrote,
-   back to 0.3.0. */
+/* On-disk format read and written by this library. There is no guarantee
+   yet that later releases read the files that this one writes. */
 #define RWS_FORMAT_VERSION 1
 
 /*

@@ -1,7 +1,7 @@
 # Fails unless DESCRIPTION, Cargo.toml and inst/include/rws.h give the
 # version that CMakeLists.txt does. A writer puts the version of rws.h in
-# the header of every file, and the compatibility promise names a release
-# by the version of DESCRIPTION, so the four have to be one.
+# the header of every file, and the documentation names a release by the
+# version of DESCRIPTION, so the four have to be one.
 #
 #   cmake -DSOURCE=<repository> -DVERSION=<version in CMakeLists.txt> -P check-versions.cmake
 
