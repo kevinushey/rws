@@ -427,6 +427,8 @@ test_that("a character row map checks its source, prior map, counts and position
 
   expect_error(second(slot = 1L), "invalid row map source")
   expect_error(second(slot = 255L), "invalid row map source")
+  # NULL, so that there is no history at all
+  expect_error(second(first = as.raw(0L)), "invalid row map source")
   expect_error(second(mode = 3L), "invalid row map dimensions")
   expect_error(second(rows = 1023L), "invalid row map")
   expect_error(second(rows = 1033L), "invalid row map dimensions")
