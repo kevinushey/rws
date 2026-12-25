@@ -182,8 +182,6 @@ test_that("a selection finds strings however their source was written", {
     string_planes = replicate(n, paste(sample(letters, 8L, TRUE), collapse = "")),
     string_deltas = sprintf("key %d of many", rev(seq_len(n)))
   )
-  # Longer and shorter vectors than a map can select from take no slot.
-  others <- list(rep("long", 524289L), rep("short", 1023L), c(id = "named"))
   # The keys are known in another order by the time a step can refer to one.
   known <- list(string_deltas = rev(sources$string_deltas))
 
@@ -194,13 +192,13 @@ test_that("a selection finds strings however their source was written", {
       d <- data.frame(id = sample.int(n), x = rnorm(n), few = few[seq_len(n)], name = strings, stringsAsFactors = FALSE)
       sub <- d[sort(sample.int(n, 9000L)), ]
       row.names(sub) <- NULL
-      input <- list(others, known[[name]], d, others, sub, strings[1:10])
+      input <- list(known[[name]], d, sub, strings[1:10])
       bytes <- rws_serialize(input, mode)
       if (mode == "compact")
-        expect_true(has_feature(rws_serialize(input[1:3], mode), name))
+        expect_true(has_feature(rws_serialize(input[1:2], mode), name))
       expect_true(has_feature(bytes, "string_rows"))
       expect_identical(rws_unserialize(bytes), input)
-      input[[5L]] <- sub[c("id", "x")]
+      input[[3L]] <- sub[c("id", "x")]
       expect_lt(length(bytes) - length(rws_serialize(input, mode)), 400)
     }
   }
@@ -246,32 +244,49 @@ test_that("an edited character column is written in full and the others are not"
   }
 })
 
-test_that("the newest 32 character vectors can be sources", {
+test_that("the newest 128 character vectors can be sources", {
   scope_envvars(compression_switches)
   set.seed(688)
   d <- string_table(2048L)[c("id", "x", "word")]
   sub <- d[-7L, ]
   many <- function(k) lapply(seq_len(k), function(i) rep(c(paste0("v", i), "other"), 512L))
-  mapped <- function(before, between) {
+  mapped <- function(before, between, ...) {
     # Those before the first table are not in the writer's history, which
     # starts with it, but they are in the reader's.
-    input <- list(many(before), d, many(between), sub)
+    input <- list(many(before), d, many(between), ..., sub)
     bytes <- rws_serialize(input, "balanced")
     expect_identical(rws_unserialize(bytes), input)
     has_feature(bytes, "string_rows")
   }
-  expect_true(mapped(0L, 31L))
-  expect_false(mapped(0L, 32L))
-  expect_true(mapped(40L, 31L))
-  expect_false(mapped(40L, 32L))
+  expect_true(mapped(0L, 127L))
+  expect_false(mapped(0L, 128L))
+  expect_true(mapped(140L, 127L))
+  expect_false(mapped(140L, 128L))
+
+  # Longer and shorter vectors than a map can select from take no slot.
+  long <- rep("long", 524289L)
+  expect_true(mapped(0L, 127L, long, rep("short", 1023L)))
+  expect_false(mapped(0L, 127L, long[-1L]))
+  expect_false(mapped(0L, 127L, rep("short", 1024L)))
 
   # Attributes are written after the strings that have them, so those of
   # the source are newer than it is.
-  attr(d$word, "labels") <- many(31L)
+  attr(d$word, "labels") <- many(127L)
   input <- list(d, sub)
   bytes <- rws_serialize(input, "balanced")
   expect_true(has_feature(bytes, "string_rows"))
   expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("a table can have a hundred character columns", {
+  scope_envvars(compression_switches)
+  set.seed(688)
+  d <- string_table(2048L)[c("id", "x")]
+  d[paste0("w", 1:100)] <- replicate(100L, sample(state.name, 2048L, TRUE), simplify = FALSE)
+  sub <- d[-7L, ]
+  bytes <- rws_serialize(list(d, sub), "balanced")
+  expect_identical(rws_unserialize(bytes), list(d, sub))
+  expect_lt(length(bytes) - length(rws_serialize(list(d, sub[c("id", "x")]), "balanced")), 100 * 20)
 })
 
 test_that("sources take no more than six million elements", {

@@ -419,7 +419,9 @@ bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strin
 
 /* Whether a character column can have the current map at the price of a
    reference: a column has written it already, or a number column still to
-   come would, whose blocks take more than the map does. */
+   come would, whose blocks take more than the map does. That is an estimate:
+   it does not see that columns in between can leave less for that one to
+   take, as a copy of it under another name does. */
 bool rws_map_is_paid(rws_writer* w)
 {
   rws_derived* h = w->histories.derived;

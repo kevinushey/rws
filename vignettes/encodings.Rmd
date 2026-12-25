@@ -440,7 +440,7 @@ selections share. A column counts no more than 24 MiB against either of
 the last two, but keeps up to 64 MiB of itself for what follows from
 it. A file that uses more than a column's first 24 MiB sets bit 31.
 Derived columns can also use another 24 MiB of columns written through
-row maps. Character row maps have a history of their own, of up to 32
+row maps. Character row maps have a history of their own, of up to 128
 character vectors of 1,024 to 524,288 elements, and of 6 million (6 Mi)
 elements together.
 

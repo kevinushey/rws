@@ -824,8 +824,10 @@ enum {
    RWS_KEY_MIN_ROWS to RWS_ROW_MAX_ROWS elements that is not a reference
    and not written through a row map itself. Each enters once its elements
    are complete and before its attributes, and the oldest leave first, until
-   no more than this many are left with no more than this many elements. */
-#define RWS_STRING_KEYS 32
+   no more than this many are left with no more than this many elements.
+   Nothing pins them, so a table with more character columns than keys would
+   lose every one: each that misses its source evicts that of the next. */
+#define RWS_STRING_KEYS 128
 #define RWS_STRING_KEY_ROWS (6u * 1024 * 1024)
 
 /* Both sides derive the mask slots from ordinary literals in stream order.

@@ -70,9 +70,11 @@ have paid for it, or if its own strings take more than the map.
 Character vectors have a history and slots of their own. Each one of
 1,024 to 524,288 elements enters it once its elements are complete and
 before its attributes, whatever encoding it took, except one that is
-itself written through a map. It keeps the newest 32, of at most 6 Mi
+itself written through a map. It keeps the newest 128, of at most 6 Mi
 elements together, and evicts the oldest first, whatever a selection
-still needs: it has no pins.
+still needs: it has no pins. A table whose character columns do not all fit
+therefore loses all of them, as each that misses its source is written in
+full and evicts the source of the next.
 
 Both sides borrow the vectors as they do numeric ones, and before other
 code can run copy their pointers, at most 48 MiB. The strings themselves
