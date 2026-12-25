@@ -142,7 +142,10 @@ it moves the columns of a data frame
 ([column order](columns.md), feature bit 49), and as it moves the
 effects and the residuals of an `lm()` fit. `RWS_GLM=0` leaves the list
 in its order; `RWS_COLUMN_ORDER=0`, which is for data frames, does not.
-A reader puts each element back in its place.
+A reader puts each element back in its place. Where the model matrix is
+[looked up in the model frame](qr-replay.md#columns-looked-up-in-the-model-frame),
+the QR matrix goes behind that frame, and the four vectors behind the
+matrix.
 
 The two name what they are computed from by its place in the list, as
 the effects and residuals of an `lm()` fit do

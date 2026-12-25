@@ -45,6 +45,7 @@ Disabling prediction includes group lookup. Disabling float32 includes
 its strides. Disabling derived columns includes missing terms, scattered
 changes and context differences. Disabling contexts includes steps, differences
 and column reordering. Disabling records includes adjacent columns.
+Disabling QR replay includes model matrix lookups.
 These savings overlap and cannot be added.
 
 The common block pipeline, local string dictionaries, the outlier plan

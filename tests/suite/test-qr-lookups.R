@@ -168,6 +168,42 @@ test_that("a frame with weights that the matrix gives stays behind it", {
   expect_identical(lookups(fit), c(balanced = 6, compact = 6))
 })
 
+test_that("a frame whose response follows from a glm() fit stays behind its matrix", {
+  skip_if_not(own_blas() && replays_qr() && computes_glm())
+  scope_envvars(compression_switches)
+  fits <- with_data(lookup_data(), list(
+    glm(y ~ price + carrier, gaussian, d, y = FALSE),
+    # and so does a matrix with few different rows, which a dictionary has
+    glm(events ~ carrier + size, poisson, d)
+  ))
+  for (fit in fits) {
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without_lookups(fit, mode)
+      expect_identical(bytes$with, bytes$without)
+    }
+  }
+})
+
+test_that("the frame stays behind the call, which can hold the data that it is rows of", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  d <- lookup_data()
+  d$price[sample(nrow(d), 40L)] <- NA
+  formula <- y ~ price + carrier + size
+  environment(formula) <- globalenv()
+  fit <- do.call(lm, list(formula, d))
+  expect_identical(lookups(fit), c(balanced = 8, compact = 8))
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_lookups(fit, mode)
+    expect_lt(length(bytes$with), length(bytes$without))
+    expect_fit_restored(rws_unserialize(bytes$with), fit)
+
+    # ahead of the call, the frame would not be rows of anything
+    first <- fit[c("model", setdiff(names(fit), "model"))]
+    expect_lt(length(bytes$with), length(rws_serialize(first, mode)) - 8000)
+  }
+})
+
 test_that("a matrix with nothing to look up leaves its fit as it was", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)

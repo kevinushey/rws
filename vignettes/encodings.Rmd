@@ -117,6 +117,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
+| Model matrix lookups | — | yes | yes | `RWS_QR_LOOKUPS` | 59 |
 | Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51, 57 |
 | Computed vectors of glm fits | — | yes | yes | `RWS_GLM` | 49, 52 |
 
@@ -145,8 +146,10 @@ A few switches depend on others.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
   `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
-  data frame. The elements of a fit are reordered by `RWS_FIT` and
-  `RWS_GLM` alone.
+  data frame. The elements of a fit are reordered by `RWS_FIT`,
+  `RWS_GLM` and `RWS_QR_LOOKUPS` alone.
+- Model matrix lookups are for the columns of a replayed QR matrix, so
+  `RWS_QR=0` turns them off too.
 - `RWS_DERIVED=0` disables differences, missing terms and scattered
   changes. `RWS_MISSING_TERMS=0` disables just missing terms.
   `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1`
@@ -430,8 +433,10 @@ together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
 on disk. That is the order of the columns of a data frame. Replayed fit
 vectors and computed vectors of glm fits write the elements of a fit in
-another order with the same marker, whatever these two settings are,
-and `RWS_FIT=0` and `RWS_GLM=0` keep the fit in its own order.
+another order with the same marker, whatever these two settings are.
+Model matrix lookups do so with a marker that gives the place of every
+element. `RWS_FIT=0`, `RWS_GLM=0` and `RWS_QR_LOOKUPS=0` together keep
+the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
@@ -610,6 +615,14 @@ a checksum of the original and stops with an error on a mismatch.
 Finding the multipliers can take many times as long as the original
 factorization. Interrupting the save ends the search
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
+
+**Model matrix lookups** replace the columns of the model matrix that
+stand for a factor. The model frame of the fit has the factor itself, so
+the writer puts the frame ahead of the QR matrix, and each such column
+is stored as one number for each level of the factor. Text and logical
+predictors count as factors, and any contrasts will do whose numbers the
+writer can recover, which leaves out those of `contr.poly()`
+([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md#columns-looked-up-in-the-model-frame)).
 
 **Replayed fit vectors** store the `effects` and the `residuals` of an
 `lm()` fit as a scalar for each step of the computation that R made

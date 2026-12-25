@@ -4204,7 +4204,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   /* after those two, whose orders it keeps but for the model frame */
   rws_model model;
   uint8_t places[256];
-  bool modelled = !table && w->policy.try_qr_lookups && !w->in_data_table && elements == x && !ALTREP(x) &&
+  bool modelled = !table && w->policy.try_qr_lookups && elements == x && !ALTREP(x) &&
     tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 2 && n <= 256 &&
     plan_model(w, x, items, n, fitted ? &fit : NULL, computed ? &glm : NULL, &model, places, &order);
   if (modelled) {
