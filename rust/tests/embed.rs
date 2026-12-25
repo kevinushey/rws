@@ -65,6 +65,7 @@ fn embed() {
 
 #[cfg(unix)]
 mod unix {
+    use std::cell::Cell;
     use std::ffi::{c_char, c_int, c_ulonglong, c_void, CStr, CString, OsStr};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
@@ -116,14 +117,13 @@ mod unix {
         nil_value: *mut SEXP,
     }
 
-    /// What the hooks are handed: the object to give a name, and how often
-    /// each was called.
+    /// What the reference hooks are handed: the object to give a name, and
+    /// how often each was called.
     struct Hooks<'a> {
         r: &'a R,
         object: SEXP,
-        named: std::cell::Cell<c_int>,
-        found: std::cell::Cell<c_int>,
-        written: std::cell::Cell<c_ulonglong>,
+        named: Cell<c_int>,
+        found: Cell<c_int>,
     }
 
     unsafe extern "C-unwind" fn name_object(x: SEXP, data: *mut c_void) -> SEXP {
@@ -142,8 +142,7 @@ mod unix {
     }
 
     unsafe extern "C" fn note_progress(written: c_ulonglong, data: *mut c_void) -> c_int {
-        let hooks = &*(data as *const Hooks);
-        hooks.written.set(written);
+        (*(data as *const Cell<c_ulonglong>)).set(written);
         0
     }
 
@@ -300,12 +299,12 @@ mod unix {
             object: eval(c"named <- new.env()"),
             named: Default::default(),
             found: Default::default(),
-            written: Default::default(),
         };
         let data = &hooks as *const Hooks as *mut c_void;
+        let written = Cell::<c_ulonglong>::default();
         let naming = rws_write_options {
             progress: Some(note_progress),
-            progress_data: data,
+            progress_data: &written as *const Cell<c_ulonglong> as *mut c_void,
             refhook: Some(name_object),
             refhook_data: data,
             ..compressed
@@ -330,7 +329,7 @@ mod unix {
         let Ok(file) = file else {
             return Some("the file that rws_save() wrote cannot be looked at");
         };
-        if hooks.written.get() != file.len() {
+        if written.get() != file.len() {
             return Some("the progress hook was not told the size of the file");
         }
 

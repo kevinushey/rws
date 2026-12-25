@@ -748,25 +748,28 @@ static int option_sizes_fail(void)
   return failed;
 }
 
-typedef struct hook_state {
-  SEXP object;       /* the one to name */
-  int asked;         /* calls of the hook of a write */
-  int found;         /* and of a read */
-  int reports;       /* calls of the progress hook */
-  int stop;          /* the one that stops the write */
+typedef struct naming_state {
+  SEXP object; /* the one to name */
+  int asked;   /* calls of the hook of a write */
+  int found;   /* and of a read */
+} naming_state;
+
+typedef struct progress_state {
+  int reports; /* calls of the hook */
+  int stop;    /* the one that stops the write */
   unsigned long long written;
-} hook_state;
+} progress_state;
 
 static SEXP name_object(SEXP x, void* data)
 {
-  hook_state* state = data;
+  naming_state* state = data;
   state->asked++;
   return x == state->object ? Rf_mkString("the object") : R_NilValue;
 }
 
 static SEXP find_object(SEXP name, void* data)
 {
-  hook_state* state = data;
+  naming_state* state = data;
   state->found++;
   if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1 || strcmp(CHAR(STRING_ELT(name, 0)), "the object") != 0)
     Rf_error("an unknown name");
@@ -775,7 +778,7 @@ static SEXP find_object(SEXP name, void* data)
 
 static int count_reports(unsigned long long written, void* data)
 {
-  hook_state* state = data;
+  progress_state* state = data;
   state->written = written;
   return ++state->reports == state->stop;
 }
@@ -810,11 +813,12 @@ static int hooks_fail(void)
   evaluate("named <- new.env(); other <- new.env(parent = named); x <- list(named, other, named)", env);
   SEXP x = Rf_eval(Rf_install("x"), env);
 
-  hook_state state = { VECTOR_ELT(x, 0), 0, 0, 0, 0, 0 };
+  naming_state state = { VECTOR_ELT(x, 0), 0, 0 };
+  progress_state progress = { 0, 0, 0 };
   int committed = -1;
   rws_write_options writing_hooked = writing(RWS_COMPRESS_BALANCED, 0, &committed);
   writing_hooked.progress = count_reports;
-  writing_hooked.progress_data = &state;
+  writing_hooked.progress_data = &progress;
   writing_hooked.refhook = name_object;
   writing_hooked.refhook_data = &state;
   rws_read_options reading_hooked = reading(0);
@@ -823,7 +827,7 @@ static int hooks_fail(void)
 
   int failed = 0;
   SEXP bytes = PROTECT(rws_serialize(x, &writing_hooked));
-  if (state.asked != 2 || state.reports != 1 || state.written != (unsigned long long) XLENGTH(bytes)) {
+  if (state.asked != 2 || progress.reports != 1 || progress.written != (unsigned long long) XLENGTH(bytes)) {
     printf("FAILED: rws_serialize() did not call its hooks as rws.h says\n");
     failed = 1;
   }
@@ -859,8 +863,8 @@ static int hooks_fail(void)
      still be stopped there. */
   const char* stopped = "rws: the write was stopped by its progress hook";
   remove(path);
-  state.reports = 0;
-  state.stop = 1;
+  progress.reports = 0;
+  progress.stop = 1;
   failed |= hook_message_fails(&writing_hooked, NULL, path, stopped);
   FILE* written = fopen(path, "rb");
   if (committed != 0 || written != NULL) {
@@ -872,7 +876,7 @@ static int hooks_fail(void)
 
   /* What a caller compiled with an earlier header has after its structure
      is no hook. */
-  state.reports = state.asked = 0;
+  progress.reports = state.asked = 0;
   writing_hooked.size = offsetof(rws_write_options, progress);
   failed |= options_message_fails(&writing_hooked, NULL, path, "");
   if (committed != 1) {
@@ -886,7 +890,7 @@ static int hooks_fail(void)
     NULL,
     "rws: input refers to objects that only a reference hook can find, and there is none"
   );
-  if (state.reports != 0) {
+  if (progress.reports != 0 || state.asked != 0) {
     printf("FAILED: a hook past the size of the options was called\n");
     failed = 1;
   }

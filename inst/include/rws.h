@@ -252,9 +252,11 @@ typedef int (*rws_progress_fn)(unsigned long long written, void* data);
  *
  * The hook can run R code, signal an R error, and call the functions of
  * this library for other objects. Like any code that R runs, it must
- * protect what it allocates, up to the value that it returns. Do not count
- * on a write to use a wrapper that its hook installs, or that comes with a
- * package that its hook loads: have those there before the write.
+ * protect what it allocates, up to the value that it returns. As with the
+ * methods of a wrapper, it must not modify an object that is being written,
+ * even through another reference. Do not count on a write to use a wrapper
+ * that its hook installs, or that comes with a package that its hook loads:
+ * have those there before the write.
  */
 typedef SEXP (*rws_refhook_fn)(SEXP x, void* data);
 

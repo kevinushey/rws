@@ -110,7 +110,8 @@ pub type rws_progress_fn = unsafe extern "C" fn(written: c_ulonglong, data: *mut
 /// was named where R needs that, as for the environment of a function, and
 /// in compiled code and some ALTREP vectors. The hook is called once for
 /// each object, can run R code and signal R errors, and must protect what
-/// it allocates. See "Hooks" in the header.
+/// it allocates. It must not modify an object that is being written. See
+/// "Hooks" in the header.
 pub type rws_refhook_fn = unsafe extern "C-unwind" fn(x: SEXP, data: *mut c_void) -> SEXP;
 
 /// How to write: for [`rws_save`], [`rws_write`] and [`rws_serialize`].
