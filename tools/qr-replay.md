@@ -193,7 +193,10 @@ What this leaves:
 - Polynomial contrasts, which R uses for ordered factors. Their numbers
   are no decimals, so the writer does not know those columns of the
   model matrix to the bit, and writes them as they are. The layout has
-  room for them.
+  room for them. `lm(log(price) ~ log(carat) + cut + color + clarity)`
+  on the `diamonds` of ggplot2 has three such factors. Beside its data
+  it takes 1,149,875 bytes in balanced mode, and 142,531 with treatment
+  contrasts.
 - An interaction, unless it is a function of one of its factors.
 - `lm(..., model = FALSE)`, and a matrix that is saved by itself.
 
@@ -582,6 +585,39 @@ hundred of the matrices of random fits with sorted factors and rare
 levels otherwise. The change wrote each of 10,478 of those as before,
 some computed with R's own BLAS, some with OpenBLAS and some in R
 arithmetic, which rounds each step twice.
+
+[Issue #694](https://github.com/kevinushey/rws/issues/694) had columns
+looked up in the model frame. The 29 workspaces with `RWS_QR_LOOKUPS=0`
+and without it, macOS arm64, R 4.6.1, the fastest of nine rounds in
+balanced mode and five in compact:
+
+| Workspace | Mode | Bytes | Saved | Save ms | Load ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `flights` | balanced | 4,155,155 → 3,887,790 | 6.4% | 285 → 228 | 55 → 50 |
+| | compact | 2,104,506 → 1,862,870 | 11.5% | 970 → 708 | 151 → 145 |
+| `flight_models` | balanced | 7,060,498 → 6,863,048 | 2.8% | 354 → 307 | 69 → 65 |
+| | compact | 4,794,568 → 4,622,884 | 3.6% | 1,073 → 852 | 174 → 168 |
+| `census_income` | balanced | 1,956,813 → 1,883,519 | 3.7% | 284 → 250 | 16 → 16 |
+| | compact | 1,687,751 → 1,617,313 | 4.2% | 424 → 369 | 22 → 22 |
+| `electricity` | balanced | 506,203 → 502,203 | 0.8% | 53 → 41 | 4.4 → 4.2 |
+| | compact | 380,261 → 377,886 | 0.6% | 101 → 75 | 7.8 → 7.7 |
+| `baseball` | balanced | 3,285,133 → 3,270,205 | 0.5% | 80 → 72 | 16 → 16 |
+| | compact | 2,475,390 → 2,463,549 | 0.5% | 481 → 457 | 85 → 85 |
+
+Saves are faster because a column that is looked up needs no trial of
+its own. `diamonds` grew by 18 bytes and 15, which is the order of a fit
+that then had nothing to look up. The other 23 came to the same bytes.
+
+Fits of random models tell more of the losses: `lm()` and `glm()` of 300
+to 15,000 rows with up to five terms from strings, factors, logicals,
+numbers and interactions, some with weights, offsets or missing values,
+written alone or beside their data. The numbers and the model frame of
+each of 2,238 came back to the bit in both modes. In all the files took
+5.7% less in either. In balanced mode 872 were smaller and 202 larger, 5 of them by
+over 1%; in compact mode 871 and 204, and 8. The largest share was 13% of
+a `glm()` fit, 4,994 bytes. What is lost is what the frame was
+predicted from while it came after the matrix, mostly through the
+linear predictors and the weights of a `glm()` fit.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:
