@@ -141,7 +141,9 @@ test_that("the vectors of a fit are replayed as they are without lookups", {
   replays <- c("fit_effects", "fit_residuals", "glm_product", "glm_weights", "glm_fitted", "glm_residuals")
   for (fit in fits) {
     with <- compact_trials(fit)[replays]
-    expect_gt(sum(with), 1)
+    # R before 4.0 keeps the vectors of lm() as wrappers, which are not replayed
+    if (getRversion() >= "4.0.0")
+      expect_gt(sum(with), 1)
     expect_gt(lookups(fit)[["compact"]], 0)
     scope_envvars(RWS_QR_LOOKUPS = 0)
     expect_identical(compact_trials(fit)[replays], with)
@@ -198,7 +200,11 @@ test_that("the frame stays behind the call, which can hold the data that it is r
     expect_lt(length(bytes$with), length(bytes$without))
     expect_fit_restored(rws_unserialize(bytes$with), fit)
 
-    # ahead of the call, the frame would not be rows of anything
+    # Ahead of the call, the frame would not be rows of anything. Where the
+    # effects are not replayed, as in R before 4.0, it is also what they
+    # are predicted from.
+    if (getRversion() < "4.0.0")
+      next
     first <- fit[c("model", setdiff(names(fit), "model"))]
     expect_lt(length(bytes$with), length(rws_serialize(first, mode)) - 8000)
   }
@@ -396,6 +402,8 @@ test_that("the model frame, its columns and their values are checked", {
 })
 
 test_that("a list is read in the order that the stream gives", {
+  # which to R before 4.0 everything has
+  skip_if(getRversion() < "4.0.0")
   # nothing else has its items, which then have no ids, and its names come
   # after them
   x <- list(a = as.double("1.5"), b = as.integer("2"), c = as.double(c("3", "4")))
