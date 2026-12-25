@@ -214,9 +214,11 @@ environment, and the functions no longer share it once they are read.
 Set `refhook` to write a name in place of such an object, as with the
 argument of that name of R's `serialize()`. It is called for each
 environment, external pointer and weak reference that the write reaches.
-Return a character vector to have that written, or `R_NilValue` to have
-the object written as usual. The hook of the read gets the name and
-returns the object.
+Return a character vector of one or more strings, none of them missing,
+to have that written, or `R_NilValue` to have the object written as
+usual. The hook of the read gets the name and returns the object. It can
+return any object, except where R needs one of the type that was named,
+such as the environment of a function. There, another type is an error.
 
 ```c
 #include <rws.h>

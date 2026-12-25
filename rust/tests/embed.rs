@@ -107,6 +107,7 @@ mod unix {
         unprotect: unsafe extern "C-unwind" fn(c_int),
         raw: unsafe extern "C-unwind" fn(SEXP) -> *mut u8,
         xlength: unsafe extern "C-unwind" fn(SEXP) -> isize,
+        vector_elt: unsafe extern "C-unwind" fn(SEXP, isize) -> SEXP,
         as_logical: unsafe extern "C-unwind" fn(SEXP) -> c_int,
         as_integer: unsafe extern "C-unwind" fn(SEXP) -> c_int,
         identical: unsafe extern "C-unwind" fn(SEXP, SEXP, c_int) -> c_int,
@@ -310,23 +311,26 @@ mod unix {
             ..compressed
         };
         let finding = rws_read_options { refhook: Some(find_object), refhook_data: data, ..Default::default() };
-        let bytes = (r.protect)(rws_serialize(eval(c"holder <- list(named, new.env(), named)"), &naming));
+        let holder = eval(c"holder <- list(named, new.env(), named)");
+        let bytes = (r.protect)(rws_serialize(holder, &naming));
         let size = (r.xlength)(bytes) as usize;
         let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size, &finding));
-        let same = (r.identical)(eval(c"holder[-2]"), eval(c"list(named, named)"), IDENTICAL_FLAGS) != 0;
+        let same = (r.vector_elt)(back, 0) == hooks.object
+            && (r.vector_elt)(back, 2) == hooks.object
+            && (r.vector_elt)(back, 1) != (r.vector_elt)(holder, 1);
         rws_save(saved, call.path, &naming);
         let file_size = std::fs::metadata(CStr::from_ptr(call.path).to_str().unwrap_or_default()).map_or(0, |file| file.len());
         (r.unprotect)(2);
         if hooks.named.get() != 1 || hooks.found.get() != 1 {
             return Some("the reference hooks were not called once for an object");
         }
+        if !same {
+            return Some("an object that was named is not what the hook of the read found, or another is");
+        }
         if hooks.written.get() != file_size {
             return Some("the progress hook was not told the size of the file");
         }
 
-        if !same {
-            return Some("an object that was named is not what the hook of the read found, or another is");
-        }
         // Make the original, packed and restored values distinguishable.
         eval(
             c"{
@@ -441,6 +445,7 @@ mod unix {
                 unprotect: symbol(library, c"Rf_unprotect")?,
                 raw: symbol(library, c"RAW")?,
                 xlength: symbol(library, c"XLENGTH")?,
+                vector_elt: symbol(library, c"VECTOR_ELT")?,
                 as_logical: symbol(library, c"Rf_asLogical")?,
                 as_integer: symbol(library, c"Rf_asInteger")?,
                 identical: symbol(library, c"R_compute_identical")?,

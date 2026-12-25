@@ -102,11 +102,12 @@ pub type rws_progress_fn = unsafe extern "C" fn(written: c_ulonglong, data: *mut
 ///
 /// In a write, `x` is an environment, an external pointer or a weak
 /// reference. Return `R_NilValue` to have it written as usual, or a
-/// character vector without missing values to have that written in its
-/// place. In a read, `x` is that character vector, and the value is used
-/// wherever the object was. It is called once for each object, can run R
-/// code and signal R errors, and must protect what it allocates. See
-/// "Hooks" in the header.
+/// character vector of one or more strings, none of them missing, to have
+/// that written in its place. In a read, `x` is that character vector, and
+/// the value is used wherever the object was. It has to be of the type that
+/// was named where R needs that, as for the environment of a function. The
+/// hook is called once for each object, can run R code and signal R errors,
+/// and must protect what it allocates. See "Hooks" in the header.
 pub type rws_refhook_fn = unsafe extern "C-unwind" fn(x: SEXP, data: *mut c_void) -> SEXP;
 
 /// How to write: for [`rws_save`], [`rws_write`] and [`rws_serialize`].

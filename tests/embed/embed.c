@@ -874,7 +874,11 @@ static int hooks_fail(void)
      is no hook. */
   state.reports = state.asked = 0;
   writing_hooked.size = offsetof(rws_write_options, progress);
-  failed |= hook_message_fails(&writing_hooked, NULL, path, "");
+  failed |= options_message_fails(&writing_hooked, NULL, path, "");
+  if (committed != 1) {
+    printf("FAILED: options without hooks did not write a file\n");
+    failed = 1;
+  }
   reading_hooked.size = offsetof(rws_read_options, refhook);
   failed |= hook_message_fails(
     &reading_hooked,

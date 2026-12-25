@@ -222,13 +222,13 @@ typedef int (*rws_progress_fn)(unsigned long long written, void* data);
  *
  * In a write, 'x' is an environment, an external pointer or a weak
  * reference. Return R_NilValue to have it written as it would be without
- * the hook, or a character vector without missing values to have that
- * written in its place. Everything that leads to 'x' then refers to the
- * name. The library asks once about each object, before anything of it is
- * written and before looking for a wrapper of its class. It does not ask
- * about the global, base and empty environments, about those of namespaces
- * and attached packages, or in rws_save() about the environment being
- * saved, all of which it writes symbolically.
+ * the hook, or a character vector of one or more strings, none of them
+ * missing, to have that written in its place. Everything that leads to 'x'
+ * then refers to the name. The library asks once about each object, before
+ * anything of it is written and before looking for a wrapper of its class.
+ * It does not ask about the global, base and empty environments, about
+ * those of namespaces and attached packages, or in rws_save() about the
+ * environment being saved, all of which it writes symbolically.
  *
  * In a read, 'x' is a character vector with the strings that the writer's
  * hook returned, and the value is used wherever the object was. It can be

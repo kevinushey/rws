@@ -307,7 +307,7 @@ test_that("a hook must return a name", {
   # names are any strings, and an attribute of them is not kept
   names <- c(a = "", b = "a b", c = intToUtf8(233))
   bytes <- write_hooked(e, function(x) names)[[1L]]
-  read_hooked(bytes, function(name) seen <<- name)
+  seen <- read_hooked(bytes, identity)
   expect_identical(seen, unname(names))
   expect_identical(Encoding(seen), Encoding(unname(names)))
   # those of ALTREP vectors too
@@ -367,11 +367,11 @@ test_that("a progress hook is told what a write has put out so far", {
 
       # without compression the vector stays where it is until the end
       in_memory <- write_hooked(x, NULL, compress)
-      expect_false(is.unsorted(in_memory[[2L]]))
       if (compress == "none")
         expect_identical(length(in_memory[[2L]]), 1L)
       else
         expect_gt(length(in_memory[[2L]]), 2)
+      expect_false(is.unsorted(in_memory[[2L]]))
       expect_identical(tail(in_memory[[2L]], 1L), as.numeric(length(in_memory[[1L]])))
     }
   }
@@ -397,5 +397,8 @@ test_that("a progress hook can stop a write in the middle of a vector", {
   for (compress in modes) {
     expect_error(write_hooked(x, NULL, compress, file, stop = 2L), "stopped by its progress hook")
     expect_false(file.exists(file))
+    # in memory, the only report of a write without compression is the last
+    stop <- if (compress == "none") 1L else 2L
+    expect_error(write_hooked(x, NULL, compress, stop = stop), "stopped by its progress hook")
   }
 })
