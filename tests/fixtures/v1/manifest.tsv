@@ -55,3 +55,4 @@ glm.rws	94525dc	compact	d2dec122d29068dbdd8d8eedfe7ff287	Four vectors of glm fit
 products.rws	458f4e4	compact	8554719c84eb7b25bc3f04c53f22889c	Matrix products: steps rounded once and twice, a center, a center and a scale, a carried factor and a factor that is a key
 digits.rws	4112245	compact	60c62dd2514d36d39e962ec782ba2a92	Integer strings and doubles with text on both sides, missing strings and repeats
 missing-terms.rws	627f73d	compact	061a3fe36966d105e7e03d7780754d71	Derived columns that predict NA, the quiet NA or zero for a missing term, with missing targets of their own and a correction equal to their marker
+named.rws	35d035c	none	4e0a411108be607fc3f1c93c54a5b949	An environment with the name that a reference hook gave it, as a value, an enclosure and a parent
