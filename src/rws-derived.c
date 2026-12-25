@@ -1515,10 +1515,12 @@ static bool sample_logarithms(logarithms* s, const double* data, size_t n)
 }
 
 /* Keep the plan if it gives nearly all of the sample that its key covers,
-   and more of it to the bit than the one kept before. A finite target
-   without a prediction is a miss: a logarithm that is finite has an
-   argument. The two logarithms of a difference can leave more rounding than
-   a small one has digits. Most keys are unrelated, and miss at once. */
+   and more of it to the bit than the one kept before, or some of it if
+   there is none: a key that nothing varies with is within the tolerance of
+   every small difference. A finite target without a prediction is a miss: a
+   logarithm that is finite has an argument. The two logarithms of a
+   difference can leave more rounding than a small one has digits. Most keys
+   are unrelated, and miss at once. */
 static void try_logarithms(rws_writer* w, plan* p, const source* key, const logarithms* s, unsigned* most)
 {
   unsigned used = 0, missed = 0, exact = 0;
@@ -1534,10 +1536,10 @@ static void try_logarithms(rws_writer* w, plan* p, const source* key, const loga
     if (!(fabs(y - s->y[k]) <= slack) && ++missed > 2 + used / 16)
       return;
   }
-  if (used < SAMPLE / 2 || exact + 1 <= *most)
+  if (used < SAMPLE / 2 || exact <= *most)
     return;
 
-  *most = exact + 1;
+  *most = exact;
   bool plain = p->method == LOGARITHM;
   w->prediction.logarithms = (rws_log_plan) { p->key, plain ? p->parameter : 0, plain ? 0 : p->parameter, p->rows };
 }

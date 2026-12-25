@@ -34,19 +34,53 @@ logarithms <- function(x, name) {
   .Call(rws:::r_rws_logarithms, x, logarithm_functions[[name]])
 }
 
+# log() without a correction, whatever this C library makes of it, so that a
+# test can say how little is left.
+exact_log <- function(x) {
+  x[] <- logarithms(as.double(x), "log")
+  x
+}
+
 test_that("each logarithm of an earlier column is predicted", {
   scope_compression_test(on = c("RWS_DERIVED", "RWS_LOG"))
   skip_if_not(computes_logarithms())
   set.seed(689)
   x <- rlnorm(40000L, 3)
   counts <- rpois(40000L, 400) + 1L
-  for (key in list(x, counts)) {
-    # a correction for each result that this C library rounds otherwise
-    expect_lt(logarithm_bytes(list(key, log(key)), "log"), 4000L)
-    expect_lt(logarithm_bytes(list(key, log1p(key)), "log"), 4000L)
-    expect_lt(logarithm_bytes(list(key, log2(key)), "log"), 4000L)
-    expect_lt(logarithm_bytes(list(key, log10(key)), "log"), 4000L)
+  # log() and log1p() of these are within the tolerance of the search of
+  # each other, and only one of them gives a target to the bit
+  close <- 5e13 + sample.int(1e6L, 40000L) * 1e7
+  for (key in list(x, counts, close)) {
+    for (name in names(logarithm_functions)) {
+      y <- list(key, logarithms(as.double(key), name))
+      expect_lt(logarithm_bytes(y, "log"), 100L)
+      bytes <- rws_serialize(y, "compact")
+      expect_identical(as.integer(bytes[derived_at(bytes) + 2L]), rep(logarithm_functions[[name]], 2L))
+    }
   }
+})
+
+test_that("the logarithms of any C library are predicted, with corrections", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_LOG"))
+  skip_if_not(computes_logarithms())
+  set.seed(698)
+  x <- rlnorm(40000L, 3)
+  m <- matrix(x, 2000L)
+  for (y in list(log(x), log1p(x), log2(x), log10(x)))
+    expect_lt(logarithm_bytes(list(x, y), "log"), 80000L)
+  for (y in list(diff(log(x)), diff(log(m)), diff(log(m), lag = 5L)))
+    expect_lt(logarithm_bytes(list(if (is.matrix(y)) m else x, y), "difference"), 80000L)
+})
+
+test_that("a column that nothing varies with is not taken for one of small differences", {
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_LOG"))
+  skip_if_not(computes_logarithms())
+  set.seed(699)
+  x <- 1 + sample(0:1, 20000L, TRUE) * 2^-44
+  y <- c(NA, diff(exact_log(x)))
+  bytes <- rws_serialize(list(x, rep(2, 20000L), y), "compact")
+  expect_identical(as.integer(bytes[derived_at(bytes) + 1L]), 2L)
+  expect_true(same_bits(rws_unserialize(bytes)[[3]], y))
 })
 
 test_that("differences of logarithms are predicted whichever rows were left out", {
@@ -54,20 +88,20 @@ test_that("differences of logarithms are predicted whichever rows were left out"
   skip_if_not(computes_logarithms())
   set.seed(690)
   x <- as.vector(prices(40000L))
-  expect_lt(logarithm_bytes(list(x, diff(log(x))), "difference"), 4000L)
-  expect_lt(logarithm_bytes(list(x, diff(log(x), lag = 21L)), "difference"), 4000L)
-  expect_lt(logarithm_bytes(list(x, c(NA, diff(log(x)))), "difference"), 4000L)
+  expect_lt(logarithm_bytes(list(x, diff(exact_log(x))), "difference"), 4000L)
+  expect_lt(logarithm_bytes(list(x, diff(exact_log(x), lag = 21L)), "difference"), 4000L)
+  expect_lt(logarithm_bytes(list(x, c(NA, diff(exact_log(x)))), "difference"), 4000L)
 
   # a column at a time, whether or not the first row is there
   m <- prices(2000L, 20L)
-  returns <- diff(log(m))
+  returns <- diff(exact_log(m))
   expect_identical(dim(returns), c(1999L, 20L))
   expect_lt(logarithm_bytes(list(m, returns), "difference"), 4000L)
-  expect_lt(logarithm_bytes(list(m, diff(log(m), lag = 5L)), "difference"), 4000L)
+  expect_lt(logarithm_bytes(list(m, diff(exact_log(m), lag = 5L)), "difference"), 4000L)
 
   # one group after another, each with a first row that has no return
   group <- rep(1:20, each = 2000L)
-  y <- c(NA, diff(log(as.vector(m))))
+  y <- c(NA, diff(exact_log(as.vector(m))))
   y[!duplicated(group)] <- NA
   expect_lt(logarithm_bytes(list(as.vector(m), y), "difference"), 4000L)
 })
@@ -80,16 +114,16 @@ test_that("a difference is predicted across the runs and blocks of a vector", {
   # and columns that a block starts and ends partway through
   for (lag in c(1L, 255L, 256L, 257L, 1000L, 40000L)) {
     x <- as.vector(prices(150000L))
-    expect_lt(logarithm_bytes(list(x, diff(log(x), lag = lag)), "difference"), 8000L)
+    expect_lt(logarithm_bytes(list(x, diff(exact_log(x), lag = lag)), "difference"), 8000L)
   }
   m <- prices(70001L, 3L)
-  expect_lt(logarithm_bytes(list(m, diff(log(m), lag = 300L)), "difference"), 12000L)
+  expect_lt(logarithm_bytes(list(m, diff(exact_log(m), lag = 300L)), "difference"), 12000L)
   # columns shorter than a lag
   m <- matrix(rlnorm(30L * 5000L), 30L)
-  expect_lt(logarithm_bytes(list(m, diff(log(m), lag = 20L)), "difference"), 4000L)
+  expect_lt(logarithm_bytes(list(m, diff(exact_log(m), lag = 20L)), "difference"), 4000L)
   # one row of each column is left
   m <- matrix(rlnorm(2L * 20000L), 2L)
-  returns <- diff(log(m))
+  returns <- diff(exact_log(m))
   expect_identical(dim(returns), c(1L, 20000L))
   expect_lt(logarithm_bytes(list(m, returns), "difference"), 4000L)
 })
