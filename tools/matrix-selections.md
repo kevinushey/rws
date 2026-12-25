@@ -1,11 +1,10 @@
 # Rows or columns of an earlier matrix
 
 A training set, a test set and a subset of samples are rows or columns
-of a matrix that the workspace also holds. Balanced and compact modes
+of a matrix that the workspace also holds. All three compressed modes
 can write such a matrix as a selection of the earlier one's lines
 ([#460](https://github.com/kevinushey/rws/issues/460)). Set
-`RWS_MATRIX_SELECTIONS=0` to skip the search. Fast and uncompressed
-writes skip it.
+`RWS_MATRIX_SELECTIONS=0` to skip the search.
 Readers need no switch. A file sets feature bit 41 only when it contains
 a selection, so older readers reject such a file before restoring any
 bindings. A selection of a source over 24 MiB sets bit 31 as well.
@@ -81,8 +80,10 @@ to 24 MiB that could be a source, as it does from the first eligible
 data frame: two larger ones would fill it. Until then it keeps the 16
 keys and 24 MiB of [derived columns](columns.md), if they are on, which
 see the same keys either way, and of which the newest can still be the
-source of the next matrix. With `RWS_DERIVED=0` it keeps none, and a
-matrix over 24 MiB is a source only after a smaller one or a data frame.
+source of the next matrix. Fast mode has no derived columns, and with
+`RWS_DERIVED=0` the other modes have none either. The writer then keeps
+nothing before that matrix, and one over 24 MiB is a source only after a
+smaller one, or in the other modes a data frame.
 The reader keeps the longer history from the start of a file that sets
 bit 41.
 
@@ -95,6 +96,14 @@ its first handover on, or up to 128 MiB if it sets bit 31. Before a
 callback the writer copies no more than the first 24 MiB of each key,
 so a source of up to 24 MiB stays one, and a larger one is no source
 after it.
+
+An interrupt is a callback, and a write to a file in fast mode can look
+for one between the blocks of a vector. It puts that off until the
+vector is done if a key can hold all of it, as balanced and compact modes
+do for every vector: R code that handled the interrupt could change the
+vector, whose first blocks the reader would have from before the change
+and whose key the writer would have from after it. Longer vectors are
+still interrupted between blocks.
 
 The writer's search takes scratch space for a hash of each line of the
 source and of the matrix, a lookup table and the line numbers: at most

@@ -38,8 +38,8 @@ RWS_DEDUP_PAYLOADS,Equal payloads,TRUE,TRUE,TRUE
 RWS_TRANSPOSE,Transposed matrices,TRUE,TRUE,TRUE
 RWS_MATRIX_ROWS,Matrix row dictionaries,FALSE,TRUE,TRUE
 RWS_SHARED_DICTIONARIES,Shared numeric dictionaries,FALSE,TRUE,TRUE
-RWS_MATRIX_SELECTIONS,Matrix selections,FALSE,TRUE,TRUE
+RWS_MATRIX_SELECTIONS,Matrix selections,TRUE,TRUE,TRUE
 RWS_QR,Replayed QR matrices,FALSE,TRUE,TRUE
-RWS_FIT,Replayed fit vectors,FALSE,FALSE,TRUE
-RWS_GLM,Computed vectors of glm fits,FALSE,FALSE,TRUE
+RWS_FIT,Replayed fit vectors,FALSE,TRUE,TRUE
+RWS_GLM,Computed vectors of glm fits,FALSE,TRUE,TRUE
 RWS_PRODUCTS,Matrix products,FALSE,FALSE,TRUE

@@ -11,7 +11,6 @@ glm_records <- function(x, mode = "compact") {
 }
 
 # What a mode makes of 'x' with and without those vectors computed.
-# Balanced mode computes them only where the switch asks for them.
 with_and_without_glm <- function(x, mode = "compact") {
   scope_envvars(RWS_GLM = 1)
   with <- rws_serialize(x, mode)
@@ -233,7 +232,7 @@ test_that("a fit takes its linear predictors from predictors written before it",
   expect_true(same_fit(rws_unserialize(bytes$with), x))
 })
 
-test_that("the vectors are written as before without the switches and in the other modes", {
+test_that("balanced and compact modes compute the vectors, unless the switch is off", {
   skip_if_not(computes_glm())
   scope_envvars(compression_switches, RWS_GLM = 1)
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
@@ -242,20 +241,20 @@ test_that("the vectors are written as before without the switches and in the oth
   for (mode in c("none", "fast"))
     expect_false(has_glm(rws_serialize(fit, mode)))
 
-  scope_envvars(RWS_GLM = 0)
-  expect_identical(glm_records(fit), none)
-  without <- lapply(c(balanced = "balanced", compact = "compact"), rws_serialize, x = fit)
+  for (mode in c("balanced", "compact")) {
+    scope_envvars(RWS_GLM = 0)
+    expect_identical(glm_records(fit, mode), none)
+    without <- rws_serialize(fit, mode)
+    expect_false(has_glm(without))
 
-  # compact mode computes them unasked, and balanced mode only when asked
-  scope_envvars("RWS_GLM")
-  expect_identical(rws_serialize(fit, "balanced"), without$balanced)
-  expect_identical(glm_records(fit, "balanced"), none)
-  compact <- rws_serialize(fit, "compact")
-  expect_true(has_glm(compact))
-  expect_lt(length(compact), length(without$compact))
-  scope_envvars(RWS_GLM = 1)
-  expect_identical(rws_serialize(fit, "compact"), compact)
-  expect_true(has_glm(rws_serialize(fit, "balanced")))
+    scope_envvars("RWS_GLM")
+    with <- rws_serialize(fit, mode)
+    expect_true(has_glm(with))
+    expect_lt(length(with), length(without))
+
+    scope_envvars(RWS_GLM = 1)
+    expect_identical(rws_serialize(fit, mode), with)
+  }
 
   # The two that are written after the others need the order of the
   # list, which is the fit's to choose as it is for one of lm(): the

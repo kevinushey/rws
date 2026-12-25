@@ -302,6 +302,7 @@ static SEXP r_rws_restore_internals(SEXP names)
 
 typedef struct interrupted_call {
   SEXP object;
+  SEXP path; /* NULL to serialize to memory */
   SEXP compress;
   unsigned char suspended;
 } interrupted_call;
@@ -309,7 +310,8 @@ typedef struct interrupted_call {
 static SEXP interrupted_body(void* data)
 {
   interrupted_call* call = data;
-  return rws_write_to(call->object, NULL, as_compression(call->compress), false, 0, NULL);
+  const char* path = call->path == NULL ? NULL : as_path(call->path);
+  return rws_write_to(call->object, path, as_compression(call->compress), false, 0, NULL);
 }
 
 static void interrupted_cleanup(void* data, Rboolean jump)
@@ -328,7 +330,7 @@ static void interrupted_cleanup(void* data, Rboolean jump)
    this platform, and with R's interrupts suspended if 'suspend'. Returns
    the bytes and whether an interrupt is still noted, which it then
    clears, so that R takes none later. */
-static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend)
+static SEXP interrupted(SEXP object, SEXP path, SEXP compress, SEXP suspend)
 {
 #ifdef _WIN32
   volatile unsigned char* noted = rws_r.user_break;
@@ -338,7 +340,7 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
   if (noted == NULL || rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
     Rf_error("rws: R's interrupt flags are not known");
 
-  interrupted_call call = { object, compress, *rws_r.interrupts_suspended };
+  interrupted_call call = { object, path, compress, *rws_r.interrupts_suspended };
   if (Rf_asLogical(suspend) == TRUE)
     *rws_r.interrupts_suspended = 1;
   *noted = 1;
@@ -353,6 +355,18 @@ static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend
   SET_VECTOR_ELT(result, 1, Rf_ScalarLogical(left));
   UNPROTECT(2);
   return result;
+}
+
+static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend)
+{
+  return interrupted(object, NULL, compress, suspend);
+}
+
+/* The same of a write to a file, which can look for an interrupt between
+   the blocks of a vector. */
+static SEXP r_rws_write_interrupted(SEXP object, SEXP path, SEXP compress, SEXP suspend)
+{
+  return interrupted(object, path, compress, suspend);
 }
 
 typedef struct readied_call {
@@ -1160,6 +1174,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
+  { "r_rws_write_interrupted", (DL_FUNC) &r_rws_write_interrupted, 4 },
   { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 3 },
   { "r_rws_written_interrupted", (DL_FUNC) &r_rws_written_interrupted, 4 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },

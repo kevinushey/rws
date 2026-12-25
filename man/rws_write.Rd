@@ -188,8 +188,9 @@ size of a file or raw vector.
 \item \code{"none"} (\code{FALSE}) writes uncompressed data.
 \item \code{"fast"} uses Zstandard, numeric packing and byte shuffling. It
 reuses successful choices on similar blocks and samples vectors
-to find repeated data and transposed matrices. It skips extra
-passes to handle outliers or split blocks.
+to find repeated data and transposed matrices. It looks for
+selections of rows or columns from an earlier matrix. It skips
+extra passes to handle outliers or split blocks.
 \item \code{"balanced"} (\code{TRUE}, the default) also checks whether setting aside
 outliers or splitting a block into smaller ranges can save space. It
 samples numeric blocks to decide when to try storing differences
@@ -201,10 +202,10 @@ rasters, which it can store as 32-bit floats. For an array of such
 floats, it samples whether a later dimension changes less than the
 first, and stores the differences along it if so. It tries grouping
 short numeric vectors in lists of records. It looks for columns
-derived from earlier columns, rows shared by data frames and
-selections of rows or columns from an earlier matrix. On long columns
-it samples values to decide when to try predictions from nearby
-values or earlier columns.
+derived from earlier columns, rows shared by data frames and vectors
+of a linear model that a reader can compute from the rest of it. On
+long columns it samples values to decide when to try predictions from
+nearby values or earlier columns.
 \item \code{"compact"} compares encodings on each numeric block and tries
 additional methods, including linear prediction from earlier columns,
 larger string dictionaries and a more thorough search for repeated data.
@@ -242,6 +243,8 @@ In compact mode, the limit of 40 MiB for writing or reading
 already includes this history. In both modes, derived columns
 and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
+In fast mode, selections can use up to 48 MiB, or 128 MiB when loading
+such a file.
 rws copies this extra history only when other code could change the
 vectors it refers to. A save copies it only for columns written before
 it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
