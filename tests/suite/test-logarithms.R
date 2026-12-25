@@ -108,14 +108,13 @@ test_that("arguments without a logarithm keep every bit of the result", {
     y[!is.finite(y)] <- NA
     expect_lt(logarithm_bytes(list(x, y), "log"), 20000L)
   }
-  expect_true(same_bits(rws_unserialize(rws_serialize(list(x, diff(suppressWarnings(log(x)))), "compact")),
-                        list(x, diff(suppressWarnings(log(x))))))
+  expect_lt(logarithm_bytes(list(x, diff(suppressWarnings(log(x)))), "difference"), 20000L)
 
-  # Every row can differ from what the block says in any of its bits.
-  y <- log(abs(x))
-  y[at] <- readBin(random_raw(8L * length(at)), "double", length(at), endian = "little")
-  bytes <- rws_serialize(list(x, y), "compact")
-  expect_true(same_bits(rws_unserialize(bytes), list(x, y)))
+  # A row can differ from what the block says in any of its bits.
+  at <- sample.int(19999L, 200L)
+  random <- readBin(random_raw(1600L), "double", 200L, endian = "little")
+  expect_lt(logarithm_bytes(list(x, replace(suppressWarnings(log(x)), at, random)), "log"), 20000L)
+  expect_lt(logarithm_bytes(list(x, replace(diff(suppressWarnings(log(x))), at, random)), "difference"), 20000L)
 })
 
 test_that("only logarithms are taken for logarithms", {

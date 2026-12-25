@@ -1640,7 +1640,8 @@ enum { RWS_LOG_NATURAL = 1, RWS_LOG_1P, RWS_LOG_2, RWS_LOG_10 };
 /* The logarithms of 'n' doubles, which can be written over them. They are
    not finite for an argument without one, or that is subnormal. */
 void rws_logarithms(unsigned function, const double* x, double* y, size_t n);
-/* Whether they are here, and now, what they are everywhere. */
+/* Whether they, and the difference of two, are here and now what they are
+   everywhere. */
 bool rws_logarithms_exact(void);
 
 /*

@@ -82,7 +82,7 @@ test_that("a derived column of subnormals is read where they are flushed to zero
 test_that("every fixture is read where arithmetic rounds down", {
   skip_if_not(replays_qr())
   # two are workspaces, and one needs a wrapper
-  others <- c("bindings.rws", "workspace.rws", "wrapper.rws")
+  others <- c("bindings.rws", "workspace.rws", "wrapper.rws", if (!computes_logarithms()) "logarithms.rws")
   files <- setdiff(list.files(file.path("fixtures", "v1"), pattern = "[.]rws$"), others)
   for (file in file.path("fixtures", "v1", files)) {
     bytes <- readBin(file, "raw", file.size(file))

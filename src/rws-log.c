@@ -313,9 +313,11 @@ void rws_logarithms(unsigned function, const double* x, double* y, size_t n)
 }
 
 /*
- * Whether rws_logarithms() gives here, and now, what it gives everywhere:
- * other code can have changed the rounding mode, and a compiler can have
- * been told to compute something else.
+ * Whether rws_logarithms() gives here, and now, what it gives everywhere,
+ * and so does the difference of two of them, which has to be rounded once:
+ * other code can have changed the rounding mode, and a compiler can compute
+ * in more places than a double has, or have been told to compute something
+ * else.
  */
 bool rws_logarithms_exact(void)
 {
@@ -340,6 +342,9 @@ bool rws_logarithms_exact(void)
     { RWS_LOG_10, 0x1.8p+1, 0x1.e8927964fd5fdp-2 },
     { RWS_LOG_10, 0x1.930be0ded288dp-7, -0x1.e8fbfa869fe29p+0 }
   };
+
+  if (!rws_exact_division())
+    return false;
 
   for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
     volatile double x = checks[i].x;
