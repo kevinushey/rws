@@ -400,6 +400,7 @@ test_that("compact enables every size optimization by default", {
     RWS_SHARED_DICTIONARIES = list(sample(rep(noise[1:4096], 4)), sample(rep(noise[1:4096], 4))),
     RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
     RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
+    RWS_QR_LOOKUPS = fixture_qr_lookups()$plain,
     RWS_FIT = fixture_fit()$plain,
     RWS_GLM = fixture_glm()$inverse,
     RWS_PRODUCTS = fixture_products()[c("counts", "loadings", "plain")],
@@ -415,7 +416,7 @@ test_that("compact enables every size optimization by default", {
   if (!replays_qr() || !own_blas())
     cases$RWS_QR <- NULL
   if (!replays_qr())
-    cases$RWS_FIT <- NULL
+    cases[c("RWS_QR_LOOKUPS", "RWS_FIT")] <- NULL
   if (!computes_glm())
     cases$RWS_GLM <- NULL
   if (!qr_roundings()[["twice"]])

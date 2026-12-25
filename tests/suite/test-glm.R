@@ -264,7 +264,7 @@ test_that("balanced and compact modes compute the vectors, unless the switch is 
     records <- glm_records(fit, mode)
     expect_identical(records[c("fitted", "residuals")], c(fitted = 1, residuals = 1))
     bytes <- rws_serialize(fit, mode)
-    expect_true(has_feature(bytes, "column_order"))
+    expect_true(has_feature(bytes, if (any(qr_roundings())) "qr_lookups" else "column_order"))
     expect_true(same_fit(rws_unserialize(bytes), fit))
   }
 
@@ -562,7 +562,7 @@ test_that("a fit of lm() and one of glm() are each written in their own way", {
 
 test_that("a list that only looks like a fit is written as any list is", {
   skip_if_not(computes_glm())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   fit <- with_data(glm_data(), glm(events ~ group + count + price, poisson, d))
   n <- length(fit$y)
   bare <- unclass(fit)
@@ -965,7 +965,9 @@ test_that("the vectors that a QR matrix keeps are taken whatever else has their 
 
 test_that("a QR matrix is replayed where that costs less than the vectors it gives", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  # looked up in the model frame, the columns of a factor cost the replay
+  # so little that it always wins
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   taken <- function(x, mode) glm_records(x, mode)[c("product", "weights")]
   fits <- with_data(glm_data(), list(
     # not on every machine does the replay give the linear predictors of this
@@ -1072,7 +1074,7 @@ test_that("the vectors of a fit do not count for its matrix in another shape", {
 
 test_that("the weights of a fit count for what they take after its linear predictors", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   # with an offset the replay gives the weights only
   fit <- with_data(glm_data(24000L), glm(events ~ group + count, poisson, d, offset = log(exposure)))
   modes <- c("balanced", "compact")
@@ -1095,7 +1097,7 @@ test_that("the weights of a fit count for what they take after its linear predic
 
 test_that("tables found along a QR matrix are not tried along the vectors of its fit", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   fit <- with_data(glm_data(24000L), glm(events ~ group + count, poisson, d, offset = log(exposure)))
   qr <- fit$qr$qr
   set.seed(666)
@@ -1134,7 +1136,9 @@ test_that("a fit whose matrix is not replayed leaves a later one what an earlier
 
 test_that("a fit inside another leaves it what its QR matrix kept", {
   skip_if_not(computes_glm() && own_blas() && replays_qr())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  # The inner matrix is not replayed for its own bytes, which would end what
+  # the outer one kept.
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   fits <- with_data(glm_data(), list(
     outer = glm(late ~ group + count + price, binomial, d),
     # a matrix that goes out as a dictionary anywhere, and one that is
@@ -1159,7 +1163,8 @@ test_that("a fit inside another leaves it what its QR matrix kept", {
 
 test_that("a list keeps its order where the linear predictors are a reference in it", {
   skip_if_not(computes_glm())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  # which puts the QR matrix, and what follows from it, behind the model frame
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   fit <- with_data(glm_data(), glm(cost ~ group + count + price, gaussian, d))
   data <- plain(fit$linear.predictors)
   response <- plain(fit$y)

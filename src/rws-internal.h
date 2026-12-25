@@ -323,6 +323,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(lookup_rows_skipped) \
   X(sorted_rows) \
   X(qr_steps) \
+  X(qr_lookups) \
   X(fit_effects) \
   X(fit_residuals) \
   X(fit_corrections) \
@@ -783,6 +784,7 @@ typedef struct rws_compression_policy {
   rws_search try_matrix_rows;
   bool try_shared_dictionaries;
   bool try_qr;
+  bool try_qr_lookups;
   bool try_fit;
   bool try_glm;
   bool try_masks;
@@ -1070,6 +1072,27 @@ typedef struct rws_glm {
   struct rws_glm* outer;
 } rws_glm;
 
+/* The columns of a fit's model frame that a QR matrix can look the columns
+   of its model matrix up in, while the fit's elements are written: see
+   plan_model() in rws-write.c. */
+#define RWS_QR_FACTORS 32
+/* The most different values of one, whose codes then fit a byte. The
+   indicators of a factor with more would not fit RWS_QR_MAX_COLUMNS. */
+#define RWS_QR_LEVELS 256
+typedef struct rws_model {
+  SEXP list;    /* the fit */
+  SEXP qr;      /* its element that has the matrix */
+  SEXP frame;   /* and the one that has the columns */
+  uint32_t at;  /* where in the fit that is */
+  bool sending; /* the fit is writing that element */
+  size_t rows;
+  size_t codes; /* where its codes start in the writer's 'model_codes': 'rows' for each column */
+  unsigned count;                   /* the columns that went out as they were coded */
+  uint32_t columns[RWS_QR_FACTORS]; /* which of the frame each is */
+  uint32_t levels[RWS_QR_FACTORS];  /* how many different values it has */
+  struct rws_model* outer;
+} rws_model;
+
 typedef struct rws_fit_source {
   SEXP vector;
   uint64_t hash;
@@ -1183,6 +1206,10 @@ typedef struct rws_writer {
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */
   rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
+  rws_model* model;                  /* and that holds a QR matrix after its model frame */
+  uint8_t* model_codes;              /* those of every fit in 'model', outermost first */
+  size_t n_model_codes;
+  size_t model_codes_capacity;
   rws_kept_qr kept_qr;               /* what a reader has kept at this point of the stream */
   rws_kept_qr kept_aside;            /* 'kept_qr', while a trial has its own there */
   rws_table custom;  /* wrapped objects, separate from vectors that can lend their data */
@@ -1281,6 +1308,10 @@ void rws_writer_start_blocks(rws_writer* w);
 /* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
+
+/* The hash of what a vector of doubles, integers, logicals or strings has:
+   see note_fit_source() in rws-write.c. */
+uint64_t rws_fit_hash(SEXP x);
 /* Copy the vectors that find_repeated() still borrows. */
 void rws_snapshot_repeats(rws_writer* w);
 void rws_writer_poll(rws_writer* w);
@@ -1456,13 +1487,22 @@ void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
 
-/* The identity order has end == 0. Each span keeps its internal order. */
+/* The identity order has end == 0. Each span keeps its internal order.
+   'places' has the position of every element instead, if it is not NULL. */
 typedef struct rws_column_order {
   unsigned first, middle, end;
+  const uint8_t* places;
 } rws_column_order;
+
+static inline bool rws_is_reordered(rws_column_order order)
+{
+  return order.end != 0 || order.places != NULL;
+}
 
 static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
 {
+  if (order.places != NULL)
+    return order.places[i];
   if (i >= order.end || i < order.first)
     return i;
   unsigned left = order.middle - order.first;
@@ -1574,6 +1614,14 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
    for each column, as that of a fit to factors does. Says no of one that
    rws_plan_matrix() does not take. */
 bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width);
+
+/* Whether a matrix has the shape of one that is replayed. */
+bool rws_qr_fits(size_t rows, size_t columns);
+/* Number the different values of 'x', 'n' integers, logicals or strings, in
+   the order that it first has them, and put the number of each element in
+   'codes'. Returns how many there are, or zero for more than
+   RWS_QR_LEVELS. */
+size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes);
 
 /* Whether this can be a QR matrix, which rules out most others within a
    few rows. The two below are for a matrix that passed, with no other

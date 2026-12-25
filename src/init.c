@@ -832,7 +832,8 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "single_key_trials", (double) stats.single_key_trials },
     { "scale_trials", (double) stats.scale_trials },
     { "measured_blocks", (double) stats.measured_blocks },
-    { "qr_steps", stats.values[RWS_STAT_qr_steps] }
+    { "qr_steps", stats.values[RWS_STAT_qr_steps] },
+    { "qr_lookups", stats.values[RWS_STAT_qr_lookups] }
   };
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
 }

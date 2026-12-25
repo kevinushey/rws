@@ -936,6 +936,10 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
  * went out with: see rws_writer_before_callback(). A save that runs no R
  * code takes no hash. 'size' bytes at 'data' are about to be written for
  * 'x', and nothing runs before they are.
+ *
+ * The factors that a QR matrix is looked up in are kept as well: see
+ * code_factor(). Of strings those are the pointers, which tell which of
+ * them are the same.
  */
 static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size)
 {
@@ -997,8 +1001,9 @@ static bool write_atomic(
   /* What a fit can have as its response, its weights or its offset. Its
      QR matrix is in the fit: a matrix is not noted, and a fit is not
      replayed from one that went out before it. */
-  bool noted = w->policy.try_fit && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) &&
-               (kind == RWS_REAL || kind == RWS_INT) && n >= FIT_MIN_ROWS;
+  bool noted = (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) && n >= FIT_MIN_ROWS &&
+               ((w->policy.try_fit && (kind == RWS_REAL || kind == RWS_INT)) ||
+                (w->policy.try_qr_lookups && (kind == RWS_INT || kind == RWS_LGL)));
   SEXP shape = NULL;
   if ((layouts || strides || recycles || noted) && size >= RWS_FILTER_MIN_SIZE &&
       (tag & RWS_FLAG_ATTR) && (kind == RWS_REAL || kind == RWS_INT))
@@ -2741,6 +2746,10 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
   bool pin = name != 0;
+  bool noted = w->policy.try_qr_lookups && (tag & RWS_FLAG_SHARED) && elements == x && !ALTREP(x) && n >= FIT_MIN_ROWS;
+  uint64_t before = w->callbacks;
+  if (noted)
+    note_fit_source(w, x, strings, (size_t) n * sizeof(SEXP));
   rws_category(w, RWS_STAT_character);
   if (!w->blocks || !write_string_rows(w, strings, n, tag, name)) {
     uint64_t callbacks = w->callbacks;
@@ -2753,6 +2762,9 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
        code run between them, which can change the ones still to come. */
     rws_cache_strings(&w->histories, strings, (size_t) n, callbacks == w->callbacks ? name : 0, NULL);
   }
+  /* those that came after a callback can be others than it hashed */
+  if (noted && before != w->callbacks)
+    note_fit_source(w, x, strings, 0);
   rws_category(w, RWS_STAT_metadata);
 
   if (tag & RWS_FLAG_ATTR)
@@ -3050,12 +3062,6 @@ static R_xlen_t fit_position(SEXP names, const char* name)
   return -1;
 }
 
-static uint64_t fit_hash(SEXP x)
-{
-  size_t width = TYPEOF(x) == INTSXP ? sizeof(int) : sizeof(double);
-  return rws_hash_bytes(DATAPTR_RO(x), (size_t) XLENGTH(x) * width);
-}
-
 /* Whether a vector with 'hash' that has gone out already went out as
    itself, with what it has now: see note_fit_source(). */
 static bool fit_source_kept(rws_writer* w, SEXP x, uint64_t hash)
@@ -3178,7 +3184,7 @@ static bool fit_unchanged(rws_writer* w, const rws_fit* fit, SEXP x)
   }
 
   return fit->callbacks == w->callbacks ||
-    fit_hash(x) == (x == fit->residuals ? fit->residuals_hash : fit->effects_hash);
+    rws_fit_hash(x) == (x == fit->residuals ? fit->residuals_hash : fit->effects_hash);
 }
 
 /* Room for 'count' more doubles after those of the fits being written. */
@@ -3323,7 +3329,7 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
     SEXP source = fit->parts[part];
     if (source == NULL)
       continue;
-    fit->hashes[part] = fit_hash(source);
+    fit->hashes[part] = rws_fit_hash(source);
     if (!fit_written(w, fit->elements[part]))
       continue;
     if (!fit_source_kept(w, fit->elements[part], fit->hashes[part]))
@@ -3375,9 +3381,9 @@ static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xl
   fit->effects = found & RWS_FIT_HAS_EFFECTS ? effects : NULL;
   fit->residuals = found & RWS_FIT_HAS_RESIDUALS ? residuals : NULL;
   if (fit->effects != NULL)
-    fit->effects_hash = fit_hash(effects);
+    fit->effects_hash = rws_fit_hash(effects);
   if (fit->residuals != NULL)
-    fit->residuals_hash = fit_hash(residuals);
+    fit->residuals_hash = rws_fit_hash(residuals);
   fit->effects_at = at_effects;
   fit->residuals_at = at_residuals;
   fit->scalars = w->n_fit_scalars;
@@ -3454,7 +3460,7 @@ static bool glm_unchanged(rws_writer* w, const rws_glm* fit)
     /* still in the list, which is what holds it */
     if (glm_held(fit, fit->elements[part], source, &fit->places[part]) == NULL)
       return false;
-    if (fit_hash(source) != fit->sent[part])
+    if (rws_fit_hash(source) != fit->sent[part])
       return false;
   }
   return true;
@@ -3934,6 +3940,206 @@ static RWS_NOINLINE bool plan_glm(
   return false;
 }
 
+/* ---- model frames ---- */
+
+/* Whether a QR matrix can look a column of its model matrix up in 'x', which
+   is a column of the model frame: a factor, or strings or logicals, which a
+   model makes one of. A reader gets an ordinary vector for it, with what it
+   has now if it goes out before anything runs, or went out before. */
+static bool is_factor(rws_writer* w, SEXP x, size_t rows)
+{
+  bool categorical = TYPEOF(x) == STRSXP || TYPEOF(x) == LGLSXP || (TYPEOF(x) == INTSXP && Rf_inherits(x, "factor"));
+  return categorical && !ALTREP(x) && (size_t) XLENGTH(x) == rows && !rws_has_class_wrapper(w, x, true) &&
+    (!fit_written(w, x) || fit_source_kept(w, x, rws_fit_hash(x)));
+}
+
+/* Whether a reader in a session with another encoding gets as many
+   different strings for 'x', whose codes are 'codes', as it has here: it
+   can translate a string that has no encoding to one that 'x' has too. */
+static bool strings_stay_apart(SEXP x, const uint8_t* codes)
+{
+  const SEXP* strings = STRING_PTR_RO(x);
+  size_t next = 0;
+  for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+    if (codes[i] != next)
+      continue;
+
+    next++;
+    if (Rf_getCharCE(strings[i]) != CE_NATIVE)
+      continue;
+    for (const char* c = CHAR(strings[i]); *c != '\0'; c++) {
+      if ((unsigned char) *c > 0x7f)
+        return false;
+    }
+  }
+  return true;
+}
+
+/* Column 'at' of the model frame of 'model' has just gone out as 'x', with
+   what it still has: keep its codes for the QR matrix. */
+static void code_factor(rws_writer* w, rws_model* model, R_xlen_t at, SEXP x)
+{
+  if (model->count == RWS_QR_FACTORS)
+    return;
+
+  size_t used = w->n_model_codes, needed = used + model->rows;
+  if (needed > w->model_codes_capacity) {
+    uint8_t* codes = realloc(w->model_codes, needed);
+    if (codes == NULL)
+      rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) needed);
+    w->model_codes = codes;
+    w->model_codes_capacity = needed;
+  }
+
+  uint8_t* codes = w->model_codes + used;
+  size_t levels = rws_code_vector(x, model->rows, codes);
+  if (levels == 0 || (TYPEOF(x) == STRSXP && !strings_stay_apart(x, codes)))
+    return;
+
+  w->n_model_codes = needed;
+  model->columns[model->count] = (uint32_t) at;
+  model->levels[model->count] = (uint32_t) levels;
+  model->count++;
+}
+
+/* Whether element 'at' of a list goes out behind its QR matrix, element
+   'qr', or is that: what 'fit' and 'glm', if they are not NULL, have
+   replayed from it does, and what refers to the data of such a vector. */
+static bool follows_matrix(
+  rws_writer* w,
+  const SEXP* items,
+  R_xlen_t at,
+  R_xlen_t qr,
+  const rws_fit* fit,
+  const rws_glm* glm
+) {
+  if (at == qr || (fit != NULL && (at == fit->effects_at || at == fit->residuals_at)))
+    return true;
+
+  for (unsigned kind = 0; glm != NULL && kind < RWS_GLM_KINDS; kind++) {
+    if (glm->at[kind] == UINT_MAX)
+      continue;
+    SEXP vector = items[glm->at[kind]];
+    if (glm_shares(w, items[at], vector, ALTREP(vector) ? R_altrep_data1(vector) : vector))
+      return true;
+  }
+  return false;
+}
+
+/*
+ * Whether the list 'x' holds a fit with a QR matrix, some of whose model
+ * matrix a reader can look up in the factors of the model frame: then
+ * 'model' has what the two go by. A reader has to have the frame by then,
+ * which R puts behind the matrix, so 'order' is changed to have the matrix
+ * right behind the frame, and then what plan_fit() and plan_glm() have
+ * replayed from it: 'places' has room for the new one. All else keeps its
+ * order. The frame can be rows of a table that is in the call or in the
+ * environment of the terms, and share the response of a glm() fit, all of
+ * which R puts ahead of it.
+ * The elements are found by name, and nothing is asked of the class. Out
+ * of line, to keep it out of the way of every other list.
+ */
+static RWS_NOINLINE bool plan_model(
+  rws_writer* w,
+  SEXP x,
+  const SEXP* items,
+  R_xlen_t n,
+  const rws_fit* fit,
+  const rws_glm* glm,
+  rws_model* model,
+  uint8_t* places,
+  rws_column_order* order
+) {
+  SEXP names = w->handed_over ? NULL : fit_names(x);
+  if (names == NULL)
+    return false;
+
+  /* as plan_fit() turns most lists away */
+  if (w->fit_qr_name == NULL)
+    w->fit_qr_name = PRINTNAME(rws_install_uninterrupted("qr"));
+  const SEXP* strings = STRING_PTR_RO(names);
+  R_xlen_t at_qr = 0;
+  while (at_qr < n && strings[at_qr] != w->fit_qr_name)
+    at_qr++;
+  if (at_qr == n)
+    return false;
+
+  R_xlen_t at_model = fit_position(names, "model");
+  if (at_model < 0 || is_table(x) || rws_has_class_wrapper(w, x, true) || !(rws_qr_exact(false) || rws_qr_exact(true)))
+    return false;
+
+  /* both still to go out, as lists that a reader finds in this one */
+  SEXP qr = items[at_qr], frame = items[at_model];
+  SEXP qr_names = fit_written(w, qr) || rws_has_class_wrapper(w, qr, true) ? NULL : fit_names(qr);
+  R_xlen_t at_matrix = qr_names != NULL ? fit_position(qr_names, "qr") : -1;
+  if (at_matrix < 0 || TYPEOF(frame) != VECSXP || ALTREP(frame) || fit_written(w, frame) ||
+      rws_has_class_wrapper(w, frame, true))
+    return false;
+
+  SEXP matrix = VECTOR_ELT(qr, at_matrix);
+  SEXP dim = TYPEOF(matrix) == REALSXP ? rws_map_attributes(matrix, find_attribute, R_DimSymbol) : NULL;
+  if (!readable_dim(dim) || XLENGTH(dim) != 2 || INTEGER_ELT(dim, 0) < 1 || INTEGER_ELT(dim, 1) < 1)
+    return false;
+  size_t rows = (size_t) INTEGER_ELT(dim, 0), columns = (size_t) INTEGER_ELT(dim, 1);
+  if (!rws_qr_fits(rows, columns))
+    return false;
+
+  /* What the matrix keeps for a glm() fit gives the frame its weights, or
+     nearly, and with the residuals its response, which is in no other
+     element if the fit has no 'y'. A frame that came first would pay for
+     them, which can cost more than a lookup saves. */
+  SEXP column_names = fit_names(frame);
+  if (glm != NULL && column_names != NULL && XLENGTH(frame) > 0 &&
+      ((glm->at[RWS_GLM_WEIGHTS] != UINT_MAX && fit_position(column_names, "(weights)") >= 0) ||
+       (fit_position(names, "y") < 0 && TYPEOF(VECTOR_ELT(frame, 0)) == REALSXP)))
+    return false;
+
+  /* Where the matrix has few different rows, as with nothing but factors in
+     the model, the scales of a glm() fit are as few. A dictionary of those
+     rows then says of the frame what the frame would of the matrix. */
+  SEXP elements = plain_elements(w, matrix);
+  if (glm != NULL && (elements == NULL || rws_few_rows(DATAPTR_RO(elements), rows * columns, rows, sizeof(double))))
+    return false;
+
+  /* the first column is the response */
+  bool any = false;
+  for (R_xlen_t i = 1; i < XLENGTH(frame) && !any; i++)
+    any = is_factor(w, VECTOR_ELT(frame, i), rows);
+  if (!any)
+    return false;
+
+  memset(model, 0, sizeof(*model));
+  model->list = x;
+  model->qr = qr;
+  model->frame = frame;
+  model->at = (uint32_t) at_model;
+  model->rows = rows;
+  model->codes = w->n_model_codes;
+
+  R_xlen_t from = 0, to = 0;
+  while (rws_column_at(*order, from) != at_qr)
+    from++;
+  while (rws_column_at(*order, to) != at_model)
+    to++;
+  if (to < from)
+    return true;
+
+  R_xlen_t next = from;
+  for (int behind = 0; behind < 2; behind++) {
+    for (R_xlen_t i = from; i <= to; i++) {
+      R_xlen_t element = rws_column_at(*order, i);
+      if (follows_matrix(w, items, element, at_qr, fit, glm) == (behind == 1))
+        places[next++] = (uint8_t) element;
+    }
+  }
+  for (R_xlen_t i = 0; i < n; i++) {
+    if (i < from || i > to)
+      places[i] = (uint8_t) rws_column_at(*order, i);
+  }
+  *order = (rws_column_order) { .places = places };
+  return true;
+}
+
 static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
 
 /* 'elements' as for write_atomic() */
@@ -3996,7 +4202,26 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->glm = &glm;
   }
 
-  if (order.end) {
+  /* after those two, whose orders it keeps but for the model frame */
+  rws_model model;
+  uint8_t places[256];
+  bool modelled = !table && w->policy.try_qr_lookups && !w->in_data_table && elements == x && !ALTREP(x) &&
+    tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 2 && n <= 256 &&
+    plan_model(w, x, items, n, fitted ? &fit : NULL, computed ? &glm : NULL, &model, places, &order);
+  if (modelled) {
+    model.outer = w->model;
+    w->model = &model;
+  }
+  /* the model whose frame this list is, if that is where a reader finds it */
+  rws_model* framing = w->model != NULL && w->model->sending && w->model->frame == x && elements == x &&
+    w->filling != NULL && w->filling->list == w->model->list ? w->model : NULL;
+
+  if (order.places != NULL) {
+    w->versions |= RWS_VERSION_QR_LOOKUPS;
+    rws_put_varint(w, RWS_LIST_ORDER_MARKER);
+    rws_put_varint(w, (uint64_t) n);
+    rws_put_bytes(w, order.places, (size_t) n);
+  } else if (order.end) {
     w->versions |= RWS_VERSION_COLUMN_ORDER;
     rws_put_varint(w, RWS_COLUMN_ORDER_MARKER);
     rws_put_varint(w, (uint64_t) n);
@@ -4033,7 +4258,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table;
-    filling.written = order.end ? 0 : pos;
+    filling.written = rws_is_reordered(order) ? 0 : pos;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
     /* By its place as well: the same vector in an earlier one goes out
@@ -4057,7 +4282,16 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
           glm.sending = part;
       }
     }
+    if (modelled)
+      model.sending = i == (R_xlen_t) model.at && items[i] == model.frame;
+    SEXP factor = framing != NULL && i > 0 && is_factor(w, items[i], framing->rows) ? items[i] : NULL;
+    uint64_t callbacks = w->callbacks;
     looked_up = write_value(w, items[i], filling.ids, name);
+    /* Its attributes can run code, as labels that R has yet to make of
+       numbers do. An id then holds it, and what it went out with. */
+    if (factor != NULL &&
+        (callbacks == w->callbacks || (fit_written(w, factor) && fit_source_kept(w, factor, rws_fit_hash(factor)))))
+      code_factor(w, framing, i, factor);
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
@@ -4067,6 +4301,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
   if (computed)
     w->glm = glm.outer;
+  if (modelled) {
+    w->model = model.outer;
+    w->n_model_codes = model.codes;
+  }
 
   if (names != NULL) {
     rws_end_plan(w->histories.derived);
