@@ -949,8 +949,9 @@ serializer or handling an interrupt, the writer copies any candidates it
 still borrows. It can then compare against their original bytes even if
 the callback changes a vector. It also copies the keys of derived
 columns and of row maps at that point, having left them in their vectors
-until then. All modes finish copying any blocks still waiting on the
-original data.
+until then. For a character vector that is a copy of its pointers, as
+both sides hold every string of a stream to its end. All modes finish
+copying any blocks still waiting on the original data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible

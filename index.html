@@ -256,37 +256,37 @@
 <tbody>
 <tr>
 <td align="left"><code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code></td>
-<td align="right">9.623 s</td>
-<td align="right">1.311 s</td>
+<td align="right">10.324 s</td>
+<td align="right">1.362 s</td>
 <td align="right">100.12 MB</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "none")</code></td>
-<td align="right">0.046 s</td>
-<td align="right">0.041 s</td>
+<td align="right">0.059 s</td>
+<td align="right">0.043 s</td>
 <td align="right">172.78 MB</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "fast")</code></td>
-<td align="right">0.147 s</td>
-<td align="right">0.073 s</td>
+<td align="right">0.149 s</td>
+<td align="right">0.076 s</td>
 <td align="right">65.12 MB</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "balanced")</code></td>
-<td align="right">0.289 s</td>
+<td align="right">0.284 s</td>
 <td align="right">0.051 s</td>
-<td align="right">6.00 MB</td>
+<td align="right">4.16 MB</td>
 </tr>
 <tr>
 <td align="left"><code>rws_save(compress = "compact")</code></td>
-<td align="right">1.021 s</td>
-<td align="right">0.209 s</td>
-<td align="right">2.67 MB</td>
+<td align="right">0.977 s</td>
+<td align="right">0.147 s</td>
+<td align="right">2.11 MB</td>
 </tr>
 </tbody>
 </table>
-<p>By default, <code>rws</code> saved this workspace 33x faster than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code>, loaded it 26x faster, and wrote a file 17x smaller. With <code>compress = "compact"</code>, the file was 38x smaller.</p>
+<p>By default, <code>rws</code> saved this workspace 36x faster than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code>, loaded it 27x faster, and wrote a file 24x smaller. With <code>compress = "compact"</code>, the file was 48x smaller.</p>
 <p>The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full benchmark</a> covers more workspaces, and also compares <code>rws</code> with <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <a href="https://cran.r-project.org/package=qs2" class="external-link">qs2</a>.</p>
 <p>These results were produced with:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
