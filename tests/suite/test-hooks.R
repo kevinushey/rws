@@ -213,23 +213,24 @@ test_that("a vector that a hook gives for two objects is not modified through on
   expect_identical(car(cell), c(1, 2))
 })
 
-test_that("a hook can provide the wrapper of an object that it declines", {
+test_that("a wrapper that the hook installs breaks no cycle that is being written", {
   old <- options(rws = NULL)
   on.exit(options(old))
-  wrappers <- list(late = list(wrap = function(x) "packed", unwrap = function(x) "unpacked"))
-  ptr <- new_extptr(NULL, NULL)
-  class(ptr) <- "late"
+  late <- list(wrap = function(x) "packed", unwrap = function(x) "unpacked")
+  other <- list(other = late)
 
   hook <- function(x) {
-    options(rws = list(wrappers = wrappers))
+    if (identical(x, parent))
+      options(rws = list(wrappers = list(late = late)))
     NULL
   }
 
-  # the last has the class looked up before there is a wrapper for it
-  for (x in list(list(ptr), list(new.env(), ptr), list(structure(list(new.env()), class = "late"), ptr))) {
-    options(rws = NULL)
-    bytes <- write_hooked(x, hook)[[1L]]
-    expect_identical(read_hooked(bytes, stop)[[length(x)]], "unpacked")
+  # whether the write starts with wrappers or without any
+  for (start in list(NULL, list(wrappers = other))) {
+    options(rws = start)
+    out <- read_hooked(write_hooked(child, hook)[[1L]], stop)
+    expect_true(is.environment(out))
+    expect_identical(parent.env(out)$child, out)
   }
 })
 
@@ -238,6 +239,9 @@ test_that("damage is not taken for what a hook gave", {
   stream <- without_digest(write_hooked(list(e, as.function(alist(NULL), envir = globalenv())), function(x) "a")[[1L]])
   global <- length(stream) - 1L
   # before R 4.0 every closure can be shared, and has a marker after its parts
+  parent <- new.env()
+  child <- structure(new.env(parent = parent), class = "late")
+  parent$child <- child
   if (stream[global] == as.raw(0x00))
     global <- global - 1L
   expect_identical(stream[global], as.raw(0x03))

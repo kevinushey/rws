@@ -254,7 +254,9 @@ SEXP copy_around(SEXP object, SEXP shared)
 
 A hook can run R code, and can read or write other objects with rws, so
 it can write the environment that it names to a file of its own. The hook
-comes before any wrapper for the object's class. It isn't asked about
+comes before any wrapper for the object's class. Install wrappers and
+load the packages that have them before the write: the write may not use
+one that its hook makes available. The hook isn't asked about
 environments that rws writes symbolically: the global, base and empty
 environments, namespaces, attached packages, and in `rws_save()` the
 environment being saved.
