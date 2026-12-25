@@ -3930,4 +3930,7 @@ void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const doub
   }
   uint64_t hash = rws_hash_bytes(data, n * sizeof(double));
   rws_put_bytes(w, &hash, sizeof(hash));
+
+  /* as in rws_write_glm() */
+  rws_writer_progress(w, n * sizeof(double));
 }
