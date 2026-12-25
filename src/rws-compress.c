@@ -1901,6 +1901,8 @@ static void try_local_filters(block_search* search)
   /* The digits alone take more than two bits per value where the values
      have use for a scale each. */
   if (w->policy.try_scales && width == 8 && !plan && !search->have_alternative && best_size(search) > n / 32) {
+    if (stats != NULL)
+      stats->scale_trials++;
     uint8_t* dest = candidate_buffer(search);
     size_t size = rws_encode_scales(space, data, n, dest);
     consider_filter(search, dest, size, RWS_FILTER_SCALES8, trial);

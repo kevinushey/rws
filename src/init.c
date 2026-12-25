@@ -815,6 +815,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
     { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
     { "single_key_trials", (double) stats.single_key_trials },
+    { "scale_trials", (double) stats.scale_trials },
     { "measured_blocks", (double) stats.measured_blocks },
     { "qr_steps", stats.values[RWS_STAT_qr_steps] }
   };

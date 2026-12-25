@@ -124,8 +124,9 @@ static inline bool clock_code(int32_t x)
 }
 
 /* Whether the values can be clock times, some of them past the first
-   hours. Below 100 a value is its own number of minutes, and rws-predict.c
-   tries the same differences. Small counts, codes and flags all are. */
+   hours. Small counts, codes and flags are all below 100, where a value is
+   its own number of minutes, and rws-predict.c tries the differences of two
+   such columns. That of one and a column with hours is not tried. */
 static bool clock_column(const int32_t* data, size_t count)
 {
   bool hours = false;

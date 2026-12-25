@@ -127,6 +127,22 @@ test_that("scale sampling and exception limits are inclusive", {
   }
 })
 
+test_that("a block of at most two bits for each double is not tried for scales", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  scope_compression_test(RWS_SCALES = 1)
+  set.seed(1)
+  # Mostly zeros, which have any scale, and a trial would lose either way.
+  n <- 32768L
+  for (share in c(0.1, 0.01)) {
+    x <- ifelse(runif(n) < share, runif(n), 0)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(written_blocks(bytes)$written[2] > n / 4, share == 0.1)
+    expect_identical(compact_trials(x)[["scale_trials"]], if (share == 0.1) 1 else 0)
+    expect_false(has_feature(bytes, "scales"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("digit offsets span the full unsigned 32-bit range", {
   skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
   scope_compression_test()

@@ -1354,7 +1354,7 @@ static double sample_bits(rws_contexts* h, const sample* s, const plan* p, int p
 {
   struct tally* t = h->tally;
   const uint32_t* symbols = s->data + s->m;
-  tally_level* at[RWS_CONTEXT_LEVELS];
+  tally_level* at[RWS_CONTEXT_LEVELS] = { NULL }; /* for gcc, as in choose() */
   for (unsigned j = 0; j < p->levels; j++)
     at[j] = &t->levels[t->chosen[j]];
   if (pick < 0)
@@ -2633,7 +2633,7 @@ void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsign
 
   plan p = { levels, { 0 }, model, n, distinct, 0, VALUES, 0 };
   coding k = coding_of(&p, model);
-  unsigned keys[RWS_CONTEXT_LEVELS];
+  unsigned keys[RWS_CONTEXT_LEVELS] = { 0 };
   for (unsigned j = 0; j < levels; j++) {
     keys[j] = j + 1;
     k.ids[j] = ids[j];

@@ -105,7 +105,9 @@ test_that("no block of a column is measured twice, and few of one that codes wel
   # Each column has eight blocks, or as many of a dictionary's indices. The
   # others measured are one of a column's distinct numbers, and the first of
   # the bytes it is coded to.
-  measured <- function(x) compact_trials(data.frame(group, x))[["measured_blocks"]]
+  measured <- function(x) {
+    compact_trials(data.frame(group, x, stringsAsFactors = FALSE))[["measured_blocks"]]
+  }
   labels <- function(x) paste0("label", x)
   for (x in list(value, misleading)) {
     expect_identical(measured(x), 10 + 10)

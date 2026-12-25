@@ -360,6 +360,7 @@ typedef struct rws_diagnostics {
   size_t decimal_conversions;
   size_t context_allowance;
   size_t single_key_trials;
+  size_t scale_trials;
   size_t measured_blocks; /* and not written */
 } rws_diagnostics;
 

@@ -51,7 +51,10 @@ restoring bindings and need no switches.
   contributes zero. A missing target stays missing. There is no date,
   time zone or midnight adjustment. A block or a key needs a value of at
   least 100. Below that the mapping changes nothing, and
-  [prediction](prediction.md) tries the same differences. The difference
+  [prediction](prediction.md) tries the same differences where neither key
+  has such a value. Where only one does, as 130 less 30 for an hour, the
+  difference is not tried: most columns that stay below 100 are counts,
+  codes or flags, and would take the place of a key. The difference
   of two columns is tried only if it comes close to the target on 24 of
   128 sampled rows, within an eighth of the gap to a distant row.
 * **Derived columns** (`RWS_DERIVED`) use full-precision earlier numeric
