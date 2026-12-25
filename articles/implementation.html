@@ -657,9 +657,10 @@ storage so a callback cannot change or release their data. Spans still
 borrowed at commit are copied directly into the result.</p>
 <p>When it compresses, the writer checks for an interrupt once 16 MiB
 have gone through it since its last check, but it can put a check off
-until it is done with the vector it is writing and its histories. An
-uncompressed write does not check. A check reads the flags in which R
-records an interrupt. It does not run R’s event handlers first, as
+until it is done with the vector it is writing and its histories, as it
+does whenever later vectors can refer to this one. An uncompressed write
+does not check. A check reads the flags in which R records an interrupt.
+It does not run R’s event handlers first, as
 <code>R_CheckUserInterrupt()</code> does: they can run R code, and every
 check would then be a callback that copies what is borrowed so far. A
 check is a callback only when it finds an interrupt, since R code that
@@ -959,8 +960,9 @@ consecutive groups of rows, or predict a quotient or remainder from a
 column of whole numbers.</p>
 <p>Both modes keep a separate history of earlier columns for derived
 values and selections, which can increase memory use on both write and
-read. Compact mode can also try Zstandard level 6 on text and
-metadata.</p>
+read. Fast mode keeps it only for selections from a matrix, and starts
+it at the first matrix that could be a source. Compact mode can also try
+Zstandard level 6 on text and metadata.</p>
 <p>For the level 6 trials, a block must contain at least 4 KiB of text
 or metadata. Atomic vector data can occupy at most a quarter of the
 block. Compact mode can use up to 2 MiB of preceding eligible blocks as
@@ -1055,17 +1057,17 @@ count. The reader transposes the stored data in tiles directly into the
 new vector. If a stream uses only transposed references, the reader
 needs copies only of integer and double payloads with attributes. Set
 <code>RWS_TRANSPOSE=0</code> to skip this search.</p>
-<p>In balanced and compact modes, an integer or double matrix can also
-be a selection of the rows of an earlier matrix with the same number of
-columns, or of the columns of one with the same number of rows. The
-writer looks for such a matrix among the keys of row maps, newest first.
-It hashes the first element of every row, or the first eight of every
-column. Only where the candidate has each of those does it hash and
-match whole lines, for at most four candidates. It verifies every byte,
-and writes the slot and a bitmap or the number of each line only if they
-take less space than the matrix’s ordinary blocks. The reader copies the
-lines into a new vector, which enters the histories as a literal on both
-sides. Set <code>RWS_MATRIX_SELECTIONS=0</code> to skip this search.</p>
+<p>An integer or double matrix can also be a selection of the rows of an
+earlier matrix with the same number of columns, or of the columns of one
+with the same number of rows. The writer looks for such a matrix among
+the keys of row maps, newest first. It hashes the first element of every
+row, or the first eight of every column. Only where the candidate has
+each of those does it hash and match whole lines, for at most four
+candidates. It verifies every byte, and writes the slot and a bitmap or
+the number of each line only if they take less space than the matrix’s
+ordinary blocks. The reader copies the lines into a new vector, which
+enters the histories as a literal on both sides. Set
+<code>RWS_MATRIX_SELECTIONS=0</code> to skip this search.</p>
 <p>In compact mode, a double matrix of at least 1,024 rows can be the
 product of an earlier matrix with as many rows, among the same keys, and
 a factor: another key, or a vector that the list of the matrix wrote

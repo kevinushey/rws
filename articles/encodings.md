@@ -44,8 +44,9 @@ is an environment variable read when a write starts. Setting it to `0`
 disables the encoding in every mode. Setting it to `1` enables an opt-in
 encoding. In balanced mode it can also skip the sample, with the
 exceptions below. Fast mode honors `0` for `RWS_STRING_DELTAS`,
-`RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`. It never switches to full
-hashes. The last column gives the header bits set by each encoding.
+`RWS_DEDUP_PAYLOADS`, `RWS_TRANSPOSE` and `RWS_MATRIX_SELECTIONS`. It
+never switches to full hashes. The last column gives the header bits set
+by each encoding.
 
 | Encoding | Fast | Balanced | Compact | Switch | Bit |
 |:---|:--:|:--:|:--:|:---|---:|
@@ -98,15 +99,15 @@ hashes. The last column gives the header bits set by each encoding.
 | **Whole vectors** |  |  |  |  |  |
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
-| Matrix selections | — | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
+| Matrix selections | yes | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix products | — | opt-in | yes | `RWS_PRODUCTS` | 31, 53 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
-| Replayed fit vectors | — | opt-in | yes | `RWS_FIT` | 49, 51, 57 |
-| Computed vectors of glm fits | — | opt-in | yes | `RWS_GLM` | 49, 52 |
+| Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51, 57 |
+| Computed vectors of glm fits | — | yes | yes | `RWS_GLM` | 49, 52 |
 
 A few switches depend on others.
 
@@ -128,7 +129,6 @@ A few switches depend on others.
   they are. The fitted values and the residuals need the list of the fit
   in another order, which `RWS_GLM=0` keeps as it is.
   `RWS_COLUMN_ORDER=0` is for the columns of data frames, and does not.
-  Balanced mode computes all four with `RWS_GLM=1`.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
   `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
@@ -629,11 +629,11 @@ and the writer puts them ahead of the two vectors, as it moves the
 columns of a data frame (bit 49). The reader runs the steps again and
 checks a hash of each vector. On the flight analysis in the benchmark,
 the four vectors of its two linear models were most of what compact mode
-had left: the file went from 8.1 MB to 2.7 MB. BLAS libraries sum in
-different orders, which changes the last digits of the scalars, so the
-writer reads each scalar off the element that its step left. The few
-rows that a library rounds differently from the rest are stored as
-corrections (bit 57)
+had left: the file went from 8.1 MB to 2.7 MB, and that of balanced mode
+from 11.5 MB to 6.0 MB. BLAS libraries sum in different orders, which
+changes the last digits of the scalars, so the writer reads each scalar
+off the element that its step left. The few rows that a library rounds
+differently from the rest are stored as corrections (bit 57)
 ([fit-replay.md](https://github.com/kevinushey/rws/blob/main/tools/fit-replay.md)).
 
 **Computed vectors of glm fits** store four vectors of a

@@ -556,20 +556,21 @@ into the result.
 
 When it compresses, the writer checks for an interrupt once 16 MiB have
 gone through it since its last check, but it can put a check off until
-it is done with the vector it is writing and its histories. An
-uncompressed write does not check. A check reads the flags in which R
-records an interrupt. It does not run R’s event handlers first, as
-`R_CheckUserInterrupt()` does: they can run R code, and every check
-would then be a callback that copies what is borrowed so far. A check is
-a callback only when it finds an interrupt, since R code that handles
-one can resume the write. R itself takes an interrupt when a garbage
-collection ends, which any allocation can bring about. So the writer has
-R leave interrupts alone while it allocates, both to get ready for a
-callback and between callbacks, where it can have borrowed data or
-objects it has yet to hold. Ctrl-C in a terminal sets those flags, and
-so do RStudio and Positron, from outside R’s event loop. A check misses
-an interrupt that only an event handler records, as Rgui does for its
-Stop button, and the time limits of
+it is done with the vector it is writing and its histories, as it does
+whenever later vectors can refer to this one. An uncompressed write does
+not check. A check reads the flags in which R records an interrupt. It
+does not run R’s event handlers first, as `R_CheckUserInterrupt()` does:
+they can run R code, and every check would then be a callback that
+copies what is borrowed so far. A check is a callback only when it finds
+an interrupt, since R code that handles one can resume the write. R
+itself takes an interrupt when a garbage collection ends, which any
+allocation can bring about. So the writer has R leave interrupts alone
+while it allocates, both to get ready for a callback and between
+callbacks, where it can have borrowed data or objects it has yet to
+hold. Ctrl-C in a terminal sets those flags, and so do RStudio and
+Positron, from outside R’s event loop. A check misses an interrupt that
+only an event handler records, as Rgui does for its Stop button, and the
+time limits of
 [`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html). The reader
 still calls `R_CheckUserInterrupt()`.
 
@@ -879,7 +880,9 @@ remainder from a column of whole numbers.
 
 Both modes keep a separate history of earlier columns for derived values
 and selections, which can increase memory use on both write and read.
-Compact mode can also try Zstandard level 6 on text and metadata.
+Fast mode keeps it only for selections from a matrix, and starts it at
+the first matrix that could be a source. Compact mode can also try
+Zstandard level 6 on text and metadata.
 
 For the level 6 trials, a block must contain at least 4 KiB of text or
 metadata. Atomic vector data can occupy at most a quarter of the block.
@@ -981,17 +984,17 @@ new vector. If a stream uses only transposed references, the reader
 needs copies only of integer and double payloads with attributes. Set
 `RWS_TRANSPOSE=0` to skip this search.
 
-In balanced and compact modes, an integer or double matrix can also be a
-selection of the rows of an earlier matrix with the same number of
-columns, or of the columns of one with the same number of rows. The
-writer looks for such a matrix among the keys of row maps, newest first.
-It hashes the first element of every row, or the first eight of every
-column. Only where the candidate has each of those does it hash and
-match whole lines, for at most four candidates. It verifies every byte,
-and writes the slot and a bitmap or the number of each line only if they
-take less space than the matrix’s ordinary blocks. The reader copies the
-lines into a new vector, which enters the histories as a literal on both
-sides. Set `RWS_MATRIX_SELECTIONS=0` to skip this search.
+An integer or double matrix can also be a selection of the rows of an
+earlier matrix with the same number of columns, or of the columns of one
+with the same number of rows. The writer looks for such a matrix among
+the keys of row maps, newest first. It hashes the first element of every
+row, or the first eight of every column. Only where the candidate has
+each of those does it hash and match whole lines, for at most four
+candidates. It verifies every byte, and writes the slot and a bitmap or
+the number of each line only if they take less space than the matrix’s
+ordinary blocks. The reader copies the lines into a new vector, which
+enters the histories as a literal on both sides. Set
+`RWS_MATRIX_SELECTIONS=0` to skip this search.
 
 In compact mode, a double matrix of at least 1,024 rows can be the
 product of an earlier matrix with as many rows, among the same keys, and

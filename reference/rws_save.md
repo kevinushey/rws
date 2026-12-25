@@ -390,7 +390,8 @@ of a file or raw vector.
 
 - `"fast"` uses Zstandard, numeric packing and byte shuffling. It reuses
   successful choices on similar blocks and samples vectors to find
-  repeated data and transposed matrices. It skips extra passes to handle
+  repeated data and transposed matrices. It looks for selections of rows
+  or columns from an earlier matrix. It skips extra passes to handle
   outliers or split blocks.
 
 - `"balanced"` (`TRUE`, the default) also checks whether setting aside
@@ -404,10 +405,10 @@ of a file or raw vector.
   floats, it samples whether a later dimension changes less than the
   first, and stores the differences along it if so. It tries grouping
   short numeric vectors in lists of records. It looks for columns
-  derived from earlier columns, rows shared by data frames and
-  selections of rows or columns from an earlier matrix. On long columns
-  it samples values to decide when to try predictions from nearby values
-  or earlier columns.
+  derived from earlier columns, rows shared by data frames and vectors
+  of a linear model that a reader can compute from the rest of it. On
+  long columns it samples values to decide when to try predictions from
+  nearby values or earlier columns.
 
 - `"compact"` compares encodings on each numeric block and tries
   additional methods, including linear prediction from earlier columns,
@@ -445,9 +446,10 @@ column history when writing and 20 MiB when reading. In compact mode,
 the limit of 40 MiB for writing or reading already includes this
 history. In both modes, derived columns and selections can use another
 72 MiB, or up to 152 MiB when loading a file that refers beyond the
-first 24 MiB of a vector. rws copies this extra history only when other
-code could change the vectors it refers to. A save copies it only for
-columns written before it runs other code, such as a
+first 24 MiB of a vector. In fast mode, selections can use up to 48 MiB,
+or 128 MiB when loading such a file. rws copies this extra history only
+when other code could change the vectors it refers to. A save copies it
+only for columns written before it runs other code, such as a
 [wrapper](https://kevinushey.github.io/rws/reference/rws_wrappers.md) or
 R's own serialization of a compiled function. A load copies it only from
 where it first gives something it has read to other code, such as an

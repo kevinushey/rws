@@ -674,11 +674,10 @@ whole model. Given what the reader can work out, how much is left to
 write down?
 
 **Computed vectors of glm fits** (`RWS_GLM`) ask it of the rest of the
-model, in compact mode. A fit from
-[`glm()`](https://rdrr.io/r/stats/glm.html) keeps four vectors with a
-number for every row of the data: the linear predictors, the fitted
-values, the residuals and the weights. Each is a long fraction, and each
-follows from something else in the fit.
+model. A fit from [`glm()`](https://rdrr.io/r/stats/glm.html) keeps four
+vectors with a number for every row of the data: the linear predictors,
+the fitted values, the residuals and the weights. Each is a long
+fraction, and each follows from something else in the fit.
 
     linear predictor = 0.25 + 0.1 × visits - 0.02 × price
     fitted value     = exp(linear predictor) / (1 + exp(linear predictor))

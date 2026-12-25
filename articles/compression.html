@@ -95,15 +95,15 @@ off.</td>
 <tr class="even">
 <td><code>"fast"</code></td>
 <td>You save frequently and still want small files. rws reuses decisions
-on similar blocks and looks for repeated vectors and transposed
-matrices.</td>
+on similar blocks and looks for repeated vectors, transposed matrices
+and selections from earlier matrices.</td>
 </tr>
 <tr class="odd">
 <td>
 <code>"balanced"</code> or <code>TRUE</code> (default)</td>
 <td>You want a balance of time and size. rws also looks for derived
-columns, shared rows, matrix selections, small integer differences and
-common scales in doubles.</td>
+columns, shared rows, model results that it can compute again, small
+integer differences and common scales in doubles.</td>
 </tr>
 <tr class="even">
 <td><code>"compact"</code></td>
@@ -122,16 +122,17 @@ share keys in similar order. For example, if you save a table and a
 subset of its rows together, rws can store the small steps between
 successive string IDs in the subset.</p>
 <p>When a workspace holds both an integer or double matrix and its
-transpose, all three compressed modes can store the data once. The
-restored matrices keep their own dimensions and labels. Reading these
-files can require extra memory to retain the earlier data.</p>
+transpose, all three compressed modes can store the data once. They can
+also store a matrix made of rows or columns of an earlier one, such as a
+training set, as a selection from it. The restored matrices keep their
+own dimensions and labels. Reading these files can require extra memory
+to retain the earlier data.</p>
 <p>When you save a data frame followed by a filtered or sorted copy,
 balanced and compact modes can store one selection for several matching
-integer or double columns. They also look for subsets of the rows or
-columns of an earlier matrix and for columns computed from earlier ones,
-such as the difference between two measurements. The reader restores
-separate vectors. These searches can use more time and memory even when
-the tables or matrices turn out to be unrelated.</p>
+integer or double columns. They also look for columns computed from
+earlier ones, such as the difference between two measurements. The
+reader restores separate vectors. These searches can use more time and
+memory even when the tables turn out to be unrelated.</p>
 <p>If several measurements are missing on the same rows, compact mode
 can use an earlier column’s missing positions to restore later columns.
 It compares the cost of storing just the remaining values and a
@@ -278,17 +279,16 @@ often does for a factor with many levels. Interrupting the save also
 ends the search. Set the environment variable <code>RWS_QR=0</code> to
 skip it.</p>
 <p>A fit of <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> also keeps its effects and residuals,
-which R computed from the response and the QR matrix. Compact mode can
-store the scalars of that computation, one for each coefficient, and
-compute the two vectors again when reading. The writer finds the scalars
-from the vectors themselves, so this works whichever BLAS library R used
-for the fit. Set <code>RWS_FIT=0</code> to skip it, or
-<code>RWS_FIT=1</code> to have balanced mode do the same.</p>
-<p>Compact mode stores four vectors of a <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit the same
+which R computed from the response and the QR matrix. Balanced and
+compact modes can store the scalars of that computation, one for each
+coefficient, and compute the two vectors again when reading. The writer
+finds the scalars from the vectors themselves, so this works whichever
+BLAS library R used for the fit. Set <code>RWS_FIT=0</code> to skip
+it.</p>
+<p>Both modes store four vectors of a <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code> fit the same
 way: the linear predictors, the weights, the fitted values and the
 residuals are computed again on load from the rest of the fit. Set
-<code>RWS_GLM=0</code> to store them as they are, or
-<code>RWS_GLM=1</code> to compute them in balanced mode too.</p>
+<code>RWS_GLM=0</code> to store them as they are.</p>
 <p>The scores of a principal component analysis are computed from the
 data in the same sense. Compact mode can store the <code>x</code> of a
 <code><a href="https://rdrr.io/r/stats/prcomp.html" class="external-link">prcomp()</a></code> fit, or the <code>scores</code> of a
