@@ -89,6 +89,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
+| Character row maps | — | yes | yes | `RWS_STRING_ROW_MAPS` | 58 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
 | Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | Column order | — | — | sampled | `RWS_COLUMN_ORDER` | 49 |
@@ -130,6 +131,8 @@ A few switches depend on others.
   the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
   blocks of under two bits per element, which balanced mode otherwise
   skips.
+- `RWS_ROW_MAPS=0` also turns off character row maps, which use the rows
+  that the numeric columns of a table found.
 - `RWS_SHARED_DICTIONARIES=0` disables just sharing. Setting it to `1`
   keeps the one-column eligibility checks and the sample of 32 distinct
   values used to estimate overlap.
@@ -393,6 +396,8 @@ flight tables of issue
 [#272](https://github.com/kevinushey/rws/issues/272), row maps took the
 file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 ([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md)).
+**Character row maps** let character columns use the rows that the
+numeric columns of the same table found, at a few bytes for each column.
 
 **Column contexts** code a column of a data frame from what the columns
 before it, and the row before, make likely: a unit that usually follows
@@ -430,8 +435,9 @@ and `RWS_FIT=0` and `RWS_GLM=0` keep the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
-24 MiB for derived columns and 48 MiB for row maps, which matrix
-selections share. A column counts no more than 24 MiB against either of
+24 MiB for derived columns, 48 MiB for row maps, which matrix
+selections share, and 48 MiB of pointers to strings for character row
+maps. A column counts no more than 24 MiB against either of
 the last two, but keeps up to 64 MiB of itself for what follows from
 it. A file that uses more than a column's first 24 MiB sets bit 31.
 Derived columns can also use another 24 MiB of columns written through

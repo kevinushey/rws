@@ -732,6 +732,7 @@ static SEXP read_copies_body(void* data)
   if (h != NULL) {
     call->held += count_lent(h->keys, h->kept, lenders, taken);
     call->held += count_lent(h->mapped, h->mapped_kept, lenders, taken);
+    call->held += count_lent(h->strings, h->strings_kept, lenders, taken);
   }
   call->held += count_unconverted(&r->histories.lookup, lenders, taken);
 

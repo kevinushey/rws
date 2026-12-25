@@ -180,7 +180,11 @@ static R_altrep_class_t changing_when_written_class;
 
 static SEXP changing_when_written_serialized_state(SEXP x)
 {
-  REAL(R_altrep_data1(x))[99] = REAL(R_altrep_data2(x))[0];
+  SEXP value = R_altrep_data1(x), to = R_altrep_data2(x);
+  if (TYPEOF(value) == STRSXP)
+    SET_STRING_ELT(value, 99, STRING_ELT(to, 0));
+  else
+    REAL(value)[99] = REAL(to)[0];
 
   return Rf_ScalarInteger(0);
 }
@@ -202,10 +206,10 @@ static void init_changing_when_written_class(DllInfo* dll)
 
 static SEXP changing_when_written(SEXP value, SEXP to)
 {
-  if (TYPEOF(value) != REALSXP || XLENGTH(value) < 100)
-    Rf_error("'value' must be at least 100 doubles");
-  if (TYPEOF(to) != REALSXP || XLENGTH(to) != 1)
-    Rf_error("'to' must be a number");
+  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 100)
+    Rf_error("'value' must be at least 100 doubles or strings");
+  if (TYPEOF(to) != TYPEOF(value) || XLENGTH(to) != 1)
+    Rf_error("'to' must be an element for 'value'");
 
   return R_new_altrep(changing_when_written_class, value, to);
 }

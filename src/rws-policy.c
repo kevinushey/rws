@@ -77,6 +77,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_group_lookup = policy.try_predict == RWS_FULL && try_method(mode, "RWS_GROUP_LOOKUP");
   policy.try_linear = try_method(mode, "RWS_LINEAR");
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
+  policy.try_string_rows = policy.try_row_maps && enabled("RWS_STRING_ROW_MAPS");
   policy.try_selections = enabled("RWS_MATRIX_SELECTIONS");
   /* Compact mode alone: a load computes the product again, which took
      most of what the rest of the handwritten digits took to load, and

@@ -189,7 +189,8 @@ leave first until the 24 keys take at most 48 MiB. The writer keeps them
 whenever it tries the layout, and the reader only for a stream with bit
 43. A vector written as a [payload reference](payloads.md) enters the
 history as well, and dictionary indices enter in the pieces that a
-reader has them in.
+reader has them in. A character column written through a
+[row map](row-maps.md#character-columns) has no indices, so it does not.
 
 ## What the writer tries
 

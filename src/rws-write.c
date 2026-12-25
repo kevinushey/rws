@@ -2659,19 +2659,76 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   return true;
 }
 
+/* About what a column of strings that the stream has already takes, from
+   the rows three quarters of the way down and those before them. */
+static size_t known_strings_cost(rws_writer* w, const SEXP* strings, R_xlen_t n)
+{
+  R_xlen_t rows = n < 2 * (R_xlen_t) RWS_INDEX_PIECE ? n : 2 * (R_xlen_t) RWS_INDEX_PIECE;
+  R_xlen_t start = n - rows < n / 4 * 3 - rows / 2 ? n - rows : n / 4 * 3 - rows / 2;
+  digits_column c = { .strings = strings + (start > 0 ? start : 0), .n = rows };
+  c.ids = rws_writer_plan(w, 2 * (size_t) rows * sizeof(uint32_t));
+  c.first = c.ids + rows;
+
+  rws_table* table = &w->dictionary;
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+  for (R_xlen_t i = 0; i < rows; i++) {
+    bool added;
+    uint32_t* id = rws_table_insert(table, c.strings[i], &added);
+    if (added) {
+      *id = c.distinct++;
+      c.first[*id] = (uint32_t) i;
+    }
+    c.ids[i] = *id;
+  }
+  return (size_t) ((uint64_t) repeat_cost(w, &c) * (uint64_t) n / (uint64_t) rows);
+}
+
+/*
+ * A column that has the rows of an earlier one, by the map that the numeric
+ * columns of its table found: see rws_plan_rows(). It takes no part in that
+ * search, so a table without a map pays nothing here.
+ *
+ * Next to a map that some column pays for, this one is a few bytes, which is
+ * less than its strings take in any other way. Otherwise it has to pay for
+ * the map itself.
+ */
+static bool write_string_rows(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, uintptr_t name)
+{
+  unsigned slot;
+  if (!name || !w->policy.try_string_rows || !rws_find_string_rows(w, name, strings, (size_t) n, &slot))
+    return false;
+  if (!rws_map_is_paid(w) && rws_map_cost(w) >= known_strings_cost(w, strings, n))
+    return false;
+
+  /* the map is of the strings as they were compared */
+  w->defer_poll = true;
+  rws_put_u8(w, tag);
+  rws_write_string_rows(w, slot, (size_t) n);
+  resume_polling(w);
+  return true;
+}
+
 /* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, bool pin, bool column)
+static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, uintptr_t name, bool column)
 {
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
   R_xlen_t n = XLENGTH(elements);
   const SEXP* strings = STRING_PTR_RO(elements);
+  bool pin = name != 0;
   rws_category(w, RWS_STAT_character);
-  if (!w->blocks || (!write_digits(w, strings, n, tag, pin, column) && !write_dictionary(w, strings, n, tag, column) &&
-                     !write_dates(w, strings, n, tag, pin) &&
-                     !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
-    write_strings(w, strings, n, tag);
+  if (!w->blocks || !write_string_rows(w, strings, n, tag, name)) {
+    uint64_t callbacks = w->callbacks;
+    if (!w->blocks || (!write_digits(w, strings, n, tag, pin, column) && !write_dictionary(w, strings, n, tag, column) &&
+                       !write_dates(w, strings, n, tag, pin) &&
+                       !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
+      write_strings(w, strings, n, tag);
+
+    /* Unlike those of a number vector, the blocks of strings can have R
+       code run between them, which can change the ones still to come. */
+    rws_cache_strings(&w->histories, strings, (size_t) n, callbacks == w->callbacks ? name : 0, NULL);
+  }
   rws_category(w, RWS_STAT_metadata);
 
   if (tag & RWS_FLAG_ATTR)
@@ -3880,6 +3937,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   if (names != NULL) {
     PROTECT(names);
     w->histories.row_maps = true;
+    w->histories.string_rows = w->policy.try_string_rows;
     rws_plan_rows(w, names, items, (size_t) n);
   }
   bool table = w->policy.try_contexts && n >= 2 && is_table(owner);
@@ -6430,7 +6488,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     write_atomic(w, x, elements, tag, 1, 1, 0, false, false);
     break;
   case RWS_STR:
-    write_character(w, x, elements, tag, name != 0, column);
+    write_character(w, x, elements, tag, name, column);
     break;
   case RWS_LIST:
   case RWS_EXPR:

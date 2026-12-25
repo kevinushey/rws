@@ -5,8 +5,13 @@
 /* The marker in place of a numeric length is followed by a zero-based
    derived key and a mode. A new map carries the target length and a
    selection bitmap or a packed column of zero-based source row numbers.
-   Later vectors can use that map with any key of the same length. */
+   Later vectors can use that map with any key of the same length, and
+   character vectors with any earlier character vector of that length,
+   which have a history and slots of their own (#688). */
 enum { REUSE, BITMAP, INDEX };
+
+/* What rws_map_is_paid() found of the number columns still to come. */
+enum { UNKNOWN, LOSES, PAYS };
 
 typedef struct pair {
   const rws_source* key;
@@ -117,16 +122,21 @@ static bool selects(const rws_row_map* map, const uint8_t* source, const uint8_t
   return selects_width(map, source, data, width);
 }
 
-/* Only the most recent key of each shape can supply a given column.
-   Keep older tables with the same schema out of the row fingerprints. */
-static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
+/* Only the most recent of 'kept' keys of each shape can supply a given
+   column. Keep older tables with the same schema out of the row
+   fingerprints. */
+static unsigned newest_of(const rws_source* keys, unsigned kept, uintptr_t name, size_t rows, unsigned width)
 {
-  for (unsigned i = 0; i < h->kept; i++) {
-    const rws_source* key = &h->keys[i];
-    if (key->name == name && key->rows == rows && key->width == width)
+  for (unsigned i = 0; i < kept; i++) {
+    if (keys[i].name == name && keys[i].rows == rows && keys[i].width == width)
       return i;
   }
-  return h->kept;
+  return kept;
+}
+
+static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
+{
+  return newest_of(h->keys, h->kept, name, rows, width);
 }
 
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
@@ -186,6 +196,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   map->rows = rows;
   map->source_rows = source_rows;
   map->cost = 0;
+  map->later = UNKNOWN;
 
   /* An edited field can spoil the combined key. Try alternating
      columns separately so one edit still leaves a usable key. */
@@ -316,6 +327,56 @@ static SEXP selection(const rws_row_map* map)
   return mask;
 }
 
+/* At most what the next column that uses the current map takes: a
+   reference, and the map itself if no column has written it yet. */
+size_t rws_map_cost(rws_writer* w)
+{
+  rws_row_map* map = &w->histories.derived->map;
+  size_t cost = RWS_VARINT_MAX + 2;
+  if (map->mode == REUSE)
+    return cost;
+
+  /* Neither the bitmap nor the index uses column predictors. The cost
+     stays fixed even if several columns lose before one can pay for
+     the whole map. A contiguous selection compresses to a few bytes. */
+  if (!map->cost) {
+    rws_prediction saved = rws_suspend_prediction(w);
+    if (map->mode == BITMAP) {
+      SEXP mask = PROTECT(selection(map));
+      map->cost = rws_matrix_cost(w, RAW(mask), (size_t) XLENGTH(mask), 1);
+      UNPROTECT(1);
+    } else
+      map->cost = rws_matrix_cost(w, (const uint8_t*) map->index, map->rows * 4, 4);
+    w->prediction = saved;
+  }
+  return cost + RWS_VARINT_MAX + map->cost;
+}
+
+/* What stands in place of the length of a column: a source, and the map
+   if this is the first column to use it. */
+static void put_map(rws_writer* w, unsigned slot)
+{
+  rws_row_map* map = &w->histories.derived->map;
+  rws_prediction saved = rws_suspend_prediction(w);
+  rws_put_varint(w, RWS_ROW_MAP_MARKER);
+  rws_put_u8(w, (uint8_t) slot);
+  rws_put_u8(w, (uint8_t) map->mode);
+  if (map->mode != REUSE) {
+    rws_put_varint(w, map->rows);
+    rws_category(w, RWS_STAT_numeric);
+    if (map->mode == BITMAP) {
+      SEXP mask = PROTECT(selection(map));
+      rws_put_bytes(w, RAW(mask), (size_t) XLENGTH(mask));
+      UNPROTECT(1);
+    } else {
+      rws_writer_flush(w, 1);
+      rws_matrix_blocks(w, (const uint8_t*) map->index, map->rows * 4, 4);
+    }
+    map->mode = REUSE;
+  }
+  w->prediction = saved;
+}
+
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width)
 {
   rws_derived* h = w->histories.derived;
@@ -333,57 +394,71 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
      a twelve-byte reference even if every block is constant. */
   size_t literal = map->mode == REUSE && n * width >= 4 * RWS_BLOCK_SIZE
     ? 16 : rws_matrix_cost(w, data, n * width, width);
-  rws_prediction saved = rws_suspend_prediction(w);
-  size_t cost = RWS_VARINT_MAX + 2;
-  if (map->mode != REUSE) {
-    /* Neither the bitmap nor the index uses column predictors. The cost
-       stays fixed even if several columns lose before one can pay for
-       the whole map. A contiguous selection compresses to a few bytes. */
-    if (!map->cost) {
-      if (map->mode == BITMAP) {
-        SEXP mask = PROTECT(selection(map));
-        map->cost = rws_matrix_cost(w, RAW(mask), (size_t) XLENGTH(mask), 1);
-        UNPROTECT(1);
-      } else
-        map->cost = rws_matrix_cost(w, (const uint8_t*) map->index, n * 4, 4);
-    }
-    cost += RWS_VARINT_MAX + map->cost;
-  }
+  if (rws_map_cost(w) >= literal)
+    return false;
 
-  if (cost < literal) {
-    w->versions |= RWS_VERSION_ROW_MAPS;
-    rws_put_varint(w, RWS_ROW_MAP_MARKER);
-    rws_put_u8(w, (uint8_t) slot);
-    rws_put_u8(w, (uint8_t) map->mode);
-    if (map->mode != REUSE) {
-      rws_put_varint(w, n);
-      rws_category(w, RWS_STAT_numeric);
-      if (map->mode == BITMAP) {
-        SEXP mask = PROTECT(selection(map));
-        rws_put_bytes(w, RAW(mask), (size_t) XLENGTH(mask));
-        UNPROTECT(1);
-      } else {
-        rws_writer_flush(w, 1);
-        rws_matrix_blocks(w, (const uint8_t*) map->index, n * 4, 4);
-      }
-      map->mode = REUSE;
-    }
-    rws_writer_progress(w, n * width);
-  }
-  w->prediction = saved;
-  return cost < literal;
+  w->versions |= RWS_VERSION_ROW_MAPS;
+  put_map(w, slot);
+  rws_writer_progress(w, n * width);
+  return true;
 }
 
-size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
+/* Whether the current map selects 'strings' from the newest character
+   vector of that name, whose slot is then '*slot'. R has one string of
+   each spelling and encoding, so pointers are compared. */
+bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strings, size_t n, unsigned* slot)
 {
-  rws_derived* h = r->histories.derived;
-  unsigned slot = rws_get_u8(r);
-  unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > RWS_ROW_MAX_ROWS)
-    rws_corrupt("invalid row map source");
-  *source = h->keys[slot].data;
-  size_t rows = h->keys[slot].rows;
+  const rws_derived* h = w->histories.derived;
+  if (!h || !n || n != h->map.rows)
+    return false;
+
+  unsigned width = sizeof(SEXP);
+  *slot = newest_of(h->strings, h->strings_kept, name, h->map.source_rows, width);
+  return *slot < h->strings_kept && selects(&h->map, h->strings[*slot].data, (const uint8_t*) strings, width);
+}
+
+/* Whether a character column can have the current map at the price of a
+   reference: a column has written it already, or a number column still to
+   come would, whose blocks take more than the map does. */
+bool rws_map_is_paid(rws_writer* w)
+{
+  rws_derived* h = w->histories.derived;
   rws_row_map* map = &h->map;
+  if (map->mode == REUSE)
+    return true;
+  if (map->later != UNKNOWN)
+    return map->later == PAYS;
+
+  size_t cost = rws_map_cost(w);
+  map->later = LOSES;
+  for (unsigned j = 0; j < h->kept && map->later == LOSES; j++) {
+    const rws_source* key = &h->keys[j];
+    if (!key->planned || !needs_source(w, key, NULL, 0, 0))
+      continue;
+
+    const void* data = DATAPTR_RO(rws_row_column(w, map->items[key->column]));
+    if (rws_payload_cost(w, data, map->rows * key->width, key->width, cost) > cost)
+      map->later = PAYS;
+  }
+
+  /* what was measured has other blocks once the columns before it are out */
+  rws_forget_measured(w);
+  return map->later == PAYS;
+}
+
+void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n)
+{
+  w->versions |= RWS_VERSION_STRING_ROWS;
+  put_map(w, slot);
+  rws_writer_progress(w, n * sizeof(SEXP));
+}
+
+/* The length of a column that takes its elements from 'key', once the
+   index that it uses is in the reader's map. */
+static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
+{
+  size_t rows = key->rows;
+  rws_row_map* map = &r->histories.derived->map;
   if (mode == REUSE) {
     if (map->source_rows != rows)
       rws_corrupt("invalid row map reuse");
@@ -418,6 +493,30 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
         rws_corrupt("invalid row map index");
   }
   return map->rows;
+}
+
+size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
+{
+  const rws_derived* h = r->histories.derived;
+  unsigned slot = rws_get_u8(r);
+  unsigned mode = rws_get_u8(r);
+  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > RWS_ROW_MAX_ROWS)
+    rws_corrupt("invalid row map source");
+
+  *source = h->keys[slot].data;
+  return read_map(r, &h->keys[slot], mode);
+}
+
+size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
+{
+  const rws_derived* h = r->histories.derived;
+  unsigned slot = rws_get_u8(r);
+  unsigned mode = rws_get_u8(r);
+  if (!h || slot >= h->strings_kept)
+    rws_corrupt("invalid row map source");
+
+  *source = (const SEXP*) h->strings[slot].data;
+  return read_map(r, &h->strings[slot], mode);
 }
 
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width)

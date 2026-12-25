@@ -71,6 +71,7 @@ labels <- c(
   model = "residuals, effects, QR matrix and response of such a model",
   glm = "vectors, QR matrix and response of a logistic model of them",
   selection = "table and a sorted copy",
+  customers = "table with two character columns and 80% of its rows",
   split = "matrix, training rows and test rows",
   scores = "decimals and their first 10 principal components",
   labs = "units by test and flags by visit",

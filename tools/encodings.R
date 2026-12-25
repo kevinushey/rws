@@ -373,6 +373,16 @@ set.seed(272)
 table <- data.frame(id = sample(1e5), a = rnorm(1e5), b = rnorm(1e5), c = rnorm(1e5))
 inputs$selection <- list(table, table[order(table$id), ])
 
+set.seed(688)
+table <- data.frame(
+  id = sample(1e5),
+  amount = round(rexp(1e5, 0.01), 2),
+  city = sample(state.name, 1e5, TRUE),
+  account = replicate(1e4, paste(sample(LETTERS, 6, TRUE), collapse = ""))[sample(1e4, 1e5, TRUE)],
+  stringsAsFactors = FALSE
+)
+inputs$customers <- list(table, table[sort(sample(1e5, 8e4)), ])
+
 set.seed(460)
 x <- matrix(rnorm(2e5), nrow = 2000)
 in_train <- sample(nrow(x), 1600)
@@ -591,6 +601,7 @@ cases <- list(
   case("replayed fit vectors", "compact", "model", "RWS_FIT"),
   case("computed vectors of glm fits", "compact", "glm", "RWS_GLM"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
+  case("character row maps", "compact", "customers", "RWS_STRING_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("matrix products", "compact", "scores", "RWS_PRODUCTS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),

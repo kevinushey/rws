@@ -24,6 +24,8 @@ void rws_free_derived(rws_derived* cache)
     free(cache->keys[j].copy);
   for (unsigned j = 0; j < cache->mapped_kept; j++)
     free(cache->mapped[j].copy);
+  for (unsigned j = 0; j < cache->strings_kept; j++)
+    free(cache->strings[j].copy);
   free(cache->map.index);
   free(cache);
 }
@@ -34,7 +36,7 @@ void rws_free_derived(rws_derived* cache)
    reader keeps what the file can still refer to. */
 static void own(rws_histories* histories, source* key)
 {
-  if (key->copy)
+  if (key->copy || key->data == NULL)
     return;
 
   if (histories->borrow)
@@ -85,6 +87,10 @@ void rws_snapshot_derived(rws_histories* histories)
     own(histories, &h->keys[j]);
   for (unsigned j = 0; j < h->mapped_kept; j++)
     own(histories, &h->mapped[j]);
+  /* both sides hold every string of the stream to its end, so a copy of
+     the pointers is enough */
+  for (unsigned j = 0; j < h->strings_kept; j++)
+    own(histories, &h->strings[j]);
 }
 
 static size_t key_charge(size_t rows, unsigned width)
@@ -130,20 +136,24 @@ bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned wi
   return false;
 }
 
+static rws_derived* derived_of(rws_histories* histories)
+{
+  if (!histories->derived) {
+    histories->derived = calloc(1, sizeof(rws_derived));
+    if (!histories->derived)
+      rws_no_memory("rws: cannot allocate derived column history");
+  }
+  return histories->derived;
+}
+
 /* Give a long vector the space that several shorter vectors could use.
    Evict the oldest key without a pin, or the oldest key if every key has
    one. A key larger than the entire budget counts as all of it. */
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
 {
-  rws_derived** cache = &histories->derived;
   if (rows < RWS_KEY_MIN_ROWS)
     return;
-  if (!*cache) {
-    *cache = calloc(1, sizeof(rws_derived));
-    if (!*cache)
-      rws_no_memory("rws: cannot allocate derived column history");
-  }
-  rws_derived* h = *cache;
+  rws_derived* h = derived_of(histories);
   size_t charge = key_charge(rows, width);
   while (full(histories, h->kept, h->used, charge)) {
     unsigned j = h->kept - 1;
@@ -172,19 +182,42 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
   }
 }
 
+/* Drop the oldest key of a history that evicts in that order alone. */
+static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
+{
+  source* oldest = &keys[--*kept];
+  *used -= oldest->charge;
+  free(oldest->copy);
+  rws_release_lender(histories, &oldest->lender);
+}
+
 /* A row map needs the history above, so it already exists. */
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
 {
   rws_derived* h = histories->derived;
   size_t bytes = rows > RWS_MAPPED_BUDGET / width ? RWS_MAPPED_BUDGET : rows * width;
-  while (h->mapped_kept == RWS_MAPPED_KEYS || h->mapped_used + bytes > RWS_MAPPED_BUDGET) {
-    source* oldest = &h->mapped[--h->mapped_kept];
-    h->mapped_used -= oldest->charge;
-    free(oldest->copy);
-    rws_release_lender(histories, &oldest->lender);
-  }
+  while (h->mapped_kept == RWS_MAPPED_KEYS || h->mapped_used + bytes > RWS_MAPPED_BUDGET)
+    drop_oldest(histories, h->mapped, &h->mapped_kept, &h->mapped_used);
 
   push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, bytes, width, vector);
+}
+
+/* A writer looks for a source by its name, so it keeps nothing of a vector
+   without one, which only takes its slot. That is also what 'name' is for a
+   vector that R code can have changed since its strings were written. */
+void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector)
+{
+  if (!histories->string_rows || rows < RWS_KEY_MIN_ROWS || rows > RWS_ROW_MAX_ROWS)
+    return;
+
+  rws_derived* h = derived_of(histories);
+  size_t bytes = rows * sizeof(SEXP), budget = RWS_STRING_KEY_ROWS * sizeof(SEXP);
+  while (h->strings_kept == RWS_STRING_KEYS || h->strings_used + bytes > budget)
+    drop_oldest(histories, h->strings, &h->strings_kept, &h->strings_used);
+
+  const void* data = histories->borrow && !name ? NULL : strings;
+  push(histories, h->strings, &h->strings_kept, &h->strings_used, data, rows, bytes, bytes, sizeof(SEXP), vector);
+  h->strings[0].name = name;
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second

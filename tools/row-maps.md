@@ -50,9 +50,37 @@ When derived columns are on, it also enters a history of its own that
 [derived blocks](columns.md) and
 [coded differences](contexts.md#steps-and-differences) use.
 
-## Order of a workspace
+## Character columns
 
-A table written before its source never finds it. `rws_save()` writes
+A character column can use the map that the numeric columns of its table
+found ([#688](https://github.com/kevinushey/rws/issues/688)), which sets
+feature bit 58. It takes no part in finding one, so a table without a map
+costs no search, and a table with fewer than two matching numeric columns
+gets none. Set `RWS_STRING_ROW_MAPS=0` to skip this; `RWS_ROW_MAPS=0`
+skips it too.
+
+The source is the newest character vector of that column's name with as
+many elements as the map's source has rows. R keeps one string for each
+spelling and encoding, so comparing pointers compares both. The column is
+a marker, a slot and a mode in place of its length, exactly as a numeric
+one, and the map itself if it is the first column to use it. A leading
+character column writes the map if a numeric column still to come would
+have paid for it, or if its own strings take more than the map.
+
+Character vectors have a history and slots of their own. Each one of
+1,024 to 524,288 elements enters it once its elements are complete and
+before its attributes, whatever encoding it took, except one that is
+itself written through a map. It keeps the newest 32, of at most 6 Mi
+elements together, and evicts the oldest first, whatever a selection
+still needs: it has no pins.
+
+Both sides borrow the vectors as they do numeric ones, and before other
+code can run copy their pointers, at most 48 MiB. The strings themselves
+need no copy, since both sides hold every string of a stream to its end. A
+vector whose strings went out with a callback in between is no source: it
+only takes its slot, as does one that is not a column.
+
+ never finds it. `rws_save()` writes
 bindings in the order of their names, and a model frame or plot
 whose name sorts first holds the columns of a table and writes them
 before the table they were selected from. So the tables a map can
