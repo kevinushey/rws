@@ -995,7 +995,7 @@ static void read_atomic_data(
       rws_remember_mask(r, data, n, kind);
     break;
   }
-  rws_remember_literal(&r->histories, tag, data, size, 0, 0, false, x);
+  rws_remember_literal(&r->histories, tag, data, size, 0, 0, x);
 }
 
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)

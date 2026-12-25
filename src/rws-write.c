@@ -598,7 +598,7 @@ static rws_layout plan_literal(
   size_t cost = 0;
   size_t replay = SIZE_MAX;
   rws_product_plan product;
-  bool multiplied = rows && v->kind == RWS_REAL && w->policy.try_products && !w->in_data_table &&
+  bool multiplied = rows && v->kind == RWS_REAL && w->policy.try_products &&
     rws_plan_product(w, data, n, rows, &product);
   bool tried = false, dictionary = false;
   if (multiplied)
@@ -1007,7 +1007,7 @@ static bool write_atomic(
   uint32_t rows = matrix_rows(dim, (size_t) n);
   uint64_t hash = 0;
   SEXP tables = R_NilValue;
-  bool track_payload = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, size);
+  bool track_payload = rws_tracks_payload(&w->histories.payloads, size);
   if (noted && shape == NULL)
     note_fit_source(w, x, data, size);
   if (w->fit != NULL)
@@ -1044,10 +1044,9 @@ static bool write_atomic(
          24 MiB against it, and two of those would fill it with copies at
          a callback: it is either only in a history kept already, that one
          or the derived columns'. One that a key holds only the start of is
-         neither (#457), and nor are the columns of a data.table, which
-         can change by reference. */
+         neither (#457). */
       bool sources = rows && (w->policy.try_selections || w->policy.try_products) &&
-        n >= RWS_KEY_MIN_ROWS && size <= RWS_DERIVED_KEY_MAX && !w->in_data_table;
+        n >= RWS_KEY_MIN_ROWS && size <= RWS_DERIVED_KEY_MAX;
       if (sources && size <= RWS_DERIVED_BUDGET)
         w->histories.row_maps = true;
       sources = sources && (w->histories.row_maps || w->histories.derive);
@@ -1063,7 +1062,7 @@ static bool write_atomic(
       if (glm != NULL && glm->writing == x && kind == RWS_REAL && glm_unchanged(w, glm))
         vector.glm = glm;
       write_literal(w, &vector, column, selects, tables);
-      rws_remember_literal(&w->histories, tag, data, size, hash, rows, w->in_data_table, NULL);
+      rws_remember_literal(&w->histories, tag, data, size, hash, rows, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
       if (sources)
@@ -2041,7 +2040,7 @@ static size_t integer_cost(rws_writer* w, SEXP x, size_t limit)
   const uint8_t* data = (const uint8_t*) INTEGER(x);
   const rws_payloads* cache = &w->histories.payloads;
   uint64_t hash;
-  bool track = !w->in_data_table && rws_tracks_payload(cache, size);
+  bool track = rws_tracks_payload(cache, size);
   bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
 
   /* Give the trial the same predictors as the eventual integer item.
@@ -2610,7 +2609,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   unsigned width = c.real ? sizeof(double) : sizeof(int);
   atomic_vector v = { c.numbers, (size_t) n, (size_t) n * width, width, kind, 0, NULL, false, NULL };
   uint64_t hash = 0;
-  bool track = !w->in_data_table && rws_tracks_payload(&w->histories.payloads, v.size);
+  bool track = rws_tracks_payload(&w->histories.payloads, v.size);
   bool hit = track && find_payload(&w->histories.payloads, kind, v.data, v.size, &hash) >= 0;
 
   /* The strings first, as the plan for the numbers stays in the buffers. */
@@ -2663,7 +2662,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     if (pin)
       rws_pin_rows(w, v.data, v.n, width);
     write_planned(w, &v, layout, &plan, R_NilValue);
-    rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, w->in_data_table, NULL);
+    rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, NULL);
     rws_remember_context(&w->histories, kind, v.data, v.n);
     finish_literal(w);
   }
@@ -2848,7 +2847,7 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
   uint8_t kind = TYPEOF(elements) == INTSXP ? RWS_INT : RWS_REAL;
   unsigned element = kind == RWS_INT ? sizeof(int) : sizeof(double);
   size_t size = (size_t) XLENGTH(elements) * element;
-  if (!rws_tracks_payload(cache, size) || w->in_data_table)
+  if (!rws_tracks_payload(cache, size))
     return false;
 
   const void* data = DATAPTR_RO(elements);
@@ -3541,7 +3540,7 @@ static size_t size_after(rws_writer* w, const double* eta, const double* weights
     .long_keys = w->aside.long_keys
   };
 
-  rws_remember_literal(&w->histories, RWS_REAL, eta, n * sizeof(double), 0, 0, false, NULL);
+  rws_remember_literal(&w->histories, RWS_REAL, eta, n * sizeof(double), 0, 0, NULL);
   size_t size = uncomputed_size(w, weights, n);
 
   rws_free_histories(&w->histories);
@@ -3957,7 +3956,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      nested plan cannot replace either its pending or emitted index. */
   bool available = !w->histories.derived || !w->histories.derived->map.rows;
   SEXP owner = table_owner(w, x, elements);
-  SEXP names = w->policy.try_row_maps && available && !w->in_data_table ? frame_names(owner, n) : NULL;
+  SEXP names = w->policy.try_row_maps && available ? frame_names(owner, n) : NULL;
   if (names != NULL) {
     PROTECT(names);
     w->histories.row_maps = true;
@@ -3967,13 +3966,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   bool table = w->policy.try_contexts && n >= 2 && is_table(owner);
   rws_column_order order = { 0 };
   /* The reader takes an order only for a list with attributes of its own. */
-  if (table && (tag & RWS_FLAG_ATTR) && w->policy.try_column_order && !w->in_data_table && elements == x &&
+  if (table && (tag & RWS_FLAG_ATTR) && w->policy.try_column_order && elements == x &&
       !ALTREP(x) && (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
 
   /* a reader takes another order only for a list with attributes */
   rws_fit fit;
-  bool fitted = !table && w->policy.try_fit && !w->in_data_table && elements == x && !ALTREP(x) &&
+  bool fitted = !table && w->policy.try_fit && elements == x && !ALTREP(x) &&
     tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 3 && n <= 256 &&
     plan_fit(w, x, items, n, &fit, &order);
   /* the fit that sees what this list writes in each position: its own,
@@ -3988,7 +3987,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   /* A list that plan_fit() took is that one's alone: its vectors follow
      from elements in the order that it chose, or left. */
   rws_glm glm;
-  bool computed = !table && !fitted && w->policy.try_glm && !w->in_data_table && elements == x && !ALTREP(x) &&
+  bool computed = !table && !fitted && w->policy.try_glm && elements == x && !ALTREP(x) &&
     tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
     plan_glm(w, x, items, n, &glm, &order);
   if (computed) {
@@ -6135,19 +6134,6 @@ static void find_wrappers(rws_writer* w)
   UNPROTECT(2);
 }
 
-/* Rf_inherits() can mark the class vector shared too. */
-static bool is_data_table(rws_writer* w, SEXP x)
-{
-  SEXP classes = inspect_attribute(w, x, R_ClassSymbol);
-  if (classes == NULL || TYPEOF(classes) != STRSXP)
-    return false;
-
-  for (R_xlen_t i = 0; i < XLENGTH(classes); i++)
-    if (strcmp(CHAR(STRING_ELT(classes, i)), "data.table") == 0)
-      return true;
-  return false;
-}
-
 /* Comparing names in different encodings translates them, which can
    allocate: interrupts are held off as in rws_alloc_uninterrupted(). */
 static bool same_class_name(SEXP x, SEXP y)
@@ -6346,18 +6332,6 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     break;
   default:
     break;
-  }
-
-  /* Exclude the whole table, including list columns, attributes and
-     custom representations. Ordinary object IDs still apply. */
-  if (type == VECSXP && !w->in_data_table &&
-      (w->histories.payloads.enabled || w->histories.lookup.sampled || w->policy.try_row_maps ||
-       w->policy.try_selections || w->policy.try_products || w->policy.try_column_order) &&
-      Rf_isObject(x) && is_data_table(w, x)) {
-    w->in_data_table = true;
-    bool looked_up = write_item(w, x, force_shared);
-    w->in_data_table = false;
-    return looked_up;
   }
 
   uint8_t kind = classify(w, x, type);

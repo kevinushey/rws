@@ -243,9 +243,9 @@ test_that("balanced converts only the keys that reach a trial", {
   noise <- replicate(6L, sample.int(5000L, n, TRUE), simplify = FALSE)
   expect_identical(stats(noise)[["predict_key_rows"]], 0)
 
-  # Even with payload reuse off, a mutable table cannot lend its columns.
+  # A data.table lends its columns too.
   table <- structure(noise, class = "data.table")
-  expect_identical(stats(table)[["predict_key_rows"]], length(noise) * as.double(n))
+  expect_identical(stats(table)[["predict_key_rows"]], 0)
 
   # Only the last key is useful. A second block can reuse its codes.
   id <- sample.int(20L, n, TRUE)

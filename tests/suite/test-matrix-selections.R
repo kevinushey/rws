@@ -238,18 +238,17 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_identical(rws_unserialize(bytes), v)
   }
 
-  # A data.table's columns are neither a source nor a selection, with
-  # nothing but selections to look for the table either.
-  table <- structure(list(a = x, b = selected), class = c("data.table", "data.frame"), row.names = 1:2)
-  plain <- structure(list(a = x, b = selected), class = "data.frame", row.names = 1:2)
-  for (others in c(TRUE, FALSE)) {
-    if (!others)
-      set_compression_switches("0", c("RWS_DEDUP_PAYLOADS", "RWS_ROW_MAPS"))
-    expect_false(has_selection(rws_serialize(list(table, selected), "compact")))
-    expect_false(has_selection(rws_serialize(list(x, table), "compact")))
-    expect_true(has_selection(rws_serialize(list(plain, selected), "compact")))
-    expect_true(has_selection(rws_serialize(list(x, plain), "compact")))
-    Sys.unsetenv(compression_switches)
+  # The columns of a table are a source and a selection as any other
+  # matrix is, with nothing but selections to look for them either.
+  for (class in list(c("data.table", "data.frame"), "data.frame")) {
+    table <- structure(list(a = x, b = selected), class = class, row.names = 1:2)
+    for (others in c(TRUE, FALSE)) {
+      if (!others)
+        set_compression_switches("0", c("RWS_DEDUP_PAYLOADS", "RWS_ROW_MAPS"))
+      expect_true(has_selection(rws_serialize(list(table, selected), "compact")))
+      expect_true(has_selection(rws_serialize(list(x, table), "compact")))
+      Sys.unsetenv(compression_switches)
+    }
   }
 
   # A matrix of more rows than a selection takes its lines from, and
