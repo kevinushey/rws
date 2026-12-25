@@ -64,6 +64,39 @@ test_that("a data.table takes what the data frame with its columns does", {
   }
 })
 
+test_that("columns of a data.table follow from each other as those of a data frame do", {
+  scope_envvars(compression_switches)
+  set.seed(692)
+  n <- 65536L
+  key <- sample.int(20L, n, TRUE)
+  number <- sample.int(9999999L, n)
+  text <- sprintf("%07d", number)
+  # A key that predicts a column, and strings that spell a column's
+  # numbers, before it and after it.
+  tables <- list(
+    lookup = data.frame(noise = sample.int(5000L, n, TRUE), key = key, value = runif(20L)[key]),
+    spelled = data.frame(text = text, number = number, stringsAsFactors = FALSE),
+    spelling = data.frame(number = number, text = text, stringsAsFactors = FALSE)
+  )
+  for (name in names(tables)) {
+    x <- as_table(tables[[name]])
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_identical(rws_unserialize(bytes), x)
+      expect_lt(abs(length(bytes) - length(rws_serialize(tables[[name]], mode))), 64)
+      if (name != "lookup") {
+        expect_true(has_feature(bytes, "digits"))
+        expect_true(has_feature(bytes, "payloads"))
+      }
+    }
+  }
+
+  # of the two that could predict it, only the key was converted
+  counts <- .Call(rws:::r_rws_diagnostics, as_table(tables$lookup))
+  expect_gt(counts[["lookup"]], 0)
+  expect_identical(counts[["predict_key_rows"]], as.double(n))
+})
+
 test_that("a table takes rows from a data frame, and a data frame from a table", {
   scope_envvars(compression_switches)
   set.seed(692)
