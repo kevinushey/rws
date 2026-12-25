@@ -29,10 +29,17 @@ matched the same way: in order, or through a hash table for rows in
 another order or rows that repeat. Columns are contiguous in memory and
 each is hashed whole. A first look hashes only the first element of
 every row, or the first eight of every column, which rules out an
-unrelated matrix after one pass over a single column. Only a matrix
-that passes has whole lines hashed, and at most four candidates get
-that far. A match is then verified byte for byte, so signed zeros and
-the bits of each `NaN` count.
+unrelated matrix after one pass over a single column. At most four
+candidates get past that. Where rows have 64 elements or more, a second
+look hashes 16 of them, from columns spread over the matrix: it tells
+most matrices of zeros and ones apart, which every first look finds
+alike. Only then are whole lines hashed. A match is verified byte for
+byte, so signed zeros and the bits of each `NaN` count.
+
+Fast mode skips a source of more than 32 times the elements of the
+matrix. So small a part of its source saves little next to what the
+source takes, and a look through the source can take longer than writing
+the matrix does.
 
 The selection is written as a bitmap of the source's lines when they
 are taken in order, and as the number of each line otherwise, or when
@@ -181,9 +188,10 @@ copies of one build differ by 1% to 3% on such saves.
 
 Unrelated doubles fail the first look, at their first row, before any
 lookup table is built. Zeros and ones pass it, as every first element
-is in the source, and four candidates have whole rows hashed for each
-matrix. The edited copies do too, and differ from their source in the
-last column. The resamples loaded in 2.8 ms instead of 19.4.
+is in the source. When this was measured there was no second look, and
+four candidates had whole rows hashed for each matrix. The edited copies
+still do, and differ from their source in the last column. The resamples
+loaded in 2.8 ms instead of 19.4.
 
 The first look still reads one column of each candidate, however small
 the matrix it is for. A 524,288 by 2 integer matrix followed by 31
@@ -191,3 +199,37 @@ unrelated matrices of 512 by 2 took 36 ms to save instead of 26. A
 candidate stays in the history for at most the 31 numeric vectors of
 1,024 elements or more that follow it, which bounds what one matrix
 can cost those after it.
+
+### Fast mode
+
+Fast mode looks for selections since the
+[scorecard](codec-scorecard.md) of 24 December 2026. Of the 29
+workspaces, the same three change as in the other modes. Times are the
+fastest of 25 saves to a file and of 25 loads, with the switch off and
+on, on R 4.6.1 and an Apple M4 Pro:
+
+| Workspace | Before | After | Saved | Save ms | Load ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| digits | 14,969,943 | 10,331,844 | 31.0% | 195.4 → 116.1 | 50.1 → 33.0 |
+| stock_returns | 21,890,730 | 15,448,711 | 29.4% | 44.2 → 38.2 | 15.8 → 12.2 |
+| microarray | 19,033,879 | 12,394,451 | 34.9% | 11.0 → 9.7 | 6.2 → 4.9 |
+
+Peak resident memory of a fresh R process that saves or loads one of
+them stayed within 1 MiB of what it was without selections.
+
+Fast mode spends less on the rest of a matrix, so a search that finds
+nothing shows more. These are the sets above, and the 524,288 by 2
+matrix with 31 of 512 by 2 after it:
+
+| Matrices | Save ms | Change |
+| --- | ---: | ---: |
+| 2,000 by 100 doubles, unrelated | 26.9 → 28.8 | +7% |
+| 2,000 by 100 zeros and ones, unrelated | 10.3 → 13.7 | +33% |
+| 100 columns of doubles, 3,900 down to 1,000 rows, unrelated | 33.8 → 35.4 | +5% |
+| The first 1,500 rows of one matrix, each with one value changed | 21.3 → 31.6 | +48% |
+| Bootstrap resamples of the rows of one matrix | 83.3 → 28.2 | −66% |
+| 524,288 by 2 integers, then 512 by 2 | 1.4 → 1.6 | +19% |
+
+Without the second look, zeros and ones took twice as long as with the
+switch off, and without the limit on the size of a source the last set
+took 61 ms.

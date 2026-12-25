@@ -329,10 +329,14 @@ that compare `e0632a9` with a second build of itself as the control:
 | Balanced | 3.1 | +2.2% (control +1.3%) | +3.2% (control -0.1%) | 25, 3%, 5% |
 | Compact | -1.3 | +1.1% (control +0.8%) | +0.1% (control +0.2%) | 250, 5%, 25% |
 
-Balanced mode met its limits. The trial is on in compact mode only for
-now, all the same: this is the first layout that a reader computes from
+Balanced mode met its limits. The trial was left to compact mode at
+first, all the same: this is the first layout that a reader computes from
 other vectors it has read, balanced is the mode a save uses unless told
 otherwise, and its figure for save times is the one nearest its limit.
+Balanced mode has run it since the [scorecard](codec-scorecard.md) of
+24 December 2026, where it met the limits again: −3.2 ms per MiB saved,
+save times up by 2.8% at that percentile (control +2.1%), and loads 1.7%
+faster.
 
 Other work ran on the machine. The two runs by themselves gave +1.6%
 and +3.0% for the save times of balanced mode, and two runs of the
