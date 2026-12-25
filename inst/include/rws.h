@@ -245,7 +245,9 @@ typedef int (*rws_progress_fn)(unsigned long long written, void* data);
  * refers to the object. That goes for compiled code, and for some ALTREP
  * vectors and their attributes, such as as.character(1:10) before anything
  * has read its strings. There, an object of another type is an R error, so a
- * hook does best to give what was named. The library asks once about each
+ * hook does best to give what was named. It must not give an object that is
+ * still being read, which other code that ran in the read could have kept:
+ * a list could then contain itself. The library asks once about each
  * object that was named, and keeps nothing of the vector. It has not
  * compared a file with its checksum by then, so a damaged one can have a
  * name that no hook gave.

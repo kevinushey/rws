@@ -400,6 +400,18 @@ test_that("a failed hook leaves the file at the destination as it was", {
     expect_error(write_hooked(as.numeric(1:1e5), NULL, compress, file, stop = 1L), "stopped by its progress hook")
     expect_identical(rws_read(file), "old")
   }
+
+  # a workspace saves a variable whose wrapper fails as it is, but not one
+  # whose name the hook could not give
+  ws <- new.env()
+  ws$first <- 1
+  ws$second <- new.env()
+  failure <- structure(class = c("naming_error", "error", "condition"), list(message = "cannot name it", call = NULL))
+  for (compress in modes) {
+    condition <- tryCatch(.Call(rws:::r_rws_save_hooked, ws, file, compress, function(x) stop(failure)), error = identity)
+    expect_identical(condition, failure)
+    expect_identical(rws_read(file), "old")
+  }
   expect_identical(list.files(dirname(file), basename(file)), basename(file))
 })
 
