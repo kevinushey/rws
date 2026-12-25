@@ -616,6 +616,19 @@ expect_fit_fixture <- function(out, expected, near) {
   expect_identical(out$native[rest], near[rest])
 }
 
+test_that("columns of a model matrix are looked up in the model frame of its fit", {
+  header <- fixture_header(fixture_path("qr-lookups"))
+  expect_true(has_feature(header, "qr"))
+  expect_true(has_feature(header, "qr_lookups"))
+  skip_if_not(qr_roundings()[["twice"]])
+
+  expected <- fixture_qr_lookups()
+  for (out in read_fixture("qr-lookups")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
+    expect_identical(Encoding(out$plain$model$shop), Encoding(expected$plain$model$shop))
+  }
+})
+
 test_that("replayed fit vectors require exact arithmetic", {
   skip_if(replays_qr())
   expect_error(rws_read(fixture_path("fit")), "numbers in a form that cannot be read exactly")

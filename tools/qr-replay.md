@@ -151,7 +151,8 @@ a column is stored as those values
 numbers the different values of the factor in the order that it first
 has them, and gives each row the value of its number. An intercept is
 one too, of any factor. Set `RWS_QR_LOOKUPS=0` to write the columns as
-vectors. Only a file that uses this sets feature bit 59.
+vectors. A file with such a column sets feature bit 59, and so does one
+with a fit that was put in order for it, below, and then had none.
 
 The writer finds the columns of the model matrix as above, and then
 compares each with every factor of the frame, the one that the last
