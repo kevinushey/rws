@@ -1294,6 +1294,11 @@ void rws_writer_before_callback(rws_writer* w);
 void rws_snapshot_repeats(rws_writer* w);
 void rws_writer_poll(rws_writer* w);
 
+/* Tell the progress hook, if there is one, that 'written' bytes have gone
+   out, and stop if it says so. This runs no R code, so the writer need not
+   ready itself as for a callback. */
+void rws_report_progress(rws_writer* w, uint64_t written);
+
 /* Charge input bytes once, after choosing their layout. An atomic payload
    can defer the callback until its original data has entered the histories,
    but not the report, which leaves that data alone. The other looks for an
@@ -1303,6 +1308,7 @@ static inline void rws_writer_progress(rws_writer* w, size_t n)
   w->unpolled += n;
   if (w->unpolled >= RWS_INTERRUPT_BYTES) {
     w->unpolled = 0;
+    rws_report_progress(w, (uint64_t) w->output_size + w->borrowed_size);
     rws_writer_poll(w);
   }
 }
@@ -1378,11 +1384,6 @@ static inline void rws_writer_track(rws_writer* w, SEXP key)
 {
   rws_pins_add(&w->pinned_objects, key);
 }
-
-/* Tell the progress hook, if there is one, that 'written' bytes have gone
-   out, and stop if it says so. This runs no R code, so the writer need not
-   ready itself as for a callback. */
-void rws_report_progress(rws_writer* w, uint64_t written);
 
 /* Make room for 'n' more bytes in the buffer; 'n' is at most the buffer capacity. */
 void rws_writer_reserve(rws_writer* w, size_t n);

@@ -446,14 +446,6 @@ static void grow(uint8_t** buffer, size_t* capacity, size_t size, size_t n)
   *capacity = grown;
 }
 
-/* What the writer has put out of the result so far. Without blocks, that of
-   a write to memory is still in the buffer. */
-static uint64_t written_so_far(const rws_writer* w)
-{
-  size_t buffered = w->file == NULL && !w->blocks ? w->size : 0;
-  return (uint64_t) w->output_size + buffered + w->borrowed_size;
-}
-
 void rws_report_progress(rws_writer* w, uint64_t written)
 {
   if (w->hooks.progress == NULL)
@@ -794,10 +786,6 @@ void rws_writer_before_callback(rws_writer* w)
    writer copies what it borrows and snapshots its histories (#370). */
 void rws_writer_poll(rws_writer* w)
 {
-  /* The hook cannot change what is being written, so it is called where an
-     interrupt has to wait: a vector of any size can defer the look. */
-  rws_report_progress(w, written_so_far(w));
-
   if (w->defer_poll) {
     w->poll_pending = true;
     return;

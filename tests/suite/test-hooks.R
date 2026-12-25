@@ -365,6 +365,7 @@ test_that("a progress hook is told what a write has put out so far", {
       expect_gt(length(written), 2)
       expect_lt(max(diff(c(0, written))), 32 * 2^20)
 
+      # without compression the vector stays where it is until the end
       in_memory <- write_hooked(x, NULL, compress)
       expect_false(is.unsorted(in_memory[[2L]]))
       if (compress == "none")
@@ -375,9 +376,18 @@ test_that("a progress hook is told what a write has put out so far", {
     }
   }
 
-  # one that is over before that makes the last call alone
-  small <- write_hooked(1, NULL, "none", file)[[2L]]
-  expect_identical(small, file.size(file))
+  # one that is over before that makes the last call alone, however often
+  # the search for how to write it looks for an interrupt
+  a <- rep_len(c(3L, 41L, 7L, 90L, 12L), 20000L)
+  b <- rep_len(1:997, 20000L)
+  table <- data.frame(a = a, b = b, c = a * 7L + b, d = b %/% 3L, e = (a + b) / 4, f = sprintf("k%d", a))
+  for (x in list(1, table)) {
+    for (compress in modes) {
+      expect_identical(write_hooked(x, NULL, compress, file)[[2L]], file.size(file))
+      small <- write_hooked(x, NULL, compress)
+      expect_identical(small[[2L]], as.numeric(length(small[[1L]])))
+    }
+  }
 })
 
 test_that("a progress hook can stop a write in the middle of a vector", {
