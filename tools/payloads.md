@@ -38,8 +38,8 @@ wrapper, invoking R's serializer or handling an interrupt, the writer
 copies any candidates it still borrows. Each is copied at most once. The
 writer only visits the entries added since the previous callback that are
 still in the ring. A save with no callback after its first candidate
-copies none of them. This holds for the columns of a `data.table` as for
-any others: the writer left them out of all sharing until
+copies none of them. The columns of a `data.table` are no exception: these
+searches skipped them until
 [#692](https://github.com/kevinushey/rws/issues/692).
 
 All modes finish copying borrowed blocks before callbacks can change

@@ -214,6 +214,19 @@ test_that("a callback can change a column after a row map is planned", {
   restored <- rws_unserialize(bytes)
   expect_identical(restored[[2]]$x, sub$x)
   expect_identical(restored[[2]]$y, sub$y)
+
+  # The columns of a data.table are a source and a selection too (#692),
+  # and separate ones once they are read.
+  mutable <- data.table::as.data.table(d)
+  for (v in list(list(d, mutable[-1L]), list(mutable, d[-1L, ]))) {
+    bytes <- rws_serialize(v, "compact")
+    expect_true(has_row_map(bytes))
+    restored <- rws_unserialize(bytes)
+    expect_identical(lapply(restored, as.list), lapply(v, as.list))
+    data.table::set(restored[[1L]], i = 100L, j = "x", value = 42)
+    expect_identical(restored[[1L]]$x[100L], 42)
+    expect_identical(as.list(restored[[2L]]), as.list(v[[2L]]))
+  }
 })
 
 test_that("a wrapper changing a column by reference cannot change an independent copy", {
