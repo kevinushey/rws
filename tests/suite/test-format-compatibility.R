@@ -63,7 +63,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
   # The high nibble is what a derived block predicts for a missing term.
-  expect_setequal(columns %% 16L, 0:11)  # Column transforms 0..3 and derived columns 4..11
+  expect_setequal(columns %% 16L, 0:13)  # Column transforms 0..3 and derived columns 4..13
   expect_setequal(columns %/% 16L, 0:3)
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
