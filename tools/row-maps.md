@@ -88,10 +88,10 @@ map. That is smaller, but the literal would have been a newer source. When
 a third table is a selection of the second, and at least two columns of the
 second were literals, the newest sources of its columns can then be in the
 orders of two tables, and the search above finds neither. It happens among
-numeric columns alone as well. In 6,502 writes of random tables, with
-cells edited in three selections of ten, 2,535 used a character row map.
-Those took 12.9% fewer bytes together, and 87 of them took more, by up to
-15%. No workspace of [workspaces.R](workspaces.R) grew.
+numeric columns alone as well. In 9,872 writes of random tables, with
+cells edited in three selections of ten, 3,804 used a character row map.
+Those took 13.0% fewer bytes together, and 90 of them took more, by up to
+12%. No workspace of [workspaces.R](workspaces.R) grew.
 
 The seven that changed, in bytes and milliseconds, as the fastest of seven
 runs of [compare-builds.R](compare-builds.R) on Apple silicon with R 4.6.1:
