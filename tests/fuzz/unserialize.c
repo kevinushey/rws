@@ -500,10 +500,24 @@ typedef struct input {
   SEXP env; /* where a workspace is loaded */
 } input;
 
+/* An input that names an object needs a hook to be read past its header.
+   What it finds is not the input's: see note_reference(). */
+static SEXP find_named(SEXP name, void* data)
+{
+  (void) name;
+  (void) data;
+  return R_GlobalEnv;
+}
+
+static const rws_read_options hooked = {
+  .size = sizeof(rws_read_options),
+  .refhook = find_named
+};
+
 static SEXP read_input(void* data)
 {
   input* in = data;
-  return rws_unserialize(in->data, in->size, NULL);
+  return rws_unserialize(in->data, in->size, &hooked);
 }
 
 static SEXP new_environment(void* data)
@@ -515,7 +529,7 @@ static SEXP new_environment(void* data)
 static SEXP load_input(void* data)
 {
   input* in = data;
-  return rws_load(workspace_path, in->env, NULL);
+  return rws_load(workspace_path, in->env, &hooked);
 }
 
 /* R returns this through a closure, so it has to be an R object. */

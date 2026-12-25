@@ -177,6 +177,87 @@ error before calling it, even if a package supplies a wrapper for the
 same class. Leave the flag out to allow session wrappers. Leave
 `committed` as `NULL` if you don't need the report.
 
+### Follow a long write
+
+To show how far a write has come, or to stop it, set `progress` in the
+options. The library calls it with the number of bytes that have gone to
+the file each time it has been through another 16 MiB or so, and once
+more when all is written.
+
+```c
+static int report(unsigned long long written, void* data)
+{
+  const volatile int* cancelled = data;
+  printf("%llu bytes\n", written);
+  return *cancelled;
+}
+
+static volatile int cancelled = 0;
+rws_write_options options = RWS_WRITE_OPTIONS_INIT;
+options.progress = report;
+options.progress_data = (void*) &cancelled;
+rws_save(R_GlobalEnv, "workspace.rws", &options);
+```
+
+Return zero to go on. Any other value ends the call with an R error and
+leaves the file at the destination as it was. The writer can be halfway
+through a vector when it calls this function, so the function must not
+use R: it can't allocate, run R code or signal an error.
+
+### Write objects to files of their own
+
+`rws_write()` puts everything that an object leads to into one file. If
+you write each variable to its own file and two of them are functions
+with the same enclosing environment, each file has a copy of the
+environment, and the functions no longer share it once they are read.
+
+Set `refhook` to write a name in place of such an object, as with the
+argument of that name of R's `serialize()`. It is called for each
+environment, external pointer and weak reference that the write reaches.
+Return a character vector to have that written, or `R_NilValue` to have
+the object written as usual. The hook of the read gets the name and
+returns the object.
+
+```c
+#include <rws.h>
+#include <string.h>
+
+static SEXP name_of(SEXP x, void* shared)
+{
+  return x == (SEXP) shared ? Rf_mkString("shared") : R_NilValue;
+}
+
+static SEXP find(SEXP name, void* shared)
+{
+  if (strcmp(CHAR(STRING_ELT(name, 0)), "shared") != 0)
+    Rf_error("unknown name");
+  return shared;
+}
+
+SEXP copy_around(SEXP object, SEXP shared)
+{
+  rws_write_options writing = RWS_WRITE_OPTIONS_INIT;
+  writing.refhook = name_of;
+  writing.refhook_data = shared;
+  rws_write(object, "object.rws", &writing);
+
+  rws_read_options reading = RWS_READ_OPTIONS_INIT;
+  reading.refhook = find;
+  reading.refhook_data = shared;
+  return rws_read("object.rws", &reading);
+}
+```
+
+A hook can run R code, and can read or write other objects with rws, so
+it can write the environment that it names to a file of its own. The hook
+comes before any wrapper for the object's class. It isn't asked about
+environments that rws writes symbolically: the global, base and empty
+environments, namespaces, attached packages, and in `rws_save()` the
+environment being saved.
+
+Reading a file with such a name takes a hook, and a version of rws that
+has them. Without a hook, the read fails before it restores anything.
+
 ### Tell failures apart
 
 Every error that the library signals has the class `rws_error`. Four

@@ -1810,8 +1810,13 @@ static SEXP read_environment(rws_reader* r, const char* problem, SEXP if_null)
   SEXP x = read_required(r, "an environment");
   if (null && if_null != NULL)
     return if_null;
-  if (TYPEOF(x) != ENVSXP)
+  if (TYPEOF(x) != ENVSXP) {
+    /* The input can be what its writer made, and the object the hook's.
+       Which of the two it is shows here only for the first use of it. */
+    if (r->named)
+      rws_error("rws: found an object of type '%s' where R needs an environment", Rf_type2char(TYPEOF(x)));
     rws_corrupt(problem);
+  }
 
   return x;
 }
@@ -2906,9 +2911,9 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
  *
  * Until here no R code can reach what the reader has made, and what
  * runs in the meantime is given none of it: the lookup of a namespace or
- * of an unwrap method gets names, R's unserialization without objects to
- * refer to makes all it returns, and a workspace's variables are assigned
- * at the end.
+ * of an unwrap method gets names, as the reference hook does, R's
+ * unserialization without objects to refer to makes all it returns, and a
+ * workspace's variables are assigned at the end.
  */
 static void before_handover(rws_reader* r)
 {
@@ -3108,6 +3113,36 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* ---- objects with a name of the caller's ---- */
+
+/* The rest of an item whose tag is RWS_ITEM_ESCAPE. RWS_NAMED is the only
+   kind of those: see write_named() in rws-write.c. */
+static RWS_NOINLINE SEXP read_named(rws_reader* r)
+{
+  if (rws_get_varint(r) != RWS_NAMED)
+    rws_corrupt("unknown item kind");
+  if (rws_get_u8(r) != RWS_FLAG_SHARED)
+    rws_corrupt("invalid item flags");
+
+  R_xlen_t n = rws_get_count(r, 1);
+  if (n == 0)
+    rws_corrupt("invalid reference name");
+  SEXP name = PROTECT(Rf_allocVector(STRSXP, n));
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP string = read_string(r);
+    if (string == NA_STRING)
+      rws_corrupt("invalid reference name");
+    SET_STRING_ELT(name, i, string);
+  }
+
+  /* It is given a vector that nothing else has, and can reach nothing that
+     was read so far: see before_handover(). */
+  SEXP x = PROTECT(r->refhook(name, r->refhook_data));
+  register_object(r, x);
+  UNPROTECT(2);
+  return x;
+}
+
 /* ---- items ---- */
 
 static SEXP read_symbol(rws_reader* r)
@@ -3227,9 +3262,11 @@ static SEXP read_item(rws_reader* r)
   case RWS_CUSTOM:
     return read_custom(r, tag);
   case RWS_END:
-    if (tag == RWS_ITEM_ESCAPE)
+    if (tag != RWS_ITEM_ESCAPE)
+      rws_corrupt("unknown item kind");
+    if (!r->named)
       rws_corrupt("unannounced extended item");
-    rws_corrupt("unknown item kind");
+    return read_named(r);
   default:
     /* a kind of the first switch */
     break;
@@ -3335,6 +3372,9 @@ uint8_t rws_read_header(rws_reader* r)
     set_translation(r);
 
   r->custom = (flags & RWS_HEADER_CUSTOM) != 0;
+  r->named = (header.extensions & RWS_VERSION_NAMED) != 0;
+  if (r->named && r->refhook == NULL)
+    rws_error("rws: input refers to objects that only a reference hook can find, and there is none");
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 

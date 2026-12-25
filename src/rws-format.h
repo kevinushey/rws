@@ -188,6 +188,9 @@ typedef struct rws_header {
 /* Like frame cells, nonzero promise states can occur without blocks. */
 #define RWS_VERSION_PROMISE_STATE RWS_FEATURE(8)
 
+/* As can objects that the caller's hook gave a name: see RWS_NAMED. */
+#define RWS_VERSION_NAMED RWS_FEATURE(58)
+
 /* Block codecs and string references. ADJACENT permits differences
    between adjacent short integer columns in record blocks. */
 #define RWS_VERSION_PREFIX RWS_FEATURE(9)
@@ -291,7 +294,9 @@ typedef struct rws_header {
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS \
 )
 
-#define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
+#define RWS_KNOWN_FEATURES ( \
+  RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_VERSION_NAMED | RWS_BLOCK_VERSIONS \
+)
 
 /* Reserve the same space before and after the last block is flushed.
    A writer with more features can grow the bitmap without moving data
@@ -648,12 +653,20 @@ enum {
 #define RWS_FLAG_S4 0x40
 #define RWS_FLAG_SHARED 0x80
 
-/* Reserve this exact byte in item position for future kinds.
-   It introduces an unsigned LEB128 kind ID >= 32, a byte of RWS_FLAG_*
-   with the low five bits clear, then the kind's payload. Each new kind
-   requires its own feature bit. No such kind is assigned yet.
-   Only 0x1f ends a stream. See vignettes/development.Rmd. */
+/* This exact byte in item position is for the kinds that the five bits
+   have no room for. It introduces an unsigned LEB128 kind ID >= 32, a
+   byte of RWS_FLAG_* with the low five bits clear, then the kind's
+   payload. Each such kind requires its own feature bit. Only 0x1f ends
+   a stream. See vignettes/development.Rmd. */
 #define RWS_ITEM_ESCAPE 0x3f
+
+/*
+ * An environment, external pointer or weak reference that the caller's
+ * hook gave a name: n, which is not zero, and n strings, none of them
+ * missing. The flags are RWS_FLAG_SHARED alone. The object that the
+ * reader's hook finds takes the next id. Requires RWS_VERSION_NAMED.
+ */
+#define RWS_NAMED 32
 
 /* Flags on the RWS_NULL ending the attributes. */
 #define RWS_NULL_GROWABLE 0x20

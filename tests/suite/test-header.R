@@ -52,8 +52,9 @@ test_that("invalid header requirements fail before restoring bindings", {
     check(at, header[at], message)
   }
 
-  # Every extension except promise state requires compressed blocks.
-  for (name in names(feature_bits)[feature_bits > feature_bits[["promise_state"]]])
+  # Every extension except promise state and named objects requires compressed blocks.
+  block_bits <- feature_bits[!names(feature_bits) %in% c("promise_state", "named") & feature_bits > 7L]
+  for (name in names(block_bits))
     require_features("block filters require compression", name)
 
   require_features("payload references require compression", "payloads")
@@ -178,14 +179,14 @@ test_that("the extended item escape is distinct from existing tags and terminato
   object <- function(...) with_digest(c(header, as.raw(c(..., 0x1f))))
 
   # The example in development.Rmd replaces a shared one-byte raw vector
-  # with a hypothetical kind 32. The same reference follows both.
+  # with a hypothetical kind 33. The same reference follows both.
   x <- as.raw(42)
   ordinary <- object(0x91, 2, 0x8f, 1, 42, 1, 1)
   expect_identical(rws_serialize(list(x, x), "none"), ordinary)
   out <- rws_unserialize(ordinary)
   expect_identical(out, list(x, x))
   expect_true(same_object(out[[1]], out[[2]]))
-  extended <- c(0x3f, 32, 0x80, 42)
+  extended <- c(0x3f, 33, 0x80, 42)
   expect_error(rws_unserialize(object(0x91, 2, extended, 1, 1)), "unannounced extended item")
 
   # A pairlist tail and an attribute value both take ordinary items.
@@ -208,7 +209,7 @@ test_that("an unsupported item feature stops the load before the first binding",
   # Replace the second NULL with the example item and require a feature
   # beyond the reader's bitmap. The first binding alone could overwrite a value.
   expect_identical(tail(saved, 2L), as.raw(c(0, 0x1f)))
-  bytes <- with_digest(c(head(saved, -2L), as.raw(c(0x3f, 32, 0x80, 42, 0x1f))))
+  bytes <- with_digest(c(head(saved, -2L), as.raw(c(0x3f, 33, 0x80, 42, 0x1f))))
   writeBin(with_bitmap(bytes, c(saved[flags_byte], raw(7), as.raw(1))), file)
   into <- list2env(list(a = 1, b = 2))
   expect_error(rws_load(file, into), "unsupported")

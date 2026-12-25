@@ -840,3 +840,8 @@ fixture_adjacent <- function() {
   x[[41L]][1:4] <- c(-2147483647L, 2147483647L, NA_integer_, 0L)
   x
 }
+
+# Around an environment that is written as a name.
+fixture_named <- function(env) {
+  list(env = env, fn = as.function(alist(NULL), envir = env), child = new.env(parent = env), again = env, after = 1:2)
+}

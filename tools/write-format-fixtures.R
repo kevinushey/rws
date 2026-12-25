@@ -47,6 +47,11 @@ value <- list(
 )
 rws_write(value, path("objects"), "none")
 
+# An object with a name in the place of an environment, which only a
+# program that calls the C API can write.
+name_env <- function(x) if (identical(x, e)) c("env", "e")
+invisible(.Call(rws:::r_rws_write_hooked, fixture_named(e), path("named"), "none", name_env, 0L))
+
 ws <- new.env(parent = baseenv())
 ws$x <- rep(c(3L, 1L, NA_integer_), 4096L)
 ws$y <- ws$x

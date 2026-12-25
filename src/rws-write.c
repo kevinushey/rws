@@ -6213,6 +6213,63 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   return true;
 }
 
+/* ---- objects with a name of the caller's ---- */
+
+/*
+ * Write a reference to an environment, external pointer or weak reference
+ * that the caller's hook gives a name: see rws_refhook_fn in rws.h. Returns
+ * false if it is to be written as it is.
+ *
+ * The hook is asked once about each object. One that it named has an id
+ * from then on. One that it did not is noted, since an environment takes
+ * its id only after its parent, and one with a wrapper has it elsewhere.
+ */
+static RWS_NOINLINE bool write_named(rws_writer* w, SEXP x, SEXPTYPE type)
+{
+  if (type != ENVSXP && type != EXTPTRSXP && type != WEAKREFSXP)
+    return false;
+  if (write_ref(w, x))
+    return true;
+
+  uint32_t unused;
+  if (rws_table_get(&w->unnamed, x, &unused))
+    return false;
+  if (type == ENVSXP && (is_namespace(w, x) || is_package_env(w, x)))
+    return false;
+
+  rws_writer_before_callback(w);
+  SEXP name = PROTECT(w->hooks.refhook(x, w->hooks.refhook_data));
+  if (name == R_NilValue) {
+    bool inserted;
+    *rws_table_insert(&w->unnamed, x, &inserted) = 0;
+    rws_writer_track(w, x);
+    UNPROTECT(1);
+    return false;
+  }
+
+  if (TYPEOF(name) != STRSXP || XLENGTH(name) == 0)
+    rws_error("rws: the reference hook must return NULL or a character vector that is not empty");
+  rws_writer_keep(w, name);
+
+  w->versions |= RWS_VERSION_NAMED;
+  rws_put_u8(w, RWS_ITEM_ESCAPE);
+  rws_put_varint(w, RWS_NAMED);
+  rws_put_u8(w, RWS_FLAG_SHARED);
+  register_object(w, x);
+
+  R_xlen_t n = XLENGTH(name);
+  rws_put_varint(w, (uint64_t) n);
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP string = metadata_string(w, name, i);
+    if (string == NA_STRING)
+      rws_error("rws: the reference hook returned a missing value");
+    write_string(w, string);
+  }
+
+  UNPROTECT(1);
+  return true;
+}
+
 /* The kinds that write_postorder_marker() gives an id. */
 static bool takes_postorder_id(uint8_t kind)
 {
@@ -6253,6 +6310,9 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   default:
     break;
   }
+
+  if (w->hooks.refhook != NULL && write_named(w, x, type))
+    return true;
 
   /* Exclude the whole table, including list columns, attributes and
      custom representations. Ordinary object IDs still apply. */

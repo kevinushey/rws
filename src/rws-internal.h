@@ -674,16 +674,25 @@ SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed);
  */
 SEXP rws_note_failure(SEXP failures, const char* variable, SEXP class, SEXP condition);
 
+/* The functions of the caller's that a write calls: see "Hooks" in rws.h. */
+typedef struct rws_write_hooks {
+  rws_progress_fn progress;
+  void* progress_data;
+  rws_refhook_fn refhook;
+  void* refhook_data;
+} rws_write_hooks;
+
 /* Write one object, to memory if 'path' is NULL. With 'retry', a compressed
    write to a file that C cannot allocate memory for is made again without
-   compression, with a warning. */
+   compression, with a warning. 'hooks' is NULL for a write without any. */
 SEXP rws_write_to(
   SEXP object,
   const char* path,
   rws_compression compression,
   bool retry,
   unsigned flags,
-  int* committed
+  int* committed,
+  const rws_write_hooks* hooks
 );
 
 /* Write the bindings of 'env', to a file. With 'force', the promises among
@@ -695,7 +704,8 @@ void rws_save_to(
   bool retry,
   bool force,
   unsigned flags,
-  int* committed
+  int* committed,
+  const rws_write_hooks* hooks
 );
 
 /* Data that a writer to memory has left where it is. It belongs after the
@@ -1102,6 +1112,9 @@ typedef struct rws_writer {
   bool defer_poll; /* finish an atomic vector and its history before an interrupt */
   bool poll_pending;
 
+  rws_write_hooks hooks;
+  size_t reported;  /* 'output_size' when the progress hook was last called */
+
   /* The initial header is known before writing any content. Features
      accumulate in flags and versions until the final block is flushed. */
   uint8_t content;
@@ -1186,6 +1199,9 @@ typedef struct rws_writer {
      around them: each is mapped to the id of that wrapper, or of the
      twin for a hidden ALTREP object. */
   rws_table data_written;
+
+  /* What the reference hook gave no name; see write_named(). */
+  rws_table unnamed;
 
   /* Objects that have been searched for 'root_env', each mapped to
      whether it was found; see refers_to_root(). */
@@ -1360,6 +1376,11 @@ static inline void rws_writer_track(rws_writer* w, SEXP key)
 {
   rws_pins_add(&w->pinned_objects, key);
 }
+
+/* Tell the progress hook, if there is one, that 'written' bytes have gone
+   out, and stop if it says so. This runs no R code, so the writer need not
+   ready itself as for a callback. */
+void rws_report_progress(rws_writer* w, uint64_t written);
 
 /* Make room for 'n' more bytes in the buffer; 'n' is at most the buffer capacity. */
 void rws_writer_reserve(rws_writer* w, size_t n);
@@ -1882,6 +1903,9 @@ typedef struct rws_reader {
   rws_histories histories;
   rws_recycled recycled; /* of the vector being read, which holds the tables until it is read */
   bool custom;       /* RWS_CUSTOM is allowed */
+  bool named;        /* RWS_NAMED is allowed */
+  rws_refhook_fn refhook; /* finds what those name; NULL without a hook */
+  void* refhook_data;
   bool no_unwrap;    /* keep the saved values without looking up methods */
   SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
   rws_unrestored* unrestored;
