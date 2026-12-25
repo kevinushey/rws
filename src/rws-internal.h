@@ -601,7 +601,6 @@ void rws_remember_keys(
   const void* data,
   size_t rows,
   unsigned width,
-  bool borrow,
   SEXP vector
 );
 void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count);
@@ -624,7 +623,6 @@ void rws_remember_literal(
   size_t size,
   uint64_t hash,
   uint32_t matrix_rows,
-  bool in_data_table,
   SEXP vector
 );
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
@@ -1127,7 +1125,6 @@ typedef struct rws_writer {
   size_t payload_size;  /* what the last vector that rws_compress_payload() wrote took */
   uint64_t cuts;        /* how often the buffer went out before it was full */
   struct rws_repeats* repeats; /* see find_repeated(), or NULL before the first */
-  bool in_data_table; /* its columns can change by reference */
   bool table_column; /* the next item is a column of a data frame; see write_held() */
   rws_text_history text;
   uint8_t* output;  /* the blocks written so far, when writing to memory */

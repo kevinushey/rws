@@ -31,16 +31,16 @@ After checking for equality, all three modes can also search the same
 history for a [transposed matrix](matrix-transpose.md). Transposed
 references set bit 33. Ordinary equal-data references set bit 5.
 
-All three modes skip payload reuse inside a `data.table`, including its
-list columns and attributes. Each eligible literal there still
-advances the ring and counts against the byte budget. An extracted
-column has no reliable marker of its origin. Before inspecting
-ALTREP metadata such as a class or
-namespace spec, calling a wrapper, invoking R's serializer or handling
-an interrupt, the writer copies any candidates it still
-borrows. Each is copied at most once. The writer only visits the entries
-added since the previous callback that are still in the ring. A save
-with no callback after its first candidate copies none of them.
+Other code can change a vector by reference, as `data.table::set()` does,
+and a column taken out of a table looks like any other vector. So before
+inspecting ALTREP metadata such as a class or namespace spec, calling a
+wrapper, invoking R's serializer or handling an interrupt, the writer
+copies any candidates it still borrows. Each is copied at most once. The
+writer only visits the entries added since the previous callback that are
+still in the ring. A save with no callback after its first candidate
+copies none of them. This holds for the columns of a `data.table` as for
+any others: the writer left them out of all sharing until
+[#692](https://github.com/kevinushey/rws/issues/692).
 
 All modes finish copying borrowed blocks before callbacks can change
 their source vectors. A fast file write defers interrupts until the
@@ -77,9 +77,8 @@ and puts a copy of one into the buffer. A reader needs nothing new for
 that: it takes a vector from whichever blocks have its bytes, and the
 histories depend on the vector and not on its blocks. The search samples
 nine words and compares one candidate in full, as above.
-`RWS_DEDUP_PAYLOADS=0` turns it off. It also runs inside a `data.table`,
-since every copy is still written in full. The vectors are borrowed until
-the first callback after them.
+`RWS_DEDUP_PAYLOADS=0` turns it off. The vectors are borrowed until the
+first callback after them.
 
 The first copy in the buffer can cost more than one in blocks of its own.
 Whole numbers from 1 to 1,000, as doubles, take 349 bytes packed and

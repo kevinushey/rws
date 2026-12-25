@@ -1233,8 +1233,8 @@ static int compact_poll_fails(void)
   SEXP object = PROTECT(evaluate(
     "local({ set.seed(138); "
     "padding <- as.raw(sample.int(256L, 31L * 2^19, TRUE) - 1L); "
-    "table <- structure(list(a = raw(2^18)), class = 'data.table'); "
-    "x <- raw(2^18); list(padding, table, x, x[]) })",
+    "last <- rep(as.raw(1), 2^18); "
+    "x <- raw(2^18); list(padding, last, x, x[]) })",
     R_BaseEnv
   ));
   event_target = VECTOR_ELT(object, 2);

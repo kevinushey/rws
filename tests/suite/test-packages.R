@@ -214,11 +214,6 @@ test_that("a callback can change a column after a row map is planned", {
   restored <- rws_unserialize(bytes)
   expect_identical(restored[[2]]$x, sub$x)
   expect_identical(restored[[2]]$y, sub$y)
-
-  # With whole-payload reuse disabled, data.table still opts out.
-  mutable <- data.table::as.data.table(d)
-  expect_false(has_row_map(rws_serialize(list(d, mutable[-1L]), "compact")))
-  expect_false(has_row_map(rws_serialize(list(mutable, d[-1L, ]), "compact")))
 })
 
 test_that("a wrapper changing a column by reference cannot change an independent copy", {

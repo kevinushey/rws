@@ -911,13 +911,12 @@ copies of a vector of 4 to 16 KiB there as well, once there have been
 enough of them close together to make up for the filters that the first
 one goes without. The reader finds the bytes either way.
 
-All three modes skip the search for entries inside a `data.table`, where
-columns can change by reference. A column extracted from a table can look
-like an ordinary vector. Before inspecting ALTREP metadata such as a
-class or namespace spec, calling a class wrapper, invoking R's
-serializer or handling an interrupt, the writer copies any
-candidates it still borrows. It can then compare against their original
-bytes even if the callback changes a vector. It also copies the keys of
+Other code can change a vector by reference, as `data.table::set()` does.
+Before inspecting ALTREP metadata such as a class or namespace spec,
+calling a class wrapper, invoking R's serializer or handling an
+interrupt, the writer copies any candidates it still borrows. It can then
+compare against their original bytes even if the callback changes a
+vector. It also copies the keys of
 derived columns and of row maps at that point, having left them in
 their vectors until then. For a character vector that is a copy of its
 pointers, as both sides hold every string of a stream to its end. All modes finish copying any blocks still
