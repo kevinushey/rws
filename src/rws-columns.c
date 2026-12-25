@@ -372,11 +372,9 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
       } else if (p.method == RADIX_DIFFERENCE) {
         base = minutes(a[i]) - minutes(b[i]);
       } else {
-        if (value != (uint32_t) INT32_MIN) {
-          if (value > INT32_MAX || value % 100 >= 60)
-            return TRIAL_REJECTED;
+        /* only for a column that clock_column() takes */
+        if (value != (uint32_t) INT32_MIN)
           value = minutes((int32_t) value);
-        }
         if (p.method != RADIX) {
           base = previous;
           previous = value;
