@@ -175,6 +175,16 @@ writeBin(as.vector(native), bytes)
 cat("md5 of the native matrix product:", tools::md5sum(bytes), "\n")
 unlink(bytes)
 
+# And the logarithms that this platform's C library gives.
+native <- fixture_logarithms_native()
+rws_write(c(fixture_logarithm_keys(), native), path("logarithms"), "compact")
+for (name in names(native)) {
+  bytes <- tempfile()
+  writeBin(as.vector(native[[name]]), bytes)
+  cat("md5 of the native logarithms", name, ":", tools::md5sum(bytes), "\n")
+  unlink(bytes)
+}
+
 # A derived difference displaces the difference of two prediction keys,
 # which no other file has. derived.rws has the quotient instead.
 Sys.setenv(RWS_DERIVED = 0)

@@ -383,6 +383,7 @@ test_that("compact enables every size optimization by default", {
     RWS_DERIVED = list(key, key %% 100L),
     RWS_MISSING_TERMS = list(replace(noise, noise < 0.25, NA_real_), key, replace(noise, noise < 0.25, NA_real_) - key),
     RWS_CHANGES = list(noise, replace(noise, noise > 0.99, NA_real_)),
+    RWS_LOG = list(noise + 1, diff(log(noise + 1))),
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
     RWS_ROW_MAPS = list(frame, frame[-1L, ]),
@@ -418,6 +419,8 @@ test_that("compact enables every size optimization by default", {
     cases$RWS_GLM <- NULL
   if (!qr_roundings()[["twice"]])
     cases$RWS_PRODUCTS <- NULL
+  if (!computes_logarithms())
+    cases$RWS_LOG <- NULL
   # A one-column row dictionary finds these values too, since they
   # repeat far apart. Without it, each switch still has to pay.
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")

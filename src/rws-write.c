@@ -1037,6 +1037,11 @@ static bool write_atomic(
         tables = rws_find_recycled(w, data, (size_t) n, &array);
       }
       PROTECT(tables);
+      if (kind == RWS_REAL && w->policy.try_logarithms && tables == R_NilValue) {
+        /* not 'rows', which is zero while the layouts are off */
+        uint32_t extent = matrix_rows(shape, (size_t) n);
+        rws_find_logarithms(w, data, (size_t) n, extent ? (size_t) n / extent : 1);
+      }
       /* A matrix can be rows or columns of an earlier one (#460), or
          the product of one (#644), which has to be in the history of row
          maps still: keep that history from the first matrix of up to

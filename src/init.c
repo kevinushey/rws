@@ -262,6 +262,26 @@ static SEXP r_rws_exp_exact(void)
   return Rf_ScalarLogical(rws_exp_exact());
 }
 
+/* The logarithm of each element as a derived block predicts it, by one of
+   RWS_LOG_*: see src/rws-log.c. */
+static SEXP r_rws_logarithms(SEXP x, SEXP function)
+{
+  if (TYPEOF(x) != REALSXP || TYPEOF(function) != INTSXP || XLENGTH(function) != 1)
+    Rf_error("'x' must be a double vector and 'function' an integer");
+
+  SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
+  rws_logarithms((unsigned) INTEGER(function)[0], REAL(x), REAL(out), (size_t) XLENGTH(x));
+  UNPROTECT(1);
+  return out;
+}
+
+/* Whether this build computes those exactly now, and so writes and reads
+   the blocks that need them. */
+static SEXP r_rws_logarithms_exact(void)
+{
+  return Rf_ScalarLogical(rws_logarithms_exact());
+}
+
 /* The names of the internals of R's that rws can do without. */
 static SEXP r_rws_optional_internals(void)
 {
@@ -1170,6 +1190,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_qr_fma", (DL_FUNC) &r_rws_qr_fma, 3 },
   { "r_rws_exp", (DL_FUNC) &r_rws_exp, 1 },
   { "r_rws_exp_exact", (DL_FUNC) &r_rws_exp_exact, 0 },
+  { "r_rws_logarithms", (DL_FUNC) &r_rws_logarithms, 2 },
+  { "r_rws_logarithms_exact", (DL_FUNC) &r_rws_logarithms_exact, 0 },
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },

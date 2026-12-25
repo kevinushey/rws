@@ -480,7 +480,7 @@ feature_bits <- c(
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
   column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, products = 53L, digits = 54L, dates = 55L,
-  missing_terms = 56L, fit_corrections = 57L
+  missing_terms = 56L, fit_corrections = 57L, logarithms = 58L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -551,6 +551,11 @@ file_header <- function(bytes) {
 # ten; see RWS_EXACT_DIVISION.
 packs_decimals <- function() {
   .Call(rws:::r_rws_exact_division)
+}
+
+# Whether a writer predicts the logarithms of an earlier column.
+computes_logarithms <- function() {
+  .Call(rws:::r_rws_logarithms_exact)
 }
 
 # Whether 'bytes' has one replayed matrix of 'rows' rows whose columns are

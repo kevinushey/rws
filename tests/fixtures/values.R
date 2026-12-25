@@ -801,6 +801,31 @@ fixture_missing_terms <- function() {
   )
 }
 
+# Prices with rows that have no logarithm, counts, and prices in columns.
+fixture_logarithm_keys <- function() {
+  keys <- fixture_keys(1100L)
+  price <- keys / 100
+  price[c(5L, 60L, 61L, 700L)] <- c(0, NA, Inf, 1)
+  list(price = price, count = keys %% 5000L, table = matrix(fixture_keys(4L * 300L) / 8, 300L))
+}
+
+# Their logarithms, and the differences of those: with every row, and with
+# the first one or the first seven of each column left out. A few rows of
+# two of them are something else. The C library's log() rounds as it
+# pleases, so these are the fixture's only where the fixture was written.
+# Here they are for the fixture to be written from, and for what a reader
+# makes of the fixture to be near.
+fixture_logarithms_native <- function(keys = fixture_logarithm_keys()) {
+  change <- c(NA, diff(log(keys$price)))
+  change[!is.finite(change)] <- NA
+  counts <- replace(log1p(keys$count), c(3L, 500L, 1100L), c(fixture_negative_zero, 0.125, NA))
+  returns <- replace(diff(log(keys$table)), c(1L, 299L, 300L), c(0, -0.5, fixture_nan))
+  list(
+    log = log(keys$price), log1p = counts, log2 = log2(keys$price), log10 = log10(keys$price),
+    change = change, returns = returns, weekly = diff(log(keys$table), lag = 7L)
+  )
+}
+
 fixture_changes <- function() {
   x <- fixture_keys()
   y <- as.double(fixture_keys(1025L))

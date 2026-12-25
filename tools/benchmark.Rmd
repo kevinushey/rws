@@ -674,7 +674,7 @@ rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
 transposed matrices. `RWS_MATRIX_ROWS=0` turns off row dictionaries,
 including shared ones, and wide matrices. QR replay stays enabled.
 Disabling prediction also removes group lookup in compact mode. Disabling
-derived columns removes missing terms, scattered changes and context differences,
+derived columns removes missing terms, logarithms, scattered changes and context differences,
 disabling contexts removes steps, differences and column order,
 disabling records removes adjacent columns, and disabling float32
 removes its strides. Savings for overlapping trials cannot be added.

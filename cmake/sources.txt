@@ -13,6 +13,7 @@ src/rws-format.c
 src/rws-glm.c
 src/rws-history.c
 src/rws-io.c
+src/rws-log.c
 src/rws-masks.c
 src/rws-matrix.c
 src/rws-policy.c

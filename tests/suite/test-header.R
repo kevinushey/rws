@@ -68,6 +68,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("column quotients require derived columns", "blocks", "ratios")
   require_features("scattered changes require derived columns", "blocks", "changes")
   require_features("missing terms require derived columns", "blocks", "missing_terms")
+  require_features("logarithms require derived columns", "blocks", "logarithms")
   require_features("fit corrections require replayed fit vectors", "blocks", "fit_corrections")
   require_features("long keys require derived columns, matrix selections or matrix products", "blocks", "long_keys")
   require_features("coded steps require coded columns", "blocks", "context_steps")

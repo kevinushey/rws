@@ -1966,6 +1966,11 @@ static void try_prediction_filters(block_search* search)
     size = rws_encode_sums(w, data, n, width, dest);
     consider_filter(search, dest, size, column, NULL);
   }
+  if (w->prediction.logarithms.key) {
+    uint8_t* dest = spare_block(&w->workspace, &search->best);
+    size_t size = rws_encode_logarithms(w, data, n, width, dest);
+    consider_filter(search, dest, size, column, NULL);
+  }
 
   if (width != 8 || search->plan != NULL)
     return;
@@ -2207,7 +2212,11 @@ static bool same_prediction(const rws_prediction* a, const rws_prediction* b)
          a->recycled.divide == b->recycled.divide &&
          a->recycled.step == b->recycled.step &&
          a->recycled.entries == b->recycled.entries &&
-         a->recycled.key == b->recycled.key;
+         a->recycled.key == b->recycled.key &&
+         a->logarithms.key == b->logarithms.key &&
+         a->logarithms.function == b->logarithms.function &&
+         a->logarithms.lag == b->logarithms.lag &&
+         a->logarithms.rows == b->logarithms.rows;
 }
 
 /* Write the blocks that measuring the literal made. Returns false if there

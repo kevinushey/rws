@@ -633,7 +633,7 @@ test_that("sums, differences and quotients have decoding examples and check both
   }
   expect_error(rws_unserialize(block(7, 0)), "invalid derived column transform")
   expect_error(rws_unserialize(block(10, 0)), "invalid derived column transform")
-  expect_error(rws_unserialize(block(12, 2)), "invalid derived column transform")
+  expect_error(rws_unserialize(block(14, 2, bits = set_features(header, "logarithms"))), "invalid derived column transform")
   # R gives a double for every quotient, so an integer is never one.
   expect_error(rws_unserialize(block(10, 2, integer = TRUE)), "invalid derived column transform")
   # a recycled block, in a file that does not say it has any
