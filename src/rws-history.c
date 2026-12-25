@@ -123,17 +123,15 @@ void rws_remember_literal(
   size_t size,
   uint64_t hash,
   uint32_t matrix_rows,
-  bool in_data_table,
   SEXP vector
 ) {
   uint8_t kind = tag & RWS_KIND_MASK;
   rws_payloads* cache = &histories->payloads;
   if (rws_tracks_payload(cache, size)) {
-    /* A mutable column still reserves a slot on write. If the only
-       references are transposes, the reader can also reserve a slot
+    /* If the only references are transposes, the reader can reserve a slot
        without copying bytes for literals that cannot be matrices. */
     bool possible_matrix = (tag & RWS_FLAG_ATTR) && (kind == RWS_INT || kind == RWS_REAL);
-    if (in_data_table || (cache->transposes_only && !possible_matrix))
+    if (cache->transposes_only && !possible_matrix)
       remember_payload(histories, 0, NULL, size, 0, 0);
     else
       remember_payload(histories, kind, data, size, hash, matrix_rows);
@@ -144,7 +142,7 @@ void rws_remember_literal(
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
   if (histories->predict)
-    rws_remember_keys(histories, data, rows, width, !in_data_table, vector);
+    rws_remember_keys(histories, data, rows, width, vector);
   if (histories->transform)
     rws_cache_column(&histories->columns, data, rows, 0, rows, width);
   if (histories->derive || histories->row_maps)

@@ -11,7 +11,7 @@ or load. Set `RWS_TRANSPOSE=0` to skip this search. Disabling
 Use the existing payload history for integer and double matrices with
 two ordinary integer dimensions of at least two each. This limits the
 search to the last 256 eligible literals within 16 MiB. Each must
-contain at least 16 KiB of elements. As with exact matches, skip contents of a `data.table`.
+contain at least 16 KiB of elements.
 
 An equal payload wins first, including for a symmetric matrix. Otherwise
 try earlier matrices with the same type and reversed dimensions, newest

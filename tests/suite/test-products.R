@@ -396,21 +396,16 @@ test_that("a matrix that is not the product is written as before", {
   expect_as_before(list(x, list(x = p[, 1:3], rotation = rotation[, 1:3])))
   expect_as_before(list(x, rotation[, 1:3], list(x = p[, 1:3])))
 
-  # A data.table's columns are neither a source nor a product, with no
-  # other trial to say that it is one.
+  # The columns of a table are a source and a product as any other matrix
+  # is: both in one, the product alone and the source alone.
   scope_compression_test(RWS_PRODUCTS = "1")
-  table <- structure(list(a = x, b = p), class = c("data.table", "data.frame"), row.names = 1:2)
-  plain <- structure(list(a = x, b = p), class = "data.frame", row.names = 1:2)
-  expect_false(has_product(rws_serialize(list(rotation, table), "compact")))
-  expect_false(has_product(rws_serialize(list(table, rotation, p), "compact")))
-  expect_true(has_product(rws_serialize(list(rotation, plain), "compact")))
-
-  # each alone: the product in a table, and the source in one
   for (class in list(c("data.table", "data.frame"), "data.frame")) {
+    table <- structure(list(a = x, b = p), class = class, row.names = 1:2)
+    expect_true(has_product(rws_serialize(list(rotation, table), "compact")))
     held <- structure(list(b = p), class = class, row.names = 1:2)
-    expect_identical(has_product(rws_serialize(list(x, rotation, held), "compact")), length(class) == 1L)
+    expect_true(has_product(rws_serialize(list(x, rotation, held), "compact")))
     holds <- structure(list(a = x), class = class, row.names = 1:2)
-    expect_identical(has_product(rws_serialize(list(holds, rotation, p), "compact")), length(class) == 1L)
+    expect_true(has_product(rws_serialize(list(holds, rotation, p), "compact")))
   }
 })
 

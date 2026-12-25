@@ -112,7 +112,7 @@ test_that("the difference trial needs an eligible table and both coding methods"
   uses_order <- function(x) has_feature(rws_serialize(x, "compact"), "column_order")
   expect_true(uses_order(x))
   expect_false(uses_order(unclass(x)))
-  expect_false(uses_order(structure(x, class = c("data.table", "data.frame"))))
+  expect_true(uses_order(structure(x, class = c("data.table", "data.frame"))))
   expect_false(uses_order(x[-1L, ]))
   expect_false(uses_order(transform(x, index = seq_len(nrow(x)))))
   nested <- x
@@ -217,20 +217,6 @@ test_that("a reference needs no better predictor but can still predict a column"
 
   expect_false(has_feature(rws_serialize(list(x$actual, x), "compact"), "column_order"))
   expect_true(has_feature(rws_serialize(list(x$id, x), "compact"), "column_order"))
-})
-
-test_that("column order alone also excludes data tables", {
-  scope_envvars(
-    compression_switches,
-    RWS_DEDUP_PAYLOADS = 0,
-    RWS_ROW_MAPS = 0,
-    RWS_MATRIX_SELECTIONS = 0,
-    RWS_PRODUCTS = 0
-  )
-  x <- fixture_column_order()
-  expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
-  class(x) <- c("data.table", "data.frame")
-  expect_false(has_feature(rws_serialize(x, "compact"), "column_order"))
 })
 
 test_that("a repeated target in the frame does not need a predictor", {

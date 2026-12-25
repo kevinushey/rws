@@ -156,7 +156,6 @@ void rws_remember_keys(
   const void* data,
   size_t rows,
   unsigned width,
-  bool borrow,
   SEXP vector
 ) {
   if (rows < RWS_KEY_MIN_ROWS)
@@ -175,7 +174,7 @@ void rws_remember_keys(
      those. The others stay in the vectors that were read. */
   if (histories->lenders)
     rws_hold_lender(histories, &key->lender, vector);
-  else if (!history->sampled || !borrow)
+  else if (!history->sampled)
     materialize_keys(histories, key);
 }
 
