@@ -97,7 +97,19 @@ test_that("a workspace can refer to named objects, but not to itself", {
   file <- tempfile()
   on.exit(unlink(file))
   outside <- new.env()
+  unwrapped <- 0
+  counted <- list(
+    wrap = function(x) unclass(x),
+    unwrap = function(x) {
+      unwrapped <<- unwrapped + 1
+      structure(x, class = "counted")
+    }
+  )
+  old <- options(rws = list(wrappers = list(counted = counted)))
+  on.exit(options(old), add = TRUE)
   ws <- new.env()
+  # comes before any reference to the named object
+  ws$first <- structure(1, class = "counted")
   ws$self <- ws
   ws$fn <- as.function(alist(NULL), envir = outside)
   ws$n <- 1
@@ -108,15 +120,21 @@ test_that("a workspace can refer to named objects, but not to itself", {
     expect_identical(hooks$asked, list(outside))
 
     into <- new.env()
-    expect_identical(read_hooked(file, hooks$read, into), c("fn", "n", "self"))
+    expect_identical(read_hooked(file, hooks$read, into), c("first", "fn", "n", "self"))
+    expect_identical(into$first, ws$first)
     expect_identical(into$self, into)
     expect_identical(environment(into$fn), outside)
 
     # nothing is assigned where the hook fails, or where there is none
     into <- new.env()
+    into$first <- "as it was"
+    unwrapped <- 0
     expect_error(read_hooked(file, function(name) stop("no such object"), into), "no such object")
+    expect_identical(unwrapped, 1)
+    # without a hook the read stops before it runs any code
     expect_error(rws_load(file, into), "only a reference hook can find")
-    expect_identical(ls(into, all.names = TRUE), character())
+    expect_identical(unwrapped, 1)
+    expect_identical(as.list(into), list(first = "as it was"))
   }
 })
 
@@ -219,6 +237,9 @@ test_that("a wrapper that the hook installs breaks no cycle that is being writte
   late <- list(wrap = function(x) "packed", unwrap = function(x) "unpacked")
   other <- list(other = late)
 
+  parent <- new.env()
+  child <- structure(new.env(parent = parent), class = "late")
+  parent$child <- child
   hook <- function(x) {
     if (identical(x, parent))
       options(rws = list(wrappers = list(late = late)))
@@ -239,9 +260,6 @@ test_that("damage is not taken for what a hook gave", {
   stream <- without_digest(write_hooked(list(e, as.function(alist(NULL), envir = globalenv())), function(x) "a")[[1L]])
   global <- length(stream) - 1L
   # before R 4.0 every closure can be shared, and has a marker after its parts
-  parent <- new.env()
-  child <- structure(new.env(parent = parent), class = "late")
-  parent$child <- child
   if (stream[global] == as.raw(0x00))
     global <- global - 1L
   expect_identical(stream[global], as.raw(0x03))
@@ -347,10 +365,10 @@ test_that("a name lasts as long as the writer goes by its strings", {
     paste("name of environment", n)
   }
   x <- c(envs, sprintf("a string of its own: %d", 1:20))
-  on.exit(gctorture(FALSE))
-  gctorture(TRUE)
+  old <- gctorture(TRUE)
+  on.exit(gctorture(old))
   bytes <- write_hooked(x, hook)
-  gctorture(FALSE)
+  gctorture(old)
   out <- read_hooked(bytes[[1L]], identity)
   expect_identical(unlist(out), c(paste("name of environment", 1:20), unlist(x[21:40])))
 })

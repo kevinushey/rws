@@ -210,10 +210,11 @@ RWS_EXPORT int rws_format_version(void);
  * a file is put in place, or before the result is allocated. Go by 'written'
  * and not by the number of calls. The 16 MiB can include what the library
  * makes for itself, such as the indices of a dictionary. It makes no call
- * while it works out how to write a vector or a model, and the calls for
- * what it did in that time can come together afterwards. A small write makes
- * only the last call, and so does rws_serialize() without compression, which
- * leaves the data where it is until then.
+ * while it works out how to write a vector or a model, and what it did in
+ * that time can bring several calls together afterwards, or a single one,
+ * however much it was. A small write makes only the last call, and so does
+ * rws_serialize() without compression, which leaves the data where it is
+ * until then.
  *
  * Return zero to go on. Any other value stops the write with an error of
  * class "rws_error", and leaves what was at the destination as it was.
