@@ -504,6 +504,7 @@ typedef struct rws_row_map {
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
+  unsigned later; /* writer only: see rws_map_is_paid() */
   const SEXP* items; /* writer only, the columns of the table */
 } rws_row_map;
 
@@ -516,6 +517,9 @@ typedef struct rws_derived {
   rws_source mapped[RWS_MAPPED_KEYS]; /* columns written through a row map */
   size_t mapped_used;
   unsigned mapped_kept;
+  rws_source strings[RWS_STRING_KEYS]; /* character vectors, as pointers to their strings */
+  size_t strings_used;
+  unsigned strings_kept;
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
 } rws_derived;
@@ -552,7 +556,7 @@ typedef struct rws_column_dictionary {
    reader makes stays alive to the end. Nothing else can change such a
    vector before the reader gives something it has read to other code: see
    before_handover() in rws-read.c. */
-#define RWS_LENDERS (RWS_ROW_KEYS + RWS_MAPPED_KEYS + RWS_KEY_COLUMNS)
+#define RWS_LENDERS (RWS_ROW_KEYS + RWS_MAPPED_KEYS + RWS_STRING_KEYS + RWS_KEY_COLUMNS)
 
 typedef struct rws_histories {
   bool borrow;   /* writer only */
@@ -571,6 +575,7 @@ typedef struct rws_histories {
   bool transform;
   bool derive;
   bool row_maps;
+  bool string_rows; /* keep the character vectors that row maps select from */
   bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;
 
@@ -586,6 +591,7 @@ const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, 
 /* 'vector' is what a reader has 'data' in, and NULL for a writer. */
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
+void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector);
 void rws_snapshot_derived(rws_histories* histories);
 void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector);
 void rws_release_lender(rws_histories* histories, unsigned* lender);
@@ -787,6 +793,7 @@ typedef struct rws_compression_policy {
   bool try_missing_terms;
   bool try_changes;
   bool try_row_maps;
+  bool try_string_rows;
   bool try_selections;
   bool try_products;
   bool try_contexts;
@@ -1418,6 +1425,11 @@ SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
+bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strings, size_t n, unsigned* slot);
+bool rws_map_is_paid(rws_writer* w);
+void rws_predict_literal(rws_writer* w, size_t rows);
+size_t rws_map_cost(rws_writer* w);
+void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n);
 void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);
 void rws_unplan_rows(rws_derived* h, size_t column);
 void rws_end_plan(rws_derived* h);
@@ -2138,6 +2150,7 @@ void rws_context_clustered_ids(uint32_t* ids, size_t count);
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
+size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
 void rws_read_pins(rws_reader* r);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 

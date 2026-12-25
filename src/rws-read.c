@@ -816,6 +816,14 @@ static void finish_leaf(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
   settle_reach(r, id, reach);
 }
 
+/* finish_leaf() for a character vector, which row maps can select from once
+   its strings are complete. */
+static void finish_strings(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
+{
+  rws_cache_strings(&r->histories, STRING_PTR_RO(x), (size_t) XLENGTH(x), 0, x);
+  finish_leaf(r, x, tag, id);
+}
+
 /* ---- vectors ---- */
 
 typedef struct atomic_shape {
@@ -1369,7 +1377,7 @@ static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
   }
 
   UNPROTECT(4);
-  finish_leaf(r, x, tag, id);
+  finish_strings(r, x, tag, id);
   return x;
 }
 
@@ -1508,6 +1516,31 @@ static SEXP read_digits(rws_reader* r, uint8_t tag)
     }
   }
   UNPROTECT(3);
+  finish_strings(r, x, tag, id);
+  return x;
+}
+
+/* A character vector after RWS_ROW_MAP_MARKER. */
+static SEXP read_string_rows(rws_reader* r, uint8_t tag)
+{
+  if (!(r->block_versions & RWS_VERSION_STRING_ROWS))
+    rws_corrupt("invalid row map");
+
+  const SEXP* source;
+  size_t n = rws_string_row_shape(r, &source);
+  SEXP x = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) n));
+  R_xlen_t id = begin(r, x, tag);
+  const uint32_t* index = r->histories.derived->map.index;
+  for (size_t i = 0; i < n; i++) {
+    /* as RWS_STRING_BATCH does: the strings can be far apart in memory */
+    if (i + 16 < n)
+      RWS_PREFETCH(source[index[i + 16]]);
+    SET_STRING_ELT(x, (R_xlen_t) i, source[index[i]]);
+  }
+  r->unpolled += n * sizeof(SEXP);
+  rws_reader_poll(r);
+
+  UNPROTECT(1);
   finish_leaf(r, x, tag, id);
   return x;
 }
@@ -1538,13 +1571,15 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
         remember_string(r, string, NULL);
     }
     UNPROTECT(2);
-    finish_leaf(r, x, tag, id);
+    finish_strings(r, x, tag, id);
     return x;
   }
   if (!dictionary && length == RWS_DATE_MARKER)
     return read_dates(r, tag);
   if (!dictionary && length == RWS_DIGITS_MARKER)
     return read_digits(r, tag);
+  if (!dictionary && length == RWS_ROW_MAP_MARKER)
+    return read_string_rows(r, tag);
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
@@ -1582,7 +1617,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   }
 
   UNPROTECT(1);
-  finish_leaf(r, x, tag, id);
+  finish_strings(r, x, tag, id);
   return x;
 }
 
@@ -3316,15 +3351,16 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS |
                                                 RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS)) != 0;
+  r->histories.string_rows = (r->block_versions & RWS_VERSION_STRING_ROWS) != 0;
   r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
   r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;
 
-  /* a place for each key of the two histories of rws_derived and of the
+  /* a place for each key of the histories of rws_derived and of the
      prediction history */
-  if (r->histories.derive || r->histories.row_maps || r->histories.predict) {
+  if (r->histories.derive || r->histories.row_maps || r->histories.string_rows || r->histories.predict) {
     r->histories.lenders = Rf_allocVector(VECSXP, RWS_LENDERS);
     SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
   }

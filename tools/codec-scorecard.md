@@ -92,19 +92,22 @@ its name to the first command. To repeat only some modes, add
 
 ## Measurements
 
-We measured the 29 [workspaces](workspaces.R) on 24 December 2026 with
-R 4.6.1 and bundled Zstandard on an Apple M4 Pro. Compact mode is as of
+We measured the 29 [workspaces](workspaces.R) on 24 December 2026 with R
+4.6.1 and bundled Zstandard on an Apple M4 Pro. Compact mode is as of
 `fd2acc1`, with five rounds per setting. Fast and balanced modes are
 from the change after it, which turned on `RWS_FIT` and `RWS_GLM` in
 balanced mode and `RWS_MATRIX_SELECTIONS` in fast mode, and left the
 files of compact mode as they were. Balanced has nine rounds. Both ran
 with three workspaces at a time. Fast has 25 rounds with one workspace
 at a time: with three, two sets of default saves differed at the 95th
-percentile by 2.84%, against a limit of 1%. All comparisons passed the
-round-trip checks. These measurements describe this build and machine.
-Treat results near a limit with care.
+percentile by 2.84%, against a limit of 1%. `STRING_ROW_MAPS` came later
+(#688) and was measured on its own against the other defaults, with nine
+rounds in balanced mode, five in compact mode and three workspaces at a
+time; the other rows do not include what it saves. All comparisons
+passed the round-trip checks. These measurements describe this build and
+machine. Treat results near a limit with care.
 
-Of 73 trials, 64 passed the size test and 41 passed all four tests.
+Of 75 trials, 66 passed the size test and 43 passed all four tests.
 
 - The three switches turned on by that change pass in their new modes.
   Balanced files went from 190,953,988 to 179,186,506 bytes in all and
@@ -142,7 +145,7 @@ names every criterion missed.
 
 ### Balanced
 
-24 of 25 meet the size criterion and 14 pass all four.
+25 of 26 meet the size criterion and 15 pass all four.
 
 |Switch                |   Saved|Example                               | ms/MiB| Save p95|   Load|Result          |
 |:---------------------|-------:|:-------------------------------------|------:|--------:|------:|:---------------|
@@ -153,6 +156,7 @@ names every criterion missed.
 |`FIT`                 |    4.3%|electricity 49.01% (486,533 B)        |  -3.19|    2.81%| -1.71%|Pass            |
 |`DEDUP_PAYLOADS`      |   3.65%|microarray 34.64% (6,567,757 B)       |  -9.06|    1.23%| -1.02%|Pass            |
 |`TRANSPOSE`           |   3.54%|microarray 34.64% (6,567,632 B)       |  -2.58|    1.49%| -0.14%|Pass            |
+|`STRING_ROW_MAPS`     |   2.13%|flights 30.75% (1,846,291 B)          |  -6.19|    1.81%|  0.11%|Pass            |
 |`GLM`                 |   2.04%|census_income 25.28% (661,914 B)      | -13.92|    1.30%| -1.97%|Pass            |
 |`DECIMAL_PREDICTION`  |   1.53%|stock_returns 18.40% (2,646,104 B)    |   6.30|    2.73%|  0.99%|Pass            |
 |`FLOAT32`             |   1.44%|air_temperature 31.82% (2,371,976 B)  |  13.96|    1.70%| -0.57%|Pass            |
@@ -175,7 +179,7 @@ names every criterion missed.
 
 ### Compact
 
-36 of 44 meet the size criterion and 26 pass all four.
+37 of 45 meet the size criterion and 27 pass all four.
 
 |Switch                |     Saved|Example                               | ms/MiB| Save p95|    Load|Result                |
 |:---------------------|---------:|:-------------------------------------|------:|--------:|-------:|:---------------------|
@@ -192,6 +196,7 @@ names every criterion missed.
 |`FLOAT32`             |     1.64%|air_temperature 29.75% (2,152,258 B)  |  36.87|    1.31%|   0.15%|Pass                  |
 |`STRING_DELTAS`       |     1.43%|bike_trips 25.72% (352,700 B)         | -14.12|    0.68%|  -0.26%|Pass                  |
 |`TEXT_PREFIX`         |    0.951%|github_events 15.16% (523,945 B)      |    107|    2.40%|   1.17%|Pass                  |
+|`STRING_ROW_MAPS`     |    0.906%|flights 21.09% (563,009 B)            |   -302|    1.42%|  -7.71%|Pass                  |
 |`DOMINANT`            |    0.858%|digits 7.54% (498,284 B)              |    123|    2.54%|  -3.35%|Pass                  |
 |`LINEAR`              |    0.768%|diamonds 10.04% (742,427 B)           |  91.21|    3.56%|  -2.19%|Pass                  |
 |`PALETTE`             |    0.693%|digits 12.71% (889,806 B)             |  68.27|    3.78%|  -0.80%|Pass                  |

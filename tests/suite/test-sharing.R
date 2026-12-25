@@ -1758,6 +1758,21 @@ test_that("the reader holds a vector for as long as a key points into it", {
   expect_identical(read_holds(bytes), 83)
   expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
 
+  # and so do the 128 character vectors that a map can select from
+  words <- replicate(128L, sample(c(letters, state.name), 2048L, TRUE), simplify = FALSE)
+  named <- data.frame(a = rnorm(2048L), b = rnorm(2048L), stringsAsFactors = FALSE)
+  named[paste0("w", 1:128)] <- words
+  picked <- named[-7L, ]
+  row.names(picked) <- NULL
+  columns <- c(list(named, picked), columns)
+  Sys.unsetenv("RWS_STRING_ROW_MAPS")
+  Sys.setenv(RWS_PREDICT = 1)
+  bytes <- rws_serialize(columns, "compact")
+  Sys.setenv(RWS_PREDICT = 0, RWS_STRING_ROW_MAPS = 0)
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_identical(read_holds(bytes), 83 + 128)
+  expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
+
   # At the end it lets go of them all, so that a vector is given back
   # with the one reference that the result has to it.
   bytes <- rws_serialize(list(x + 0, x * 1.8 + 32), "compact")

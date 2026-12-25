@@ -258,17 +258,17 @@ results <- rbind(
 )
 ```
 
-| Method                            |    Save |    Load | File size |
-|:----------------------------------|--------:|--------:|----------:|
-| `save.image()`                    | 9.623 s | 1.311 s | 100.12 MB |
-| `rws_save(compress = "none")`     | 0.046 s | 0.041 s | 172.78 MB |
-| `rws_save(compress = "fast")`     | 0.147 s | 0.073 s |  65.12 MB |
-| `rws_save(compress = "balanced")` | 0.289 s | 0.051 s |   6.00 MB |
-| `rws_save(compress = "compact")`  | 1.021 s | 0.209 s |   2.67 MB |
+| Method                            |     Save |    Load | File size |
+|:----------------------------------|---------:|--------:|----------:|
+| `save.image()`                    | 10.324 s | 1.362 s | 100.12 MB |
+| `rws_save(compress = "none")`     |  0.059 s | 0.043 s | 172.78 MB |
+| `rws_save(compress = "fast")`     |  0.149 s | 0.076 s |  65.12 MB |
+| `rws_save(compress = "balanced")` |  0.284 s | 0.051 s |   4.16 MB |
+| `rws_save(compress = "compact")`  |  0.977 s | 0.147 s |   2.11 MB |
 
-By default, `rws` saved this workspace 33x faster than `save.image()`,
-loaded it 26x faster, and wrote a file 17x smaller. With
-`compress = "compact"`, the file was 38x smaller.
+By default, `rws` saved this workspace 36x faster than `save.image()`,
+loaded it 27x faster, and wrote a file 24x smaller. With
+`compress = "compact"`, the file was 48x smaller.
 
 The [full
 benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)

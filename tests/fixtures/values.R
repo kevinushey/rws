@@ -174,6 +174,27 @@ fixture_row_maps <- function() {
   list(d, filtered, reversed, filtered$id, reversed$value)
 }
 
+# A table and three selections of its rows: with the map in a number
+# column, with it in a leading character column, whose own source is a
+# dictionary, and with rows in another order.
+fixture_string_rows <- function() {
+  id <- fixture_keys(1536L)
+  marked <- "caf\xe9"
+  Encoding(marked) <- "latin1"
+  few <- c("north", "south", NA, "", marked, enc2utf8(marked))
+  region <- few[id %% 6L + 1L]
+  code <- sprintf("%d of %s", (id * 7919L) %% 1000003L, c("a", "b", "c")[id %% 3L + 1L])
+  # after the codes, a reference to a region takes two bytes and pays for
+  # a dictionary
+  d <- data.frame(code = code, region = region, id = id, value = (id %% 193L) * 2^-10, stringsAsFactors = FALSE)
+  filtered <- d[-(300:310), c("id", "value", "region", "code")]
+  leading <- d[id %% 11L != 0L, c("region", "id", "value", "code")]
+  reversed <- d[1536:1, ]
+  attr(reversed$code, "note") <- reversed$code[1:2]
+  row.names(filtered) <- row.names(leading) <- row.names(reversed) <- NULL
+  list(d, filtered, leading, reversed, filtered$code, reversed$region)
+}
+
 # Thirty vectors and the table's two columns fill the 32 keys of the
 # row-map history. The selection's first column is new, and storing it
 # would evict the table's first column before the selection uses it.

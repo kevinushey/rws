@@ -488,6 +488,11 @@ The row numbers `3, 1, 4` recover both `208, 310, 412` and
 columns. If the rows stay in their original order, a single bit
 per source row can say whether to keep it.
 
+**Character row maps** (`RWS_STRING_ROW_MAPS`) use the same row numbers
+for text. If the table also has each flight's airline, the numeric
+columns have already found rows `3, 1, 4`, and the airlines of the second
+table are those of the same rows in the first.
+
 ## What patterns do strings and records contain?
 
 ### Give repeated labels short names

@@ -274,6 +274,20 @@ test_that("restores row selections and independent columns", {
   }
 })
 
+test_that("restores character columns by the rows of their table", {
+  header <- fixture_header(fixture_path("string-rows"))
+  expect_true(has_feature(header, "string_rows"))
+  expect_true(has_feature(header, "dictionaries"))
+  expected <- fixture_string_rows()
+  for (out in read_fixture("string-rows")) {
+    expect_identical(out, expected)
+    for (i in 1:4)
+      expect_identical(Encoding(out[[i]]$region), Encoding(expected[[i]]$region))
+    expect_true(same_object(out[[2]]$code, out[[5]]))
+    expect_true(same_object(out[[4]]$region, out[[6]]))
+  }
+})
+
 test_that("pins the sources of a selection in a full history", {
   header <- fixture_header(fixture_path("row-pins"))
   expect_true(has_feature(header, "row_maps"))
