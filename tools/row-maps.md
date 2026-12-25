@@ -93,7 +93,7 @@ cells edited in three selections of ten, 2,535 used a character row map.
 Those took 12.9% fewer bytes together, and 87 of them took more, by up to
 15%. No workspace of [workspaces.R](workspaces.R) grew.
 
-The six that changed, in bytes and milliseconds, as the fastest of seven
+The seven that changed, in bytes and milliseconds, as the fastest of seven
 runs of [compare-builds.R](compare-builds.R) on Apple silicon with R 4.6.1:
 
 | Workspace | Mode | Bytes off | Bytes on | Save off / on | Load off / on |
@@ -104,6 +104,8 @@ runs of [compare-builds.R](compare-builds.R) on Apple silicon with R 4.6.1:
 | flight_models | compact | 5,386,618 | 4,792,042 | 1,197 / 1,110 | 240 / 177 |
 | bike_trips | balanced | 1,444,450 | 1,313,793 | 40 / 39 | 18 / 15 |
 | bike_trips | compact | 1,016,329 | 946,522 | 128 / 106 | 31 / 26 |
+| clinical_trial | balanced | 2,316,364 | 2,274,967 | 94 / 93 | 45 / 46 |
+| clinical_trial | compact | 735,486 | 707,268 | 607 / 577 | 101 / 100 |
 | baseball | balanced | 3,303,019 | 3,285,417 | 82 / 82 | 16 / 17 |
 | baseball | compact | 2,493,029 | 2,475,427 | 514 / 516 | 91 / 90 |
 | storm_tracks | balanced | 614,391 | 609,128 | 10 / 10 | 5 / 5 |

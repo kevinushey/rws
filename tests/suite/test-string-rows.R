@@ -348,7 +348,7 @@ test_that("strings that change while they are written are no source", {
   }
 
   path <- tempfile()
-  on.exit(unlink(path))
+  on.exit(unlink(path), add = TRUE)
   for (mode in c("balanced", "compact")) {
     for (sub in list(changed, same)) {
       strings <- paste0(text, "")
@@ -388,7 +388,7 @@ test_that("a reader copies the strings that maps select from before it runs othe
     serialize(changing_when_written(state$word, "changed"), NULL)
     structure(list(table = NULL), class = "string_rows_source")
   })
-  on.exit(set_wrapper("string_rows_source"))
+  on.exit(set_wrapper("string_rows_source"), add = TRUE)
   wrapped <- structure(list(table = d), class = "string_rows_source")
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(list(d, wrapped, sub), mode)
