@@ -360,6 +360,8 @@ typedef struct rws_diagnostics {
   size_t decimal_conversions;
   size_t context_allowance;
   size_t single_key_trials;
+  size_t scale_trials;
+  size_t measured_blocks; /* and not written */
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
@@ -1486,6 +1488,22 @@ void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
+
+/* rws_payload_cost() that can stop and go on. */
+typedef struct rws_measure {
+  const uint8_t* data;
+  size_t n;
+  unsigned width;
+  size_t offset; /* how far it has come */
+  size_t size;   /* what that much takes */
+  rws_prediction prediction;
+  bool recording;
+  bool polled;
+} rws_measure;
+
+void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
+bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit);
+
 size_t rws_block_cost(
   rws_writer* w,
   rws_prediction* state,
@@ -2114,6 +2132,8 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);
+void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
+                      const uint32_t* const* ids, double limit, double bits[3]);
 void rws_context_clustered_ids(uint32_t* ids, size_t count);
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
@@ -2178,11 +2198,22 @@ size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
                           size_t n, unsigned width, const rws_packing* grid, size_t budget, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+/* Zstandard writes the last bytes of a frame eight at a time, and gives up
+   on one that would fit with up to 18 to spare. The room for a frame of up
+   to RWS_BLOCK_SIZE bytes that has to come under 'best' with 'header'
+   bytes ahead of it. */
+static inline size_t rws_frame_room(size_t best, size_t header)
+{
+  size_t room = best + 32 < RWS_BLOCK_SIZE ? best + 32 : RWS_BLOCK_SIZE;
+  return room - header;
+}
+
 size_t rws_encode_columns(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
+  size_t budget,
   uint8_t* dest,
   uint8_t* scratch
 );
@@ -2216,7 +2247,7 @@ size_t rws_encode_decimal_prediction(
   uint8_t* dest,
   uint8_t* scratch
 );
-size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch);
+size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t budget, uint8_t* dest, uint8_t* scratch);
 size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_prediction(
   rws_writer* w,
@@ -2224,6 +2255,7 @@ size_t rws_encode_prediction(
   size_t n,
   unsigned width,
   size_t current,
+  size_t budget,
   uint8_t* dest,
   uint8_t* scratch
 );

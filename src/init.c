@@ -815,6 +815,8 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
     { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
     { "single_key_trials", (double) stats.single_key_trials },
+    { "scale_trials", (double) stats.scale_trials },
+    { "measured_blocks", (double) stats.measured_blocks },
     { "qr_steps", stats.values[RWS_STAT_qr_steps] }
   };
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
@@ -831,15 +833,9 @@ static SEXP r_rws_diagnostics(SEXP object)
   return named_diagnostics(entries, RWS_STAT_COUNT);
 }
 
-/*
- * What the numbers 'symbols', from zero and in order of first use, are
- * range-coded to as a column of 'distinct' values with 'model' as the
- * model byte; see src/rws-contexts.c. 'levels' is the number of contexts,
- * each the row before, or a list of them, each NULL for the row before or
- * an integer vector of a key's ids, one for each symbol. Tests build
- * streams from them.
- */
-static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP levels)
+/* The number of contexts of 'levels', once the arguments that the two
+   routines below share are checked, and the ids of each in 'ids'. */
+static unsigned context_levels(SEXP symbols, SEXP distinct, SEXP model, SEXP levels, const uint32_t** ids)
 {
   if (TYPEOF(symbols) != INTSXP)
     Rf_error("'symbols' must be an integer vector");
@@ -851,7 +847,6 @@ static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP le
 
   const int* values = INTEGER(symbols);
   R_xlen_t n = XLENGTH(symbols);
-  const uint32_t* ids[RWS_CONTEXT_LEVELS] = { NULL };
   for (int j = 0; TYPEOF(levels) == VECSXP && j < depth; j++) {
     SEXP key = VECTOR_ELT(levels, j);
     if (key == R_NilValue)
@@ -867,13 +862,45 @@ static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP le
     if (values[i] == next)
       next++;
   }
+  return (unsigned) depth;
+}
+
+/*
+ * What the numbers 'symbols', from zero and in order of first use, are
+ * range-coded to as a column of 'distinct' values with 'model' as the
+ * model byte; see src/rws-contexts.c. 'levels' is the number of contexts,
+ * each the row before, or a list of them, each NULL for the row before or
+ * an integer vector of a key's ids, one for each symbol. Tests build
+ * streams from them.
+ */
+static SEXP r_rws_context_bytes(SEXP symbols, SEXP distinct, SEXP model, SEXP levels)
+{
+  const uint32_t* ids[RWS_CONTEXT_LEVELS] = { NULL };
+  unsigned depth = context_levels(symbols, distinct, model, levels, ids);
 
   size_t size;
-  uint8_t* coded = rws_context_bytes((const uint32_t*) values, (size_t) n, (size_t) count, (unsigned) byte,
-                                     (unsigned) depth, ids, &size);
+  uint8_t* coded = rws_context_bytes((const uint32_t*) INTEGER(symbols), (size_t) XLENGTH(symbols),
+                                     (size_t) Rf_asInteger(distinct), (unsigned) Rf_asInteger(model), depth, ids,
+                                     &size);
   SEXP result = Rf_allocVector(RAWSXP, (R_xlen_t) size);
   memcpy(RAW(result), coded, size);
   free(coded);
+  return result;
+}
+
+/*
+ * The bits that the same numbers are counted to, or Inf past 'limit', in
+ * the three ways of rws_context_bits().
+ */
+static SEXP r_rws_context_bits(SEXP symbols, SEXP distinct, SEXP model, SEXP levels, SEXP limit)
+{
+  const uint32_t* ids[RWS_CONTEXT_LEVELS] = { NULL };
+  unsigned depth = context_levels(symbols, distinct, model, levels, ids);
+
+  SEXP result = PROTECT(Rf_allocVector(REALSXP, 3));
+  rws_context_bits((const uint32_t*) INTEGER(symbols), (size_t) XLENGTH(symbols), (size_t) Rf_asInteger(distinct),
+                   (unsigned) Rf_asInteger(model), depth, ids, Rf_asReal(limit), REAL(result));
+  UNPROTECT(1);
   return result;
 }
 
@@ -1150,6 +1177,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_unpack", (DL_FUNC) &r_rws_unpack, 3 },
   { "r_rws_zstd_frame", (DL_FUNC) &r_rws_zstd_frame, 2 },
   { "r_rws_context_bytes", (DL_FUNC) &r_rws_context_bytes, 4 },
+  { "r_rws_context_bits", (DL_FUNC) &r_rws_context_bits, 5 },
   { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
   { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },

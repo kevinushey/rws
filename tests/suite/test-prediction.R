@@ -86,6 +86,43 @@ test_that("scaled and adjacent values retain signs, skips and block boundaries",
   expect_compressed_roundtrip(random_doubles(65536))
 })
 
+test_that("a residual that would read as missing disqualifies an otherwise winning trial", {
+  scope_compression_test(RWS_PREDICT = 1)
+  set.seed(532)
+  # Residuals are made 256 at a time, and those of the last 65 rows of this
+  # one block apart.
+  n <- 32065L
+  a <- sample.int(2000L, n, TRUE)
+  b <- sample.int(2000L, n, TRUE)
+  a[c(5L, n)] <- b[c(5L, n)] + 1L
+  steps <- cumsum(sample(0:2, n, TRUE))
+  steps[c(4:6, n - 1L, n)] <- 1L
+  cases <- list(
+    difference = function(y) list(a, b, y),
+    difference = function(y) list(as.double(a), as.double(b), as.double(y)),
+    adjacent = function(y) list(y)
+  )
+  for (i in seq_along(cases)) {
+    method <- names(cases)[i]
+    y <- if (method == "difference") a - b else steps
+    trials <- function(y) .Call(rws:::r_rws_diagnostics, cases[[i]](y))[[method]]
+    for (row in c(5L, n)) {
+      # one more has a residual of its own, and a missing value has none
+      expect_gt(trials(replace(y, row, -2147483646L)), 0)
+      if (method == "difference")
+        expect_gt(trials(replace(y, row, NA_integer_)), 0)
+      collides <- replace(y, row, -2147483647L)
+      expect_identical(trials(collides), 0)
+      for (mode in c("balanced", "compact")) {
+        for (value in list(collides, replace(collides, 7L, NA_integer_))) {
+          x <- cases[[i]](value)
+          expect_identical(rws_unserialize(rws_serialize(x, mode)), x)
+        }
+      }
+    }
+  }
+})
+
 test_that("tuple keys preserve exceptions, dictionary ids, sharing and attributes", {
   scope_compression_test()
   set.seed(533)
@@ -185,6 +222,62 @@ test_that("compact lookup keeps a triple that wins late in the sample", {
   blocks <- written_blocks(bytes)
   at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
   expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a third key joins the best pair wherever it comes among the keys", {
+  scope_compression_test(RWS_PREDICT = 1)
+  set.seed(1)
+  n <- 32768L
+  for (minor in 1:3) {
+    # Two keys give a value for most rows, and the third changes the rest.
+    # A reader takes the keys of a tuple from the oldest to the newest only.
+    keys <- replicate(3L, sample.int(8L, n, TRUE), simplify = FALSE)
+    keys[[minor]] <- sample.int(3L, n, TRUE, prob = c(0.8, 0.1, 0.1))
+    id <- do.call(paste, keys)
+    x <- c(keys, list(runif(192L)[match(id, unique(id))]))
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+    expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
+test_that("a third key joins a pair that predicts nothing without it", {
+  scope_compression_test(RWS_PREDICT = 1)
+  set.seed(1)
+  # Compact mode samples every 32nd row, which go through the combinations
+  # of three keys in turn. Where two keys last had the same values, the third
+  # then had the other one.
+  n <- 32768L
+  row <- sample.int(8L, n, TRUE)
+  row[seq(1L, n, 32L)] <- 1:8
+  keys <- as.list(expand.grid(1:2, 1:2, 1:2)[row, ])
+  x <- c(unname(keys), list(runif(8L)[row]))
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+  expect_identical(bytes[at + 0:3], as.raw(c(3, 3, 2, 1)))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a third key is added to the best pair only", {
+  scope_compression_test(RWS_PREDICT = 1)
+  set.seed(1)
+  # The three oldest keys give every value, though any two of them only one
+  # in four. The newest gives most, so the best pair has it, and the search
+  # does not go through the triples without that pair.
+  n <- 32768L
+  keys <- replicate(3L, sample.int(4L, n, TRUE), simplify = FALSE)
+  id <- keys[[1L]] + 4L * (keys[[2L]] - 1L) + 16L * (keys[[3L]] - 1L)
+  most <- ifelse(runif(n) < 0.95, id, sample.int(64L, n, TRUE))
+  x <- c(keys, list(most, runif(64L)[id]))
+  bytes <- rws_serialize(x, "compact")
+  blocks <- written_blocks(bytes)
+  at <- utils::tail(blocks$payload[blocks$filter == "predict"], 1L)
+  expect_identical(bytes[at], as.raw(3))
+  expect_true(as.raw(1) %in% bytes[at + 1:3])
   expect_identical(rws_unserialize(bytes), x)
 })
 

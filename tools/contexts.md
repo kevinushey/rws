@@ -210,7 +210,11 @@ quarter of its rows; see [More labels](#more-labels).
 2. It codes the sample with each key alone. With more than six keys and
    a sample of more than 2,048 rows, it first codes a separate sample of
    2,048 rows, in eight runs spread over the column as well, and keeps
-   the six best keys for the whole sample.
+   the six best keys for the whole sample. The rows of a sample stay the
+   same from one trial to the next, so each row keeps the number of its
+   context in the levels already chosen, and a trial looks up only the
+   level that it adds. The counts, and so the choice, are those of the
+   model that codes the column.
 3. It adds a level while one makes the sample's bits 0.5% smaller, to
    at most three.
 4. It tries the weights 1, 2 and 4, and counts going up in every
@@ -221,7 +225,12 @@ quarter of its rows; see [More labels](#more-labels).
    [scattered changes](columns.md#scattered-changes) saved on the blocks.
    The sample pays for learning thousands of groups over fewer rows than
    the column does. The final comparison uses the actual cost of each
-   numeric column or string dictionary index.
+   numeric column or string dictionary index. In compact mode the blocks
+   are measured only until they take more than the estimate, a sixteenth
+   of it and the margin below. A column that codes in less than that has
+   won, whatever the rest of its blocks take. For any other the rest is
+   measured, and the column is weighed against all of its blocks. A column
+   of one block is always measured in full.
 6. When group lookup won a block and the sample chose the preceding
    row followed by a key, the writer also codes the whole column with
    that key alone, at weight four. It keeps the smaller header and

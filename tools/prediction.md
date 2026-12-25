@@ -64,10 +64,19 @@ pairs on 256 sampled rows, requiring more than half to hit.
 To score a tuple, the writer gives equal target bit patterns the same
 sample ID and compares IDs directly in the prediction slots. A new
 range of IDs for each tuple makes a slot left by an earlier tuple a
-miss. Triples that start with the same two columns reuse the pair's
-hash before the final shift. Every 64 rows the writer checks how many
-repeats remain in the sample. Only repeats can score a hit, so it
-stops as soon as a tuple can at best tie the earlier winner.
+miss. Every 64 rows the writer checks how many repeats remain in the
+sample. Only repeats can score a hit, so it stops as soon as a tuple can
+at best tie the earlier winner.
+
+Compact mode scores every key and every pair, then the best pair with
+each other key added. It finds that pair even where a single key beats it,
+since the third key can still make up for that. Where no pair has a hit, as
+in a sample that goes through the combinations of three keys in turn, it
+goes on with the two newest keys. Up to 20 keys give at most
+228 tuples. Scoring all 1,140 triples as well took most of the time of the
+search. Of the 29 workspaces of `tools/workspaces.R`, only `commutes` has a
+triple that saves anything to speak of, 17 kB, and the shorter search finds
+it too. A triple can be missed if none of its pairs stands out.
 
 Before converting a whole block to integers, the writer samples 64 rows.
 A hit means the prediction error is at most one eighth of the nonzero

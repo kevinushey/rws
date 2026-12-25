@@ -2610,6 +2610,12 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
   if (PATCH_HEADER + packed + 2 + width >= budget)
     return skip_trial(stats, RWS_STAT_patch_width_skipped);
   uint8_t* next = dest + PATCH_HEADER;
+  /* Past this many the exceptions alone take what is left of the budget.
+     Most blocks have far more, and are given up on early. */
+  size_t limit = (budget - PATCH_HEADER - packed - 1) / (2 + width);
+  if (limit > RWS_PATCH_LIMIT)
+    limit = RWS_PATCH_LIMIT;
+
   for (size_t i = 0; i < count; i++) {
     const uint8_t* from = data + i * width;
     int64_t whole = 0;
@@ -2629,7 +2635,7 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
     if (regular && code <= code_mask(bits)) {
       w->codes[i] = (uint32_t) code;
     } else {
-      if (exceptions == RWS_PATCH_LIMIT)
+      if (exceptions == limit)
         return 0;
       uint16_t position = (uint16_t) i;
       memcpy(next, &position, 2);

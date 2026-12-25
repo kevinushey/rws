@@ -269,6 +269,44 @@ static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
   return value;
 }
 
+/* The search of choose_keys() so far. */
+typedef struct key_score {
+  const uint32_t* ids;     /* the target of each sample, numbered from one */
+  const uint32_t* repeats; /* how many samples up to the end of each group repeat an earlier target */
+  size_t samples;
+  uint32_t possible;       /* the same up to the last */
+  size_t best;             /* hits to beat */
+  uint32_t base;
+} key_score;
+
+/* Whether the keys whose samples come to 'prefix' * 'scale' + 'key' give
+   more hits than any before. */
+static bool score_keys(rws_writer* w, key_score* s, const uint32_t* prefix, uint32_t scale, const uint32_t* key,
+                       uint32_t* last)
+{
+  size_t hits = 0;
+  for (size_t i = 0; i < s->samples; i += SCORE_GROUP) {
+    size_t end = i + SCORE_GROUP < s->samples ? i + SCORE_GROUP : s->samples;
+    for (size_t j = i; j < end; j++) {
+      uint32_t at = (prefix[j] * scale + key[j]) >> (32 - RWS_LOOKUP_BITS);
+      uint32_t token = s->base + s->ids[j];
+      hits += last[at] == token;
+      last[at] = token;
+    }
+    /* Only repeats can hit. Ties keep the earlier tuple. */
+    if (hits + s->possible - s->repeats[i / SCORE_GROUP] <= s->best) {
+      if (w->stats)
+        w->stats->values[RWS_STAT_lookup_rows_skipped] += s->samples - end;
+      break;
+    }
+  }
+  s->base += (uint32_t) s->samples;
+  if (hits <= s->best)
+    return false;
+  s->best = hits;
+  return true;
+}
+
 /* Sample the first eligible nonconstant block of a vector. Compare keys
    without building a table proportional to the number of tuples. */
 static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsigned width)
@@ -330,53 +368,64 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
     gathered += samples;
   }
 
-  /* Each trial has a disjoint range of ids, even if stopped early.
-     At most 1,350 tuples times 1,024 ids fit in a uint32_t. */
+  /* Each trial has a disjoint range of ids, even if stopped early. At
+     most 230 tuples times 1,024 ids fit in a uint32_t. The best pair is
+     looked for whether or not it beats a single key: what a third key
+     adds to it can still make it the best. That goes for a pair without
+     a hit too, as all are where the sample goes through the combinations
+     of three keys in turn, so the first pair is the best until another
+     has one. */
+  key_score score = { ids, repeats, samples, possible, best, 0 };
+  unsigned pair[2] = { 2, 1 };
+  size_t paired = 0;
   memset(last, 0, SLOTS * sizeof(*last));
-  uint32_t base = 0;
   for (unsigned a = 1; a <= n; a++) {
-    /* A short column can cost more than a million comparisons while
+    /* A short column can cost a hundred thousand comparisons while
        barely advancing the writer's byte-based interrupt counter. */
     if (!sampled)
       rws_writer_poll(w);
     for (unsigned b = 0; b < a; b++) {
-      /* Reuse the pair for every triple that starts with it. Balanced
-         mode stops at the pair. */
-      const uint32_t* prefix = columns[a];
+      score.best = b && !sampled ? paired : best;
+      if (!score_keys(w, &score, columns[a], b ? KEY_FACTOR : 1, columns[b], last))
+        continue;
       if (b) {
-        for (size_t j = 0; j < samples; j++)
-          gathered[j] = prefix[j] * KEY_FACTOR + columns[b][j];
-        prefix = gathered;
+        pair[0] = a;
+        pair[1] = b;
+        paired = score.best;
       }
-      for (unsigned c = 0; c < (b && !sampled ? b : 1); c++) {
-        uint32_t scale = c ? KEY_FACTOR : 1;
-        size_t hits = 0;
-        for (size_t i = 0; i < samples; i += SCORE_GROUP) {
-          size_t end = i + SCORE_GROUP < samples ? i + SCORE_GROUP : samples;
-          for (size_t j = i; j < end; j++) {
-            uint32_t at = (prefix[j] * scale + columns[c][j]) >> (32 - RWS_LOOKUP_BITS);
-            uint32_t token = base + ids[j];
-            hits += last[at] == token;
-            last[at] = token;
-          }
-          /* Only repeats can hit. Ties keep the earlier tuple. */
-          if (hits + possible - repeats[i / SCORE_GROUP] <= best) {
-            if (w->stats)
-              w->stats->values[RWS_STAT_lookup_rows_skipped] += samples - end;
-            break;
-          }
-        }
-        base += (uint32_t) samples;
-        if (hits > best) {
-          w->prediction.lookup[0] = choices[a];
-          w->prediction.lookup[1] = choices[b];
-          w->prediction.lookup[2] = choices[c];
-          best = hits;
-          if (best == possible)
-            return;
-        }
-      }
+      if (score.best <= best)
+        continue;
+      best = score.best;
+      w->prediction.lookup[0] = choices[a];
+      w->prediction.lookup[1] = choices[b];
+      w->prediction.lookup[2] = 0;
+      if (best == possible)
+        return;
     }
+  }
+
+  /* Trying every triple took most of the time of the search, and with 20
+     keys there are 1,140. Add each key to the best pair. The keys go from
+     the oldest to the newest, which a reader insists on. Balanced mode
+     stops at a pair. */
+  if (sampled || n < 3)
+    return;
+  score.best = best;
+  for (unsigned c = 1; c <= n; c++) {
+    if (c == pair[0] || c == pair[1])
+      continue;
+    unsigned first = c > pair[0] ? c : pair[0];
+    unsigned third = c < pair[1] ? c : pair[1];
+    unsigned second = c + pair[0] + pair[1] - first - third;
+    for (size_t j = 0; j < samples; j++)
+      gathered[j] = columns[first][j] * KEY_FACTOR + columns[second][j];
+    if (!score_keys(w, &score, gathered, KEY_FACTOR, columns[third], last))
+      continue;
+    w->prediction.lookup[0] = choices[first];
+    w->prediction.lookup[1] = choices[second];
+    w->prediction.lookup[2] = choices[third];
+    if (score.best == possible)
+      return;
   }
 }
 
@@ -449,10 +498,12 @@ static bool integers(
   unsigned width,
   uint32_t* values,
   uint32_t* stride,
-  uint64_t* special
+  uint64_t* special,
+  bool* missing
 ) {
   bool seen = false;
   *stride = 0;
+  *missing = false;
   for (size_t i = 0; i < count; i++) {
     int32_t value;
     if (width == 4) {
@@ -468,45 +519,97 @@ static bool integers(
       }
     }
     values[i] = (uint32_t) value;
+    *missing |= value == INT32_MIN;
     if (*stride != 1 && value != INT32_MIN)
       *stride = gcd(*stride, (uint32_t) (value < 0 ? -value : value));
   }
   return true;
 }
 
+/* The compiler turns a loop of this many rows into vector code at -O2,
+   and leaves one of any number as it is. */
+#define CODE_GROUP 256
+
+/* Zigzag maps small residuals of either sign to small codes. */
+static inline uint32_t zigzag(uint32_t diff)
+{
+  return (diff << 1) ^ (0u - (diff >> 31));
+}
+
+/* The codes of 'n' values less those before them, the first of which is at
+   values[-1]. Returns whether one is the code of a missing value. */
+static inline uint32_t adjacent_codes(const uint32_t* restrict values, uint8_t* restrict codes, size_t n)
+{
+  uint32_t taken = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t code = zigzag(values[i] - values[(ptrdiff_t) i - 1]);
+    taken |= code == UINT32_MAX;
+    memcpy(codes + 4 * i, &code, 4);
+  }
+  return taken;
+}
+
+/* The same less the difference of two keys, for values that can be missing. */
+static inline uint32_t difference_codes(const uint32_t* restrict values, const uint16_t* restrict a,
+                                        const uint16_t* restrict b, uint8_t* restrict codes, size_t n)
+{
+  uint32_t taken = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t missing = 0u - (values[i] == (uint32_t) INT32_MIN);
+    uint32_t code = zigzag(values[i] - a[i] + b[i]);
+    taken |= (code == UINT32_MAX) & ~missing;
+    code |= missing;
+    memcpy(codes + 4 * i, &code, 4);
+  }
+  return taken;
+}
+
 /* All differences are modulo 2^32, including across a change of sign.
-   Zigzag maps small residuals of either sign to small codes. The one
-   residual that would collide with a missing value disqualifies a plan. */
+   The one residual that would collide with a missing value disqualifies a
+   plan. 'codes' has room for four bytes for each value, and need not be
+   aligned. */
 static bool arithmetic(
   const prediction* p,
   const uint16_t* const* keys,
   const uint32_t* values,
+  bool missing,
   size_t count,
+  uint8_t* codes,
   uint8_t* planes
 ) {
-  uint32_t previous = 0;
-  for (size_t i = 0; i < count; i++) {
-    uint32_t value = values[i];
-    uint32_t code = UINT32_MAX;
-    if (value != (uint32_t) INT32_MIN) {
-      uint32_t diff;
-      if (p->method == DIFFERENCE) {
-        diff = value - keys[0][i] + keys[1][i];
-      } else {
+  uint32_t taken = 0;
+  size_t i = 0;
+  if (p->method == DIFFERENCE) {
+    for (; i + CODE_GROUP <= count; i += CODE_GROUP)
+      taken |= difference_codes(values + i, keys[0] + i, keys[1] + i, codes + 4 * i, CODE_GROUP);
+    taken |= difference_codes(values + i, keys[0] + i, keys[1] + i, codes + 4 * i, count - i);
+  } else if (p->method == ADJACENT && p->parameter == 1 && !missing && count > 0) {
+    uint32_t first = zigzag(values[0]);
+    taken = first == UINT32_MAX;
+    memcpy(codes, &first, 4);
+    for (i = 1; i + CODE_GROUP <= count; i += CODE_GROUP)
+      taken |= adjacent_codes(values + i, codes + 4 * i, CODE_GROUP);
+    taken |= adjacent_codes(values + i, codes + 4 * i, count - i);
+  } else {
+    uint32_t previous = 0;
+    for (; i < count; i++) {
+      uint32_t code = UINT32_MAX;
+      if (values[i] != (uint32_t) INT32_MIN) {
         int32_t whole;
-        memcpy(&whole, &value, 4);
+        memcpy(&whole, &values[i], 4);
         uint32_t scaled = (uint32_t) (whole / (int32_t) p->parameter);
-        diff = scaled - previous;
+        code = zigzag(scaled - previous);
         if (p->method == ADJACENT)
           previous = scaled;
+        taken |= code == UINT32_MAX;
       }
-      code = (diff << 1) ^ (0u - (diff >> 31));
-      if (code == UINT32_MAX)
-        return false;
+      memcpy(codes + 4 * i, &code, 4);
     }
-    for (unsigned j = 0; j < 4; j++)
-      planes[j * count + i] = (uint8_t) (code >> (8 * j));
   }
+  if (taken)
+    return false;
+
+  rws_shuffle(codes, planes, count * 4, 4);
   return true;
 }
 
@@ -518,7 +621,10 @@ static size_t compress_prediction(
   uint8_t* dest,
   uint8_t* scratch
 ) {
-  size_t length = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, bytes, scratch, best - HEADER_SIZE);
+  if (best <= HEADER_SIZE)
+    return best;
+  size_t room = rws_frame_room(best, HEADER_SIZE);
+  size_t length = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, bytes, scratch, room);
   if (!length || length + HEADER_SIZE >= best)
     return best;
 
@@ -530,11 +636,13 @@ static size_t compress_prediction(
   return HEADER_SIZE + length;
 }
 
+/* Returns 'best' if the lookup does not take less. */
 static size_t encode_lookup(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
+  size_t best,
   const uint8_t* indices,
   uint8_t* dest
 ) {
@@ -545,7 +653,7 @@ static size_t encode_lookup(
   uint8_t* codes = (uint8_t*) w->workspace.codes;
   lookup(keys, data, n / width, width, (uint32_t*) w->workspace.wholes, codes, false);
   rws_shuffle(codes, (uint8_t*) w->workspace.wholes, n, width);
-  return compress_prediction(w, &p, n, n, dest, codes);
+  return compress_prediction(w, &p, n, best, dest, codes);
 }
 
 typedef char rws_groups_fit[(1u << 16) * sizeof(uint32_t) <= RWS_BLOCK_SIZE ? 1 : -1];
@@ -598,7 +706,7 @@ size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, uns
   if (!chosen || (w->prediction.lookup[0] == chosen && !w->prediction.lookup[1]))
     return 0;
   uint8_t indices[3] = { chosen, 0, 0 };
-  size_t size = encode_lookup(w, data, n, width, indices, dest);
+  size_t size = encode_lookup(w, data, n, width, n, indices, dest);
   return size < n ? size : 0;
 }
 
@@ -697,7 +805,7 @@ size_t rws_encode_decimal_prediction(
       values[i] = (uint32_t) value;
   }
 
-  if (!arithmetic(&p, NULL, values, count, (uint8_t*) w->workspace.wholes))
+  if (!arithmetic(&p, NULL, values, plan->n_special != 0, count, scratch, (uint8_t*) w->workspace.wholes))
     return 0;
   p.method = RWS_DECIMAL_PREDICTION;
   p.parameter = plan->exponent;
@@ -711,6 +819,7 @@ size_t rws_encode_prediction(
   size_t n,
   unsigned width,
   size_t current,
+  size_t budget,
   uint8_t* dest,
   uint8_t* scratch
 ) {
@@ -721,8 +830,11 @@ size_t rws_encode_prediction(
   if (sampled && (count < SAMPLE_ROWS || 2 * current < count))
     return 0;
 
+  /* A trial that takes 'budget' bytes is no use to the caller. A sampled
+     search looks below at whether one took fewer than the input does. */
   size_t start = w->prediction.start;
-  size_t best = n;
+  size_t most = !sampled && budget < n ? budget : n;
+  size_t best = most;
   const uint16_t* keys[3] = { NULL };
   if (!w->prediction.lookup_tried && start + count <= RWS_KEY_ROWS) {
     choose_keys(w, data, count, width);
@@ -730,7 +842,7 @@ size_t rws_encode_prediction(
   }
 
   if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0])
-    best = encode_lookup(w, data, n, width, w->prediction.lookup, dest);
+    best = encode_lookup(w, data, n, width, best, w->prediction.lookup, dest);
 
   /* Select the two most recent equal-length keys before sampling. */
   prediction diff = { DIFFERENCE, { 0 }, (uint32_t) start, 0 };
@@ -751,32 +863,35 @@ size_t rws_encode_prediction(
   if (sampled) {
     trial = sample_arithmetic(data, count, width, pair, start);
     if (!trial.adjacent && !trial.stride && !trial.difference)
-      return best < n ? best : 0;
+      return best < most ? best : 0;
   }
 
   uint32_t stride;
+  bool missing;
+  uint32_t* values = w->workspace.codes;
+  uint8_t* planes = (uint8_t*) w->workspace.wholes;
   prediction p = { ADJACENT, { 0 }, 1, 0 };
-  if (integers(data, count, width, w->workspace.codes, &stride, &p.special)) {
+  if (integers(data, count, width, values, &stride, &p.special, &missing)) {
     /* Adjacent prediction already factors out any common stride. */
     if (stride > 1)
       p.parameter = stride;
-    if (trial.adjacent && arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
+    if (trial.adjacent && arithmetic(&p, keys, values, missing, count, scratch, planes))
       best = compress_prediction(w, &p, count * 4, best, dest, scratch);
 
     if (stride > 1 && (!sampled || (trial.stride && stride >= 32 && best == n))) {
       p.method = STRIDE;
-      if (arithmetic(&p, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
+      if (arithmetic(&p, keys, values, missing, count, scratch, planes))
         best = compress_prediction(w, &p, count * 4, best, dest, scratch);
     }
 
     if (trial.difference && pair[0]) {
       diff.special = p.special;
       resolve(&w->histories, &diff, count, keys);
-      if (arithmetic(&diff, keys, w->workspace.codes, count, (uint8_t*) w->workspace.wholes))
+      if (arithmetic(&diff, keys, values, missing, count, scratch, planes))
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
     }
   }
-  return best < n ? best : 0;
+  return best < most ? best : 0;
 }
 
 /* Turn the sign-and-magnitude patterns into unsigned keys in numeric
@@ -813,13 +928,14 @@ static bool ordered_sample(const uint8_t* data, size_t count)
 /* PREDICT8 methods 4 and 5 store one byte of method followed by eight
    frames of shuffled zigzag residuals. All arithmetic wraps modulo 2^64.
    Both predictors start from zero again at the next block. */
-size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t* dest, uint8_t* scratch)
+size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t budget, uint8_t* dest, uint8_t* scratch)
 {
   size_t count = n / 8;
   if (!ordered_sample(data, count))
     return 0;
 
-  size_t best = n;
+  size_t most = budget < n ? budget : n;
+  size_t best = most;
   uint8_t* planes = (uint8_t*) w->workspace.wholes;
   for (unsigned order = 1; order <= 2; order++) {
     uint64_t previous = 0, step = 0;
@@ -835,7 +951,11 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t*
     rws_shuffle((uint8_t*) w->workspace.codes, planes, n, 8);
     size_t used = 1;
     for (size_t i = 0; i < n; i += count) {
-      size_t size = rws_zstd_compress(w->workspace.encoder, planes + i, count, scratch + used, best - used);
+      size_t size = 0;
+      if (used < best) {
+        size_t room = rws_frame_room(best, used);
+        size = rws_zstd_compress(w->workspace.encoder, planes + i, count, scratch + used, room);
+      }
       if (!size) {
         used = best;
         break;
@@ -848,7 +968,7 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, uint8_t*
       best = used;
     }
   }
-  return best < n ? best : 0;
+  return best < most ? best : 0;
 }
 
 static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
