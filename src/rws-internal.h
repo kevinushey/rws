@@ -1427,6 +1427,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strings, size_t n, unsigned* slot);
 bool rws_map_is_paid(rws_writer* w);
+void rws_predict_literal(rws_writer* w, size_t rows);
 size_t rws_map_cost(rws_writer* w);
 void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n);
 void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width);

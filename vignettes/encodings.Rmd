@@ -435,13 +435,14 @@ and `RWS_FIT=0` and `RWS_GLM=0` keep the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
-24 MiB for derived columns, 48 MiB for row maps, which matrix
-selections share, and 48 MiB of pointers to strings for character row
-maps. A column counts no more than 24 MiB against either of
+24 MiB for derived columns and 48 MiB for row maps, which matrix
+selections share. A column counts no more than 24 MiB against either of
 the last two, but keeps up to 64 MiB of itself for what follows from
 it. A file that uses more than a column's first 24 MiB sets bit 31.
 Derived columns can also use another 24 MiB of columns written through
-row maps.
+row maps. Character row maps have a history of their own, of up to 32
+character vectors of 1,024 to 524,288 elements, and of 6 million (6 Mi)
+elements together.
 
 The histories of derived columns and row maps leave the columns where
 they are, on both sides. The writer copies those in its history only

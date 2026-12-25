@@ -80,7 +80,40 @@ need no copy, since both sides hold every string of a stream to its end. A
 vector whose strings went out with a callback in between is no source: it
 only takes its slot, as does one that is not a column.
 
- never finds it. `rws_save()` writes
+Once a character column has written the map, a cheap numeric column after
+it is a reference too, where it would have been a literal next to an unpaid
+map. That is smaller, but the literal would have been a newer source. When
+a third table is a selection of the second, and at least two columns of the
+second were literals, the newest sources of its columns can then be in the
+orders of two tables, and the search above finds neither. It happens among
+numeric columns alone as well. In 6,502 writes of random tables, with
+cells edited in three selections of ten, 2,535 used a character row map.
+Those took 12.9% fewer bytes together, and 87 of them took more, by up to
+15%. No workspace of [workspaces.R](workspaces.R) grew.
+
+The six that changed, in bytes and milliseconds, as the fastest of seven
+runs of [compare-builds.R](compare-builds.R) on Apple silicon with R 4.6.1:
+
+| Workspace | Mode | Bytes off | Bytes on | Save off / on | Load off / on |
+| --- | --- | ---: | ---: | ---: | ---: |
+| flights | balanced | 6,001,271 | 4,154,984 | 295 / 286 | 53 / 63 |
+| flights | compact | 2,667,525 | 2,104,521 | 1,058 / 998 | 217 / 147 |
+| flight_models | balanced | 8,824,191 | 7,057,978 | 365 / 356 | 69 / 66 |
+| flight_models | compact | 5,386,618 | 4,792,042 | 1,197 / 1,110 | 240 / 177 |
+| bike_trips | balanced | 1,444,450 | 1,313,793 | 40 / 39 | 18 / 15 |
+| bike_trips | compact | 1,016,329 | 946,522 | 128 / 106 | 31 / 26 |
+| baseball | balanced | 3,303,019 | 3,285,417 | 82 / 82 | 16 / 17 |
+| baseball | compact | 2,493,029 | 2,475,427 | 514 / 516 | 91 / 90 |
+| storm_tracks | balanced | 614,391 | 609,128 | 10 / 10 | 5 / 5 |
+| storm_tracks | compact | 592,415 | 588,400 | 35 / 35 | 8 / 9 |
+| hospital_events | balanced | 560,406 | 552,674 | 45 / 44 | 26 / 27 |
+
+The slower load of flights in balanced mode is R's garbage collector: with
+a collection before each load, it took 52 ms before and 50 ms after.
+
+## Order of a workspace
+
+A table written before its source never finds it. `rws_save()` writes
 bindings in the order of their names, and a model frame or plot
 whose name sorts first holds the columns of a table and writes them
 before the table they were selected from. So the tables a map can

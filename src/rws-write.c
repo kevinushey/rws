@@ -431,7 +431,7 @@ static bool payload_reference(
 }
 
 /* What the blocks of a vector of 'rows' numbers can be predicted from. */
-static void predict_literal(rws_writer* w, size_t rows)
+void rws_predict_literal(rws_writer* w, size_t rows)
 {
   rws_prediction* p = &w->prediction;
   p->key_rows = w->histories.predict ? rows : 0;
@@ -460,7 +460,7 @@ static void begin_literal(rws_writer* w, uint8_t kind, size_t rows, bool track_p
 {
   w->defer_poll = w->file == NULL || track_payload || rws_writer_guards_columns(w) || may_be_source(w, kind, rows);
   if (kind == RWS_INT || kind == RWS_REAL)
-    predict_literal(w, rows);
+    rws_predict_literal(w, rows);
 }
 
 static void resume_polling(rws_writer* w)
@@ -2478,6 +2478,11 @@ static size_t text_cost(rws_writer* w, const digits_column* c, const uint32_t* r
   return (size_t) ((uint64_t) trial.size * n / (take * pieces));
 }
 
+typedef struct repeat_costs {
+  size_t references;
+  size_t indices;
+} repeat_costs;
+
 /*
  * About what a column that repeats strings takes past its labels: the
  * less of references, as write_strings() writes them, and indices, as a
@@ -2488,7 +2493,7 @@ static size_t text_cost(rws_writer* w, const digits_column* c, const uint32_t* r
  * leave little of a sequence that comes round again. Numbers have no such
  * window, so this is what tells the two apart.
  */
-static size_t repeat_cost(rws_writer* w, const digits_column* c)
+static repeat_costs repeats(rws_writer* w, const digits_column* c)
 {
   size_t n = (size_t) c->n;
   size_t take = n < RWS_INDEX_PIECE ? n : RWS_INDEX_PIECE;
@@ -2529,8 +2534,16 @@ static size_t repeat_cost(rws_writer* w, const digits_column* c)
   rws_prediction saved = rws_suspend_prediction(w);
   size_t indices = rws_matrix_cost(w, (const uint8_t*) (c->ids + start), take * sizeof(uint32_t), sizeof(uint32_t));
   w->prediction = saved;
-  size_t least = trial.size < indices ? trial.size : indices;
-  return (size_t) ((uint64_t) least * n / take);
+  return (repeat_costs) {
+    (size_t) ((uint64_t) trial.size * n / take),
+    (size_t) ((uint64_t) indices * n / take)
+  };
+}
+
+static size_t repeat_cost(rws_writer* w, const digits_column* c)
+{
+  repeat_costs costs = repeats(w, c);
+  return costs.references < costs.indices ? costs.references : costs.indices;
 }
 
 /* Number the strings as a reader that makes them from their numbers does. */
@@ -2680,7 +2693,16 @@ static size_t known_strings_cost(rws_writer* w, const SEXP* strings, R_xlen_t n)
     }
     c.ids[i] = *id;
   }
-  return (size_t) ((uint64_t) repeat_cost(w, &c) * (uint64_t) n / (uint64_t) rows);
+  repeat_costs costs = repeats(w, &c);
+  size_t cost = (size_t) ((uint64_t) costs.references * (uint64_t) n / (uint64_t) rows);
+
+  /* what write_dictionary() can have, with at least two bytes for a label */
+  if (c.distinct <= RWS_DICTIONARY_MAX && c.distinct <= (uint64_t) n / 2) {
+    size_t indices = (size_t) ((uint64_t) costs.indices * (uint64_t) n / (uint64_t) rows) + 2 * (size_t) c.distinct;
+    if (indices < cost)
+      cost = indices;
+  }
+  return cost;
 }
 
 /*
@@ -2694,18 +2716,20 @@ static size_t known_strings_cost(rws_writer* w, const SEXP* strings, R_xlen_t n)
  */
 static bool write_string_rows(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, uintptr_t name)
 {
-  unsigned slot;
-  if (!name || !w->policy.try_string_rows || !rws_find_string_rows(w, name, strings, (size_t) n, &slot))
-    return false;
-  if (!rws_map_is_paid(w) && rws_map_cost(w) >= known_strings_cost(w, strings, n))
+  if (!name || !w->policy.try_string_rows)
     return false;
 
   /* the map is of the strings as they were compared */
   w->defer_poll = true;
-  rws_put_u8(w, tag);
-  rws_write_string_rows(w, slot, (size_t) n);
+  unsigned slot;
+  bool use = rws_find_string_rows(w, name, strings, (size_t) n, &slot) &&
+             (rws_map_is_paid(w) || rws_map_cost(w) < known_strings_cost(w, strings, n));
+  if (use) {
+    rws_put_u8(w, tag);
+    rws_write_string_rows(w, slot, (size_t) n);
+  }
   resume_polling(w);
-  return true;
+  return use;
 }
 
 /* 'elements' as for write_atomic() */
@@ -3487,7 +3511,7 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
   literal_plan plan;
   size_t size;
   rws_prediction saved = rws_suspend_prediction(w);
-  predict_literal(w, n);
+  rws_predict_literal(w, n);
   plan_literal(w, &v, false, false, &plan, &size);
   if (size == 0)
     size = rws_payload_cost(w, v.data, v.size, v.width, SIZE_MAX);
@@ -3600,7 +3624,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
   /* Tables that were found along the matrix are not along its vectors,
      and name a key that size_after() puts aside. */
   rws_prediction matrix = rws_suspend_prediction(w);
-  predict_literal(w, rows);
+  rws_predict_literal(w, rows);
 
   size_t spared = 0;
   for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS && spared < bytes; kind++) {
@@ -3630,7 +3654,7 @@ static size_t most_spared(rws_writer* w, const double* qr, size_t rows)
   const double* vectors[2];
   spared_vectors(w, qr, rows, vectors);
   rws_prediction matrix = rws_suspend_prediction(w);
-  predict_literal(w, rows);
+  rws_predict_literal(w, rows);
 
   size_t spared = 0;
   for (unsigned kind = RWS_GLM_PRODUCT; kind <= RWS_GLM_WEIGHTS; kind++) {

@@ -430,6 +430,8 @@ bool rws_map_is_paid(rws_writer* w)
     return map->later == PAYS;
 
   size_t cost = rws_map_cost(w);
+  rws_prediction saved = w->prediction;
+  rws_predict_literal(w, map->rows);
   map->later = LOSES;
   for (unsigned j = 0; j < h->kept && map->later == LOSES; j++) {
     const rws_source* key = &h->keys[j];
@@ -443,6 +445,7 @@ bool rws_map_is_paid(rws_writer* w)
 
   /* what was measured has other blocks once the columns before it are out */
   rws_forget_measured(w);
+  w->prediction = saved;
   return map->later == PAYS;
 }
 

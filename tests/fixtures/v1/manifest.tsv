@@ -55,4 +55,3 @@ glm.rws	94525dc	compact	d2dec122d29068dbdd8d8eedfe7ff287	Four vectors of glm fit
 products.rws	458f4e4	compact	8554719c84eb7b25bc3f04c53f22889c	Matrix products: steps rounded once and twice, a center, a center and a scale, a carried factor and a factor that is a key
 digits.rws	4112245	compact	60c62dd2514d36d39e962ec782ba2a92	Integer strings and doubles with text on both sides, missing strings and repeats
 missing-terms.rws	627f73d	compact	061a3fe36966d105e7e03d7780754d71	Derived columns that predict NA, the quiet NA or zero for a missing term, with missing targets of their own and a correction equal to their marker
-string-rows.rws	d14a29e	compact	12de2c8f1327d4eddbd97efd7f9f3941	Character columns selected by a bitmap and a permutation, the map in a number column and in a leading character column, a dictionary source, missing strings and encodings

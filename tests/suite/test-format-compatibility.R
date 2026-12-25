@@ -277,6 +277,7 @@ test_that("restores row selections and independent columns", {
 test_that("restores character columns by the rows of their table", {
   header <- fixture_header(fixture_path("string-rows"))
   expect_true(has_feature(header, "string_rows"))
+  expect_true(has_feature(header, "dictionaries"))
   expected <- fixture_string_rows()
   for (out in read_fixture("string-rows")) {
     expect_identical(out, expected)

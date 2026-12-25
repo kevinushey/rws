@@ -80,8 +80,8 @@ test_that("a leading character column pays for the map of its table", {
     expect_identical(rws_unserialize(bytes), input)
   }
 
-  # The row numbers of a sorted copy take more than any of its strings.
-  sorted <- d[order(d$id), ]
+  # The row numbers of a sorted copy take more than strings of few kinds.
+  sorted <- d[order(d$id), c("state", "id", "x")]
   row.names(sorted) <- NULL
   input <- list(d, sorted$id, sorted$x, sorted)
   bytes <- rws_serialize(input, "balanced")
@@ -123,6 +123,48 @@ test_that("a cheap character column does not write a map that nothing pays for",
   expect_true(strings())
   expect_true(strings(sub$id))
   expect_false(strings(sub$id, sub$x))
+})
+
+test_that("a map is paid for at what the number columns would take", {
+  scope_envvars(compression_switches)
+  set.seed(688)
+  d <- string_table()
+  d$half <- rep(c("a", "b"), each = nrow(d) / 2L)
+  unmapped <- function(sub, ...) {
+    row.names(sub) <- NULL
+    input <- list(d, ..., sub[c("half", "id", "x")])
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(input, mode)
+      expect_false(has_feature(bytes, "string_rows"))
+      expect_identical(bytes, without_string_rows(input, mode))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  }
+
+  # next to vectors that differ in one element, or are the same but for a
+  # factor, the numbers cost less than the map
+  sub <- d[sort(sample.int(nrow(d), 5000L)), ]
+  unmapped(sub, replace(sub$id, 9L, 0L), replace(sub$x, 9L, 0))
+  if (packs_decimals()) {
+    sub <- d[order(d$word), ]
+    unmapped(sub, 2 * sub$id, 2 * sub$x)
+  }
+})
+
+test_that("strings that repeat nothing pay for a map at what references take", {
+  scope_envvars(compression_switches)
+  set.seed(688)
+  d <- string_table()
+  d$word <- make.unique(d$word)
+  sub <- d[sort(sample.int(nrow(d), 5000L)), c("word", "id", "x")]
+  row.names(sub) <- NULL
+  input <- list(sample(d$word), d, sub$id, sub$x, sub)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(input, mode)
+    expect_true(has_feature(bytes, "string_rows"))
+    expect_lt(length(bytes), length(without_string_rows(input, mode)) - 5000L)
+    expect_identical(rws_unserialize(bytes), input)
+  }
 })
 
 test_that("a selection finds strings however their source was written", {
@@ -170,14 +212,23 @@ test_that("an edited character column is written in full and the others are not"
   d <- string_table()
   sub <- d[-7L, ]
   sub$word[4000L] <- "edited"
-  sub$new <- toupper(sub$word)
-  # rows of the edited column, which is a source of its own
-  again <- sub[-9L, ]
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(list(d, sub), mode)
+    expect_true(has_feature(bytes, "string_rows"))
+    expect_identical(rws_unserialize(bytes), list(d, sub))
+    expect_false(has_feature(rws_serialize(list(d, sub[c("id", "x", "word")]), mode), "string_rows"))
+  }
+
+  # The edited column is a source of its own, for a table that finds the
+  # rows of this one by columns that are new in it.
+  sub$y <- rnorm(nrow(sub))
+  sub$z <- rnorm(nrow(sub))
+  again <- sub[-9L, c("y", "z", "word")]
   input <- list(d, sub, again)
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(input, mode)
-    expect_true(has_feature(bytes, "string_rows"))
     expect_identical(rws_unserialize(bytes), input)
+    expect_lt(length(bytes) - length(rws_serialize(list(d, sub, again[1:2]), mode)), 100)
   }
 
   # nothing but strings to go by, or strings that only share a name
@@ -295,10 +346,15 @@ test_that("strings that change while they are written are no source", {
         .Call(rws:::r_rws_write_interrupted, input, path, mode, FALSE),
         interrupt = change
       )
+      # after element 100 went out and before the selection did
       expect_identical(taken, 1)
+      expect_identical(strings[100L], "changed")
       out <- rws_read(path)
+      expect_identical(out[[1L]]$text[100L], text[100L])
       expect_true(identical(out[[2L]], sub))
+      expect_false(has_feature(readBin(path, "raw", 300L), "string_rows"))
     }
+    expect_true(has_feature(rws_serialize(list(d, same), mode), "string_rows"))
   }
 })
 
