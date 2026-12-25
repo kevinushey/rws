@@ -65,7 +65,7 @@ fn embed() {
 
 #[cfg(unix)]
 mod unix {
-    use std::ffi::{c_char, c_int, c_ulonglong, c_void, CStr, CString};
+    use std::ffi::{c_char, c_int, c_ulonglong, c_void, CStr, CString, OsStr};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
@@ -319,7 +319,7 @@ mod unix {
             && (r.vector_elt)(back, 2) == hooks.object
             && (r.vector_elt)(back, 1) != (r.vector_elt)(holder, 1);
         rws_save(saved, call.path, &naming);
-        let file_size = std::fs::metadata(CStr::from_ptr(call.path).to_str().unwrap_or_default()).map_or(0, |file| file.len());
+        let file = std::fs::metadata(OsStr::from_bytes(CStr::from_ptr(call.path).to_bytes()));
         (r.unprotect)(2);
         if hooks.named.get() != 1 || hooks.found.get() != 1 {
             return Some("the reference hooks were not called once for an object");
@@ -327,7 +327,10 @@ mod unix {
         if !same {
             return Some("an object that was named is not what the hook of the read found, or another is");
         }
-        if hooks.written.get() != file_size {
+        let Ok(file) = file else {
+            return Some("the file that rws_save() wrote cannot be looked at");
+        };
+        if hooks.written.get() != file.len() {
             return Some("the progress hook was not told the size of the file");
         }
 

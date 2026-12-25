@@ -181,8 +181,9 @@ same class. Leave the flag out to allow session wrappers. Leave
 
 To show how far a write has come, or to stop it, set `progress` in the
 options. The library calls it with the number of bytes that have gone to
-the file each time it has been through another 16 MiB or so, and once
-more when all is written.
+the file, for about every 16 MiB that it goes through, and once more when
+all is written. It makes no call while it works out how to write a vector
+or a model, so the calls don't come at even intervals.
 
 ```c
 static int report(unsigned long long written, void* data)
@@ -218,7 +219,8 @@ Return a character vector of one or more strings, none of them missing,
 to have that written, or `R_NilValue` to have the object written as
 usual. The hook of the read gets the name and returns the object. It can
 return any object, except where R needs one of the type that was named,
-such as the environment of a function. There, another type is an error.
+such as the environment of a function, or a reference in compiled code or
+in some ALTREP vectors. There, another type is an error.
 
 ```c
 #include <rws.h>

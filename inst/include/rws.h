@@ -202,11 +202,17 @@ RWS_EXPORT int rws_format_version(void);
 /*
  * How far a write has come: 'written' bytes have gone to the file, or into
  * the result of rws_serialize(). It never goes down in the course of a
- * write. The library calls this whenever it has been through another 16 MiB
- * or so, also in the middle of a long vector, and once more when all is
- * written, before a file is put in place, or before the result is allocated.
- * A smaller write makes only the last call, and so does rws_serialize()
- * without compression, which leaves the data where it is until then.
+ * write, but can be what it was at the call before.
+ *
+ * The library calls this for about every 16 MiB that it goes through, also
+ * in the middle of a long vector, and once more when all is written, before
+ * a file is put in place, or before the result is allocated. Go by 'written'
+ * and not by the number of calls. The 16 MiB can include what the library
+ * makes for itself, such as the indices of a dictionary. It makes no call
+ * while it works out how to write a vector or a model, and the calls for
+ * what it did in that time can come together afterwards. A small write makes
+ * only the last call, and so does rws_serialize() without compression, which
+ * leaves the data where it is until then.
  *
  * Return zero to go on. Any other value stops the write with an error of
  * class "rws_error", and leaves what was at the destination as it was.
@@ -233,8 +239,11 @@ typedef int (*rws_progress_fn)(unsigned long long written, void* data);
  * In a read, 'x' is a character vector with the strings that the writer's
  * hook returned, and the value is used wherever the object was. It can be
  * any object, except where R needs one of the type that was named, such as
- * the environment of a function, or what compiled code refers to. There, an
- * object of another type is an R error. The library asks once about each
+ * the environment of a function, or where R's own serialization wrote what
+ * refers to the object. That goes for compiled code, and for some ALTREP
+ * vectors and their attributes, such as as.character(1:10) before anything
+ * has read its strings. There, an object of another type is an R error, so a
+ * hook does best to give what was named. The library asks once about each
  * object that was named, and keeps nothing of the vector. It has not
  * compared a file with its checksum by then, so a damaged one can have a
  * name that no hook gave.

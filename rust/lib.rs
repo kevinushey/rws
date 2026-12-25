@@ -87,11 +87,12 @@ pub const RWS_NO_WRAP: c_uint = 2;
 /// enclosing environment, fails before assigning workspace bindings.
 pub const RWS_NO_UNWRAP: c_uint = 4;
 
-/// Told how many bytes a write has put out so far, whenever it has been
-/// through another 16 MiB or so, and once more when all is written, before
-/// a file is put in place or a result is allocated. Returns zero to go on.
-/// Any other value stops the write with an R error, and leaves the
-/// destination as it was.
+/// Told how many bytes a write has put out so far, for about every 16 MiB
+/// that it goes through, and once more when all is written, before a file
+/// is put in place or a result is allocated. A small write makes only the
+/// last call, and so does [`rws_serialize`] without compression. Returns
+/// zero to go on. Any other value stops the write with an R error, and
+/// leaves the destination as it was. See "Hooks" in the header.
 ///
 /// This is called on R's thread, and must not use R in any way or unwind:
 /// the writer can be halfway through a vector.
@@ -105,9 +106,10 @@ pub type rws_progress_fn = unsafe extern "C" fn(written: c_ulonglong, data: *mut
 /// character vector of one or more strings, none of them missing, to have
 /// that written in its place. In a read, `x` is that character vector, and
 /// the value is used wherever the object was. It has to be of the type that
-/// was named where R needs that, as for the environment of a function. The
-/// hook is called once for each object, can run R code and signal R errors,
-/// and must protect what it allocates. See "Hooks" in the header.
+/// was named where R needs that, as for the environment of a function, and
+/// in compiled code and some ALTREP vectors. The hook is called once for
+/// each object, can run R code and signal R errors, and must protect what
+/// it allocates. See "Hooks" in the header.
 pub type rws_refhook_fn = unsafe extern "C-unwind" fn(x: SEXP, data: *mut c_void) -> SEXP;
 
 /// How to write: for [`rws_save`], [`rws_write`] and [`rws_serialize`].
