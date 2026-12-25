@@ -424,9 +424,8 @@ prefix. It keeps the smaller result.
 All three compressed modes can store the data of two independent vectors
 once if their types and bytes match. The vectors remain independent
 after loading, each with its own attributes. This search and the
-transpose search share up to 16 MiB of history. Both searches skip the
-contents of a `data.table`, whose columns can change by reference.
-Repeated references to the same object still share it.
+transpose search share up to 16 MiB of history. Repeated references to
+the same object still share it.
 
 For tall integer and double matrices, balanced and compact modes can
 store sorted rows and an index that restores the original order. This
