@@ -204,8 +204,9 @@ RWS_EXPORT int rws_format_version(void);
  * the result of rws_serialize(). It never goes down in the course of a
  * write. The library calls this whenever it has been through another 16 MiB
  * or so, also in the middle of a long vector, and once more when all is
- * written, before a file is put in place. A write of less than that can
- * make only the last call.
+ * written, before a file is put in place, or before the result is allocated.
+ * A smaller write makes only the last call, and so does rws_serialize()
+ * without compression, which leaves the data where it is until then.
  *
  * Return zero to go on. Any other value stops the write with an error of
  * class "rws_error", and leaves what was at the destination as it was.

@@ -89,8 +89,9 @@ pub const RWS_NO_UNWRAP: c_uint = 4;
 
 /// Told how many bytes a write has put out so far, whenever it has been
 /// through another 16 MiB or so, and once more when all is written, before
-/// a file is put in place. Returns zero to go on. Any other value stops the
-/// write with an R error, and leaves the destination as it was.
+/// a file is put in place or a result is allocated. Returns zero to go on.
+/// Any other value stops the write with an R error, and leaves the
+/// destination as it was.
 ///
 /// This is called on R's thread, and must not use R in any way or unwind:
 /// the writer can be halfway through a vector.
