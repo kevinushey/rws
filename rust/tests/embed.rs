@@ -317,13 +317,16 @@ mod unix {
         rws_save(saved, call.path, &naming);
         let file_size = std::fs::metadata(CStr::from_ptr(call.path).to_str().unwrap_or_default()).map_or(0, |file| file.len());
         (r.unprotect)(2);
-        if hooks.named.get() != 1 || hooks.found.get() != 1 || !same || back.is_null() {
+        if hooks.named.get() != 1 || hooks.found.get() != 1 {
             return Some("the reference hooks were not called once for an object");
         }
         if hooks.written.get() != file_size {
             return Some("the progress hook was not told the size of the file");
         }
 
+        if !same {
+            return Some("an object that was named is not what the hook of the read found, or another is");
+        }
         // Make the original, packed and restored values distinguishable.
         eval(
             c"{

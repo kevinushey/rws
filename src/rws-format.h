@@ -662,9 +662,12 @@ enum {
 
 /*
  * An environment, external pointer or weak reference that the caller's
- * hook gave a name: n, which is not zero, and n strings, none of them
- * missing. The flags are RWS_FLAG_SHARED alone. The object that the
- * reader's hook finds takes the next id. Requires RWS_VERSION_NAMED.
+ * hook gave a name: the kind that it has without one, which is RWS_ENV,
+ * RWS_EXTPTR or RWS_WEAKREF; n, which is not zero; and n strings, none of
+ * them missing. The flags are RWS_FLAG_SHARED alone. The object that the
+ * reader's hook finds takes the next id. Where R needs the object itself,
+ * the reader goes by the kind: see read_named(). Requires
+ * RWS_VERSION_NAMED.
  */
 #define RWS_NAMED 32
 

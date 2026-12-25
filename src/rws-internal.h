@@ -1295,7 +1295,9 @@ void rws_snapshot_repeats(rws_writer* w);
 void rws_writer_poll(rws_writer* w);
 
 /* Charge input bytes once, after choosing their layout. An atomic payload
-   can defer the callback until its original data has entered the histories. */
+   can defer the callback until its original data has entered the histories,
+   but not the report, which leaves that data alone. The other looks for an
+   interrupt are for work that puts out nothing, and make no report. */
 static inline void rws_writer_progress(rws_writer* w, size_t n)
 {
   w->unpolled += n;
@@ -1846,10 +1848,12 @@ typedef struct rws_reach {
 
 #define RWS_READER_TABLES 5
 
-/* An object left packed, by request or after an error. See read_required(). */
+/* An object left packed, by request or after an error, or one that the
+   reference hook gave in the place of one of another type. See
+   read_required(). */
 typedef struct rws_unrestored {
   R_xlen_t id;
-  SEXP detail; /* class in the string table if skipped, otherwise its failure note */
+  SEXP detail; /* class in the string table if skipped, its failure note, or R_NilValue for the hook's */
 } rws_unrestored;
 
 typedef struct rws_reader {
@@ -1911,7 +1915,7 @@ typedef struct rws_reader {
   rws_unrestored* unrestored;
   size_t n_unrestored;
   size_t unrestored_capacity;
-  R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM read */
+  R_xlen_t item_id;  /* of the last RWS_REF, RWS_CUSTOM or RWS_NAMED read */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

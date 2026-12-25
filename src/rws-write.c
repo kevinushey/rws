@@ -6267,6 +6267,7 @@ static RWS_NOINLINE bool write_named(rws_writer* w, SEXP x, SEXPTYPE type)
   rws_put_u8(w, RWS_ITEM_ESCAPE);
   rws_put_varint(w, RWS_NAMED);
   rws_put_u8(w, RWS_FLAG_SHARED);
+  rws_put_u8(w, type == ENVSXP ? RWS_ENV : type == EXTPTRSXP ? RWS_EXTPTR : RWS_WEAKREF);
   register_object(w, x);
 
   R_xlen_t n = XLENGTH(name);

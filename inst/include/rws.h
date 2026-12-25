@@ -232,10 +232,12 @@ typedef int (*rws_progress_fn)(unsigned long long written, void* data);
  *
  * In a read, 'x' is a character vector with the strings that the writer's
  * hook returned, and the value is used wherever the object was. It can be
- * any object, except where R needs an environment, such as that of a
- * function. The library asks once about each object that was named, and
- * keeps nothing of the vector. It has not compared a file with its checksum
- * by then, so a damaged one can have a name that no hook gave.
+ * any object, except where R needs one of the type that was named, such as
+ * the environment of a function, or what compiled code refers to. There, an
+ * object of another type is an R error. The library asks once about each
+ * object that was named, and keeps nothing of the vector. It has not
+ * compared a file with its checksum by then, so a damaged one can have a
+ * name that no hook gave.
  *
  * The hook can run R code, signal an R error, and call the functions of
  * this library for other objects. Like any code that R runs, it must

@@ -165,7 +165,60 @@ test_that("a hook can put any object in the place of one, except where R needs a
   expect_identical(read_hooked(bytes, function(name) NULL), list(NULL, NULL))
 
   bytes <- write_hooked(as.function(alist(NULL), envir = e), function(x) "data")[[1L]]
-  expect_error(read_hooked(bytes, function(name) value), "type 'list' where R needs an environment")
+  expect_error(read_hooked(bytes, function(name) value), "gave an object of type 'list', which cannot be used as an environment")
+})
+
+test_that("compiled code gets the kind of object that was named, or none", {
+  e <- new.env()
+  ptr <- new_extptr(NULL, NULL)
+  fn <- as.function(alist(NULL), envir = e)
+  code <- compiler::compile(as.call(list(as.name("list"), fn, ptr)))
+  name <- function(x) typeof(x)
+  message <- "which cannot be used as a part of compiled code"
+
+  for (compress in modes) {
+    # the hook is asked once, so the code can have a reference to what it gave
+    for (x in list(code, list(e, ptr, code))) {
+      bytes <- write_hooked(x, name, compress)[[1L]]
+      out <- read_hooked(bytes, function(name) if (name == "environment") e else ptr)
+      value <- eval(if (is.list(out)) out[[3L]] else out)
+      expect_identical(environment(value[[1L]]), e)
+      expect_identical(value[[2L]], ptr)
+
+      # R would make the base environment of NULL, and not look at the others
+      for (other in list(NULL, list(1), ptr))
+        expect_error(read_hooked(bytes, function(name) if (name == "environment") other else ptr), message)
+      expect_error(read_hooked(bytes, function(name) e), "type 'environment', which cannot be used")
+    }
+  }
+})
+
+test_that("damage is not taken for what a hook gave", {
+  e <- new.env()
+  stream <- without_digest(write_hooked(list(e, as.function(alist(NULL), envir = globalenv())), function(x) "a")[[1L]])
+  global <- length(stream) - 1L
+  expect_identical(stream[global], as.raw(0x03))
+  stream[global] <- as.raw(0x02) # RWS_MISSING_ARG
+  corrupt <- function(object, message) {
+    condition <- tryCatch(object, error = identity)
+    expect_true(inherits(condition, "rws_corrupt_error"))
+    expect_true(grepl(message, conditionMessage(condition), fixed = TRUE))
+  }
+  corrupt(read_hooked(with_digest(stream), function(name) e), "invalid closure environment")
+
+  # a feature bit that the writer did not set
+  file <- tempfile()
+  on.exit(unlink(file))
+  ordinary <- rws_serialize(1)
+  bits <- c(ordinary[flags_byte - 1L + seq_len(bitmap_end(ordinary) - flags_byte + 1L)], raw(8L))[1:8]
+  valid <- set_features(with_bitmap(ordinary, bits), "named")
+  damaged <- c(without_digest(valid), tail(with_bitmap(ordinary, bits), digest_size))
+  writeBin(damaged, file)
+  corrupt(rws_read(file), "checksum mismatch")
+  corrupt(rws_unserialize(damaged), "checksum mismatch")
+  writeBin(redigest(valid), file)
+  expect_error(rws_read(file), "only a reference hook can find")
+  expect_error(rws_unserialize(redigest(valid)), "only a reference hook can find")
 })
 
 test_that("a hook can read and write other objects, and collect garbage", {
@@ -277,18 +330,20 @@ test_that("a failed hook leaves the file at the destination as it was", {
 test_that("damaged names are rejected", {
   e <- new.env()
   bytes <- without_digest(write_hooked(e, function(x) "a")[[1L]])
-  item <- as.raw(c(0x3f, 32, 0x80, 1, 10, 97, 0x1f))
-  expect_identical(tail(bytes, 7L), item)
-  header <- head(bytes, -7L)
+  item <- as.raw(c(0x3f, 32, 0x80, 21, 1, 10, 97, 0x1f))
+  expect_identical(tail(bytes, 8L), item)
+  header <- head(bytes, -8L)
   read <- function(...) read_hooked(with_digest(c(header, as.raw(c(...)))), function(name) name)
 
   expect_identical(read(item), "a")
-  expect_error(read(0x3f, 33, 0x80, 1, 10, 97, 0x1f), "unknown item kind")
+  expect_error(read(0x3f, 33, 0x80, 21, 1, 10, 97, 0x1f), "unknown item kind")
   for (flags in c(0, 0x81, 0xa0, 0xc0))
-    expect_error(read(0x3f, 32, flags, 1, 10, 97, 0x1f), "invalid item flags")
-  expect_error(read(0x3f, 32, 0x80, 0, 0x1f), "invalid reference name")
-  expect_error(read(0x3f, 32, 0x80, 1, 0, 0x1f), "invalid reference name")
-  expect_error(read(0x3f, 32, 0x80, 100, 10, 97, 0x1f), "corrupt or truncated")
+    expect_error(read(0x3f, 32, flags, 21, 1, 10, 97, 0x1f), "invalid item flags")
+  for (kind in c(0, 20, 24, 0x95))
+    expect_error(read(0x3f, 32, 0x80, kind, 1, 10, 97, 0x1f), "invalid reference kind")
+  expect_error(read(0x3f, 32, 0x80, 21, 0, 0x1f), "invalid reference name")
+  expect_error(read(0x3f, 32, 0x80, 21, 1, 0, 0x1f), "invalid reference name")
+  expect_error(read(0x3f, 32, 0x80, 21, 100, 10, 97, 0x1f), "corrupt or truncated")
 
   # a hook does not make up for a feature that the header leaves out
   unannounced <- redigest(set_features(with_digest(bytes), "named", value = FALSE))
@@ -312,6 +367,10 @@ test_that("a progress hook is told what a write has put out so far", {
 
       in_memory <- write_hooked(x, NULL, compress)
       expect_false(is.unsorted(in_memory[[2L]]))
+      if (compress == "none")
+        expect_identical(length(in_memory[[2L]]), 1L)
+      else
+        expect_gt(length(in_memory[[2L]]), 2)
       expect_identical(tail(in_memory[[2L]], 1L), as.numeric(length(in_memory[[1L]])))
     }
   }
