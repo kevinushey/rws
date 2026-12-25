@@ -9,6 +9,11 @@ delayedAssign("compression_switches", {
 
 compact_trials <- function(x) .Call(rws:::r_rws_compact_trials, x)
 
+# The rows of 'n' that contexts are chosen on: 16,384 in eight runs.
+sampled_rows <- function(n) {
+  as.vector(outer(seq_len(2048L), ((n - 2048L) * 0:7) %/% 7L, "+"))
+}
+
 set_compression_switches <- function(value, switches = compression_switches) {
   do.call(Sys.setenv, as.list(setNames(rep(value, length(switches)), switches)))
 }

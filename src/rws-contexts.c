@@ -1600,20 +1600,26 @@ static double estimate(rws_writer* w, size_t n)
   return bits / 8 * ((double) n / (double) sampled);
 }
 
-/* Code them into h->out with the contexts that estimate() chose. Returns
-   what the header and the coded numbers take, or SIZE_MAX. */
-static size_t code_chosen(rws_writer* w, size_t n, unsigned width)
+/* Whether a lookup has won a block that was measured, for which
+   try_key_alone() makes another trial. */
+static bool lookup_won(const rws_writer* w)
+{
+  const rws_sample_savings* savings = w->prediction.sample_savings;
+  return savings != NULL && savings->group_lookup;
+}
+
+/* 'size' is what h->chosen takes, coded into h->out. Returns that, or less
+   with another plan and its bytes in their place. */
+static size_t try_key_alone(rws_writer* w, size_t n, unsigned width, size_t size)
 {
   rws_contexts* h = w->histories.contexts;
   plan* p = &h->chosen;
-  const rws_sample_savings* savings = w->prediction.sample_savings;
-  size_t size = code_plan(w, p, n, width);
   /* A lookup that won a block suggests that a key alone predicts the
      values. The sample may have picked the preceding row first, splitting
      the same key over many contexts. Try the key on its own, with the
      largest weight for repeats. A transform can already have bytes kept
      for the values, and the lookup was for the values in any case. */
-  if (savings && savings->group_lookup && p->transform == VALUES && p->levels == 2 && p->picks[0] == 0) {
+  if (lookup_won(w) && p->transform == VALUES && p->levels == 2 && p->picks[0] == 0) {
     if (w->stats)
       w->stats->single_key_trials++;
     plan single = *p;
@@ -1631,12 +1637,11 @@ static size_t code_chosen(rws_writer* w, size_t n, unsigned width)
   return size;
 }
 
-/* Whether a lookup has won a block that was measured, for which
-   code_chosen() makes another trial. */
-static bool lookup_won(const rws_writer* w)
+/* Code the numbers into h->out with the contexts that estimate() chose.
+   Returns what the header and the coded numbers take, or SIZE_MAX. */
+static size_t code_chosen(rws_writer* w, size_t n, unsigned width)
 {
-  const rws_sample_savings* savings = w->prediction.sample_savings;
-  return savings != NULL && savings->group_lookup;
+  return try_key_alone(w, n, width, code_plan(w, &w->histories.contexts->chosen, n, width));
 }
 
 /* Whether numbers that the sample says take 'coded' bytes can come under
@@ -1822,8 +1827,10 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     estimated = estimate(w, n);
   if (!may_fit(w, estimated, ceiling - dictionary))
     return SIZE_MAX;
-  if (!made || looked_up != lookup_won(w))
+  if (!made)
     coded = code_chosen(w, n, width);
+  else if (!looked_up)
+    coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
   size_t size = coded + dictionary + margin_for(*literal, n);
@@ -2381,8 +2388,10 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
     literal = index_cost(w, &m, SIZE_MAX) + varint_size(p->rows) + varint_size(p->distinct);
     if (!may_fit(w, estimated, literal))
       size = SIZE_MAX;
-    else if (!made || looked_up != lookup_won(w))
+    else if (!made)
       size = code_chosen(w, n, sizeof(uint32_t));
+    else if (!looked_up)
+      size = try_key_alone(w, n, sizeof(uint32_t), size);
   }
   release_model(h);
   w->prediction.sample_savings = NULL;

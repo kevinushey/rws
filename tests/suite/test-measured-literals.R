@@ -39,11 +39,6 @@ test_that("columns that lose a context trial are written as their measured block
   expect_identical(replayed_size(x, "compact", limit = 1e5), 4 * n)
 })
 
-# The rows of 'n' that contexts are chosen on: 16,384 in eight runs.
-sampled_rows <- function(n) {
-  as.vector(outer(seq_len(2048L), ((n - 2048L) * 0:7) %/% 7L, "+"))
-}
-
 test_that("a column that takes more than its sample says is measured to its end", {
   # The blocks are measured no further than the sample says they have to be,
   # and the column then turns out not to follow the one before it.

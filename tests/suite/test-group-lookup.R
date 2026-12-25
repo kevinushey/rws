@@ -264,3 +264,32 @@ test_that("a key can predict a column better without the preceding row", {
   long <- compare(341L)
   expect_identical(long$after, long$before)
 })
+
+test_that("a key is tried alone when a lookup first wins after coding has lost", {
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
+  set.seed(499)
+  # The table of the test above, but that the first four of eight blocks are
+  # noise where the sample does not look. They take more than the sample says
+  # the column does, so measuring stops there. The contexts then lose, and
+  # lookup wins the blocks that are measured next.
+  n <- 8L * 65536L
+  batch <- sort(sample.int(n %/% 64L, n, TRUE))
+  block <- sample.int(16384L, n, TRUE)
+  block <- block[order(batch, block)]
+  id <- sample.int(16384L)[block]
+  tract <- (block - 1L) %/% 64L
+  noisy <- setdiff(seq_len(4L * 65536L), sampled_rows(n))
+  id[noisy] <- 0L
+  tract[noisy] <- sample.int(2000L, length(noisy), TRUE) - 1L
+  for (column in list(sample.int(2000L)[tract + 1L], sprintf("t%04d", tract))) {
+    x <- data.frame(id, tract = column, stringsAsFactors = FALSE)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(compact_trials(x)[["single_key_trials"]], 1)
+    expect_true(has_feature(bytes, "contexts"))
+    expect_identical(rws_unserialize(bytes), x)
+    # with both contexts the column takes more than its blocks
+    Sys.setenv(RWS_CONTEXTS = 0)
+    expect_lt(length(bytes), 0.9 * length(rws_serialize(x, "compact")))
+    Sys.unsetenv("RWS_CONTEXTS")
+  }
+})
