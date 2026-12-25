@@ -1514,26 +1514,16 @@ static bool sample_logarithms(logarithms* s, const double* data, size_t n)
   return s->count >= SAMPLE / 2;
 }
 
-/* How many of the first elements of a vector the key covers. */
-static size_t logarithms_covered(const plan* p, const source* key, size_t n)
-{
-  size_t limit = key->bytes / key->width;
-  if (p->method == LOG_DIFFERENCE && p->rows)
-    limit = limit / ((size_t) p->rows + p->parameter) * p->rows;
-  return limit < n ? limit : n;
-}
-
 /* Keep the plan if it gives nearly all of the sample that its key covers,
    and more of it to the bit than the one kept before. A finite target
    without a prediction is a miss: a logarithm that is finite has an
    argument. The two logarithms of a difference can leave more rounding than
    a small one has digits. Most keys are unrelated, and miss at once. */
-static void try_logarithms(rws_writer* w, plan* p, const source* key, const logarithms* s, size_t n, unsigned* most)
+static void try_logarithms(rws_writer* w, plan* p, const source* key, const logarithms* s, unsigned* most)
 {
-  size_t limit = logarithms_covered(p, key, n);
   unsigned used = 0, missed = 0, exact = 0;
   for (unsigned k = 0; k < s->count; k++) {
-    if (s->at[k] >= limit)
+    if (later_row(p, s->at[k]) >= key->bytes / key->width)
       continue;
 
     double y, slack = p->method == LOGARITHM ? 4 * DBL_EPSILON * fabs(s->y[k]) : 1e-13;
@@ -1563,28 +1553,31 @@ void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t col
     return;
 
   plan p;
-  for (unsigned id = 1; id <= RWS_DERIVED_KEYS + h->mapped_kept; id++) {
-    const source* key = resolve(h, id);
-    if (!key || key->rows < n)
+  unsigned j = 0, m = 0;
+  while (j < h->count || m < h->mapped_kept) {
+    /* by age, as candidates() goes through the two */
+    bool own = m == h->mapped_kept || (j < h->count && h->keys[j].age > h->mapped[m].age);
+    const source* key = own ? &h->keys[j++] : &h->mapped[m++];
+    if (key->rows < n)
       continue;
 
     unsigned most = 0;
-    p.key = (uint8_t) id;
+    p.key = (uint8_t) (own ? j : RWS_DERIVED_KEYS + m);
     p.rows = 0;
     if (key->rows == n) {
       p.method = LOGARITHM;
       for (unsigned f = RWS_LOG_NATURAL; f <= RWS_LOG_10; f++) {
         p.parameter = (uint16_t) f;
-        try_logarithms(w, &p, key, &s, n, &most);
+        try_logarithms(w, &p, key, &s, &most);
       }
       p.method = LOG_DIFFERENCE;
       p.parameter = 1;
-      try_logarithms(w, &p, key, &s, n, &most);
+      try_logarithms(w, &p, key, &s, &most);
     } else if ((key->rows - n) % columns == 0 && (key->rows - n) / columns <= UINT16_MAX) {
       p.method = LOG_DIFFERENCE;
       p.parameter = (uint16_t) ((key->rows - n) / columns);
       p.rows = (uint32_t) (n / columns);
-      try_logarithms(w, &p, key, &s, n, &most);
+      try_logarithms(w, &p, key, &s, &most);
     }
     if (most)
       return;

@@ -355,22 +355,24 @@ more bytes after the header. Those are zero for a vector as long as the
 key, whose first `lag` rows have no prediction. Otherwise they give the
 rows in each column of the vector, and each column of the key is `lag`
 rows longer. That is what `diff()` leaves, and what is left when the row
-of `NA` that xts puts there is dropped. A row has no logarithm if the
-argument is zero, negative, subnormal, missing or infinite, and then takes
-the block's [fill](#missing-terms). That is also how the first row of each
-group is predicted when the returns were computed by group. Both methods
-set bit 58.
+of `NA` that xts puts there is dropped. A row takes the block's
+[fill](#missing-terms) if it has no earlier term or if an argument has no
+logarithm: `x`, or `1 + x` for `log1p()`, has to be positive, and `x` finite
+and not subnormal. The format knows nothing of groups. Where returns were
+computed by group, the first row of each is predicted from the last row of
+the group before, and its `NA` costs the correction set aside for one. Both
+methods set bit 58.
 
-The writer looks for a key once for each vector of doubles, newest key
-first. It samples up to 64 values that are finite and not zero, and goes
-no further if more than 16 of them have six decimals or fewer. Most columns
-of a wide table stop there. A key of the same length is tried with each
-function and with a lag of one. For a longer key, the difference in length
-divided by the number of columns is the lag. The first key that agrees with
-nearly all of the sample is used for every block, and each block still
-has to beat its other encodings. The writer does not find a lag over one in
-a vector as long as its key, a logarithm to another base, or
-`log(x / y)`.
+The writer looks for a key once for each vector of doubles, newest key first
+across the ordinary ones and those of row maps. It samples up to 64 values
+that are finite and not zero, and goes no further if more than 16 of them
+have six decimals or fewer. Most columns of a wide table stop there. A key
+of the same length is tried with each function and with a lag of one. For a
+longer key, the difference in length divided by the number of columns is the
+lag. The first key that agrees with nearly all of the sample is used for
+every block, and each block still has to beat its other encodings. The
+writer does not find a lag over one in a vector as long as its key, a
+logarithm to another base, or `log(x / y)`.
 
 ### Measurements
 

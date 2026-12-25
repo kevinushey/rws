@@ -87,6 +87,11 @@ test_that("a difference is predicted across the runs and blocks of a vector", {
   # columns shorter than a lag
   m <- matrix(rlnorm(30L * 5000L), 30L)
   expect_lt(logarithm_bytes(list(m, diff(log(m), lag = 20L)), "difference"), 4000L)
+  # one row of each column is left
+  m <- matrix(rlnorm(2L * 20000L), 2L)
+  returns <- diff(log(m))
+  expect_identical(dim(returns), c(1L, 20000L))
+  expect_lt(logarithm_bytes(list(m, returns), "difference"), 4000L)
 })
 
 test_that("arguments without a logarithm keep every bit of the result", {
@@ -165,6 +170,42 @@ test_that("a column of a row map and a key of over 24 MiB have logarithms", {
   }
   unmarked <- redigest(set_features(bytes, "long_keys", value = FALSE))
   expect_error(rws_unserialize(unmarked), "invalid derived column offset")
+
+  # The differences end where the first 24 MiB of the key do, and only the
+  # lag takes them past that.
+  y <- diff(log(x), lag = 40000L)
+  expect_length(y, 24L * 2^17)
+  bytes <- rws_serialize(list(x, y), "balanced")
+  expect_true(has_feature(bytes, "long_keys"))
+  expect_true(same_bits(rws_unserialize(bytes), list(x, y)))
+  unmarked <- redigest(set_features(bytes, "long_keys", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "invalid derived column offset")
+
+  # After a callback the writer has only those 24 MiB, and the blocks that
+  # they cover are still predicted: 95 of them, and not the one that the
+  # last row of the 24 MiB would be the earlier term of.
+  y <- diff(log(x))
+  x <- list(x, base::sum, y)
+  bytes <- rws_serialize(x, "balanced")
+  expect_false(has_feature(bytes, "long_keys"))
+  expect_length(derived_at(bytes), 95L)
+  expect_true(same_bits(rws_unserialize(bytes), x))
+})
+
+test_that("the newest column that a vector is the logarithms of is taken", {
+  skip_if_not(computes_logarithms())
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_LOG", "RWS_ROW_MAPS"))
+  set.seed(697)
+  frame <- data.frame(id = sample.int(1e6L, 30000L), price = rlnorm(30000L, 3))
+  subset <- frame[sort(sample.int(30000L, 20000L)), ]
+  # an older vector that is off by one in the last place, and nearly gives them
+  near <- subset$price * (1 + 2^-52)
+  subset$log <- log(subset$price)
+  bytes <- rws_serialize(list(near, frame, subset), "compact")
+  at <- derived_at(bytes)
+  expect_identical(as.integer(bytes[at]), 12L)
+  # a column of a row map, which follow the 16 others
+  expect_gt(as.integer(bytes[at + 1L]), 16L)
 })
 
 test_that("logarithms have decoding examples and check their headers", {

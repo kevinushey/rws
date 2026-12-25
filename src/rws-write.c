@@ -291,6 +291,17 @@ static uint32_t matrix_rows(SEXP dim, size_t n)
   return (uint32_t) rows;
 }
 
+/* The columns of a vector: those of a matrix, which diff() can leave with
+   just one row, or one. */
+static size_t vector_columns(SEXP dim, size_t n)
+{
+  if (!readable_dim(dim) || XLENGTH(dim) != 2)
+    return 1;
+
+  int rows = INTEGER_ELT(dim, 0), columns = INTEGER_ELT(dim, 1);
+  return rows > 0 && columns > 0 && (uint64_t) rows * columns == n ? (size_t) columns : 1;
+}
+
 /* The distance between neighbours along each later dimension of an
    array, up to the first that leaves no neighbour within a block. */
 static rws_float32_strides float32_strides(SEXP dim, size_t n)
@@ -1037,11 +1048,8 @@ static bool write_atomic(
         tables = rws_find_recycled(w, data, (size_t) n, &array);
       }
       PROTECT(tables);
-      if (kind == RWS_REAL && w->policy.try_logarithms && tables == R_NilValue) {
-        /* not 'rows', which is zero while the layouts are off */
-        uint32_t extent = matrix_rows(shape, (size_t) n);
-        rws_find_logarithms(w, data, (size_t) n, extent ? (size_t) n / extent : 1);
-      }
+      if (kind == RWS_REAL && w->policy.try_logarithms && tables == R_NilValue)
+        rws_find_logarithms(w, data, (size_t) n, vector_columns(shape, (size_t) n));
       /* A matrix can be rows or columns of an earlier one (#460), or
          the product of one (#644), which has to be in the history of row
          maps still: keep that history from the first matrix of up to
