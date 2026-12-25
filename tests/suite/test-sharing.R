@@ -1799,13 +1799,14 @@ test_that("payload cache wrap preserves borrowed literals", {
 
 test_that("looking at a class leaves an unshared class vector alone", {
   scope_compression_test()
-  # A round trip gives the class vector a single owner.
-  x <- roundtrip(structure(list(1L), class = c("ordinary", "other")))
-  plain <- rws_serialize(x)
-  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
-  expect_identical(rws_serialize(x), plain)
-  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
-  expect_identical(rws_serialize(x), plain)
+  # A round trip gives the class vector a single owner. Row maps look for
+  # the class of a data frame, and nothing else does without wrappers.
+  x <- roundtrip(structure(list(1L, 2L), class = c("ordinary", "other")))
+  plain <- rws_serialize(x, wrap = FALSE)
+  Sys.unsetenv("RWS_ROW_MAPS")
+  expect_identical(rws_serialize(x, wrap = FALSE), plain)
+  Sys.setenv(RWS_ROW_MAPS = "0")
+  expect_identical(rws_serialize(x, wrap = FALSE), plain)
 })
 
 test_that("the contents of a data.table supply and consume payload references", {

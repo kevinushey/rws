@@ -812,9 +812,14 @@ static SEXP metadata_element(SEXP x, R_xlen_t i)
   return Rf_mkChar("stats");
 }
 
-/* Looking up the class of a list runs before writing its elements. */
+/* Looking for a wrapper of a list's class runs before writing its elements,
+   and only with some wrapper registered. */
 static int class_lookup_fails(R_altrep_class_t cls)
 {
+  SEXP old = PROTECT(evaluate(
+    "options(rws = list(wrappers = list(rws_unrelated = list(wrap = identity, unwrap = identity))))",
+    R_BaseEnv
+  ));
   SEXP object = PROTECT(evaluate(
     "local({ x <- integer(65536L); list(x, list(replace(x, 100L, 1L))) })",
     R_BaseEnv
@@ -832,7 +837,9 @@ static int class_lookup_fails(R_altrep_class_t cls)
   if (failed)
     printf("FAILED: class lookup changed an independent vector\n");
 
-  UNPROTECT(4);
+  SEXP restore = PROTECT(Rf_lang2(Rf_install("options"), old));
+  Rf_eval(restore, R_BaseEnv);
+  UNPROTECT(6);
   return failed;
 }
 
