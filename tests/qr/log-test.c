@@ -53,10 +53,10 @@ int main(void)
     unsigned function;
     uint64_t hash;
   } functions[] = {
-    { "log", RWS_LOG_NATURAL, 0x67328361b2bffc72u },
+    { "log", RWS_LOG_NATURAL, 0x42045bace0ad5648u },
     { "log1p", RWS_LOG_1P, 0xd98121562a213ca8u },
-    { "log2", RWS_LOG_2, 0xe0aaaf230a96020bu },
-    { "log10", RWS_LOG_10, 0x3ddb2417eca163f9u }
+    { "log2", RWS_LOG_2, 0x7dcf2e8b5112c59au },
+    { "log10", RWS_LOG_10, 0x14e940ecbe93da34u }
   };
 
   if (!rws_logarithms_exact()) {
@@ -79,9 +79,10 @@ int main(void)
   for (size_t f = 0; f < sizeof(functions) / sizeof(functions[0]); f++) {
     rws_logarithms(functions[f].function, x, y, ARGUMENTS);
     for (size_t i = 0; i < ARGUMENTS; i++) {
-      /* which NaN says that there is none is not part of a file */
+      /* Which NaN says that there is none is not part of a file. That there
+         is none is, so they count as a number that no logarithm is. */
       if (isnan(y[i]))
-        y[i] = 0;
+        y[i] = 1e6;
     }
     uint64_t hash = rws_hash_bytes(y, ARGUMENTS * sizeof(double));
     if (hash != functions[f].hash) {

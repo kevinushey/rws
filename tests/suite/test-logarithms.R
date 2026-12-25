@@ -327,15 +327,16 @@ logarithm_digest <- function() {
   file <- tempfile()
   on.exit(unlink(file))
   y <- unlist(lapply(names(logarithm_functions), function(name) logarithms(x, name)))
-  # which NaN says that there is no logarithm is not part of a file
-  y[is.nan(y)] <- 0
+  # Which NaN says that there is no logarithm is not part of a file. That
+  # there is none is, so they count as a number that no logarithm is.
+  y[is.nan(y)] <- 1e6
   writeBin(y, file, endian = "little")
   unname(tools::md5sum(file))
 }
 
 test_that("the logarithms are the same doubles from every compiler and processor", {
   skip_if_not(computes_logarithms())
-  expect_identical(logarithm_digest(), "cfda5e559a9d69e7f5eb9b61870a136f")
+  expect_identical(logarithm_digest(), "0e66707b1871887bc354f90f4e7ad7e6")
 })
 
 test_that("the logarithms are nearly always the ones nearest", {
@@ -347,13 +348,61 @@ test_that("the logarithms are nearly always the ones nearest", {
   expect_identical(logarithms(0, "log1p"), 0)
   expect_identical(logarithms(2^-60, "log1p"), 2^-60)
 
-  # and the C library's agree with most of the rest
+  # The nearest doubles to logarithms of 300 bits. The C library of macOS 27
+  # is a place off for the first five of each function.
+  references <- list(
+    log = c(
+      "0x1.fa50073f63082p-2", "-0x1.689c4e5140809p-1",
+      "0x1.3253d70a3d70ap+12", "0x1.0fe96b3a79e07p+3",
+      "0x1.1ce3d70a3d70ap+9", "0x1.961894cdd9a9bp+2",
+      "0x1.af7e147ae147bp+11", "0x1.04b1b2bb191bbp+3",
+      "0x1.5d428f5c28f5cp+7", "0x1.4a692d1fe6785p+2",
+      "0x1.26b3333333333p+7", "0x1.3f8a35edc4013p+2",
+      "0x1.930be0ded288dp-7", "-0x1.197b635f81342p+2",
+      "0x1.4ep+5", "0x1.dda853dee91c6p+1"
+    ),
+    log1p = c(
+      "0x1.cd0f9fe8686e3p-53", "0x1.cd0f9fe8686e2p-53",
+      "0x1.d9b019ebcf965p-53", "0x1.d9b019ebcf964p-53",
+      "0x1.4eafee6c92e4cp-28", "0x1.4eafee5ee6687p-28",
+      "0x1.f3c758a20cb12p-53", "0x1.f3c758a20cb11p-53",
+      "0x1.ebaaee0c4ad2bp-28", "0x1.ebaaedeec889cp-28",
+      "0x1.26b3333333333p+7", "0x1.3ff906ae49efbp+2",
+      "0x1.930be0ded288dp-7", "0x1.90967a5c9c8ap-7",
+      "0x1.fffffdf98p-1", "0x1.62e42eec639ebp-1"
+    ),
+    log2 = c(
+      "0x1.9ad5c28f5c28fp+10", "0x1.55d658937b3e1p+3",
+      "0x1.7eaf0a3d70a3dp+11", "0x1.728f6eadd2b2fp+3",
+      "0x1.eef3d70a3d70ap+11", "0x1.7e6fca4c49bc5p+3",
+      "0x1.933d70a3d70a4p+10", "0x1.54f9d0897b657p+3",
+      "0x1.9ad5c28f5c28fp+11", "0x1.75d658937b3e1p+3",
+      "0x1.26b3333333333p+7", "0x1.ccffa4c65e921p+2",
+      "0x1.930be0ded288dp-7", "-0x1.9617b8d3186bbp+2",
+      "0x1.4e73d70a3d70ap+11", "0x1.6c574e6ffdb56p+3"
+    ),
+    log10 = c(
+      "0x1.6b03d70a3d70ap+10", "0x1.94bbe8fe3909dp+1",
+      "0x1.366303c077819p-1", "-0x1.bd2ac778d0eb3p-3",
+      "0x1.50ee68c37613bp-5", "-0x1.62c6f95f3c4a1p+0",
+      "0x1.39230a691c1e4p-35", "-0x1.4e5a914455253p+3",
+      "0x1.8ce851eb851ecp+11", "0x1.c03a4dc96def1p+1",
+      "0x1.26b3333333333p+7", "0x1.158c7f5530152p+1",
+      "0x1.930be0ded288dp-7", "-0x1.e8fbfa869fe29p+0",
+      "0x1.20410f68146b6p+36", "0x1.5c6f89a284f63p+3"
+    )
+  )
+  for (name in names(logarithm_functions)) {
+    pairs <- matrix(as.numeric(references[[name]]), 2L)
+    expect_identical(logarithms(pairs[1L, ], name), pairs[2L, ])
+  }
+
+  # whatever its library, R is close to the rest
   x <- logarithm_arguments()
   x <- x[x > 0]
   for (name in names(logarithm_functions)) {
     theirs <- get(name)(x)
     ours <- logarithms(x, name)
-    expect_lt(mean(ours != theirs), 0.02)
     expect_lt(max(abs(ours - theirs) / pmax(abs(theirs), 2^-1022)), 2^-51)
   }
 
