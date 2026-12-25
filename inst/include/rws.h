@@ -25,12 +25,13 @@
  * to R's reader, which can crash on damaged input.
  *
  * External pointers come back as null pointers unless a wrapper rebuilds
- * them. The writer checks the object's classes in order. For each class
- * it checks the 'rws' option, then .rws in loaded namespaces, then the
- * built-in wrappers for terra. The reader uses only the source recorded
- * in the file, which can require loading a package and running its code.
- * All three sources work without the rws R package. See "Objects from
- * R packages" in vignettes/embedding.Rmd.
+ * them, or a reference hook names them in the write and finds them in the
+ * read: see "Hooks". For wrappers, the writer checks the object's classes
+ * in order. For each class it checks the 'rws' option, then .rws in loaded
+ * namespaces, then the built-in wrappers for terra. The reader uses only
+ * the source recorded in the file, which can require loading a package and
+ * running its code. All three sources work without the rws R package. See
+ * "Objects from R packages" in vignettes/embedding.Rmd.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program

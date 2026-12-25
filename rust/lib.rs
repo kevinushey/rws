@@ -10,11 +10,12 @@
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
 //! - External pointers come back as null pointers unless a wrapper rebuilds
-//!   them. The writer checks the object's classes in order. For each class
-//!   it checks the `rws` option, then `.rws` in loaded namespaces, then the
-//!   built-in wrappers for terra. The reader uses only the source recorded
-//!   in the file, which can require loading a package and running its code.
-//!   All three sources work without the rws R package.
+//!   them, or an [`rws_refhook_fn`] names them in the write and finds them in
+//!   the read. For wrappers, the writer checks the object's classes in
+//!   order. For each class it checks the `rws` option, then `.rws` in loaded
+//!   namespaces, then the built-in wrappers for terra. The reader uses only
+//!   the source recorded in the file, which can require loading a package
+//!   and running its code. All three sources work without the rws R package.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
