@@ -360,7 +360,8 @@ Set `RWS_RLE=0` to skip the trial.
 
 ### Columns
 
-The column encodings use earlier vectors with the same number of rows.
+The column encodings use earlier vectors with the same number of rows,
+or with a few more for the differences that `diff()` leaves.
 **Linear prediction** subtracts a multiple of an earlier column.
 **Mixed radix** reads integers such as 1359 as hours and minutes,
 so that 1359 and 1400 become consecutive. **Derived columns** predict a

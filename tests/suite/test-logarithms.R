@@ -251,6 +251,8 @@ test_that("logarithms have decoding examples and check their headers", {
   expect_error(rws_unserialize(block(13, 1, 2L, start = 672L)), offset)
   expect_error(rws_unserialize(block(13, 65535, 1L)), offset)
   expect_error(rws_unserialize(block(13, 65535, 1L, start = -16L)), offset)
+  # the last of these is in row 2^32 + 1
+  expect_error(rws_unserialize(block(13, 1, 1L, start = 2147483633L)), offset)
 
   if (!computes_logarithms()) {
     expect_error(rws_unserialize(block(12, 3)), "cannot be read exactly")

@@ -376,7 +376,7 @@ logarithm to another base, or `log(x / y)`.
 
 ### Measurements
 
-The table compares the defaults with `RWS_LOG=0` at `e7f98be`, on the
+The table compares the defaults with `RWS_LOG=0` at `30f9c54`, on the
 [workspaces](workspaces.R) whose size changed in either mode (25 December
 2026, R 4.6.1, macOS arm64).
 
@@ -395,14 +395,14 @@ fastest of five rounds and two workspaces at a time:
 
 | Mode | Cost (ms/MiB) | Save p95 | Load | Limits | Control p95 |
 | --- | ---: | ---: | ---: | --- | ---: |
-| Compact | 3.08 | 1.43% | +0.23% | 250, 5%, 25% | 1.50% |
-| Balanced | -0.19 | 1.55% | -0.72% | 25, 3%, 5% | 1.72% |
+| Compact | 3.48 | 0.78% | +0.19% | 250, 5%, 25% | 1.10% |
+| Balanced | 2.33 | 1.31% | +0.75% | 25, 3%, 5% | 0.93% |
 
-`stock_returns` takes 20.6 ms to load instead of 18.0 ms in balanced mode,
-as each logarithm takes 5 to 7 ns, and 128 ms to save instead of 121 ms.
+`stock_returns` takes 20.3 ms to load instead of 17.6 ms in balanced mode,
+as each logarithm takes 5 to 7 ns, and 125 ms to save instead of 118 ms.
 The search costs most where it finds nothing in many short columns: 60
-columns of 1,024 or 4,096 normal doubles take about 5% longer to save in
-balanced mode, 0.1 to 0.2 ms.
+columns of 1,024 or 4,096 normal doubles take 5 to 6% longer to save in
+balanced mode, under 0.2 ms.
 
 ## Scattered changes
 
