@@ -6028,7 +6028,8 @@ static bool always_shared(uint8_t kind)
 /* ---- class-specific representations ---- */
 
 /* Called before the first item, and again after each wrap method, which can
-   load a package whose objects are in what it returns. The wrappers that
+   load a package whose objects are in what it returns, and after each call
+   of the reference hook, which can load that of the object. The wrappers that
    the writer has already keep their indices, and are used to the end even
    if they have been replaced since. */
 static void find_wrappers(rws_writer* w)
@@ -6251,6 +6252,8 @@ static RWS_NOINLINE bool write_named(rws_writer* w, SEXP x, SEXPTYPE type)
 
   rws_writer_before_callback(w);
   SEXP name = PROTECT(w->hooks.refhook(x, w->hooks.refhook_data));
+  if (!(w->wrapper_flags & RWS_NO_WRAP))
+    find_wrappers(w);
   if (name == R_NilValue) {
     bool inserted;
     *rws_table_insert(&w->unnamed, x, &inserted) = 0;

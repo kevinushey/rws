@@ -202,10 +202,44 @@ test_that("an ALTREP vector that R serializes gets the kind of object that was n
   expect_error(read_hooked(bytes, function(name) list(1)), "or of an ALTREP vector")
 })
 
+test_that("a vector that a hook gives for two objects is not modified through one of them", {
+  bytes <- write_hooked(list(new.env(), new.env()), function(x) "a")[[1L]]
+  # as a hook in C can, which has not marked the vector as shared
+  native <- native_routines()
+  cell <- .Call(native$cons, c(1, 2) + 0, NULL, FALSE)
+  out <- read_hooked(bytes, function(name) .Call(native$car, cell))
+  out[[1L]][[1L]] <- 9
+  expect_identical(out[[2L]], c(1, 2))
+  expect_identical(car(cell), c(1, 2))
+})
+
+test_that("a hook can provide the wrapper of an object that it declines", {
+  old <- options(rws = NULL)
+  on.exit(options(old))
+  wrappers <- list(late = list(wrap = function(x) "packed", unwrap = function(x) "unpacked"))
+  ptr <- new_extptr(NULL, NULL)
+  class(ptr) <- "late"
+
+  hook <- function(x) {
+    options(rws = list(wrappers = wrappers))
+    NULL
+  }
+
+  # the last has the class looked up before there is a wrapper for it
+  for (x in list(list(ptr), list(new.env(), ptr), list(structure(list(new.env()), class = "late"), ptr))) {
+    options(rws = NULL)
+    bytes <- write_hooked(x, hook)[[1L]]
+    expect_identical(read_hooked(bytes, stop)[[length(x)]], "unpacked")
+  }
+})
+
 test_that("damage is not taken for what a hook gave", {
   e <- new.env()
   stream <- without_digest(write_hooked(list(e, as.function(alist(NULL), envir = globalenv())), function(x) "a")[[1L]])
   global <- length(stream) - 1L
+  # before R 4.0 every closure can be shared, and has a marker after its parts
+  if (stream[global] == as.raw(0x00))
+    global <- global - 1L
   expect_identical(stream[global], as.raw(0x03))
   stream[global] <- as.raw(0x02) # RWS_MISSING_ARG
   corrupt <- function(object, message) {

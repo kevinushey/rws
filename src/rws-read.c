@@ -3151,6 +3151,8 @@ static RWS_NOINLINE SEXP read_named(rws_reader* r)
   /* It is given a vector that nothing else has, and can reach nothing that
      was read so far: see before_handover(). */
   SEXP x = PROTECT(r->refhook(name, r->refhook_data));
+  /* the hook can have it elsewhere, or give it for another name too */
+  rws_mark_shared(x);
   register_object(r, x);
   if (TYPEOF(x) != type)
     note_unrestored(r, R_NilValue);
