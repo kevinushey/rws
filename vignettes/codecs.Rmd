@@ -733,10 +733,9 @@ applies to a whole model. Given what the reader can work out, how much
 is left to write down?
 
 **Computed vectors of glm fits** (`RWS_GLM`) ask it of the rest of the
-model, in compact mode. A fit from `glm()` keeps four vectors with a
-number for every row of the data: the linear predictors, the fitted
-values, the residuals and the weights. Each is a long fraction, and
-each follows
+model. A fit from `glm()` keeps four vectors with a number for every
+row of the data: the linear predictors, the fitted values, the
+residuals and the weights. Each is a long fraction, and each follows
 from something else in the fit.
 
 ```

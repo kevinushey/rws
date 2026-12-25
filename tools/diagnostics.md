@@ -21,17 +21,18 @@ Balanced mode tries [derived columns](columns.md),
 Set `RWS_DERIVED=0`, `RWS_ROW_MAPS=0` and `RWS_MATRIX_SELECTIONS=0` to
 exclude them, and `RWS_PRODUCTS=1` to try
 [matrix products](matrix-products.md) as compact mode does. Set
-`RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_TIMESTAMPS=0` and `RWS_DIGITS=0` to
-exclude [float32 values](float32.md), [QR replay](qr-replay.md),
+`RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_FIT=0`, `RWS_GLM=0`,
+`RWS_TIMESTAMPS=0` and `RWS_DIGITS=0` to exclude
+[float32 values](float32.md), [QR replay](qr-replay.md),
+[fit replay](fit-replay.md), [computed glm vectors](glm-vectors.md),
 [timestamp strings](timestamps.md) and [digit strings](digits.md).
-Linear prediction remains off by default in balanced mode, and so do
-[fit replay](fit-replay.md) and [computed glm vectors](glm-vectors.md):
-set `RWS_FIT=1` and `RWS_GLM=1` to try them there.
+Linear prediction remains off by default in balanced mode.
 
 Compact mode enables all these methods by default. Both modes honor `0`
-to disable individual methods. Of these searches, fast mode samples
-only payloads, including [transposes](matrix-transpose.md). It honors
-`RWS_DEDUP_PAYLOADS=0` and `RWS_TRANSPOSE=0`.
+to disable individual methods. Of these searches, fast mode has only
+those for payloads, which it samples, for
+[transposes](matrix-transpose.md) and for matrix selections. It honors
+`RWS_DEDUP_PAYLOADS=0`, `RWS_TRANSPOSE=0` and `RWS_MATRIX_SELECTIONS=0`.
 
 All three compressed modes sample [ordered string references](string-deltas.md).
 Set `RWS_STRING_DELTAS=0` to exclude that sample from a baseline, including

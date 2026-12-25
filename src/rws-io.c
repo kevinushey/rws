@@ -878,8 +878,11 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.context_keys = w->policy.try_contexts;
   w->histories.payloads.enabled = w->policy.try_payloads != RWS_SKIP;
   w->histories.payloads.sampled = w->policy.try_payloads == RWS_SAMPLE;
-  w->histories.borrow = w->histories.payloads.enabled || rws_writer_guards_columns(w);
-  w->histories.long_keys = rws_writer_guards_columns(w);
+
+  /* fast mode keeps vectors only for a matrix to be a selection of one */
+  bool keys = rws_writer_guards_columns(w) || w->policy.try_selections;
+  w->histories.borrow = w->histories.payloads.enabled || keys;
+  w->histories.long_keys = keys;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;

@@ -69,15 +69,15 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);
   policy.try_shared_dictionaries = policy.try_matrix_rows && enabled("RWS_SHARED_DICTIONARIES");
   policy.try_qr = search_method(mode, "RWS_QR", RWS_FULL) == RWS_FULL;
-  policy.try_fit = try_method(mode, "RWS_FIT");
-  policy.try_glm = try_method(mode, "RWS_GLM");
+  policy.try_fit = search_method(mode, "RWS_FIT", RWS_FULL) == RWS_FULL;
+  policy.try_glm = search_method(mode, "RWS_GLM", RWS_FULL) == RWS_FULL;
   policy.try_masks = try_method(mode, "RWS_MISSING_MASKS");
   policy.try_decimal_prediction = mode != RWS_FAST && enabled("RWS_DECIMAL_PREDICTION");
   policy.try_ordered = try_method(mode, "RWS_ORDERED");
   policy.try_group_lookup = policy.try_predict == RWS_FULL && try_method(mode, "RWS_GROUP_LOOKUP");
   policy.try_linear = try_method(mode, "RWS_LINEAR");
   policy.try_row_maps = search_method(mode, "RWS_ROW_MAPS", RWS_FULL) == RWS_FULL;
-  policy.try_selections = search_method(mode, "RWS_MATRIX_SELECTIONS", RWS_FULL) == RWS_FULL;
+  policy.try_selections = enabled("RWS_MATRIX_SELECTIONS");
   /* Compact mode alone: a load computes the product again, which took
      most of what the rest of the handwritten digits took to load, and
      the save and the load together cost 19 ms for each MiB saved; see

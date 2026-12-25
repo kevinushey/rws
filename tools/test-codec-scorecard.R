@@ -14,7 +14,10 @@ local({
 # The defaults in the encodings article, including dependencies of other
 # switches. In particular, a balanced opt-in is not a zero-saving trial.
 stopifnot(
-  setequal(codecs$switch[codecs$fast], c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE")),
+  setequal(
+    codecs$switch[codecs$fast],
+    c("RWS_STRING_DELTAS", "RWS_DEDUP_PAYLOADS", "RWS_TRANSPOSE", "RWS_MATRIX_SELECTIONS")
+  ),
   all(codecs$balanced[codecs$fast]),
   !codecs$balanced[codecs$switch == "RWS_PALETTE"],
   all(codecs$compact)

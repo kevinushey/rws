@@ -440,13 +440,25 @@ static void predict_literal(rws_writer* w, size_t rows)
   p->derived_rows = w->histories.derive ? rows : 0;
 }
 
+/* Whether a key can hold all of a literal, and a matrix be a selection of it. */
+static bool may_be_source(const rws_writer* w, uint8_t kind, size_t n)
+{
+  if (!w->policy.try_selections || (kind != RWS_INT && kind != RWS_REAL))
+    return false;
+
+  return n <= RWS_DERIVED_KEY_MAX / (kind == RWS_INT ? sizeof(int) : sizeof(double));
+}
+
 /* Hold off R code that handles an interrupt until the complete literal
    and its histories agree, including a layout that borrows blocks from
    the input. A fast file writer can still poll between blocks when
-   the literal is too large for the payload history. */
+   the literal is too large for the payload history and cannot be a
+   source of selections: the blocks before a poll would have the bytes
+   from before a callback, and the key that a selection is compared with
+   those from after it. */
 static void begin_literal(rws_writer* w, uint8_t kind, size_t rows, bool track_payload)
 {
-  w->defer_poll = w->file == NULL || track_payload || rws_writer_guards_columns(w);
+  w->defer_poll = w->file == NULL || track_payload || rws_writer_guards_columns(w) || may_be_source(w, kind, rows);
   if (kind == RWS_INT || kind == RWS_REAL)
     predict_literal(w, rows);
 }

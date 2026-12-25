@@ -91,8 +91,25 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
   expect_false(has_selection(rws_serialize(v, TRUE)))
   Sys.setenv(RWS_MATRIX_SELECTIONS = 1)
   expect_identical(rws_serialize(v, TRUE), balanced)
-  for (mode in c("none", "fast"))
-    expect_false(has_selection(rws_serialize(v, mode)))
+  expect_false(has_selection(rws_serialize(v, "none")))
+
+  # Fast mode looks for them too, with or without the history of payloads.
+  Sys.unsetenv("RWS_MATRIX_SELECTIONS")
+  for (payloads in 0:1) {
+    Sys.setenv(RWS_DEDUP_PAYLOADS = payloads)
+    for (v in list(list(x, train), list(x, base::sum, train))) {
+      fast <- rws_serialize(v, "fast")
+      expect_true(has_selection(fast))
+      expect_identical(written_bytes(v, "fast"), fast)
+      expect_identical(rws_unserialize(fast), v)
+      Sys.setenv(RWS_MATRIX_SELECTIONS = 0)
+      off <- rws_serialize(v, "fast")
+      Sys.unsetenv("RWS_MATRIX_SELECTIONS")
+      expect_false(has_selection(off))
+      expect_lt(length(fast), 0.6 * length(off))
+    }
+  }
+  v <- list(x, train)
 
   # It needs no other layout or history to be on.
   set_compression_switches("0")
@@ -245,6 +262,17 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_identical(rws_unserialize(bytes), v)
   }
 
+  # Fast mode looks for no less than a 32nd of a source.
+  for (rows in c(2048L, 2049L)) {
+    wide <- matrix(sample.int(1e6L, 16L * rows), rows)
+    v <- list(wide, wide[101:164, ])
+    for (mode in c("fast", "balanced")) {
+      bytes <- rws_serialize(v, mode)
+      expect_identical(has_selection(bytes), mode == "balanced" || rows == 2048L)
+      expect_identical(rws_unserialize(bytes), v)
+    }
+  }
+
   # A key keeps all of a literal of up to 64 MiB, and a source over the
   # 24 MiB that it counts needs bit 31 too.
   for (rows in c(2047L, 2049L)) {
@@ -274,13 +302,13 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_identical(copies > without, rows == 2047L)
   }
 
-  # Without derived columns, the larger is a source only in a history
-  # that an earlier matrix of up to 24 MiB started.
+  # Without derived columns, which fast mode never has, the larger is a
+  # source only in a history that an earlier matrix of up to 24 MiB started.
   large <- matrix(0, 2049L, 1536L)
   large[, 1] <- seq_len(2049L)
   small <- matrix(sample.int(1e6L, 2048L), 1024L)
   Sys.setenv(RWS_MATRIX_SELECTIONS = 1, RWS_DERIVED = 0)
-  for (mode in c("balanced", "compact")) {
+  for (mode in c("fast", "balanced", "compact")) {
     for (started in c(FALSE, TRUE)) {
       v <- c(if (started) list(small), list(large, large[1:1024, ]))
       bytes <- rws_serialize(v, mode)
@@ -315,6 +343,78 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_identical(has_selection(bytes), !gap)
     expect_identical(has_feature(bytes, "long_keys"), !gap)
     expect_identical(rws_unserialize(bytes), v)
+  }
+})
+
+test_that("rows that agree with a source in most columns are not a selection of it", {
+  scope_envvars(compression_switches)
+  set.seed(465)
+  # A look at a few of the columns finds the rows of each of these in the
+  # source. The one that is a selection is found among the others.
+  x <- matrix(rnorm(40000L), 400L)
+  edited <- function(i) {
+    out <- x[101:300, ]
+    out[i, 100L] <- 0
+    out
+  }
+  for (mode in c("fast", "balanced", "compact")) {
+    v <- list(x, edited(1L))
+    bytes <- rws_serialize(v, mode)
+    expect_false(has_selection(bytes))
+    expect_identical(rws_unserialize(bytes), v)
+
+    # the other modes write what changed from the matrix before instead
+    v <- list(x, edited(1L), edited(2L), x[101:300, ])
+    bytes <- rws_serialize(v, mode)
+    expect_identical(has_selection(bytes), mode == "fast")
+    expect_identical(rws_unserialize(bytes), v)
+  }
+
+  # zeros and ones, of which every first element is in every other matrix
+  binary <- function() matrix(as.double(runif(40000L) < 0.5), 400L)
+  y <- binary()
+  v <- list(y, binary(), binary(), y[101:300, ])
+  for (mode in c("fast", "balanced", "compact")) {
+    bytes <- rws_serialize(v, mode)
+    expect_true(has_selection(bytes))
+    expect_identical(rws_unserialize(bytes), v)
+  }
+})
+
+test_that("a matrix that changes while it is written is a source as it was before or after", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  set.seed(466)
+  # A write to a file can look for an interrupt between the blocks of a
+  # vector that is too long to be a payload to refer to. What handles the
+  # interrupt here changes the matrix in place, and the second matrix is
+  # rows of what it then is.
+  x <- matrix(rnorm(2200000L), 1000L)
+  changed <- x + 0
+  changed[100L] <- -1
+  v <- list(x, changed[1:900, ])
+  change <- function(condition) {
+    taken <<- taken + 1
+    serialize(changing_when_written(x), NULL)
+    invokeRestart("resume")
+  }
+
+  path <- tempfile()
+  on.exit(unlink(path))
+  for (mode in c("fast", "balanced", "compact")) {
+    x[100L] <- 0
+    v[[1L]] <- x
+    taken <- 0
+    withCallingHandlers(
+      .Call(rws:::r_rws_write_interrupted, v, path, mode, FALSE),
+      interrupt = change
+    )
+    expect_identical(taken, 1)
+    expect_identical(x[100L], -1)
+
+    out <- rws_read(path)
+    expect_true(out[[1L]][100L] %in% c(0, -1))
+    expect_true(identical(out[[2L]], v[[2L]]))
   }
 })
 
