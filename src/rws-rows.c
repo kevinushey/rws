@@ -447,13 +447,22 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
  */
 #define BY_COLUMNS 4u
 
-/* Candidates whose lines are fingerprinted in full before one of them
-   is found to match. */
+/* Candidates that pass the first look before one of them is found to
+   match. */
 #define SELECTION_TRIES 4
 
-/* A hash of the first 'depth' elements of each of the 'lines' of a
-   matrix, which are 'across' elements long: of each column, or of each
-   row, reading one column at a time. */
+/* The columns that a second look at rows takes. */
+#define SECOND_LOOK 16
+
+/* How many times the size of a matrix its source can be in fast mode. A
+   smaller part of its source saves little next to what the source takes,
+   and a look through the source can cost more than writing the matrix. */
+#define FAST_SOURCE_RATIO 32
+
+/* A hash of 'depth' elements of each of the 'lines' of a matrix, which
+   are 'across' elements long: of the first of each column, or of those of
+   each row in columns spread over all of them, reading one column at a
+   time. */
 static void fingerprint(
   uint64_t* hashes,
   const uint8_t* data,
@@ -471,7 +480,7 @@ static void fingerprint(
 
   memset(hashes, 0, lines * sizeof(uint64_t));
   for (size_t j = 0; j < depth; j++)
-    combine(hashes, data + j * lines * width, lines, width);
+    combine(hashes, data + j * across / depth * lines * width, lines, width);
 }
 
 /* Whether 'data' holds the lines of 'source' that the map names, each
@@ -502,11 +511,17 @@ static bool selected(
 
 /* How many lines 'key' has for a matrix of 'rows' by 'columns' to be
    a selection of: its rows, or its columns. Zero unless it is a whole
-   matrix of the same type that agrees in the other extent and has at
-   least as many lines. */
-static size_t lines_of(const rws_source* key, unsigned width, size_t rows, size_t columns, bool by_columns)
-{
-  if (!key->matrix_rows || key->width != width || key->bytes != key->rows * width)
+   matrix of the same type that agrees in the other extent, has at least
+   as many lines and no more than 'largest' elements. */
+static size_t lines_of(
+  const rws_source* key,
+  unsigned width,
+  size_t rows,
+  size_t columns,
+  bool by_columns,
+  size_t largest
+) {
+  if (!key->matrix_rows || key->width != width || key->bytes != key->rows * width || key->rows > largest)
     return 0;
 
   size_t key_rows = key->matrix_rows, key_columns = key->rows / key_rows;
@@ -528,10 +543,12 @@ static size_t table_capacity(size_t lines)
 /* Look for the lines of the matrix among those of 'key', each 'across'
    elements long. A first look takes one element of each row, or eight
    of each column, and costs next to nothing for a matrix that has
-   nothing to do with the key. A second takes whole lines, and '*tries'
-   counts those. Returns the mode of the map, or zero. 'from' has room
-   for a hash of each line of the key, followed by one for each line of
-   the matrix and a table of table_capacity() entries. */
+   nothing to do with the key. '*tries' counts the keys that pass it, as
+   any matrix of zeros and ones does. A second look, at rows of many
+   elements, takes a few of them, which tells most of those apart, and the
+   last takes whole lines. Returns the mode of the map, or zero. 'from' has
+   room for a hash of each line of the key, followed by one for each line
+   of the matrix and a table of table_capacity() entries. */
 static unsigned find_lines(
   rws_row_map* map,
   const rws_source* key,
@@ -547,19 +564,27 @@ static unsigned find_lines(
   uint32_t* table = (uint32_t*) (to + lines);
   /* this key's own, as a failed lookup clears the whole table */
   size_t capacity = table_capacity(source_lines);
-  size_t glance = !by_columns ? 1 : across < 8 ? across : 8;
 
-  for (size_t depth = glance;; depth = across) {
-    *tries += depth == across;
+  unsigned looks = 0;
+  size_t depths[3];
+  depths[looks++] = !by_columns ? 1 : across < 8 ? across : 8;
+  if (!by_columns && across >= 4 * SECOND_LOOK)
+    depths[looks++] = SECOND_LOOK;
+  if (depths[0] < across)
+    depths[looks++] = across;
 
-    fingerprint(from, key->data, source_lines, across, width, by_columns, depth);
-    fingerprint(to, data, lines, across, width, by_columns, depth);
-    unsigned mode = find_rows(map, from, to, table, capacity);
+  unsigned mode = 0;
+  for (unsigned i = 0; i < looks; i++) {
+    fingerprint(from, key->data, source_lines, across, width, by_columns, depths[i]);
+    fingerprint(to, data, lines, across, width, by_columns, depths[i]);
+    mode = find_rows(map, from, to, table, capacity);
     if (!mode)
       return 0;
-    if (depth == across)
-      return selected(map, key->data, data, across, width, by_columns) ? mode : 0;
+    if (i == 0)
+      (*tries)++;
   }
+
+  return selected(map, key->data, data, across, width, by_columns) ? mode : 0;
 }
 
 bool rws_plan_selection(
@@ -575,10 +600,11 @@ bool rws_plan_selection(
     return false;
 
   size_t columns = n / rows;
+  size_t largest = w->policy.mode == RWS_FAST ? FAST_SOURCE_RATIO * n : SIZE_MAX;
   size_t most = 0;
   for (unsigned k = 0; k < h->kept; k++) {
     for (unsigned by_columns = 0; by_columns < 2; by_columns++) {
-      size_t lines = lines_of(&h->keys[k], width, rows, columns, by_columns);
+      size_t lines = lines_of(&h->keys[k], width, rows, columns, by_columns, largest);
       most = lines > most ? lines : most;
     }
   }
@@ -606,7 +632,7 @@ bool rws_plan_selection(
     by_columns = k % 2;
     const rws_source* key = &h->keys[slot];
     map.rows = by_columns ? columns : rows;
-    map.source_rows = lines_of(key, width, rows, columns, by_columns);
+    map.source_rows = lines_of(key, width, rows, columns, by_columns, largest);
     if (map.source_rows)
       mode = find_lines(&map, key, data, n / map.rows, by_columns, from, &tries);
   }

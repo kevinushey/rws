@@ -74,34 +74,27 @@ exact_roots <- function() {
   identical(sqrt(x), vapply(x, fixture_sqrt, 0))
 }
 
-test_that("compact mode replays the effects and residuals of a fit, and balanced mode if asked to", {
+test_that("balanced and compact modes replay the effects and residuals of a fit", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
   fits <- fixture_fit()
   for (name in names(fits)) {
     fit <- fits[[name]]
-    bytes <- with_and_without_fit(fit, "compact")
-    expect_true(has_feature(bytes$with, "fit"))
-    expect_false(has_feature(bytes$without, "fit"))
-    expect_lt(length(bytes$with), 0.5 * length(bytes$without))
-    expect_identical(written_bytes(fit, "compact"), bytes$with)
-    expect_true(same_bits(rws_unserialize(bytes$with), fit))
-    expect_true(same_bits(rws_unserialize(bytes$without), fit))
+    for (mode in c("balanced", "compact")) {
+      bytes <- with_and_without_fit(fit, mode)
+      expect_true(has_feature(bytes$with, "fit"))
+      expect_false(has_feature(bytes$without, "fit"))
+      expect_lt(length(bytes$with), 0.5 * length(bytes$without))
+      expect_identical(written_bytes(fit, mode), bytes$with)
+      expect_true(same_bits(rws_unserialize(bytes$with), fit))
+      expect_true(same_bits(rws_unserialize(bytes$without), fit))
+    }
 
-    ordinary <- rws_serialize(fit, "balanced")
-    expect_false(has_feature(ordinary, "fit"))
-    Sys.setenv(RWS_FIT = 1)
-    asked <- rws_serialize(fit, "balanced")
-    Sys.unsetenv("RWS_FIT")
-    expect_true(has_feature(asked, "fit"))
-    expect_lt(length(asked), 0.5 * length(ordinary))
-    expect_true(same_bits(rws_unserialize(asked), fit))
-    expect_true(same_bits(rws_unserialize(ordinary), fit))
     expect_identical(replays(fit), c(1L, 1L))
     counts <- function() .Call(rws:::r_rws_diagnostics, fit)[c("fit_effects", "fit_residuals")]
-    expect_identical(counts(), c(fit_effects = 0, fit_residuals = 0))
-    Sys.setenv(RWS_FIT = 1)
     expect_identical(counts(), c(fit_effects = 1, fit_residuals = 1))
+    Sys.setenv(RWS_FIT = 0)
+    expect_identical(counts(), c(fit_effects = 0, fit_residuals = 0))
     Sys.unsetenv("RWS_FIT")
 
     for (mode in c("none", "fast")) {

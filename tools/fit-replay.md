@@ -1,11 +1,10 @@
 # Replaying the effects and residuals of a linear model
 
-Compact mode can store the `effects` and the `residuals` of an `lm()`
-fit as the scalars of the steps that computed them, and compute them
-again on read from the response and the QR matrix that the fit also
-keeps. Set `RWS_FIT=0` to skip the trial, or `RWS_FIT=1` to have
-balanced mode run it too. Fast and uncompressed writes skip it. The
-reader always recognizes the layout. Only a file that uses it sets
+Balanced and compact modes can store the `effects` and the `residuals`
+of an `lm()` fit as the scalars of the steps that computed them, and
+compute them again on read from the response and the QR matrix that the
+fit also keeps. Set `RWS_FIT=0` to skip the trial. Fast and uncompressed
+writes skip it. The reader always recognizes the layout. Only a file that uses it sets
 feature bit 51, and only one with [corrections](#stream-layout) sets
 bit 57, so older readers reject those files before restoring workspace
 bindings.
@@ -203,7 +202,7 @@ compared. Three things can come between them.
   a vector only if no R code has run since, or the hash is what the
   vector has now. A save that runs no R code takes no hash. One that
   does hashes those vectors once, at ten gigabytes a second or so: 2% of
-  a balanced save of `single_cell` with `RWS_FIT=1`, which has no fit.
+  a balanced save of `single_cell`, which has no fit.
 - **R code during the load.** A reader computes from vectors in memory.
   Once it has handed something it read to other code, that code can
   reach those vectors and change them. So no fit is replayed after an
@@ -273,7 +272,7 @@ compared. Three things can come between them.
   replayed there as under later versions.
 - Every list with attributes is asked for an element named `qr`, by the
   one string that R keeps of a name. In `github_events`, which is parsed
-  JSON, that is 1 to 2% of a balanced save with `RWS_FIT=1`.
+  JSON, that is 1 to 2% of a balanced save.
 - What a fit takes depends on the BLAS that computed it. What is read
   back does not: the writer compares its replay with each vector
   element by element, and the reader checks the hash.
@@ -287,7 +286,7 @@ which ran the trial in balanced mode as well, on the 29 workspaces of
 `tools/workspaces.R`. Bytes are of the whole workspace. Times are the fastest of nine in-memory writes and reads in
 each of two runs of the tool, and the faster of the two.
 
-Balanced mode, which now writes these bytes with `RWS_FIT=1`:
+Balanced mode:
 
 | Workspace | Bytes before | Bytes after | Saved | Save ms | Load ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -330,10 +329,14 @@ that compare `e0632a9` with a second build of itself as the control:
 | Balanced | 3.1 | +2.2% (control +1.3%) | +3.2% (control -0.1%) | 25, 3%, 5% |
 | Compact | -1.3 | +1.1% (control +0.8%) | +0.1% (control +0.2%) | 250, 5%, 25% |
 
-Balanced mode met its limits. The trial is on in compact mode only for
-now, all the same: this is the first layout that a reader computes from
+Balanced mode met its limits. The trial was left to compact mode at
+first, all the same: this is the first layout that a reader computes from
 other vectors it has read, balanced is the mode a save uses unless told
 otherwise, and its figure for save times is the one nearest its limit.
+Balanced mode has run it since the [scorecard](codec-scorecard.md) of
+24 December 2026, where it met the limits again: −3.2 ms per MiB saved,
+save times up by 2.8% at that percentile (control +2.1%), and loads 1.7%
+faster.
 
 Other work ran on the machine. The two runs by themselves gave +1.6%
 and +3.0% for the save times of balanced mode, and two runs of the

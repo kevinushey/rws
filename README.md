@@ -260,14 +260,14 @@ results <- rbind(
 
 | Method                            |    Save |    Load | File size |
 |:----------------------------------|--------:|--------:|----------:|
-| `save.image()`                    | 9.452 s | 1.296 s | 100.12 MB |
-| `rws_save(compress = "none")`     | 0.049 s | 0.042 s | 172.78 MB |
-| `rws_save(compress = "fast")`     | 0.149 s | 0.072 s |  65.12 MB |
-| `rws_save(compress = "balanced")` | 0.283 s | 0.052 s |  11.54 MB |
-| `rws_save(compress = "compact")`  | 1.176 s | 0.207 s |   2.67 MB |
+| `save.image()`                    | 9.623 s | 1.311 s | 100.12 MB |
+| `rws_save(compress = "none")`     | 0.046 s | 0.041 s | 172.78 MB |
+| `rws_save(compress = "fast")`     | 0.147 s | 0.073 s |  65.12 MB |
+| `rws_save(compress = "balanced")` | 0.289 s | 0.051 s |   6.00 MB |
+| `rws_save(compress = "compact")`  | 1.021 s | 0.209 s |   2.67 MB |
 
 By default, `rws` saved this workspace 33x faster than `save.image()`,
-loaded it 25x faster, and wrote a file 9x smaller. With
+loaded it 26x faster, and wrote a file 17x smaller. With
 `compress = "compact"`, the file was 38x smaller.
 
 The [full
