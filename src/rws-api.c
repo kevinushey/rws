@@ -17,6 +17,7 @@ typedef struct write_call {
   const char* path; /* NULL to write to memory */
   int* committed;   /* set when the destination is replaced */
   unsigned flags;
+  rws_write_hooks hooks;
   uint8_t content;
   SEXP failures; /* see force_promises(), or NULL to leave promises alone */
   SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
@@ -31,6 +32,7 @@ static SEXP write_items(void* data)
   rws_writer* w = &call->writer;
 
   w->wrapper_flags = call->flags;
+  w->hooks = call->hooks;
   if (call->wrapper_failures != NULL) {
     /* those of a write that ran out of memory are noted again */
     SETCAR(call->wrapper_failures, R_NilValue);
@@ -242,7 +244,8 @@ SEXP rws_write_to(
   rws_compression compression,
   bool retry,
   unsigned flags,
-  int* committed
+  int* committed,
+  const rws_write_hooks* hooks
 )
 {
   rws_require_init();
@@ -253,6 +256,8 @@ SEXP rws_write_to(
   call.path = path;
   call.committed = committed;
   call.flags = flags;
+  if (hooks != NULL)
+    call.hooks = *hooks;
   call.content = RWS_CONTENT_OBJECT;
   call.retry = retry;
   return run_write(&call, compression);
@@ -301,7 +306,8 @@ void rws_save_to(
   bool retry,
   bool force,
   unsigned flags,
-  int* committed
+  int* committed,
+  const rws_write_hooks* hooks
 )
 {
   rws_require_init();
@@ -315,6 +321,8 @@ void rws_save_to(
   call.path = path;
   call.committed = committed;
   call.flags = flags;
+  if (hooks != NULL)
+    call.hooks = *hooks;
   call.content = RWS_CONTENT_WORKSPACE;
   call.failures = force ? failures : NULL;
   call.wrapper_failures = wrapper_failures;
@@ -333,9 +341,12 @@ void rws_save_to(
    that belongs to no field is one that a caller need not have set, and
    that copy_options() would take for a request. */
 typedef char rws_write_options_have_no_padding[
-  sizeof(rws_write_options) == 2 * sizeof(unsigned) + 2 * sizeof(int) + sizeof(int*) ? 1 : -1
+  sizeof(rws_write_options) == 2 * sizeof(unsigned) + 2 * sizeof(int) + sizeof(int*) +
+    sizeof(rws_progress_fn) + sizeof(rws_refhook_fn) + 2 * sizeof(void*) ? 1 : -1
 ];
-typedef char rws_read_options_have_no_padding[sizeof(rws_read_options) == 2 * sizeof(unsigned) ? 1 : -1];
+typedef char rws_read_options_have_no_padding[
+  sizeof(rws_read_options) == 2 * sizeof(unsigned) + sizeof(rws_refhook_fn) + sizeof(void*) ? 1 : -1
+];
 
 /* Where each field of the options ends, the last one at the size of the
    structure: the sizes that a caller compiled with this header, or with
@@ -345,11 +356,17 @@ static const size_t write_option_ends[] = {
   offsetof(rws_write_options, compress),
   offsetof(rws_write_options, force),
   offsetof(rws_write_options, committed),
+  offsetof(rws_write_options, progress),
+  offsetof(rws_write_options, progress_data),
+  offsetof(rws_write_options, refhook),
+  offsetof(rws_write_options, refhook_data),
   sizeof(rws_write_options)
 };
 
 static const size_t read_option_ends[] = {
   offsetof(rws_read_options, flags),
+  offsetof(rws_read_options, refhook),
+  offsetof(rws_read_options, refhook_data),
   sizeof(rws_read_options)
 };
 
@@ -469,6 +486,8 @@ static SEXP read_from(SEXP env, const char* path, const void* data, size_t size,
   read_call call;
   memset(&call, 0, sizeof(call));
   call.reader.no_unwrap = (options.flags & RWS_NO_UNWRAP) != 0;
+  call.reader.refhook = options.refhook;
+  call.reader.refhook_data = options.refhook_data;
   call.env = env;
   call.path = path;
   call.data = data;
@@ -535,6 +554,16 @@ static rws_write_options write_options(const rws_write_options* given, bool to_f
   return options;
 }
 
+static rws_write_hooks write_hooks(const rws_write_options* options)
+{
+  return (rws_write_hooks) {
+    options->progress,
+    options->progress_data,
+    options->refhook,
+    options->refhook_data
+  };
+}
+
 /* Minor and patch versions each have two decimal digits of RWS_VERSION. */
 typedef char rws_version_fits[RWS_VERSION_MINOR < 100 && RWS_VERSION_PATCH < 100 ? 1 : -1];
 
@@ -553,6 +582,7 @@ int rws_format_version(void)
 void rws_save(SEXP env, const char* path, const rws_write_options* given)
 {
   rws_write_options options = write_options(given, true);
+  rws_write_hooks hooks = write_hooks(&options);
   check_path(path);
   rws_save_to(
     env,
@@ -561,7 +591,8 @@ void rws_save(SEXP env, const char* path, const rws_write_options* given)
     false,
     options.force != 0,
     options.flags,
-    options.committed
+    options.committed,
+    &hooks
   );
 }
 
@@ -576,8 +607,9 @@ SEXP rws_load(const char* path, SEXP env, const rws_read_options* options)
 void rws_write(SEXP object, const char* path, const rws_write_options* given)
 {
   rws_write_options options = write_options(given, true);
+  rws_write_hooks hooks = write_hooks(&options);
   check_path(path);
-  rws_write_to(object, path, compression_mode(options.compress), false, options.flags, options.committed);
+  rws_write_to(object, path, compression_mode(options.compress), false, options.flags, options.committed, &hooks);
 }
 
 SEXP rws_read(const char* path, const rws_read_options* options)
@@ -590,7 +622,8 @@ SEXP rws_read(const char* path, const rws_read_options* options)
 SEXP rws_serialize(SEXP object, const rws_write_options* given)
 {
   rws_write_options options = write_options(given, false);
-  return rws_write_to(object, NULL, compression_mode(options.compress), false, options.flags, NULL);
+  rws_write_hooks hooks = write_hooks(&options);
+  return rws_write_to(object, NULL, compression_mode(options.compress), false, options.flags, NULL, &hooks);
 }
 
 SEXP rws_unserialize(const void* data, size_t size, const rws_read_options* options)

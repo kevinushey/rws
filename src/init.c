@@ -61,7 +61,7 @@ static rws_read_options read_options(SEXP unwrap)
 static SEXP r_rws_save(SEXP env, SEXP path, SEXP compress, SEXP force, SEXP wrap)
 {
   bool evaluate = as_flag(force, "force");
-  rws_save_to(env, as_path(path), as_compression(compress), true, evaluate, write_flags(wrap), NULL);
+  rws_save_to(env, as_path(path), as_compression(compress), true, evaluate, write_flags(wrap), NULL, NULL);
   return R_NilValue;
 }
 
@@ -73,7 +73,7 @@ static SEXP r_rws_load(SEXP path, SEXP env, SEXP unwrap)
 
 static SEXP r_rws_write(SEXP object, SEXP path, SEXP compress, SEXP wrap)
 {
-  return rws_write_to(object, as_path(path), as_compression(compress), true, write_flags(wrap), NULL);
+  return rws_write_to(object, as_path(path), as_compression(compress), true, write_flags(wrap), NULL, NULL);
 }
 
 static SEXP r_rws_read(SEXP path, SEXP unwrap)
@@ -84,7 +84,7 @@ static SEXP r_rws_read(SEXP path, SEXP unwrap)
 
 static SEXP r_rws_serialize(SEXP object, SEXP compress, SEXP wrap)
 {
-  return rws_write_to(object, NULL, as_compression(compress), false, write_flags(wrap), NULL);
+  return rws_write_to(object, NULL, as_compression(compress), false, write_flags(wrap), NULL, NULL);
 }
 
 /* The versions are integers here: rws_info() in R gives them R's classes. */
@@ -300,6 +300,78 @@ static SEXP r_rws_restore_internals(SEXP names)
   return R_NilValue;
 }
 
+/* The most calls of a progress hook that a test is told of. */
+#define PROGRESS_MAX 65536
+
+typedef struct progress_log {
+  double* written;
+  int n;
+  int stop;
+} progress_log;
+
+static int log_progress(unsigned long long written, void* data)
+{
+  progress_log* log = data;
+  if (log->n < PROGRESS_MAX)
+    log->written[log->n] = (double) written;
+  return ++log->n == log->stop;
+}
+
+static SEXP call_refhook(SEXP x, void* data)
+{
+  SEXP call = PROTECT(Rf_lang2(data, x));
+  SEXP value = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(1);
+  return value;
+}
+
+/* rws_write(), or rws_serialize() if 'path' is NULL, with the function
+   'refhook' as its reference hook unless that is NULL, and a progress hook
+   that has the write stop at its call number 'stop'. Returns the bytes, or
+   NULL for a file, and what the progress hook was told. */
+static SEXP r_rws_write_hooked(SEXP object, SEXP path, SEXP compress, SEXP refhook, SEXP stop)
+{
+  SEXP written = PROTECT(Rf_allocVector(REALSXP, PROGRESS_MAX));
+  progress_log log = { REAL(written), 0, Rf_asInteger(stop) };
+  rws_write_hooks hooks = { log_progress, &log, NULL, NULL };
+  if (refhook != R_NilValue) {
+    hooks.refhook = call_refhook;
+    hooks.refhook_data = refhook;
+  }
+
+  const char* file = path != R_NilValue ? as_path(path) : NULL;
+  SEXP bytes = PROTECT(rws_write_to(object, file, as_compression(compress), false, 0, NULL, &hooks));
+
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(result, 0, bytes);
+  SET_VECTOR_ELT(result, 1, Rf_lengthgets(written, log.n < PROGRESS_MAX ? log.n : PROGRESS_MAX));
+  UNPROTECT(3);
+  return result;
+}
+
+/* rws_save() with the function 'refhook' as its reference hook. */
+static SEXP r_rws_save_hooked(SEXP env, SEXP path, SEXP compress, SEXP refhook)
+{
+  rws_write_hooks hooks = { NULL, NULL, call_refhook, refhook };
+  rws_save_to(env, as_path(path), as_compression(compress), false, false, 0, NULL, &hooks);
+  return R_NilValue;
+}
+
+/* Reads a raw vector or the file at a path with the function 'refhook' as
+   the reference hook: a workspace into 'env', or an object if that is NULL. */
+static SEXP r_rws_read_hooked(SEXP input, SEXP env, SEXP refhook)
+{
+  rws_read_options options = RWS_READ_OPTIONS_INIT;
+  options.refhook = call_refhook;
+  options.refhook_data = refhook;
+
+  if (TYPEOF(input) == RAWSXP)
+    return rws_unserialize(RAW(input), (size_t) XLENGTH(input), &options);
+  if (env != R_NilValue)
+    return rws_load(as_path(input), env, &options);
+  return rws_read(as_path(input), &options);
+}
+
 typedef struct interrupted_call {
   SEXP object;
   SEXP path; /* NULL to serialize to memory */
@@ -311,7 +383,7 @@ static SEXP interrupted_body(void* data)
 {
   interrupted_call* call = data;
   const char* path = call->path == NULL ? NULL : as_path(call->path);
-  return rws_write_to(call->object, path, as_compression(call->compress), false, 0, NULL);
+  return rws_write_to(call->object, path, as_compression(call->compress), false, 0, NULL, NULL);
 }
 
 static void interrupted_cleanup(void* data, Rboolean jump)
@@ -1173,6 +1245,9 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
+  { "r_rws_write_hooked", (DL_FUNC) &r_rws_write_hooked, 5 },
+  { "r_rws_save_hooked", (DL_FUNC) &r_rws_save_hooked, 4 },
+  { "r_rws_read_hooked", (DL_FUNC) &r_rws_read_hooked, 3 },
   { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
   { "r_rws_write_interrupted", (DL_FUNC) &r_rws_write_interrupted, 4 },
   { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 3 },

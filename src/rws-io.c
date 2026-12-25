@@ -446,9 +446,28 @@ static void grow(uint8_t** buffer, size_t* capacity, size_t size, size_t n)
   *capacity = grown;
 }
 
+void rws_report_progress(rws_writer* w, uint64_t written)
+{
+  if (w->hooks.progress == NULL)
+    return;
+
+  w->reported = w->output_size;
+  if (w->hooks.progress(written, w->hooks.progress_data) != 0)
+    rws_error("rws: the write was stopped by its progress hook");
+}
+
 /* Send bytes to where the output goes: the file, or the blocks kept in memory. */
 void rws_writer_write(rws_writer* w, const void* data, size_t n)
 {
+  /* Without compression nothing else keeps count of what the writer has
+     been through, and a vector goes to the file in one call. */
+  bool counts = w->hooks.progress != NULL && w->file != NULL && !w->blocks;
+  while (counts && n > RWS_INTERRUPT_BYTES) {
+    rws_writer_write(w, data, RWS_INTERRUPT_BYTES);
+    data = (const uint8_t*) data + RWS_INTERRUPT_BYTES;
+    n -= RWS_INTERRUPT_BYTES;
+  }
+
   if (n == 0)
     return;
 
@@ -470,6 +489,9 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 
   /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
   w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
+
+  if (counts && w->output_size - w->reported >= RWS_INTERRUPT_BYTES)
+    rws_report_progress(w, w->output_size);
 }
 
 /*
@@ -925,6 +947,7 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
   uint64_t digest = rws_hash_digest(w->hash);
   if (fwrite(&digest, 1, sizeof(digest), w->file) != sizeof(digest))
     rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));
+  rws_report_progress(w, (uint64_t) w->output_size + sizeof(digest));
 
   /* Rewrite just the reserved header if anything was added since
      rws_write_header(). */
@@ -1007,6 +1030,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   check_result_size(w, size + RWS_DIGEST_SIZE);
 
   size_t stream_size = size + (size_t) w->borrowed_size;
+  rws_report_progress(w, (uint64_t) stream_size + RWS_DIGEST_SIZE);
   SEXP bytes = rws_alloc_uninterrupted(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
   uint8_t* out = RAW(bytes);
 
@@ -1107,6 +1131,7 @@ void rws_writer_close(rws_writer* w)
   rws_table_free(&w->custom);
   rws_table_free(&w->table);
   rws_table_free(&w->data_written);
+  rws_table_free(&w->unnamed);
   rws_table_free(&w->searched);
   rws_table_free(&w->dictionary);
   rws_table_free(&w->regions);

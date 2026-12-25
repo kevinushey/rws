@@ -25,12 +25,13 @@
  * to R's reader, which can crash on damaged input.
  *
  * External pointers come back as null pointers unless a wrapper rebuilds
- * them. The writer checks the object's classes in order. For each class
- * it checks the 'rws' option, then .rws in loaded namespaces, then the
- * built-in wrappers for terra. The reader uses only the source recorded
- * in the file, which can require loading a package and running its code.
- * All three sources work without the rws R package. See "Objects from
- * R packages" in vignettes/embedding.Rmd.
+ * them, or a reference hook names them in the write and finds them in the
+ * read: see "Hooks". For wrappers, the writer checks the object's classes
+ * in order. For each class it checks the 'rws' option, then .rws in loaded
+ * namespaces, then the built-in wrappers for terra. The reader uses only
+ * the source recorded in the file, which can require loading a package and
+ * running its code. All three sources work without the rws R package. See
+ * "Objects from R packages" in vignettes/embedding.Rmd.
  *
  * The library itself is built without R's headers and refers to none of
  * R's symbols: it finds R's entry points when it is initialized. A program
@@ -191,6 +192,76 @@ RWS_EXPORT int rws_format_version(void);
  */
 #define RWS_NO_UNWRAP 4u
 
+/*
+ * Hooks
+ *
+ * Functions of the caller's that an operation calls as it goes. Each is
+ * given the pointer in the field that follows it in the options, which the
+ * library does nothing else with. Both are called on the thread running R.
+ */
+
+/*
+ * How far a write has come: 'written' bytes have gone to the file, or into
+ * the result of rws_serialize(). It never goes down in the course of a
+ * write, but can be what it was at the call before.
+ *
+ * The library calls this for about every 16 MiB that it goes through, also
+ * in the middle of a long vector, and once more when all is written, before
+ * a file is put in place, or before the result is allocated. Go by 'written'
+ * and not by the number of calls. The 16 MiB can include what the library
+ * makes for itself, such as the indices of a dictionary. It makes no call
+ * while it works out how to write a vector or a model, and what it did in
+ * that time can bring several calls together afterwards, or a single one,
+ * however much it was. A small write makes only the last call, and so does
+ * rws_serialize() without compression, which leaves the data where it is
+ * until then.
+ *
+ * Return zero to go on. Any other value stops the write with an error of
+ * class "rws_error", and leaves what was at the destination as it was.
+ *
+ * The writer can be halfway through reading a vector, so this must not use
+ * R in any way: it cannot allocate, run R code or signal an error.
+ */
+typedef int (*rws_progress_fn)(unsigned long long written, void* data);
+
+/*
+ * The counterpart of the 'refhook' argument of R's serialize() and
+ * unserialize(): refer to an object by a name, rather than write it.
+ *
+ * In a write, 'x' is an environment, an external pointer or a weak
+ * reference. Return R_NilValue to have it written as it would be without
+ * the hook, or a character vector of one or more strings, none of them
+ * missing, to have that written in its place. Everything that leads to 'x'
+ * then refers to the name. The library asks once about each object, before
+ * anything of it is written and before looking for a wrapper of its class.
+ * It does not ask about the global, base and empty environments, about
+ * those of namespaces and attached packages, or in rws_save() about the
+ * environment being saved, all of which it writes symbolically.
+ *
+ * In a read, 'x' is a character vector with the strings that the writer's
+ * hook returned, and the value is used wherever the object was. It can be
+ * any object, except where R needs one of the type that was named, such as
+ * the environment of a function, or where R's own serialization wrote what
+ * refers to the object. That goes for compiled code, and for some ALTREP
+ * vectors and their attributes, such as as.character(1:10) before anything
+ * has read its strings. There, an object of another type is an R error, so a
+ * hook does best to give what was named. It must not give an object that is
+ * still being read, which other code that ran in the read could have kept:
+ * a list could then contain itself. The library asks once about each
+ * object that was named, and keeps nothing of the vector. It has not
+ * compared a file with its checksum by then, so a damaged one can have a
+ * name that no hook gave.
+ *
+ * The hook can run R code, signal an R error, and call the functions of
+ * this library for other objects. Like any code that R runs, it must
+ * protect what it allocates, up to the value that it returns. As with the
+ * methods of a wrapper, it must not modify an object that is being written,
+ * even through another reference. Do not count on a write to use a wrapper
+ * that its hook installs, or that comes with a package that its hook loads:
+ * have those there before the write.
+ */
+typedef SEXP (*rws_refhook_fn)(SEXP x, void* data);
+
 /* How to write: for rws_save(), rws_write() and rws_serialize(). */
 typedef struct rws_write_options {
   /* sizeof(rws_write_options), which RWS_WRITE_OPTIONS_INIT sets. */
@@ -230,9 +301,21 @@ typedef struct rws_write_options {
    * rws_serialize() ignores this field.
    */
   int* committed;
+
+  /* Told how far the write has come, or NULL. See "Hooks" above. */
+  rws_progress_fn progress;
+  void* progress_data;
+
+  /*
+   * Names the objects to write a reference to, or NULL to write them all.
+   * Input with such a reference can be read only with a hook, and only by
+   * a library that has them. See "Hooks" above.
+   */
+  rws_refhook_fn refhook;
+  void* refhook_data;
 } rws_write_options;
 
-#define RWS_WRITE_OPTIONS_INIT { sizeof(rws_write_options), 0, 0, 0, NULL }
+#define RWS_WRITE_OPTIONS_INIT { sizeof(rws_write_options), 0, 0, 0, NULL, NULL, NULL, NULL, NULL }
 
 /* How to read: for rws_load(), rws_read() and rws_unserialize(). */
 typedef struct rws_read_options {
@@ -241,9 +324,17 @@ typedef struct rws_read_options {
 
   /* Zero, or RWS_NO_UNWRAP. */
   unsigned flags;
+
+  /*
+   * Finds the objects that the hook of the write named, or NULL. Without
+   * one, input that refers to such an object is an R error, before any
+   * object is restored. See "Hooks" above.
+   */
+  rws_refhook_fn refhook;
+  void* refhook_data;
 } rws_read_options;
 
-#define RWS_READ_OPTIONS_INIT { sizeof(rws_read_options), 0 }
+#define RWS_READ_OPTIONS_INIT { sizeof(rws_read_options), 0, NULL, NULL }
 
 /*
  * Errors
@@ -285,7 +376,7 @@ typedef struct rws_read_options {
  * the caller as they were signalled:
  *
  * - Those of R code that the library runs: a wrapper, a promise, an
- *   active binding, the loading of a package. When rws_save() or
+ *   active binding, a hook, the loading of a package. When rws_save() or
  *   rws_load() goes on without a wrapper that failed, the warning is the
  *   library's; an error that says an object could not be unwrapped is an
  *   "rws_error".

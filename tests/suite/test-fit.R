@@ -806,6 +806,25 @@ test_that("a fit that is all but exact is replayed whatever order its BLAS summe
   }
 })
 
+test_that("replayed vectors count towards the next look for an interrupt", {
+  skip_if_not(replays_qr() && exact_roots())
+  scope_envvars(compression_switches)
+  n <- 20000L
+  d <- fit_frame(n)
+  # without weights, R before 4.0 leaves the vectors in wrappers
+  d$times <- d$visits / 4
+  fit <- lm(global(y ~ visits + price), d, weights = times)
+  without <- fit
+  without$effects <- without$residuals <- NULL
+
+  for (mode in c("balanced", "compact")) {
+    replayed <- .Call(rws:::r_rws_replayed, fit, mode, 0)
+    expect_true(has_feature(replayed[[1L]], "fit"))
+    counted <- replayed[[3L]] - .Call(rws:::r_rws_replayed, without, mode, 0)[[3L]]
+    expect_gt(counted, 2 * 8 * n)
+  }
+})
+
 test_that("the trial of a fit gives way to an interrupt", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)

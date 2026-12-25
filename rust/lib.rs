@@ -10,11 +10,12 @@
 //!   looks a name up in R's library, once R is initialized.
 //! - Every function must be called on the thread that runs R.
 //! - External pointers come back as null pointers unless a wrapper rebuilds
-//!   them. The writer checks the object's classes in order. For each class
-//!   it checks the `rws` option, then `.rws` in loaded namespaces, then the
-//!   built-in wrappers for terra. The reader uses only the source recorded
-//!   in the file, which can require loading a package and running its code.
-//!   All three sources work without the rws R package.
+//!   them, or an [`rws_refhook_fn`] names them in the write and finds them in
+//!   the read. For wrappers, the writer checks the object's classes in
+//!   order. For each class it checks the `rws` option, then `.rws` in loaded
+//!   namespaces, then the built-in wrappers for terra. The reader uses only
+//!   the source recorded in the file, which can require loading a package
+//!   and running its code. All three sources work without the rws R package.
 //! - Every function signals failure as an R error, which is a `longjmp`
 //!   over the frames of the caller. Call them where R's errors are caught
 //!   (under `R_ToplevelExec()`, say), and from frames that have nothing
@@ -51,7 +52,7 @@
 #![no_std]
 #![allow(non_camel_case_types)]
 
-use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_ulonglong, c_void};
 use core::marker::{PhantomData, PhantomPinned};
 use core::mem::size_of;
 
@@ -87,6 +88,32 @@ pub const RWS_NO_WRAP: c_uint = 2;
 /// enclosing environment, fails before assigning workspace bindings.
 pub const RWS_NO_UNWRAP: c_uint = 4;
 
+/// Told how many bytes a write has put out so far, for about every 16 MiB
+/// that it goes through, and once more when all is written, before a file
+/// is put in place or a result is allocated. A small write makes only the
+/// last call, and so does [`rws_serialize`] without compression. Returns
+/// zero to go on. Any other value stops the write with an R error, and
+/// leaves the destination as it was. See "Hooks" in the header.
+///
+/// This is called on R's thread, and must not use R in any way or unwind:
+/// the writer can be halfway through a vector.
+pub type rws_progress_fn = unsafe extern "C" fn(written: c_ulonglong, data: *mut c_void) -> c_int;
+
+/// Refers to an object by a name, as the `refhook` argument of R's
+/// `serialize()` and `unserialize()` does.
+///
+/// In a write, `x` is an environment, an external pointer or a weak
+/// reference. Return `R_NilValue` to have it written as usual, or a
+/// character vector of one or more strings, none of them missing, to have
+/// that written in its place. In a read, `x` is that character vector, and
+/// the value is used wherever the object was. It has to be of the type that
+/// was named where R needs that, as for the environment of a function, and
+/// in compiled code and some ALTREP vectors. The hook is called once for
+/// each object, can run R code and signal R errors, and must protect what
+/// it allocates. It must not modify an object that is being written. See
+/// "Hooks" in the header.
+pub type rws_refhook_fn = unsafe extern "C-unwind" fn(x: SEXP, data: *mut c_void) -> SEXP;
+
 /// How to write: for [`rws_save`], [`rws_write`] and [`rws_serialize`].
 /// A function that takes options accepts a null pointer for the defaults,
 /// which are also what [`Default`] gives.
@@ -116,6 +143,15 @@ pub struct rws_write_options {
     /// have a size, and to one once the file is replaced, even if a later
     /// warning becomes an error. [`rws_serialize`] ignores this field.
     pub committed: *mut c_int,
+    /// Told how far the write has come.
+    pub progress: Option<rws_progress_fn>,
+    /// Given to `progress`.
+    pub progress_data: *mut c_void,
+    /// Names the objects to write a reference to. Input with such a
+    /// reference can be read only with [`rws_read_options::refhook`].
+    pub refhook: Option<rws_refhook_fn>,
+    /// Given to `refhook`.
+    pub refhook_data: *mut c_void,
 }
 
 impl Default for rws_write_options {
@@ -126,6 +162,10 @@ impl Default for rws_write_options {
             compress: RWS_COMPRESS_NONE,
             force: 0,
             committed: core::ptr::null_mut(),
+            progress: None,
+            progress_data: core::ptr::null_mut(),
+            refhook: None,
+            refhook_data: core::ptr::null_mut(),
         }
     }
 }
@@ -140,18 +180,40 @@ pub struct rws_read_options {
     /// Zero, or [`RWS_NO_UNWRAP`]. A flag that the library does not have
     /// is an R error.
     pub flags: c_uint,
+    /// Finds the objects that [`rws_write_options::refhook`] named. Without
+    /// it, input that refers to one is an R error, before any object is
+    /// restored.
+    pub refhook: Option<rws_refhook_fn>,
+    /// Given to `refhook`.
+    pub refhook_data: *mut c_void,
 }
 
 impl Default for rws_read_options {
     fn default() -> Self {
-        Self { size: size_of::<Self>() as c_uint, flags: 0 }
+        Self {
+            size: size_of::<Self>() as c_uint,
+            flags: 0,
+            refhook: None,
+            refhook_data: core::ptr::null_mut(),
+        }
     }
 }
 
 // As in the header: with padding, a byte of a structure would belong to
 // no field, and the library takes every byte for part of a request.
-const _: () = assert!(size_of::<rws_write_options>() == 2 * size_of::<c_uint>() + 2 * size_of::<c_int>() + size_of::<*mut c_int>());
-const _: () = assert!(size_of::<rws_read_options>() == 2 * size_of::<c_uint>());
+const _: () = assert!(
+    size_of::<rws_write_options>()
+        == 2 * size_of::<c_uint>()
+            + 2 * size_of::<c_int>()
+            + size_of::<*mut c_int>()
+            + size_of::<Option<rws_progress_fn>>()
+            + size_of::<Option<rws_refhook_fn>>()
+            + 2 * size_of::<*mut c_void>()
+);
+const _: () = assert!(
+    size_of::<rws_read_options>()
+        == 2 * size_of::<c_uint>() + size_of::<Option<rws_refhook_fn>>() + size_of::<*mut c_void>()
+);
 
 /// The bindings of an environment, as [`rws_save`] writes them: a value of
 /// [`rws_file_info::content`].

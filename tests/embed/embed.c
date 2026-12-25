@@ -664,6 +664,8 @@ static int option_sizes_fail(void)
     offsetof(rws_write_options, force) + 3,
     offsetof(rws_write_options, committed) + 1,
     offsetof(rws_write_options, committed) + sizeof(int*) / 2,
+    offsetof(rws_write_options, progress) + 1,
+    offsetof(rws_write_options, refhook) + sizeof(rws_refhook_fn) / 2,
     sizeof(rws_write_options) - 1
   };
   committed = -1;
@@ -680,6 +682,8 @@ static int option_sizes_fail(void)
   partial.size = offsetof(rws_write_options, committed);
   failed |= options_message_fails(&partial, NULL, path, "");
   unflagged.size = offsetof(rws_read_options, flags) + 1;
+  failed |= options_message_fails(&unflagged, bytes, NULL, inside_read);
+  unflagged.size = offsetof(rws_read_options, refhook) + 1;
   failed |= options_message_fails(&unflagged, bytes, NULL, inside_read);
 
   /* With nothing after them at all, a read past the size that the caller
@@ -741,6 +745,158 @@ static int option_sizes_fail(void)
 
   remove(path);
   UNPROTECT(2);
+  return failed;
+}
+
+typedef struct naming_state {
+  SEXP object; /* the one to name */
+  int asked;   /* calls of the hook of a write */
+  int found;   /* and of a read */
+} naming_state;
+
+typedef struct progress_state {
+  int reports; /* calls of the hook */
+  int stop;    /* the one that stops the write */
+  unsigned long long written;
+} progress_state;
+
+static SEXP name_object(SEXP x, void* data)
+{
+  naming_state* state = data;
+  state->asked++;
+  return x == state->object ? Rf_mkString("the object") : R_NilValue;
+}
+
+static SEXP find_object(SEXP name, void* data)
+{
+  naming_state* state = data;
+  state->found++;
+  if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1 || strcmp(CHAR(STRING_ELT(name, 0)), "the object") != 0)
+    Rf_error("an unknown name");
+  return state->object;
+}
+
+static int count_reports(unsigned long long written, void* data)
+{
+  progress_state* state = data;
+  state->written = written;
+  return ++state->reports == state->stop;
+}
+
+/* As options_message_fails(), for one call, and an error of no other class
+   than "rws_error". */
+static SEXP note_hook_error(SEXP condition, void* data)
+{
+  if (Rf_inherits(condition, "rws_error") && !Rf_inherits(condition, "rws_unsupported_error"))
+    note_message(condition, data);
+  return R_NilValue;
+}
+
+static int hook_message_fails(const void* options, SEXP bytes, const char* path, const char* expected)
+{
+  options_call call = { options, bytes, path };
+  char message[256] = "";
+  R_tryCatchError(use_options, &call, note_hook_error, message);
+  if (strcmp(message, expected) == 0)
+    return 0;
+
+  printf("FAILED: hooks gave '%s', not '%s'\n", message, expected);
+  return 1;
+}
+
+/* The hooks of a write and of a read: see "Hooks" in rws.h. */
+static int hooks_fail(void)
+{
+  SEXP file = PROTECT(evaluate("tempfile(fileext = '.rws')", R_BaseEnv));
+  const char* path = CHAR(STRING_ELT(file, 0));
+  SEXP env = PROTECT(new_workspace());
+  evaluate("named <- new.env(); other <- new.env(parent = named); x <- list(named, other, named)", env);
+  SEXP x = Rf_eval(Rf_install("x"), env);
+
+  naming_state state = { VECTOR_ELT(x, 0), 0, 0 };
+  progress_state progress = { 0, 0, 0 };
+  int committed = -1;
+  rws_write_options writing_hooked = writing(RWS_COMPRESS_BALANCED, 0, &committed);
+  writing_hooked.progress = count_reports;
+  writing_hooked.progress_data = &progress;
+  writing_hooked.refhook = name_object;
+  writing_hooked.refhook_data = &state;
+  rws_read_options reading_hooked = reading(0);
+  reading_hooked.refhook = find_object;
+  reading_hooked.refhook_data = &state;
+
+  int failed = 0;
+  SEXP bytes = PROTECT(rws_serialize(x, &writing_hooked));
+  if (state.asked != 2 || progress.reports != 1 || progress.written != (unsigned long long) XLENGTH(bytes)) {
+    printf("FAILED: rws_serialize() did not call its hooks as rws.h says\n");
+    failed = 1;
+  }
+
+  for (int i = 0; i < 2; i++) {
+    SEXP read;
+    state.found = 0;
+    if (i == 0) {
+      read = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), &reading_hooked));
+    } else {
+      rws_write(x, path, &writing_hooked);
+      read = PROTECT(rws_read(path, &reading_hooked));
+    }
+    if (state.found != 1 || VECTOR_ELT(read, 0) != state.object || VECTOR_ELT(read, 2) != state.object ||
+        VECTOR_ELT(read, 1) == VECTOR_ELT(x, 1)) {
+      printf("FAILED: the hook of a read did not find the object that was named\n");
+      failed = 1;
+    }
+    UNPROTECT(1);
+  }
+
+  /* a workspace too, whose own environment has no name */
+  state.asked = 0;
+  rws_save(env, path, &writing_hooked);
+  SEXP loaded = PROTECT(new_workspace());
+  rws_load(path, loaded, &reading_hooked);
+  if (state.asked != 2 || Rf_eval(Rf_install("named"), loaded) != state.object) {
+    printf("FAILED: rws_save() and rws_load() did not use their hooks\n");
+    failed = 1;
+  }
+
+  /* The last report is ahead of the move to 'path', so the write can
+     still be stopped there. */
+  const char* stopped = "rws: the write was stopped by its progress hook";
+  remove(path);
+  progress.reports = 0;
+  progress.stop = 1;
+  failed |= hook_message_fails(&writing_hooked, NULL, path, stopped);
+  FILE* written = fopen(path, "rb");
+  if (committed != 0 || written != NULL) {
+    printf("FAILED: a write that was stopped put its file in place\n");
+    failed = 1;
+  }
+  if (written != NULL)
+    fclose(written);
+
+  /* What a caller compiled with an earlier header has after its structure
+     is no hook. */
+  progress.reports = state.asked = 0;
+  writing_hooked.size = offsetof(rws_write_options, progress);
+  failed |= options_message_fails(&writing_hooked, NULL, path, "");
+  if (committed != 1) {
+    printf("FAILED: options without hooks did not write a file\n");
+    failed = 1;
+  }
+  reading_hooked.size = offsetof(rws_read_options, refhook);
+  failed |= hook_message_fails(
+    &reading_hooked,
+    bytes,
+    NULL,
+    "rws: input refers to objects that only a reference hook can find, and there is none"
+  );
+  if (progress.reports != 0 || state.asked != 0) {
+    printf("FAILED: a hook past the size of the options was called\n");
+    failed = 1;
+  }
+
+  remove(path);
+  UNPROTECT(4);
   return failed;
 }
 
@@ -2780,7 +2936,7 @@ static void run(void* data)
   *failed = !refused || wrong_r || null_path_fails() || error_classes_fail() || packageless_wrappers_fail()
     || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || force_fails() || commit_status_fails() || option_sizes_fail() || info_fails() || metadata_fails()
+    || force_fails() || commit_status_fails() || option_sizes_fail() || hooks_fail() || info_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif

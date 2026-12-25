@@ -1751,7 +1751,8 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
  * parent of an environment, the function of an active binding, the formals
  * of a function, or what R's own serialization of compiled code or of an
  * ALTREP vector refers to. Use read_required() for those positions so
- * the error names the role the object plays.
+ * the error names the role the object plays. The same goes for what the
+ * reference hook gave in the place of an object of another type.
  *
  * Do not put something else in its place. An empty environment for the
  * lost one, or an ordinary binding for the active one, gives a workspace
@@ -1770,7 +1771,18 @@ static SEXP read_required(rws_reader* r, const char* role)
   uint8_t kind = *r->cur & RWS_KIND_MASK;
 
   SEXP x = read_item(r);
-  SEXP detail = kind == RWS_REF || kind == RWS_CUSTOM ? unrestored_detail(r, r->item_id) : NULL;
+  /* RWS_ITEM_ESCAPE, the tag of a named object, has the kind RWS_END */
+  bool noted = kind == RWS_REF || kind == RWS_CUSTOM || kind == RWS_END;
+  SEXP detail = noted ? unrestored_detail(r, r->item_id) : NULL;
+  if (detail == R_NilValue) {
+    /* the kind that the object was to have can be damage */
+    PROTECT(x);
+    rws_reader_check_ahead(r);
+    rws_error(
+      "rws: the reference hook gave an object of type '%s', which cannot be used as %s",
+      Rf_type2char(TYPEOF(x)), role
+    );
+  }
   if (detail != NULL) {
     if (r->no_unwrap) {
       if (r->variable != NULL)
@@ -2906,9 +2918,9 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
  *
  * Until here no R code can reach what the reader has made, and what
  * runs in the meantime is given none of it: the lookup of a namespace or
- * of an unwrap method gets names, R's unserialization without objects to
- * refer to makes all it returns, and a workspace's variables are assigned
- * at the end.
+ * of an unwrap method gets names, as the reference hook does, R's
+ * unserialization without objects to refer to makes all it returns, and a
+ * workspace's variables are assigned at the end.
  */
 static void before_handover(rws_reader* r)
 {
@@ -3054,8 +3066,9 @@ static SEXP try_unwrap(rws_reader* r, SEXP (*fn)(void*), unwrap_call* call)
   return NULL;
 }
 
-/* Note that the last object is only what its wrapper made of it. The ids
-   of these come in order: each has its own once it is complete. */
+/* Note that the last object is only what its wrapper made of it, or of
+   another type than the one it is in the place of. The ids of these come
+   in order: each has its own once it is complete. */
 static void note_unrestored(rws_reader* r, SEXP detail)
 {
   if (r->n_unrestored == r->unrestored_capacity)
@@ -3105,6 +3118,46 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
   settle_reach(r, r->objects.count - 1, reach);
   UNPROTECT(2);
   release(r, 1);
+  return x;
+}
+
+/* ---- objects with a name of the caller's ---- */
+
+/* The rest of an item whose tag is RWS_ITEM_ESCAPE. RWS_NAMED is the only
+   kind of those: see write_named() in rws-write.c. */
+static RWS_NOINLINE SEXP read_named(rws_reader* r)
+{
+  if (rws_get_varint(r) != RWS_NAMED)
+    rws_corrupt("unknown item kind");
+  if (rws_get_u8(r) != RWS_FLAG_SHARED)
+    rws_corrupt("invalid item flags");
+
+  uint8_t kind = rws_get_u8(r);
+  if (kind != RWS_ENV && kind != RWS_EXTPTR && kind != RWS_WEAKREF)
+    rws_corrupt("invalid reference kind");
+  int type = kind == RWS_ENV ? ENVSXP : kind == RWS_EXTPTR ? EXTPTRSXP : WEAKREFSXP;
+
+  R_xlen_t n = rws_get_count(r, 1);
+  if (n == 0)
+    rws_corrupt("invalid reference name");
+  SEXP name = PROTECT(Rf_allocVector(STRSXP, n));
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP string = read_string(r);
+    if (string == NA_STRING)
+      rws_corrupt("invalid reference name");
+    SET_STRING_ELT(name, i, string);
+  }
+
+  /* It is given a vector that nothing else has, and can reach nothing that
+     was read so far: see before_handover(). */
+  SEXP x = PROTECT(r->refhook(name, r->refhook_data));
+  /* the hook can have it elsewhere, or give it for another name too */
+  rws_mark_shared(x);
+  register_object(r, x);
+  if (TYPEOF(x) != type)
+    note_unrestored(r, R_NilValue);
+  r->item_id = r->objects.count - 1;
+  UNPROTECT(2);
   return x;
 }
 
@@ -3227,9 +3280,11 @@ static SEXP read_item(rws_reader* r)
   case RWS_CUSTOM:
     return read_custom(r, tag);
   case RWS_END:
-    if (tag == RWS_ITEM_ESCAPE)
+    if (tag != RWS_ITEM_ESCAPE)
+      rws_corrupt("unknown item kind");
+    if (!r->named)
       rws_corrupt("unannounced extended item");
-    rws_corrupt("unknown item kind");
+    return read_named(r);
   default:
     /* a kind of the first switch */
     break;
@@ -3335,6 +3390,12 @@ uint8_t rws_read_header(rws_reader* r)
     set_translation(r);
 
   r->custom = (flags & RWS_HEADER_CUSTOM) != 0;
+  r->named = (header.extensions & RWS_VERSION_NAMED) != 0;
+  if (r->named && r->refhook == NULL) {
+    /* as for the content byte in read_body(): the bit can be damage */
+    rws_reader_check_ahead(r);
+    rws_error("rws: input refers to objects that only a reference hook can find, and there is none");
+  }
   if (flags & RWS_HEADER_BLOCKS)
     rws_reader_start_blocks(r);
 

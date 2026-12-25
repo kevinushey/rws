@@ -81,8 +81,8 @@ test_that("a derived column of subnormals is read where they are flushed to zero
 # no other one has the reader leave the mode first.
 test_that("every fixture is read where arithmetic rounds down", {
   skip_if_not(replays_qr())
-  # two are workspaces, and one needs a wrapper
-  others <- c("bindings.rws", "workspace.rws", "wrapper.rws")
+  # two are workspaces, one needs a wrapper, and one a hook
+  others <- c("bindings.rws", "workspace.rws", "wrapper.rws", "named.rws")
   files <- setdiff(list.files(file.path("fixtures", "v1"), pattern = "[.]rws$"), others)
   for (file in file.path("fixtures", "v1", files)) {
     bytes <- readBin(file, "raw", file.size(file))

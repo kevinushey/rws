@@ -65,7 +65,8 @@ fn embed() {
 
 #[cfg(unix)]
 mod unix {
-    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::cell::Cell;
+    use std::ffi::{c_char, c_int, c_ulonglong, c_void, CStr, CString, OsStr};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
@@ -107,10 +108,42 @@ mod unix {
         unprotect: unsafe extern "C-unwind" fn(c_int),
         raw: unsafe extern "C-unwind" fn(SEXP) -> *mut u8,
         xlength: unsafe extern "C-unwind" fn(SEXP) -> isize,
+        vector_elt: unsafe extern "C-unwind" fn(SEXP, isize) -> SEXP,
         as_logical: unsafe extern "C-unwind" fn(SEXP) -> c_int,
         as_integer: unsafe extern "C-unwind" fn(SEXP) -> c_int,
         identical: unsafe extern "C-unwind" fn(SEXP, SEXP, c_int) -> c_int,
+        mk_string: unsafe extern "C-unwind" fn(*const c_char) -> SEXP,
         global_env: *mut SEXP,
+        nil_value: *mut SEXP,
+    }
+
+    /// What the reference hooks are handed: the object to give a name, and
+    /// how often each was called.
+    struct Hooks<'a> {
+        r: &'a R,
+        object: SEXP,
+        named: Cell<c_int>,
+        found: Cell<c_int>,
+    }
+
+    unsafe extern "C-unwind" fn name_object(x: SEXP, data: *mut c_void) -> SEXP {
+        let hooks = &*(data as *const Hooks);
+        if x != hooks.object {
+            return *hooks.r.nil_value;
+        }
+        hooks.named.set(hooks.named.get() + 1);
+        (hooks.r.mk_string)(c"object".as_ptr())
+    }
+
+    unsafe extern "C-unwind" fn find_object(_name: SEXP, data: *mut c_void) -> SEXP {
+        let hooks = &*(data as *const Hooks);
+        hooks.found.set(hooks.found.get() + 1);
+        hooks.object
+    }
+
+    unsafe extern "C" fn note_progress(written: c_ulonglong, data: *mut c_void) -> c_int {
+        (*(data as *const Cell<c_ulonglong>)).set(written);
+        0
     }
 
     unsafe fn symbol<T: Copy>(library: *mut c_void, name: &CStr) -> Result<T, String> {
@@ -261,6 +294,45 @@ mod unix {
             return Some("an object is not as it was after rws_serialize() and rws_unserialize()");
         }
 
+        let hooks = Hooks {
+            r,
+            object: eval(c"named <- new.env()"),
+            named: Default::default(),
+            found: Default::default(),
+        };
+        let data = &hooks as *const Hooks as *mut c_void;
+        let written = Cell::<c_ulonglong>::default();
+        let naming = rws_write_options {
+            progress: Some(note_progress),
+            progress_data: &written as *const Cell<c_ulonglong> as *mut c_void,
+            refhook: Some(name_object),
+            refhook_data: data,
+            ..compressed
+        };
+        let finding = rws_read_options { refhook: Some(find_object), refhook_data: data, ..Default::default() };
+        let holder = eval(c"holder <- list(named, new.env(), named)");
+        let bytes = (r.protect)(rws_serialize(holder, &naming));
+        let size = (r.xlength)(bytes) as usize;
+        let back = (r.protect)(rws_unserialize((r.raw)(bytes) as *const c_void, size, &finding));
+        let same = (r.vector_elt)(back, 0) == hooks.object
+            && (r.vector_elt)(back, 2) == hooks.object
+            && (r.vector_elt)(back, 1) != (r.vector_elt)(holder, 1);
+        rws_save(saved, call.path, &naming);
+        let file = std::fs::metadata(OsStr::from_bytes(CStr::from_ptr(call.path).to_bytes()));
+        (r.unprotect)(2);
+        if hooks.named.get() != 1 || hooks.found.get() != 1 {
+            return Some("the reference hooks were not called once for an object");
+        }
+        if !same {
+            return Some("an object that was named is not what the hook of the read found, or another is");
+        }
+        let Ok(file) = file else {
+            return Some("the file that rws_save() wrote cannot be looked at");
+        };
+        if written.get() != file.len() {
+            return Some("the progress hook was not told the size of the file");
+        }
+
         // Make the original, packed and restored values distinguishable.
         eval(
             c"{
@@ -375,10 +447,13 @@ mod unix {
                 unprotect: symbol(library, c"Rf_unprotect")?,
                 raw: symbol(library, c"RAW")?,
                 xlength: symbol(library, c"XLENGTH")?,
+                vector_elt: symbol(library, c"VECTOR_ELT")?,
                 as_logical: symbol(library, c"Rf_asLogical")?,
                 as_integer: symbol(library, c"Rf_asInteger")?,
                 identical: symbol(library, c"R_compute_identical")?,
+                mk_string: symbol(library, c"Rf_mkString")?,
                 global_env: symbol(library, c"R_GlobalEnv")?,
+                nil_value: symbol(library, c"R_NilValue")?,
             };
 
             // "-s" rather than "--no-echo", which R 3.6 does not know

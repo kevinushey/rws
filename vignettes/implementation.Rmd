@@ -291,6 +291,26 @@ a marker after these three items tells the reader whether the
 recursive visit already created the closure. If so, the marker
 supplies its ID and the two paths lead to the same function.
 
+### Names in place of objects
+
+A program that calls the C library can keep an environment out of the
+file by [giving it a name](https://kevinushey.github.io/rws/articles/embedding.html#write-objects-to-files-of-their-own).
+The writer asks the program's hook about each environment, external
+pointer and weak reference before writing anything of it. If the hook
+returns a name, `write_named()` writes the object's kind and the name's
+strings and gives the object the next ID, so later uses of it are
+ordinary references. The kind lets the reader refuse an object of
+another type where R needs this one, as for the environment of a
+function. R doesn't check that itself in compiled code. The
+hook is asked about each object once. That needs a table of the ones it
+declined, since an environment gets its ID only after its parent, whose
+bindings can lead back to it.
+
+The hook can run any R code, so the writer treats it as it does a wrapper
+and first copies what it has borrowed. The reader's hook gets a character
+vector that nothing else refers to, and so can't reach anything read so
+far.
+
 ### When a wrapper fails
 
 Suppose a workspace contains a model and a terra raster. If terra is

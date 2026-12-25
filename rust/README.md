@@ -111,6 +111,13 @@ holds, whether it is compressed and which versions of rws and R wrote it.
 Start from `rws_file_info::default()`, which records the size of the
 structure.
 
+The `progress` hook of `rws_write_options` is told how far a write has
+come and can stop it. The `refhook` hooks of a write and of a read refer
+to environments, external pointers and weak references by names of your
+own, as the `refhook` argument of R's `serialize()` does, so that objects
+in different files can share them. See
+[Write objects to files of their own](https://kevinushey.github.io/rws/articles/embedding.html#write-objects-to-files-of-their-own).
+
 Use `rws_write` and `rws_read` for single objects, or `rws_serialize` and
 `rws_unserialize` to work in memory. Set `committed` in the options of
 `rws_save` or `rws_write` to learn whether the file was replaced before

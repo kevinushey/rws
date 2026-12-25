@@ -753,3 +753,24 @@ test_that("a transpose has its own dimensions, attributes and aliases", {
     expect_false(same_object(out[[1]], out[[2]]))
   }
 })
+
+test_that("a named object is what the hook finds for its name", {
+  expect_true(has_feature(fixture_header(fixture_path("named")), "named"))
+  env <- new.env()
+  asked <- list()
+  find <- function(name) {
+    asked[[length(asked) + 1L]] <<- name
+    env
+  }
+  file <- fixture_path("named")
+  for (input in list(file, readBin(file, "raw", file.size(file)))) {
+    asked <- list()
+    out <- .Call(rws:::r_rws_read_hooked, input, NULL, find)
+    expect_identical(asked, list(c("env", "e")))
+    expect_identical(parent.env(out$child), env)
+    expected <- fixture_named(env)
+    expected$child <- out$child
+    expect_identical(out, expected)
+  }
+  expect_error(read_fixture("named"), "only a reference hook can find")
+})
