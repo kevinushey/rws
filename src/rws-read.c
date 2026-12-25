@@ -1774,11 +1774,15 @@ static SEXP read_required(rws_reader* r, const char* role)
   /* RWS_ITEM_ESCAPE, the tag of a named object, has the kind RWS_END */
   bool noted = kind == RWS_REF || kind == RWS_CUSTOM || kind == RWS_END;
   SEXP detail = noted ? unrestored_detail(r, r->item_id) : NULL;
-  if (detail == R_NilValue)
+  if (detail == R_NilValue) {
+    /* the kind that the object was to have can be damage */
+    PROTECT(x);
+    rws_reader_check_ahead(r);
     rws_error(
       "rws: the reference hook gave an object of type '%s', which cannot be used as %s",
       Rf_type2char(TYPEOF(x)), role
     );
+  }
   if (detail != NULL) {
     if (r->no_unwrap) {
       if (r->variable != NULL)

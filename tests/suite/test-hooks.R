@@ -193,6 +193,15 @@ test_that("compiled code gets the kind of object that was named, or none", {
   }
 })
 
+test_that("an ALTREP vector that R serializes gets the kind of object that was named", {
+  e <- new.env()
+  lazy <- as.character(1:10)
+  attr(lazy, "env") <- e
+  bytes <- write_hooked(lazy, function(x) "a")[[1L]]
+  expect_identical(attr(read_hooked(bytes, function(name) e), "env"), e)
+  expect_error(read_hooked(bytes, function(name) list(1)), "or of an ALTREP vector")
+})
+
 test_that("damage is not taken for what a hook gave", {
   e <- new.env()
   stream <- without_digest(write_hooked(list(e, as.function(alist(NULL), envir = globalenv())), function(x) "a")[[1L]])
@@ -206,9 +215,20 @@ test_that("damage is not taken for what a hook gave", {
   }
   corrupt(read_hooked(with_digest(stream), function(name) e), "invalid closure environment")
 
-  # a feature bit that the writer did not set
+  # the kind of the object, which the function needs to be an environment
   file <- tempfile()
   on.exit(unlink(file))
+  bytes <- write_hooked(list(e, as.function(alist(NULL), envir = e)), function(x) "a")[[1L]]
+  at <- grepRaw(as.raw(c(0x3f, 32, 0x80, 21)), bytes, offset = length(file_header(bytes)) + 1L, fixed = TRUE) + 3L
+  expect_identical(bytes[at], as.raw(21L))
+  bytes[at] <- as.raw(23L) # RWS_WEAKREF
+  writeBin(bytes, file)
+  corrupt(read_hooked(bytes, function(name) e), "checksum mismatch")
+  corrupt(read_hooked(file, function(name) e), "checksum mismatch")
+  writeBin(redigest(bytes), file)
+  expect_error(read_hooked(file, function(name) e), "the reference hook gave an object of type 'environment'")
+
+  # a feature bit that the writer did not set
   ordinary <- rws_serialize(1)
   bits <- c(ordinary[flags_byte - 1L + seq_len(bitmap_end(ordinary) - flags_byte + 1L)], raw(8L))[1:8]
   valid <- set_features(with_bitmap(ordinary, bits), "named")
@@ -364,6 +384,8 @@ test_that("a progress hook is told what a write has put out so far", {
       # left of one vector waits for the next, so two looks can be further apart.
       expect_gt(length(written), 2)
       expect_lt(max(diff(c(0, written))), 32 * 2^20)
+      # with a hook, a vector goes to the file in pieces
+      expect_true(identical(rws_read(file), x))
 
       # without compression the vector stays where it is until the end
       in_memory <- write_hooked(x, NULL, compress)
