@@ -313,6 +313,27 @@ test_that("absent levels share a sample budget across fits", {
   expect_lt(polls(16L) - one, 128)
 })
 
+test_that("a losing replay rules out equally costly fits before checking every row", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_DERIVED = "0")
+  unused <- paste0("v", 1:63)
+  g <- factor(rep("a", 8192L), levels = c("a", unused))
+  d <- data.frame(g = g, value = 1.3)
+  polls <- function(k) {
+    fits <- lapply(seq_len(k), function(i) {
+      slopes <- setNames(rep(i + 0.5, 63L), paste0("g", unused))
+      list(coefficients = c("(Intercept)" = 1.3, slopes))
+    })
+    obj <- c(fits, list(d))
+    result <- polled(obj, "compact")
+    expect_false(has_feature(result$bytes, "predictions"))
+    expect_true(identical(rws_unserialize(result$bytes), obj, num.eq = FALSE, single.NA = FALSE))
+    result$polls
+  }
+  # Each additional full verification would poll at least 32 times.
+  expect_lt(polls(16L) - polls(1L), 32)
+})
+
 test_that("what a write counts as written does not depend on how it is written", {
   # An R whose interrupt flags rws cannot find is asked for an interrupt
   # each time the count has come to 16 MiB: see rws_writer_look().

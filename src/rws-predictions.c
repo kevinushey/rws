@@ -573,6 +573,18 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     if (!source)
       continue;
 
+    /* Marker, length, header and hash, and at most seven bytes
+       per term besides its double. */
+    size_t cost = 32 + 15 * p->count;
+    for (unsigned k = 0; k < p->count; k++) {
+      if (p->terms[k].kind >= CONTRAST)
+        cost += p->terms[k].value * sizeof(double);
+    }
+    /* A losing trial measured every ordinary block. Only a cheaper
+       candidate could now win, whichever rounding matches. */
+    if (cost >= literal)
+      continue;
+
     for (unsigned fused = 0; fused <= 1; fused++) {
       p->fused = fused != 0;
       if (!matches(w, p, data, n))
@@ -580,15 +592,6 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
       /* Changing the rounding cannot change the string sources. */
       if (!portable(w, p, n))
         break;
-      /* Marker, length, header and hash, and at most seven bytes
-         per term besides its double. */
-      size_t cost = 32 + 15 * p->count;
-      for (unsigned k = 0; k < p->count; k++) {
-        if (p->terms[k].kind >= CONTRAST)
-          cost += p->terms[k].value * sizeof(double);
-      }
-      /* A losing trial measured every ordinary block. A later fit
-         can match with fewer terms, but changing rounding costs the same. */
       if (literal == SIZE_MAX)
         literal = rws_payload_cost(w, (const uint8_t*) data, n * sizeof(double), 8, cost);
       if (cost < literal)

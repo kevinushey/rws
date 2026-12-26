@@ -529,8 +529,8 @@ test_that("ordered factors use the writer's polynomial contrasts", {
 test_that("a repeated wide digit column keeps its string positions for later references", {
   scope_envvars(compression_switches)
   x <- fixture_keys(1200L)
+  x[1200L] <- x[1L]
   labels <- sprintf("%.0f", 3e9 + x)
-  labels[1200L] <- labels[1L]
   d <- data.frame(x = x, label = labels, stringsAsFactors = FALSE)
   # The synthetic doubles either match these coefficients or lose
   # immediately. Neither trial may borrow the digit encoder's plan.
