@@ -1621,10 +1621,30 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   return x;
 }
 
+/* The positions of the elements of a list, after RWS_LIST_ORDER_MARKER. */
+static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
+{
+  if (length == 0 || length > 256)
+    rws_corrupt("invalid list order");
+
+  SEXP places = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) length));
+  rws_get_bytes(r, RAW(places), (size_t) length);
+  bool seen[256] = { false };
+  for (size_t i = 0; i < length; i++) {
+    uint8_t place = RAW(places)[i];
+    if (place >= length || seen[place])
+      rws_corrupt("invalid list order");
+    seen[place] = true;
+  }
+  UNPROTECT(1);
+  return places;
+}
+
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   uint64_t length = rws_get_varint(r);
   rws_column_order order = { 0 };
+  SEXP places = R_NilValue;
   if (length == RWS_COLUMN_ORDER_MARKER) {
     if (!(r->block_versions & RWS_VERSION_COLUMN_ORDER) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
       rws_corrupt("unexpected column order");
@@ -1634,6 +1654,13 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     order.end = rws_get_u8(r) + 1u;
     if (length > 256 || order.first >= order.middle || order.middle >= order.end || order.end > length)
       rws_corrupt("invalid column order");
+  } else if (length == RWS_LIST_ORDER_MARKER) {
+    if (!(r->block_versions & RWS_VERSION_QR_LOOKUPS) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
+      rws_corrupt("unexpected list order");
+    length = rws_get_varint(r);
+    places = read_list_order(r, length);
+    order.places = RAW(places);
+    keep(r, places);
   }
   R_xlen_t n = rws_check_count(r, length, 1);
   SEXP x = Rf_allocVector(type, n);
@@ -1652,7 +1679,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 
   finish(r, x, tag, id);
   settle_reach(r, id, reach);
-  release(r, 1);
+  release(r, places == R_NilValue ? 1 : 2);
   return x;
 }
 

@@ -638,6 +638,40 @@ fixture_fit_corrected <- function() {
   })
 }
 
+# Fits whose model matrix is mostly looked up in the model frame, with the
+# elements of fixture_fit() that rws looks at and in the order that lm() has
+# them in:
+#
+#   plain     to strings, a factor and logicals, with treatment contrasts
+#   weighted  to a factor with a level that is in the first rows only and
+#             other contrasts, whose frame is a list ahead of the matrix
+fixture_qr_lookups <- function() {
+  n <- 1536L
+  keys <- fixture_keys(n)
+  marked <- "caf\xe9"
+  Encoding(marked) <- "latin1"
+  shop <- c("north", "south", "", marked, enc2utf8(marked))[keys %% 5L + 1L]
+  size <- factor(c("small", "medium", "large")[(keys %/% 5L) %% 3L + 1L], c("small", "medium", "large"))
+  open <- (keys %/% 15L) %% 4L == 0L
+  price <- (keys %% 997L) / 4
+  y <- (keys %% 4093L) / 16
+
+  x <- cbind(1, vapply(1:4, function(k) (keys %% 5L == k) + 0, numeric(n)), size == "medium", size == "large", open, price)
+  plain <- fixture_householder(unname(x), aux = TRUE)
+  effects <- fixture_reflect(y, plain, seq_len(ncol(x)))
+  frame <- data.frame(y = y, shop = shop, size = size, open = open, price = price, stringsAsFactors = FALSE)
+
+  rare <- factor(c(rep("once", 2L), c("a", "b", "c")[(keys %/% 7L) %% 3L + 1L][-(1:2)]))
+  contrasts <- cbind(c(0.5, -0.25, -0.25, 1), c(0, 0.75, -0.75, 1))[as.integer(rare), ]
+  weighted <- fixture_householder(cbind(1, price, contrasts) * fixture_sqrt((keys %% 7L + 1) / 4), aux = TRUE)
+
+  finish <- function(qr) structure(c(qr, list(pivot = seq_len(ncol(qr$qr)), rank = ncol(qr$qr))), class = "qr")
+  list(
+    plain = list(effects = effects, rank = ncol(x), qr = finish(plain), df.residual = n - ncol(x), model = frame),
+    weighted = list(model = list(y, rare), qr = finish(weighted))
+  )
+}
+
 # A fit as lm.fit() computes it, with its response, as for
 # fixture_qr_native(): the fixture's only where the steps are fused.
 fixture_fit_native <- function() {

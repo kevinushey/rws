@@ -341,6 +341,15 @@ inputs$model <- c(
   list(y = response)
 )
 
+# A fit with its model frame, whose factors its model matrix has as
+# indicators. The frame's terms are left out.
+set.seed(694)
+region <- sample(state.name[1:20], 50000, replace = TRUE)
+inputs$factors <- c(
+  unclass(lm(response ~ price + group + region))[c("effects", "rank", "qr", "df.residual")],
+  list(model = data.frame(response, price, group, region, stringsAsFactors = FALSE))
+)
+
 # What a fit of glm() to those predictors keeps for each observation,
 # with what the four vectors follow from. Its family and its terms are
 # closures and environments, which are left out.
@@ -598,6 +607,7 @@ cases <- list(
   case("shared numeric dictionaries", "compact", "prices", "RWS_SHARED_DICTIONARIES"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
+  case("model matrix lookups", "compact", "factors", "RWS_QR_LOOKUPS"),
   case("replayed fit vectors", "compact", "model", "RWS_FIT"),
   case("computed vectors of glm fits", "compact", "glm", "RWS_GLM"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),

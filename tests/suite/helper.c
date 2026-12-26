@@ -118,8 +118,8 @@ static SEXP fresh_state(SEXP x)
 /*
  * An ALTREP integer vector of no elements whose state is an environment.
  * Its Unserialize method sets element 100 of the doubles in the variable
- * 'value' to -1: what a package's method could do to a vector that a load
- * has made and hands to it.
+ * 'value' to -1, or that of strings to the first of them: what a package's
+ * method could do to a vector that a load has made and hands to it.
  */
 static R_altrep_class_t changing_state_class;
 
@@ -131,10 +131,13 @@ static SEXP changing_state_serialized_state(SEXP x)
 static SEXP changing_state_unserialize(SEXP class, SEXP state)
 {
   SEXP value = value_in(state);
-  if (TYPEOF(value) != REALSXP || XLENGTH(value) < 100)
-    Rf_error("'value' must be at least 100 doubles");
+  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 100)
+    Rf_error("'value' must be at least 100 doubles or strings");
 
-  REAL(value)[99] = -1;
+  if (TYPEOF(value) == STRSXP)
+    SET_STRING_ELT(value, 99, STRING_ELT(value, 0));
+  else
+    REAL(value)[99] = -1;
 
   return R_new_altrep(changing_state_class, state, R_NilValue);
 }
@@ -339,6 +342,11 @@ static SEXP altrep_data1(SEXP x)
   return ALTREP(x) ? R_altrep_data1(x) : R_NilValue;
 }
 
+static SEXP altrep_data2(SEXP x)
+{
+  return ALTREP(x) ? R_altrep_data2(x) : R_NilValue;
+}
+
 static SEXP new_extptr(SEXP tag, SEXP prot)
 {
   static int target;
@@ -527,6 +535,7 @@ static const R_CallMethodDef call_methods[] = {
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
   { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },
+  { "altrep_data2", (DL_FUNC) &altrep_data2, 1 },
   { "new_extptr", (DL_FUNC) &new_extptr, 2 },
   { "extptr_is_null", (DL_FUNC) &extptr_is_null, 1 },
   { "new_weakref", (DL_FUNC) &new_weakref, 2 },

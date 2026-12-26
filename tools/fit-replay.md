@@ -93,6 +93,9 @@ the elements from the first of those to the last of them, then the ones
 from the earlier of the two vectors up to there. What follows the last
 of them stays where it is. The list comes back in its own order.
 `RWS_COLUMN_ORDER=0` does not turn this off, and `RWS_FIT=0` does.
+[Looking the model matrix up](qr-replay.md#columns-looked-up-in-the-model-frame)
+in the model frame then moves the matrix, and the two vectors with it,
+behind that frame.
 
 ## Finding the scalars without the BLAS
 

@@ -707,6 +707,12 @@ static void hold_in_progress(rws_writer* w)
   }
 }
 
+uint64_t rws_fit_hash(SEXP x)
+{
+  size_t width = TYPEOF(x) == REALSXP ? sizeof(double) : TYPEOF(x) == STRSXP ? sizeof(SEXP) : sizeof(int);
+  return rws_hash_bytes(DATAPTR_RO(x), (size_t) XLENGTH(x) * width);
+}
+
 /* The vectors that went out since the last callback still have what they
    went out with: see note_fit_source() in rws-write.c. Each has an id, so
    the writer holds it. */
@@ -714,8 +720,7 @@ static void hash_fit_sources(rws_writer* w)
 {
   for (; w->fit_hashed < w->fit_sources.count; w->fit_hashed++) {
     rws_fit_source* source = &w->fit_kept[w->fit_hashed];
-    size_t width = TYPEOF(source->vector) == INTSXP ? sizeof(int) : sizeof(double);
-    source->hash = rws_hash_bytes(DATAPTR_RO(source->vector), (size_t) XLENGTH(source->vector) * width);
+    source->hash = rws_fit_hash(source->vector);
   }
 }
 
@@ -1091,6 +1096,7 @@ void rws_writer_close(rws_writer* w)
   free(w->scratch_aside);
   free(w->plan);
   free(w->fit_scalars);
+  free(w->model_codes);
   free(w->fit_kept);
   rws_table_free(&w->fit_sources);
   rws_free_kept_qr(&w->kept_qr);

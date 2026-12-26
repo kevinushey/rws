@@ -273,6 +273,9 @@ typedef struct rws_header {
 #define RWS_VERSION_FIT_CORRECTIONS RWS_FEATURE(57)
 /* Character vectors that are rows of an earlier one. */
 #define RWS_VERSION_STRING_ROWS RWS_FEATURE(58)
+/* Columns of the model matrix of a replayed QR matrix that are looked up in
+   the model frame of the fit, and lists written in any order. */
+#define RWS_VERSION_QR_LOOKUPS RWS_FEATURE(59)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -290,7 +293,8 @@ typedef struct rws_header {
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
-  RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS \
+  RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
+  RWS_VERSION_QR_LOOKUPS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -472,6 +476,11 @@ enum {
    three zero-based bytes: first, middle and last, with first < middle
    <= last. Write middle through last before first through middle - 1. */
 #define RWS_COLUMN_ORDER_MARKER (UINT64_MAX - 12)
+
+/* In place of a list length, followed by the length (at most 256) and a
+   byte for each element: its zero-based position, in the order that the
+   elements are written in. */
+#define RWS_LIST_ORDER_MARKER (UINT64_MAX - 19)
 
 /* In place of a STR length, an unshared INT item without attributes.
    Seconds since 1970-01-01 00:00:00, days of exactly 86400 seconds.

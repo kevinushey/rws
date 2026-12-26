@@ -420,13 +420,10 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
   if (!h || rows < MIN_ROWS || columns > RWS_PRODUCT_MAX_COLUMNS)
     return false;
 
-  /* A reader refuses a vector of more bytes than its input expands to,
-     and a product takes the same few bytes however large it is. What has
-     left the writer is the least that the input will be: a product of
-     constant matrices can be larger than that allows, and scores, which
-     are no wider than their data, are not. */
-  uint64_t emitted = (uint64_t) w->output_size + w->borrowed_size;
-  if (emitted < UINT64_MAX / RWS_MAX_EXPANSION && (uint64_t) n * sizeof(double) > emitted * RWS_MAX_EXPANSION)
+  /* A product takes the same few bytes however large it is: one of constant
+     matrices can be larger than a reader allows, and scores, which are no
+     wider than their data, are not. */
+  if (!rws_can_expand(w, (uint64_t) n * sizeof(double)))
     return false;
 
   /* Most matrices end here or in the loop below, at a key of another

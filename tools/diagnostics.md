@@ -23,7 +23,8 @@ exclude them, and `RWS_PRODUCTS=1` to try
 [matrix products](matrix-products.md) as compact mode does. Set
 `RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_FIT=0`, `RWS_GLM=0`,
 `RWS_TIMESTAMPS=0` and `RWS_DIGITS=0` to exclude
-[float32 values](float32.md), [QR replay](qr-replay.md),
+[float32 values](float32.md), [QR replay](qr-replay.md) with its
+[lookups](qr-replay.md#columns-looked-up-in-the-model-frame),
 [fit replay](fit-replay.md), [computed glm vectors](glm-vectors.md),
 [timestamp strings](timestamps.md) and [digit strings](digits.md).
 Linear prediction remains off by default in balanced mode.
