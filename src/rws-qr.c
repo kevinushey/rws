@@ -1731,7 +1731,7 @@ typedef struct qr_work {
   /* polynomial contrasts, for each factor of 'model': see find_polynomial() */
   bool computed[RWS_QR_FACTORS];       /* whether 'polynomials' has them yet */
   double* polynomials[RWS_QR_FACTORS];
-  double* fitting;      /* see polynomial_contrasts() */
+  double* fitting;      /* see rws_polynomial_contrasts() */
   bool contrast;        /* whether the column at hand was taken for one */
   unsigned last_factor; /* see find_lookup() */
 
@@ -2549,7 +2549,7 @@ static double sum_of_squares(const double* x, size_t n)
  * Those call the same two routines of R's, and those its BLAS, so the last
  * bits are the session's own. 'space' is 2 n (n + 2) doubles.
  */
-static void polynomial_contrasts(size_t n, double* out, double* space)
+void rws_polynomial_contrasts(size_t n, double* out, double* space)
 {
   int size = (int) n, rank = 0, pivot[RWS_POLY_LEVELS];
   double tolerance = 1e-7;
@@ -2599,7 +2599,7 @@ static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
 
     size_t levels = work->model->levels[j];
     if (!work->computed[j]) {
-      polynomial_contrasts(levels, work->polynomials[j], work->fitting);
+      rws_polynomial_contrasts(levels, work->polynomials[j], work->fitting);
       work->computed[j] = true;
     }
 

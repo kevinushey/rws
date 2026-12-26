@@ -85,6 +85,25 @@ test_that("both roundings are tried and a last-row mismatch or missing value fal
   expect_true(trial(d))
 })
 
+test_that("ordered factors use the writer's polynomial contrasts", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  set.seed(714)
+  d <- data.frame(x = runif(4600), grade = ordered(sample(letters[1:6], 4600, TRUE)))
+  weights <- c("(Intercept)" = 0.37, x = -1.3, grade.L = 5.1, grade.Q = 0.7, grade.C = 2, "grade^4" = 0.8)
+  fit <- list(coefficients = weights)
+  held <- d[1:2300, ]
+  contrasts <- contr.poly(6)[as.integer(held$grade), ]
+  held$value <- 0.37 + held$x * -1.3 + contrasts[, 1] * 5.1 + contrasts[, 2] * 0.7 +
+    contrasts[, 3] * 2 + contrasts[, 4] * 0.8
+  for (x in list(list(held, fit), list(d, held, fit))) {
+    bytes <- prediction_bytes(x)
+    expect_true(has_feature(bytes, "predictions"))
+  }
+  held$value[2300] <- held$value[2300] + 1
+  expect_false(has_feature(prediction_bytes(list(held, fit)), "predictions"))
+})
+
 test_that("a class wrapper can keep a fit or its coefficients out of the file", {
   scope_envvars(compression_switches)
   set_wrapper("hidden_prediction", function(x) "hidden", function(x) NULL)
@@ -141,7 +160,9 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(stream(terms = 0), "invalid linear prediction header")
   expect_error(stream(terms = 65), "invalid linear prediction header")
   expect_error(stream(kind = 0), "missing prediction source")
-  expect_error(stream(kind = 7), "invalid prediction term")
+  expect_error(stream(kind = 9), "invalid prediction term")
+  expect_error(stream(kind = 7, value = varints(17)), "invalid prediction contrast")
+  expect_error(stream(kind = 7, value = varints(1)), "invalid prediction contrast")
   expect_error(stream(kind = 2), "invalid prediction source")
   expect_error(stream(slot = 1), "invalid prediction source")
   expect_error(stream(kind = 3, value = varints(0)), "invalid prediction level")
