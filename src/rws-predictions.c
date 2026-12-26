@@ -246,12 +246,30 @@ static bool same_text(search* s, const char* a, const char* b, size_t n)
 
 /* The suffix of a treatment coefficient names its level. Look only
    near the start: a missed level merely loses the trial. */
-static bool string_term(search* s, term* t, SEXP name, const char* suffix, size_t length, size_t n)
-{
+static bool string_term(
+  search* s,
+  term* t,
+  SEXP name,
+  SEXP x,
+  const char* suffix,
+  size_t length,
+  size_t n
+) {
   const rws_derived* h = s->w->histories.derived;
+  /* As for number_term(), prefer a shared column. Find it before
+     spending any of the comparison budget on other columns. */
+  const void* data = STRING_PTR_RO(x);
+  const rws_source* shared = NULL;
+  for (unsigned i = 0; i < h->strings_kept; i++) {
+    if (h->strings[i].data == data && h->strings[i].rows == n) {
+      shared = h->strings + i;
+      break;
+    }
+  }
+
   for (unsigned i = 0; i < h->strings_kept && s->left; i++) {
     const rws_source* key = h->strings + i;
-    if (key->name != (uintptr_t) name || !key->data)
+    if (!key->data || (shared ? key != shared : key->name != (uintptr_t) name))
       continue;
     bool selected = key->rows != n;
     if (selected && (h->map.rows != n || h->map.source_rows != key->rows || h->map.mode != RWS_MAP_REUSE))
@@ -361,7 +379,7 @@ static bool find_term(
     const char* suffix = CHAR(label) + length;
     size_t rest = total - length;
     if (TYPEOF(x) == STRSXP) {
-      if (string_term(s, t, name, suffix, rest, n))
+      if (string_term(s, t, name, x, suffix, rest, n))
         return true;
       continue;
     }

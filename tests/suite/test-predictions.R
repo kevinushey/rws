@@ -22,6 +22,28 @@ test_that("only compact tries exact predictions by default", {
   expect_gt(length(without) - length(bytes), 4 * nrow(x$held))
 })
 
+test_that("prediction trials require the histories their terms use", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  expect_true(has_feature(prediction_bytes(x), "predictions"))
+  for (switch in c("RWS_ROW_MAPS", "RWS_STRING_ROW_MAPS", "RWS_DERIVED")) {
+    set_compression_switches("0", switch)
+    expect_false(has_feature(prediction_bytes(x), "predictions"))
+    Sys.unsetenv(switch)
+  }
+})
+
+test_that("a numeric prediction skips an aliased coefficient and needs no string history", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_STRING_ROW_MAPS = "0")
+  k <- fixture_keys(2300L)
+  d <- data.frame(x = k, alias = k, count = k %% 47L)
+  d$value <- 1.3 + d$x * 0.17 - d$count * 0.27
+  fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, alias = NA_real_, count = -0.27))
+  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+})
+
 test_that("a table can precede its fit in a workspace or follow it in a list", {
   scope_envvars(compression_switches)
   set.seed(712)
@@ -124,6 +146,17 @@ test_that("shared predictors take precedence over newer columns of the same name
   bytes <- prediction_bytes(list(data, first, shadow, held, fit))
   expect_true(has_feature(bytes, "row_maps"))
   expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(has_feature(bytes, "predictions"))
+})
+
+test_that("a shared string predictor takes precedence over a newer column of the same name", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  first <- x$held[names(x$held) != "value"]
+  shadow <- first
+  shadow$unit <- rev(first$unit)
+  bytes <- prediction_bytes(list(first, shadow, x$held, x$fit))
   expect_true(has_feature(bytes, "predictions"))
 })
 
