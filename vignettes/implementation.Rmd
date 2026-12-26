@@ -544,11 +544,11 @@ header to the end of the write: R records one, and leaves it at that.
 When it compresses, the writer checks for a recorded interrupt at every
 block, and more often in searches that can take long. If it finds one,
 it closes itself first, which deletes the temporary file, and then has R
-handle the interrupt. No R code therefore sees a write that an interrupt
-has stopped halfway, and none can resume it: a handler that tries gets
-an error. An uncompressed write checks only before it runs other code.
-The writer lets go of interrupts while it runs a wrapper method or R's
-serializer.
+handle the interrupt. The handler finds no write to resume, and gets an
+error if it tries. An uncompressed write checks only before it runs other
+code. The writer lets go of interrupts while it runs a wrapper method or
+R's serializer. R handles one that comes then, as in any R code, and a
+handler can resume it: the writer is ready for a callback there.
 
 A check only reads the flags in which R records an interrupt, whereas
 `R_CheckUserInterrupt()` runs R's event handlers first. Ctrl-C in a
