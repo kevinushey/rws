@@ -4283,7 +4283,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = named ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
-    w->table_column = table || (names && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
+    w->table_column = table || (columns && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
     filling.written = rws_is_reordered(order) ? 0 : pos;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);

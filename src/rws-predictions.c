@@ -230,6 +230,9 @@ static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t
 typedef struct search {
   rws_writer* w;
   size_t left;
+  /* Reuse the last full-column comparison for other levels of a predictor. */
+  const SEXP* permuted;
+  const rws_source* source;
 } search;
 
 static bool same_text(search* s, const char* a, const char* b, size_t n)
@@ -259,19 +262,38 @@ static bool string_term(
   /* As for number_term(), prefer a shared column. Find it before
      spending any of the comparison budget on other columns. */
   const void* data = STRING_PTR_RO(x);
-  const rws_source* shared = NULL;
+  const rws_source* source = NULL;
   for (unsigned i = 0; i < h->strings_kept; i++) {
     if (h->strings[i].data == data && h->strings[i].rows == n) {
-      shared = h->strings + i;
+      source = h->strings + i;
       break;
+    }
+  }
+
+  /* A permutation or a sample with replacement can keep the length.
+     Only use a map already sent to the reader. */
+  bool permuted = false;
+  if (!source && h->map.mode == RWS_MAP_REUSE && h->map.rows == n && h->map.source_rows == n) {
+    const SEXP* strings = data;
+    if (s->permuted != strings) {
+      unsigned slot;
+      if (rws_find_string_rows(s->w, (uintptr_t) name, strings, n, &slot)) {
+        s->permuted = strings;
+        s->source = h->strings + slot;
+      }
+      rws_writer_progress(s->w, n * sizeof(SEXP));
+    }
+    if (s->permuted == strings) {
+      source = s->source;
+      permuted = true;
     }
   }
 
   for (unsigned i = 0; i < h->strings_kept && s->left; i++) {
     const rws_source* key = h->strings + i;
-    if (!key->data || (shared ? key != shared : key->name != (uintptr_t) name))
+    if (!key->data || (source ? key != source : key->name != (uintptr_t) name))
       continue;
-    bool selected = key->rows != n;
+    bool selected = permuted || key->rows != n;
     if (selected && (h->map.rows != n || h->map.source_rows != key->rows || h->map.mode != RWS_MAP_REUSE))
       continue;
     const SEXP* strings = (const SEXP*) key->data;

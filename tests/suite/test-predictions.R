@@ -192,6 +192,41 @@ test_that("a shared string predictor takes precedence over a newer column of the
   expect_true(has_feature(bytes, "predictions"))
 })
 
+test_that("a row map can select strings without changing the number of rows", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  set.seed(712)
+  n <- 4100L
+  d <- data.frame(a = rnorm(n), b = rnorm(n), unit = sample(letters[1:3], n, TRUE), stringsAsFactors = FALSE)
+  fit <- list(coefficients = c(a = 0.17, b = -0.27, unitb = 2.8, unitc = 0.1))
+  for (replace in c(FALSE, TRUE)) {
+    held <- d[sample.int(n, n, replace = replace), ]
+    row.names(held) <- NULL
+    held$value <- with(held, a * 0.17 - b * 0.27 + (unit == "b") * 2.8 + (unit == "c") * 0.1)
+    bytes <- prediction_bytes(list(d, held, fit))
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_true(has_feature(bytes, "string_rows"))
+    expect_true(has_feature(bytes, "predictions"))
+  }
+})
+
+test_that("a nested prediction uses its own columns while the outer table holds a map", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0", RWS_PREDICTIONS = "1")
+  set.seed(716)
+  d <- data.frame(a = rnorm(4100), b = rnorm(4100))
+  held <- d[-1L, ]
+  child <- data.frame(x = rnorm(nrow(held)), z = rnorm(nrow(held)))
+  child$value <- child$x * 0.17 - child$z * 0.27
+  held$nested <- child
+  fit <- list(coefficients = c(x = 0.17, z = -0.27))
+  for (mode in c("compact", "balanced")) {
+    bytes <- prediction_bytes(list(d, held[c("nested", "a", "b")], fit), mode)
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_true(has_feature(bytes, "predictions"))
+  }
+})
+
 test_that("a costly exact fit leaves a cheaper exact fit in the running", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
