@@ -49,10 +49,11 @@ with up to 64 coefficients per vector. For a top-level list the search
 is limited to lists of at most 256 elements. The writer looks for a
 representative of a string in the first 1,024 rows and tries polynomial
 contrasts with at most 16 levels. For each prediction column the search
-stops at 16 MiB of name and label comparisons across all fits. It
-compares each distinct label in a sample once per suffix. After a
-match, the separate portability check counts repeated
-strings once per column. It declines replay above 4,096 distinct strings
+has a 16 MiB budget across all fits. It charges the pointers in each
+string sample and its dictionary as well as the bytes compared in
+names and labels. It compares each distinct label in a sample once
+per suffix. After a match, the separate portability check counts
+repeated strings once per column. It declines replay above 4,096 distinct strings
 in a column or 16 MiB of text across the columns it checks. The search
 can miss a rare category, an evicted key, transformed terms, interactions
 or a sum in a different order.

@@ -286,6 +286,33 @@ test_that("a missing mapped string source is checked once per predictor", {
   expect_lt(polls(60L) - polls(1L), 90)
 })
 
+test_that("absent levels share a sample budget across fits", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0", RWS_COLUMN_ORDER = "0")
+  set.seed(721)
+  n <- 1200L
+  earlier <- lapply(seq_len(32L), function(i) {
+    data.frame(unit = rep(letters[i %% 26L + 1L], n), id = i, stringsAsFactors = FALSE)
+  })
+  # The candidate precedes its string predictor. Every earlier unit
+  # column has shorter labels than any of the 64 absent suffixes.
+  held <- data.frame(value = runif(n), unit = rep("z", n), stringsAsFactors = FALSE)
+  polls <- function(k) {
+    fits <- lapply(seq_len(k), function(i) {
+      list(coefficients = setNames(rep(i + 0.5, 64L), paste0("unitabsent", seq_len(64L))))
+    })
+    obj <- c(earlier, fits, list(held))
+    result <- polled(obj, "compact")
+    expect_true(identical(rws_unserialize(result$bytes), obj, num.eq = FALSE, single.NA = FALSE))
+    result$polls
+  }
+  # Even on 32-bit R the first fit can exhaust the budget. Each
+  # additional fit would otherwise add 32 * 64 sample polls.
+  one <- polls(1L)
+  expect_gt(one, polls(0L))
+  expect_lt(polls(16L) - one, 128)
+})
+
 test_that("what a write counts as written does not depend on how it is written", {
   # An R whose interrupt flags rws cannot find is asked for an interrupt
   # each time the count has come to 16 MiB: see rws_writer_look().

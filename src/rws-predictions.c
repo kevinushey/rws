@@ -264,8 +264,8 @@ static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t
   return t->key != NULL;
 }
 
-/* Bound comparisons across all the fits tried for one column. An
-   absent level can share a long prefix with every sampled string. */
+/* One budget for samples and text comparisons across all fits
+   tried for one column. */
 typedef struct search {
   rws_writer* w;
   size_t left;
@@ -274,13 +274,20 @@ typedef struct search {
   int mapped[MAX_COLUMNS];
 } search;
 
-static bool same_text(search* s, const char* a, const char* b, size_t n)
+static bool spend(search* s, size_t n)
 {
-  if (n > s->left) {
+  if (n >= s->left) {
     s->left = 0;
     return false;
   }
   s->left -= n;
+  return true;
+}
+
+static bool same_text(search* s, const char* a, const char* b, size_t n)
+{
+  if (!spend(s, n))
+    return false;
   if (n >= RWS_FILTER_MIN_SIZE)
     rws_writer_poll(s->w);
   return !memcmp(a, b, n);
@@ -341,6 +348,10 @@ static bool string_term(
     if (seen->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
       rws_table_free(seen);
     rws_table_reset(seen, 11); /* twice RWS_KEY_MIN_ROWS */
+    /* Charge the reset and the whole sample even if every string
+       has the wrong length and no text needs comparing. */
+    if (!spend(s, (seen->capacity + RWS_KEY_MIN_ROWS) * sizeof(SEXP)))
+      return false;
     for (unsigned k = 0; k < RWS_KEY_MIN_ROWS && s->left; k++) {
       unsigned row = selected ? h->map.index[k] : k;
       SEXP string = strings[row];
