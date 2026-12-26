@@ -73,6 +73,9 @@ pub const RWS_COMPRESS_BALANCED: c_int = 1;
 pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression tries additional encodings to reduce file size.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
+/// Archive compression models whole tables and metadata to make the
+/// smallest file, and takes far longer to write and to read.
+pub const RWS_COMPRESS_ARCHIVE: c_int = 4;
 
 /// If the writer selects a wrapper from the `rws` option, raise an R error
 /// before calling it, even if a package supplies a wrapper for the same class.

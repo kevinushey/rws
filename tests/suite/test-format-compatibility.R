@@ -35,6 +35,16 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     i <- seq_along(bits)
     covered[i] <- covered[i] | bits
   }
+  # The coders of archive mode are stand-ins for the ones to come, whose
+  # bytes a later reader will have to read: these features get their
+  # examples when their bytes are settled. See test-archive.R.
+  pending <- c("tables", "byte_model")
+  for (bit in feature_bits[pending]) {
+    at <- bit %/% 8L + 1L
+    mask <- as.raw(2^(bit %% 8L))
+    expect_identical(covered[at] & mask, as.raw(0))
+    covered[at] <- covered[at] | mask
+  }
   expect_identical(covered, known)
   # a new feature takes the next bit, so that none are skipped
   expect_identical(sort(unname(feature_bits)), seq_along(feature_bits) - 1L)

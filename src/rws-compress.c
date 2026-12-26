@@ -188,7 +188,7 @@ static size_t compress_planes(
   size_t budget
 ) {
   size_t plane = n / planes;
-  if (planes == 1 || (w->policy.mode != RWS_COMPACT && plane < RWS_PLANE_MIN_SIZE))
+  if (planes == 1 || (!rws_is_compact(w->policy.mode) && plane < RWS_PLANE_MIN_SIZE))
     return rws_zstd_compress(w->workspace.encoder, source, n, dest, bound);
 
   unsigned between = planes_between(trial, data);
@@ -255,7 +255,7 @@ static size_t compress_planes(
   }
 
   if (size >= planes * RWS_PLANE_MIN_SIZE) {
-    if (w->policy.mode != RWS_COMPACT)
+    if (!rws_is_compact(w->policy.mode))
       return size;
 
     /* When the separate frames save at most a plane, even a match
@@ -825,7 +825,7 @@ static rws_encoding encode_block(
        frame at any size, and a previous loss can suppress packing
        based on the final shuffled size. Both need the full trial. */
     size_t budget = SIZE_MAX;
-    if (packed_size < n && w->policy.mode != RWS_COMPACT && (lost == NULL || lost->probe == 0))
+    if (packed_size < n && !rws_is_compact(w->policy.mode) && (lost == NULL || lost->probe == 0))
       budget = packed_size + RWS_BLOCK_HEADER_MAX;
 
     /* the room for packed and compressed bits is not in use yet */
@@ -858,7 +858,7 @@ static rws_encoding encode_block(
        Nor is there anything to find out about a block that packing would
        not make smaller. */
     bool worthwhile = packed.size < n;
-    if (w->policy.mode == RWS_COMPACT)
+    if (rws_is_compact(w->policy.mode))
       worthwhile = true;
     else if (worthwhile && !follow)
       worthwhile = packed.size / 2 < best.size;
@@ -1256,7 +1256,7 @@ static size_t stage_split(
     rws_packing packing;
     bool packed = rws_pack_plan(from, size, width, &packing, space->wholes);
     rws_encoding plain = { space->first, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-    if (w->policy.mode != RWS_COMPACT && !packed && width == 8 && repeated_doubles(from, size))
+    if (!rws_is_compact(w->policy.mode) && !packed && width == 8 && repeated_doubles(from, size))
       plain.size = rws_zstd_compress(space->encoder, from, size, space->first, size);
 
     const rws_packing* plan = packed ? &packing : NULL;
@@ -1757,7 +1757,7 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
      Only a frame smaller than the input can win. */
   uint8_t* buffer = space->first;
   rws_encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
-  if (w->policy.mode != RWS_COMPACT && width == 8 && plan == NULL && repeated_doubles(data, n))
+  if (!rws_is_compact(w->policy.mode) && width == 8 && plan == NULL && repeated_doubles(data, n))
     plain.size = rws_zstd_compress(space->encoder, data, n, buffer, n);
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
@@ -1986,7 +1986,7 @@ static void try_prediction_filters(block_search* search)
     /* Differences won most blocks of real grids. The keys themselves won
        some where time was the fastest dimension, for under 2% overall
        and about as much time again as the differences (tools/float32.md). */
-    bool try_keys = w->policy.mode == RWS_COMPACT;
+    bool try_keys = rws_is_compact(w->policy.mode);
     size_t size = rws_encode_float32(
       &w->workspace,
       data,
@@ -2288,6 +2288,20 @@ static size_t process_block(
       w->stats->measured_blocks++;
   }
 
+  /* The byte model takes every block of the writer's buffer that holds
+     bytes, whatever they are of: a reader's model has to take in the same
+     blocks, so none is tried another way first. */
+  if (emit && w->policy.try_byte_model && data == w->buffer && width == 1) {
+    bool learned;
+    size_t bytes = rws_model_block(w, data, n, &learned);
+    pass_prefix_run(w, true);
+    if (stats != NULL) {
+      rws_encoding coded = { data, bytes, learned ? RWS_CODEC_LEARNED : RWS_CODEC_MODEL, RWS_FILTER_NONE };
+      account_block(w, stats, data, &coded, bytes);
+    }
+    return bytes;
+  }
+
   /* Only a block that is emitted joins, ends or is passed over by the
      prefix run: see pass_prefix_run(). */
   size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable || target == EMIT_BINARY ? n : 0;
@@ -2320,7 +2334,7 @@ static size_t process_block(
   }
 
   /* Trials skip candidates on later blocks, including individual planes. */
-  if (w->policy.mode == RWS_COMPACT)
+  if (rws_is_compact(w->policy.mode))
     trial = NULL;
 
   /* planned once, for a block that is looked at twice */
@@ -2600,7 +2614,7 @@ void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_
    before it, so there everything is measured at once. */
 bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
 {
-  if (w->policy.mode != RWS_COMPACT)
+  if (!rws_is_compact(w->policy.mode))
     limit = SIZE_MAX;
   if (m->offset < m->n && m->size <= limit) {
     rws_prediction saved = w->prediction;

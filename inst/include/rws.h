@@ -138,6 +138,7 @@ RWS_EXPORT int rws_format_version(void);
 #define RWS_COMPRESS_BALANCED 1
 #define RWS_COMPRESS_FAST 2
 #define RWS_COMPRESS_COMPACT 3
+#define RWS_COMPRESS_ARCHIVE 4
 
 /*
  * Options

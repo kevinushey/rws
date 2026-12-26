@@ -398,6 +398,7 @@ static const struct {
   { RWS_COMPRESS_BALANCED, "balanced" },
   { RWS_COMPRESS_FAST, "fast" },
   { RWS_COMPRESS_COMPACT, "compact" },
+  { RWS_COMPRESS_ARCHIVE, "archive" },
 };
 
 /* In the flags byte, bit 0 marks compression and bit 5 payload reuse.
@@ -406,7 +407,7 @@ static const struct {
    the R function writes in the same mode. */
 static int compression_case_fails(SEXP object, int balanced, int fast)
 {
-  const uint64_t expected[] = { 0x00, balanced, fast, 0x21 };
+  const uint64_t expected[] = { 0x00, balanced, fast, 0x21, 0x21 };
   SEXP env = PROTECT(new_workspace());
   Rf_defineVar(Rf_install("object"), object, env);
   int compare = getenv("RWS_TEST_PACKAGE") != NULL;
@@ -480,7 +481,7 @@ static SEXP mode_error(SEXP condition, void* data)
 /* A value that names no mode is an error, not a guess at one. */
 static int unknown_mode_fails(void)
 {
-  const int modes[] = { -1, 4 };
+  const int modes[] = { -1, 5 };
   int failed = 0;
   for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
     mode_call call = { modes[i], 0 };

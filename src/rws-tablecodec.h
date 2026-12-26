@@ -1,0 +1,90 @@
+#ifndef RWS_TABLECODEC_H
+#define RWS_TABLECODEC_H
+
+/*
+ * The coder of the columns of a table, for archive mode: rws-archive.c
+ * gives it the columns that a writer would otherwise write one by one, and
+ * a reader the bytes it made of them.
+ *
+ * It includes no R headers and calls nothing of R. What a reader computes
+ * from the bytes has to come out the same on every platform, so decoding
+ * uses integers only: no floating point, no libm, nothing that depends on
+ * the width of int or long or on how a compiler rounds.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define RWS_TC_MISSING INT64_MIN
+
+typedef struct rws_tc_column {
+  int64_t* values; /* one for each row, RWS_TC_MISSING for a missing one */
+  int64_t labels;  /* above zero: the values are codes from 0 to labels - 1; zero: they are numbers */
+} rws_tc_column;
+
+/*
+ * What the coder asks of its caller. All of its memory comes from
+ * 'allocate', and belongs to the caller: 'poll' need not return, when
+ * there is an interrupt, and the caller then frees whatever the coder has.
+ * So the coder holds nothing else that has to be let go of: no memory of
+ * its own, no file, no lock.
+ *
+ * 'allocate' returns memory aligned as malloc() aligns, holding nothing
+ * in particular, or NULL if there is none: the coder then returns false.
+ * A reader's does not return in that case. What 'release' is not given
+ * back is freed when the call ends.
+ *
+ * 'poll' is to be called every few thousand rows of each pass: it costs a
+ * writer next to nothing, and a reader counts the calls.
+ */
+typedef struct rws_tc_host {
+  void* self;
+  void* (*allocate)(void* self, size_t bytes);
+  void (*release)(void* self, void* memory);
+  void (*poll)(void* self);
+} rws_tc_host;
+
+/* Bytes that grow at the end, in memory of the host's. */
+typedef struct rws_tc_output {
+  uint8_t* bytes;
+  size_t size;
+  size_t capacity;
+} rws_tc_output;
+
+/* Make room for 'n' more bytes. Returns false if there is no memory. */
+bool rws_tc_reserve(const rws_tc_host* host, rws_tc_output* out, size_t n);
+
+/*
+ * Append what 'ncol' columns of 'nrow' rows are coded as to 'out', which
+ * starts empty. Returns false to decline: the columns are then written as
+ * they would be without the coder, and 'out' holds nothing of use.
+ */
+bool rws_tc_encode(
+  const rws_tc_host* host,
+  const rws_tc_column* columns,
+  size_t ncol,
+  size_t nrow,
+  rws_tc_output* out
+);
+
+/*
+ * Fill the values of 'ncol' columns of 'nrow' rows from the 'size' bytes
+ * that rws_tc_encode() made of them. The caller has allocated the values
+ * and set the labels. Returns false if the bytes are not what the encoder
+ * makes for such columns. Whatever the bytes are, it reads none but
+ * those, writes nothing but the values and its own memory, and ends.
+ *
+ * The caller checks that the codes of a column with labels are within
+ * them, so the decoder need not.
+ */
+bool rws_tc_decode(
+  const rws_tc_host* host,
+  const uint8_t* bytes,
+  size_t size,
+  rws_tc_column* columns,
+  size_t ncol,
+  size_t nrow
+);
+
+#endif /* RWS_TABLECODEC_H */

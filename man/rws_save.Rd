@@ -24,8 +24,8 @@ load the current call's bindings, which is where base R's \code{\link[=load]{loa
 puts them by default. To avoid replacing existing variables, load
 into a new environment.}
 
-\item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
-or \code{"compact"}. See Compression for the trade-offs.}
+\item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE}),
+\code{"compact"} or \code{"archive"}. See Compression for the trade-offs.}
 
 \item{force}{Whether to evaluate the promises bound in \code{envir} before
 saving them. See Promises and active bindings.}
@@ -387,6 +387,12 @@ additional methods, including linear prediction from earlier columns,
 larger string dictionaries and a more thorough search for repeated data.
 It can take much longer to write and use more memory when writing
 and reading.
+\item \code{"archive"} does what \code{"compact"} does, and also codes the columns of
+a data frame of thousands of rows together and models text and
+metadata across the whole file. It is experimental: it is for files
+that are written once and kept, takes the longest to write and to
+read, and a file written in it can need the build of rws that wrote
+it.
 }
 
 The extra searches can cost time even when they save no space. Savings

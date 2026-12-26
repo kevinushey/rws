@@ -1,0 +1,270 @@
+# Archive mode is compact mode and two coders more: one for the columns of
+# a table together (src/rws-tablecodec.h), one for blocks of text and
+# metadata (src/rws-bytecoder.h). These are the tests of what is around
+# the coders, which holds whatever the coders write.
+archive_switches <- c("RWS_TABLES", "RWS_BYTE_MODEL")
+
+scope_archive_test <- function(..., frame = parent.frame()) {
+  scope_envvars(c(compression_switches, archive_switches), ..., frame = frame)
+}
+
+same_values <- function(x, y) {
+  identical(x, y, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
+}
+
+# A table of 'n' rows with a column of every kind that is coded with the
+# others, and of the kinds that are left to the encodings of compact mode.
+archive_table <- function(n) {
+  latin <- "caf\xe9"
+  Encoding(latin) <- "latin1"
+  bytes <- "\xff\x01"
+  Encoding(bytes) <- "bytes"
+  labels <- c(state.name, "", latin, enc2utf8(latin), bytes, NA)
+  rows <- function(values) values[sample.int(length(values), n, TRUE)]
+
+  d <- data.frame(
+    int = rows(c(-5:100, NA)),
+    extreme = rows(c(.Machine$integer.max, -.Machine$integer.max, 0L, NA)),
+    lgl = rows(c(TRUE, FALSE, NA)),
+    fct = factor(rows(c(letters, NA)), levels = c(letters, "unused")),
+    whole = as.numeric(rows(c(-1000:1000, NA))),
+    limit = rows(c(2^53, -2^53, 0, NA)),
+    date = as.Date("2013-01-01") + rows(0:364),
+    time = as.POSIXct("2013-01-01", tz = "UTC") + 3600 * rows(0:8000),
+    chr = rows(labels),
+    stringsAsFactors = FALSE
+  )
+
+  # what a coded column cannot say: the bits of a NaN, the sign of a zero,
+  # a fraction, a whole number past those that doubles count by one
+  d$nan <- rows(c(1, 2, NaN, NA))
+  d$zero <- rows(c(0, -0, 1))
+  d$real <- rnorm(n)
+  d$huge <- rows(c(2^53 + 2, 1e300, -Inf))
+  # nearly every row its own string
+  d$word <- sprintf("w%d", sample.int(n))
+  # a factor in name only, whose codes are not among its levels
+  d$odd <- structure(rows(c(0L, 3L, NA)), levels = c("a", "b"), class = "factor")
+  d$seq <- seq_len(n)
+  # a list of no elements would take the column away
+  if (n > 0L)
+    d$list <- as.list(rows(1:3))
+  d
+}
+
+test_that("archive mode keeps tables with columns of every kind", {
+  scope_archive_test()
+  set.seed(62)
+  for (n in c(4096L, 20000L)) {
+    d <- archive_table(n)
+
+    Sys.setenv(RWS_TABLES = "1")
+    bytes <- rws_serialize(d, "archive")
+    expect_true(has_feature(bytes, "tables"))
+    expect_true(same_values(rws_unserialize(bytes), d))
+    expect_identical(written_bytes(d, "archive"), bytes)
+
+    # by default the columns are coded together only where that is smaller
+    Sys.unsetenv("RWS_TABLES")
+    expect_true(same_values(rws_unserialize(rws_serialize(d, "archive")), d))
+
+    Sys.setenv(RWS_TABLES = "0")
+    bytes <- rws_serialize(d, "archive")
+    expect_false(has_feature(bytes, "tables"))
+    expect_true(same_values(rws_unserialize(bytes), d))
+  }
+})
+
+test_that("archive mode without its coders writes what compact mode writes", {
+  scope_archive_test(RWS_TABLES = "0", RWS_BYTE_MODEL = "0")
+  set.seed(62)
+  x <- list(archive_table(5000L), quote(f(x, y = 2)), letters, rnorm(3000L))
+  expect_identical(rws_serialize(x, "archive"), rws_serialize(x, "compact"))
+})
+
+test_that("tables of few rows are left as they are", {
+  scope_archive_test(RWS_TABLES = "1")
+  set.seed(62)
+  for (n in c(0L, 1L, 4095L)) {
+    d <- archive_table(n)
+    bytes <- rws_serialize(d, "archive")
+    expect_false(has_feature(bytes, "tables"))
+    expect_true(same_values(rws_unserialize(bytes), d))
+  }
+
+  # the modes that are there already code no columns together
+  d <- archive_table(4096L)
+  for (mode in c("fast", "balanced", "compact"))
+    expect_false(has_feature(rws_serialize(d, mode), "tables"))
+})
+
+test_that("coded columns are found again by what shares them or selects from them", {
+  scope_archive_test(RWS_TABLES = "1")
+  set.seed(62)
+  d <- archive_table(8192L)
+  twice <- d
+  twice$again <- d$int
+  keep <- which(d$int > 50L)
+  sub <- d[keep, ]
+  input <- list(d, twice, sub, d$chr, d$whole, d$fct, d$whole + 1)
+
+  bytes <- rws_serialize(input, "archive")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(has_feature(bytes, "row_maps"))
+
+  out <- rws_unserialize(bytes)
+  for (column in c("int", "lgl", "fct", "whole", "date", "chr", "real", "list"))
+    expect_true(same_object(out[[1L]][[column]], out[[2L]][[column]]))
+  expect_true(same_object(out[[2L]]$again, out[[1L]]$int))
+  expect_true(same_object(out[[4L]], out[[1L]]$chr))
+  expect_true(same_object(out[[5L]], out[[1L]]$whole))
+  expect_true(same_object(out[[6L]], out[[1L]]$fct))
+  expect_true(same_values(out, input))
+
+  # what follows the table costs what it costs after one whose columns
+  # were written one by one
+  Sys.setenv(RWS_TABLES = "0")
+  apart <- rws_serialize(input, "archive")
+  alone <- rws_serialize(d, "archive")
+  Sys.setenv(RWS_TABLES = "1")
+  together <- length(rws_serialize(d, "archive"))
+  expect_lt(length(bytes) - together, 1.02 * (length(apart) - length(alone)) + 64)
+})
+
+test_that("tables inside tables are coded each by itself", {
+  scope_archive_test(RWS_TABLES = "1")
+  set.seed(62)
+  n <- 5000L
+  outer <- data.frame(id = sample.int(n), key = sample.int(100L, n, TRUE))
+  outer$inner <- archive_table(n)
+  outer$cell <- vector("list", n)
+  outer$cell[[1L]] <- archive_table(4096L)
+  outer$cell[[2L]] <- outer$cell[[1L]]
+  outer$after <- sample.int(7L, n, TRUE)
+
+  bytes <- rws_serialize(outer, "archive")
+  expect_true(has_feature(bytes, "tables"))
+  out <- rws_unserialize(bytes)
+  expect_true(same_object(out$cell[[1L]], out$cell[[2L]]))
+  expect_true(same_values(out, outer))
+})
+
+test_that("classes with a wrapper and columns inside wrappers keep out of the coded columns", {
+  scope_archive_test(RWS_TABLES = "1")
+  set.seed(62)
+  n <- 6000L
+  d <- data.frame(a = sample.int(50L, n, TRUE), b = sample.int(9L, n, TRUE), c = sample.int(3L, n, TRUE))
+  class(d$b) <- "archive_test_label"
+  # R wraps a vector of 64 elements or more that is given attributes this way
+  d$c <- structure(d$c, note = "wrapped")
+  old <- options(rws = NULL)
+  on.exit(options(old), add = TRUE)
+  set_wrapper(
+    "archive_test_label",
+    function(x) list(values = unclass(x)),
+    function(x) structure(x$values, class = "archive_test_label")
+  )
+
+  bytes <- rws_serialize(d, "archive")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
+})
+
+test_that("a workspace of tables loads as it was saved", {
+  scope_archive_test()
+  set.seed(62)
+  e <- new.env()
+  e$d <- archive_table(10000L)
+  e$sub <- e$d[sort(sample.int(10000L, 6000L)), ]
+  e$counts <- table(e$d$fct)
+  e$f <- function(x) x + 1
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  for (tables in c(NA, "1")) {
+    if (!is.na(tables))
+      Sys.setenv(RWS_TABLES = tables)
+    rws_save(file, e, compress = "archive")
+    into <- new.env()
+    rws_load(file, into)
+    expect_setequal(ls(into), ls(e))
+    for (name in c("d", "sub", "counts"))
+      expect_true(same_values(into[[name]], e[[name]]))
+    expect_identical(deparse(into$f), deparse(e$f))
+  }
+})
+
+test_that("the byte model takes the blocks of text and metadata", {
+  scope_archive_test()
+  set.seed(63)
+  words <- replicate(40000L, paste(sample(letters, 12L, TRUE), collapse = ""))
+  calls <- lapply(1:3000, function(i) bquote(f(.(i), x = .(as.character(i)))))
+  # small vectors of bytes that no coder makes smaller
+  noise <- replicate(300L, as.raw(sample.int(256L, 2000L, TRUE) - 1L), simplify = FALSE)
+  x <- list(calls, noise, words, calls, state.name)
+
+  bytes <- rws_serialize(x, "archive")
+  expect_true(has_feature(bytes, "byte_model"))
+  codecs <- written_blocks(bytes)$method %% 16L
+  expect_gt(sum(codecs == 7L), 1L)
+  expect_gt(sum(codecs == 8L), 1L)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(written_bytes(x, "archive"), bytes)
+
+  Sys.setenv(RWS_BYTE_MODEL = "0")
+  without <- rws_serialize(x, "archive")
+  expect_false(has_feature(without, "byte_model"))
+  expect_false(any(written_blocks(without)$method %% 16L %in% 7:8))
+  expect_identical(without, rws_serialize(x, "compact"))
+  expect_identical(rws_unserialize(without), x)
+
+  for (mode in c("fast", "balanced", "compact"))
+    expect_false(has_feature(rws_serialize(x, mode), "byte_model"))
+})
+
+test_that("a reader takes coded tables and modelled blocks only where the header announces them", {
+  scope_archive_test(RWS_TABLES = "1")
+  set.seed(62)
+  d <- archive_table(4096L)
+  bytes <- rws_serialize(d, "archive")
+  expect_true(has_feature(bytes, "tables") && has_feature(bytes, "byte_model"))
+
+  unmarked <- redigest(set_features(bytes, "byte_model", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "invalid modelled block")
+
+  Sys.setenv(RWS_BYTE_MODEL = "0")
+  bytes <- rws_serialize(d, "archive")
+  unmarked <- redigest(set_features(bytes, "tables", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "unexpected coded table")
+  expect_identical(class(tryCatch(rws_unserialize(unmarked), error = identity))[1:2], c("rws_corrupt_error", "rws_error"))
+})
+
+test_that("the flights tables and what is made of them load as they were saved", {
+  skip_if_not_installed("nycflights13")
+  scope_archive_test()
+  e <- new.env()
+  e$flights <- as.data.frame(nycflights13::flights)
+  e$completed <- e$flights[!is.na(e$flights$dep_delay) & !is.na(e$flights$arr_delay), ]
+  e$completed$gain <- e$completed$dep_delay - e$completed$arr_delay
+  e$train <- e$completed[e$completed$month < 12, ]
+  e$test <- e$completed[e$completed$month == 12, ]
+  fit <- lm(arr_delay ~ dep_delay, data = e$train)
+  e$predictions <- e$test
+  e$predictions$simple <- predict(fit, newdata = e$test)
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  for (tables in c(NA, "1")) {
+    if (!is.na(tables))
+      Sys.setenv(RWS_TABLES = tables)
+    rws_save(file, e, compress = "archive")
+    if (!is.na(tables))
+      expect_true(has_feature(readBin(file, "raw", 64L), "tables"))
+
+    into <- new.env()
+    rws_load(file, into)
+    expect_setequal(ls(into), ls(e))
+    for (name in ls(e))
+      expect_true(same_values(into[[name]], e[[name]]))
+  }
+})

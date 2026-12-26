@@ -75,8 +75,8 @@ test_that("rws_info() describes a file that this build cannot read like any othe
   saved <- readBin(file, "raw", file.size(file))
   expected <- rws_info(file)
 
-  # Bit 63 is unassigned, and so is every bit of a longer bitmap.
-  for (n in c(8L, 9L, 255L)) {
+  # Every bit of a longer bitmap than this build's is unassigned.
+  for (n in c(9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     writeBin(with_bitmap(saved, bits), file)
     expect_identical(rws_info(file), expected)
@@ -84,7 +84,7 @@ test_that("rws_info() describes a file that this build cannot read like any othe
   }
 
   # the first bit without a use yet, in the shortest bitmap that has it
-  free <- min(setdiff(0:62, feature_bits))
+  free <- min(setdiff(0:64, feature_bits))
   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
   writeBin(with_bitmap(saved, bits), file)
   expect_identical(rws_info(file), expected)

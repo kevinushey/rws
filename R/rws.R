@@ -319,6 +319,12 @@
 #'   larger string dictionaries and a more thorough search for repeated data.
 #'   It can take much longer to write and use more memory when writing
 #'   and reading.
+#' * `"archive"` does what `"compact"` does, and also codes the columns of
+#'   a data frame of thousands of rows together and models text and
+#'   metadata across the whole file. It is experimental: it is for files
+#'   that are written once and kept, takes the longest to write and to
+#'   read, and a file written in it can need the build of rws that wrote
+#'   it.
 #'
 #' The extra searches can cost time even when they save no space. Savings
 #' depend on the data. The modes use Zstandard level 1. For eligible text
@@ -374,8 +380,8 @@
 #'   load the current call's bindings, which is where base R's [load()]
 #'   puts them by default. To avoid replacing existing variables, load
 #'   into a new environment.
-#' @param compress One of `"none"` (`FALSE`), `"fast"`, `"balanced"` (`TRUE`)
-#'   or `"compact"`. See Compression for the trade-offs.
+#' @param compress One of `"none"` (`FALSE`), `"fast"`, `"balanced"` (`TRUE`),
+#'   `"compact"` or `"archive"`. See Compression for the trade-offs.
 #' @param force Whether to evaluate the promises bound in `envir` before
 #'   saving them. See Promises and active bindings.
 #' @param wrap Whether to call class-specific `wrap` methods when writing.

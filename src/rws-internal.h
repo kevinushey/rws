@@ -29,6 +29,8 @@ typedef fenv_t rws_arithmetic;
 #include "rws-compat.h"
 #include "rws.h"
 #include "rws-zstd.h"
+#include "rws-bytecoder.h"
+#include "rws-tablecodec.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
 #if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -651,7 +653,8 @@ typedef enum rws_layout {
   RWS_LAYOUT_FIT,
   RWS_LAYOUT_GLM,
   RWS_LAYOUT_PRODUCT,
-  RWS_LAYOUT_PREDICTION
+  RWS_LAYOUT_PREDICTION,
+  RWS_LAYOUT_TABLE
 } rws_layout;
 
 /* ---- writer ---- */
@@ -660,8 +663,15 @@ typedef enum rws_compression {
   RWS_NONE,
   RWS_FAST,
   RWS_BALANCED,
-  RWS_COMPACT
+  RWS_COMPACT,
+  RWS_ARCHIVE
 } rws_compression;
+
+/* Archive mode tries what compact mode does, and more. */
+static inline bool rws_is_compact(rws_compression mode)
+{
+  return mode == RWS_COMPACT || mode == RWS_ARCHIVE;
+}
 
 typedef enum rws_search {
   RWS_SKIP,
@@ -815,6 +825,11 @@ typedef struct rws_compression_policy {
   bool try_prefix;
   rws_search try_payloads;
   bool try_transpose;
+  /* Archive mode: RWS_SAMPLE codes the columns of a table together where
+     that comes to less than an estimate of what they take one by one, and
+     RWS_FULL wherever the coder takes them. */
+  rws_search try_tables;
+  bool try_byte_model; /* code the blocks of text and metadata with rws-bytecoder.h */
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
@@ -1126,6 +1141,47 @@ typedef struct rws_fit_source {
   uint64_t hash;
 } rws_fit_source;
 
+/*
+ * Memory that a writer or a reader owns for the coders of archive mode,
+ * and frees when it closes: a coder can be left midway, by an interrupt or
+ * an error, and R's memory would stay as garbage until the next
+ * collection. See rws-archive.c.
+ */
+typedef struct rws_memory {
+  void** blocks;
+  size_t count;
+  size_t capacity;
+} rws_memory;
+
+/* NULL if there is no memory. */
+void* rws_memory_allocate(rws_memory* memory, size_t bytes);
+/* Accepts NULL, and takes no notice of what is not the memory's. */
+void rws_memory_release(rws_memory* memory, void* block);
+void rws_memory_free(rws_memory* memory);
+
+/* A column that went into the coded bytes of a table. */
+typedef struct rws_planned_column {
+  SEXP vector;    /* what holds its elements */
+  uint64_t labels;
+  uint8_t flags;  /* RWS_TABLE_* */
+  bool taken;     /* it has been written as that column */
+  uint64_t hash;  /* of the bytes of its numbers when they were coded */
+  SEXP* strings;  /* with RWS_TABLE_STRINGS: its labels in the order of their codes */
+} rws_planned_column;
+
+/* The columns of a table that were coded together, while the table's
+   elements are written; see rws_plan_table(). */
+typedef struct rws_table_plan {
+  size_t rows;
+  unsigned count;
+  rws_planned_column* columns;
+  uint8_t* coded; /* until rws_write_table() has written it */
+  size_t coded_size;
+  uint64_t callbacks;          /* the writer's count once the columns were coded */
+  const rws_filling* filling;  /* the pass over the table's elements */
+  struct rws_table_plan* outer;
+} rws_table_plan;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   /* What blocks of a dictionary's index are searched with; see
@@ -1269,6 +1325,11 @@ typedef struct rws_writer {
   rws_table dictionary; /* string to index, for one character vector */
   rws_table regions;    /* the same for a region of one; see write_chunks() */
 
+  /* Archive mode; see rws-archive.c. */
+  rws_memory codec_memory;
+  rws_table_plan* coded;    /* the innermost table whose columns were coded together, or NULL */
+  rws_bc_model* byte_model; /* NULL before the first block that it codes */
+
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
@@ -1286,7 +1347,7 @@ static inline rws_prediction rws_suspend_prediction(rws_writer* w)
    even when the search for repeated payloads is turned off. */
 static inline bool rws_writer_guards_columns(const rws_writer* w)
 {
-  return w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
+  return w->policy.mode == RWS_BALANCED || rws_is_compact(w->policy.mode);
 }
 
 /* Record a boundary without flushing or changing compression choices. */
@@ -1306,6 +1367,38 @@ static inline void rws_category(rws_writer* w, unsigned category)
 }
 
 void rws_set_policy(rws_writer* w, rws_compression mode);
+
+/*
+ * Code together the columns of a table of 'n' elements that would
+ * otherwise be written as literals, if that is worth it. Returns the plan,
+ * which is then the writer's innermost, or NULL. Nothing is written.
+ * 'rows' is the length of the first element.
+ */
+rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n);
+/* Write the marker, the columns' descriptions and the coded bytes. */
+void rws_write_table(rws_writer* w, rws_table_plan* plan);
+/* The table's elements are written: the plan is no longer the innermost. */
+void rws_end_table_plan(rws_writer* w, rws_table_plan* plan);
+/*
+ * The column of the innermost plan that 'vector' is, if a reader can take
+ * it from there: the vector is being written as an element of the plan's
+ * table, as 'size' bytes of what it held when it was coded, and for the
+ * first time. NULL otherwise. The column counts as taken.
+ */
+rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t size, unsigned* index);
+/* The elements of a logical, integer or double vector. */
+typedef struct rws_literal {
+  const void* data;
+  size_t n;
+  unsigned width;
+  uint8_t kind;
+} rws_literal;
+/* What 'count' columns of a table take as literals, each after the ones
+   before it and nothing else; see rws-write.c. */
+size_t rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count);
+/* Write one block of bytes with the writer's byte model. Returns its
+   size, and whether the block is stored as it is. */
+size_t rws_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* learned);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 
 /* Drop all that has been written, and start again without compression in the
@@ -2047,6 +2140,11 @@ typedef struct rws_reader {
   struct rws_filling* filling;       /* lists whose elements are being read; see read_list() */
   rws_kept_qr kept_qr;               /* of the last replayed QR matrix that kept anything */
 
+  /* Archive mode; see rws-archive.c. */
+  rws_memory codec_memory;
+  struct rws_coded_table* coded;     /* the innermost table whose coded columns are still to be taken, or NULL */
+  rws_bc_model* byte_model;          /* NULL before the first block that it codes */
+
 
   /* The variable of a workspace that is being read, for a message. */
   const char* variable;
@@ -2121,6 +2219,38 @@ void rws_reader_init_tables(rws_reader* r);
 /* Read what follows the header, which has just been read, as blocks. */
 void rws_reader_start_blocks(rws_reader* r);
 void rws_reader_close(rws_reader* r);
+
+/* The coded columns of a table, from RWS_TABLE_MARKER until the table's
+   elements are read. */
+typedef struct rws_coded_column {
+  int64_t* values; /* NULL once the column is taken */
+  uint64_t labels;
+  uint8_t flags;
+} rws_coded_column;
+
+typedef struct rws_coded_table {
+  size_t rows;
+  unsigned count;
+  rws_coded_column* columns;
+  const struct rws_filling* filling; /* the pass over the table's elements, or NULL before it starts */
+  struct rws_coded_table* outer;
+} rws_coded_table;
+
+/* Read what follows RWS_TABLE_MARKER ahead of a list, and decode the
+   columns. The table is then the reader's innermost. */
+void rws_read_table(rws_reader* r);
+/* Free the innermost table, whose elements are read. */
+void rws_end_table(rws_reader* r);
+/* Read the position of a coded column in place of the length of a vector
+   of 'kind', and check that the vector can take it. Returns the column. */
+rws_coded_column* rws_coded_column_for(rws_reader* r, uint8_t kind);
+/* Fill the 'n' elements of a logical, integer or double vector from a
+   coded column, which is then taken. */
+void rws_read_coded_column(rws_reader* r, rws_coded_column* column, uint8_t kind, void* data, size_t n);
+/* Let go of the values of a column. */
+void rws_take_coded_column(rws_reader* r, rws_coded_column* column);
+/* The model of the blocks that a byte coder made, created at the first. */
+rws_bc_model* rws_reader_byte_model(rws_reader* r);
 
 void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);

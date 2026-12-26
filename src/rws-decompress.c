@@ -202,6 +202,9 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     read_records(r, b, dest);
   } else if (b->codec == RWS_CODEC_STORED) {
     rws_raw_read(r, target, b->filtered_size);
+  } else if (b->codec == RWS_CODEC_LEARNED) {
+    rws_raw_read(r, target, b->size);
+    rws_bc_learn(rws_reader_byte_model(r), RWS_BC_TEXT, target, b->size);
   } else {
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
     if (!rws_raw_fill(r, b->stored_size))
@@ -221,6 +224,8 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
           for (size_t i = j; i < b->size; i += stride)
             dest[i] = r->work[at++];
       }
+    } else if (b->codec == RWS_CODEC_MODEL) {
+      ok = rws_bc_decode(rws_reader_byte_model(r), RWS_BC_TEXT, r->raw_cur, b->stored_size, target, b->size);
     } else if (b->codec == RWS_CODEC_PREFIX) {
       uint32_t length;
       if (b->stored_size <= sizeof(length))

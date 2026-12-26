@@ -451,7 +451,7 @@ feature_bits <- c(
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
   column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, products = 53L, digits = 54L, dates = 55L,
   missing_terms = 56L, fit_corrections = 57L, string_rows = 58L, qr_lookups = 59L, logarithms = 60L,
-  predictions = 61L
+  predictions = 61L, tables = 62L, byte_model = 63L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -1138,7 +1138,9 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
+    # a block that the byte model only takes in is stored as it is
+    stored <- codec == 0L || codec == 8L
+    if (!stored || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]
@@ -1149,7 +1151,7 @@ written_blocks <- function(bytes) {
       size = size,
       filter = filters[[filter]],
       method = method,
-      compressed = codec != 0L && codec != 2L, # extended filters are stored
+      compressed = !stored && codec != 2L, # extended filters are stored
       written = at - start,
       payload = at - data,
       bits = bits,

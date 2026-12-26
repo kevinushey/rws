@@ -33,9 +33,11 @@ static rws_compression as_compression(SEXP compress)
       return RWS_BALANCED;
     if (strcmp(mode, "compact") == 0)
       return RWS_COMPACT;
+    if (strcmp(mode, "archive") == 0)
+      return RWS_ARCHIVE;
   }
 
-  Rf_error("'compress' must be TRUE or FALSE or one of 'none', 'fast', 'balanced', 'compact'");
+  Rf_error("'compress' must be TRUE or FALSE or one of 'none', 'fast', 'balanced', 'compact', 'archive'");
 }
 
 static bool as_flag(SEXP value, const char* name)

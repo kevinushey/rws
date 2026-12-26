@@ -1103,6 +1103,8 @@ void rws_writer_close(rws_writer* w)
   rws_free_text(&w->text);
   free(w->output);
   free(w->borrowed);
+  rws_memory_free(&w->codec_memory);
+  rws_bc_free(w->byte_model);
 
   if (w->kept != NULL)
     release_kept(w->kept);
@@ -1371,6 +1373,8 @@ void rws_reader_close(rws_reader* r)
   free(r->reach.nodes);
   free(r->reach.stack);
   rws_zstd_decoder_free(r->decoder);
+  rws_memory_free(&r->codec_memory);
+  rws_bc_free(r->byte_model);
 
   if (r->to_native != NULL && r->to_native != (void*) -1)
     Riconv_close(r->to_native);
