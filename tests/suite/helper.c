@@ -172,11 +172,11 @@ static SEXP changing_state(SEXP env)
 }
 
 /*
- * An ALTREP integer vector of no elements that holds a vector of doubles.
- * Its Serialized_state method sets element 100 of them to the number it
- * was made with: what a package's method could do to a vector that a save
- * has yet to write, or has compared with another, and what a second one
- * could undo. Its state is a number, so a load hands nothing that it has
+ * An ALTREP integer vector of no elements that holds doubles or strings.
+ * Its Serialized_state method changes element 100, or the last element of
+ * a shorter vector. A package's method could change a vector a save has
+ * yet to write, or has compared with another, and a second one could undo
+ * the change. Its state is a number, so a load hands nothing that it has
  * read to the Unserialize method.
  */
 static R_altrep_class_t changing_when_written_class;
@@ -184,10 +184,13 @@ static R_altrep_class_t changing_when_written_class;
 static SEXP changing_when_written_serialized_state(SEXP x)
 {
   SEXP value = R_altrep_data1(x), to = R_altrep_data2(x);
+  R_xlen_t at = XLENGTH(value) < 100 ? XLENGTH(value) - 1 : 99;
+  if (at < 0)
+    Rf_error("empty vector");
   if (TYPEOF(value) == STRSXP)
-    SET_STRING_ELT(value, 99, STRING_ELT(to, 0));
+    SET_STRING_ELT(value, at, STRING_ELT(to, 0));
   else
-    REAL(value)[99] = REAL(to)[0];
+    REAL(value)[at] = REAL(to)[0];
 
   return Rf_ScalarInteger(0);
 }
@@ -209,8 +212,8 @@ static void init_changing_when_written_class(DllInfo* dll)
 
 static SEXP changing_when_written(SEXP value, SEXP to)
 {
-  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 100)
-    Rf_error("'value' must be at least 100 doubles or strings");
+  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 1)
+    Rf_error("'value' must be a nonempty double or character vector");
   if (TYPEOF(to) != TYPEOF(value) || XLENGTH(to) != 1)
     Rf_error("'to' must be an element for 'value'");
 

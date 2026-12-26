@@ -1234,6 +1234,7 @@ typedef struct rws_writer {
   /* Named coefficients of fits at the top level, protected for the write. */
   struct {
     SEXP vector;
+    SEXP copy;   /* plain doubles at discovery, NULL if different on the wire */
     SEXP symbol; /* workspace binding, or NULL for a list element */
     R_xlen_t index;
     bool written;

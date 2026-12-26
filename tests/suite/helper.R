@@ -227,8 +227,8 @@ changing_state <- function(env) {
 }
 
 # An ALTREP vector that holds the doubles or strings 'value', and sets
-# element 100 of them to 'to' when R's serialization writes it. Nothing that
-# it writes is an object that a reader hands to other code.
+# element 100 (the last element if shorter) to 'to' when R's serialization
+# writes it. Nothing that it writes is an object a reader hands to other code.
 changing_when_written <- function(value, to = -1) {
   .Call(native_routines()$changing_when_written, value, as.vector(to, typeof(value)))
 }

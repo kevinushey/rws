@@ -298,6 +298,21 @@ test_that("a mapped string predictor takes precedence over a shorter table's col
   expect_true(has_feature(bytes, "predictions"))
 })
 
+test_that("a prediction can only select strings through a map already written", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_COLUMN_ORDER = "0")
+  x <- fixture_predictions()
+  held <- x$held
+  held$value <- 2.8 * (held$unit == "b")
+  fit <- list(coefficients = c(unitb = 2.8))
+  for (order in list(c("value", "x"), c("x", "value"))) {
+    bytes <- prediction_bytes(list(x$data, held[c(order, "count", "unit")], fit))
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_true(has_feature(bytes, "string_rows"))
+    expect_identical(has_feature(bytes, "predictions"), order[1L] == "x")
+  }
+})
+
 test_that("a row map can select strings without changing the number of rows", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
@@ -551,6 +566,51 @@ test_that("workspace lookahead rechecks the coefficient vector after a callback"
     expect_identical(has_feature(bytes, "predictions"), !remove)
     expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
   }
+})
+
+test_that("a prediction uses the coefficient values sent to the reader", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  # Changing the slope of an all-zero column leaves every predicted
+  # byte intact. The coefficient itself must still match the fit.
+  input <- function(to) {
+    x <- fixture_predictions()
+    x$held$zero <- 0
+    x$held <- x$held[c("x", "count", "unit", "size", "zero", "value")]
+    x$fit$coefficients <- c(x$fit$coefficients, zero = 3.8)
+    x$swap <- changing_when_written(x$fit$coefficients, to)
+    x
+  }
+  late <- function(to) {
+    x <- input(to)
+    rws_serialize(x[c("data", "held", "swap", "fit")], "compact", wrap = FALSE)
+  }
+  expect_error(late(-1), "prediction coefficients changed while writing")
+  bytes <- late(3.8)
+  expect_true(has_feature(bytes, "predictions"))
+  expect_true(identical(rws_unserialize(bytes)$held, input(3.8)$held, num.eq = FALSE))
+
+  for (reference in c(TRUE, FALSE)) {
+    x <- input(-1)
+    first <- if (reference) x$fit$coefficients else x$fit
+    obj <- list(first, x$swap, x$data, x$held, x$fit)
+    bytes <- rws_serialize(obj, "compact", wrap = FALSE)
+    expect_identical(x$fit$coefficients[["zero"]], -1)
+    expect_false(has_feature(bytes, "predictions"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[5L]]$coefficients[["zero"]], 3.8)
+    expect_true(identical(out[[4L]], x$held, num.eq = FALSE, single.NA = FALSE))
+  }
+
+  # Restoring the original vector after the fit went out cannot
+  # change the bytes already sent.
+  x <- input(-1)
+  undo <- changing_when_written(x$fit$coefficients, 3.8)
+  obj <- list(x$swap, x$fit, undo, x$data, x$held)
+  bytes <- rws_serialize(obj, "compact", wrap = FALSE)
+  expect_identical(x$fit$coefficients[["zero"]], 3.8)
+  expect_false(has_feature(bytes, "predictions"))
+  expect_identical(rws_unserialize(bytes)[[2L]]$coefficients[["zero"]], -1)
 })
 
 test_that("a fit removed after replay prevents committing the stream", {
