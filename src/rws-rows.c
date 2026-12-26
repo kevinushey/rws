@@ -318,7 +318,7 @@ void rws_end_pins(rws_derived* h, const void* scope)
 static SEXP selection(const rws_row_map* map)
 {
   size_t bytes = (map->source_rows + 7) / 8;
-  SEXP mask = PROTECT(rws_alloc_uninterrupted(RAWSXP, (R_xlen_t) bytes));
+  SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) bytes));
   uint8_t* bits = RAW(mask);
   memset(bits, 0, bytes);
   for (size_t i = 0; i < map->rows; i++)

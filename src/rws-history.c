@@ -112,10 +112,10 @@ void rws_remember_dictionary_indices(
   }
 }
 
-/* Called once per complete literal, before attributes and any deferred
-   callback. References never get here. Use the original column order for
-   matrices. Ordinary string dictionary indices have separate blockwise
-   updates and never enter the payload ring or the derived cache. */
+/* Called once per complete literal, before attributes and any callback.
+   References never get here. Use the original column order for matrices.
+   Ordinary string dictionary indices have separate blockwise updates and
+   never enter the payload ring or the derived cache. */
 void rws_remember_literal(
   rws_histories* histories,
   uint8_t tag,

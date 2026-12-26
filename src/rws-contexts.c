@@ -2443,8 +2443,7 @@ void rws_write_context_header(rws_writer* w)
   write_header(w, p);
 }
 
-/* Its coded indices. Returns them, for the writer's histories. They count
-   toward the next look for an interrupt as the ordinary ones would. */
+/* Its coded indices. Returns them, for the writer's histories. */
 const uint32_t* rws_write_context_indices(rws_writer* w)
 {
   rws_contexts* h = w->histories.contexts;

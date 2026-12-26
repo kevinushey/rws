@@ -320,191 +320,129 @@ static SEXP r_rws_restore_internals(SEXP names)
   return R_NilValue;
 }
 
-typedef struct interrupted_call {
+typedef struct polled_call {
+  rws_writer writer; /* first, for count_poll() */
   SEXP object;
-  SEXP path; /* NULL to serialize to memory */
-  SEXP compress;
-  unsigned char suspended;
-} interrupted_call;
-
-static SEXP interrupted_body(void* data)
-{
-  interrupted_call* call = data;
-  const char* path = call->path == NULL ? NULL : as_path(call->path);
-  return rws_write_to(call->object, path, as_compression(call->compress), false, 0, NULL);
-}
-
-static void interrupted_cleanup(void* data, Rboolean jump)
-{
-  interrupted_call* call = data;
-  *rws_r.interrupts_suspended = call->suspended;
-  if (jump) {
-    *rws_r.interrupts_pending = 0;
-#ifdef _WIN32
-    *rws_r.user_break = 0;
-#endif
-  }
-}
-
-/* rws_serialize() with an interrupt noted where front ends note one on
-   this platform, and with R's interrupts suspended if 'suspend'. Returns
-   the bytes and whether an interrupt is still noted, which it then
-   clears, so that R takes none later. */
-static SEXP interrupted(SEXP object, SEXP path, SEXP compress, SEXP suspend)
-{
-#ifdef _WIN32
-  volatile unsigned char* noted = rws_r.user_break;
-#else
-  volatile unsigned char* noted = rws_r.interrupts_pending;
-#endif
-  if (noted == NULL || rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
-    Rf_error("rws: R's interrupt flags are not known");
-
-  interrupted_call call = { object, path, compress, *rws_r.interrupts_suspended };
-  if (Rf_asLogical(suspend) == TRUE)
-    *rws_r.interrupts_suspended = 1;
-  *noted = 1;
-  SEXP bytes = PROTECT(R_UnwindProtect(interrupted_body, &call, interrupted_cleanup, &call, NULL));
-
-  bool left = *noted != 0 || *rws_r.interrupts_pending != 0;
-  *noted = 0;
-  *rws_r.interrupts_pending = 0;
-
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
-  SET_VECTOR_ELT(result, 0, bytes);
-  SET_VECTOR_ELT(result, 1, Rf_ScalarLogical(left));
-  UNPROTECT(2);
-  return result;
-}
-
-static SEXP r_rws_serialize_interrupted(SEXP object, SEXP compress, SEXP suspend)
-{
-  return interrupted(object, NULL, compress, suspend);
-}
-
-/* The same of a write to a file, which can look for an interrupt between
-   the blocks of a vector. */
-static SEXP r_rws_write_interrupted(SEXP object, SEXP path, SEXP compress, SEXP suspend)
-{
-  return interrupted(object, path, compress, suspend);
-}
-
-typedef struct readied_call {
-  rws_writer writer;
-  SEXP before;
-  SEXP object;
-  bool interrupt;
+  const char* path; /* NULL to serialize to memory */
+  double at;
   bool suspend;
   unsigned char suspended;
+  double polls;
+  double held;
+  double counted;
   bool left;
-  bool held;
   SEXP bytes;
-} readied_call;
+} polled_call;
 
-static SEXP readied_body(void* data)
+/* Where front ends note an interrupt on this platform. */
+static void note_interrupt(void)
 {
-  readied_call* call = data;
-  rws_writer* w = &call->writer;
+#ifdef _WIN32
+  *rws_r.user_break = 1;
+#else
+  *rws_r.interrupts_pending = 1;
+#endif
+}
 
-  rws_writer_open_memory(w);
-  rws_write_header(w, RWS_CONTENT_OBJECT);
-  rws_write_object(w, call->object);
-  if (w->pinned_objects.n_added == 0)
-    Rf_error("rws: the writer has nothing to hold");
+static void count_poll(rws_writer* w)
+{
+  polled_call* call = (polled_call*) w;
+  call->polls++;
+  call->held += *rws_r.interrupts_suspended != 0;
+  if (call->polls == call->at)
+    note_interrupt();
+}
+
+static SEXP polled_body(void* data)
+{
+  polled_call* call = data;
+  rws_writer* w = &call->writer;
 
   if (call->suspend)
     *rws_r.interrupts_suspended = 1;
-  *rws_r.interrupts_pending = 1;
-  rws_writer_before_callback(w);
-  call->left = *rws_r.interrupts_pending != 0;
-  call->held = *rws_r.interrupts_suspended != 0;
+  if (call->path != NULL)
+    rws_writer_open_file(w, call->path, w->policy.mode != RWS_NONE);
+  else
+    rws_writer_open_memory(w);
 
-  return R_NilValue;
-}
-
-static void readied_cleanup(void* data, Rboolean jump)
-{
-  readied_call* call = data;
-  *rws_r.interrupts_pending = 0;
-  *rws_r.interrupts_suspended = call->suspended;
-  rws_writer_close(&call->writer);
-}
-
-/* Has a writer that has written 'object' ready itself for R code, which
-   is when it holds what it gave ids, with an interrupt noted where a
-   collection looks for one, and with R's interrupts suspended if
-   'suspend'. Returns whether the interrupt is still noted and whether
-   interrupts are then suspended. Clears the one and puts the other back,
-   so that R takes no interrupt later. */
-static SEXP r_rws_readied_interrupted(SEXP object, SEXP compress, SEXP suspend)
-{
-  if (rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
-    Rf_error("rws: R's interrupt flags are not known");
-
-  readied_call call;
-  memset(&call, 0, sizeof(call));
-  call.object = object;
-  call.suspend = Rf_asLogical(suspend) == TRUE;
-  call.suspended = *rws_r.interrupts_suspended;
-  rws_set_policy(&call.writer, as_compression(compress));
-
-  R_UnwindProtect(readied_body, &call, readied_cleanup, &call, NULL);
-
-  SEXP result = Rf_allocVector(LGLSXP, 2);
-  LOGICAL(result)[0] = call.left;
-  LOGICAL(result)[1] = call.held;
-  return result;
-}
-
-static SEXP written_body(void* data)
-{
-  readied_call* call = data;
-  rws_writer* w = &call->writer;
-
-  rws_writer_open_memory(w);
+  w->on_poll = count_poll;
   rws_write_header(w, RWS_CONTENT_OBJECT);
-  rws_write_object(w, call->before);
-
-  if (call->interrupt)
-    *rws_r.interrupts_pending = 1;
+  if (call->at == 0)
+    note_interrupt();
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
-  call->bytes = rws_writer_commit_memory(w);
-  call->left = *rws_r.interrupts_pending != 0;
-  call->held = *rws_r.interrupts_suspended != 0;
+  if (call->path != NULL)
+    rws_writer_commit_file(w, NULL);
+  else
+    call->bytes = rws_writer_commit_memory(w);
 
+  call->counted = (double) w->unpolled;
+  call->left = *rws_r.interrupts_pending != 0;
+#ifdef _WIN32
+  call->left |= *rws_r.user_break != 0;
+#endif
   return R_NilValue;
 }
 
-/* What the writer makes of 'before' and then 'object', with an interrupt
-   noted between the two, where a collection looks for one, if
-   'interrupt'. Any sooner, and what R allocates to begin with would take
-   the interrupt. No reader takes two objects: the bytes are for comparing
-   with those of a write that is not interrupted. Returns them, whether
-   the interrupt is still noted, and whether interrupts are suspended. */
-static SEXP r_rws_written_interrupted(SEXP before, SEXP object, SEXP compress, SEXP interrupt)
+static void polled_cleanup(void* data, Rboolean jump)
 {
+  polled_call* call = data;
+  rws_writer_close(&call->writer);
+  *rws_r.interrupts_suspended = call->suspended;
+  *rws_r.interrupts_pending = 0;
+#ifdef _WIN32
+  *rws_r.user_break = 0;
+#endif
+}
+
+/*
+ * What rws_serialize() makes of an object, or NULL once it is written to
+ * 'path', with an interrupt noted at the 'at'-th time that the writer looks
+ * for one, right after the header if that is 0, or never if it is NA, and
+ * with R's interrupts suspended if 'suspend'. Also returns how often the
+ * writer looked, how many of those times R had its interrupts suspended,
+ * how many bytes the writer counted as written, and whether the interrupt
+ * is still noted at the end. It is then cleared, so that R takes none later.
+ */
+static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP suspend)
+{
+#ifdef _WIN32
+  if (rws_r.user_break == NULL)
+    Rf_error("rws: R's interrupt flags are not known");
+#endif
   if (rws_r.interrupts_pending == NULL || rws_r.interrupts_suspended == NULL)
     Rf_error("rws: R's interrupt flags are not known");
 
-  readied_call call;
+  polled_call call;
   memset(&call, 0, sizeof(call));
-  call.before = before;
   call.object = object;
-  call.interrupt = Rf_asLogical(interrupt) == TRUE;
+  call.path = path == R_NilValue ? NULL : as_path(path);
+  call.at = Rf_asReal(at);
+  call.suspend = Rf_asLogical(suspend) == TRUE;
   call.suspended = *rws_r.interrupts_suspended;
+  call.bytes = R_NilValue;
   rws_set_policy(&call.writer, as_compression(compress));
 
   /* nothing allocates between the last of the write and this */
-  R_UnwindProtect(written_body, &call, readied_cleanup, &call, NULL);
+  R_UnwindProtect(polled_body, &call, polled_cleanup, &call, NULL);
   PROTECT(call.bytes);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 3));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 5));
   SET_VECTOR_ELT(result, 0, call.bytes);
-  SET_VECTOR_ELT(result, 1, Rf_ScalarLogical(call.left));
-  SET_VECTOR_ELT(result, 2, Rf_ScalarLogical(call.held));
+  SET_VECTOR_ELT(result, 1, Rf_ScalarReal(call.polls));
+  SET_VECTOR_ELT(result, 2, Rf_ScalarReal(call.held));
+  SET_VECTOR_ELT(result, 3, Rf_ScalarReal(call.counted));
+  SET_VECTOR_ELT(result, 4, Rf_ScalarLogical(call.left));
   UNPROTECT(2);
   return result;
+}
+
+/* Whether R has its interrupts suspended, for R code that a write runs. */
+static SEXP r_rws_interrupts_suspended(void)
+{
+  if (rws_r.interrupts_suspended == NULL)
+    Rf_error("rws: R's interrupt flags are not known");
+  return Rf_ScalarLogical(*rws_r.interrupts_suspended != 0);
 }
 
 /* Fails as an allocation in C does, for a wrapper method to call. */
@@ -628,8 +566,7 @@ static void replay_cleanup(void* data, Rboolean jump)
 
 /* What rws_serialize() makes of an object, how many bytes of its vectors
    it wrote as the blocks that measuring them had made, and how many bytes
-   it has written since it was last due to look for an interrupt. It keeps
-   at most 'limit' bytes of blocks for a vector, or as many as
+   it counted as written. It keeps at most 'limit' bytes of blocks for a vector, or as many as
    rws_serialize() does if that is 0. A header takes more than one byte,
    so with a limit of 1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
@@ -1197,10 +1134,8 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_optional_internals", (DL_FUNC) &r_rws_optional_internals, 0 },
   { "r_rws_hide_internals", (DL_FUNC) &r_rws_hide_internals, 1 },
   { "r_rws_restore_internals", (DL_FUNC) &r_rws_restore_internals, 1 },
-  { "r_rws_serialize_interrupted", (DL_FUNC) &r_rws_serialize_interrupted, 3 },
-  { "r_rws_write_interrupted", (DL_FUNC) &r_rws_write_interrupted, 4 },
-  { "r_rws_readied_interrupted", (DL_FUNC) &r_rws_readied_interrupted, 3 },
-  { "r_rws_written_interrupted", (DL_FUNC) &r_rws_written_interrupted, 4 },
+  { "r_rws_polled", (DL_FUNC) &r_rws_polled, 5 },
+  { "r_rws_interrupts_suspended", (DL_FUNC) &r_rws_interrupts_suspended, 0 },
   { "r_rws_no_memory", (DL_FUNC) &r_rws_no_memory, 0 },
   { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },

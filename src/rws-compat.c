@@ -645,7 +645,7 @@ static int running_version(void)
  * NULL in 'rws_r' under an R that does not have it. Some have a stand-in
  * as well: R_tryWrap (see rws_wrap()), utf8locale (R is then asked for
  * the name of the encoding; see rws_native_encoding()) and the flags of
- * an interrupt (see rws_interrupt_requested()). What needs each one is in
+ * an interrupt (see rws_hold_interrupts()). What needs each one is in
  * vignettes/implementation.Rmd.
  */
 static const struct {
@@ -778,13 +778,40 @@ static bool has_interrupt_flags(void)
   return rws_r.interrupts_pending != NULL && rws_r.interrupts_suspended != NULL;
 }
 
-bool rws_interrupt_requested(void)
-{
-  if (!has_interrupt_flags())
-    return true;
+/* The innermost hold, which is on the stack of the write that has it. */
+static rws_interrupt_hold* innermost;
 
-  /* R acts on an interrupt once they are no longer suspended */
-  if (*rws_r.interrupts_suspended != 0)
+void rws_hold_interrupts(rws_interrupt_hold* hold)
+{
+  if (hold->active || !has_interrupt_flags())
+    return;
+
+  hold->active = true;
+  hold->suspended = *rws_r.interrupts_suspended;
+  hold->outer = innermost;
+  innermost = hold;
+  *rws_r.interrupts_suspended = 1;
+}
+
+void rws_release_interrupts(rws_interrupt_hold* hold)
+{
+  if (!hold->active)
+    return;
+
+  *rws_r.interrupts_suspended = hold->suspended;
+  innermost = hold->outer;
+  hold->active = false;
+}
+
+void rws_allow_interrupts(void)
+{
+  if (innermost != NULL)
+    *rws_r.interrupts_suspended = innermost->suspended;
+}
+
+bool rws_interrupt_held(const rws_interrupt_hold* hold)
+{
+  if (!hold->active || hold->suspended != 0)
     return false;
 
 #ifdef _WIN32
@@ -796,50 +823,8 @@ bool rws_interrupt_requested(void)
   return *rws_r.interrupts_pending != 0;
 }
 
-bool rws_interrupt_noted(void)
-{
-  return has_interrupt_flags() && rws_interrupt_requested();
-}
-
-unsigned char rws_suspend_interrupts(void)
-{
-  if (!has_interrupt_flags())
-    return 0;
-
-  unsigned char suspended = *rws_r.interrupts_suspended;
-  *rws_r.interrupts_suspended = 1;
-  return suspended;
-}
-
-void rws_resume_interrupts(unsigned char suspended)
-{
-  if (has_interrupt_flags())
-    *rws_r.interrupts_suspended = suspended;
-}
-
-SEXP rws_alloc_uninterrupted(SEXPTYPE type, R_xlen_t n)
-{
-  unsigned char suspended = rws_suspend_interrupts();
-  SEXP x = Rf_allocVector(type, n);
-  rws_resume_interrupts(suspended);
-  return x;
-}
-
-SEXP rws_install_uninterrupted(const char* name)
-{
-  unsigned char suspended = rws_suspend_interrupts();
-  SEXP symbol = Rf_install(name);
-  rws_resume_interrupts(suspended);
-  return symbol;
-}
-
 void rws_take_interrupt(void)
 {
-  if (!has_interrupt_flags()) {
-    R_CheckUserInterrupt();
-    return;
-  }
-
 #ifdef _WIN32
   /* as R_ProcessEvents() does on Windows before Rf_onintr() */
   *rws_r.user_break = 0;

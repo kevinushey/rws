@@ -1003,28 +1003,7 @@ static int metadata_fails(void)
 }
 
 #ifndef _WIN32
-static SEXP event_target;
 static int event_called;
-static int event_integer;
-
-/*
- * A writer looks for an interrupt once 16 MiB have gone through it. With
- * R's interrupt flags at hand, a look runs R code only if it finds one: R
- * code that handles an interrupt can resume what it interrupted. A reader,
- * and a writer without the flags, run R's event handlers at every look, as
- * R_CheckUserInterrupt() does. These tests run C code as R code that
- * handles an interrupt, from the interrupt option that poll_fails() sets,
- * at the first look after an interrupt is noted.
- */
-static void (*interrupt_hook)(void);
-
-static SEXP handle_interrupt(void)
-{
-  if (interrupt_hook != NULL)
-    interrupt_hook();
-  return R_NilValue;
-}
-
 static int looked;
 
 static void note_look(void)
@@ -1056,494 +1035,65 @@ static void note_interrupt(void)
   R_interrupts_pending = 1;
 }
 
-static void start_hook(void (*hook)(void))
+typedef struct interrupted_call {
+  SEXP object;
+  const char* path; /* NULL to serialize to memory */
+  rws_write_options options;
+} interrupted_call;
+
+static SEXP write_interrupted(void* data)
 {
-  interrupt_hook = hook;
-  note_interrupt();
+  interrupted_call* call = data;
+  if (call->path == NULL)
+    return rws_serialize(call->object, &call->options);
+
+  rws_write(call->object, call->path, &call->options);
+  return R_NilValue;
 }
 
-/* Right after the call that was to find the interrupt, which another
-   look would find if that call did not. */
-static void stop_hook(void)
+static SEXP note_condition(SEXP condition, void* data)
 {
-  R_interrupts_pending = 0;
-  interrupt_hook = NULL;
+  return condition;
 }
 
-static void update_during_poll(void)
-{
-  if (event_target != R_NilValue && !event_called) {
-    event_called = 1;
-    if (event_integer)
-      INTEGER(event_target)[99] = 1;
-    else
-      RAW(event_target)[99] = 1;
-  }
-}
-
-/* Repeated payloads reach the writer's interrupt threshold.
-   The hook changes an unsampled value in the first vector. */
-static int interrupt_poll_fails(void)
-{
-  SEXP object = PROTECT(evaluate(
-    "local({ set.seed(137); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L); "
-    "x[100L] <- as.raw(0); "
-    "c(list(x), lapply(1:32, function(i) x[]), "
-    "list(replace(x, 100L, as.raw(1)))) })",
-    R_BaseEnv
-  ));
-  event_target = VECTOR_ELT(object, 0);
-  event_called = 0;
-  event_integer = 0;
-  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
-  start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  int failed = !event_called || RAW(VECTOR_ELT(out, 0))[99] != 0 ||
-    RAW(VECTOR_ELT(out, 33))[99] != 1;
-  if (failed)
-    printf("FAILED: an interrupt event changed a borrowed payload\n");
-
-  UNPROTECT(3);
-  return failed;
-}
-
-static void change_ends(void)
-{
-  event_called = 1;
-  RAW(event_target)[0] = 1;
-  RAW(event_target)[XLENGTH(event_target) - 1] = 1;
-}
-
-/* The padding puts the next poll between the first and last blocks of
-   the raw vector. */
-static int fast_poll_fails(void)
-{
-  SEXP input = PROTECT(evaluate(
-    "local({ set.seed(141); x <- as.raw(sample.int(256L, 2^20, TRUE) - 1L); "
-    "x[c(1L, length(x))] <- as.raw(0); "
-    "list(raw(2^24 - 2^19), x) })",
-    R_BaseEnv
-  ));
-  event_target = VECTOR_ELT(input, 1);
-  event_called = 0;
-  rws_write_options fast = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_FAST };
-  start_hook(change_ends);
-  SEXP bytes = PROTECT(rws_serialize(input, &fast));
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  SEXP x = VECTOR_ELT(out, 1);
-  int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != 0;
-  if (failed)
-    printf("FAILED: fast interrupt event changed a borrowed vector\n");
-  UNPROTECT(3);
-  return failed;
-}
-
-/* A fast file write can poll between blocks of an oversized vector,
-   but must finish a reusable vector and its history before the hook.
-   The hook changes both ends so we can tell when the poll ran. */
-static int fast_file_poll_fails(int oversized)
-{
-  SEXP env = PROTECT(new_workspace());
-  evaluate("path <- tempfile(fileext = '.rws')", env);
-  const char* path = CHAR(STRING_ELT(Rf_eval(Rf_install("path"), env), 0));
-  SEXP input = PROTECT(evaluate(oversized ?
-    "list(raw(2^24 + 2^20))" :
-    "local({ x <- raw(2^20); list(raw(2^24 - 2^19), x, x[]) })", env));
-  int index = oversized ? 0 : 1;
-  event_target = VECTOR_ELT(input, index);
-  event_called = 0;
-  rws_write_options fast = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_FAST };
-  start_hook(change_ends);
-  rws_write(input, path, &fast);
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_read(path, NULL));
-  SEXP header = PROTECT(evaluate("readBin(path, 'raw', 32L)", env));
-  evaluate("unlink(path)", env);
-  SEXP x = VECTOR_ELT(out, index);
-  int failed = !event_called || RAW(x)[0] != 0 || RAW(x)[XLENGTH(x) - 1] != oversized;
-  if (!oversized) {
-    SEXP copy = VECTOR_ELT(out, 2);
-    failed |= !(header_features(header) & 0x20) || x == copy || !R_compute_identical(x, copy, 0);
-  }
-  if (failed)
-    printf("FAILED: fast file poll for a %s vector\n", oversized ? "large" : "reusable");
-  UNPROTECT(4);
-  return failed;
-}
-
-static SEXP drop_env;
-
-static void drop_value(void)
-{
-  if (event_called)
-    return;
-
-  event_called = 1;
-  evaluate(
-    "rm('value', envir = holder); invisible(gc());"
-    "filler <- lapply(1:8, function(i) as.raw(rep_len(c(7, 9), 2^20)))",
-    drop_env
-  );
-}
-
-/* Without payload reuse a fast file writer polls between blocks, so R code
-   can drop the last reference to it while the rest is still to be read.
-   The padding puts the poll there, as in fast_poll_fails(). */
-static int fast_drop_fails(void)
+/* R code that handles an interrupt, here from the interrupt option as in a
+   front end, finds no write under way: its temporary file is gone, and to
+   resume is an error. */
+static int interrupted_write_fails(void)
 {
   SEXP env = PROTECT(new_workspace());
   evaluate(
-    "make <- function() {"
-    "  set.seed(337);"
-    "  list(raw(2^24 - 2^19), as.raw(sample.int(256L, 2^20, TRUE) - 1L))"
-    "};"
-    "holder <- new.env(); holder$value <- make(); path <- tempfile(fileext = '.rws')",
+    "directory <- tempfile(); dir.create(directory); path <- file.path(directory, 'x.rws');"
+    "object <- list(as.raw(seq_len(2^20) %% 251L), letters);"
+    "files <- function() length(dir(directory, all.files = TRUE, no.. = TRUE));"
+    "seen <- NULL;"
+    "old <- options(interrupt = function() { seen <<- files(); invokeRestart('resume') })",
     env
   );
-  SEXP holder = Rf_eval(Rf_install("holder"), env);
   const char* path = CHAR(STRING_ELT(Rf_eval(Rf_install("path"), env), 0));
-  drop_env = env;
-  event_called = 0;
-  rws_write_options fast = { .size = sizeof(rws_write_options), .compress = RWS_COMPRESS_FAST };
-  start_hook(drop_value);
-  rws_write(holder, path, &fast);
-  stop_hook();
-  drop_env = R_NilValue;
+  static const int modes[] = { RWS_COMPRESS_FAST, RWS_COMPRESS_BALANCED, RWS_COMPRESS_COMPACT };
 
-  SEXP read = PROTECT(rws_read(path, NULL));
-  Rf_defineVar(Rf_install("read"), read, env);
-  SEXP intact = PROTECT(evaluate(
-    "unlink(path);"
-    "!exists('value', envir = holder, inherits = FALSE) && identical(read$value, make())",
-    env
-  ));
-  int failed = !event_called || !LOGICAL(intact)[0];
-  if (failed)
-    printf("FAILED: a vector dropped by an interrupt event was written wrong\n");
-  UNPROTECT(3);
-  return failed;
-}
+  int failed = 0;
+  for (int i = 0; i < 6; i++) {
+    interrupted_call call = { Rf_eval(Rf_install("object"), env), i % 2 ? path : NULL, { 0 } };
+    call.options.size = sizeof(rws_write_options);
+    call.options.compress = modes[i / 2];
 
-/* An interrupt during a compact literal must wait until its encoding and
-   prediction histories are complete. Later references use saved bytes. */
-static int compact_poll_fails(void)
-{
-  SEXP object = PROTECT(evaluate(
-    "local({ set.seed(138); "
-    "padding <- as.raw(sample.int(256L, 31L * 2^19, TRUE) - 1L); "
-    "last <- rep(as.raw(1), 2^18); "
-    "x <- raw(2^18); list(padding, last, x, x[]) })",
-    R_BaseEnv
-  ));
-  event_target = VECTOR_ELT(object, 2);
-  event_called = 0;
-  event_integer = 0;
-  start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize(object, &compact));
-  stop_hook();
-  event_target = R_NilValue;
+    evaluate("seen <- NULL", env);
+    note_interrupt();
+    SEXP condition = PROTECT(R_tryCatchError(write_interrupted, &call, note_condition, NULL));
+    R_interrupts_pending = 0;
 
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  int failed = !event_called || RAW(VECTOR_ELT(out, 2))[99] != 0 ||
-    RAW(VECTOR_ELT(out, 3))[99] != 0;
-  if (failed)
-    printf("FAILED: compact interrupt event changed a payload\n");
+    SEXP clean = PROTECT(evaluate("identical(seen, 0L) && files() == 0L", env));
+    if (!Rf_inherits(condition, "rws_error") || !LOGICAL(clean)[0]) {
+      printf("FAILED: an interrupt did not end a write in mode %d\n", modes[i / 2]);
+      failed = 1;
+    }
+    UNPROTECT(2);
+  }
 
-  UNPROTECT(3);
-  return failed;
-}
-
-/* A poll while x is split into blocks can freeze an early block
-   before the writer records x for derived columns. */
-static int dependent_poll_fails(void)
-{
-  SEXP object = PROTECT(evaluate(
-    "local({ set.seed(139); "
-    "padding <- as.raw(sample.int(256L, 30L * 2^19, TRUE) - 1L); "
-    "x <- readBin(as.raw(sample.int(256L, 2^21, TRUE) - 1L), "
-    "'integer', 2^19); x[100L] <- 0L; "
-    "list(padding, x, x %% 10L) })",
-    R_BaseEnv
-  ));
-  event_target = VECTOR_ELT(object, 1);
-  event_called = 0;
-  event_integer = 1;
-  start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize(object, &compact));
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  int failed = !event_called || INTEGER(VECTOR_ELT(out, 1))[99] != 0 ||
-    !R_compute_identical(VECTOR_ELT(out, 2), VECTOR_ELT(object, 2), 0);
-  if (failed)
-    printf("FAILED: interrupt changed the source of a dependent column\n");
-
-  UNPROTECT(3);
-  return failed;
-}
-
-/* The literal trial reaches the poll threshold. A direct interrupt
-   check during the row sort would let the hook change the matrix
-   before the writer emits the chosen layout. */
-static int matrix_poll_fails(void)
-{
-  SEXP x = PROTECT(evaluate(
-    "local({ set.seed(140); "
-    "rows <- matrix(sample.int(1000000L, 128L * 64L, TRUE), ncol = 64L); "
-    "x <- rows[sample.int(128L, 65536L, TRUE), ]; x[100L] <- 0L; x })",
-    R_BaseEnv
-  ));
-  event_target = x;
-  event_called = 0;
-  event_integer = 1;
-  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
-  start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  int failed = !event_called || INTEGER(out)[99] != 0;
-  if (failed)
-    printf("FAILED: interrupt changed a matrix during row sorting\n");
-
-  UNPROTECT(3);
-  return failed;
-}
-
-static int check_matrix_poll(SEXP object, SEXP matrix, int expect_event, int expect_wide)
-{
-  event_target = matrix;
-  event_called = 0;
-  event_integer = 1;
-  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
-  start_hook(update_during_poll);
-  SEXP bytes = PROTECT(rws_serialize(object, &balanced));
-  stop_hook();
-  event_target = R_NilValue;
-
-  int wide = (header_features(bytes) & (UINT64_C(1) << 39)) != 0;
-  int failed = event_called != expect_event || wide != expect_wide;
-  if (failed)
-    printf("FAILED: expected event %d and wide layout %d, got %d and %d\n",
-           expect_event, expect_wide, event_called, wide);
+  evaluate("options(old); unlink(directory, recursive = TRUE)", env);
   UNPROTECT(1);
-  return failed;
-}
-
-static int discarded_matrix_poll_fails(void)
-{
-  /* Counting this 8 MiB binary matrix twice would reach the 16 MiB poll. */
-  SEXP tall = PROTECT(evaluate(
-    "local({ set.seed(262); matrix(sample(0:1, 65536L * 32L, TRUE), ncol = 32L) })",
-    R_BaseEnv
-  ));
-  int failed = check_matrix_poll(tall, tall, 0, 0);
-
-  /* An equal-length key makes the ordinary predictor request a poll.
-     Only an ordinary layout should deliver that deferred callback. */
-  SEXP object = PROTECT(evaluate(
-    "local({ set.seed(262); m <- matrix(sample.int(8L, 65536L, TRUE), 2L) + c(0L, 1000L); "
-    "list(sample.int(32L, length(m), TRUE), m) })",
-    R_BaseEnv
-  ));
-  SEXP matrix = VECTOR_ELT(object, 1);
-  set_switch("RWS_PREDICT", "1");
-  set_switch("RWS_MATRIX_ROWS", "1");
-  failed |= check_matrix_poll(object, matrix, 0, 1);
-  set_switch("RWS_MATRIX_ROWS", "0");
-  failed |= check_matrix_poll(object, matrix, 1, 0);
-  set_switch("RWS_PREDICT", NULL);
-  set_switch("RWS_MATRIX_ROWS", NULL);
-
-  UNPROTECT(2);
-  return failed;
-}
-
-static void change_label(void)
-{
-  event_called = 1;
-  SET_STRING_ELT(event_target, 1, NA_STRING);
-}
-
-/* Turn an escaped singleton into a label that already has an index. */
-static void replace_escape(void)
-{
-  event_called = 1;
-  SET_STRING_ELT(event_target, 1, STRING_ELT(event_target, XLENGTH(event_target) - 1));
-}
-
-/* Strings written as the numbers in them: see RWS_VERSION_DIGITS. */
-#define DIGITS (UINT64_C(1) << 54)
-
-static int check_dictionary_poll(const char* input, void (*hook)(void), uint64_t expected)
-{
-  SEXP object = PROTECT(evaluate(input, R_BaseEnv));
-  event_target = VECTOR_ELT(object, 1);
-  SEXP original = PROTECT(Rf_duplicate(event_target));
-  event_called = 0;
-  start_hook(hook);
-  SEXP bytes = PROTECT(rws_serialize(object, &compact));
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  uint64_t flags = header_features(bytes) & (DIGITS | 0x14);
-  int failed = !event_called || flags != expected || !R_compute_identical(VECTOR_ELT(out, 1), original, 0);
-  if (failed)
-    printf("FAILED: dictionary poll (event %d, flags %llx) for %s\n", event_called, (unsigned long long) flags, input);
-  UNPROTECT(4);
-  return failed;
-}
-
-static int dictionary_poll_fails(void)
-{
-  /* Strings written as their numbers have no dictionary and no chunks. */
-  set_switch("RWS_DIGITS", NULL);
-  int failed = check_dictionary_poll(
-    "list(raw(2^24 - 2^14), rep(sprintf('label-%05d', 1:8192), 8L))",
-    change_label,
-    DIGITS
-  );
-  set_switch("RWS_DIGITS", "0");
-
-  /* Exceed 16 MiB of pointers while collecting the ordinary dictionary. */
-  failed |= check_dictionary_poll(
-    "list(NULL, rep(sprintf('label-%05d', 1:128), 2^17 / .Machine$sizeof.pointer + 1))",
-    change_label,
-    0x04
-  );
-
-  /* Leave 64 KiB to the next poll. The first chunk's labels cross it. */
-  failed |= check_dictionary_poll(
-    "list(raw(2^24 - 2^16), rep(sprintf('label-%05d', 1:8192), 8L))",
-    change_label,
-    0x14
-  );
-
-  /* Just 128 frequent labels fit here. Flushing the indices crosses the
-     threshold before the writer emits the 16384 singletons as escapes. */
-  failed |= check_dictionary_poll(
-    "list(raw(2^24 - 2^16), c(sprintf('once-%05d', 1:16384), "
-    "rep(sprintf('label-%05d', 1:128), 384L)))",
-    replace_escape,
-    0x14
-  );
-  set_switch("RWS_DIGITS", NULL);
-  return failed;
-}
-
-static int poll_cases_fail(void)
-{
-  int failed = interrupt_poll_fails();
-  failed |= compact_poll_fails();
-  failed |= dependent_poll_fails();
-  failed |= matrix_poll_fails();
-  failed |= discarded_matrix_poll_fails();
-  return failed;
-}
-
-static int poll_kinds_fail(void)
-{
-  if (dictionary_poll_fails() || poll_cases_fail())
-    return 1;
-
-  /* Disabling payload reuse leaves borrowing and prediction enabled. */
-  set_switch("RWS_DEDUP_PAYLOADS", "0");
-  int failed = poll_cases_fail() || fast_drop_fails();
-  set_switch("RWS_DEDUP_PAYLOADS", NULL);
-  return failed || fast_poll_fails() || fast_file_poll_fails(0) || fast_file_poll_fails(1);
-}
-
-static void change_double(void)
-{
-  if (!event_called) {
-    event_called = 1;
-    REAL(event_target)[99] += 1;
-  }
-}
-
-/* The trial of a QR matrix ends when it sees an interrupt, and leaves it
-   to be taken once the matrix is written: R code that ran in the trial
-   could change the matrix under the columns found so far. A matrix this
-   small does not bring the write to look by itself, so without the trial's
-   look the interrupt is not taken at all. */
-static int qr_poll_fails(void)
-{
-  SEXP x = PROTECT(evaluate(
-    "local({ k <- seq_len(4000L); qr(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100))$qr })",
-    R_BaseEnv
-  ));
-  rws_write_options balanced = { .size = sizeof(rws_write_options), .compress = 1 };
-  SEXP replayed = PROTECT(rws_serialize(x, &balanced));
-  /* a machine whose steps do not round as they should runs no trial */
-  if (!(header_features(replayed) >> 42 & 1)) {
-    UNPROTECT(2);
-    return 0;
-  }
-
-  double before = REAL(x)[99];
-  event_target = x;
-  event_called = 0;
-  start_hook(change_double);
-  SEXP bytes = PROTECT(rws_serialize(x, &balanced));
-  stop_hook();
-  event_target = R_NilValue;
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  int failed = !event_called || REAL(out)[99] != before || (header_features(bytes) >> 42 & 1);
-  if (failed)
-    printf("FAILED: an interrupt was not left until a QR matrix was written without its trial\n");
-
-  UNPROTECT(4);
-  return failed;
-}
-
-/* The trial of a fit ends when it sees an interrupt as well, and the fit
-   is written without a replay. With the trial of its QR matrix off,
-   nothing else brings the write of a fit this small to look. */
-static int fit_poll_fails(void)
-{
-  set_switch("RWS_QR", "0");
-  SEXP x = PROTECT(evaluate(
-    "local({ k <- seq_len(4000L); y <- (k %% 97L) / 8; "
-    "c(stats::lm.fit(cbind(1, k %% 2L, k %% 3L, (k %% 1000L) / 100), y), list(y = y)) })",
-    R_BaseEnv
-  ));
-  SEXP replayed = PROTECT(rws_serialize(x, &compact));
-  /* a machine whose steps do not round as they should runs no trial */
-  if (!(header_features(replayed) >> 51 & 1)) {
-    set_switch("RWS_QR", NULL);
-    UNPROTECT(2);
-    return 0;
-  }
-
-  SEXP effects = VECTOR_ELT(x, 2);
-  event_target = effects;
-  event_called = 0;
-  start_hook(change_double);
-  SEXP bytes = PROTECT(rws_serialize(x, &compact));
-  stop_hook();
-  event_target = R_NilValue;
-  set_switch("RWS_QR", NULL);
-
-  SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-  int failed = !event_called || (header_features(bytes) >> 51 & 1) ||
-    memcmp(REAL(VECTOR_ELT(out, 2)), REAL(effects), (size_t) XLENGTH(effects) * sizeof(double)) != 0;
-  if (failed)
-    printf("FAILED: an interrupt was not taken where it ended the trial of a fit\n");
-
-  UNPROTECT(4);
   return failed;
 }
 
@@ -1618,8 +1168,7 @@ static int rounded_down_read_differs(SEXP x, SEXP bytes, int* refused)
 /* A replayed QR matrix is steps that round to nearest. Its 20 MB take a
    reader past a look, and a reader runs R's event handlers at every look.
    One that changes the rounding mode leaves columns still to be replayed,
-   for which the reader goes back to nearest. A writer runs nothing before
-   the matrix is written; see begin_literal() in src/rws-write.c. */
+   for which the reader goes back to nearest. */
 static int qr_rounding_fails(void)
 {
   if (rounding_mode() != FE_TONEAREST)
@@ -1788,26 +1337,10 @@ static int coded_read_poll_fails(void)
 
 static int poll_fails(void)
 {
-  SEXP native = Rf_install("native symbol");
-  SEXP handle = PROTECT(R_MakeExternalPtrFn((DL_FUNC) handle_interrupt, native, R_NilValue));
-  Rf_defineVar(Rf_install("handle_interrupt"), handle, R_GlobalEnv);
-  evaluate(
-    "old_options <- options(interrupt = function() {"
-    "  .Call(handle_interrupt);"
-    "  invokeRestart('resume')"
-    "})",
-    R_GlobalEnv
-  );
-
-  int failed = poll_kinds_fail();
+  int failed = interrupted_write_fails();
   failed |= qr_rounding_fails();
   failed |= product_rounding_fails();
   failed |= coded_read_poll_fails();
-  failed |= qr_poll_fails();
-  failed |= fit_poll_fails();
-
-  evaluate("options(old_options); rm(old_options, handle_interrupt)", R_GlobalEnv);
-  UNPROTECT(1);
   return failed;
 }
 #else

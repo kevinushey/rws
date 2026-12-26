@@ -321,8 +321,7 @@ static size_t carried_cost(rws_writer* w, const rws_product_plan* plan)
 typedef enum trial {
   DIFFERS,    /* another candidate may still be the product */
   REPLAYS,
-  LOSES,      /* it takes no less than the blocks, and one that carries less may take less */
-  INTERRUPTED
+  LOSES       /* it takes no less than the blocks, and one that carries less may take less */
 } trial;
 
 /* What the trials have learnt of what the matrix takes as blocks: more
@@ -356,9 +355,8 @@ static bool blocks_exceed(rws_writer* w, blocks_cost* known, const double* data,
  * the other, and takes less written as one. Two columns of the first rows
  * say whether it can be, at next to no cost, and then the others of those
  * rows. The blocks are measured before the rest of the rows are computed,
- * which takes as long as reading them will. An interrupt ends the trial:
- * the literal takes no look for one until it is written, and a large
- * product takes seconds.
+ * which takes as long as reading them will. For a large product that is
+ * seconds, so every band looks for an interrupt.
  */
 static trial replays(
   rws_writer* w,
@@ -383,8 +381,7 @@ static trial replays(
       continue;
 
     /* before each sample, which is up to a band as well */
-    if (rws_interrupt_noted())
-      return INTERRUPTED;
+    rws_writer_poll(w);
     if (!same_rows(w, m, screen, data, 0, sample) || !same_rows(w, m, columns, data, 0, sample))
       continue;
 
@@ -401,9 +398,7 @@ static trial replays(
 
     bool same = true;
     for (size_t first = sample; first < rows && same; first += band) {
-      if (rws_interrupt_noted())
-        return INTERRUPTED;
-
+      rws_writer_poll(w);
       size_t count = rows - first < band ? rows - first : band;
       same = same_rows(w, m, columns, data, first, count);
     }
@@ -477,16 +472,8 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
           .factor = found[f].slot
         };
 
-        trial result = replays(w, plan, data, exact, &blocks);
-        if (result == REPLAYS)
+        if (replays(w, plan, data, exact, &blocks) == REPLAYS)
           return true;
-
-        /* The literal has yet to ask for a look if it is a small one, and
-           takes the interrupt once it is written. */
-        if (result == INTERRUPTED) {
-          rws_writer_poll(w);
-          return false;
-        }
       }
     }
   }

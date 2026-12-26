@@ -68,6 +68,8 @@ static SEXP calling_call(void)
 
 void rws_raise(rws_error_class class, const char* format, ...)
 {
+  rws_allow_interrupts();
+
   /* as much as R keeps of the message of an error of its own */
   char message[8192];
   va_list args;

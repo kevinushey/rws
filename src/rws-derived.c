@@ -1423,7 +1423,7 @@ SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_ar
     return R_NilValue;
 
   size_t count = scaled ? 2 * t.entries : t.entries;
-  SEXP space = PROTECT(rws_alloc_uninterrupted(REALSXP, (R_xlen_t) count));
+  SEXP space = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) count));
   double* entries = REAL(space);
   if (scaled) {
     memcpy(entries, shape->center, t.entries * 8);

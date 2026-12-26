@@ -34,8 +34,8 @@ references set bit 33. Ordinary equal-data references set bit 5.
 Other code can change a vector by reference, as `data.table::set()` does,
 and a column taken out of a table looks like any other vector. So before
 inspecting ALTREP metadata such as a class or namespace spec, calling a
-wrapper, invoking R's serializer or handling an interrupt, the writer
-copies any candidates it still borrows. Each is copied at most once. The
+wrapper or invoking R's serializer, the writer copies any candidates it
+still borrows. Each is copied at most once. The
 writer only visits the entries added since the previous callback that are
 still in the ring. A save with no callback after its first candidate
 copies none of them. The columns of a `data.table` are no exception: these
@@ -43,11 +43,9 @@ searches skipped them until
 [#692](https://github.com/kevinushey/rws/issues/692).
 
 All modes finish copying borrowed blocks before callbacks can change
-their source vectors. A fast file write defers interrupts until the
-current vector is complete only if it can enter the payload history.
-For example, the writer still checks between blocks of a vector over
-16 MiB. Balanced and compact modes must also finish their prediction
-histories, even with `RWS_DEDUP_PAYLOADS=0`.
+their source vectors. An interrupt is no callback: it ends the write
+before R code handles it
+([#701](https://github.com/kevinushey/rws/issues/701)).
 
 ## Shorter vectors
 

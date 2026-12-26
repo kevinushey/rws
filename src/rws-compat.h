@@ -110,7 +110,7 @@ typedef struct rws_runtime {
 
   /* R internals that there is doing without, and NULL under an R that
      does not have them: see rws_wrap(), rws_utf8_locale() and
-     rws_interrupt_requested() */
+     rws_hold_interrupts() */
   SEXP (*try_wrap)(SEXP x);
   const unsigned char* utf8_locale; /* R's 'utf8locale' */
   volatile unsigned char* interrupts_pending;   /* R's 'R_interrupts_pending' */
@@ -401,49 +401,53 @@ static inline bool rws_utf8_locale(void)
 }
 
 /*
- * Look for an interrupt as R_CheckUserInterrupt() does, but without running
- * R's event handlers first. They can run R code, which would make every
- * look a callback for the writer to ready itself for. Ctrl-C in a terminal
- * notes an interrupt in the flags that are read instead, and so do the
- * front ends of RStudio and Positron, from outside R's event loop. What
- * goes unseen is an interrupt that only an event handler notes, as the Stop
- * button of R.app or of Rgui does, and the time limits of setTimeLimit().
+ * Interrupts, for a writer.
  *
- * Returns whether to call rws_take_interrupt(), which can run R code: R
- * code that handles an interrupt can resume what it interrupted, and then
- * rws_take_interrupt() returns. Under an R whose flags rws cannot find,
- * that is every time, and rws_take_interrupt() calls R_CheckUserInterrupt().
+ * R takes an interrupt when a collection ends, so any allocation of R's can
+ * run the R code that handles it. That code can change or drop what the
+ * writer has borrowed, and then have R go on where it was (#641). So a
+ * writer holds interrupts for as long as it has anything to lose: R then
+ * only notes one, as between its own BEGIN_SUSPEND_INTERRUPTS and
+ * END_SUSPEND_INTERRUPTS, and the writer looks for it where it can end. It
+ * lets go of them while it runs R code that is not its own.
+ *
+ * Holds nest, as a wrapper method can write something itself. They are
+ * released in the order that R unwinds in, by rws_writer_close() at the
+ * latest.
+ */
+typedef struct rws_interrupt_hold {
+  bool active;
+  unsigned char suspended; /* what R's flag was */
+  struct rws_interrupt_hold* outer;
+} rws_interrupt_hold;
+
+/* Under an R whose flags rws cannot find, there is nothing to hold them
+   with, and the hold stays inactive. */
+void rws_hold_interrupts(rws_interrupt_hold* hold);
+void rws_release_interrupts(rws_interrupt_hold* hold);
+
+/* Let R take interrupts again before an error, whose handlers can run for
+   as long as they like. There is no going back to the write from there, and
+   closing the writer releases the hold. */
+void rws_allow_interrupts(void);
+
+/*
+ * Whether an interrupt waits for 'hold' to end. This only reads flags,
+ * unlike R_CheckUserInterrupt(), which runs R's event handlers first, and
+ * those can run R code. Ctrl-C in a terminal notes an interrupt in the
+ * flags, and so do the front ends of RStudio and Positron, from outside R's
+ * event loop. What goes unseen is an interrupt that only an event handler
+ * notes, as the Stop button of R.app or of Rgui does, and the time limits
+ * of setTimeLimit(). Says no if R held interrupts off before 'hold' did.
  *
  * The flags are as wide as an int, or one byte if R makes them bools. One
  * byte of each is read, the lowest, as in rws_utf8_locale().
  */
-bool rws_interrupt_requested(void);
+bool rws_interrupt_held(const rws_interrupt_hold* hold);
+
+/* Has R handle the interrupt that rws_interrupt_held() saw, which has to be
+   released by now. Returns if R code that handles it resumes. */
 void rws_take_interrupt(void);
-
-/*
- * Have R leave an interrupt noted, as its BEGIN_SUSPEND_INTERRUPTS does,
- * until rws_resume_interrupts() is given what this returned. R takes one
- * that is noted when a collection ends, so without this any allocation of
- * R's can run the R code that handles it. An error in between needs no
- * call: R puts its flag back as it was in the context it jumps to. Under an
- * R whose flags rws cannot find, neither does anything.
- */
-unsigned char rws_suspend_interrupts(void);
-void rws_resume_interrupts(unsigned char suspended);
-
-/*
- * Rf_allocVector() and Rf_install() with an interrupt left noted, for a
- * writer that has not readied itself for R code: a handler could change or
- * drop what it has borrowed, or has yet to hold, and resume the write
- * (#641). Rf_install() allocates the first time that R sees a name.
- */
-SEXP rws_alloc_uninterrupted(SEXPTYPE type, R_xlen_t n);
-SEXP rws_install_uninterrupted(const char* name);
-
-/* Whether the flags say that an interrupt is waiting to be taken, for code
-   that cannot have R code run where it looks: never, under an R whose
-   flags rws cannot find. */
-bool rws_interrupt_noted(void);
 
 /* The flags that LEVELS() returns, as R's Defn.h has them. */
 #define RWS_LEVELS_LOCKED (1 << 14)       /* of a binding cell */

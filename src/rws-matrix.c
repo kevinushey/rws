@@ -396,11 +396,10 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
 }
 
 /* Sort row numbers, then reuse the two buffers for the dictionary's
-   representatives and the inverse mapping. Only the chosen layout counts
-   toward interrupt polling. R code that handles an interrupt here could change
-   the rows. Numbering rows by hash first also needs 'scratch'; see
-   index_column() and index_matrix(). 'sorted' gets the number of rows
-   merge-sorted, which diagnostics count for a dictionary that is written. */
+   representatives and the inverse mapping. Numbering rows by hash first
+   also needs 'scratch'; see index_column() and index_matrix(). 'sorted'
+   gets the number of rows merge-sorted, which diagnostics count for a
+   dictionary that is written. */
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint8_t* scratch, size_t* sorted)
 {
@@ -862,7 +861,7 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
     if (columns == 1 && w->policy.try_shared_dictionaries)
       remember_dictionary(&w->histories, plan->column, plan->distinct, width);
   }
-  /* Include rows reconstructed from the dictionary in interrupt polling. */
+  /* Include rows reconstructed from the dictionary. */
   size_t stored = plan->slot >= 0 ? plan->added : plan->distinct;
   rws_writer_progress(w, (rows - stored) * columns * width);
   w->prediction = saved;

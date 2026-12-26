@@ -204,25 +204,6 @@ test_that("later references count an id for each number", {
   }
 })
 
-test_that("an interrupt that comes due while a column is written is taken once", {
-  scope_envvars(compression_switches)
-  # The writer looks for one every 16 MiB, which the column completes.
-  x <- list(random_raw(2^24 - 1000), fixture_digits()$labels)
-  expected <- rws_serialize(x, "compact")
-  expect_true(has_feature(expected, "digits"))
-  taken <- 0
-  result <- withCallingHandlers(
-    .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
-    interrupt = function(condition) {
-      taken <<- taken + 1
-      invokeRestart("resume")
-    }
-  )
-  expect_identical(taken, 1)
-  expect_false(result[[2L]])
-  expect_true(identical(result[[1L]], expected))
-})
-
 test_that("numbers in a leading column preserve pending row maps", {
   scope_compression_test(RWS_ROW_MAPS = 1, RWS_DIGITS = 1)
   set.seed(377)

@@ -328,51 +328,6 @@ test_that("a source is what went out, whatever a callback makes of it", {
   }
 })
 
-test_that("strings that change while they are written are no source", {
-  skip_if(under_valgrind(), "too slow")
-  scope_envvars(compression_switches)
-  set.seed(688)
-  # More text than a writer sends out without a look for an interrupt.
-  n <- 400000L
-  text <- paste0(strrep("text ", 8L), sample.int(1e9L, n), sample(letters, n, TRUE))
-  d <- data.frame(id = sample.int(n), x = rnorm(n), text = text, stringsAsFactors = FALSE)
-  row.names(d) <- NULL
-  changed <- d[1:(n - 1L), ]
-  changed$text[100L] <- "changed"
-  same <- d[1:(n - 1L), ]
-  strings <- d$text
-  change <- function(condition) {
-    taken <<- taken + 1
-    serialize(changing_when_written(strings, "changed"), NULL)
-    invokeRestart("resume")
-  }
-
-  path <- tempfile()
-  on.exit(unlink(path), add = TRUE)
-  for (mode in c("balanced", "compact")) {
-    for (sub in list(changed, same)) {
-      strings <- paste0(text, "")
-      # the numbers first, which would take the interrupt themselves
-      input <- list(d[c("id", "x")], strings, sub)
-      input[[1L]]$text <- strings
-      input[[2L]] <- NULL
-      taken <- 0
-      withCallingHandlers(
-        .Call(rws:::r_rws_write_interrupted, input, path, mode, FALSE),
-        interrupt = change
-      )
-      # after element 100 went out and before the selection did
-      expect_identical(taken, 1)
-      expect_identical(strings[100L], "changed")
-      out <- rws_read(path)
-      expect_identical(out[[1L]]$text[100L], text[100L])
-      expect_true(identical(out[[2L]], sub))
-      expect_false(has_feature(readBin(path, "raw", 300L), "string_rows"))
-    }
-    expect_true(has_feature(rws_serialize(list(d, same), mode), "string_rows"))
-  }
-})
-
 test_that("a reader copies the strings that maps select from before it runs other code", {
   scope_envvars(compression_switches)
   set.seed(688)

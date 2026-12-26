@@ -780,38 +780,6 @@ test_that("a list that is a fit of lm() and one of glm() is written as the first
   }
 })
 
-test_that("a write looks for an interrupt after computed vectors as after written ones", {
-  skip_if_not(computes_glm())
-  scope_envvars(compression_switches, RWS_GLM = 1)
-  # The linear predictors' 5.6 MiB and the counts' 2.8 MiB are written.
-  # The fitted values and the residuals are computed, and their 11.2 MiB
-  # take the write past the 16 MiB that a look comes after.
-  n <- 733184L
-  keys <- as.integer((seq_len(n) * 7919) %% 1021)
-  eta <- (keys %% 97L + 3) / 8
-  y <- keys %% 13L
-  fitted <- 1 / eta
-  x <- c(
-    list(linear.predictors = eta, y = y, fitted.values = fitted, residuals = (y - fitted) / -(1 / (eta * eta))),
-    setNames(as.list(seq_len(12L)), sprintf("x%d", 1:12))
-  )
-  expect_identical(glm_records(x)[c("fitted", "residuals", "corrections")], c(fitted = 1, residuals = 1, corrections = 0))
-
-  for (mode in c("balanced", "compact")) {
-    taken <- 0
-    result <- withCallingHandlers(
-      .Call(rws:::r_rws_serialize_interrupted, x, mode, FALSE),
-      interrupt = function(condition) {
-        taken <<- taken + 1
-        invokeRestart("resume")
-      }
-    )
-    expect_identical(taken, 1)
-    expect_false(result[[2L]])
-    expect_true(same_fit(rws_unserialize(result[[1L]]), x))
-  }
-})
-
 test_that("the fits of glm() come back as they were under every R, whatever is computed", {
   scope_envvars(compression_switches, RWS_GLM = 1)
   fits <- with_data(glm_data(), list(

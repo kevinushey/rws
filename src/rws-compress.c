@@ -1590,7 +1590,7 @@ static size_t encode_runs(
 }
 
 typedef enum block_target {
-  MEASURE_PAYLOAD, /* no stream or interrupt effects */
+  MEASURE_PAYLOAD, /* no effect on the stream */
   EMIT_BLOCK,
   EMIT_STABLE,    /* the input may be borrowed until commit */
   EMIT_BINARY     /* no text, and so no text trial, as when measured */
@@ -2228,16 +2228,7 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
       !same_prediction(&m->prediction, &w->prediction))
     return false;
 
-  /* Look for an interrupt where making the blocks again would. R code
-     that handles one here can change the vector: see
-     rws_writer_before_callback() */
-  if (m->polled)
-    rws_writer_poll(w);
-  for (size_t offset = 0; offset < n; offset += RWS_BLOCK_SIZE)
-    rws_writer_progress(w, n - offset < RWS_BLOCK_SIZE ? n - offset : RWS_BLOCK_SIZE);
-  if (!m->complete)
-    return false;
-
+  rws_writer_progress(w, n);
   m->complete = false;
   m->replayed += n;
   w->payload_size = m->size;
@@ -2289,10 +2280,13 @@ static size_t process_block(
   bool stable = target == EMIT_STABLE;
   bool recording = !emit && w->measured.recording;
   rws_diagnostics* stats = emit ? w->stats : NULL;
-  if (emit)
+  if (emit) {
     rws_writer_progress(w, n);
-  else if (w->stats != NULL)
-    w->stats->measured_blocks++;
+  } else {
+    rws_writer_poll(w);
+    if (w->stats != NULL)
+      w->stats->measured_blocks++;
+  }
 
   /* Only a block that is emitted joins, ends or is passed over by the
      prefix run: see pass_prefix_run(). */
@@ -2558,56 +2552,44 @@ size_t rws_block_cost(
   unsigned width
 ) {
   rws_prediction saved = w->prediction;
-  bool pending = w->poll_pending;
   w->prediction = *state;
   w->prediction.start = offset / width;
   size_t bytes = process_block(w, data + offset, n, width, NULL, MEASURE_PAYLOAD);
   *state = w->prediction;
-  w->poll_pending = pending;
   w->prediction = saved;
   return bytes;
 }
 
-/* Layout search runs inside a deferred literal. Predictor selection can
-   request a poll independently of the byte count. Discard requests made
-   by this measurement and keep any already pending on entry.
-
-   Recycled tables are written only ahead of blocks that can use them, so
-   a literal measured with them costs them as well. A layout that
-   suspends the predictors is measured, and written, without. */
 /* What rws_binary_blocks() writes 'data' as, or more past 'limit'. Unlike
    rws_payload_cost(), it leaves out the tables recycled along the vector
    being written, which only its literal layout writes. */
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit)
 {
   rws_prediction saved = w->prediction;
-  bool pending = w->poll_pending;
   size_t bytes = process_payload(w, data, n, 1, MEASURE_PAYLOAD, limit);
-  w->poll_pending = pending;
   w->prediction = saved;
   return bytes;
 }
 
+/* Recycled tables are written only ahead of blocks that can use them, so
+   a literal measured with them costs them as well. A layout that
+   suspends the predictors is measured, and written, without. */
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
   rws_prediction saved = w->prediction;
-  bool pending = w->poll_pending;
   bool recording = start_recording(w, data, n, width);
-  w->poll_pending = false;
   size_t bytes = process_payload(w, data, n, width, MEASURE_PAYLOAD, limit);
   if (recording) {
-    w->measured.polled = w->poll_pending;
     w->measured.complete = w->measured.recording && bytes <= limit;
     w->measured.recording = false;
   }
-  w->poll_pending = pending;
   w->prediction = saved;
   return bytes + saved.recycled.cost;
 }
 
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width)
 {
-  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false, false };
+  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false };
   m->recording = start_recording(w, data, n, width);
   w->measured.recording = false;
 }
@@ -2622,21 +2604,15 @@ bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
     limit = SIZE_MAX;
   if (m->offset < m->n && m->size <= limit) {
     rws_prediction saved = w->prediction;
-    bool pending = w->poll_pending;
     w->prediction = m->prediction;
-    w->poll_pending = false;
     w->measured.recording = m->recording;
     m->size += process_blocks(w, m->data, m->n, m->width, MEASURE_PAYLOAD, limit - m->size, &m->offset);
     m->recording = w->measured.recording;
-    m->polled |= w->poll_pending;
     m->prediction = w->prediction;
     w->measured.recording = false;
-    w->poll_pending = pending;
     w->prediction = saved;
-    if (m->offset >= m->n && m->recording) {
-      w->measured.polled = m->polled;
+    if (m->offset >= m->n && m->recording)
       w->measured.complete = true;
-    }
   }
   return m->offset >= m->n;
 }

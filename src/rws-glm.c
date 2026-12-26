@@ -523,8 +523,5 @@ void rws_write_glm(rws_writer* w, rws_glm* fit, const double* data, size_t n)
 
   uint64_t hash = rws_hash_bytes(data, n * sizeof(double));
   rws_put_bytes(w, &hash, sizeof(hash));
-
-  /* The vector counts towards the next look for an interrupt as one that
-     is written does. Last, as R code that handles one can change it. */
   rws_writer_progress(w, n * sizeof(double));
 }

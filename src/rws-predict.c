@@ -379,10 +379,6 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   size_t paired = 0;
   memset(last, 0, SLOTS * sizeof(*last));
   for (unsigned a = 1; a <= n; a++) {
-    /* A short column can cost a hundred thousand comparisons while
-       barely advancing the writer's byte-based interrupt counter. */
-    if (!sampled)
-      rws_writer_poll(w);
     for (unsigned b = 0; b < a; b++) {
       score.best = b && !sampled ? paired : best;
       if (!score_keys(w, &score, columns[a], b ? KEY_FACTOR : 1, columns[b], last))

@@ -1,0 +1,261 @@
+source("fixtures/values.R", local = TRUE)
+
+# A write ends when it finds an interrupt, wherever that is: see
+# rws_writer_poll(). The interrupts here are noted by the writer's own looks
+# for one, as a front end notes them from outside of R, so that they come
+# where a test wants them on every platform.
+
+modes <- c("fast", "balanced", "compact")
+
+ended <- "the write was interrupted, and cannot be resumed"
+
+# What the writer makes of 'x', with an interrupt noted at the 'at'-th time
+# that it looks for one: see r_rws_polled(). A write that is ended by it
+# returns nothing.
+polled <- function(x, compress, at = NA, path = NULL, suspend = FALSE) {
+  result <- .Call(rws:::r_rws_polled, x, path, compress, at, suspend)
+  setNames(result, c("bytes", "polls", "held", "counted", "left"))
+}
+
+suspended <- function() .Call(rws:::r_rws_interrupts_suspended)
+
+# How a write ends that is interrupted at the 'at'-th look, where nothing
+# handles the interrupt but the code around the write.
+ending <- function(x, compress, at, path = NULL) {
+  tryCatch(
+    {
+      polled(x, compress, at, path)
+      "written"
+    },
+    interrupt = function(condition) "interrupted"
+  )
+}
+
+# 'n' of the numbers up to 'last', with both ends, or all of them if there
+# are no more than that.
+spread <- function(last, n) unique(round(seq(1, last, length.out = min(last, n))))
+
+test_that("an interrupt ends a write before R code handles it, and there is no resuming it", {
+  directory <- tempfile()
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  path <- file.path(directory, "object.rws")
+  files <- function() list.files(directory, all.files = TRUE, no.. = TRUE)
+
+  for (mode in modes) {
+    for (to_file in c(FALSE, TRUE)) {
+      rws_write("before", path)
+      x <- list(random_integers(50000L), letters)
+      last <- polled(x, mode)$polls
+
+      for (at in c(0, 1, last)) {
+        seen <- NULL
+        error <- tryCatch(
+          withCallingHandlers(
+            polled(x, mode, at, if (to_file) path),
+            interrupt = function(condition) {
+              seen <<- list(files = files(), suspended = suspended())
+              x[[1L]][1L] <<- 0L
+              invokeRestart("resume")
+            }
+          ),
+          rws_error = identity
+        )
+        expect_true(inherits(error, "rws_error"))
+        expect_match(conditionMessage(error), ended)
+        expect_identical(seen, list(files = "object.rws", suspended = FALSE))
+        expect_false(suspended())
+        expect_identical(files(), "object.rws")
+        expect_identical(rws_read(path), "before")
+      }
+    }
+  }
+})
+
+test_that("a write can end wherever it looks for an interrupt", {
+  scope_envvars(compression_switches, RWS_PRODUCTS = "1")
+  set.seed(701)
+  n <- 5000L
+  table <- data.frame(
+    key = sample.int(40L, n, TRUE),
+    value = rnorm(n),
+    word = sample(letters, n, TRUE),
+    digits = sprintf("%d", sample.int(1000000L, n)),
+    date = format(as.Date("1900-01-01") + sample.int(40000L, n, TRUE)),
+    stringsAsFactors = FALSE
+  )
+  times <- as.POSIXct("2024-01-01", tz = "UTC") + cumsum(sample.int(5000L, n, TRUE))
+  grid <- matrix(rnorm(9000L, 280, 15), 1000L)
+  factor <- matrix(rnorm(18L), 9L)
+  objects <- list(
+    list(table, table[sort(sample.int(n, 3000L)), ]),
+    list(sample(rep(sprintf("%s-%d", sample(letters, 1500L, TRUE), 1:1500), 11L)), format(times, "%Y-%m-%d %H:%M:%S")),
+    list(grid, sweep(grid, 2, rnorm(9L)), grid %*% factor, factor),
+    fixture_qr()$weighted,
+    fixture_fit()$plain,
+    list(random_raw(200000L), matrix(rep(c(1L, 100L), 20000L), 2L), list2env(list(a = 1, b = letters), parent = globalenv()))
+  )
+
+  for (mode in modes) {
+    for (x in objects) {
+      expected <- polled(x, mode)
+      expect_true(identical(expected$bytes, rws_serialize(x, mode)))
+      expect_gt(expected$polls, 0)
+      expect_false(expected$left)
+
+      # R holds interrupts off for all of the write
+      expect_identical(expected$held, expected$polls)
+
+      ways <- vapply(spread(expected$polls, 60L), function(at) ending(x, mode, at), "")
+      expect_identical(unique(ways), "interrupted")
+      expect_false(suspended())
+      expect_true(identical(rws_serialize(x, mode), expected$bytes))
+    }
+  }
+})
+
+test_that("a write finishes while its caller holds interrupts off, and leaves them noted", {
+  path <- tempfile()
+  on.exit(unlink(path))
+  x <- list(random_integers(50000L), letters)
+  handled <- FALSE
+  for (mode in modes) {
+    expected <- rws_serialize(x, mode)
+    for (to_file in c(FALSE, TRUE)) {
+      result <- withCallingHandlers(
+        polled(x, mode, 1, if (to_file) path, suspend = TRUE),
+        interrupt = function(condition) handled <<- TRUE
+      )
+      expect_true(result$left)
+      bytes <- if (to_file) readBin(path, "raw", file.size(path)) else result$bytes
+      expect_true(identical(bytes, expected))
+    }
+  }
+  expect_false(handled)
+  expect_false(suspended())
+})
+
+test_that("R code that a write runs can be interrupted", {
+  # A wrapper method, before and after it writes something itself, and what
+  # handles an error of the write.
+  seen <- list()
+  note <- function(name) seen[[name]] <<- suspended()
+  set_wrapper("rws_noting", function(x) {
+    note("wrapper")
+    rws_serialize(random_integers(20000L), "balanced")
+    note("nested")
+    try(rws_write(1, file.path(tempfile(), "none")), silent = TRUE)
+    note("failed")
+    1
+  }, identity)
+  x <- list(random_integers(20000L), structure(1, class = "rws_noting"), random_integers(20001L))
+  for (mode in c("none", modes)) {
+    seen <- list()
+    result <- polled(x, mode)
+    expect_identical(seen, list(wrapper = FALSE, nested = FALSE, failed = FALSE))
+
+    # and holds them off again afterwards
+    expect_identical(result$held, result$polls)
+    expect_false(suspended())
+  }
+
+  # an error of the write itself, once a method has returned
+  set_wrapper("rws_failing", function(x) list(x), identity)
+  for (mode in c("none", modes)) {
+    seen <- list()
+    error <- tryCatch(
+      withCallingHandlers(
+        rws_serialize(structure(1, class = "rws_failing"), mode),
+        error = function(condition) note("error")
+      ),
+      rws_error = conditionMessage
+    )
+    expect_match(error, "refers back to the object being wrapped")
+    expect_identical(seen, list(error = FALSE))
+    expect_false(suspended())
+  }
+})
+
+test_that("an interrupt that comes before a wrapper method ends the write without it", {
+  called <- FALSE
+  set_wrapper("rws_noting", function(x) {
+    called <<- TRUE
+    1
+  }, identity)
+  for (mode in c("none", modes)) {
+    expect_identical(ending(structure(1, class = "rws_noting"), mode, 0), "interrupted")
+    expect_false(called)
+  }
+})
+
+test_that("a trial that can take long looks for an interrupt", {
+  skip_if_not(replays_qr())
+  # What looks a mode takes with a trial that it does not take without.
+  extra <- function(x, switch) {
+    scope_envvars(compression_switches, RWS_MATRIX_ROWS = "0", RWS_PRODUCTS = "1")
+    with <- polled(x, "compact")$polls
+    do.call(Sys.setenv, setNames(list("0"), switch))
+    with - polled(x, "compact")$polls
+  }
+  set.seed(651)
+  source <- matrix(sample.int(100L, 4400L, TRUE), 1100L)
+  factor <- matrix(rnorm(8L), 4L)
+  expect_gt(extra(fixture_qr()$weighted, "RWS_QR"), 0)
+  expect_gt(extra(fixture_fit()$plain, "RWS_FIT"), 0)
+  # as the reference BLAS adds them up
+  product <- matrix(0, 1100L, 2L)
+  for (l in 1:4)
+    product <- product + as.double(source[, l]) %o% factor[l, ]
+  expect_gt(extra(list(source, factor, product), "RWS_PRODUCTS"), 0)
+
+  # The search for scalars spends all that it may on this matrix, which
+  # takes most of a second: see test-qr.R. It looks every few milliseconds.
+  rows <- 8192L
+  columns <- 96L
+  m <- matrix(0, rows, columns)
+  diag(m) <- c(-1, rep(1, columns - 1L))
+  m[1L, 2L] <- 2^-30
+  local({
+    scope_envvars(compression_switches, RWS_MATRIX_ROWS = "0")
+    steps <- compact_trials(m)[["qr_steps"]]
+    expect_gt(steps, 32 * rows * columns^2)
+    expect_lt(steps / extra(m, "RWS_QR"), 2^24)
+  })
+})
+
+test_that("what a write counts as written does not depend on how it is written", {
+  # An R whose interrupt flags rws cannot find is asked for an interrupt
+  # each time the count has come to 16 MiB: see rws_writer_look().
+  counts <- function(x, mode, switch) {
+    scope_envvars(compression_switches)
+    with <- polled(x, mode)
+    do.call(Sys.setenv, setNames(list("0"), switch))
+    without <- polled(x, mode)
+    expect_lt(length(with$bytes), length(without$bytes))
+    c(with$counted, without$counted)
+  }
+
+  # columns of labels that a key gives most of
+  set.seed(476)
+  n <- 2^16
+  key <- sample.int(40L, n, TRUE) - 1L
+  labels <- c("north", "south", "east", "west", "up")
+  other <- ifelse(runif(n) < 0.05, sample.int(5L, n, TRUE), key %% 5L + 1L)
+  coded <- counts(data.frame(key = key, label = labels[other], stringsAsFactors = FALSE), "compact", "RWS_CONTEXTS")
+  expect_false(min(coded) < 8 * n)
+  expect_lt(abs(diff(coded)), n / 8)
+
+  skip_if_not(computes_glm())
+  eta <- (key %% 97L + 3) / 8
+  y <- key %% 13L
+  fitted <- 1 / eta
+  fit <- c(
+    list(linear.predictors = eta, y = y, fitted.values = fitted, residuals = (y - fitted) / -(1 / (eta * eta))),
+    setNames(as.list(seq_len(12L)), sprintf("x%d", 1:12))
+  )
+  for (mode in c("balanced", "compact")) {
+    computed <- counts(fit, mode, "RWS_GLM")
+    expect_false(min(computed) < 28 * n)
+    expect_lt(abs(diff(computed)), n / 8)
+  }
+})

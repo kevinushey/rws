@@ -1769,23 +1769,7 @@ typedef struct qr_work {
   double* state;        /* 2 * SETTLE_ROWS: the column before a step */
   double* target;       /* 2 * SETTLE_ROWS */
   double steps_left;    /* of SETTLE_WORK */
-  bool interrupted;     /* see interrupted() */
 } qr_work;
-
-/*
- * Whether to give the trial up for an interrupt. A trial runs inside a
- * literal, where the look that takes an interrupt waits for the literal to
- * end (see begin_literal()), and the search for the scalars of a large fit
- * takes seconds. Without the trial, what is left of the literal takes
- * about as long as writing its bytes does. Asked wherever the search is
- * charged for steps, and once a column.
- */
-static bool interrupted(qr_work* work)
-{
-  if (!work->interrupted)
-    work->interrupted = rws_interrupt_noted();
-  return work->interrupted;
-}
 
 static size_t sample_rows(size_t below, size_t columns)
 {
@@ -1969,9 +1953,10 @@ static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops,
 
     for (size_t l = 0; l < k && wrong > 0; l++) {
       double steps = 2.0 * SETTLE_ULPS * (double) count * (double) (k - l);
-      if (steps > work->steps_left || interrupted(work))
+      if (steps > work->steps_left)
         return;
 
+      rws_writer_poll(work->w);
       work->steps_left -= steps;
       if (work->w->stats != NULL)
         work->w->stats->values[RWS_STAT_qr_steps] += steps;
@@ -2184,9 +2169,10 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
           double value = from_ordinal(ordinal(from) + side * distance);
           if (value < work->first[m] || value > work->last[m])
             continue;
-          if (steps > work->steps_left || interrupted(work))
+          if (steps > work->steps_left)
             return wrong;
 
+          rws_writer_poll(work->w);
           work->steps_left -= steps;
           if (work->w->stats != NULL)
             work->w->stats->values[RWS_STAT_qr_steps] += steps;
@@ -2659,7 +2645,7 @@ static void planned_column(qr_work* work, const qr_plan* plan, size_t k, const d
     look_up(work->product, factor_codes(work, plan->source[k]), work->rows, values);
   /* As the trial found it, from the same bytes and with the same
      arithmetic: no R code runs before the literal ends, which is the
-     only thing that could change either. See begin_literal(). */
+     only thing that could change either. */
   else if (!model_column(work, plan, k, scale))
     rws_error("rws: internal error: a QR matrix changed while it was written");
 }
@@ -2886,8 +2872,10 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         if (replays[measured] != SIZE_MAX)
           least -= replays[measured] - least_column(work->w, work->lower + measured * rows, below, replays[measured]);
       }
-      if (interrupted(work) || (k >= LEADING_COLUMNS && replayed == 0) || least > rival)
+      if ((k >= LEADING_COLUMNS && replayed == 0) || least > rival)
         return SIZE_MAX;
+
+      rws_writer_poll(work->w);
 
       replays[k] = SIZE_MAX;
       uint8_t kind = plan->reciprocal[k] == 0 ? RWS_QR_RAW : known_column(work, plan, k, scale);
@@ -2968,9 +2956,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
     for (size_t k = 0; k < columns; k++) {
       if (plan->kinds[k] == RWS_QR_RAW)
         continue;
-      if (interrupted(work))
-        return SIZE_MAX;
 
+      rws_writer_poll(work->w);
       size_t wrong = SIZE_MAX;
       plan->kinds[k] = known_column(work, plan, k, scales);
       if (plan->kinds[k] != RWS_QR_RAW)
@@ -3093,14 +3080,6 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
   work_at(&work, w, &matrix, qr, rows, columns, true);
   size_t known = plan_qr(plan, &work, exact, rival);
   w->prediction = matrix;
-
-  /* An interrupt ends the trial wherever it was seen. The literal has yet
-     to ask for a look if it is a small one, and takes the interrupt once
-     it is written. */
-  if (work.interrupted) {
-    rws_writer_poll(w);
-    return SIZE_MAX;
-  }
   if (known == SIZE_MAX)
     return SIZE_MAX;
 
@@ -3190,11 +3169,7 @@ bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   work_at(&work, w, &w->prediction, qr, rows, columns, false);
   step_loops loops = plan->fused ? work.fused : work.separate;
   for (size_t k = 0; k < columns; k++) {
-    if (interrupted(&work)) {
-      rws_free_kept_qr(&w->kept_qr);
-      rws_writer_poll(w);
-      return true;
-    }
+    rws_writer_poll(w);
     if (plan->kinds[k] == RWS_QR_RAW)
       continue;
     planned_column(&work, plan, k, scale, plan->values + k * RWS_QR_LEVELS);
@@ -3626,6 +3601,7 @@ static double fit_scalar(const double* x, const fit_matrix* m, size_t j, size_t 
 }
 
 typedef struct fit_trial {
+  rws_writer* w;
   fit_matrix m;
   size_t n;
   SEXP response;
@@ -3664,11 +3640,8 @@ static bool fit_same(const double* x, const double* stored, size_t n)
  * scalar that is further from the dot product than any sum of it could be
  * is of another vector than the one that these parts give, as the effects
  * of a glm() are. That ends the trial, with a NaN for that step too.
- *
- * An interrupt ends the trial with nothing found, as it ends that of a QR
- * matrix: see interrupted().
  */
-static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interrupted)
+static unsigned fit_try(const fit_trial* f, bool fused, double* t)
 {
   for (size_t j = 0; j < 2 * f->m.steps; j++)
     t[j] = NAN;
@@ -3687,11 +3660,8 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
       t[j] = 0;
       continue;
     }
-    if (rws_interrupt_noted()) {
-      *interrupted = true;
-      return 0;
-    }
 
+    rws_writer_poll(f->w);
     double want = fit_scalar(x, m, j, n, dot);
     t[j] = want;
     /* a step that was not taken left its row as it was */
@@ -3722,11 +3692,8 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
     back[j] = 0;
     if (m->aux[j] == 0)
       continue;
-    if (rws_interrupt_noted()) {
-      *interrupted = true;
-      return 0;
-    }
 
+    rws_writer_poll(f->w);
     back[j] = fit_scalar(x, m, j, n, dot);
     fit_step(x, m, j, back[j], j, n, loops);
   }
@@ -3765,6 +3732,7 @@ static unsigned fit_try(const fit_trial* f, bool fused, double* t, bool* interru
  * by itself then brings the rows nearer.
  */
 typedef struct fit_search {
+  rws_writer* w;
   fit_matrix m;     /* the first k rows, and then the sampled ones */
   step_loops loops;
   bool back;        /* whether the loop is the second */
@@ -3778,7 +3746,6 @@ typedef struct fit_search {
   double* tried;    /* k: scalars */
   double steps_left;
   bool divided;     /* whether 'roots' counts */
-  bool interrupted;
 } fit_search;
 
 /* What moving the scalars may take, in steps on an element for each row of
@@ -4012,11 +3979,10 @@ static double fit_settle(fit_search* s, double* t, double distance)
           int64_t key = ordinal(t[j]) + side * gap;
           if (key < first || key > last)
             continue;
-          if (rws_interrupt_noted())
-            s->interrupted = true;
-          if (s->interrupted || s->steps_left <= 0)
+          if (s->steps_left <= 0)
             return distance;
 
+          rws_writer_poll(s->w);
           memcpy(s->tried, t, k * sizeof(double));
           s->tried[j] = from_ordinal(key);
           fit_pin(s, s->tried, j + 1);
@@ -4041,7 +4007,7 @@ static void fit_find(fit_search* s, const fit_trial* f, step_loops loops, double
 {
   s->loops = loops;
   distance[0] = distance[1] = INFINITY;
-  for (int back = 0; back <= (f->residuals != NULL) && !s->interrupted; back++) {
+  for (int back = 0; back <= (f->residuals != NULL); back++) {
     fit_search_loop(s, f, back);
     double pinned = fit_pinned(s, t);
     if (pinned == INFINITY)
@@ -4054,15 +4020,13 @@ static void fit_find(fit_search* s, const fit_trial* f, step_loops loops, double
   }
 }
 
-/* A loop on every row of 'x'. False if an interrupt ended it. */
-static bool fit_every_row(double* x, const fit_trial* f, const double* t, bool back, step_loops loops)
+/* A loop on every row of 'x'. */
+static void fit_every_row(double* x, const fit_trial* f, const double* t, bool back, step_loops loops)
 {
   for (size_t first = 0; first < f->n; first += STEP_ROWS) {
-    if (rws_interrupt_noted())
-      return false;
+    rws_writer_poll(f->w);
     fit_loop(x, &f->m, t, back, first, f->n - first < STEP_ROWS ? f->n : first + STEP_ROWS, loops);
   }
-  return true;
 }
 
 /* Notes in 'rows' which elements of 'x' are not what is stored, and returns
@@ -4097,8 +4061,7 @@ static unsigned fit_solve(
   double (*tried)[2 * RWS_QR_MAX_COLUMNS],
   bool* fused,
   size_t* corrected,
-  double* rows,
-  bool* interrupted
+  double* rows
 ) {
   /* a NaN for the first step of both ways: the effects are of another vector */
   if (f->effects == NULL || (tried[0][0] != tried[0][0] && tried[1][0] != tried[1][0]))
@@ -4108,6 +4071,7 @@ static unsigned fit_solve(
   size_t sampled = sample_rows(n - k, k);
   fit_search s;
   memset(&s, 0, sizeof(s));
+  s.w = w;
   size_t vector = n * sizeof(double);
   uint8_t* space = rws_writer_scratch(w, vector + fit_search_layout(&s, NULL, k, sampled));
   fit_search_layout(&s, space + vector, k, sampled);
@@ -4144,17 +4108,13 @@ static unsigned fit_solve(
         (distance[other][0] == distance[best][0] && distance[other][1] < distance[best][1]))
       best = other;
   }
-  *interrupted = s.interrupted;
 
   unsigned found = 0;
   *fused = best;
-  for (int back = 0; back < 2 && distance[best][back] < INFINITY && !*interrupted; back++) {
+  for (int back = 0; back < 2 && distance[best][back] < INFINITY; back++) {
     if (back)
       memset(x, 0, k * sizeof(double));
-    if (!fit_every_row(x, f, tried[best] + back * k, back, loops[best])) {
-      *interrupted = true;
-      break;
-    }
+    fit_every_row(x, f, tried[best] + back * k, back, loops[best]);
     if (back && f->weights != NULL)
       fit_unweight(x, n, f->weights);
     size_t wrong = fit_wrong(x, back ? f->residuals : f->effects, n, most_corrections(n), rows);
@@ -4188,6 +4148,7 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
   SEXP weights = fit->parts[RWS_FIT_WEIGHTS];
   SEXP offset = fit->parts[RWS_FIT_OFFSETS];
   fit_trial f = {
+    w,
     { DATAPTR_RO(fit->parts[RWS_FIT_QR]), n, DATAPTR_RO(fit->parts[RWS_FIT_AUX]), k },
     n,
     fit->parts[RWS_FIT_RESPONSE],
@@ -4221,11 +4182,10 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
 
   unsigned wanted = (effects != NULL ? RWS_FIT_HAS_EFFECTS : 0u) | (residuals != NULL ? RWS_FIT_HAS_RESIDUALS : 0u);
   unsigned best = 0;
-  bool interrupted = false;
   double tried[2][2 * RWS_QR_MAX_COLUMNS];
-  for (int way = 0; way < 2 && best != wanted && !interrupted; way++) {
+  for (int way = 0; way < 2 && best != wanted; way++) {
     bool fused = way == 0 ? first : !first;
-    unsigned found = fit_try(&f, fused, tried[fused], &interrupted);
+    unsigned found = fit_try(&f, fused, tried[fused]);
     if (fit_count(found) <= fit_count(best))
       continue;
 
@@ -4234,24 +4194,16 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
     memcpy(scalars, tried[fused], 2 * k * sizeof(double));
   }
 
-  if (best != wanted && !interrupted) {
+  if (best != wanted) {
     bool fused = false;
     size_t corrected[2] = { 0, 0 };
-    unsigned found = fit_solve(w, &f, tried, &fused, corrected, scalars + 2 * k, &interrupted);
+    unsigned found = fit_solve(w, &f, tried, &fused, corrected, scalars + 2 * k);
     if (fit_count(found) > fit_count(best)) {
       best = found;
       fit->fused = fused;
       memcpy(fit->corrected, corrected, sizeof(corrected));
       memcpy(scalars, tried[fused], 2 * k * sizeof(double));
     }
-  }
-
-  /* The fit is written without a replay, by a write that may not come
-     to look for the interrupt by itself: a small fit takes it here. R
-     code that handles it can change what the trial went by. */
-  if (interrupted) {
-    rws_writer_poll(w);
-    return 0;
   }
   return best;
 }

@@ -363,17 +363,10 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   20,000 rows, weighted `lm()` fits and `glm()` fits from about 60
   columns, and unweighted fits that OpenBLAS computed. A weighted fit of
   250 columns that `lm()` computed in 0.7 s took 9.4 s to save, against
-  0.11 s without the trial. The trial runs inside a literal, where the
-  writer takes no interrupt until the literal is written, so the trial
-  looks for one itself: wherever the search is charged for steps, and
-  once a column. It reads the flags that R notes an interrupt in, runs
-  no R code, and ends when it sees one. The matrix is then written as it
-  is without the trial, and the writer takes the interrupt once it is.
-  On a machine busy with other work, where that save took 10 seconds,
-  an interrupt sent 0.5, 2 and 5 seconds into it was taken 9.5, 8.1 and
-  5.0 seconds later before, and 0.11 seconds later now, which is what
-  the rest of the save takes. Under an R whose flags rws cannot find,
-  the trial runs to its end as before.
+  0.11 s without the trial. So the trial looks for an interrupt wherever
+  the search is charged for steps, and once a column, and an interrupt
+  ends the save there. Under an R whose flags rws cannot find, the trial
+  runs to its end.
 - A fit to a factor of many levels no longer reaches it
   ([issue #676](https://github.com/kevinushey/rws/issues/676)), as a
   dictionary of its rows ends the search. A fit with many columns and
