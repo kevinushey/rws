@@ -253,6 +253,23 @@ test_that("a view of the root list can supply fits without counting recursive vi
   expect_true(identical(out[[64L]], x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
+test_that("a view supplies its visible fit member names", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  unnamed <- c(list(x$fit$coefficients), vector("list", 63L))
+  visible <- unnamed
+  names(visible) <- c("coefficients", rep("", 63L))
+  skip_if_not(is_altrep(visible) && same_object(altrep_data1(visible), unnamed))
+  expect_true(has_feature(prediction_bytes(list(visible, x$held)), "predictions"))
+
+  named <- c(x$fit, vector("list", 63L))
+  hidden <- named
+  names(hidden) <- paste0("v", seq_along(named))
+  skip_if_not(is_altrep(hidden) && same_object(altrep_data1(hidden), named))
+  expect_false(has_feature(prediction_bytes(list(hidden, x$held)), "predictions"))
+})
+
 test_that("a workspace fit supplies a table inside a later binding", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)

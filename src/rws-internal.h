@@ -937,7 +937,7 @@ typedef struct rws_filling {
   SEXP list;
   struct rws_filling* previous;
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
-  bool root; /* writer: the top-level list, including a view of its elements */
+  SEXP owner; /* writer: the visible list, which can name otherwise unnamed elements */
   R_xlen_t written; /* writer: the elements before this one are written, if the list is written in order */
   SEXP names; /* writer: protected column names of the table that owns the elements */
   R_xlen_t at; /* writer: current element, including in a reordered list */

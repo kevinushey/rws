@@ -4260,7 +4260,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     .list = elements,
     .previous = w->filling,
     .ids = elements != x && elements_repeated(w, elements),
-    .root = !w->filling && owner == w->root_object,
+    .owner = owner,
     .names = columns
   };
   w->filling = &filling;
