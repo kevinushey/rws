@@ -224,6 +224,15 @@ The reader does the multiplication again, which takes about as long
 as it took R, so balanced mode stores the scores as they are. Set
 `RWS_PRODUCTS=0` to do so in compact mode too.
 
+Compact mode can also replay a column made with
+`predict(fit, newdata = held)` when you save the fit and the table
+together. For example, if `fit` is a linear regression on two numeric
+columns and a factor, rws can store the coefficients and refer to
+those three columns in the table. The writer first checks that the
+calculation gives exactly the stored doubles. A different rounding or
+an edit to even one row can make it use ordinary compression instead.
+Set `RWS_PREDICTIONS=0` to skip the trial.
+
 ## Measure file size and time
 
 For a file on disk, measure save and load times separately. Replace
