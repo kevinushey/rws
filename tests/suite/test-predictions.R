@@ -205,6 +205,29 @@ test_that("shared predictors take precedence over newer columns of the same name
   expect_true(has_feature(bytes, "predictions"))
 })
 
+test_that("a callback leaves mapped predictors available by name", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  called <- FALSE
+  wrap <- function(x) {
+    called <<- TRUE
+    unclass(x)
+  }
+  set_wrapper("prediction_marker", wrap, function(x) structure(x, class = "prediction_marker"))
+  k <- fixture_keys(4100L)
+  d <- data.frame(x = k / 73, count = k %% 47L)
+  held <- d[seq_len(nrow(d)) %% 3L != 0L, ]
+  held$value <- 1.3 + held$x * 0.17 - held$count * 0.27
+  # The callback copies both mapped histories before value is written.
+  attr(held$count, "note") <- structure(42L, class = "prediction_marker")
+  fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, count = -0.27))
+  bytes <- prediction_bytes(list(d, held, fit))
+  expect_true(called)
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(has_feature(bytes, "predictions"))
+})
+
 test_that("a shared string predictor takes precedence over a newer column of the same name", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)

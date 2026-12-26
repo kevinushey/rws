@@ -541,8 +541,11 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
 
     for (unsigned fused = 0; fused <= 1; fused++) {
       p->fused = fused != 0;
-      if (!matches(w, p, data, n) || !portable(w, p, n))
+      if (!matches(w, p, data, n))
         continue;
+      /* Changing the rounding cannot change the string sources. */
+      if (!portable(w, p, n))
+        break;
       /* Marker, length, header and hash, and at most seven bytes
          per term besides its double. */
       size_t cost = 32 + 15 * p->count;
