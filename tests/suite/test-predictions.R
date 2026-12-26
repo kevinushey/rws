@@ -108,6 +108,25 @@ test_that("ineligible coefficients leave room for a later fit", {
   }
 })
 
+test_that("shared predictors take precedence over newer columns of the same name", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  k <- fixture_keys(4600L)
+  data <- data.frame(x = k / 73, count = k %% 47L)
+  first <- data[seq_len(nrow(data)) %% 3L != 0L, ]
+  shadow <- data.frame(x = first$x + 3000, count = first$count + 300L)
+  held <- first
+  held$value <- 1.3 + held$x * 0.17 - held$count * 0.27
+  fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, count = -0.27))
+  expect_true(has_feature(prediction_bytes(list(first, shadow, held, fit)), "predictions"))
+
+  # With the full table first, the shared columns are in the mapped history.
+  bytes <- prediction_bytes(list(data, first, shadow, held, fit))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(has_feature(bytes, "predictions"))
+})
+
 test_that("a costly exact fit leaves a cheaper exact fit in the running", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
@@ -303,6 +322,17 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(stream(terms = 65), "invalid linear prediction header")
   expect_error(stream(kind = 0), "missing prediction source")
   expect_error(stream(kind = 9), "invalid prediction term")
+  # Supply a non-polynomial contrast directly. Out-of-range and
+  # missing codes have zero weight, and the stored coefficient is two.
+  codes <- rep_len(c(1L, 2L, 3L, 0L, -1L, NA_integer_, 4L), length(x))
+  expected <- rep_len(c(2.25, -15, 0.75, 0, 0, 0, 0), length(x))
+  contrast <- stream(
+    kind = 7,
+    source = c(as.raw(12), varints(length(codes)), writeBin(codes, raw())),
+    value = c(varints(3), writeBin(c(1.125, -7.5, 0.375), raw())),
+    result = expected
+  )
+  expect_true(identical(contrast, list(codes, expected), num.eq = FALSE))
   expect_error(stream(kind = 7, value = varints(17)), "invalid prediction contrast")
   expect_error(stream(kind = 7, value = varints(1)), "invalid prediction contrast")
   expect_error(stream(kind = 2), "invalid prediction source")

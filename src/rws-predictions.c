@@ -197,26 +197,32 @@ SEXP rws_prediction_labels(SEXP beta, SEXP* values)
   return labels;
 }
 
-/* One already written number column. A reference did not store a key
-   of its own, so look for its data as well as its name. */
+/* A reference did not store a key of its own. Prefer its data in
+   either history to a newer column with the same name. Keep the
+   first name match for a column whose data have been copied. */
 static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t n)
 {
   unsigned width = TYPEOF(x) == REALSXP ? 8 : 4;
+  const void* data = DATAPTR_RO(x);
+  unsigned kind = t->kind;
+  t->key = NULL;
   for (unsigned mapped = 0; mapped < 2; mapped++) {
     unsigned kept = mapped ? h->mapped_kept : h->kept;
     const rws_source* keys = mapped ? h->mapped : h->keys;
     for (unsigned i = 0; i < kept; i++) {
       const rws_source* key = keys + i;
-      if (key->rows == n && key->width == width && key->bytes == n * width &&
-          (key->name == (uintptr_t) name || key->data == DATAPTR_RO(x))) {
-        t->key = key;
-        t->kind += mapped;
-        t->slot = i;
+      if (key->rows != n || key->width != width || key->bytes != n * width)
+        continue;
+      if (key->data != data && (t->key || key->name != (uintptr_t) name))
+        continue;
+      t->key = key;
+      t->kind = kind + mapped;
+      t->slot = i;
+      if (key->data == data)
         return true;
-      }
     }
   }
-  return false;
+  return t->key != NULL;
 }
 
 /* Bound comparisons across all the fits tried for one column. An
