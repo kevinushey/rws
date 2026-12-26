@@ -237,11 +237,13 @@ An independent dictionary of scales up to 512 KiB takes a slot just as
 a vector's dictionary does.
 
 The matrix is then `fit$qr$qr`, and the frame an element of the list two
-levels up from it, which the reader has open. That list has its length
-as the varint `UINT64_MAX - 19`, the length, and a byte for each element
-with its place in the list, in the order that they are written. The
-marker of a [reordered data frame](contexts.md#choosing-a-column-order)
-moves one run of columns, and a fit can need more than one.
+levels up from it, which the reader has open. Where the frame goes out
+ahead of the matrix anyway, that list is written as it would be without
+lookups. Otherwise it has its length as the varint `UINT64_MAX - 19`, the
+length, and a byte for each element with its place in the list, in the
+order that they are written. The marker of a
+[reordered data frame](contexts.md#choosing-a-column-order) moves one run
+of columns, and a fit can need more than one.
 
 The reader checks the shape before allocating, the flags, the column
 bytes, and that the corrections of a column are in rising rows. It checks

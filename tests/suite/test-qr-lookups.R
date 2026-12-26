@@ -256,13 +256,14 @@ test_that("a factor that other code changes is looked up as a reader has it or n
     fit$model$carrier <- paste0(fit$model$carrier, "")
     fit
   }
+  # one more than there are
+  to <- "XX"
 
   # it goes out, changes, and the fit then refers to it
   for (mode in c("balanced", "compact")) {
     fit <- shared_fit()
     carrier <- fit$model$carrier
     before <- paste0(carrier, "")
-    to <- setdiff(carrier, carrier[100L])[[1L]]
     bytes <- rws_serialize(list(carrier, changing_when_written(carrier, to), fit), mode)
     expect_identical(carrier[100L], to)
     out <- rws_unserialize(bytes)
@@ -277,7 +278,7 @@ test_that("a factor that other code changes is looked up as a reader has it or n
     input <- list(carrier, changing_when_written(carrier, to), changing_when_written(carrier, from), fit)
     bytes <- rws_serialize(input, mode)
     expect_identical(carrier[100L], from)
-    expect_true(has_feature(bytes, "qr_lookups"))
+    expect_identical(lookups(input)[[mode]], 6)
     expect_fit_restored(rws_unserialize(bytes)[[4L]], fit)
 
     # after it went out in the frame, and before the matrix
@@ -480,16 +481,20 @@ test_that("the model frame, its columns and their values are checked", {
   expect_error(rws_unserialize(lookup_stream(codes = c(3, 3, 1, 2, 7))), "invalid QR matrix lookup")
   expect_error(rws_unserialize(lookup_stream(codes = c(3L, 3L, 1L, 2L, 2L))), "invalid QR matrix lookup")
   expect_error(rws_unserialize(lookup_stream(codes = 1:5)), "invalid QR matrix lookup")
-  for (levels in list(c(0, 4), c(257, 4), c(3, 4), c(4, 2^40)))
+  # the last is 4 in the bits that an int has
+  for (levels in list(c(0, 4), c(257, 4), c(3, 4), c(4, 2^40 + 4)))
     expect_error(rws_unserialize(lookup_stream(levels = levels)), "invalid QR matrix lookup")
 
-  # A stream that ends before the hash of the matrix, in the values, before
-  # them, or in what says where to look.
-  for (missing in c(9L, 11L, 40L, 75L, 83L, 115L, 117L, 119L))
+  # a stream that ends in the values, before them, or in what says where to
+  # look
+  for (missing in c(40L, 75L, 83L, 115L, 117L, 119L))
     expect_error(rws_unserialize(lookup_stream(missing = missing)), "unexpected end")
 
-  # these come after a column that has to be computed
+  # These come after a column that has to be computed. The stream ends before
+  # the hash of the matrix, or before the corrections of a column.
   skip_if_not(qr_roundings()[[1L]])
+  for (missing in c(9L, 11L))
+    expect_error(rws_unserialize(lookup_stream(missing = missing)), "unexpected end")
   expect_error(rws_unserialize(lookup_stream(levels = c(4, 3))), "invalid QR matrix lookup")
   wrong <- c(9, 1 + 2^-52, 2, 4, 9, 2^-53, 0.5, -2)
   expect_error(rws_unserialize(lookup_stream(values = wrong)), "not restored as it was saved")

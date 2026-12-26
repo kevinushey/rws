@@ -950,14 +950,16 @@ written_bytes <- function(x, compress = FALSE) {
   readBin(file, "raw", file.size(file))
 }
 
-# The varints that 'values' are written as, one after another. The values
-# are below 2^21, which is three bytes.
+# The varints that 'values' are written as, one after another.
 varints <- function(values) {
-  bytes <- rbind(
-    values %% 128 + 128 * (values >= 128),
-    ifelse(values >= 128, values %/% 128 %% 128 + 128 * (values >= 16384), NA),
-    ifelse(values >= 16384, values %/% 16384, NA)
-  )
+  bytes <- NULL
+  repeat {
+    more <- values >= 128
+    bytes <- rbind(bytes, values %% 128 + 128 * more)
+    if (!any(more, na.rm = TRUE))
+      break
+    values <- ifelse(more, values %/% 128, NA)
+  }
 
   as.raw(bytes[!is.na(bytes)])
 }
