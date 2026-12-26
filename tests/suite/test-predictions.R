@@ -263,6 +263,16 @@ test_that("a callback leaves mapped predictors available by name", {
   }
 })
 
+test_that("a shared string predictor can be written before the first row map source", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  for (first in list(x$held["unit"], x$held$unit)) {
+    bytes <- prediction_bytes(list(x$fit, first, x$held))
+    expect_true(has_feature(bytes, "predictions"))
+  }
+})
+
 test_that("a shared string predictor takes precedence over a newer column of the same name", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
@@ -460,6 +470,27 @@ test_that("a class wrapper can keep a fit or its coefficients out of the file", 
   expect_false(has_feature(rws_serialize(x, "compact"), "predictions"))
 })
 
+test_that("wrapped fits and coefficients leave room for a visible fit", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  set_wrapper("hidden_prediction", function(x) "hidden", identity)
+  x <- fixture_predictions()
+  for (hide_fit in c(TRUE, FALSE)) {
+    hidden <- lapply(seq_len(16L), function(i) {
+      fit <- list(coefficients = c(x = i + 0.5))
+      if (hide_fit)
+        class(fit) <- "hidden_prediction"
+      else
+        class(fit$coefficients) <- "hidden_prediction"
+      fit
+    })
+    bytes <- rws_serialize(c(hidden, list(x$fit, x$held)), "compact")
+    expect_true(has_feature(bytes, "predictions"))
+    out <- rws_unserialize(bytes)
+    expect_true(identical(out[[18L]], x$held, num.eq = FALSE, single.NA = FALSE))
+  }
+})
+
 test_that("a wrapper on the whole list can keep a fit out of the file", {
   scope_envvars(compression_switches)
   x <- structure(fixture_predictions(), class = "prediction_bundle")
@@ -479,6 +510,43 @@ test_that("a wrapper on the whole list can keep a fit out of the file", {
   bytes <- rws_serialize(x, "compact")
   expect_false(has_feature(bytes, "predictions"))
   expect_true(identical(rws_unserialize(bytes), pair(x), num.eq = FALSE, single.NA = FALSE))
+})
+
+test_that("lookahead after a callback requires the pending fit to still be present", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  for (remove in c(TRUE, FALSE)) {
+    x <- fixture_predictions()
+    state <- new.env(parent = emptyenv())
+    swap <- replacing_when_written(state, 4L, if (remove) NULL else x$fit)
+    input <- list(swap, x$data, x$held, x$fit)
+    state$value <- input
+    bytes <- rws_serialize(input, "compact", wrap = FALSE)
+    out <- rws_unserialize(bytes)
+    expect_identical(is.null(out[[4L]]), remove)
+    expect_identical(has_feature(bytes, "predictions"), !remove)
+    expect_true(identical(out[[3L]], x$held, num.eq = FALSE, single.NA = FALSE))
+  }
+})
+
+test_that("workspace lookahead rechecks the coefficient vector after a callback", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  for (remove in c(TRUE, FALSE)) {
+    x <- fixture_predictions()
+    beta <- x$fit$coefficients
+    attr(x$data$x, "swap") <- replacing_when_written(x$fit, 1L, if (remove) NULL else beta)
+    env <- list2env(x, parent = emptyenv())
+    rws_save(file, env, "compact", wrap = FALSE)
+    bytes <- readBin(file, "raw", file.size(file))
+    restored <- new.env(parent = emptyenv())
+    rws_load(file, restored)
+    expect_identical(is.null(restored$fit$coefficients), remove)
+    expect_identical(has_feature(bytes, "predictions"), !remove)
+    expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
+  }
 })
 
 test_that("an ALTREP callback can replace a pending fit in a list", {
@@ -690,6 +758,15 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(direct(1031, 1024L), "invalid prediction string length")
   expect_error(selected(1031, raw()), "invalid prediction string length")
   expect_error(selected(1031, rows = 1025L), "invalid prediction string length")
+  # The map selects from the newest source (1,032 rows). The older
+  # one has the same prefix but one extra row.
+  pair <- rws_serialize(list(c(strings, "extra"), strings), "none")
+  both <- without_digest(pair)[-seq_along(file_header(pair))]
+  both <- both[-length(both)]
+  expect_error(
+    stream(kind = 6, slot = 1, source = both, map = map, rows = 1024L, value = varints(1031)),
+    "invalid prediction string length"
+  )
   expect_error(direct(1032), "invalid prediction string row")
   expect_error(selected(1032), "invalid prediction string row")
   header <- set_features(header, "predictions", value = FALSE)

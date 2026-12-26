@@ -24,7 +24,8 @@ whose wrapper omits the coefficients. When wrappers are enabled and at
 least one is registered, the writer waits until it has written the
 coefficients themselves before using them. A table that precedes the
 fit can still use them when no wrappers are registered or with
-`wrap = FALSE`.
+`wrap = FALSE`. After a callback the writer checks that a pending fit
+still holds those coefficients before using them.
 
 Names suggest an intercept, an earlier number column, or an indicator
 for a string or a factor level. For ordered factors the writer also

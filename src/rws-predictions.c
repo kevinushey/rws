@@ -512,7 +512,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
   search s = { w, RWS_INTERRUPT_BYTES };
   size_t literal = SIZE_MAX;
   for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (!w->coefficients[i].ready)
+    if (!rws_prediction_ready(w, i))
       continue;
     SEXP beta = w->coefficients[i].vector;
     SEXP values;

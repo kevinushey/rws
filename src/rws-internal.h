@@ -1234,7 +1234,9 @@ typedef struct rws_writer {
   /* Named coefficients of fits at the top level, protected for the write. */
   struct {
     SEXP vector;
-    bool ready; /* safe to carry even if a wrapper is registered later */
+    SEXP symbol; /* workspace binding, or NULL for a list element */
+    R_xlen_t index;
+    bool written;
   } coefficients[16];
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
@@ -1853,6 +1855,7 @@ bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 bool rws_string_may_change(SEXP string);
 SEXP rws_prediction_labels(SEXP beta, SEXP* values);
+bool rws_prediction_ready(rws_writer* w, unsigned i);
 bool rws_plan_prediction(rws_writer* w, const double* data, size_t n);
 void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
