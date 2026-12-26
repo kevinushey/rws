@@ -202,9 +202,8 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
   push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, bytes, width, vector);
 }
 
-/* A writer looks for a source by its name, so it keeps nothing of a vector
-   without one, which only takes its slot. That is also what 'name' is for a
-   vector that R code can have changed since its strings were written. */
+/* A writer can omit the strings of a vector it will not use. It
+   still takes a slot, as it does for the reader. */
 void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector)
 {
   if (!histories->string_rows || rows < RWS_KEY_MIN_ROWS || rows > RWS_ROW_MAX_ROWS)
@@ -215,8 +214,7 @@ void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t row
   while (h->strings_kept == RWS_STRING_KEYS || h->strings_used + bytes > budget)
     drop_oldest(histories, h->strings, &h->strings_kept, &h->strings_used);
 
-  const void* data = histories->borrow && !name ? NULL : strings;
-  push(histories, h->strings, &h->strings_kept, &h->strings_used, data, rows, bytes, bytes, sizeof(SEXP), vector);
+  push(histories, h->strings, &h->strings_kept, &h->strings_used, strings, rows, bytes, bytes, sizeof(SEXP), vector);
   h->strings[0].name = name;
 }
 

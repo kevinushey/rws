@@ -322,17 +322,53 @@ test_that("a nested prediction uses its own columns while the outer table holds 
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches, RWS_CONTEXTS = "0", RWS_PREDICTIONS = "1")
   set.seed(716)
-  d <- data.frame(a = rnorm(4100), b = rnorm(4100))
-  held <- d[-1L, ]
-  child <- data.frame(x = rnorm(nrow(held)), z = rnorm(nrow(held)))
-  child$value <- child$x * 0.17 - child$z * 0.27
+  d <- data.frame(
+    a = rnorm(4100), b = rnorm(4100), unit = sample(letters[1:3], 4100, TRUE),
+    stringsAsFactors = FALSE
+  )
+  held <- d[-1L, c("a", "b")]
+  # The outer map would select unit too, but only the outer table
+  # can emit or reuse it. The nested table needs its own string key.
+  child <- data.frame(
+    x = rnorm(nrow(held)), z = rnorm(nrow(held)), unit = d$unit[-1L],
+    stringsAsFactors = FALSE
+  )
+  child$value <- child$x * 0.17 - child$z * 0.27 + (child$unit == "b") * 2.8
   held$nested <- child
-  fit <- list(coefficients = c(x = 0.17, z = -0.27))
+  fit <- list(coefficients = c(x = 0.17, z = -0.27, unitb = 2.8))
   for (mode in c("compact", "balanced")) {
-    bytes <- prediction_bytes(list(d, held[c("nested", "a", "b")], fit), mode)
-    expect_true(has_feature(bytes, "row_maps"))
-    expect_true(has_feature(bytes, "predictions"))
+    for (order in list(c("nested", "a", "b"), c("a", "nested", "b"))) {
+      bytes <- prediction_bytes(list(d, held[order], fit), mode)
+      expect_true(has_feature(bytes, "row_maps"))
+      expect_true(has_feature(bytes, "predictions"))
+      # A string term itself sets the string_rows bit. Without a
+      # matching prediction, only a use of the outer map could set it.
+      miss <- list(coefficients = c(unitb = 1))
+      bytes <- prediction_bytes(list(d, held[order], miss), mode)
+      expect_true(has_feature(bytes, "row_maps"))
+      expect_false(has_feature(bytes, "string_rows"))
+    }
   }
+})
+
+test_that("a nested prediction cannot shadow the outer table's row sources", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0")
+  set.seed(716)
+  n <- 4100L
+  frame <- function() {
+    data.frame(a = rnorm(n), b = rnorm(n), unit = sample(letters[1:3], n, TRUE), stringsAsFactors = FALSE)
+  }
+  d <- frame()
+  held <- d[sample.int(n), ]
+  row.names(held) <- NULL
+  child <- frame()
+  child$value <- child$a * 0.17 - child$b * 0.27 + (child$unit == "b") * 2.8
+  held$nested <- child
+  fit <- list(coefficients = c(a = 0.17, b = -0.27, unitb = 2.8))
+  bytes <- prediction_bytes(list(d, held[c("nested", "a", "b", "unit")], fit))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "predictions"))
 })
 
 test_that("a costly exact fit leaves a cheaper exact fit in the running", {

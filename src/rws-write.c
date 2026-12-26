@@ -2732,7 +2732,11 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
                        !write_dates(w, strings, n, tag, pin) &&
                        !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
       write_strings(w, strings, n, tag);
-    rws_cache_strings(&w->histories, strings, (size_t) n, name, NULL);
+    /* A nested table cannot take over its parent's map or shadow
+       its named sources. A prediction can still find the column by
+       its data, just as it finds unnamed numeric keys. */
+    bool predictor = w->n_coefficients && w->filling && w->filling->names;
+    rws_cache_strings(&w->histories, name || predictor ? strings : NULL, (size_t) n, name, NULL);
   }
   rws_category(w, RWS_STAT_metadata);
 
