@@ -1243,6 +1243,27 @@ static void refine_grouping(Planner* P, Grouping* gr)
           bestg = t2;
         }
       }
+    // a key column for two attributes: what one column tells may be told better by two
+    for (int j = 0; j < gr->ne && gr->ne < W_MAXE; j++)
+      for (int a = 0; a < gr->na; a++)
+        for (int b = a + 1; b < gr->na; b++) {
+          Meta* ma = &P->meta[gr->a[a]];
+          Meta* mb = &P->meta[gr->a[b]];
+          if (ma->cyc || ma->nna || (!ma->label && ma->card > 4096) || mb->cyc || mb->nna || (!mb->label && mb->card > 4096))
+            continue;
+          Grouping t2 = *gr;
+          t2.e[j] = gr->a[a];
+          t2.e[t2.ne++] = gr->a[b];
+          t2.a[a] = gr->e[j];
+          memmove(t2.a + b, t2.a + b + 1, (size_t) (t2.na - b - 1) * sizeof(i32));
+          t2.na--;
+          sort_attributes(P, &t2);
+          double c = wstage_trial(P, &t2);
+          if (c < bestc) {
+            bestc = c;
+            bestg = t2;
+          }
+        }
     if (bestc > 0.998 * cur)
       break;
     cur = bestc;
@@ -2659,6 +2680,30 @@ static PermSpec* plan_perm(Planner* P, const OrderKey* ok)
   return s;
 }
 
+// The columns not coded yet: the labels (pass 0), or the numbers from the cheapest (pass 1).
+static void code_free_columns(Planner* P, int pass)
+{
+  Eng* g = P->g;
+  for (;;) {
+    i32 bx = -1;
+    double bc = 0;
+    for (i32 c = 0; c < g->nic; c++) {
+      Meta* m = &P->meta[c];
+      if (m->state != ST_FREE || m->coded || m->ismask || (pass == 0 && !m->label) || !can_code(P, c))
+        continue;
+      double cost = pass == 0 ? m->origin : keyed_cost(P, c);
+      if (bx < 0 || cost < bc) {
+        bx = c;
+        bc = cost;
+      }
+    }
+    if (bx < 0)
+      break;
+    if (pass == 1)
+      bx = plan_noisy_lin(P, bx);
+    emit_code(P, bx, "column");
+  }
+}
 static void plan_table(Planner* P)
 {
   Eng* g = P->g;
@@ -2775,6 +2820,9 @@ static void plan_table(Planner* P)
       P->t1 = keys1[0];
       P->t2 = n1 > 1 ? keys1[1] : -1;
     }
+    // Labels first: what is added to a time may go by them (a delay by what was delayed before).
+    if (!tc_env("TC_LABELS_LATER"))
+      code_free_columns(P, 0);
     for (i32 q = 0; q < nlater; q++) {
       emit_code(P, P->cs_b[later[q]], "addend");
       // the second key of the order is a sum: its first term is the time of day, and this is what was added
@@ -2791,26 +2839,8 @@ static void plan_table(Planner* P)
   }
 
   // ---- the other columns: labels, then numbers from the cheapest
-  for (int pass = 0; pass < 2; pass++)
-    for (;;) {
-      i32 bx = -1;
-      double bc = 0;
-      for (i32 c = 0; c < g->nic; c++) {
-        Meta* m = &P->meta[c];
-        if (m->state != ST_FREE || m->coded || m->ismask || (pass == 0 && !m->label) || !can_code(P, c))
-          continue;
-        double cost = pass == 0 ? m->origin : keyed_cost(P, c);
-        if (bx < 0 || cost < bc) {
-          bx = c;
-          bc = cost;
-        }
-      }
-      if (bx < 0)
-        break;
-      if (pass == 1)
-        bx = plan_noisy_lin(P, bx);
-      emit_code(P, bx, "column");
-    }
+  code_free_columns(P, 0);
+  code_free_columns(P, 1);
   flush_pending(P);
   if (P->npend > 0)
     tc_fail(t);
