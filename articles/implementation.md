@@ -1026,5 +1026,6 @@ Each call starts a fresh table of IDs.
 For a large workspace, measure save time, load time and file size
 separately, with and without compression. Use the file interface if the
 result belongs on disk, so the measurement excludes the cost of building
-a complete raw vector in memory. The report `tools/benchmark.Rmd` in the
-source repository makes these comparisons for several kinds of data.
+a complete raw vector in memory. The
+[benchmark](https://kevinushey.github.io/rws/articles/benchmark.html)
+makes these comparisons for several kinds of data.

@@ -333,7 +333,7 @@ seconds and can round to zero for small objects.</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/t.html" class="external-link">t</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">modes</span>, <span class="kw">function</span><span class="op">(</span><span class="va">mode</span><span class="op">)</span> <span class="fu">measure</span><span class="op">(</span><span class="va">reading</span>, <span class="va">mode</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p>The <a href="https://github.com/kevinushey/rws#benchmark" class="external-link">README
 benchmark</a> compares all four modes with <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code> on
-a flight analysis. The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full
+a flight analysis. The <a href="https://kevinushey.github.io/rws/articles/benchmark.html">full
 benchmark</a> covers more workspaces and adds <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and
 qs2. How much you save depends on the data. Random bytes barely compress
 at all.</p>

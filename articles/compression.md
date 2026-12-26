@@ -301,7 +301,7 @@ The [README benchmark](https://github.com/kevinushey/rws#benchmark)
 compares all four modes with
 [`save.image()`](https://rdrr.io/r/base/save.html) on a flight analysis.
 The [full
-benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
+benchmark](https://kevinushey.github.io/rws/articles/benchmark.html)
 covers more workspaces and adds
 [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) and qs2. How much you
 save depends on the data. Random bytes barely compress at all.

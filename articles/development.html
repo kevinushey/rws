@@ -220,6 +220,19 @@ workspaces it measures, with the repetition count set by its
 </div>
 </div>
 <div class="section level2">
+<h2 id="refresh-the-benchmark-article">Refresh the benchmark article<a class="anchor" aria-label="anchor" href="#refresh-the-benchmark-article"></a>
+</h2>
+<p>The website’s <a href="https://kevinushey.github.io/rws/articles/benchmark.html">benchmark</a>
+is <code>tools/benchmark.Rmd</code> with its results already in it,
+because measuring every workspace takes too long to do each time the
+site is built. To measure again, install the checkout and run this on an
+idle machine:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/benchmark-article.R</span></code></pre></div>
+<p>Commit what it writes to <code>vignettes/articles/</code>. The
+article doesn’t change until you do, and its last sections say which
+commit and machine it measured.</p>
+</div>
+<div class="section level2">
 <h2 id="check-format-compatibility">Check format compatibility<a class="anchor" aria-label="anchor" href="#check-format-compatibility"></a>
 </h2>
 <p>We don’t guarantee to users yet that later releases can read files
@@ -239,7 +252,7 @@ the manifest wrote, and the tests check that later builds still read it.
 A later writer adds files beside these, as described below.</p>
 <p>After installing the package under test, run the compatibility and
 header tests from the repository root.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="kw">(</span><span class="bu">cd</span> tests <span class="kw">&amp;&amp;</span> <span class="va">RWS_TESTS</span><span class="op">=</span><span class="st">'format-compatibility|header'</span> <span class="ex">Rscript</span> run.R<span class="kw">)</span></span></code></pre></div>
 <div class="section level3">
 <h3 id="changing-the-writer">Changing the writer<a class="anchor" aria-label="anchor" href="#changing-the-writer"></a>
 </h3>
@@ -259,8 +272,8 @@ new format version and a reader for the previous layout.</p></li>
 <p>Add a small example to
 <code>tools/write-format-fixtures.R</code>. With the intended writer
 installed, generate candidates in an empty directory.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="va">out</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span></span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/write-format-fixtures.R <span class="st">"</span><span class="va">$out</span><span class="st">"</span></span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="va">out</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span></span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> tools/write-format-fixtures.R <span class="st">"</span><span class="va">$out</span><span class="st">"</span></span></code></pre></div>
 </li>
 <li><p>Check that the new file requires the intended feature. Add only
 the new example to <code>tests/fixtures/v1/</code> and record its writer
@@ -376,20 +389,20 @@ image holds a copy of the checkout, so build it again after a change;
 only the copy is rebuilt. On Apple silicon, add
 <code>--platform linux/amd64</code> to each <code>docker</code>
 command.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="ex">docker</span> build <span class="at">-f</span> .clusterfuzzlite/Dockerfile <span class="at">-t</span> rws-fuzz .</span>
-<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> build/fuzz</span>
-<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-e</span> FUZZING_LANGUAGE=c <span class="at">-e</span> SANITIZER=address <span class="dt">\</span></span>
-<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> rws-fuzz compile</span>
-<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 <span class="dt">\</span></span>
-<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a>  run_fuzzer unserialize <span class="at">-max_total_time</span><span class="op">=</span>600</span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="ex">docker</span> build <span class="at">-f</span> .clusterfuzzlite/Dockerfile <span class="at">-t</span> rws-fuzz .</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> build/fuzz</span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-e</span> FUZZING_LANGUAGE=c <span class="at">-e</span> SANITIZER=address <span class="dt">\</span></span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>  <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> rws-fuzz compile</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 <span class="dt">\</span></span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>  run_fuzzer unserialize <span class="at">-max_total_time</span><span class="op">=</span>600</span></code></pre></div>
 <p><code>SANITIZER=undefined</code> builds the fuzzer with
 UndefinedBehaviorSanitizer instead. The fuzzer writes a failing input to
 <code>build/fuzz</code>. The workflow uploads one as the
 <code>address-artifacts</code> or <code>undefined-artifacts</code>
 artifact of its run. To reproduce a failure, pass the input as
 <code>/testcase</code>.</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz/crash-1234:/testcase"</span> <span class="dt">\</span></span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize</span></code></pre></div>
+<div class="sourceCode" id="cb11"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="ex">docker</span> run <span class="at">--rm</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz:/out"</span> <span class="at">-v</span> <span class="st">"</span><span class="va">$PWD</span><span class="st">/build/fuzz/crash-1234:/testcase"</span> <span class="dt">\</span></span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a>  gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04 reproduce unserialize</span></code></pre></div>
 <p>When the fuzzer finds a bug, add the input to
 <code>tests/fixtures/fuzz/</code> with the fix, named after its issue
 like the files already there. A finding on an input that the reader
@@ -420,7 +433,7 @@ R.</p>
 <code>R_HOME</code> and the library paths that R needs. Without
 <code>R_HOME</code>, the test only checks that the crate links without
 R.</p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="ex">R</span> CMD cargo test</span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="documentation">Documentation<a class="anchor" aria-label="anchor" href="#documentation"></a>

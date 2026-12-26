@@ -287,7 +287,7 @@
 </tbody>
 </table>
 <p>By default, <code>rws</code> saved this workspace 44x faster than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code>, loaded it 27x faster, and wrote a file 26x smaller. With <code>compress = "compact"</code>, the file was 54x smaller.</p>
-<p>The <a href="https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd" class="external-link">full benchmark</a> covers more workspaces, and also compares <code>rws</code> with <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <a href="https://cran.r-project.org/package=qs2" class="external-link">qs2</a>.</p>
+<p>The <a href="https://kevinushey.github.io/rws/articles/benchmark.html">full benchmark</a> covers more workspaces, and also compares <code>rws</code> with <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and <a href="https://cran.r-project.org/package=qs2" class="external-link">qs2</a>.</p>
 <p>These results were produced with:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">hardware</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/system.html" class="external-link">system</a></span><span class="op">(</span><span class="st">"system_profiler SPHardwareDataType"</span>, intern <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>

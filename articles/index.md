@@ -10,6 +10,8 @@
   large?](https://kevinushey.github.io/rws/articles/object-size.md):
 - [Saving objects from other
   packages](https://kevinushey.github.io/rws/articles/packages.md):
+- [rws workspace serialization
+  benchmark](https://kevinushey.github.io/rws/articles/benchmark.md):
 
 ### For developers
 
