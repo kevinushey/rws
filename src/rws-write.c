@@ -16,6 +16,7 @@ static bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
 static bool fit_unchanged(rws_writer* w, const rws_fit* fit, SEXP x);
 static void fit_went_out(rws_writer* w, SEXP x, const void* data, size_t size);
 static bool glm_unchanged(rws_writer* w, const rws_glm* fit);
+static void wrote_coefficients(rws_writer* w, SEXP x, SEXP elements);
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   return write_value(w, x, force_shared, 0);
@@ -1082,18 +1083,8 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  /* A reference, including RWS_SAME_DATA, restores the first bytes
-     written. Record those when the vector or its backing data goes
-     out, before an attribute can run another callback. */
-  if (kind == RWS_REAL && w->n_coefficients) {
-    for (unsigned i = 0; i < w->n_coefficients; i++) {
-      if (!w->coefficients[i].written && rws_plain_data(w->coefficients[i].vector) == elements) {
-        if (!same_coefficients(w->coefficients[i].copy, elements))
-          w->coefficients[i].copy = NULL;
-        w->coefficients[i].written = true;
-      }
-    }
-  }
+  if (kind == RWS_REAL && w->n_coefficients)
+    wrote_coefficients(w, x, elements);
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -5396,6 +5387,22 @@ typedef struct rws_pending {
   SEXP twin; /* non-NULL only while writing hidden backing data */
   const struct rws_pending* previous;
 } rws_pending;
+
+/* A reference, including RWS_SAME_DATA, restores the first bytes
+   written. Without R_tryWrap the twin in write_wrapper_data() is a
+   copy. Its bytes go out on behalf of the original backing vector. */
+static void wrote_coefficients(rws_writer* w, SEXP x, SEXP elements)
+{
+  const rws_pending* p = w->pending;
+  SEXP source = p && p->twin == x ? p->object : elements;
+  for (unsigned i = 0; i < w->n_coefficients; i++) {
+    if (!w->coefficients[i].written && rws_plain_data(w->coefficients[i].vector) == source) {
+      if (!same_coefficients(w->coefficients[i].copy, elements))
+        w->coefficients[i].copy = NULL;
+      w->coefficients[i].written = true;
+    }
+  }
+}
 
 /* A wrapper's attributes may already have established an id for
    these data. Keep it when the outer wrapper finishes. A complete

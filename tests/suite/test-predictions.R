@@ -827,6 +827,11 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(stream(kind = 2), "invalid prediction source")
   expect_error(stream(slot = 1), "invalid prediction source")
   expect_error(stream(kind = 3, value = varints(0)), "invalid prediction level")
+  # Narrowing to unsigned before checking the level would alias 7919.
+  expect_error(
+    stream(kind = 3, value = varints(2^32 + 7919), result = 2 * (x == 7919)),
+    "invalid prediction level"
+  )
   expect_error(stream(kind = 5), "invalid prediction string source")
   expect_error(stream(kind = 6), "invalid prediction string source")
   expect_error(stream(result = 2 * x + 1), "was not restored as it was saved")
