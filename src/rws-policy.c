@@ -127,6 +127,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
     policy.try_tables = tables == NULL ? RWS_SAMPLE : strcmp(tables, "0") == 0 ? RWS_SKIP :
       strcmp(tables, "1") == 0 ? RWS_FULL : RWS_SAMPLE;
     policy.try_byte_model = enabled("RWS_BYTE_MODEL");
+    policy.try_coded_rows = policy.try_row_maps && enabled("RWS_CODED_ROWS");
   }
   /* The model takes the blocks of the writer's buffer, which are most of
      the text that a prefix is taken from and tried on. Whether a reader's

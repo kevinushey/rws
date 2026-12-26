@@ -511,8 +511,23 @@ typedef struct rws_row_map {
   size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
   unsigned later; /* writer only: see rws_map_is_paid() */
+  bool ordered; /* writer only: rows of the source in its order, each at most once */
+  /* writer only, of a selection that is coded: which limit its counts
+     have, and the kind and the age of the key whose values it follows
+     from, if any */
+  unsigned limit;
+  unsigned value;
+  size_t value_age;
   const SEXP* items; /* writer only, the columns of the table */
 } rws_row_map;
+
+/* The rows of a source that an earlier map had, a bit for each: what a
+   later selection of the rows of as long a source is coded from. Kept
+   only where RWS_VERSION_TABLES can be set. */
+typedef struct rws_row_selection {
+  uint8_t* bits;
+  size_t source_rows;
+} rws_row_selection;
 
 typedef struct rws_derived {
   rws_source keys[RWS_ROW_KEYS];
@@ -520,6 +535,7 @@ typedef struct rws_derived {
   unsigned kept;    /* all keys available for row maps */
   unsigned count;   /* prefix available to older predictors */
   rws_row_map map;
+  rws_row_selection selections[RWS_ROW_SELECTIONS]; /* newest first */
   rws_source mapped[RWS_MAPPED_KEYS]; /* columns written through a row map */
   size_t mapped_used;
   unsigned mapped_kept;
@@ -809,6 +825,7 @@ typedef struct rws_compression_policy {
   bool try_logarithms;
   bool try_row_maps;
   bool try_string_rows;
+  bool try_coded_rows; /* code the selection of a row map from what is known of the source's rows */
   bool try_selections;
   bool try_products;
   bool try_predictions;
@@ -1685,6 +1702,27 @@ size_t rws_planned_index_blocks(rws_writer* w);
 void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 
+/* How many of the limits there are that the counts of a coded selection
+   can have: see run_selection() in rws-contexts.c. */
+#define RWS_ROW_BIT_LIMITS 3
+size_t rws_row_bits_cost(
+  rws_writer* w,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit
+);
+const uint8_t* rws_code_row_bits(
+  rws_writer* w,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit,
+  size_t* size
+);
+
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
@@ -2397,6 +2435,15 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
+void rws_read_row_bits(
+  rws_reader* r,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit,
+  uint64_t coded
+);
 void rws_read_pins(rws_reader* r);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 

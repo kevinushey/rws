@@ -287,7 +287,9 @@ typedef struct rws_header {
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 /* Double columns replayed from earlier columns and named coefficients. */
 #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
-/* The columns of a table coded together: RWS_TABLE_MARKER. */
+/* The columns of a table coded together: RWS_TABLE_MARKER. Also the
+   selection of a row map coded from what the reader knows of each row of
+   the source: see rws-rows.c. */
 #define RWS_VERSION_TABLES RWS_FEATURE(62)
 /* Blocks coded by a model that lasts from one to the next:
    RWS_CODEC_MODEL and RWS_CODEC_LEARNED. */
@@ -887,6 +889,10 @@ enum {
 /* The most rows, or columns, of a matrix that a selection takes its
    lines from. */
 #define RWS_SELECTION_MAX_LINES 524288
+
+/* The selections that a later one of the rows of as long a source is
+   coded from: those of the row maps written last. */
+#define RWS_ROW_SELECTIONS 4
 
 /* Columns written through a row map have their own history, evicted
    oldest first, so they never push a row map's source out of the other. */

@@ -27,6 +27,8 @@ void rws_free_derived(rws_derived* cache)
   for (unsigned j = 0; j < cache->strings_kept; j++)
     free(cache->strings[j].copy);
   free(cache->map.index);
+  for (unsigned j = 0; j < RWS_ROW_SELECTIONS; j++)
+    free(cache->selections[j].bits);
   free(cache);
 }
 
