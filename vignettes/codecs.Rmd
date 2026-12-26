@@ -495,6 +495,11 @@ The row numbers `3, 1, 4` recover both `208, 310, 412` and
 columns. If the rows stay in their original order, a single bit
 per source row can say whether to keep it.
 
+**Character row maps** (`RWS_STRING_ROW_MAPS`) use the same row numbers
+for text. If the table also has each flight's airline, the numeric
+columns have already found rows `3, 1, 4`, and the airlines of the second
+table are those of the same rows in the first.
+
 ## What patterns do strings and records contain?
 
 ### Give repeated labels short names
@@ -722,6 +727,20 @@ again. It checks the result against a checksum of the original matrix.
 [Reading a file on another computer](https://kevinushey.github.io/rws/articles/compression.html#reading-a-file-on-another-computer)
 explains how rws recovers the same bits even when the two computers
 use different linear algebra libraries.
+
+**Model matrix lookups** (`RWS_QR_LOOKUPS`) shorten the inputs. A model
+can't multiply an airline by a number, so R gives each airline but the
+first a column of its own in the model matrix: 1 for that airline's
+flights and 0 for all others. The fit also keeps the airlines
+themselves, in a table of the variables it used. So rws writes that
+table first. For each column it then stores only which number stands
+for which airline, and the reader fills the column in.
+
+```
+airline          AA  B6  UA  B6
+column for B6     0   1   0   1      AA → 0, B6 → 1, UA → 0
+column for UA     0   0   1   0      AA → 0, B6 → 0, UA → 1
+```
 
 **Replayed fit vectors** (`RWS_FIT`) continue from there. With the
 matrix in hand, R computes two more results that have a value for each

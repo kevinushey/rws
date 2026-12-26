@@ -114,6 +114,12 @@ altrep_data1 <- function(x) {
   .Call(native_routines()$altrep_data1, x)
 }
 
+# The strings that R has made so far of the numbers behind 'x', which it
+# converts one at a time as they are asked for: NULL before the first.
+altrep_data2 <- function(x) {
+  .Call(native_routines()$altrep_data2, x)
+}
+
 # Whether 'x' is one of R's compact integer sequences that nothing has
 # expanded into memory yet.
 unexpanded_sequence <- function(x) {
@@ -214,16 +220,17 @@ fresh_state <- function(x) {
 
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
-# class sets element 100 of the doubles in 'env$value' to -1.
+# class sets element 100 of the doubles in 'env$value' to -1, or that of
+# strings to the first of them.
 changing_state <- function(env) {
   .Call(native_routines()$changing_state, env)
 }
 
-# An ALTREP vector that holds the doubles 'value', and sets element 100 of
-# them to 'to' when R's serialization writes it. Nothing that it writes is
-# an object that a reader hands to other code.
+# An ALTREP vector that holds the doubles or strings 'value', and sets
+# element 100 of them to 'to' when R's serialization writes it. Nothing that
+# it writes is an object that a reader hands to other code.
 changing_when_written <- function(value, to = -1) {
-  .Call(native_routines()$changing_when_written, value, as.double(to))
+  .Call(native_routines()$changing_when_written, value, as.vector(to, typeof(value)))
 }
 
 # An ALTREP vector that holds 'list', and puts 'value' in its position
@@ -480,7 +487,7 @@ feature_bits <- c(
   matrix_rows = 37L, matrix_column = 38L, wide = 39L, wide_rows = 40L, matrix_selections = 41L, qr = 42L,
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
   column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, products = 53L, digits = 54L, dates = 55L,
-  missing_terms = 56L, fit_corrections = 57L, logarithms = 58L
+  missing_terms = 56L, fit_corrections = 57L, string_rows = 58L, qr_lookups = 59L, logarithms = 60L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -948,14 +955,16 @@ written_bytes <- function(x, compress = FALSE) {
   readBin(file, "raw", file.size(file))
 }
 
-# The varints that 'values' are written as, one after another. The values
-# are below 2^21, which is three bytes.
+# The varints that 'values' are written as, one after another.
 varints <- function(values) {
-  bytes <- rbind(
-    values %% 128 + 128 * (values >= 128),
-    ifelse(values >= 128, values %/% 128 %% 128 + 128 * (values >= 16384), NA),
-    ifelse(values >= 16384, values %/% 16384, NA)
-  )
+  bytes <- NULL
+  repeat {
+    more <- values >= 128
+    bytes <- rbind(bytes, values %% 128 + 128 * more)
+    if (!any(more, na.rm = TRUE))
+      break
+    values <- ifelse(more, values %/% 128, NA)
+  }
 
   as.raw(bytes[!is.na(bytes)])
 }

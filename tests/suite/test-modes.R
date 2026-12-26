@@ -243,9 +243,9 @@ test_that("balanced converts only the keys that reach a trial", {
   noise <- replicate(6L, sample.int(5000L, n, TRUE), simplify = FALSE)
   expect_identical(stats(noise)[["predict_key_rows"]], 0)
 
-  # Even with payload reuse off, a mutable table cannot lend its columns.
+  # A data.table lends its columns too.
   table <- structure(noise, class = "data.table")
-  expect_identical(stats(table)[["predict_key_rows"]], length(noise) * as.double(n))
+  expect_identical(stats(table)[["predict_key_rows"]], 0)
 
   # Only the last key is useful. A second block can reuse its codes.
   id <- sample.int(20L, n, TRUE)
@@ -358,6 +358,7 @@ test_that("compact enables every size optimization by default", {
   clock <- function(m) m %/% 60L * 100L + m %% 60L
   noise <- runif(32768L)
   frame <- data.frame(id = key, value = noise)
+  named <- cbind(frame, name = state.name[key %% 50L + 1L], stringsAsFactors = FALSE)
   source("fixtures/values.R", local = TRUE)
   cases <- list(
     RWS_COLUMN_ORDER = fixture_column_order(),
@@ -387,6 +388,7 @@ test_that("compact enables every size optimization by default", {
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
     RWS_ROW_MAPS = list(frame, frame[-1L, ]),
+    RWS_STRING_ROW_MAPS = list(named, named[-1L, ]),
     RWS_HEX = hex_keys(5000L),
     RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
     RWS_STRING_DELTAS = list(sprintf("key-%d", 1:20000), sprintf("key-%d", 20000:1)),
@@ -399,6 +401,7 @@ test_that("compact enables every size optimization by default", {
     RWS_SHARED_DICTIONARIES = list(sample(rep(noise[1:4096], 4)), sample(rep(noise[1:4096], 4))),
     RWS_MATRIX_SELECTIONS = list(matrix(rev(noise), 128), matrix(rev(noise), 128)[1:100, ]),
     RWS_QR = qr(cbind(1, key[1:4096] %% 2L, key[1:4096] %% 97L, round(noise[1:4096], 2)))$qr,
+    RWS_QR_LOOKUPS = fixture_qr_lookups()$plain,
     RWS_FIT = fixture_fit()$plain,
     RWS_GLM = fixture_glm()$inverse,
     RWS_PRODUCTS = fixture_products()[c("counts", "loadings", "plain")],
@@ -414,7 +417,7 @@ test_that("compact enables every size optimization by default", {
   if (!replays_qr() || !own_blas())
     cases$RWS_QR <- NULL
   if (!replays_qr())
-    cases$RWS_FIT <- NULL
+    cases[c("RWS_QR_LOOKUPS", "RWS_FIT")] <- NULL
   if (!computes_glm())
     cases$RWS_GLM <- NULL
   if (!qr_roundings()[["twice"]])

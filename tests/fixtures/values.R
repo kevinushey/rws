@@ -174,6 +174,27 @@ fixture_row_maps <- function() {
   list(d, filtered, reversed, filtered$id, reversed$value)
 }
 
+# A table and three selections of its rows: with the map in a number
+# column, with it in a leading character column, whose own source is a
+# dictionary, and with rows in another order.
+fixture_string_rows <- function() {
+  id <- fixture_keys(1536L)
+  marked <- "caf\xe9"
+  Encoding(marked) <- "latin1"
+  few <- c("north", "south", NA, "", marked, enc2utf8(marked))
+  region <- few[id %% 6L + 1L]
+  code <- sprintf("%d of %s", (id * 7919L) %% 1000003L, c("a", "b", "c")[id %% 3L + 1L])
+  # after the codes, a reference to a region takes two bytes and pays for
+  # a dictionary
+  d <- data.frame(code = code, region = region, id = id, value = (id %% 193L) * 2^-10, stringsAsFactors = FALSE)
+  filtered <- d[-(300:310), c("id", "value", "region", "code")]
+  leading <- d[id %% 11L != 0L, c("region", "id", "value", "code")]
+  reversed <- d[1536:1, ]
+  attr(reversed$code, "note") <- reversed$code[1:2]
+  row.names(filtered) <- row.names(leading) <- row.names(reversed) <- NULL
+  list(d, filtered, leading, reversed, filtered$code, reversed$region)
+}
+
 # Thirty vectors and the table's two columns fill the 32 keys of the
 # row-map history. The selection's first column is new, and storing it
 # would evict the table's first column before the selection uses it.
@@ -615,6 +636,40 @@ fixture_fit_corrected <- function() {
     fit$residuals[c(30L, 400L)] <- c(NA, -0.5)
     fit
   })
+}
+
+# Fits whose model matrix is mostly looked up in the model frame, with the
+# elements of fixture_fit() that rws looks at and in the order that lm() has
+# them in:
+#
+#   plain     to strings, a factor and logicals, with treatment contrasts
+#   weighted  to a factor with a level that is in the first rows only and
+#             other contrasts, whose frame is a list ahead of the matrix
+fixture_qr_lookups <- function() {
+  n <- 1536L
+  keys <- fixture_keys(n)
+  marked <- "caf\xe9"
+  Encoding(marked) <- "latin1"
+  shop <- c("north", "south", "", marked, enc2utf8(marked))[keys %% 5L + 1L]
+  size <- factor(c("small", "medium", "large")[(keys %/% 5L) %% 3L + 1L], c("small", "medium", "large"))
+  open <- (keys %/% 15L) %% 4L == 0L
+  price <- (keys %% 997L) / 4
+  y <- (keys %% 4093L) / 16
+
+  x <- cbind(1, vapply(1:4, function(k) (keys %% 5L == k) + 0, numeric(n)), size == "medium", size == "large", open, price)
+  plain <- fixture_householder(unname(x), aux = TRUE)
+  effects <- fixture_reflect(y, plain, seq_len(ncol(x)))
+  frame <- data.frame(y = y, shop = shop, size = size, open = open, price = price, stringsAsFactors = FALSE)
+
+  rare <- factor(c(rep("once", 2L), c("a", "b", "c")[(keys %/% 7L) %% 3L + 1L][-(1:2)]))
+  contrasts <- cbind(c(0.5, -0.25, -0.25, 1), c(0, 0.75, -0.75, 1))[as.integer(rare), ]
+  weighted <- fixture_householder(cbind(1, price, contrasts) * fixture_sqrt((keys %% 7L + 1) / 4), aux = TRUE)
+
+  finish <- function(qr) structure(c(qr, list(pivot = seq_len(ncol(qr$qr)), rank = ncol(qr$qr))), class = "qr")
+  list(
+    plain = list(effects = effects, rank = ncol(x), qr = finish(plain), df.residual = n - ncol(x), model = frame),
+    weighted = list(model = list(y, rare), qr = finish(weighted))
+  )
 }
 
 # A fit as lm.fit() computes it, with its response, as for

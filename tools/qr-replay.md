@@ -52,9 +52,10 @@ no name, and no other part of the fit.
    [derived key](columns.md): a predictor that is no decimal is often a
    column of a data frame written before the fit. That is a millionth of
    each element, and for the small ones of 1, or of the column's largest
-   element if that is less. Only the rows below the first p are
-   compared, since no reader uses the others. Any other column is
-   written as it is.
+   element if that is less. Last come the
+   [polynomial contrasts](#polynomial-contrasts) of a factor in the model
+   frame. Only the rows below the first p are compared, since no reader
+   uses the others. Any other column is written as it is.
 3. If the first column is no decimal, each row may have a scale: the
    element that the first column's last step divided. Up to three
    doubles give the stored element. The columns after the first are then
@@ -142,6 +143,87 @@ matrix of a `glm()` fit a dictionary of its rows must also save more
 than the [vectors that only the replay gives](glm-vectors.md#what-the-writer-looks-for)
 would take.
 
+## Columns looked up in the model frame
+
+A column of the model matrix that stands for a factor has one value for
+each level, whatever the contrasts, and `fit$model` has the factor. Such
+a column is stored as those values
+([issue #694](https://github.com/kevinushey/rws/issues/694)): the reader
+numbers the different values of the factor in the order that it first
+has them, and gives each row the value of its number. An intercept is
+one too, of any factor. Set `RWS_QR_LOOKUPS=0` to write the columns as
+vectors. A file with such a column sets feature bit 59, and so does one
+with a fit that was put in order for it, below, and then had none.
+
+The writer finds the columns of the model matrix as above, and then
+compares each with every factor of the frame, the one that the last
+column was looked up in first. The names, the contrasts and the terms
+have no say. A factor is a column of the frame after the first, which is
+the response, that is a factor, strings or logicals, and has at most 256
+different values. A frame gives up to 32 of them.
+
+`lm()` and `glm()` put `model` behind `qr`, and a reader has to have the
+frame first. The writer therefore moves the matrix to right behind the
+frame. The vectors that are [replayed from it](fit-replay.md) or
+[computed from it](glm-vectors.md) follow the matrix, and all else keeps
+its order. That matters in two places. The call can hold the data, as it
+does after `do.call(lm, list(formula, data))`, and a frame that lost rows
+to missing values is then written as which rows of the data it has. And
+the `y` of a `glm()` fit has the numbers of the frame's response.
+
+A frame can also follow from the matrix. A `glm()` fit then keeps its
+order, and nothing is looked up:
+
+- if the frame has `(weights)`, which are nearly the scales of the
+  matrix over the weights of the fit;
+- if the fit has no `y` and its response is in doubles, which the
+  residuals give with the matrix;
+- if the rows of the matrix have at most four different ones for each
+  column, as with nothing but factors in the model. The row dictionary
+  of the matrix has their combinations then, for the scales and the
+  frame alike.
+
+What a reader has of a factor must be what the writer numbered. A factor
+that changes while the fit is written, as other code that a save runs can
+do, is looked up only if it still has what went out. Strings are left
+alone where the reader could get fewer different ones, which takes a
+string that is not ASCII and not marked with its encoding.
+
+### Polynomial contrasts
+
+R gives an ordered factor the contrasts of `contr.poly()`, whose numbers
+are no decimals, and Q R is not near enough to tell them to the bit: the
+mean of a level can be thousands of units in the last place off. But they
+follow from the number of levels alone. The writer computes them as R
+does ([issue #697](https://github.com/kevinushey/rws/issues/697)), with
+`dqrdc2` and `dqrqy`, the routines behind `qr()` and `qr.qy()`, and takes
+a column that is within a millionth of one of them to be that one. The
+replay then shows whether it is, as for any other column. The file has
+the numbers themselves, so a reader computes no contrasts.
+
+This takes a factor whose integers are all of those from 1 to the number
+of its levels, at least 2 and at most 95. `lm()` and `glm()` drop unused
+levels, so theirs are. The class does not matter: a factor that is not
+ordered can have these contrasts as well.
+
+The last bits depend on the BLAS and on the machine. So a fit that was
+made on one setup and is saved on another, after it was loaded from a
+file, can have contrasts that differ in them from those that the writer
+computes. The replay then gets too many rows wrong, and the column is
+written as it is. To be done with such a column early, the writer does
+not go on to move its scalars by a few units in the last place where more
+than half of the sampled rows are still wrong before that.
+
+What this leaves:
+
+- Other contrasts whose numbers are no decimals of up to six places, as
+  `contr.poly()` gives for scores that are not evenly spaced.
+- An ordered factor that comes first in a fit with few different weights.
+  Few different rows then tell the scalars, and the search for them can
+  end on others.
+- An interaction, unless it is a function of one of its factors.
+- `lm(..., model = FALSE)`, and a matrix that is saved by itself.
+
 ## Stream layout
 
 In place of the vector's length, the writer emits the varint
@@ -152,14 +234,21 @@ In place of the vector's length, the writer emits the varint
   feature bit 52 two more for the matrix of a `glm()` fit: 4 if a
   multiplier for each column follows the scales, and 8 if a reader
   keeps the scales ([glm-vectors.md](glm-vectors.md#stream-layout));
-- a byte for each column: 0 if it is written as it is, 1 if replayed;
+- a byte for each column: 0 if it is written as it is, 1 if replayed,
+  and under feature bit 59 also 2 if replayed from a column that is
+  looked up;
+- if any is looked up, the position of the model frame in the fit, and
+  for each that is, the column of the frame and the number of different
+  values in it, all as varints;
 - the first p rows, as p × p doubles in column order;
 - the scalars of each replayed column k, k of them;
+- for each column that is looked up, the double of each different value;
 - with scales, the scale of each row below the first p, as a vector is
   written: the count and the doubles, or a one-column row dictionary;
 - for each column in order, its doubles below the first p rows if it is
   written as it is. Otherwise all n doubles of that column of the model
-  matrix, the number of corrections, and the corrections;
+  matrix, unless it is looked up, the number of corrections, and the
+  corrections;
 - the XXH64 of the bytes of the whole matrix.
 
 The doubles are payloads for the numeric blocks. A column of the model
@@ -171,8 +260,20 @@ the prediction histories. The row scales can use a
 An independent dictionary of scales up to 512 KiB takes a slot just as
 a vector's dictionary does.
 
+The matrix is then `fit$qr$qr`, and the frame an element of the list two
+levels up from it, which the reader has open. Where the frame goes out
+ahead of the matrix anyway, that list is written as it would be without
+lookups. Otherwise it has its length as the varint `UINT64_MAX - 19`, the
+length, and a byte for each element with its place in the list, in the
+order that they are written. The marker of a
+[reordered data frame](contexts.md#choosing-a-column-order) moves one run
+of columns, and a fit can need more than one.
+
 The reader checks the shape before allocating, the flags, the column
-bytes, and that the corrections of a column are in rising rows. It runs
+bytes, and that the corrections of a column are in rising rows. It checks
+that a column to look up in is a vector of strings, integers or logicals
+with as many elements as the matrix has rows, and as many different ones
+as the stream says. It runs
 k steps on each element of column k, so it looks for an interrupt after
 each column. The limit of 256 columns bounds that work at what a fit
 with as many coefficients takes.
@@ -315,10 +416,11 @@ workspace. Times are the fastest of seven in-memory writes and reads.
 The other 21 workspaces came to the same bytes with both builds. Over
 all 28, compact mode went from 246,125,744 to 216,961,795 bytes, 11.8%
 less. Balanced mode, which did not try the replay
-by default then, wrote the same bytes as before for these seven. `diamonds` keeps
+by default then, wrote the same bytes as before for these seven. `diamonds` kept
 its row dictionary: its predictors are a logarithm and the contrasts of
 an ordered factor, which no vector in the workspace holds, so only the
-intercept would be replayed.
+intercept would have been replayed. The writer has computed
+[those contrasts](#polynomial-contrasts) since.
 
 The QR matrices alone, written by themselves:
 
@@ -510,6 +612,65 @@ hundred of the matrices of random fits with sorted factors and rare
 levels otherwise. The change wrote each of 10,478 of those as before,
 some computed with R's own BLAS, some with OpenBLAS and some in R
 arithmetic, which rounds each step twice.
+
+[Issue #694](https://github.com/kevinushey/rws/issues/694) had columns
+looked up in the model frame. The 29 workspaces with `RWS_QR_LOOKUPS=0`
+and without it, macOS arm64, R 4.6.1, the fastest of nine rounds in
+balanced mode and five in compact:
+
+| Workspace | Mode | Bytes | Saved | Save ms | Load ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `flights` | balanced | 4,155,155 → 3,887,790 | 6.4% | 285 → 228 | 55 → 50 |
+| | compact | 2,104,506 → 1,862,870 | 11.5% | 970 → 708 | 151 → 145 |
+| `flight_models` | balanced | 7,060,498 → 6,863,048 | 2.8% | 354 → 307 | 69 → 65 |
+| | compact | 4,794,568 → 4,622,884 | 3.6% | 1,073 → 852 | 174 → 168 |
+| `census_income` | balanced | 1,956,813 → 1,883,519 | 3.7% | 284 → 250 | 16 → 16 |
+| | compact | 1,687,751 → 1,617,313 | 4.2% | 424 → 369 | 22 → 22 |
+| `electricity` | balanced | 506,203 → 502,203 | 0.8% | 53 → 41 | 4.4 → 4.2 |
+| | compact | 380,261 → 377,886 | 0.6% | 101 → 75 | 7.8 → 7.7 |
+| `baseball` | balanced | 3,285,133 → 3,270,205 | 0.5% | 80 → 72 | 16 → 16 |
+| | compact | 2,475,390 → 2,463,549 | 0.5% | 481 → 457 | 85 → 85 |
+
+Saves are faster because a column that is looked up needs no trial of
+its own. `diamonds` grew by 18 bytes and 15, which is the order of a fit
+that then had nothing to look up. The other 23 came to the same bytes.
+
+Fits of random models tell more of the losses: `lm()` and `glm()` of 300
+to 15,000 rows with up to five terms from strings, factors, logicals,
+numbers and interactions, some with weights, offsets or missing values,
+written alone or beside their data. The numbers and the model frame of
+each of 2,238 came back to the bit in both modes. In all the files took
+5.7% less in either. In balanced mode 872 were smaller and 202 larger, 5 of them by
+over 1%; in compact mode 871 and 204, and 8. The largest share was 13% of
+a `glm()` fit, 4,994 bytes. What is lost is what the frame was
+predicted from while it came after the matrix, mostly through the
+linear predictors and the weights of a `glm()` fit.
+
+[Issue #697](https://github.com/kevinushey/rws/issues/697) had the
+contrasts of ordered factors looked up too. On the `diamonds` of ggplot2,
+whose `cut`, `color` and `clarity` are ordered, saved with their data in
+balanced mode, macOS arm64, R 4.6.1, the fastest of seven rounds:
+
+| Fit | Bytes | Save ms | Load ms |
+| --- | ---: | ---: | ---: |
+| `lm()`, `log(carat)` and the three | 1,507,292 → 500,845 | 70 → 32 | 3 → 4 |
+| `glm()`, binomial, `depth`, `table` and the three | 4,589,495 → 872,194 | 69 → 57 | 4 → 5 |
+| `lm()`, `log(carat)` and `cut` | 582,060 → 495,792 | 24 → 17 | 2 → 2 |
+
+The first adds 143,430 bytes to its data, and 142,528 with treatment
+contrasts. The same fits made with OpenBLAS and saved with R's own BLAS
+took the bytes that they did before, in 110, 89 and 30 ms instead of 70,
+69 and 26: the trial is made and lost. Made and saved with OpenBLAS, they
+had every column of a factor looked up. With Accelerate, 15 of the 18
+were in each of the first two, and the search did not find the scalars of
+the others.
+
+Of 480 saves of random `lm()` and `glm()` fits with one to three factors,
+three in four of them ordered, 339 were smaller and none larger, for 58%
+less in all. Of the 29 workspaces only `diamonds` changed. It went from
+9,164,949 to 9,078,689 bytes in balanced mode and from 6,650,697 to
+6,564,398 in compact, and its save from 219 to 212 ms and from 548 to
+535.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

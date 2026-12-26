@@ -1882,10 +1882,11 @@ static double integer_cost(rws_contexts* h, const SEXP* items, unsigned at, size
 /* For x, y, z where x - y is often z, compare writing y and z first
    and coding x - y given z. Charge nothing for z in the original order,
    where a difference predictor may already get it for free. Account for
-   losing x as a predictor of y and for predictors already available. */
-static bool difference_order(rws_writer* w, const SEXP* columns, unsigned at, size_t n)
+   losing x as a predictor of y and for predictors already available.
+   'data' has the vectors that hold the elements of 'columns'. */
+static bool difference_order(rws_writer* w, const SEXP* columns, const SEXP* data, unsigned at, size_t n)
 {
-  const SEXP* items = columns + at;
+  const SEXP* items = data + at;
   if (TYPEOF(items[0]) != INTSXP || TYPEOF(items[1]) != INTSXP ||
       (TYPEOF(items[2]) != INTSXP && TYPEOF(items[2]) != REALSXP))
     return false;
@@ -1902,7 +1903,7 @@ static bool difference_order(rws_writer* w, const SEXP* columns, unsigned at, si
       hits++;
   }
   /* Both y and z would precede x. A hit already requires x != y. */
-  if (hits < 32 || items[0] == items[2] || rws_column_is_reference(w, columns, at, items[0]))
+  if (hits < 32 || items[0] == items[2] || rws_column_is_reference(w, columns, at, columns[at]))
     return false;
 
   uint32_t* rows = rws_writer_scratch(w, 5 * SAMPLE_ROWS * sizeof(uint32_t));
@@ -1930,10 +1931,10 @@ static bool difference_order(rws_writer* w, const SEXP* columns, unsigned at, si
   if (!isfinite(after) || after < SAMPLE_ROWS / 2)
     return false;
   after += order_bits(h, differences, 4, key, n);
-  double first = integer_cost(h, columns, at, n, rows, values, key);
+  double first = integer_cost(h, data, at, n, rows, values, key);
   if (!isfinite(first) || after + SAMPLE_ROWS / 2 >= first)
     return false;
-  double second = integer_cost(h, columns, at, n, rows, other, key);
+  double second = integer_cost(h, data, at, n, rows, other, key);
   double given = order_bits(h, other, 4, values, n);
   given = fmin(given, order_bits(h, differences, 4, NULL, n));
   return second + after + SAMPLE_ROWS / 2 < first + fmin(second, given);
@@ -2015,21 +2016,28 @@ static unsigned distant_key(
   return 0;
 }
 
+/* For columns that all have plain elements, and no more of them than
+   RWS_ORDER_MAX_COLUMNS. */
 rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows)
 {
+  /* Asking a wrapper for its data can copy them: see rws_plain_elements(). */
+  SEXP data[RWS_ORDER_MAX_COLUMNS];
+  for (unsigned i = 0; i < columns; i++)
+    data[i] = rws_plain_elements(w, items[i]);
+
   if (w->policy.try_context_steps && w->histories.derive) {
     for (unsigned i = 0; i + 2 < columns; i++) {
-      if (difference_order(w, items, i, rows))
+      if (difference_order(w, items, data, i, rows))
         return (rws_column_order) { i, i + 1, i + 3 };
     }
   }
   if (columns > RWS_CONTEXT_KEYS + 1) {
     unsigned first = 0;
     for (unsigned i = 0; i < columns; i++) {
-      if (!changes_often(items[i], rows))
+      if (!changes_often(data[i], rows))
         continue;
       if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, first, items[i])) {
-        unsigned end = distant_key(w, items, columns, rows, first, i);
+        unsigned end = distant_key(w, data, columns, rows, first, i);
         if (end)
           return (rws_column_order) { first, i, end };
       }

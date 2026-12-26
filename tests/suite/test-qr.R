@@ -683,7 +683,8 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
 
 test_that("scalars are searched for only as far as a replay can beat a dictionary of the rows", {
   skip_if_not(replays_qr())
-  scope_envvars(compression_switches, RWS_GLM = 1)
+  # the order of the elements that lookups need is not the replay's
+  scope_envvars(compression_switches, RWS_GLM = 1, RWS_QR_LOOKUPS = 0)
   # A fit to a factor of many levels has few different rows, and a replay
   # has the first rows and the scalars to write, a number for each pair of
   # columns and more. The search took seconds for nothing (#676).

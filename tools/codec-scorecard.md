@@ -45,6 +45,7 @@ Disabling prediction includes group lookup. Disabling float32 includes
 its strides. Disabling derived columns includes missing terms, logarithms,
 scattered changes and context differences. Disabling contexts includes steps, differences
 and column reordering. Disabling records includes adjacent columns.
+Disabling QR replay includes model matrix lookups.
 These savings overlap and cannot be added.
 
 The common block pipeline, local string dictionaries, the outlier plan
@@ -92,19 +93,23 @@ its name to the first command. To repeat only some modes, add
 
 ## Measurements
 
-We measured the 29 [workspaces](workspaces.R) on 24 December 2026 with
-R 4.6.1 and bundled Zstandard on an Apple M4 Pro. Compact mode is as of
+We measured the 29 [workspaces](workspaces.R) on 24 December 2026 with R
+4.6.1 and bundled Zstandard on an Apple M4 Pro. Compact mode is as of
 `fd2acc1`, with five rounds per setting. Fast and balanced modes are
 from the change after it, which turned on `RWS_FIT` and `RWS_GLM` in
 balanced mode and `RWS_MATRIX_SELECTIONS` in fast mode, and left the
 files of compact mode as they were. Balanced has nine rounds. Both ran
 with three workspaces at a time. Fast has 25 rounds with one workspace
 at a time: with three, two sets of default saves differed at the 95th
-percentile by 2.84%, against a limit of 1%. All comparisons passed the
-round-trip checks. These measurements describe this build and machine.
-Treat results near a limit with care.
+percentile by 2.84%, against a limit of 1%. `STRING_ROW_MAPS` came later
+(#688) and was measured on its own against the other defaults, with nine
+rounds in balanced mode, five in compact mode and three workspaces at a
+time; the other rows do not include what it saves. `QR_LOOKUPS` (#694)
+was measured the same way after that. All comparisons
+passed the round-trip checks. These measurements describe this build and
+machine. Treat results near a limit with care.
 
-Of 73 trials, 64 passed the size test and 41 passed all four tests.
+Of 77 trials, 68 passed the size test and 45 passed all four tests.
 
 - The three switches turned on by that change pass in their new modes.
   Balanced files went from 190,953,988 to 179,186,506 bytes in all and
@@ -142,7 +147,7 @@ names every criterion missed.
 
 ### Balanced
 
-24 of 25 meet the size criterion and 14 pass all four.
+26 of 27 meet the size criterion and 16 pass all four.
 
 |Switch                |   Saved|Example                               | ms/MiB| Save p95|   Load|Result          |
 |:---------------------|-------:|:-------------------------------------|------:|--------:|------:|:---------------|
@@ -153,12 +158,14 @@ names every criterion missed.
 |`FIT`                 |    4.3%|electricity 49.01% (486,533 B)        |  -3.19|    2.81%| -1.71%|Pass            |
 |`DEDUP_PAYLOADS`      |   3.65%|microarray 34.64% (6,567,757 B)       |  -9.06|    1.23%| -1.02%|Pass            |
 |`TRANSPOSE`           |   3.54%|microarray 34.64% (6,567,632 B)       |  -2.58|    1.49%| -0.14%|Pass            |
+|`STRING_ROW_MAPS`     |   2.13%|flights 30.75% (1,846,291 B)          |  -6.19|    1.81%|  0.11%|Pass            |
 |`GLM`                 |   2.04%|census_income 25.28% (661,914 B)      | -13.92|    1.30%| -1.97%|Pass            |
 |`DECIMAL_PREDICTION`  |   1.53%|stock_returns 18.40% (2,646,104 B)    |   6.30|    2.73%|  0.99%|Pass            |
 |`FLOAT32`             |   1.44%|air_temperature 31.82% (2,371,976 B)  |  13.96|    1.70%| -0.57%|Pass            |
 |`STRING_DELTAS`       |   1.13%|bike_trips 19.49% (350,226 B)         | -16.01|    1.42%| -1.93%|Pass            |
 |`DIGITS`              |  0.441%|commutes 20.51% (340,171 B)           | -17.50|    1.48%| -0.41%|Pass            |
 |`FLOAT32_STRIDES`     |  0.398%|air_temperature 12.35% (716,246 B)    |  11.39|    2.85%| -0.37%|Pass            |
+|`QR_LOOKUPS`          |  0.323%|flights 6.43% (267,365 B)             |   -313|    1.39%| -1.20%|Pass            |
 |`TIMESTAMPS`          |   0.28%|bike_trips 25.80% (503,151 B)         |  13.73|    2.84%| -0.26%|Pass            |
 |`HEX`                 | 0.0678%|health_records 3.77% (121,630 B)      |  10.90|    1.55%| -0.10%|Pass            |
 |`DERIVED`             |   16.4%|air_temperature 81.47% (22,351,924 B) |   4.13|    7.68%| -2.94%|Fail save       |
@@ -175,7 +182,7 @@ names every criterion missed.
 
 ### Compact
 
-36 of 44 meet the size criterion and 26 pass all four.
+38 of 46 meet the size criterion and 28 pass all four.
 
 |Switch                |     Saved|Example                               | ms/MiB| Save p95|    Load|Result                |
 |:---------------------|---------:|:-------------------------------------|------:|--------:|-------:|:---------------------|
@@ -192,12 +199,14 @@ names every criterion missed.
 |`FLOAT32`             |     1.64%|air_temperature 29.75% (2,152,258 B)  |  36.87|    1.31%|   0.15%|Pass                  |
 |`STRING_DELTAS`       |     1.43%|bike_trips 25.72% (352,700 B)         | -14.12|    0.68%|  -0.26%|Pass                  |
 |`TEXT_PREFIX`         |    0.951%|github_events 15.16% (523,945 B)      |    107|    2.40%|   1.17%|Pass                  |
+|`STRING_ROW_MAPS`     |    0.906%|flights 21.09% (563,009 B)            |   -302|    1.42%|  -7.71%|Pass                  |
 |`DOMINANT`            |    0.858%|digits 7.54% (498,284 B)              |    123|    2.54%|  -3.35%|Pass                  |
 |`LINEAR`              |    0.768%|diamonds 10.04% (742,427 B)           |  91.21|    3.56%|  -2.19%|Pass                  |
 |`PALETTE`             |    0.693%|digits 12.71% (889,806 B)             |  68.27|    3.78%|  -0.80%|Pass                  |
 |`FLOAT32_STRIDES`     |    0.506%|air_temperature 12.35% (716,129 B)    |  11.51|    0.79%|  -0.17%|Pass                  |
 |`SHARED_DICTIONARIES` |    0.455%|health_survey 7.13% (183,280 B)       |  51.41|    0.86%|   0.02%|Pass                  |
 |`DIGITS`              |    0.389%|hospital_events 16.88% (38,807 B)     |   -159|    0.98%|   1.67%|Pass                  |
+|`QR_LOOKUPS`          |    0.357%|flights 11.48% (241,636 B)            | -1,268|    0.63%|  -0.75%|Pass                  |
 |`TIMESTAMPS`          |    0.336%|bike_trips 31.79% (474,814 B)         |   0.63|    0.85%|  -0.22%|Pass                  |
 |`RECORDS`             |    0.274%|covid 10.55% (335,535 B)              |  69.71|    1.43%|  -0.02%|Pass                  |
 |`ADJACENT`            |    0.238%|covid 10.55% (335,535 B)              |  84.30|    0.73%|  -0.03%|Pass                  |

@@ -21,7 +21,7 @@ mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks set bit
 25. Those that add or subtract two earlier columns set bit 26 as well, and
 those that divide them bit 27. A block with a fill for
 [missing terms](#missing-terms) sets bit 56, and one of
-[logarithms](#logarithms) bit 58. A derived block that names a column of a row
+[logarithms](#logarithms) bit 60. A derived block that names a column of a row
 map sets bit 30, an array that carries recycled tables sets bit 32, and a
 block that takes a key past its first 24 MiB sets bit 31. A column [coded by
 its differences](contexts.md#steps-and-differences) from an earlier one uses
@@ -361,7 +361,7 @@ logarithm: `x`, or `1 + x` for `log1p()`, has to be positive, and `x` finite
 and not subnormal. The format knows nothing of groups. Where returns were
 computed by group, the first row of each is predicted from the last row of
 the group before, and its `NA` costs the correction set aside for one. Both
-methods set bit 58.
+methods set bit 60.
 
 The writer looks for a key once for each vector of doubles, newest key first
 across the ordinary ones and those of row maps. It samples up to 64 values

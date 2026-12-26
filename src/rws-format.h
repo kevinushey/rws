@@ -271,9 +271,14 @@ typedef struct rws_header {
 #define RWS_VERSION_MISSING_TERMS RWS_FEATURE(56)
 /* Corrections of a vector that RWS_VERSION_FIT replays. */
 #define RWS_VERSION_FIT_CORRECTIONS RWS_FEATURE(57)
+/* Character vectors that are rows of an earlier one. */
+#define RWS_VERSION_STRING_ROWS RWS_FEATURE(58)
+/* Columns of the model matrix of a replayed QR matrix that are looked up in
+   the model frame of the fit, and lists written in any order. */
+#define RWS_VERSION_QR_LOOKUPS RWS_FEATURE(59)
 /* Derived blocks of the logarithms of an earlier column, or of their
    differences. */
-#define RWS_VERSION_LOGARITHMS RWS_FEATURE(58)
+#define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -291,7 +296,8 @@ typedef struct rws_header {
   RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
-  RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_LOGARITHMS \
+  RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -447,6 +453,11 @@ enum {
  * stream (rws-rows.c), and so does PRODUCT, which multiplies an earlier
  * matrix by another (rws-product.c).
  *
+ * ROW_MAP in place of an RWS_STR length selects elements of an earlier
+ * character vector instead. Its slot is one in the history of those, and
+ * the map is the one that numeric columns use. The strings all have ids,
+ * and take no others.
+ *
  * CONTEXT replaces a logical, integer or double vector's length or the
  * row count of RWS_STR_DICT. The rows, distinct count, model, contexts,
  * optional derived key and coded size precede the distinct values in
@@ -469,6 +480,11 @@ enum {
    three zero-based bytes: first, middle and last, with first < middle
    <= last. Write middle through last before first through middle - 1. */
 #define RWS_COLUMN_ORDER_MARKER (UINT64_MAX - 12)
+
+/* In place of a list length, followed by the length (at most 256) and a
+   byte for each element: its zero-based position, in the order that the
+   elements are written in. */
+#define RWS_LIST_ORDER_MARKER (UINT64_MAX - 19)
 
 /* In place of a STR length, an unshared INT item without attributes.
    Seconds since 1970-01-01 00:00:00, days of exactly 86400 seconds.
@@ -816,6 +832,16 @@ enum {
    oldest first, so they never push a row map's source out of the other. */
 #define RWS_MAPPED_KEYS 32
 #define RWS_MAPPED_BUDGET (24u * 1024 * 1024)
+
+/* The character vectors that a row map can select from: every one of
+   RWS_KEY_MIN_ROWS to RWS_ROW_MAX_ROWS elements that is not a reference
+   and not written through a row map itself. Each enters once its elements
+   are complete and before its attributes, and the oldest leave first, until
+   no more than this many are left with no more than this many elements.
+   Nothing pins them, so a table with more character columns than keys would
+   lose every one: each that misses its source evicts that of the next. */
+#define RWS_STRING_KEYS 128
+#define RWS_STRING_KEY_ROWS (6u * 1024 * 1024)
 
 /* Both sides derive the mask slots from ordinary literals in stream order.
    The row limits are inclusive. */

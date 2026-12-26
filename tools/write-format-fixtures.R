@@ -102,6 +102,7 @@ rws_write(fixture_runs(), path("runs"), "compact")
 rws_write(fixture_changes(), path("changes"), "balanced")
 rws_write(fixture_row_maps(), path("row-maps"), "compact")
 rws_write(fixture_row_pins(), path("row-pins"), "compact")
+rws_write(fixture_string_rows(), path("string-rows"), "compact")
 rws_write(fixture_decimals(), path("decimals"), "compact")
 rws_write(fixture_decimal_prediction(), path("decimal-prediction"), "balanced")
 rws_write(fixture_ordered(), path("ordered"), "compact")
@@ -166,6 +167,7 @@ for (name in c("effects", "residuals")) {
 }
 
 rws_write(fixture_fit_corrected(), path("fit-corrections"), "compact")
+rws_write(fixture_qr_lookups(), path("qr-lookups"), "compact")
 
 # So does a product as this platform's %*% leaves it.
 native <- fixture_product_native()

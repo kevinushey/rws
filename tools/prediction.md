@@ -95,8 +95,7 @@ The writer samples eligible numeric columns directly. It builds the
 16-bit keys when a lookup or difference passes its sample, or before
 a callback can change the original bytes. Eviction can therefore
 discard an unused column without converting it. The writer copies
-dictionary indices from the reusable block buffer immediately and
-also converts columns inside a `data.table` immediately.
+dictionary indices from the reusable block buffer immediately.
 
 The reader leaves an eligible numeric column in the vector it read it
 into, which it holds meanwhile. It builds the 16-bit keys when a block

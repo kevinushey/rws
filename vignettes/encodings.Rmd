@@ -86,10 +86,11 @@ never switches to full hashes. The last column gives the header bits set by each
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
 | Missing terms | — | yes | yes | `RWS_MISSING_TERMS` | 25, 56 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
-| Logarithms | — | sampled | sampled | `RWS_LOG` | 25, 30, 31, 58 |
+| Logarithms | — | sampled | sampled | `RWS_LOG` | 25, 30, 31, 60 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
+| Character row maps | — | yes | yes | `RWS_STRING_ROW_MAPS` | 58 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
 | Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | Column order | — | — | sampled | `RWS_COLUMN_ORDER` | 49 |
@@ -117,6 +118,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
 | Wide matrices | — | opt-in | yes | `RWS_MATRIX_ROWS` | 39, 40 |
 | Replayed QR matrices | — | yes | yes | `RWS_QR` | 42 |
+| Model matrix lookups | — | yes | yes | `RWS_QR_LOOKUPS` | 59 |
 | Replayed fit vectors | — | yes | yes | `RWS_FIT` | 49, 51, 57 |
 | Computed vectors of glm fits | — | yes | yes | `RWS_GLM` | 49, 52 |
 
@@ -131,6 +133,8 @@ A few switches depend on others.
   the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
   blocks of under two bits per element, which balanced mode otherwise
   skips.
+- `RWS_ROW_MAPS=0` also turns off character row maps, which use the rows
+  that the numeric columns of a table found.
 - `RWS_SHARED_DICTIONARIES=0` disables just sharing. Setting it to `1`
   keeps the one-column eligibility checks and the sample of 32 distinct
   values used to estimate overlap.
@@ -138,13 +142,15 @@ A few switches depend on others.
 - Computed vectors of glm fits take the linear predictors and the
   weights from a replayed QR matrix, so `RWS_QR=0` leaves those two as
   they are. The fitted values and the residuals need the list of the
-  fit in another order, which `RWS_GLM=0` keeps as it is.
-  `RWS_COLUMN_ORDER=0` is for the columns of data frames, and does not.
+  fit in another order. `RWS_COLUMN_ORDER=0` is for the columns of data
+  frames, and does not turn that off.
 - `RWS_CONTEXTS=0` also turns off column steps, differences and
   reordering. Trying steps and differences in balanced mode takes
   `RWS_CONTEXTS=1`. Only compact mode tries reordering the columns of a
-  data frame. The elements of a fit are reordered by `RWS_FIT` and
-  `RWS_GLM` alone.
+  data frame. The elements of a fit are reordered by `RWS_FIT`,
+  `RWS_GLM` and `RWS_QR_LOOKUPS` alone.
+- Model matrix lookups are for the columns of a replayed QR matrix, so
+  `RWS_QR=0` turns them off too.
 - `RWS_DERIVED=0` disables differences, missing terms, logarithms and
   scattered changes. `RWS_MISSING_TERMS=0` disables just missing terms
   and `RWS_LOG=0` just logarithms.
@@ -402,6 +408,8 @@ flight tables of issue
 [#272](https://github.com/kevinushey/rws/issues/272), row maps took the
 file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 ([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md)).
+**Character row maps** let character columns use the rows that the
+numeric columns of the same table found, at a few bytes for each column.
 
 **Column contexts** code a column of a data frame from what the columns
 before it, and the row before, make likely: a unit that usually follows
@@ -434,8 +442,10 @@ together in a wide table. The reader puts each column in its original
 position as it goes. Set `RWS_COLUMN_ORDER=0` to keep the input order
 on disk. That is the order of the columns of a data frame. Replayed fit
 vectors and computed vectors of glm fits write the elements of a fit in
-another order with the same marker, whatever these two settings are,
-and `RWS_FIT=0` and `RWS_GLM=0` keep the fit in its own order.
+another order with the same marker, whatever these two settings are.
+Model matrix lookups do so with a marker that gives the place of every
+element. `RWS_FIT=0`, `RWS_GLM=0` and `RWS_QR_LOOKUPS=0` together keep
+the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
@@ -444,7 +454,9 @@ selections share. A column counts no more than 24 MiB against either of
 the last two, but keeps up to 64 MiB of itself for what follows from
 it. A file that uses more than a column's first 24 MiB sets bit 31.
 Derived columns can also use another 24 MiB of columns written through
-row maps.
+row maps. Character row maps have a history of their own, of up to 128
+character vectors of 1,024 to 524,288 elements, and of 6 million (6 Mi)
+elements together.
 
 The histories of derived columns and row maps leave the columns where
 they are, on both sides. The writer copies those in its history only
@@ -612,6 +624,15 @@ a checksum of the original and stops with an error on a mismatch.
 Finding the multipliers can take many times as long as the original
 factorization. Interrupting the save ends the search
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md)).
+
+**Model matrix lookups** replace the columns of the model matrix that
+stand for a factor. The model frame of the fit has the factor itself, so
+the writer puts the frame ahead of the QR matrix, and each such column
+is stored as one number for each level of the factor. Text and logical
+predictors count as factors, and any contrasts will do whose numbers the
+writer can recover. Those that R gives an ordered factor it computes
+itself, as `contr.poly()` does
+([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md#columns-looked-up-in-the-model-frame)).
 
 **Replayed fit vectors** store the `effects` and the `residuals` of an
 `lm()` fit as a scalar for each step of the computation that R made

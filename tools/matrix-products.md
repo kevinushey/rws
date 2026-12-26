@@ -55,8 +55,7 @@ because the sign and payload of a computed `NaN` are the processor's.
 ## What the writer looks for
 
 The matrix is a double vector with two dimensions, at least 1,024 rows
-and from two to 4,096 columns, outside a `data.table`. The writer
-looks for three things.
+and from two to 4,096 columns. The writer looks for three things.
 
 - **The source** is an earlier integer or double matrix with as many
   rows, in the [history of row maps](row-maps.md#history-and-memory) and

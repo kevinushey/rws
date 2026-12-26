@@ -13,7 +13,7 @@ For a data frame with 2 to 256 columns, match vectors without dimensions to
 full-precision numeric snapshots by name and type. Try the pair of
 source and target lengths with the most matches, at least two.
 The source must have 1,024 to 524,288 rows. A target may have the
-same number of rows or fewer, down to 1,024. Skip data.table objects.
+same number of rows or fewer, down to 1,024.
 A column that is one of R's wrappers counts as the vector inside it,
 on either side, when the wrapper records nothing about that vector
 (neither sortedness nor the absence of missing values) and the vector
@@ -49,6 +49,71 @@ histories except that of [column contexts](contexts.md#the-history-of-keys).
 When derived columns are on, it also enters a history of its own that
 [derived blocks](columns.md) and
 [coded differences](contexts.md#steps-and-differences) use.
+
+## Character columns
+
+A character column can use the map that the numeric columns of its table
+found ([#688](https://github.com/kevinushey/rws/issues/688)), which sets
+feature bit 58. It takes no part in finding one, so a table without a map
+costs no search, and a table with fewer than two matching numeric columns
+gets none. Set `RWS_STRING_ROW_MAPS=0` to skip this; `RWS_ROW_MAPS=0`
+skips it too.
+
+The source is the newest character vector of that column's name with as
+many elements as the map's source has rows. R keeps one string for each
+spelling and encoding, so comparing pointers compares both. The column is
+a marker, a slot and a mode in place of its length, exactly as a numeric
+one, and the map itself if it is the first column to use it. A leading
+character column writes the map if a numeric column still to come would
+have paid for it, or if its own strings take more than the map.
+
+Character vectors have a history and slots of their own. Each one of
+1,024 to 524,288 elements enters it once its elements are complete and
+before its attributes, whatever encoding it took, except one that is
+itself written through a map. It keeps the newest 128, of at most 6 Mi
+elements together, and evicts the oldest first, whatever a selection
+still needs: it has no pins. A table whose character columns do not all fit
+therefore loses all of them, as each that misses its source is written in
+full and evicts the source of the next.
+
+Both sides borrow the vectors as they do numeric ones, and before other
+code can run copy their pointers, at most 48 MiB. The strings themselves
+need no copy, since both sides hold every string of a stream to its end. A
+vector whose strings went out with a callback in between is no source: it
+only takes its slot, as does one that is not a column.
+
+Once a character column has written the map, a cheap numeric column after
+it is a reference too, where it would have been a literal next to an unpaid
+map. That is smaller, but the literal would have been a newer source. When
+a third table is a selection of the second, and at least two columns of the
+second were literals, the newest sources of its columns can then be in the
+orders of two tables, and the search above finds neither. It happens among
+numeric columns alone as well. In 9,872 writes of random tables, with
+cells edited in three selections of ten, 3,804 used a character row map.
+Those took 13.0% fewer bytes together, and 90 of them took more, by up to
+12%. No workspace of [workspaces.R](workspaces.R) grew.
+
+The seven that changed, in bytes and milliseconds, as the fastest of seven
+runs of [compare-builds.R](compare-builds.R) on Apple silicon with R 4.6.1:
+
+| Workspace | Mode | Bytes off | Bytes on | Save off / on | Load off / on |
+| --- | --- | ---: | ---: | ---: | ---: |
+| flights | balanced | 6,001,271 | 4,154,984 | 295 / 286 | 53 / 63 |
+| flights | compact | 2,667,525 | 2,104,521 | 1,058 / 998 | 217 / 147 |
+| flight_models | balanced | 8,824,191 | 7,057,978 | 365 / 356 | 69 / 66 |
+| flight_models | compact | 5,386,618 | 4,792,042 | 1,197 / 1,110 | 240 / 177 |
+| bike_trips | balanced | 1,444,450 | 1,313,793 | 40 / 39 | 18 / 15 |
+| bike_trips | compact | 1,016,329 | 946,522 | 128 / 106 | 31 / 26 |
+| clinical_trial | balanced | 2,316,364 | 2,274,967 | 94 / 93 | 45 / 46 |
+| clinical_trial | compact | 735,486 | 707,268 | 607 / 577 | 101 / 100 |
+| baseball | balanced | 3,303,019 | 3,285,417 | 82 / 82 | 16 / 17 |
+| baseball | compact | 2,493,029 | 2,475,427 | 514 / 516 | 91 / 90 |
+| storm_tracks | balanced | 614,391 | 609,128 | 10 / 10 | 5 / 5 |
+| storm_tracks | compact | 592,415 | 588,400 | 35 / 35 | 8 / 9 |
+| hospital_events | balanced | 560,406 | 552,674 | 45 / 44 | 26 / 27 |
+
+The slower load of flights in balanced mode is R's garbage collector: with
+a collection before each load, it took 52 ms before and 50 ms after.
 
 ## Order of a workspace
 

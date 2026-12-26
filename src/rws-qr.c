@@ -40,19 +40,23 @@
  *
  *   rows and columns, as varints
  *   a flags byte: RWS_QR_FUSED, RWS_QR_SCALED
- *   a byte per column: RWS_QR_RAW or RWS_QR_REPLAYED
+ *   a byte per column: RWS_QR_RAW, RWS_QR_REPLAYED or RWS_QR_LOOKED_UP
+ *   if any is RWS_QR_LOOKED_UP, the position of the model frame as a varint
+ *     and, for each that is, two varints: which column of the frame it is
+ *     looked up in, and how many different values that has
  *   the first p rows, as p * p doubles in column order
  *   the scalars of each replayed column k, k of them, as doubles
+ *   for each column that is looked up, a double for each of those values
  *   with RWS_QR_SCALED, the scale of each row below the first p: n - p
  *     doubles after their count, or as a row dictionary of one column
  *     after RWS_MATRIX_MARKER, as a vector's are
  *   with RWS_QR_PRODUCT, a multiplier for each column, as doubles
  *   for each column in order,
  *     if it is raw, its n - p doubles below the first p rows;
- *     otherwise the n doubles of that column of the model matrix, a
- *     varint count of corrections and, for each, the varint distance in
- *     rows from the one before it (from row p for the first) and the 8
- *     bytes of the element
+ *     otherwise the n doubles of that column of the model matrix, unless
+ *     it is looked up, a varint count of corrections and, for each, the
+ *     varint distance in rows from the one before it (from row p for the
+ *     first) and the 8 bytes of the element
  *   the XXH64 of the bytes of the whole matrix, with seed 0
  *
  * The doubles are payloads for the numeric block codecs, each starting a
@@ -62,6 +66,16 @@
  * length are: a model's predictors are often columns of a data frame
  * written before it. Only the whole matrix enters the prediction
  * histories. A dictionary of scales can take a shared dictionary slot.
+ *
+ * A column that is looked up is replayed like any other. The matrix is then
+ * an element of a list, fit$qr, that is an element of another, the fit. The
+ * position of the model frame is one in the fit, which a reader has the
+ * frame of by then. A column of the model matrix that stands for a factor,
+ * whatever its contrasts, has one value for each of the factor's levels, and
+ * so has any other that is a function of a column of the frame. The column
+ * that it is looked up in is a vector of n strings, integers or logicals.
+ * Its different values are numbered in the order that it first has them.
+ * Both need RWS_VERSION_QR_LOOKUPS.
  *
  * A reader multiplies the rows of a replayed column below the first p by
  * their scales, if there are any, runs the steps above against the columns
@@ -91,6 +105,7 @@
 
 #define RWS_QR_RAW 0
 #define RWS_QR_REPLAYED 1
+#define RWS_QR_LOOKED_UP 2
 
 #define RWS_QR_FUSED 0x01
 #define RWS_QR_SCALED 0x02
@@ -101,6 +116,44 @@
 static bool valid_shape(uint64_t rows, uint64_t columns)
 {
   return columns >= 1 && columns <= RWS_QR_MAX_COLUMNS && rows > columns;
+}
+
+/* ---- columns of the model matrix that are looked up ---- */
+
+size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
+{
+  /* at most a quarter full */
+  enum { BITS = 10, SLOTS = 1 << BITS };
+  uint64_t keys[SLOTS] = { 0 };
+  uint8_t numbers[SLOTS];
+  size_t count = 0;
+
+  /* R has one string of each spelling and encoding. No key is zero. */
+  const SEXP* strings = TYPEOF(x) == STRSXP ? STRING_PTR_RO(x) : NULL;
+  const int* integers = TYPEOF(x) == STRSXP ? NULL : DATAPTR_RO(x);
+  for (size_t i = 0; i < n; i++) {
+    uint64_t key = strings != NULL ? (uint64_t) (uintptr_t) strings[i] :
+                                     UINT64_C(1) << 32 | (uint32_t) integers[i];
+    size_t slot = (size_t) (key * UINT64_C(0x9E3779B97F4A7C15) >> (64 - BITS));
+    while (keys[slot] != key && keys[slot] != 0)
+      slot = (slot + 1) & (SLOTS - 1);
+
+    if (keys[slot] == 0) {
+      if (count == RWS_QR_LEVELS)
+        return 0;
+      keys[slot] = key;
+      numbers[slot] = (uint8_t) count++;
+    }
+    codes[i] = numbers[slot];
+  }
+  return count;
+}
+
+/* The column that has the value in 'table' of each element's code. */
+static void look_up(double* restrict x, const uint8_t* restrict codes, size_t n, const double* restrict table)
+{
+  for (size_t i = 0; i < n; i++)
+    x[i] = table[codes[i]];
 }
 
 /* ---- the steps, as both sides run them ---- */
@@ -1065,6 +1118,29 @@ static void read_doubles(rws_reader* r, double* out, size_t n)
   rws_get_bytes(r, out, n * 8);
 }
 
+/* The element at 'at' of the list that holds the one being read. */
+static SEXP enclosing_element(rws_reader* r, uint64_t at)
+{
+  const rws_filling* holder = r->filling != NULL ? r->filling->previous : NULL;
+  if (holder == NULL || at >= (uint64_t) XLENGTH(holder->list))
+    rws_corrupt("invalid QR matrix model frame");
+
+  SEXP element = VECTOR_ELT(holder->list, (R_xlen_t) at);
+  if (TYPEOF(element) != VECSXP)
+    rws_corrupt("invalid QR matrix model frame");
+  return element;
+}
+
+/* rws_code_vector() of a column of 'frame', which has to have 'n' elements. */
+static size_t read_codes(SEXP frame, uint64_t column, size_t n, uint8_t* codes)
+{
+  SEXP x = column < (uint64_t) XLENGTH(frame) ? VECTOR_ELT(frame, (R_xlen_t) column) : R_NilValue;
+  bool usable = TYPEOF(x) == STRSXP || TYPEOF(x) == INTSXP || TYPEOF(x) == LGLSXP;
+  if (!usable || ALTREP(x) || (size_t) XLENGTH(x) != n)
+    rws_corrupt("invalid QR matrix lookup");
+  return rws_code_vector(x, n, codes);
+}
+
 void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 {
   size_t p = n / rows;
@@ -1078,12 +1154,32 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
   uint8_t kinds[RWS_QR_MAX_COLUMNS];
   rws_get_bytes(r, kinds, p);
-  size_t n_scalars = 0;
+  size_t n_scalars = 0, n_lookups = 0, n_values = 0;
+  uint8_t last_kind = r->block_versions & RWS_VERSION_QR_LOOKUPS ? RWS_QR_LOOKED_UP : RWS_QR_REPLAYED;
   for (size_t k = 0; k < p; k++) {
-    if (kinds[k] != RWS_QR_RAW && kinds[k] != RWS_QR_REPLAYED)
+    if (kinds[k] > last_kind)
       rws_corrupt("invalid QR matrix column");
-    if (kinds[k] == RWS_QR_REPLAYED)
+    if (kinds[k] != RWS_QR_RAW)
       n_scalars += k;
+    n_lookups += kinds[k] == RWS_QR_LOOKED_UP;
+  }
+
+  /* what is looked up in the model frame: which of its columns, and the
+     number of different values */
+  SEXP frame = R_NilValue;
+  uint64_t sources[RWS_QR_MAX_COLUMNS];
+  uint16_t levels[RWS_QR_MAX_COLUMNS];
+  if (n_lookups > 0)
+    frame = enclosing_element(r, rws_get_varint(r));
+  for (size_t k = 0; k < p; k++) {
+    if (kinds[k] != RWS_QR_LOOKED_UP)
+      continue;
+    sources[k] = rws_get_varint(r);
+    uint64_t count = rws_get_varint(r);
+    if (count == 0 || count > RWS_QR_LEVELS)
+      rws_corrupt("invalid QR matrix lookup");
+    levels[k] = (uint16_t) count;
+    n_values += (size_t) count;
   }
 
   bool fused = flags & RWS_QR_FUSED;
@@ -1091,11 +1187,14 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   SEXP top_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (p * p)));
   SEXP scalars_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_scalars));
   SEXP scale_ = PROTECT(Rf_allocVector(REALSXP, flags & RWS_QR_SCALED ? (R_xlen_t) below : 0));
+  SEXP values_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_values));
+  SEXP codes_ = PROTECT(Rf_allocVector(RAWSXP, n_lookups > 0 ? (R_xlen_t) rows : 0));
   const double* top = REAL(top_);
   const double* scalars = REAL(scalars_);
   const double* scale = REAL(scale_);
   rws_get_bytes(r, REAL(top_), p * p * 8);
   rws_get_bytes(r, REAL(scalars_), n_scalars * 8);
+  rws_get_bytes(r, REAL(values_), n_values * 8);
   if (flags & RWS_QR_SCALED)
     read_doubles(r, REAL(scale_), below);
 
@@ -1113,6 +1212,9 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     }
   }
 
+  const double* values = REAL(values_);
+  uint64_t coded = UINT64_MAX; /* the column of the frame that 'codes_' is of */
+  size_t distinct = 0;         /* and how many different values it has */
   for (size_t k = 0; k < p; k++) {
     double* column = data + k * rows;
     double* a = column + p;
@@ -1124,7 +1226,19 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       continue;
     }
 
-    rws_get_bytes(r, column, rows * 8);
+    if (kinds[k] == RWS_QR_LOOKED_UP) {
+      if (coded != sources[k]) {
+        distinct = read_codes(frame, sources[k], rows, RAW(codes_));
+        coded = sources[k];
+        r->unpolled += rows;
+      }
+      if (distinct != levels[k])
+        rws_corrupt("invalid QR matrix lookup");
+      look_up(column, RAW(codes_), rows, values);
+      values += levels[k];
+    } else {
+      rws_get_bytes(r, column, rows * 8);
+    }
 
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
@@ -1161,7 +1275,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     r->unpolled += k * below + (product != NULL ? rows : 0);
     rws_reader_poll(r);
   }
-  UNPROTECT(3);
+  UNPROTECT(5);
 
   uint64_t expected;
   rws_get_bytes(r, &expected, sizeof(expected));
@@ -1206,6 +1320,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
    steps, and the fits measured (tools/qr-replay.md) spend up to 24. */
 #define SETTLE_WORK 64
 
+/* What a column that is looked up takes besides its values: which column of
+   the model frame that is in, and how many there are. */
+#define LOOKUP_SIZE 3
+
 /* A shorter matrix has too little below its first p rows to pay for them
    and for the scalars. */
 #define MIN_ROWS 1024
@@ -1241,11 +1359,13 @@ typedef struct qr_plan {
                          from product + k * columns, once the trial has wanted them */
   double* scale;      /* if scaled, per row: about right for the first p, which only
                          model_column() divides by, and exact below them */
+  double* values;     /* RWS_QR_LEVELS per column: what each code stands for in one that is looked up */
+  uint8_t* source;    /* per column: which of the factors of rws_model it is looked up in */
 } qr_plan;
 
 static size_t plan_size(size_t rows, size_t columns)
 {
-  return sizeof(qr_plan) + (columns * (2 + 2 * columns) + rows) * sizeof(double) + 2 * columns;
+  return sizeof(qr_plan) + (columns * (2 + 2 * columns + RWS_QR_LEVELS) + rows) * sizeof(double) + 3 * columns;
 }
 
 static qr_plan* plan_at(void* space, size_t rows, size_t columns)
@@ -1258,8 +1378,10 @@ static qr_plan* plan_at(void* space, size_t rows, size_t columns)
   plan->scalars = plan->reciprocal + columns;
   plan->product = plan->scalars + columns * columns;
   plan->scale = plan->product + columns * columns;
-  plan->kinds = (uint8_t*) (plan->scale + rows);
+  plan->values = plan->scale + rows;
+  plan->kinds = (uint8_t*) (plan->values + columns * RWS_QR_LEVELS);
   plan->matched = plan->kinds + columns;
+  plan->source = plan->matched + columns;
   return plan;
 }
 
@@ -1594,6 +1716,7 @@ typedef struct qr_work {
 
   rws_writer* w;
   rws_prediction matrix; /* what predicts the matrix as a vector */
+  const rws_model* model; /* what its columns can be looked up in, or NULL */
 
   double* product;      /* rows: a column of the model matrix */
   double* a;            /* below: a replayed column; in a trial every row, for pinned_scalars() first */
@@ -1604,6 +1727,13 @@ typedef struct qr_work {
   double* low;          /* below: the least scale of each row */
   double* high;         /* below: the greatest */
   int32_t* votes;       /* below: columns that the greatest suits better, less those the least does */
+
+  /* polynomial contrasts, for each factor of 'model': see find_polynomial() */
+  bool computed[RWS_QR_FACTORS];       /* whether 'polynomials' has them yet */
+  double* polynomials[RWS_QR_FACTORS];
+  double* fitting;      /* see polynomial_contrasts() */
+  bool contrast;        /* whether the column at hand was taken for one */
+  unsigned last_factor; /* see find_lookup() */
 
   /* what pinned_scalars() keeps from column to column, for each way of
      rounding a step: [0] rounds twice, [1] once */
@@ -1714,11 +1844,36 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->settled = carve(base, &used, settle * columns, sizeof(double));
   work->state = carve(base, &used, settle, sizeof(double));
   work->target = carve(base, &used, settle, sizeof(double));
+  size_t most = 0;
+  for (unsigned j = 0; work->model != NULL && j < work->model->count; j++) {
+    size_t levels = work->model->polynomial[j] ? work->model->levels[j] : 0;
+    work->polynomials[j] = carve(base, &used, levels * levels, sizeof(double));
+    most = levels > most ? levels : most;
+  }
+  work->fitting = carve(base, &used, 2 * most * (most + 2), sizeof(double));
   work->sample = carve(base, &used, sample, sizeof(size_t));
   work->squares.at = carve(base, &used, columns, sizeof(size_t));
   work->settle = carve(base, &used, settle, sizeof(size_t));
   work->votes = carve(base, &used, below, sizeof(int32_t));
   return used;
+}
+
+/* The factors that a reader has when it reads the matrix that is being
+   written, if they have as many rows and it is where that reader takes it
+   to be from them: see enclosing_element(). It has none while the frame is
+   still going out, as in one of its attributes. A matrix that is looked up
+   can take the same few bytes however long it is. */
+static const rws_model* model_factors(const rws_writer* w, size_t rows, size_t columns)
+{
+  const rws_model* model = w->model;
+  const rws_filling* holder = w->filling;
+  if (model == NULL || model->count == 0 || model->sending || w->handed_over || model->rows != rows)
+    return NULL;
+  if (!rws_can_expand(w, (uint64_t) rows * columns * sizeof(double)))
+    return NULL;
+  if (holder == NULL || holder->list != model->qr || holder->previous != model->filling)
+    return NULL;
+  return model;
 }
 
 static void work_at(
@@ -1736,6 +1891,7 @@ static void work_at(
   work->below = rows - columns;
   work->w = w;
   work->matrix = *matrix;
+  work->model = model_factors(w, rows, columns);
   work->qr = qr;
   work->lower = qr + columns;
   exact_loops(true, &work->fused);
@@ -2233,6 +2389,12 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
   if (fewest == 0 || k == 0)
     return fewest;
 
+  /* Most of the rows are wrong for a contrast that was computed elsewhere,
+     whose last bits are others. No scalars make up for that, and looking
+     for them takes longer than all of the above. */
+  if (work->contrast && fewest > n / 2)
+    return fewest;
+
   settle(work, k, reciprocal, loops, t);
   return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
 }
@@ -2304,6 +2466,204 @@ static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const dou
   return snap(x, p, work->below) || rws_derived_near(&work->w->histories, work->rows, p, x, x);
 }
 
+static const uint8_t* factor_codes(const qr_work* work, unsigned j)
+{
+  return work->w->model_codes + work->model->codes + j * rws_factor_size(work->rows);
+}
+
+/* Whether each code of factor 'j' has one value in 'x', the first p rows
+   aside, and those values. One that only the first p rows have takes the
+   first of theirs. */
+static bool is_lookup(const qr_work* work, unsigned j, const double* x, double* values)
+{
+  const uint8_t* codes = factor_codes(work, j);
+  size_t p = work->columns, rows = work->rows, left = work->model->levels[j];
+  bool seen[RWS_QR_LEVELS] = { false };
+  size_t i = p;
+  for (; i < rows && left > 0; i++) {
+    if (!seen[codes[i]]) {
+      seen[codes[i]] = true;
+      values[codes[i]] = x[i];
+      left--;
+    } else if (!same_double(values[codes[i]], x[i])) {
+      return false;
+    }
+  }
+
+  while (i < rows) {
+    size_t end = rows - i < 256 ? rows : i + 256;
+    bool differs = false;
+    for (; i < end; i++)
+      differs |= !same_double(values[codes[i]], x[i]);
+    if (differs)
+      return false;
+  }
+
+  for (i = 0; i < p && left > 0; i++) {
+    if (!seen[codes[i]]) {
+      seen[codes[i]] = true;
+      values[codes[i]] = x[i];
+      left--;
+    }
+  }
+  return true;
+}
+
+/* Column k of the model matrix is in 'product': look for a factor that it
+   is a function of, and return what that makes the column. The first p
+   rows then take the values of the others, which is what they were: see
+   snap(). The columns of a factor follow one another, so the last one that
+   had a column is tried first. */
+static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
+{
+  unsigned count = work->model == NULL ? 0 : work->model->count;
+  double* values = plan->values + k * RWS_QR_LEVELS;
+  for (unsigned i = 0; i < count; i++) {
+    unsigned j = (work->last_factor + i) % count;
+    if (!is_lookup(work, j, work->product, values))
+      continue;
+
+    look_up(work->product, factor_codes(work, j), work->columns, values);
+    plan->source[k] = (uint8_t) j;
+    work->last_factor = j;
+    return RWS_QR_LOOKED_UP;
+  }
+  return RWS_QR_REPLAYED;
+}
+
+/* What R's sum() gives for the squares of 'n' doubles. It adds in a long
+   double, which on x86-64 has 11 bits more than a double, unless a compiler
+   makes them the same: twice the bits then stand in for them. */
+static double sum_of_squares(const double* x, size_t n)
+{
+#if LDBL_MANT_DIG == DBL_MANT_DIG && defined(_M_X64)
+  double sum = 0, lost = 0;
+  for (size_t i = 0; i < n; i++) {
+    double square = x[i] * x[i], next = sum + square, added = next - sum;
+    lost += (sum - (next - added)) + (square - added);
+    sum = next;
+  }
+  return sum + lost;
+#else
+  long double sum = 0;
+  for (size_t i = 0; i < n; i++) {
+    /* R squares first, and rounds that */
+    volatile double square = x[i] * x[i];
+    sum += square;
+  }
+  return (double) sum;
+#endif
+}
+
+/*
+ * The contrasts that R's contr.poly() gives a factor of 'n' levels, bit for
+ * bit: element i + j * n of 'out' is that of level i + 1 and degree j. It
+ * takes the powers of the centered scores, 1 to n, for the columns of a
+ * matrix, and makes them orthogonal and of length 1 with qr() and qr.qy().
+ * Those call the same two routines of R's, and those its BLAS, so the last
+ * bits are the session's own. 'space' is 2 n (n + 2) doubles.
+ */
+static void polynomial_contrasts(size_t n, double* out, double* space)
+{
+  int size = (int) n, rank = 0, pivot[RWS_POLY_LEVELS];
+  double tolerance = 1e-7;
+  double* qr = space;
+  double* diagonal = qr + n * n;
+  double* aux = diagonal + n * n;
+  double* unused = aux + n;
+
+  double middle = (double) (n + 1) / 2;
+  for (size_t j = 0; j < n; j++) {
+    pivot[j] = (int) j + 1;
+    for (size_t i = 0; i < n; i++) {
+      double score = (double) (i + 1) - middle;
+      qr[i + j * n] = j == 2 ? score * score : R_pow(score, (double) j);
+    }
+  }
+  dqrdc2_(qr, &size, &size, &size, &tolerance, &rank, aux, pivot, unused);
+
+  for (size_t j = 0; j < n; j++) {
+    for (size_t i = 0; i < n; i++)
+      diagonal[i + j * n] = i == j ? qr[i + j * n] : 0;
+  }
+  dqrqy_(qr, &size, &rank, aux, diagonal, &size, out);
+
+  for (size_t j = 0; j < n; j++) {
+    double length = sqrt(sum_of_squares(out + j * n, n));
+    for (size_t i = 0; i < n; i++)
+      out[i + j * n] /= length;
+  }
+}
+
+/*
+ * What Q R gives for column k of the model matrix is in 'product', and
+ * model_column() does not know the column: look for a factor of which it is
+ * near a polynomial contrast, as R has by default for ordered factors. The
+ * column is then taken to be that contrast, and is looked up. One that was
+ * computed elsewhere can differ in its last bits, which the replay shows.
+ */
+static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
+{
+  unsigned count = work->model == NULL ? 0 : work->model->count;
+  double* values = plan->values + k * RWS_QR_LEVELS;
+  for (unsigned i = 0; i < count; i++) {
+    unsigned j = (work->last_factor + i) % count;
+    if (!work->model->polynomial[j])
+      continue;
+
+    size_t levels = work->model->levels[j];
+    if (!work->computed[j]) {
+      polynomial_contrasts(levels, work->polynomials[j], work->fitting);
+      work->computed[j] = true;
+    }
+
+    const uint8_t* codes = factor_codes(work, j);
+    const uint8_t* integers = codes + work->rows;
+    for (size_t degree = 1; degree < levels; degree++) {
+      for (size_t code = 0; code < levels; code++)
+        values[code] = work->polynomials[j][integers[code] - 1 + degree * levels];
+
+      /* they are of length 1 */
+      size_t row = work->columns;
+      while (row < work->rows && fabs(work->product[row] - values[codes[row]]) <= SNAP_RELATIVE)
+        row++;
+      if (row < work->rows)
+        continue;
+
+      look_up(work->product, codes, work->rows, values);
+      plan->source[k] = (uint8_t) j;
+      work->last_factor = j;
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Column k of the model matrix in 'product', as model_column() has it or
+   find_polynomial(), and what that makes the column: RWS_QR_RAW if neither
+   knows it. */
+static uint8_t known_column(qr_work* work, qr_plan* plan, size_t k, const double* scale)
+{
+  work->contrast = false;
+  if (model_column(work, plan, k, scale))
+    return find_lookup(work, plan, k);
+
+  work->contrast = find_polynomial(work, plan, k);
+  return work->contrast ? RWS_QR_LOOKED_UP : RWS_QR_RAW;
+}
+
+/* model_column() of a column that the trial replayed, as it left it. */
+static void planned_column(qr_work* work, const qr_plan* plan, size_t k, const double* scale, const double* values)
+{
+  if (plan->kinds[k] == RWS_QR_LOOKED_UP)
+    look_up(work->product, factor_codes(work, plan->source[k]), work->rows, values);
+  /* As the trial found it, from the same bytes and with the same
+     arithmetic: no R code runs before the literal ends, which is the
+     only thing that could change either. See begin_literal(). */
+  else if (!model_column(work, plan, k, scale))
+    rws_error("rws: internal error: a QR matrix changed while it was written");
+}
+
 /* A column of the model matrix is written as a vector of its length is:
    whatever predicts the blocks of one predicts its blocks. */
 static void predict_column(qr_work* work)
@@ -2316,8 +2676,17 @@ static void predict_column(qr_work* work)
   p->derived_rows = work->matrix.derived_rows ? work->rows : 0;
 }
 
-static size_t column_cost(qr_work* work)
+/* What the column of the model matrix in 'product', which is column k,
+   takes: its values, if it is looked up, or its blocks. */
+static size_t column_cost(qr_work* work, const qr_plan* plan, size_t k, uint8_t kind)
 {
+  if (kind == RWS_QR_LOOKED_UP) {
+    size_t size = work->model->levels[plan->source[k]] * sizeof(double);
+    const double* values = plan->values + k * RWS_QR_LEVELS;
+    size_t packed = rws_matrix_cost(work->w, (const uint8_t*) values, size, 8);
+    return LOOKUP_SIZE + (packed < size ? packed : size);
+  }
+
   predict_column(work);
   size_t size = rws_matrix_cost(work->w, (const uint8_t*) work->product, work->rows * 8, 8);
   memset(&work->w->prediction, 0, sizeof(work->w->prediction));
@@ -2417,8 +2786,8 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
     return false;
 
   for (size_t k = 1; k < work->columns && k < LEADING_COLUMNS; k++) {
-    bool plain = model_column(work, plan, k, NULL);
-    bool scaled = model_column(work, plan, k, work->low);
+    bool plain = known_column(work, plan, k, NULL) != RWS_QR_RAW;
+    bool scaled = known_column(work, plan, k, work->low) != RWS_QR_RAW;
     if (plain != scaled)
       return scaled;
   }
@@ -2521,7 +2890,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         return SIZE_MAX;
 
       replays[k] = SIZE_MAX;
-      if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
+      uint8_t kind = plan->reciprocal[k] == 0 ? RWS_QR_RAW : known_column(work, plan, k, scale);
+      if (kind == RWS_QR_RAW)
         continue;
 
       const double* x = work->product + columns;
@@ -2549,12 +2919,12 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         continue;
 
       settled = scale == NULL && !fails && !other_fails && misses != SIZE_MAX && other_misses != SIZE_MAX;
-      replays[k] = k * sizeof(double) + (scale == NULL ? column_cost(work) : 0);
+      replays[k] = k * sizeof(double) + (scale == NULL ? column_cost(work, plan, k, kind) : 0);
       if (fails)
         continue;
 
       if (scale != NULL) {
-        plan->kinds[k] = RWS_QR_REPLAYED;
+        plan->kinds[k] = kind;
         replayed++;
         replay_plan(plan, work, k, work->high, work->other);
         replay_plan(plan, work, k, work->low, work->a);
@@ -2568,7 +2938,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       if (wrong > below / CORRECTION_SHARE)
         continue;
 
-      plan->kinds[k] = RWS_QR_REPLAYED;
+      plan->kinds[k] = kind;
       plan->matched[k] = wrong == 0;
       replayed++;
       size += replays[k];
@@ -2596,13 +2966,14 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
     }
 
     for (size_t k = 0; k < columns; k++) {
-      if (plan->kinds[k] != RWS_QR_REPLAYED)
+      if (plan->kinds[k] == RWS_QR_RAW)
         continue;
       if (interrupted(work))
         return SIZE_MAX;
 
       size_t wrong = SIZE_MAX;
-      if (model_column(work, plan, k, scales))
+      plan->kinds[k] = known_column(work, plan, k, scales);
+      if (plan->kinds[k] != RWS_QR_RAW)
         wrong = replay_plan(plan, work, k, scales, work->a);
       if (wrong > below / CORRECTION_SHARE) {
         plan->kinds[k] = RWS_QR_RAW;
@@ -2610,7 +2981,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         continue;
       }
       plan->matched[k] = wrong == 0;
-      size += k * sizeof(double) + column_cost(work) + corrections_size(work->a, work->lower + k * rows, below);
+      size += k * sizeof(double) + column_cost(work, plan, k, plan->kinds[k]) + corrections_size(work->a, work->lower + k * rows, below);
     }
   }
   return replayed > 0 && size <= rival ? size : SIZE_MAX;
@@ -2638,7 +3009,7 @@ static size_t unreplayed_size(rws_writer* w, const qr_plan* plan, const double* 
     const double* data = plan->scale + columns;
     if (k < columns)
       data = qr + k * rows + columns;
-    if (k < columns ? plan->kinds[k] == RWS_QR_REPLAYED : !plan->scaled)
+    if (k < columns ? plan->kinds[k] != RWS_QR_RAW : !plan->scaled)
       continue;
 
     size_t left = limit == SIZE_MAX ? SIZE_MAX : limit - size - 1;
@@ -2653,10 +3024,15 @@ static size_t unreplayed_size(rws_writer* w, const qr_plan* plan, const double* 
   return size < limit ? size : SIZE_MAX;
 }
 
+bool rws_qr_fits(size_t rows, size_t columns)
+{
+  return valid_shape(rows, columns) && columns >= 2 && rows - columns >= MIN_ROWS;
+}
+
 bool rws_begin_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 {
   size_t columns = n / rows;
-  if (!valid_shape(rows, columns) || columns < 2 || rows - columns < MIN_ROWS)
+  if (!rws_qr_fits(rows, columns))
     return false;
 
   /* The plan and the working space take under 64 bytes a row and 64 MiB
@@ -2736,7 +3112,7 @@ size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_
      that lost to them has their cost. */
   size_t unreplayed = plan->scaled;
   for (size_t k = 0; k < columns; k++)
-    unreplayed += plan->kinds[k] != RWS_QR_REPLAYED;
+    unreplayed += plan->kinds[k] == RWS_QR_RAW;
   size_t most = *cost > 0 ? SIZE_MAX : known + unreplayed * most_unreplayed(rows - columns);
   size_t literal = *cost > 0 ? *cost : rws_payload_cost(w, (const uint8_t*) qr, n * 8, 8, most);
 
@@ -2781,7 +3157,7 @@ static bool gives_product(
     return false;
 
   for (size_t k = 0; k < columns; k++) {
-    if (plan->kinds[k] != RWS_QR_REPLAYED && multipliers[k] != 0)
+    if (plan->kinds[k] == RWS_QR_RAW && multipliers[k] != 0)
       return false;
   }
   return true;
@@ -2819,10 +3195,49 @@ bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
       rws_writer_poll(w);
       return true;
     }
-    if (plan->kinds[k] == RWS_QR_REPLAYED && model_column(&work, plan, k, scale))
-      loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
+    if (plan->kinds[k] == RWS_QR_RAW)
+      continue;
+    planned_column(&work, plan, k, scale, plan->values + k * RWS_QR_LEVELS);
+    loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
   }
   return true;
+}
+
+/* Where a reader looks up the columns that the plan has as such. */
+static void put_lookups(rws_writer* w, const qr_plan* plan)
+{
+  bool any = false;
+  for (size_t k = 0; k < plan->columns; k++) {
+    if (plan->kinds[k] != RWS_QR_LOOKED_UP)
+      continue;
+
+    if (!any)
+      rws_put_varint(w, w->model->at);
+    any = true;
+    unsigned j = plan->source[k];
+    rws_put_varint(w, w->model->columns[j]);
+    rws_put_varint(w, w->model->levels[j]);
+    if (w->stats != NULL)
+      w->stats->values[RWS_STAT_qr_lookups]++;
+  }
+  if (any)
+    w->versions |= RWS_VERSION_QR_LOOKUPS;
+}
+
+/* Move the values of the columns that are looked up next to one another, and
+   return how many there are. */
+static size_t gather_values(qr_plan* plan, const rws_model* model)
+{
+  size_t count = 0;
+  for (size_t k = 0; k < plan->columns; k++) {
+    if (plan->kinds[k] != RWS_QR_LOOKED_UP)
+      continue;
+
+    size_t levels = model->levels[plan->source[k]];
+    memmove(plan->values + count, plan->values + k * RWS_QR_LEVELS, levels * sizeof(double));
+    count += levels;
+  }
+  return count;
 }
 
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
@@ -2846,6 +3261,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   rws_put_varint(w, columns);
   rws_put_u8(w, flags);
   rws_put_bytes(w, plan->kinds, columns);
+  put_lookups(w, plan);
   rws_category(w, RWS_STAT_numeric);
 
   /* Only the matrix enters the prediction histories. The scales use
@@ -2860,12 +3276,13 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     memcpy(work.square + k * columns, qr + k * rows, columns * sizeof(double));
   put_doubles(w, work.square, columns * columns);
   for (size_t k = 0; k < columns; k++) {
-    if (plan->kinds[k] == RWS_QR_REPLAYED) {
+    if (plan->kinds[k] != RWS_QR_RAW) {
       memcpy(work.square + n_scalars, plan->scalars + k * columns, k * sizeof(double));
       n_scalars += k;
     }
   }
   put_doubles(w, work.square, n_scalars);
+  put_doubles(w, plan->values, gather_values(plan, w->model));
 
   if (scale != NULL) {
     size_t unmeasured = 0;
@@ -2893,6 +3310,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   }
   step_loops loops = plan->fused ? work.fused : work.separate;
 
+  const double* values = plan->values;
   for (size_t k = 0; k < columns; k++) {
     const double* stored = work.lower + k * rows;
     if (plan->kinds[k] == RWS_QR_RAW) {
@@ -2900,14 +3318,14 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
       continue;
     }
 
-    /* As the trial found it, from the same bytes and with the same
-       arithmetic: no R code runs before the literal ends, which is the
-       only thing that could change either. See begin_literal(). */
-    if (!model_column(&work, plan, k, scale))
-      rws_error("rws: internal error: a QR matrix changed while it was written");
-    predict_column(&work);
-    put_doubles(w, work.product, rows);
-    memset(&w->prediction, 0, sizeof(w->prediction));
+    planned_column(&work, plan, k, scale, values);
+    if (plan->kinds[k] == RWS_QR_LOOKED_UP) {
+      values += work.model->levels[plan->source[k]];
+    } else {
+      predict_column(&work);
+      put_doubles(w, work.product, rows);
+      memset(&w->prediction, 0, sizeof(w->prediction));
+    }
     if (product)
       loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
 

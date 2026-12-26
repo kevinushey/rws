@@ -346,6 +346,15 @@ inputs$model <- c(
   list(y = response)
 )
 
+# A fit with its model frame, whose factors its model matrix has as
+# indicators. The frame's terms are left out.
+set.seed(694)
+region <- sample(state.name[1:20], 50000, replace = TRUE)
+inputs$factors <- c(
+  unclass(lm(response ~ price + group + region))[c("effects", "rank", "qr", "df.residual")],
+  list(model = data.frame(response, price, group, region, stringsAsFactors = FALSE))
+)
+
 # What a fit of glm() to those predictors keeps for each observation,
 # with what the four vectors follow from. Its family and its terms are
 # closures and environments, which are left out.
@@ -377,6 +386,16 @@ storage.mode(inputs$wide) <- "integer"
 set.seed(272)
 table <- data.frame(id = sample(1e5), a = rnorm(1e5), b = rnorm(1e5), c = rnorm(1e5))
 inputs$selection <- list(table, table[order(table$id), ])
+
+set.seed(688)
+table <- data.frame(
+  id = sample(1e5),
+  amount = round(rexp(1e5, 0.01), 2),
+  city = sample(state.name, 1e5, TRUE),
+  account = replicate(1e4, paste(sample(LETTERS, 6, TRUE), collapse = ""))[sample(1e4, 1e5, TRUE)],
+  stringsAsFactors = FALSE
+)
+inputs$customers <- list(table, table[sort(sample(1e5, 8e4)), ])
 
 set.seed(460)
 x <- matrix(rnorm(2e5), nrow = 2000)
@@ -594,9 +613,11 @@ cases <- list(
   case("shared numeric dictionaries", "compact", "prices", "RWS_SHARED_DICTIONARIES"),
   case("wide matrices", "compact", "wide", "RWS_MATRIX_ROWS"),
   case("replayed QR matrix", "compact", "fit", "RWS_QR"),
+  case("model matrix lookups", "compact", "factors", "RWS_QR_LOOKUPS"),
   case("replayed fit vectors", "compact", "model", "RWS_FIT"),
   case("computed vectors of glm fits", "compact", "glm", "RWS_GLM"),
   case("row maps", "compact", "selection", "RWS_ROW_MAPS"),
+  case("character row maps", "compact", "customers", "RWS_STRING_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("matrix products", "compact", "scores", "RWS_PRODUCTS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),

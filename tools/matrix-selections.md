@@ -16,7 +16,7 @@ one vector, so it needs neither.
 ## Finding a selection
 
 The matrix is an integer or double vector of at least 1,024 elements
-with two dimensions of at least two each, outside a `data.table`. Its
+with two dimensions of at least two each. Its
 source is an earlier literal of that kind and type in the
 [history of row maps](row-maps.md#history-and-memory), kept whole: with
 the same number of columns and at least as many rows, or the same

@@ -274,6 +274,20 @@ test_that("restores row selections and independent columns", {
   }
 })
 
+test_that("restores character columns by the rows of their table", {
+  header <- fixture_header(fixture_path("string-rows"))
+  expect_true(has_feature(header, "string_rows"))
+  expect_true(has_feature(header, "dictionaries"))
+  expected <- fixture_string_rows()
+  for (out in read_fixture("string-rows")) {
+    expect_identical(out, expected)
+    for (i in 1:4)
+      expect_identical(Encoding(out[[i]]$region), Encoding(expected[[i]]$region))
+    expect_true(same_object(out[[2]]$code, out[[5]]))
+    expect_true(same_object(out[[4]]$region, out[[6]]))
+  }
+})
+
 test_that("pins the sources of a selection in a full history", {
   header <- fixture_header(fixture_path("row-pins"))
   expect_true(has_feature(header, "row_maps"))
@@ -601,6 +615,19 @@ expect_fit_fixture <- function(out, expected, near) {
   expect_identical(names(out$native), names(near))
   expect_identical(out$native[rest], near[rest])
 }
+
+test_that("columns of a model matrix are looked up in the model frame of its fit", {
+  header <- fixture_header(fixture_path("qr-lookups"))
+  expect_true(has_feature(header, "qr"))
+  expect_true(has_feature(header, "qr_lookups"))
+  skip_if_not(qr_roundings()[["twice"]])
+
+  expected <- fixture_qr_lookups()
+  for (out in read_fixture("qr-lookups")) {
+    expect_true(identical(out, expected, num.eq = FALSE, single.NA = FALSE))
+    expect_identical(Encoding(out$plain$model$shop), Encoding(expected$plain$model$shop))
+  }
+})
 
 test_that("replayed fit vectors require exact arithmetic", {
   skip_if(replays_qr())
