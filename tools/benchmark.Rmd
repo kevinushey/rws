@@ -735,7 +735,14 @@ corpus_encodings |>
   ) |>
   ggplot(aes(workspace, encoding, fill = share)) +
   geom_tile(colour = "white") +
-  geom_text(aes(label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1))), size = 2.5) +
+  geom_text(
+    aes(
+      label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1)),
+      colour = if_else(share > 0.6 * max(share, na.rm = TRUE), "white", "black")
+    ),
+    size = 2.5
+  ) +
+  scale_colour_identity() +
   facet_grid(rows = vars(mode), scales = "free_y", space = "free_y") +
   scale_fill_gradient2(labels = scales::label_percent(), na.value = "grey95") +
   labs(x = NULL, y = NULL, fill = "Saved") +

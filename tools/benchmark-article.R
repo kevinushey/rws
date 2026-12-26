@@ -28,14 +28,16 @@ local({
     stop("The number of iterations must be a positive integer.", call. = FALSE)
 
   sys.source("tools/packages.R", envir = environment())
-  install_missing("rmarkdown")
+  install_missing(c("ragg", "rmarkdown"))
 
   # The report finds its helpers by paths relative to tools/.
   scratch <- tempfile("rws-article-")
   dir.create(scratch)
   knitted <- rmarkdown::render(
     "tools/benchmark.Rmd",
-    output_format = "html_document",
+    # Every refresh commits the figures again. As PNG they take three times
+    # the space, most of it for the labels of the encoding plot.
+    output_format = rmarkdown::html_document(dev = "ragg_webp"),
     output_dir = scratch,
     intermediates_dir = scratch,
     knit_root_dir = normalizePath("tools"),
@@ -50,7 +52,7 @@ local({
   body <- lines[-seq_len(which(lines == "---")[[2]])]
 
   # not benchmark_files, where pkgdown puts the figures of chunks it runs
-  figures <- list.files(scratch, "[.]png$", recursive = TRUE, full.names = TRUE)
+  figures <- list.files(scratch, "[.]webp$", recursive = TRUE, full.names = TRUE)
   body <- gsub('(<img src=")[^"]*/', "\\1benchmark-figures/", body)
   linked <- regmatches(body, regexpr('(?<=<img src="benchmark-figures/)[^"]+', body, perl = TRUE))
   stopifnot(
@@ -72,7 +74,7 @@ local({
 
   figure_dir <- "vignettes/articles/benchmark-figures"
   dir.create(figure_dir, recursive = TRUE, showWarnings = FALSE)
-  unlink(list.files(figure_dir, "[.]png$", full.names = TRUE))
+  unlink(list.files(figure_dir, full.names = TRUE))
   stopifnot(file.copy(figures, figure_dir))
   writeLines(enc2utf8(article), "vignettes/articles/benchmark.Rmd", useBytes = TRUE)
   message("Wrote vignettes/articles/benchmark.Rmd and ", length(figures), " figures.")

@@ -69,7 +69,7 @@ delay_plot <- ggplot(train, aes(dep_delay, arr_delay)) +
 delay_plot
 ```
 
-<img src="benchmark-figures/delay-plot-1.png" alt="Heat map of arrival delay against departure delay, with a dashed line where the two are equal." width="672" />
+<img src="benchmark-figures/delay-plot-1.webp" alt="Heat map of arrival delay against departure delay, with a dashed line where the two are equal." width="672" />
 
 Flights made up a median of 8 minutes. The boxplots
 show how this varies by carrier, with outliers hidden for readability.
@@ -84,7 +84,7 @@ carrier_plot <- ggplot(train, aes(gain, fct_reorder(carrier, gain))) +
 carrier_plot
 ```
 
-<img src="benchmark-figures/carrier-plot-1.png" alt="Box plots of the minutes made up between departure and arrival, one per carrier." width="672" />
+<img src="benchmark-figures/carrier-plot-1.webp" alt="Box plots of the minutes made up between departure and arrival, one per carrier." width="672" />
 
 ## Fit two regressions
 
@@ -565,7 +565,7 @@ results |>
   labs(x = "Median elapsed time (s)", y = NULL)
 ```
 
-<img src="benchmark-figures/plot-time-1.png" alt="Bar charts of the median save time and load time of each file." width="672" />
+<img src="benchmark-figures/plot-time-1.webp" alt="Bar charts of the median save time and load time of each file." width="672" />
 
 ## File size
 
@@ -577,7 +577,7 @@ ggplot(results, aes(size, fct_rev(fct_inorder(file)))) +
   labs(x = "File size", y = NULL)
 ```
 
-<img src="benchmark-figures/plot-size-1.png" alt="Bar chart of the size of each file." width="672" />
+<img src="benchmark-figures/plot-size-1.webp" alt="Bar chart of the size of each file." width="672" />
 
 ## Peak memory
 
@@ -596,7 +596,7 @@ results |>
   labs(x = "Peak memory", y = NULL)
 ```
 
-<img src="benchmark-figures/plot-memory-1.png" alt="Bar charts of the peak memory of saving and loading each file." width="672" />
+<img src="benchmark-figures/plot-memory-1.webp" alt="Bar charts of the peak memory of saving and loading each file." width="672" />
 
 ## Time vs. size
 
@@ -617,7 +617,7 @@ ggplot(results, aes(save, size)) +
   )
 ```
 
-<img src="benchmark-figures/plot-tradeoff-1.png" alt="Scatter plot of file size against median save time, with a labelled point for each file." width="672" />
+<img src="benchmark-figures/plot-tradeoff-1.webp" alt="Scatter plot of file size against median save time, with a labelled point for each file." width="672" />
 
 # Other workspaces
 
@@ -1038,14 +1038,21 @@ corpus_encodings |>
   ) |>
   ggplot(aes(workspace, encoding, fill = share)) +
   geom_tile(colour = "white") +
-  geom_text(aes(label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1))), size = 2.5) +
+  geom_text(
+    aes(
+      label = if_else(is.na(share), "", scales::percent(share, accuracy = 0.1)),
+      colour = if_else(share > 0.6 * max(share, na.rm = TRUE), "white", "black")
+    ),
+    size = 2.5
+  ) +
+  scale_colour_identity() +
   facet_grid(rows = vars(mode), scales = "free_y", space = "free_y") +
   scale_fill_gradient2(labels = scales::label_percent(), na.value = "grey95") +
   labs(x = NULL, y = NULL, fill = "Saved") +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 
-<img src="benchmark-figures/encoding-plot-1.png" alt="Heat maps, one per compression mode, of the share of the file each encoding saved on each workspace." width="1152" />
+<img src="benchmark-figures/encoding-plot-1.webp" alt="Heat maps, one per compression mode, of the share of the file each encoding saved on each workspace." width="1152" />
 
 ## Encodings that save little
 
