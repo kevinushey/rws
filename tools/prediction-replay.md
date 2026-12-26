@@ -17,7 +17,9 @@ so the writer looks ahead for named double vectors called `coefficients`
 in ordinary top-level lists. It uses the same inspection of stored
 bindings as the workspace ordering code. It does not force promises or
 read active bindings for this search. The usual `rws_save()` policy for
-forcing promises still applies.
+forcing promises still applies. If a wrap method could register another
+wrapper for the fit or coefficients, the writer waits until it has
+written the coefficients themselves before using them.
 
 Names suggest an intercept, an earlier number column, or an indicator
 for a string or a factor level. For ordered factors the writer also

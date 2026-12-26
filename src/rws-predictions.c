@@ -375,7 +375,9 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
 
   linear* p = rws_writer_plan(w, sizeof(linear));
   for (unsigned i = 0; i < w->n_coefficients; i++) {
-    SEXP beta = w->coefficients[i];
+    if (!w->coefficients[i].ready)
+      continue;
+    SEXP beta = w->coefficients[i].vector;
     SEXP values = rws_plain_data(beta);
     SEXP labels = rws_map_attributes(beta, strings_attribute, R_NamesSymbol);
     if (!values || !labels || XLENGTH(values) != XLENGTH(labels) || !XLENGTH(values) || XLENGTH(values) > MAX_TERMS)

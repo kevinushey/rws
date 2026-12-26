@@ -1231,7 +1231,10 @@ typedef struct rws_writer {
   size_t fit_kept_capacity;
   size_t fit_hashed;
   /* Named coefficients of fits at the top level, protected for the write. */
-  SEXP coefficients[16];
+  struct {
+    SEXP vector;
+    bool ready; /* safe to carry even if a wrapper is registered later */
+  } coefficients[16];
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */

@@ -571,9 +571,6 @@ static rws_layout plan_literal(
   if (v->glm != NULL && rws_plan_glm(w, v->glm, data, n) != SIZE_MAX)
     return RWS_LAYOUT_GLM;
 
-  if (column && !rows && v->kind == RWS_REAL && w->n_coefficients && rws_plan_prediction(w, data, n))
-    return RWS_LAYOUT_PREDICTION;
-
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
 
@@ -710,9 +707,16 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
 static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
 {
   literal_plan plan;
-  size_t size;
+  size_t size = 0;
   rws_measure_literal(w, v->data, v->size);
-  rws_layout layout = plan_literal(w, v, column, selects, &plan, &size);
+  /* Only actual double columns can be predictions. write_digits() calls
+     plan_literal() on synthetic numbers while it owns the plan buffer
+     for the positions of repeated strings. */
+  rws_layout layout;
+  if (column && !v->rows && v->kind == RWS_REAL && w->n_coefficients && rws_plan_prediction(w, v->data, v->n))
+    layout = RWS_LAYOUT_PREDICTION;
+  else
+    layout = plan_literal(w, v, column, selects, &plan, &size);
   write_planned(w, v, layout, &plan, tables);
   return layout == RWS_LAYOUT_LITERAL ? w->payload_size : size;
 }
@@ -1072,6 +1076,12 @@ static bool write_atomic(
     finish_literal(w);
   }
 
+  if (kind == RWS_REAL && w->wrappers && w->n_coefficients) {
+    for (unsigned i = 0; i < w->n_coefficients; i++) {
+      if (w->coefficients[i].vector == x)
+        w->coefficients[i].ready = true;
+    }
+  }
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -4824,7 +4834,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
    has to be in the reader's history already. */
 static void note_coefficients(rws_writer* w, SEXP x)
 {
-  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(SEXP) ||
+  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]) ||
       TYPEOF(x) != VECSXP || ALTREP(x) || XLENGTH(x) > RWS_PRODUCT_LIST)
     return;
 
@@ -4835,8 +4845,15 @@ static void note_coefficients(rws_writer* w, SEXP x)
   if (at < 0 || rws_has_class_wrapper(w, x, true))
     return;
   SEXP beta = VECTOR_ELT(x, at);
-  if (TYPEOF(beta) == REALSXP && rws_plain_data(beta) != NULL && !rws_has_class_wrapper(w, beta, true))
-    w->coefficients[w->n_coefficients++] = beta;
+  if (TYPEOF(beta) != REALSXP || !rws_plain_data(beta) || rws_has_class_wrapper(w, beta, true))
+    return;
+
+  /* Only a wrap method can add a wrapper during a write. Where one
+     could still hide the fit or its coefficients, wait until the
+     coefficients themselves go out in write_atomic(). */
+  unsigned i = w->n_coefficients++;
+  w->coefficients[i].vector = beta;
+  w->coefficients[i].ready = !maybe_wrapped(w, x) && !maybe_wrapped(w, beta);
 }
 
 /* The rows of a table long enough for a row map, or zero. Nothing is
@@ -5073,7 +5090,7 @@ void rws_write_workspace(rws_writer* w, SEXP env)
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(w, env, names));
   for (unsigned i = 0; i < w->n_coefficients; i++)
-    PROTECT(w->coefficients[i]);
+    PROTECT(w->coefficients[i].vector);
   write_bindings(w, env, names, false);
   UNPROTECT(2 + w->n_coefficients);
 }
@@ -6885,7 +6902,7 @@ void rws_write_object(rws_writer* w, SEXP object)
       note_coefficients(w, VECTOR_ELT(object, i));
   }
   for (unsigned i = 0; i < w->n_coefficients; i++)
-    PROTECT(w->coefficients[i]);
+    PROTECT(w->coefficients[i].vector);
   write_item(w, object, true);
   UNPROTECT(w->n_coefficients);
 }

@@ -44,11 +44,13 @@ test_that("a table can precede its fit in a workspace or follow it in a list", {
   expect_true(identical(predict(out$fit, out$held), expected, num.eq = FALSE))
 
   file <- tempfile()
-  on.exit(unlink(file))
+  on.exit(unlink(file), add = TRUE)
   env <- list2env(v, parent = emptyenv())
   delayedAssign("later", stop("forced"), eval.env = baseenv(), assign.env = env)
   makeActiveBinding("active", eval(quote(function() stop("active")), baseenv()), env)
-  rws_save(file, env, "compact", force = FALSE)
+  # Packages loaded by other tests can have registered wrappers. This
+  # test needs the table to use its classed fit before it is written.
+  rws_save(file, env, "compact", force = FALSE, wrap = FALSE)
   if (own_blas() && replays_qr())
     expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
   restored <- new.env(parent = emptyenv())
@@ -104,6 +106,22 @@ test_that("ordered factors use the writer's polynomial contrasts", {
   expect_false(has_feature(prediction_bytes(list(held, fit)), "predictions"))
 })
 
+test_that("a repeated wide digit column keeps its string positions for later references", {
+  scope_envvars(compression_switches)
+  x <- fixture_keys(1200L)
+  labels <- sprintf("%.0f", 3e9 + x)
+  labels[1200L] <- labels[1L]
+  d <- data.frame(x = x, label = labels, stringsAsFactors = FALSE)
+  # The synthetic doubles either match these coefficients or lose
+  # immediately. Neither trial may borrow the digit encoder's plan.
+  for (offset in c(3e9, 1)) {
+    fit <- list(coefficients = c("(Intercept)" = offset, x = 1))
+    bytes <- prediction_bytes(list(d, fit, labels[c(1:40, 1200L, 40:1)]))
+    expect_true(has_feature(bytes, "digits"))
+    expect_false(has_feature(bytes, "predictions"))
+  }
+})
+
 test_that("a class wrapper can keep a fit or its coefficients out of the file", {
   scope_envvars(compression_switches)
   set_wrapper("hidden_prediction", function(x) "hidden", function(x) NULL)
@@ -113,6 +131,35 @@ test_that("a class wrapper can keep a fit or its coefficients out of the file", 
   x <- fixture_predictions()
   class(x$fit) <- "hidden_prediction"
   expect_false(has_feature(rws_serialize(x, "compact"), "predictions"))
+})
+
+test_that("a wrapper can hide a fit or its coefficients after a table is written", {
+  scope_envvars(compression_switches)
+  setter <- function(x) {
+    set_wrapper("private_fit", function(x) "hidden", function(x) NULL)
+    "set"
+  }
+  set_wrapper("add_wrapper", setter, function(x) NULL)
+  for (hide_fit in c(TRUE, FALSE)) {
+    set_wrapper("private_fit")
+    x <- fixture_predictions()
+    if (hide_fit)
+      class(x$fit) <- "private_fit"
+    else
+      class(x$fit$coefficients) <- "private_fit"
+    late <- list(x$data, x$held, structure(list(), class = "add_wrapper"), x$fit)
+    bytes <- rws_serialize(late, "compact")
+    expect_false(has_feature(bytes, "predictions"))
+    expected <- if (hide_fit) NULL else list(coefficients = NULL)
+    expect_identical(rws_unserialize(bytes), list(x$data, x$held, NULL, expected))
+
+    # Before registration, a fit that went out first can still be used.
+    set_wrapper("private_fit")
+    early <- list(x$fit, x$data, x$held)
+    bytes <- prediction_bytes(early)
+    if (qr_roundings()[["twice"]])
+      expect_true(has_feature(bytes, "predictions"))
+  }
 })
 
 test_that("strings that may merge in another locale are left out of a prediction", {
@@ -140,10 +187,12 @@ test_that("a prediction validates its shape, sources and final bytes", {
     rows = length(x),
     tag = 13L,
     value = raw(),
-    result = 2 * x
+    result = 2 * x,
+    source = c(as.raw(12), varints(length(x)), writeBin(x, raw())),
+    map = raw()
   ) {
     data <- c(
-      as.raw(c(17, 2, 12)), varints(length(x)), writeBin(x, raw()),
+      as.raw(c(17, if (length(map)) 3 else 2)), source, map,
       as.raw(tag), marker, varints(rows), as.raw(c(fused, terms, kind, slot)), value,
       writeBin(2, raw()), .Call(rws:::r_rws_qr_hash, result), as.raw(31)
     )
@@ -169,6 +218,30 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(stream(kind = 5), "invalid prediction string source")
   expect_error(stream(kind = 6), "invalid prediction string source")
   expect_error(stream(result = 2 * x + 1), "was not restored as it was saved")
+  # Put a real character source in the history. The map selects its
+  # last 1,024 strings, so its last row is also the last source row.
+  header <- set_features(header, "string_rows")
+  strings <- sprintf("s%04d", seq_len(1032L))
+  bytes <- rws_serialize(strings, "none")
+  source <- without_digest(bytes)[-seq_along(file_header(bytes))]
+  source <- source[-length(source)]
+  map <- c(source[1L], as.raw(c(250, rep(255, 8), 1, 0, 1)), varints(1024L), as.raw(c(0, rep(255, 128))))
+  direct <- function(row, rows = 1032L) {
+    stream(kind = 5, rows = rows, value = varints(row), result = 2 * (strings == strings[1032]), source = source)
+  }
+  selected <- function(row, index = map, rows = 1024L) {
+    stream(
+      kind = 6, rows = rows, value = varints(row),
+      result = 2 * (strings[9:1032] == strings[1032]), source = source, map = index
+    )
+  }
+  expect_identical(direct(1031)[[2]], 2 * (seq_along(strings) == 1032L))
+  expect_identical(selected(1031)[[3]], 2 * (seq_len(1024L) == 1024L))
+  expect_error(direct(1031, 1024L), "invalid prediction string length")
+  expect_error(selected(1031, raw()), "invalid prediction string length")
+  expect_error(selected(1031, rows = 1025L), "invalid prediction string length")
+  expect_error(direct(1032), "invalid prediction string row")
+  expect_error(selected(1032), "invalid prediction string row")
   header <- set_features(header, "predictions", value = FALSE)
   expect_error(stream(), "invalid linear prediction")
 })
