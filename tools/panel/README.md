@@ -115,8 +115,9 @@ Rscript --vanilla tools/panel/test.R
 Rscript --vanilla tools/panel/check.R original.rws restored.rws
 ```
 
-The tests exercise a synthetic panel, renaming, missing values, label
-rotation, corruption detection and fallback. The comparison script
+The tests exercise synthetic panels, renaming, missing values, skewed
+label counts, label rotation, model predictions, plot sharing (when
+ggplot2 is installed), corruption detection and fallback. The comparison script
 checks tables, model components, environments, plot layers and shared
 plot data against a supplied original.
 

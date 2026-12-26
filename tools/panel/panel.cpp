@@ -767,7 +767,7 @@ struct Affinity {
         for (auto [a, n] : nonzero) {
           base[a] += n;
           for (auto [b, m] : nonzero)
-            cross[a * states + b] += n * (m - (a == b)) / max(1., total - 1);
+            cross[a * states + b] += double(n) * (m - (a == b)) / max(1., total - 1);
         }
       }
       for (int id : pool) {

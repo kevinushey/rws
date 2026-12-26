@@ -27,6 +27,13 @@ local({
   decoded <- panel_labels(encoded, FALSE)
   stopifnot(identical(packed, decoded), same(x, codec$expand(decoded)))
 
+  # The most frequent zone has 48,400 instances of each label. Its
+  # co-occurrence counts overflow if multiplied as signed 32-bit integers.
+  skew <- expand.grid(sensor = 1:48, batch = 1:2200, KEEP.OUT.ATTRS = FALSE)
+  skew$zone <- pmin(5L, skew$sensor)
+  skew$label <- c("a", "b")[1L + (skew$sensor + skew$batch) %% 2L]
+  stopifnot(same(skew, codec$expand(codec$compress(skew))))
+
   # Check label rotations, including variable widths and leading zeroes.
   labels <- sort(paste0(0:999, rep(c("R", "FG"), 500)), method = "radix")
   attrs <- matrix(rep(1:10, 200), ncol = 2)
@@ -54,5 +61,39 @@ local({
   }
   roundtrip(x, TRUE)
   roundtrip(iris, FALSE)
+
+  # A fitted model, its predictions and a plot share the workspace.
+  # Check the links as well as the observed and regenerated values.
+  e <- new.env(parent = globalenv())
+  e$measurements <- x
+  evalq({
+    fit <- lm(reading ~ sensor + batch, data = measurements)
+    estimates <- head(measurements, 2048L)
+    estimates$estimate <- predict(fit, newdata = estimates)
+    if (requireNamespace("ggplot2", quietly = TRUE)) {
+      plot <- ggplot2::ggplot(measurements, ggplot2::aes(sensor, reading)) +
+        ggplot2::geom_point(na.rm = TRUE)
+    }
+  }, e)
+  input <- tempfile()
+  output <- tempfile()
+  on.exit(unlink(c(input, output)))
+  rws::rws_save(input, envir = e, compress = "none")
+  codec$save(input, output)
+  stopifnot(identical(readBin(output, "raw", 9L), charToRaw("RWSPanel1")))
+  result <- codec$load(output)
+  stopifnot(
+    same(e$measurements, result$measurements),
+    same(e$estimates, result$estimates),
+    same(e$fit$qr, result$fit$qr),
+    identical(environment(formula(result$fit)), result)
+  )
+  if (!is.null(e$plot)) {
+    stopifnot(
+      identical(result$plot$plot_env, result),
+      rlang::is_reference(result$plot$data, result$measurements),
+      same(ggplot2::ggplot_build(e$plot)$data, ggplot2::ggplot_build(result$plot)$data)
+    )
+  }
   message("Panel and standard workspace round trips passed.")
 })
