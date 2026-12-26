@@ -176,6 +176,22 @@ describe the criteria and a run of the full corpus.
 `tools/benchmark.Rmd` includes the same scorecard for the workspaces it
 measures, with the repetition count set by its `iterations` parameter.
 
+## Refresh the benchmark article
+
+The website's
+[benchmark](https://kevinushey.github.io/rws/articles/benchmark.html) is
+`tools/benchmark.Rmd` with its results already in it, because measuring
+every workspace takes too long to do each time the site is built. To
+measure again, install the checkout and run this on an idle machine:
+
+```sh
+Rscript --vanilla tools/benchmark-article.R
+```
+
+Commit what it writes to `vignettes/articles/`. The article doesn't
+change until you do, and its last sections say which commit and machine
+it measured.
+
 ## Check format compatibility
 
 We don't guarantee to users yet that later releases can read files

@@ -250,3 +250,31 @@ local({
     identical(evidence$bytes, as.raw(1)), identical(evidence$default, raw(1))
   )
 })
+
+# The map has every switch of a mode, the largest mean saving first, and keeps
+# the order of the workspaces whatever the order of the measurements. A file
+# that changed without saving anything is not the same as an unchanged one.
+local({
+  results <- data.frame(
+    workspace = rep(c("one", "two"), 4),
+    mode = rep(c("fast", "compact"), c(2, 6)),
+    switch = rep(c("RWS_TRANSPOSE", "RWS_DELTA", "RWS_ALIGN", "RWS_TRANSPOSE"), each = 2),
+    without = 10000,
+    saved = c(0, 0, 0, 4000, 8000, -2, 5000, 0),
+    changed = c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE)
+  )
+  map <- encoding_map(results, codecs, c("one", "two"))
+  rows <- grep('scope="row"', map, value = TRUE, fixed = TRUE)
+  cells <- regmatches(rows, gregexpr("(?<=>)[^<>]*(?=</t[hd]>)", rows, perl = TRUE))
+  stopifnot(
+    identical(cells, list(
+      c("Transposed matrices", "", ""),
+      c("Byte alignment", "80.0", "0.0"),
+      c("Transposed matrices", "50.0", ""),
+      c("Integer differences", "", "40.0")
+    )),
+    identical(grepl("deep", rows), c(FALSE, TRUE, TRUE, FALSE)),
+    identical(map, encoding_map(results[8:1, ], codecs, c("one", "two"))),
+    inherits(try(encoding_map(results[-1, ], codecs, c("one", "two")), silent = TRUE), "try-error")
+  )
+})
