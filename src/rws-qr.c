@@ -1847,12 +1847,16 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
 
 /* The factors that a reader has when it reads the matrix that is being
    written, if they have as many rows and it is where that reader takes it
-   to be from them: see enclosing_element(). */
-static const rws_model* model_factors(const rws_writer* w, size_t rows)
+   to be from them: see enclosing_element(). It has none while the frame is
+   still going out, as in one of its attributes. A matrix that is looked up
+   can take the same few bytes however long it is. */
+static const rws_model* model_factors(const rws_writer* w, size_t rows, size_t columns)
 {
   const rws_model* model = w->model;
   const rws_filling* holder = w->filling;
-  if (model == NULL || model->count == 0 || w->handed_over || model->rows != rows)
+  if (model == NULL || model->count == 0 || model->sending || w->handed_over || model->rows != rows)
+    return NULL;
+  if (!rws_can_expand(w, (uint64_t) rows * columns * sizeof(double)))
     return NULL;
   if (holder == NULL || holder->list != model->qr || holder->previous == NULL || holder->previous->list != model->list)
     return NULL;
@@ -1874,7 +1878,7 @@ static void work_at(
   work->below = rows - columns;
   work->w = w;
   work->matrix = *matrix;
-  work->model = model_factors(w, rows);
+  work->model = model_factors(w, rows, columns);
   work->qr = qr;
   work->lower = qr + columns;
   exact_loops(true, &work->fused);

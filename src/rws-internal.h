@@ -1306,6 +1306,15 @@ void rws_writer_start_blocks(rws_writer* w);
 void rws_writer_flush(rws_writer* w, unsigned width);
 void rws_writer_before_callback(rws_writer* w);
 
+/* Whether a reader takes a vector of 'bytes' however little it is written
+   in: it refuses one of more bytes than its input expands to, and what has
+   left the writer is the least that the input will be. */
+static inline bool rws_can_expand(const rws_writer* w, uint64_t bytes)
+{
+  uint64_t emitted = (uint64_t) w->output_size + w->borrowed_size;
+  return emitted >= UINT64_MAX / RWS_MAX_EXPANSION || bytes <= emitted * RWS_MAX_EXPANSION;
+}
+
 /* The hash of what a vector of doubles, integers, logicals or strings has:
    see note_fit_source() in rws-write.c. */
 uint64_t rws_fit_hash(SEXP x);

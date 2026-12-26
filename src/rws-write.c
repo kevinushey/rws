@@ -2878,9 +2878,9 @@ bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* 
   return false;
 }
 
-/* Whether a list is a data frame, by a class that is not ALTREP, whose
-   elements are then columns. */
-static bool is_table(SEXP x)
+/* Whether 'x' has the class 'name', by a class that is not ALTREP: one that
+   is can run code of a package. */
+static bool has_class(SEXP x, const char* name)
 {
   if (!Rf_isObject(x))
     return false;
@@ -2888,10 +2888,16 @@ static bool is_table(SEXP x)
   if (!classes || TYPEOF(classes) != STRSXP || ALTREP(classes))
     return false;
   for (R_xlen_t i = 0; i < XLENGTH(classes); i++) {
-    if (strcmp(CHAR(STRING_ELT(classes, i)), "data.frame") == 0)
+    if (strcmp(CHAR(STRING_ELT(classes, i)), name) == 0)
       return true;
   }
   return false;
+}
+
+/* Whether a list is a data frame, whose elements are then columns. */
+static bool is_table(SEXP x)
+{
+  return has_class(x, "data.frame");
 }
 
 /* Leave ALTREP classes and names to their ordinary serialization path. */
@@ -3947,7 +3953,7 @@ static RWS_NOINLINE bool plan_glm(
    has now if it goes out before anything runs, or went out before. */
 static bool is_factor(rws_writer* w, SEXP x, size_t rows)
 {
-  bool categorical = TYPEOF(x) == STRSXP || TYPEOF(x) == LGLSXP || (TYPEOF(x) == INTSXP && Rf_inherits(x, "factor"));
+  bool categorical = TYPEOF(x) == STRSXP || TYPEOF(x) == LGLSXP || (TYPEOF(x) == INTSXP && has_class(x, "factor"));
   return categorical && !ALTREP(x) && (size_t) XLENGTH(x) == rows && !rws_has_class_wrapper(w, x, true) &&
     (!fit_written(w, x) || fit_source_kept(w, x, rws_fit_hash(x)));
 }
@@ -4076,11 +4082,12 @@ static RWS_NOINLINE bool plan_model(
     return false;
 
   SEXP matrix = VECTOR_ELT(qr, at_matrix);
-  SEXP dim = TYPEOF(matrix) == REALSXP ? rws_map_attributes(matrix, find_attribute, R_DimSymbol) : NULL;
-  if (!readable_dim(dim) || XLENGTH(dim) != 2 || INTEGER_ELT(dim, 0) < 1 || INTEGER_ELT(dim, 1) < 1)
+  SEXP elements = TYPEOF(matrix) == REALSXP ? plain_elements(w, matrix) : NULL;
+  if (elements == NULL)
     return false;
-  size_t rows = (size_t) INTEGER_ELT(dim, 0), columns = (size_t) INTEGER_ELT(dim, 1);
-  if (!rws_qr_fits(rows, columns))
+  size_t size = (size_t) XLENGTH(elements);
+  size_t rows = matrix_rows(rws_map_attributes(matrix, find_attribute, R_DimSymbol), size);
+  if (rows == 0 || !rws_qr_fits(rows, size / rows))
     return false;
 
   /* What the matrix keeps for a glm() fit gives the frame its weights, or
@@ -4096,8 +4103,7 @@ static RWS_NOINLINE bool plan_model(
   /* Where the matrix has few different rows, as with nothing but factors in
      the model, the scales of a glm() fit are as few. A dictionary of those
      rows then says of the frame what the frame would of the matrix. */
-  SEXP elements = plain_elements(w, matrix);
-  if (glm != NULL && (elements == NULL || rws_few_rows(DATAPTR_RO(elements), rows * columns, rows, sizeof(double))))
+  if (glm != NULL && rws_few_rows(DATAPTR_RO(elements), size, rows, sizeof(double)))
     return false;
 
   /* the first column is the response */
@@ -5985,11 +5991,11 @@ static void write_native(rws_writer* w, SEXP x)
   SEXP subject = PROTECT(native_subject(w, x, &out));
 
   /* Whether a reader's R gives what it is handed to the code of a
-     package: see fit_unchanged(). Only a writer that replays fits asks,
-     and before any such code runs here, which can change what 'x' leads
+     package: see fit_unchanged(). Only a writer that replays fits, or
+     looks their factors up, asks, and before any such code runs here, which can change what 'x' leads
      to: R's serialization runs it, and so does writing what that found. */
   bool reads_altrep = false;
-  if ((w->policy.try_fit || w->policy.try_glm) && !w->handed_over) {
+  if ((w->policy.try_fit || w->policy.try_glm || w->policy.try_qr_lookups) && !w->handed_over) {
     /* what R is given to write: a stand-in is in place of what the
        writer writes itself, which is asked about when it is written */
     int budget = RWS_NATIVE_WALK;

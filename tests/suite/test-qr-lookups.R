@@ -292,6 +292,86 @@ test_that("a factor that other code changes is looked up as a reader has it or n
   }
 })
 
+test_that("a factor that code of a package changes in a load is not looked up", {
+  skip_if_not(replays_qr())
+  # the other two that ask what a load runs are off
+  scope_envvars(compression_switches, RWS_FIT = 0, RWS_GLM = 0)
+  fit <- with_data(lookup_data(), lm(y ~ price + carrier, d))
+  carrier <- paste0(fit$model$carrier, "")
+  carrier[100L] <- setdiff(carrier, carrier[1L])[[1L]]
+  fit$model$carrier <- carrier
+  state <- new.env(parent = emptyenv())
+  state$value <- carrier
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(list(state, changing_state(state), fit), mode))[[3L]]
+    expect_identical(out$model$carrier[100L], carrier[1L])
+    expect_true(same_bits(out$qr, fit$qr))
+  }
+})
+
+test_that("a class that is ALTREP is not looked at to find a factor", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- with_data(lookup_data(), lm(y ~ price + size, d))
+
+  # one that R has yet to make of numbers, as a package's can run code
+  size <- fit$model$size
+  classes <- as.character(5:6)
+  methods::slot(size, "class", check = FALSE) <- classes
+  # and not into the data frame, whose methods look at it
+  fit$model <- replace(unclass(fit$model), "size", list(size))
+  expect_true(is_altrep(attributes(fit$model$size)$class))
+  expect_null(altrep_data2(classes))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(fit, mode)
+    expect_null(altrep_data2(classes))
+    expect_false(has_feature(bytes, "qr_lookups"))
+  }
+})
+
+test_that("the matrix in an attribute of the model frame has no frame to look up in", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  fit <- with_data(lookup_data(), lm(y ~ price + carrier, d))
+  attr(fit$model, "again") <- fit$qr
+  expect_identical(lookups(fit), c(balanced = 0, compact = 0))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(fit, mode))
+    expect_true(same_object(attr(out$model, "again"), out$qr))
+    expect_fit_restored(out, fit)
+  }
+})
+
+test_that("a matrix with fewer elements than its dimensions say is not looked at", {
+  skip_if_not(replays_qr() && computes_glm())
+  scope_envvars(compression_switches)
+  fit <- with_data(lookup_data(), glm(events ~ price + carrier, poisson, d))
+  # as a slot, which R does not hold against the length
+  short <- asS4(c(1, 2))
+  methods::slot(short, "dim", check = FALSE) <- dim(fit$qr$qr)
+  fit$qr$qr <- short
+  for (mode in c("balanced", "compact")) {
+    bytes <- with_and_without_lookups(fit, mode)
+    expect_identical(bytes$with, bytes$without)
+    expect_identical(rws_unserialize(bytes$with)$qr, fit$qr)
+  }
+})
+
+test_that("a matrix that is looked up whole stays within what a reader takes", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # every column has one value below the diagonal, whatever its length
+  rows <- 2^19
+  columns <- 8L
+  qr <- matrix(0, rows, columns)
+  diag(qr) <- -1
+  fit <- list(model = list(NULL, logical(rows)), qr = list(qr = qr))
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(fit, mode))
+    expect_true(same_bits(out, fit))
+  }
+})
+
 test_that("a fit inside the model frame of another leaves it its factors", {
   skip_if_not(own_blas() && replays_qr())
   scope_envvars(compression_switches)
@@ -321,10 +401,20 @@ test_that("a list with a frame that is not the fit's own is written as any list 
     # a reference to a list that went out before
     referred = list(fit$qr, fit)
   )
-  for (x in others) {
+  for (name in names(others)) {
+    x <- others[[name]]
     expect_identical(lookups(x), c(balanced = 0, compact = 0))
-    for (mode in modes)
-      expect_true(same_bits(rws_unserialize(rws_serialize(x, mode))$qr, x$qr))
+    for (mode in modes) {
+      out <- rws_unserialize(rws_serialize(x, mode))
+      if (name == "apart") {
+        expect_true(same_bits(out$inside$qr, fit$qr))
+      } else if (name == "referred") {
+        expect_true(same_bits(out[[1L]], fit$qr))
+        expect_true(same_object(out[[2L]]$qr, out[[1L]]))
+      } else {
+        expect_true(same_bits(out$qr, fit$qr))
+      }
+    }
   }
 
   # a frame that comes first by itself is looked up in where it is
@@ -337,11 +427,11 @@ test_that("a list with a frame that is not the fit's own is written as any list 
 # A stream of a list of a model frame, with one column of five elements, and
 # of a list that has a replayed matrix of five rows and two columns, both of
 # which are looked up in it. See qr_stream() in test-qr.R, whose matrix is
-# the same.
+# the same. The last 'missing' bytes are left out.
 lookup_stream <- function(codes = c(3L, 3L, 1L, 2L, 7L), kinds = c(2, 2), at = 0, sources = c(0, 0),
                           levels = c(4, 4), values = c(9, 1 + 2^-52, 2, 4, 9, 2^-53, 0.5, -1),
                           frame = c(as.raw(c(17, 1)), stored_codes(codes)), features = c("qr", "qr_lookups"),
-                          result = lookup_result()) {
+                          result = lookup_result(), missing = 0L) {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), features)
   doubles <- function(x) writeBin(as.double(x), raw())
   marker <- as.raw(c(245, rep(255, 8), 1))
@@ -354,6 +444,7 @@ lookup_stream <- function(codes = c(3L, 3L, 1L, 2L, 7L), kinds = c(2, 2), at = 0
     unlist(lapply(seq_along(kinds), function(k) as.raw(0))),
     .Call(rws:::r_rws_qr_hash, result), as.raw(31)
   )
+  data <- data[seq_len(length(data) - missing)]
   with_digest(c(header, varints(length(data)), as.raw(0), data))
 }
 
@@ -389,16 +480,19 @@ test_that("the model frame, its columns and their values are checked", {
   expect_error(rws_unserialize(lookup_stream(codes = c(3, 3, 1, 2, 7))), "invalid QR matrix lookup")
   expect_error(rws_unserialize(lookup_stream(codes = c(3L, 3L, 1L, 2L, 2L))), "invalid QR matrix lookup")
   expect_error(rws_unserialize(lookup_stream(codes = 1:5)), "invalid QR matrix lookup")
-  for (levels in list(c(0, 4), c(257, 4), c(4, 3), c(3, 4), c(4, 2^40)))
+  for (levels in list(c(0, 4), c(257, 4), c(3, 4), c(4, 2^40)))
     expect_error(rws_unserialize(lookup_stream(levels = levels)), "invalid QR matrix lookup")
 
+  # A stream that ends before the hash of the matrix, in the values, before
+  # them, or in what says where to look.
+  for (missing in c(9L, 11L, 40L, 75L, 83L, 115L, 117L, 119L))
+    expect_error(rws_unserialize(lookup_stream(missing = missing)), "unexpected end")
+
+  # these come after a column that has to be computed
   skip_if_not(qr_roundings()[[1L]])
+  expect_error(rws_unserialize(lookup_stream(levels = c(4, 3))), "invalid QR matrix lookup")
   wrong <- c(9, 1 + 2^-52, 2, 4, 9, 2^-53, 0.5, -2)
   expect_error(rws_unserialize(lookup_stream(values = wrong)), "not restored as it was saved")
-
-  whole <- without_digest(lookup_stream())
-  for (cut in seq(length(whole) - 120L, length(whole) - 1L, by = 7L))
-    expect_error(rws_unserialize(whole[seq_len(cut)]), "corrupt")
 })
 
 test_that("a list is read in the order that the stream gives", {

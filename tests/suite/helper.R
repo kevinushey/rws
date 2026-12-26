@@ -114,6 +114,12 @@ altrep_data1 <- function(x) {
   .Call(native_routines()$altrep_data1, x)
 }
 
+# The strings that R has made so far of the numbers behind 'x', which it
+# converts one at a time as they are asked for: NULL before the first.
+altrep_data2 <- function(x) {
+  .Call(native_routines()$altrep_data2, x)
+}
+
 # Whether 'x' is one of R's compact integer sequences that nothing has
 # expanded into memory yet.
 unexpanded_sequence <- function(x) {
@@ -214,7 +220,8 @@ fresh_state <- function(x) {
 
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
-# class sets element 100 of the doubles in 'env$value' to -1.
+# class sets element 100 of the doubles in 'env$value' to -1, or that of
+# strings to the first of them.
 changing_state <- function(env) {
   .Call(native_routines()$changing_state, env)
 }

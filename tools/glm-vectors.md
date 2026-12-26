@@ -140,12 +140,12 @@ are elements 2 and 3, before the linear predictors and the response
 that they are computed from. The writer moves the two behind them, as
 it moves the columns of a data frame
 ([column order](columns.md), feature bit 49), and as it moves the
-effects and the residuals of an `lm()` fit. `RWS_GLM=0` leaves the list
-in its order; `RWS_COLUMN_ORDER=0`, which is for data frames, does not.
+effects and the residuals of an `lm()` fit. `RWS_GLM=0` turns this off;
+`RWS_COLUMN_ORDER=0`, which is for data frames, does not.
 A reader puts each element back in its place. Where the model matrix is
 [looked up in the model frame](qr-replay.md#columns-looked-up-in-the-model-frame),
 the QR matrix goes behind that frame, and the four vectors behind the
-matrix.
+matrix. `RWS_QR_LOOKUPS=0` turns that off.
 
 The two name what they are computed from by its place in the list, as
 the effects and residuals of an `lm()` fit do
