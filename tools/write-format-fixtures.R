@@ -168,7 +168,8 @@ for (name in c("effects", "residuals")) {
 
 rws_write(fixture_fit_corrected(), path("fit-corrections"), "compact")
 rws_write(fixture_qr_lookups(), path("qr-lookups"), "compact")
-rws_write(fixture_predictions(), path("predictions"), "compact")
+# The wrapper registered above would defer the fit until after the table.
+rws_write(fixture_predictions(), path("predictions"), "compact", wrap = FALSE)
 
 # So does a product as this platform's %*% leaves it.
 native <- fixture_product_native()
