@@ -101,7 +101,7 @@ The dashed line shows what we'd predict if the delay stayed the same
 from departure to arrival. Flights below the line made up time. We zoom
 in on the busiest part of the plot and keep all delays for fitting.
 
-```{r delay-plot}
+```{r delay-plot, fig.alt = "Heat map of arrival delay against departure delay, with a dashed line where the two are equal."}
 delay_plot <- ggplot(train, aes(dep_delay, arr_delay)) +
   geom_bin_2d(binwidth = c(5, 5)) +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
@@ -115,7 +115,7 @@ delay_plot
 Flights made up a median of `r median(train$gain)` minutes. The boxplots
 show how this varies by carrier, with outliers hidden for readability.
 
-```{r carrier-plot}
+```{r carrier-plot, fig.alt = "Box plots of the minutes made up between departure and arrival, one per carrier."}
 carrier_plot <- ggplot(train, aes(gain, fct_reorder(carrier, gain))) +
   geom_vline(xintercept = 0, linetype = "dashed") +
   geom_boxplot(outliers = FALSE) +
@@ -525,7 +525,7 @@ smaller than `workspace.RData`.
 
 ## Elapsed time
 
-```{r plot-time}
+```{r plot-time, fig.alt = "Bar charts of the median save time and load time of each file."}
 results |>
   pivot_longer(c(save, load), names_to = "step", values_to = "seconds") |>
   mutate(
@@ -540,7 +540,7 @@ results |>
 
 ## File size
 
-```{r plot-size}
+```{r plot-size, fig.alt = "Bar chart of the size of each file."}
 ggplot(results, aes(size, fct_rev(fct_inorder(file)))) +
   geom_col() +
   scale_x_continuous(labels = scales::label_bytes()) +
@@ -549,7 +549,7 @@ ggplot(results, aes(size, fct_rev(fct_inorder(file)))) +
 
 ## Peak memory
 
-```{r plot-memory}
+```{r plot-memory, fig.alt = "Bar charts of the peak memory of saving and loading each file."}
 results |>
   pivot_longer(c(save_memory, load_memory), names_to = "step", values_to = "bytes") |>
   mutate(
@@ -567,7 +567,7 @@ results |>
 
 Points toward the lower left are both faster and smaller.
 
-```{r plot-tradeoff}
+```{r plot-tradeoff, fig.alt = "Scatter plot of file size against median save time, with a labelled point for each file."}
 ggplot(results, aes(save, size)) +
   geom_point() +
   ggrepel::geom_text_repel(aes(label = file), point.padding = 0.5, seed = 1) +
@@ -681,7 +681,7 @@ removes its strides. Savings for overlapping trials cannot be added.
 Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
 The report marks opt-in encodings as off. The outlier plan and subdivision
 have no switch. The
-[encodings article](../vignettes/encodings.Rmd) says which mode tries
+[encodings article](https://kevinushey.github.io/rws/articles/encodings.html) says which mode tries
 what, and what each encoding saves on input built for it.
 
 ```{r encoding-summary}
@@ -725,7 +725,7 @@ switch at 0, the bytes the switch saved in all of them together, and
 what share that is of their size with the switch at 0. The plot gives
 that share for each workspace and mode.
 
-```{r encoding-plot, fig.width = 12, fig.height = 14}
+```{r encoding-plot, fig.width = 12, fig.height = 14, fig.alt = "Heat maps, one per compression mode, of the share of the file each encoding saved on each workspace."}
 corpus_encodings |>
   left_join(encodings, by = "switch") |>
   mutate(

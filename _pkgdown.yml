@@ -18,6 +18,7 @@ articles:
   - codecs
   - object-size
   - packages
+  - articles/benchmark
 - title: For developers
   contents:
   - embedding

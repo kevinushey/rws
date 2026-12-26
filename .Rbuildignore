@@ -12,6 +12,7 @@
 ^src/zstd/compile_flags\.txt$
 ^\.github$
 ^tools$
+^vignettes/articles$
 ^Cargo\.toml$
 ^Cargo\.lock$
 ^rust$

@@ -271,7 +271,7 @@ loaded it 27x faster, and wrote a file 26x smaller. With
 `compress = "compact"`, the file was 54x smaller.
 
 The [full
-benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
+benchmark](https://kevinushey.github.io/rws/articles/benchmark.html)
 covers more workspaces, and also compares `rws` with `saveRDS()` and
 [qs2](https://cran.r-project.org/package=qs2).
 

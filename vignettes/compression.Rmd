@@ -248,7 +248,7 @@ t(vapply(modes, function(mode) measure(reading, mode), numeric(3)))
 
 The [README benchmark](https://github.com/kevinushey/rws#benchmark)
 compares all four modes with `save.image()` on a flight analysis. The
-[full benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)
+[full benchmark](https://kevinushey.github.io/rws/articles/benchmark.html)
 covers more workspaces and adds `saveRDS()` and qs2. How much you save
 depends on the data. Random bytes barely compress at all.
 

@@ -229,7 +229,7 @@ compact <- results['rws_save(compress = "compact")', ]
 
 By default, `rws` saved this workspace `r round(base[["save"]] / balanced[["save"]])`x faster than `save.image()`, loaded it `r round(base[["load"]] / balanced[["load"]])`x faster, and wrote a file `r round(base[["size"]] / balanced[["size"]])`x smaller. With `compress = "compact"`, the file was `r round(base[["size"]] / compact[["size"]])`x smaller.
 
-The [full benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd) covers more workspaces, and also compares `rws` with `saveRDS()` and [qs2](https://cran.r-project.org/package=qs2).
+The [full benchmark](https://kevinushey.github.io/rws/articles/benchmark.html) covers more workspaces, and also compares `rws` with `saveRDS()` and [qs2](https://cran.r-project.org/package=qs2).
 
 These results were produced with:
 
