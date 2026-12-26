@@ -108,6 +108,21 @@ test_that("ineligible coefficients leave room for a later fit", {
   }
 })
 
+test_that("a costly exact fit leaves a cheaper exact fit in the running", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  Sys.setenv(RWS_DERIVED = "0")
+  x <- fixture_keys(1200L) %% 32L + 1L
+  unused <- paste0("v", 1:63)
+  g <- factor(rep("a", length(x)), levels = c("a", unused))
+  d <- data.frame(x = x, g = g, y = 0.71 * x)
+  cheap <- list(coefficients = c(x = 0.71))
+  costly <- list(coefficients = c(x = 0.71, setNames(rep(1, 63), paste0("g", unused))))
+  expect_false(has_feature(prediction_bytes(list(d, costly)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(d, costly, cheap)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(d, cheap, costly)), "predictions"))
+})
+
 test_that("a prediction between two numeric blocks counts as mixed with its metadata", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
@@ -207,6 +222,24 @@ test_that("repeated long labels count once against the prediction trial's text b
   x$data <- NULL
   x$held$unit[x$held$unit == "a"] <- strrep("x", 65536L)
   expect_true(has_feature(prediction_bytes(x), "predictions"))
+})
+
+test_that("a missing string level is compared once per distinct label in the sample", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_keys(1200L)
+  prefix <- strrep("a", 65536L)
+  d <- data.frame(x = x, unit = paste0(prefix, "1"), y = 0.71 * x, stringsAsFactors = FALSE)
+  absent <- paste0("unit", prefix, "0")
+  fit <- list(coefficients = c(x = 0.71, setNames(1, absent)))
+  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+
+  # Ten absent levels times 26 distinct strings of the same length
+  # exhaust the comparison budget for the column.
+  d$unit <- paste0(prefix, rep(letters, length.out = nrow(d)))
+  names <- paste0("unit", prefix, 0:9)
+  fit$coefficients <- c(x = 0.71, setNames(rep(1, 10), names))
+  expect_false(has_feature(prediction_bytes(list(d, fit)), "predictions"))
 })
 
 test_that("the prediction trial limits distinct strings in a column", {

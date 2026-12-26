@@ -19,7 +19,10 @@ bindings as the workspace ordering code. It does not force promises or
 read active bindings for this search. The usual `rws_save()` policy for
 forcing promises still applies. If a wrap method could register another
 wrapper for the fit or coefficients, the writer waits until it has
-written the coefficients themselves before using them.
+written the coefficients themselves before using them. In particular,
+if any wrapper is registered, a table that precedes a classed fit
+cannot use its coefficients. A wrapper for an unrelated class could
+register one for the fit later in the same write.
 
 Names suggest an intercept, an earlier number column, or an indicator
 for a string or a factor level. For ordered factors the writer also
@@ -32,7 +35,9 @@ Every input column comes from the bounded histories used for row maps.
 The trial starts with 16 rows. It tries the two roundings of matrix
 products, with a fused multiply-add or with a rounding before the add.
 It must reproduce every byte of the complete vector with one rounding,
-give finite results and beat the cost of ordinary blocks. Any mismatch,
+give finite results and beat the cost of ordinary blocks. If an exact
+match is too expensive, the writer can still try a fit with fewer
+terms against the same measured block cost. Any mismatch,
 including a single edited value, leaves the other compact encodings
 available. A string that could merge with another when translated to a
 different native encoding rules out the trial.
@@ -42,7 +47,10 @@ It considers up to 16 candidate vectors from fits of at most 64 elements,
 with up to 64 coefficients per vector. For a top-level list it looks
 ahead only if the list has at most 256 elements. The writer looks for a
 representative of a string in the first 1,024 rows and tries polynomial
-contrasts with at most 16 levels. The portability check counts repeated
+contrasts with at most 16 levels. For each prediction column the search
+stops at 16 MiB of name and label comparisons across all fits. It
+compares each distinct label in a sample once per suffix. After a
+match, the separate portability check counts repeated
 strings once per column. It declines replay above 4,096 distinct strings
 in a column or 16 MiB of text across the columns it checks. The search
 can miss a rare category, an evicted key, transformed terms, interactions

@@ -601,8 +601,8 @@ table supplies the writer with candidate coefficients. The writer
 checks every prediction to the bit, and the reader checks a hash after
 repeating the arithmetic. Both can use integer and double columns,
 indicators for strings or factor levels and polynomial contrasts for
-ordered factors. This saved 8.4% on the flight analysis in compact
-mode
+ordered factors. In a fresh R session with just the flight analysis
+and its dependencies, this saved 8.4% in compact mode
 ([prediction-replay.md](https://github.com/kevinushey/rws/blob/main/tools/prediction-replay.md)).
 
 The **matrix row dictionary** stores each distinct row of a tall

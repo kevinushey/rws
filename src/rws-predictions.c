@@ -219,11 +219,31 @@ static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t
   return false;
 }
 
+/* Bound comparisons across all the fits tried for one column. An
+   absent level can share a long prefix with every sampled string. */
+typedef struct search {
+  rws_writer* w;
+  size_t left;
+} search;
+
+static bool same_text(search* s, const char* a, const char* b, size_t n)
+{
+  if (n > s->left) {
+    s->left = 0;
+    return false;
+  }
+  s->left -= n;
+  if (n >= RWS_FILTER_MIN_SIZE)
+    rws_writer_progress(s->w, n);
+  return !memcmp(a, b, n);
+}
+
 /* The suffix of a treatment coefficient names its level. Look only
    near the start: a missed level merely loses the trial. */
-static bool string_term(const rws_derived* h, term* t, SEXP name, const char* suffix, size_t n)
+static bool string_term(search* s, term* t, SEXP name, const char* suffix, size_t length, size_t n)
 {
-  for (unsigned i = 0; i < h->strings_kept; i++) {
+  const rws_derived* h = s->w->histories.derived;
+  for (unsigned i = 0; i < h->strings_kept && s->left; i++) {
     const rws_source* key = h->strings + i;
     if (key->name != (uintptr_t) name || !key->data)
       continue;
@@ -231,9 +251,17 @@ static bool string_term(const rws_derived* h, term* t, SEXP name, const char* su
     if (selected && (h->map.rows != n || h->map.source_rows != key->rows || h->map.mode != RWS_MAP_REUSE))
       continue;
     const SEXP* strings = (const SEXP*) key->data;
-    for (unsigned k = 0; k < RWS_KEY_MIN_ROWS; k++) {
+    rws_table* seen = &s->w->dictionary;
+    rws_writer_progress(s->w, RWS_KEY_MIN_ROWS * sizeof(SEXP));
+    rws_table_reset(seen, 11); /* twice RWS_KEY_MIN_ROWS */
+    for (unsigned k = 0; k < RWS_KEY_MIN_ROWS && s->left; k++) {
       unsigned row = selected ? h->map.index[k] : k;
-      if (strings[row] != NA_STRING && !strcmp(CHAR(strings[row]), suffix)) {
+      SEXP string = strings[row];
+      if (string == NA_STRING || (size_t) LENGTH(string) != length)
+        continue;
+      bool inserted;
+      rws_table_insert(seen, string, &inserted);
+      if (inserted && same_text(s, CHAR(string), suffix, length)) {
         t->kind = selected ? SELECTED_STRING : STRING;
         t->slot = i;
         t->value = row;
@@ -273,20 +301,22 @@ static unsigned degree(const char* suffix)
   return d;
 }
 
-static bool factor_term(term* t, SEXP levels, const char* suffix, polynomials* poly)
+static bool factor_term(search* s, term* t, SEXP levels, const char* suffix, size_t length, polynomials* poly)
 {
   if (!levels || XLENGTH(levels) > MAX_TERMS + 1)
     return false;
   unsigned n = (unsigned) XLENGTH(levels);
   for (unsigned k = 0; k < n; k++) {
-    if (!strcmp(CHAR(STRING_ELT(levels, k)), suffix)) {
+    SEXP level = STRING_ELT(levels, k);
+    if ((size_t) LENGTH(level) == length && same_text(s, CHAR(level), suffix, length)) {
       t->kind = LEVEL;
       t->value = k + 1;
       return true;
     }
   }
 
-  unsigned d = degree(suffix);
+  /* Up to 16 levels, so the longest degree is "^15". */
+  unsigned d = length <= 3 ? degree(suffix) : 0;
   if (!d || d >= n || n > MAX_LEVELS)
     return false;
   if (poly->levels != n) {
@@ -300,38 +330,44 @@ static bool factor_term(term* t, SEXP levels, const char* suffix, polynomials* p
 }
 
 static bool find_term(
-  const rws_derived* h,
+  search* s,
   term* t,
-  const char* label,
+  SEXP label,
   SEXP frame,
   SEXP names,
   size_t n,
   polynomials* poly
 ) {
   t->kind = INTERCEPT;
-  if (!strcmp(label, "(Intercept)"))
+  if (!strcmp(CHAR(label), "(Intercept)"))
     return true;
 
-  for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
+  size_t total = (size_t) LENGTH(label);
+  for (R_xlen_t i = 0; i < XLENGTH(names) && s->left; i++) {
     SEXP name = STRING_ELT(names, i);
     size_t length = (size_t) LENGTH(name);
-    if (!length || strncmp(label, CHAR(name), length))
+    if (!length || length > total || !same_text(s, CHAR(label), CHAR(name), length))
       continue;
     SEXP column = VECTOR_ELT(frame, i);
     SEXP x = rws_plain_data(column);
     if (!x || (TYPEOF(x) != STRSXP && TYPEOF(x) != INTSXP && TYPEOF(x) != REALSXP) || (size_t) XLENGTH(x) != n)
       continue;
-    const char* suffix = label + length;
+    const char* suffix = CHAR(label) + length;
+    size_t rest = total - length;
     if (TYPEOF(x) == STRSXP) {
-      if (string_term(h, t, name, suffix, n))
+      if (string_term(s, t, name, suffix, rest, n))
         return true;
       continue;
     }
     t->kind = NUMBER;
-    if (*suffix && (TYPEOF(x) != INTSXP ||
-                    !factor_term(t, rws_map_attributes(column, strings_attribute, NULL), suffix, poly)))
-      continue;
-    if (number_term(h, t, name, x, n))
+    if (rest) {
+      if (TYPEOF(x) != INTSXP)
+        continue;
+      SEXP levels = rws_map_attributes(column, strings_attribute, NULL);
+      if (!factor_term(s, t, levels, suffix, rest, poly))
+        continue;
+    }
+    if (number_term(s->w->histories.derived, t, name, x, n))
       return true;
   }
   return false;
@@ -405,6 +441,8 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     return false;
 
   linear* p = rws_writer_plan(w, sizeof(linear));
+  search s = { w, RWS_INTERRUPT_BYTES };
+  size_t literal = SIZE_MAX;
   for (unsigned i = 0; i < w->n_coefficients; i++) {
     if (!w->coefficients[i].ready)
       continue;
@@ -421,11 +459,13 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     poly->levels = 0;
     const double* coefficients = DATAPTR_RO(values);
     for (R_xlen_t j = 0; j < XLENGTH(values); j++) {
-      const char* label = CHAR(STRING_ELT(labels, j));
-      if (isfinite(coefficients[j]) && find_term(h, p->terms + p->count, label, frame, names, n, poly)) {
+      SEXP label = STRING_ELT(labels, j);
+      if (isfinite(coefficients[j]) && find_term(&s, p->terms + p->count, label, frame, names, n, poly)) {
         source = source || p->terms[p->count].kind != INTERCEPT;
         p->beta[p->count++] = coefficients[j];
       }
+      if (!s.left)
+        return false;
     }
     if (!source)
       continue;
@@ -441,7 +481,13 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
         if (p->terms[k].kind >= CONTRAST)
           cost += p->terms[k].value * sizeof(double);
       }
-      return rws_payload_cost(w, (const uint8_t*) data, n * sizeof(double), 8, cost) > cost;
+      /* A losing trial measured every ordinary block. A later fit
+         can match with fewer terms, but changing rounding costs the same. */
+      if (literal == SIZE_MAX)
+        literal = rws_payload_cost(w, (const uint8_t*) data, n * sizeof(double), 8, cost);
+      if (cost < literal)
+        return true;
+      break;
     }
   }
   return false;
