@@ -1,0 +1,190 @@
+# The byte model of archive mode (src/rws-bytecoder.c): every block of the
+# writer's buffer goes through it, and a reader's model has to be what the
+# writer's was at each one. The coded columns of tables are left out here.
+scope_byte_model_test <- function(frame = parent.frame()) {
+  scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0", frame = frame)
+}
+
+# Which blocks the model coded, and which it only took in.
+modelled <- function(blocks) blocks$method %% 16L == 7L
+learned <- function(blocks) blocks$method %% 16L == 8L
+
+# Where the bytes that a block was coded to are.
+stored_bytes <- function(bytes, blocks, i) {
+  end <- length(file_header(bytes)) + sum(blocks$written[seq_len(i)])
+  seq(blocks$payload[[i]], end)
+}
+
+# What reading 'changed' comes to once its checksum is right again: a
+# value, or the error.
+read_changed <- function(changed) {
+  tryCatch(rws_unserialize(redigest(changed)), error = identity)
+}
+
+archive_roundtrip <- function(x) {
+  rws_unserialize(rws_serialize(x, "archive"))
+}
+
+test_that("a model stays in step over many blocks of every size", {
+  scope_byte_model_test()
+  set.seed(71)
+  # a vector that is a payload ends the block of what came before it
+  x <- lapply(1:500, function(i) {
+    list(
+      name = sprintf("item %d of %s", i, paste(sample(letters, i %% 7L, TRUE), collapse = "")),
+      call = bquote(f(.(i), x = .(as.character(i %% 13L)))),
+      small = sample.int(100L, i %% 40L, TRUE),
+      values = rnorm(600L)
+    )
+  })
+
+  bytes <- rws_serialize(x, "archive")
+  blocks <- written_blocks(bytes)
+  expect_true(has_feature(bytes, "byte_model"))
+  expect_gt(sum(modelled(blocks)), 400L)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(written_bytes(x, "archive"), bytes)
+
+  # the blocks after the first cost less for what the model has seen
+  coded <- blocks$written[modelled(blocks)]
+  expect_lt(mean(tail(coded, 100L)), 0.9 * mean(head(coded, 100L)))
+})
+
+test_that("blocks of every byte value and of none come back", {
+  scope_byte_model_test()
+  set.seed(72)
+  bytes_string <- function(values) {
+    s <- rawToChar(as.raw(values))
+    Encoding(s) <- "bytes"
+    s
+  }
+  x <- list(
+    as.raw(0:255),
+    as.raw(sample.int(256L, 4000L, TRUE) - 1L),
+    raw(3000L),
+    as.raw(rep(255L, 3000L)),
+    rep(as.raw(c(0, 255, 128, 127)), 900L),
+    vapply(1:255, bytes_string, ""),
+    bytes_string(255:1),
+    raw(0L)
+  )
+  out <- archive_roundtrip(x)
+  expect_identical(out, x)
+  expect_identical(Encoding(out[[6L]]), Encoding(x[[6L]]))
+
+  for (small in list(NULL, list(), raw(0L), character(), "", NA, quote(x), as.raw(0L), as.raw(255L)))
+    expect_identical(archive_roundtrip(small), small)
+})
+
+test_that("a stream starts from a model that knows nothing of the one before", {
+  scope_byte_model_test()
+  set.seed(73)
+  x <- list(lapply(1:300, function(i) bquote(g(.(i)))), state.name, month.name)
+  y <- list(sprintf("word%d", sample.int(5000L)), as.raw(sample.int(256L, 3000L, TRUE) - 1L))
+
+  first <- rws_serialize(x, "archive")
+  other <- rws_serialize(y, "archive")
+  expect_identical(rws_serialize(x, "archive"), first)
+  expect_identical(rws_unserialize(other), y)
+  expect_identical(rws_unserialize(first), x)
+  expect_identical(rws_unserialize(other), y)
+
+  # and two that are open at once keep apart
+  files <- c(tempfile(), tempfile())
+  on.exit(unlink(files), add = TRUE)
+  rws_save(files[[1L]], list2env(list(x = x)), compress = "archive")
+  rws_save(files[[2L]], list2env(list(y = y, x = x)), compress = "archive")
+  into <- new.env()
+  rws_load(files[[2L]], into)
+  rws_load(files[[1L]], into)
+  expect_identical(into$x, x)
+  expect_identical(into$y, y)
+})
+
+test_that("a long repeat costs next to nothing, wherever it ends", {
+  scope_byte_model_test()
+  n <- 300000L
+  names <- rep("", n)
+  names[1:3] <- c("(Intercept)", "x", "z")
+  # the repeat is broken twice, once across the end of a block
+  names[c(100000L, 262144L - 40L)] <- c("here", "there")
+  x <- list(effects = names, after = c("one", "two", "", ""), again = rep("", 5000L))
+
+  bytes <- rws_serialize(x, "archive")
+  blocks <- written_blocks(bytes)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_lt(sum(blocks$written[modelled(blocks) | learned(blocks)]), 600)
+
+  # bytes that repeat with a period, and stop repeating
+  period <- as.raw(c(1:37, 0, 0, 0))
+  x <- list(rep(period, 90L), rep(period, 95L)[-1200L], rev(rep(period, 99L)))
+  expect_identical(archive_roundtrip(x), x)
+})
+
+test_that("code, serializations and what only looks like one come back", {
+  scope_byte_model_test()
+  set.seed(74)
+  compiled <- compiler::cmpfun(function(x, ...) {
+    for (i in seq_along(x))
+      x[[i]] <- if (is.na(x[[i]])) 0 else sqrt(abs(x[[i]])) + i
+    paste(names(x), x, sep = "=", collapse = ", ")
+  })
+  blob <- serialize(list(stats::lm, compiled, quote(f(x, y = 2)), letters), NULL, xdr = FALSE)
+  damaged <- blob[seq_len(3500L)]
+  at <- sample.int(3500L, 60L)
+  damaged[at] <- as.raw(sample.int(256L, 60L, TRUE) - 1L)
+
+  x <- list(
+    stats::lm, stats::glm, stats::nls, utils::head, compiled, compiled,
+    # in a raw vector of fewer than 4,096 bytes, which the buffer holds
+    blob[seq_len(4000L)], blob[seq_len(40L)], damaged,
+    c(charToRaw("B\n"), as.raw(c(3, 0, 0, 0)), as.raw(sample.int(256L, 2000L, TRUE) - 1L)),
+    rep(c(charToRaw("B\n"), as.raw(c(3, 0, 0, 0, 255, 255, 255, 127))), 300L),
+    # items that only look like the pairlists a call is written as
+    as.raw(rep(c(0x13, 0x93, 0x01, 0x13, 0x7f, 0x13, 0x02, 0x02), 400L)),
+    as.raw(sample(c(0x13, 0x93, 0x10, 0x11, 0x01, 0x30, 0x00, 0xff), 3900L, TRUE))
+  )
+  out <- archive_roundtrip(x)
+  expect_identical(out[7:13], x[7:13])
+  for (i in 1:6)
+    expect_identical(deparse(out[[i]]), deparse(x[[i]]))
+  expect_true(is_compiled(out[[5L]]))
+  expect_identical(out[[5L]](c(a = 4, b = NA)), compiled(c(a = 4, b = NA)))
+
+  # calls nested deeper than the model follows them
+  deep <- quote(x)
+  for (i in 1:1500)
+    deep <- call("f", deep, i)
+  expect_identical(archive_roundtrip(list(deep, deep)), list(deep, deep))
+})
+
+test_that("a modelled block that was changed is refused, or read as what it came to", {
+  scope_byte_model_test()
+  set.seed(75)
+  x <- list(lapply(1:400, function(i) bquote(h(.(i), y = .(letters[i %% 26L + 1L])))), state.name, stats::median)
+  bytes <- rws_serialize(x, "archive")
+  blocks <- written_blocks(bytes)
+  coded <- which(modelled(blocks))
+  expect_gt(length(coded), 0L)
+
+  # The last bits of a block can change without changing what it decodes
+  # to, so a value that is read may be 'x' itself.
+  outcomes <- character()
+  for (i in 1:60) {
+    stored <- stored_bytes(bytes, blocks, coded[[sample.int(length(coded), 1L)]])
+    at <- stored[[sample.int(length(stored), 1L)]]
+    changed <- bytes
+    changed[[at]] <- xor(changed[[at]], as.raw(2^sample(0:7, 1L)))
+    out <- read_changed(changed)
+    outcomes[[i]] <- if (inherits(out, "rws_error")) "refused" else if (inherits(out, "error")) "error" else "read"
+  }
+  expect_true(all(outcomes %in% c("refused", "read")))
+  expect_gt(sum(outcomes == "refused"), 20L)
+
+  # a coded block has at least one byte, and its last is not zero
+  stored <- stored_bytes(bytes, blocks, coded[[length(coded)]])
+  changed <- bytes
+  changed[[stored[[length(stored)]]]] <- as.raw(0L)
+  expect_error(rws_unserialize(redigest(changed)), "invalid compressed block")
+  expect_true(inherits(read_changed(changed), "rws_corrupt_error"))
+})
