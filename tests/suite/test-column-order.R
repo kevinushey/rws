@@ -20,7 +20,7 @@ check_column_order <- function(x, fraction) {
   bytes
 }
 
-test_that("a distant key can explain a column across many slow-changing columns", {
+distant_key_table <- function() {
   set.seed(44)
   n <- 65536L
   key <- sample.int(300L, n, TRUE)
@@ -30,6 +30,11 @@ test_that("a distant key can explain a column across many slow-changing columns"
   x$code <- sprintf("label-%d", ifelse(runif(n) < 0.95, key %% 50L, key %% 17L))
   x$section <- key %% 7L
   x$uid <- sample.int(n)
+  x
+}
+
+test_that("a distant key can explain a column across many slow-changing columns", {
+  x <- distant_key_table()
   bytes <- check_column_order(x, 0.95)
 
   # The first block holds the list tag and marker, then n and the
@@ -234,4 +239,153 @@ test_that("a repeated target in the frame does not need a predictor", {
     expect_false(has_feature(bytes, "column_order"))
     expect_identical(rws_unserialize(bytes), tbl)
   }
+})
+
+# R wraps a vector when it changes the attributes of a shared one, as
+# as.data.frame() does to the date-times of a tibble (#695).
+wrap_plain <- function(x) {
+  view <- .Internal(wrap_meta(x, NA_integer_, 0L))
+  stopifnot(is_altrep(view))
+  view
+}
+
+test_that("a wrapped column can move, and predict or be predicted", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  plain <- rws_serialize(x, "compact")
+  for (i in list(1L, 2L, 3L, 4L, 1:4)) {
+    # vectors that nothing else refers to, as in the frame itself
+    data <- lapply(x, function(v) v + 0L)
+    wrapped <- x
+    wrapped[i] <- lapply(data[i], wrap_plain)
+    expect_true(all(vapply(wrapped[i], is_altrep, NA)))
+    bytes <- rws_serialize(wrapped, "compact")
+    expect_true(has_feature(bytes, "column_order"))
+    expect_lt(length(bytes), length(plain) + 32L)
+
+    # The planner must not ask a wrapper for its data, which can copy them.
+    for (j in i)
+      expect_true(same_object(altrep_data1(wrapped[[j]]), data[[j]]))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
+test_that("a wrapped column can be the distant key, its target or lie between", {
+  scope_envvars(compression_switches)
+  x <- distant_key_table()
+  x$uid <- as.double(x$uid)
+  for (name in c("key", "group9", "code", "section", "uid")) {
+    wrapped <- x
+    wrapped[[name]] <- wrap_plain(x[[name]])
+    expect_true(is_altrep(wrapped[[name]]))
+    bytes <- rws_serialize(wrapped, "compact")
+    expect_true(has_feature(bytes, "column_order"))
+    expect_true(same_object(altrep_data1(wrapped[[name]]), x[[name]]))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
+test_that("a wrapped date-time does not keep the other columns from moving", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  x$when <- .POSIXct(1.6e9 + 3600 * x$id, tz = "UTC")
+  plain <- rws_serialize(x, "compact")
+  expect_true(has_feature(plain, "column_order"))
+
+  view <- wrap_plain(unclass(x$when))
+  attributes(view) <- attributes(x$when)
+  x$when <- view
+  expect_true(is_altrep(x$when))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_lt(length(bytes), length(plain) + 32L)
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a wrapped column that is written as a reference does not need a predictor", {
+  scope_envvars(compression_switches)
+  check <- function(x, name) {
+    data <- x[[name]]
+    for (kind in c("wrapper", "data", "other wrapper", "equal values")) {
+      # afresh, as identical() can have copied the data for the wrapper
+      x[[name]] <- wrap_plain(data)
+      expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
+      before <- switch(
+        kind,
+        wrapper = x[[name]],
+        data = data,
+        "other wrapper" = wrap_plain(data),
+        "equal values" = data[seq_along(data)]
+      )
+      input <- list(before, x)
+      bytes <- rws_serialize(input, "compact")
+
+      # equal values are looked for among numbers only
+      moved <- is.character(data) && kind == "equal values"
+      expect_identical(has_feature(bytes, "column_order"), moved)
+      expect_true(same_object(altrep_data1(x[[name]]), data))
+      expect_identical(rws_unserialize(bytes), input)
+    }
+  }
+  check(fixture_column_order(), "actual")
+  check(distant_key_table(), "code")
+
+  # Nothing else has the data here, so only the wrapper tells.
+  x <- fixture_column_order()
+  x$actual <- wrap_plain(x$planned + x$delay)
+  input <- list(x$actual, x)
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 0)
+  expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  expect_true(same_object(out[[1L]], out[[2L]]$actual))
+})
+
+test_that("a wrapped column with the data of an earlier one does not need a predictor", {
+  scope_envvars(compression_switches)
+  x <- fixture_column_order()
+  # The measurements in a useful order, six keys, and then again.
+  repeated <- x[c(3L, 4L, 2L, rep(1L, 6L), 2:4)]
+  check <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, "column_order"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+  first <- last <- both <- repeated
+  first[[3L]] <- wrap_plain(x$actual)
+  check(first)
+  last[[10L]] <- wrap_plain(x$actual)
+  check(last)
+  both[[3L]] <- wrap_plain(x$actual)
+  both[[10L]] <- wrap_plain(x$actual)
+  check(both)
+})
+
+test_that("a wrapped column that is not written as its data keeps the order", {
+  scope_envvars(compression_switches)
+  check <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, "column_order"))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+
+  # one that knows of its vector that nothing is missing
+  x <- fixture_column_order()
+  x$planned <- .Internal(wrap_meta(x$planned, NA_integer_, 1L))
+  skip_if_not(is_altrep(x$planned))
+  check(x)
+
+  x <- fixture_column_order()
+  x$planned <- wrap_plain(x$planned)
+  attr(x$planned, "metadata") <- list(label = "planned")
+  check(x)
+
+  set_wrapper("rws_schedule", function(x) unclass(x), function(x) structure(x, class = "rws_schedule"))
+  x <- fixture_column_order()
+  view <- wrap_plain(x$planned)
+  class(view) <- "rws_schedule"
+  x$planned <- view
+  check(x)
 })
