@@ -152,11 +152,35 @@ test_that("both roundings are tried and a last-row mismatch or missing value fal
   expect_true(trial(d))
 })
 
+test_that("prediction replay distinguishes the sign of zero in the final band", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_DERIVED = "0")
+  x <- fixture_keys(3100L) / 73
+  x[3100L] <- 0
+  d <- data.frame(x = x, value = 0.711 * x)
+  fit <- list(coefficients = c(x = 0.711))
+  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  d$value[3100L] <- fixture_negative_zero
+  bytes <- prediction_bytes(list(d, fit))
+  expect_false(has_feature(bytes, "predictions"))
+  expect_identical(1 / rws_unserialize(bytes)[[1]]$value[3100L], -Inf)
+})
+
 test_that("ineligible coefficients leave room for a later fit", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
   x <- fixture_predictions()
-  for (beta in list(1, setNames(numeric(), character()), setNames(numeric(65), rep("x", 65)))) {
+  ineligible <- list(
+    1,
+    setNames(numeric(), character()),
+    setNames(numeric(65), rep("x", 65)),
+    setNames(1, ""),
+    setNames(1, NA_character_),
+    c("(Intercept)" = 1),
+    c(x = NA_real_),
+    c("(Intercept)" = 1, x = Inf)
+  )
+  for (beta in ineligible) {
     before <- rep(list(list(coefficients = beta)), 16)
     expect_true(has_feature(prediction_bytes(c(before, x)), "predictions"))
   }

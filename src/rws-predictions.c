@@ -192,9 +192,18 @@ SEXP rws_prediction_labels(SEXP beta, SEXP* values)
   SEXP labels = rws_map_attributes(beta, strings_attribute, R_NamesSymbol);
   if (!labels || XLENGTH(labels) != XLENGTH(x))
     return NULL;
-  if (values)
-    *values = x;
-  return labels;
+  /* An intercept alone cannot make a prediction with a source. A
+     partially aliased fit can still have usable terms. */
+  const double* coefficients = DATAPTR_RO(x);
+  for (R_xlen_t j = 0; j < XLENGTH(x); j++) {
+    SEXP label = STRING_ELT(labels, j);
+    if (label != NA_STRING && LENGTH(label) && isfinite(coefficients[j]) && strcmp(CHAR(label), "(Intercept)")) {
+      if (values)
+        *values = x;
+      return labels;
+    }
+  }
+  return NULL;
 }
 
 /* A reference did not store a key of its own. Prefer its data in
@@ -299,6 +308,10 @@ static bool string_term(
     const SEXP* strings = (const SEXP*) key->data;
     rws_table* seen = &s->w->dictionary;
     rws_writer_poll(s->w);
+    /* As in sample_digits(), avoid clearing a large earlier column's
+       whole dictionary for every sample. */
+    if (seen->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
+      rws_table_free(seen);
     rws_table_reset(seen, 11); /* twice RWS_KEY_MIN_ROWS */
     for (unsigned k = 0; k < RWS_KEY_MIN_ROWS && s->left; k++) {
       unsigned row = selected ? h->map.index[k] : k;
@@ -514,7 +527,9 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     const double* coefficients = DATAPTR_RO(values);
     for (R_xlen_t j = 0; j < XLENGTH(values); j++) {
       SEXP label = STRING_ELT(labels, j);
-      if (isfinite(coefficients[j]) && find_term(&s, p->terms + p->count, label, frame, names, n, poly)) {
+      if (label == NA_STRING || !isfinite(coefficients[j]))
+        continue;
+      if (find_term(&s, p->terms + p->count, label, frame, names, n, poly)) {
         source = source || p->terms[p->count].kind != INTERCEPT;
         p->beta[p->count++] = coefficients[j];
       }
