@@ -329,6 +329,18 @@ test_that("a wrapped column that is written as a reference does not need a predi
   }
   check(fixture_column_order(), "actual")
   check(distant_key_table(), "code")
+
+  # Nothing else has the data here, so only the wrapper tells.
+  x <- fixture_column_order()
+  x$actual <- wrap_plain(x$planned + x$delay)
+  input <- list(x$actual, x)
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 0)
+  expect_true(has_feature(rws_serialize(x, "compact"), "column_order"))
+  bytes <- rws_serialize(input, "compact")
+  expect_false(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  expect_true(same_object(out[[1L]], out[[2L]]$actual))
 })
 
 test_that("a wrapped column with the data of an earlier one does not need a predictor", {

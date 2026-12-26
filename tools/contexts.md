@@ -62,9 +62,10 @@ or the effect on later columns, can still make the file larger.
 
 This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer
-skips active row maps, class wrappers, ALTREP columns other than R's
-wrappers of plain vectors (#695), and columns with attributes more
-complex than plain character vectors.
+skips active row maps, class wrappers and columns with attributes more
+complex than plain character vectors. It also skips ALTREP columns,
+except that one of R's wrappers counts as the vector inside it, under
+the conditions in [row-maps.md](row-maps.md) (#695).
 It also skips tables that R has wrapped to change their attributes.
 Set `RWS_COLUMN_ORDER=0` to disable both trials. Disabling contexts
 also disables them.
