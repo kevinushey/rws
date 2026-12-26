@@ -1076,7 +1076,7 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  if (kind == RWS_REAL && w->filling && w->filling->coefficient == x)
+  if (kind == RWS_REAL && w->policy.try_predictions && w->filling)
     rws_remember_coefficients(w, x, data, n);
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
@@ -2728,9 +2728,10 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
                        !write_dates(w, strings, n, tag, pin) &&
                        !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
       write_strings(w, strings, n, tag);
-    /* A shared vector can precede its table. A nested table cannot
-       shadow its parent's named sources. Keep the data in either
-       case so a prediction can find the column by identity. */
+    /* Once a fit is available, keep shared vectors and nested columns
+       for lookup by identity. Before then avoid extra copies of string
+       pointers at callbacks. Nested columns cannot shadow the parent's
+       named sources. */
     bool predictor = w->n_coefficients && ((tag & RWS_FLAG_SHARED) || (w->filling && w->filling->names));
     rws_cache_strings(&w->histories, name || predictor ? strings : NULL, (size_t) n, name, NULL);
   }
@@ -4155,24 +4156,6 @@ static RWS_NOINLINE bool plan_model(
   return true;
 }
 
-/* Inspect just the names of a small fit in a workspace or top-level
-   list. Only write_atomic() can supply the doubles for a later table.
-   References and custom representations can bypass it altogether. */
-static R_xlen_t coefficient_position(rws_writer* w, SEXP x, R_xlen_t n)
-{
-  if (n > RWS_PRODUCT_LIST || w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]))
-    return -1;
-  if (w->filling) {
-    if (w->filling->list != w->root_object || XLENGTH(w->root_object) > 256)
-      return -1;
-  } else if (!w->root_env) {
-    return -1;
-  }
-
-  SEXP names = fit_names(x);
-  return names ? fit_position(names, "coefficients") : -1;
-}
-
 static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
 
 /* 'elements' as for write_atomic() */
@@ -4269,8 +4252,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     rws_put_varint(w, (uint64_t) n);
   }
 
-  R_xlen_t coefficient = elements == x && w->policy.try_predictions ? coefficient_position(w, x, n) : -1;
-
   /* A list's own pass can be inside a wrapper's, but not inside another
      of its own, so it writes its elements once more at most: see
      write_held(). Only a wrapper's, which can be one of a chain, looks for
@@ -4279,6 +4260,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     .list = elements,
     .previous = w->filling,
     .ids = elements != x && elements_repeated(w, elements),
+    .root = !w->filling && owner == w->root_object,
     .names = columns
   };
   w->filling = &filling;
@@ -4305,7 +4287,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table || (columns && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
     filling.written = rws_is_reordered(order) ? 0 : pos;
-    filling.coefficient = i == coefficient ? items[i] : NULL;
+    filling.at = i;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
     /* By its place as well: the same vector in an earlier one goes out

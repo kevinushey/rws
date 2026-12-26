@@ -185,7 +185,23 @@ static SEXP strings_attribute(SEXP name, SEXP value, void* data)
    fit, change its coefficients in place or give them different names. */
 void rws_remember_coefficients(rws_writer* w, SEXP x, const double* data, R_xlen_t n)
 {
-  if (!n || n > MAX_TERMS)
+  if (!n || n > MAX_TERMS || w->n_coefficients >= sizeof(w->coefficients) / sizeof(w->coefficients[0]))
+    return;
+
+  /* Check the current member only when its doubles have gone out.
+     Entering the fit is too early: a previous member can lead back
+     into the same list through a view of its backing data. */
+  const rws_filling* fit = w->filling;
+  const rws_filling* parent = fit->previous;
+  if (parent ? !parent->root || XLENGTH(parent->list) > 256 : !w->root_env)
+    return;
+
+  SEXP list = fit->list;
+  if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > RWS_PRODUCT_LIST ||
+      fit->at >= XLENGTH(list) || VECTOR_ELT(list, fit->at) != x)
+    return;
+  SEXP members = rws_map_attributes(list, strings_attribute, R_NamesSymbol);
+  if (!members || XLENGTH(members) != XLENGTH(list) || strcmp(CHAR(STRING_ELT(members, fit->at)), "coefficients"))
     return;
   SEXP labels = rws_map_attributes(x, strings_attribute, R_NamesSymbol);
   if (!labels || XLENGTH(labels) != n)

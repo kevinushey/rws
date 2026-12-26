@@ -57,6 +57,13 @@ in a column or 16 MiB of text across the columns it checks. The search
 can miss a rare category, an evicted key, transformed terms, interactions
 or a sum in a different order.
 
+The writer starts retaining extra shared string vectors for prediction
+only after it has written eligible coefficients. A character vector
+written earlier on its own may have no entry in the history when a
+table refers to it. Such a table can miss replay even if it follows
+the fit. This avoids copying strings' pointers at callbacks solely for
+a fit the writer might never encounter.
+
 ## Format
 
 A stream sets bit 61 only when it uses the prediction marker in place
@@ -75,7 +82,7 @@ the replay. No correction vector or approximation is used.
 
 ## Measurements
 
-We compared compact mode at `1257a3e2` with this change on an Apple M4
+We compared compact mode at `1257a3e2` and `cdad13be` on an Apple M4
 Pro with R 4.6.1 and its reference BLAS. Each build was installed in
 a separate library.
 

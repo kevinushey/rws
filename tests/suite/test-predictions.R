@@ -226,6 +226,33 @@ test_that("a repeated coefficient vector takes one slot", {
   expect_true(has_feature(prediction_bytes(c(repeated, x)), "predictions"))
 })
 
+test_that("a view of the root list can supply fits without counting recursive visits", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  root <- c(list(x$fit, x$held), vector("list", 62L))
+  view <- root
+  names(view) <- paste0("v", seq_along(root))
+  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), root))
+  expect_true(has_feature(prediction_bytes(root), "predictions"))
+  expect_true(has_feature(prediction_bytes(view), "predictions"))
+
+  # An environment in the first fit leads through a view back into
+  # the root before the first fit has written its coefficients.
+  scope <- new.env(parent = emptyenv())
+  first <- list(scope = scope, coefficients = x$fit$coefficients)
+  others <- lapply(seq_len(16L), function(i) list(coefficients = c(other = i + 0.5)))
+  root <- c(list(first), others, vector("list", 46L), list(x$held))
+  view <- root
+  names(view) <- paste0("v", seq_along(root))
+  scope$view <- view
+  expect_true(is_altrep(view) && same_object(altrep_data1(view), root))
+  out <- rws_unserialize(rws_serialize(root, "compact"))
+  expect_true(same_object(out[[1L]]$scope$view[[1L]], out[[1L]]))
+  expect_identical(out[[1L]]$coefficients, first$coefficients)
+  expect_true(identical(out[[64L]], x$held, num.eq = FALSE, single.NA = FALSE))
+})
+
 test_that("a workspace fit supplies a table inside a later binding", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
