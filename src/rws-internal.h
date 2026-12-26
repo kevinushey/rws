@@ -1237,6 +1237,7 @@ typedef struct rws_writer {
     SEXP symbol; /* workspace binding, or NULL for a list element */
     R_xlen_t index;
     bool written;
+    bool used; /* an emitted prediction carries these coefficients */
   } coefficients[16];
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */

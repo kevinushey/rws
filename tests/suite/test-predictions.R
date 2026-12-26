@@ -31,7 +31,10 @@ test_that("prediction trials require the histories their terms use", {
   expect_true(has_feature(prediction_bytes(x), "predictions"))
   for (switch in c("RWS_ROW_MAPS", "RWS_STRING_ROW_MAPS", "RWS_DERIVED")) {
     set_compression_switches("0", switch)
-    expect_false(has_feature(prediction_bytes(x), "predictions"))
+    bytes <- prediction_bytes(x)
+    expect_false(has_feature(bytes, "predictions"))
+    if (switch == "RWS_DERIVED")
+      expect_false(has_feature(bytes, "mapped_keys"))
     Sys.unsetenv(switch)
   }
 })
@@ -162,6 +165,7 @@ test_that("prediction replay distinguishes the sign of zero in the final band", 
   d <- data.frame(x = x, value = 0.711 * x)
   fit <- list(coefficients = c(x = 0.711))
   expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(d$x, d, fit)), "predictions"))
   d$value[3100L] <- fixture_negative_zero
   bytes <- prediction_bytes(list(d, fit))
   expect_false(has_feature(bytes, "predictions"))
@@ -547,6 +551,36 @@ test_that("workspace lookahead rechecks the coefficient vector after a callback"
     expect_identical(has_feature(bytes, "predictions"), !remove)
     expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
   }
+})
+
+test_that("a fit removed after replay prevents committing the stream", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  input <- function() {
+    x <- fixture_predictions()
+    state <- new.env(parent = emptyenv())
+    swap <- replacing_when_written(state, 4L, NULL)
+    state$value <- list(x$data, x$held, swap, x$fit)
+    state$value
+  }
+  error <- "prediction coefficients changed while writing"
+  expect_error(rws_serialize(input(), "compact", wrap = FALSE), error)
+
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_write("previous", file)
+  expect_error(rws_write(input(), file, "compact", wrap = FALSE), error)
+  expect_identical(rws_read(file), "previous")
+
+  x <- fixture_predictions()
+  attr(x$held$value, "swap") <- replacing_when_written(x$fit, 1L, NULL)
+  env <- list2env(x, parent = emptyenv())
+  expect_error(rws_save(file, env, "compact", wrap = FALSE), error)
+  expect_identical(rws_read(file), "previous")
+
+  # A trial that never emitted a prediction created no dependency.
+  Sys.setenv(RWS_PREDICTIONS = "0")
+  expect_null(rws_unserialize(rws_serialize(input(), "compact", wrap = FALSE))[[4L]])
 })
 
 test_that("an ALTREP callback can replace a pending fit in a list", {

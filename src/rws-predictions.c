@@ -558,8 +558,10 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
          can match with fewer terms, but changing rounding costs the same. */
       if (literal == SIZE_MAX)
         literal = rws_payload_cost(w, (const uint8_t*) data, n * sizeof(double), 8, cost);
-      if (cost < literal)
+      if (cost < literal) {
+        w->coefficients[i].used = true;
         return true;
+      }
       break;
     }
   }

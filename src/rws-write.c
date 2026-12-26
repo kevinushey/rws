@@ -1076,12 +1076,6 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  if (kind == RWS_REAL && w->n_coefficients) {
-    for (unsigned i = 0; i < w->n_coefficients; i++) {
-      if (w->coefficients[i].vector == x)
-        w->coefficients[i].written = true;
-    }
-  }
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -4871,6 +4865,7 @@ static void note_coefficients(rws_writer* w, SEXP x, SEXP symbol, R_xlen_t index
   w->coefficients[i].vector = beta;
   w->coefficients[i].symbol = symbol;
   w->coefficients[i].index = index;
+  w->histories.row_maps = true;
   w->histories.string_rows = w->policy.try_string_rows;
 }
 
@@ -4900,6 +4895,16 @@ bool rws_prediction_ready(rws_writer* w, unsigned i)
     fit = VECTOR_ELT(w->root_object, at);
   }
   return fit_coefficients(fit) == w->coefficients[i].vector;
+}
+
+/* A callback after a prediction can still remove its fit. Refuse
+   the write before committing it, without running callbacks again. */
+static void check_coefficients(rws_writer* w)
+{
+  for (unsigned i = 0; i < w->n_coefficients; i++) {
+    if (w->coefficients[i].used && !w->coefficients[i].written)
+      rws_error("rws: prediction coefficients changed while writing");
+  }
 }
 
 /* The rows of a table long enough for a row map, or zero. Nothing is
@@ -5138,6 +5143,7 @@ void rws_write_workspace(rws_writer* w, SEXP env)
   for (unsigned i = 0; i < w->n_coefficients; i++)
     PROTECT(w->coefficients[i].vector);
   write_bindings(w, env, names, false);
+  check_coefficients(w);
   UNPROTECT(2 + w->n_coefficients);
 }
 
@@ -6663,6 +6669,15 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     kind = classify(w, x, type);
   }
 
+  /* After custom representations, every remaining path sends the
+     vector or a reference to its data, including RWS_SAME_DATA. */
+  if (type == REALSXP && w->n_coefficients) {
+    for (unsigned i = 0; i < w->n_coefficients; i++) {
+      if (w->coefficients[i].vector == x)
+        w->coefficients[i].written = true;
+    }
+  }
+
   /* R writes a wrapper that knows nothing about the vector inside it, if
      that is not ALTREP too, as a vector with the wrapper's attributes. The
      attributes of the vector inside, which can be large and are out of
@@ -6950,5 +6965,6 @@ void rws_write_object(rws_writer* w, SEXP object)
   for (unsigned i = 0; i < w->n_coefficients; i++)
     PROTECT(w->coefficients[i].vector);
   write_item(w, object, true);
+  check_coefficients(w);
   UNPROTECT(w->n_coefficients);
 }

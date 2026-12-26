@@ -25,7 +25,10 @@ least one is registered, the writer waits until it has written the
 coefficients themselves before using them. A table that precedes the
 fit can still use them when no wrappers are registered or with
 `wrap = FALSE`. After a callback the writer checks that a pending fit
-still holds those coefficients before using them.
+still holds those coefficients before using them. If a later callback
+removes coefficients the writer has already used and they never get
+written, the save fails before replacing the destination file. The
+writer does not run callbacks a second time.
 
 Names suggest an intercept, an earlier number column, or an indicator
 for a string or a factor level. For ordered factors the writer also
