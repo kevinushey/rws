@@ -1078,8 +1078,11 @@ typedef struct rws_glm {
    indicators of a factor with more would not fit RWS_QR_MAX_COLUMNS. */
 #define RWS_QR_LEVELS 256
 typedef struct rws_model {
-  SEXP list;    /* the fit */
-  SEXP qr;      /* its element that has the matrix */
+  /* The pass over the fit's elements that this is for. A wrapper around
+     the fit that is reached from one of them has a pass of its own over the
+     same list, in another order, and a reader another list for it. */
+  const rws_filling* filling;
+  SEXP qr;      /* the element that has the matrix */
   SEXP frame;   /* and the one that has the columns */
   uint32_t at;  /* where in the fit that is */
   bool sending; /* the fit is writing that element */

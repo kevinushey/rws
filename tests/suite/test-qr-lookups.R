@@ -373,6 +373,55 @@ test_that("a matrix that is looked up whole stays within what a reader takes", {
   }
 })
 
+test_that("a fit that is gone through again inside itself has no frame there", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  fit <- with_data(lookup_data(), lm(y ~ price + carrier, d))
+
+  # The frame goes out, and then a list with an environment ahead of the
+  # matrix. In that is a wrapper around the whole, which has the elements in
+  # their own order, and a reader makes a list of its own for it.
+  scope <- new.env(parent = emptyenv())
+  x <- vector("list", 100L)
+  names(x) <- c("qr", "model", rep("", 98L))
+  x[[1L]] <- list(scope = scope, qr = fit$qr$qr)
+  x[[2L]] <- fit$model
+  view <- x
+  attr(view, "note") <- "a"
+  scope$view <- view
+
+  for (mode in c("balanced", "compact")) {
+    out <- rws_unserialize(rws_serialize(x, mode))
+    expect_true(same_bits(out$qr$qr, fit$qr$qr))
+    expect_true(same_bits(out$model$carrier, fit$model$carrier))
+    inner <- out$qr$scope$view
+    expect_true(same_bits(inner$qr$qr, fit$qr$qr))
+    expect_true(same_bits(inner$model$carrier, fit$model$carrier))
+  }
+})
+
+test_that("a factor of as many levels as a byte numbers is looked up, and no larger one", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  for (levels in 256:257) {
+    # a number for each level, which the intercept follows from as well
+    rows <- 8L * levels
+    code <- rep(seq_len(levels), length.out = rows)
+    d <- data.frame(id = sprintf("id%03d", code), value = (code * 37) %% 1009 / 4, stringsAsFactors = FALSE)
+    d$price <- (seq_len(rows) * 7919) %% 9001 / 100
+    d$y <- round(d$price / 3 + d$value, 1)
+    fit <- with_data(d, lm(y ~ value + price, d))
+    fit$model$value <- d$id
+    count <- if (levels == 256L) 2 else 0
+    expect_identical(lookups(fit), c(balanced = count, compact = count))
+    for (mode in c("balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(fit, mode))
+      expect_true(same_bits(out$qr, fit$qr))
+      expect_identical(out$model$value, d$id)
+    }
+  }
+})
+
 test_that("a fit inside the model frame of another leaves it its factors", {
   skip_if_not(own_blas() && replays_qr())
   scope_envvars(compression_switches)
@@ -395,13 +444,14 @@ test_that("a list with a frame that is not the fit's own is written as any list 
   modes <- c("balanced", "compact")
   others <- list(
     short = replace(fit, "model", list(fit$model[1:5000, ])),
-    vector = replace(fit, "model", list(fit$y)),
+    vector = replace(fit, "model", list(fit$model$y)),
     none = replace(fit, "model", list(list())),
     # in a list of its own, which a reader is not in when it has the matrix
     apart = list(model = fit$model, inside = fit["qr"]),
     # a reference to a list that went out before
     referred = list(fit$qr, fit)
   )
+  expect_identical(length(others$vector$model), nrow(fit$model))
   for (name in names(others)) {
     x <- others[[name]]
     expect_identical(lookups(x), c(balanced = 0, compact = 0))
@@ -414,6 +464,8 @@ test_that("a list with a frame that is not the fit's own is written as any list 
         expect_true(same_object(out[[2L]]$qr, out[[1L]]))
       } else {
         expect_true(same_bits(out$qr, fit$qr))
+        if (name == "vector")
+          expect_true(same_bits(out$model, x$model))
       }
     }
   }

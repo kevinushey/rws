@@ -3947,6 +3947,15 @@ static RWS_NOINLINE bool plan_glm(
 
 /* ---- model frames ---- */
 
+/* fit_source_kept() of a vector whose hash nothing else asks for: it is only
+   taken if a callback has run since the vector went out. */
+static bool factor_kept(rws_writer* w, SEXP x)
+{
+  uint32_t at;
+  return rws_table_get(&w->fit_sources, x, &at) &&
+    (at >= w->fit_hashed || w->fit_kept[at].hash == rws_fit_hash(x));
+}
+
 /* Whether a QR matrix can look a column of its model matrix up in 'x', which
    is a column of the model frame: a factor, or strings or logicals, which a
    model makes one of. A reader gets an ordinary vector for it, with what it
@@ -3955,7 +3964,7 @@ static bool is_factor(rws_writer* w, SEXP x, size_t rows)
 {
   bool categorical = TYPEOF(x) == STRSXP || TYPEOF(x) == LGLSXP || (TYPEOF(x) == INTSXP && has_class(x, "factor"));
   return categorical && !ALTREP(x) && (size_t) XLENGTH(x) == rows && !rws_has_class_wrapper(w, x, true) &&
-    (!fit_written(w, x) || fit_source_kept(w, x, rws_fit_hash(x)));
+    (!fit_written(w, x) || factor_kept(w, x));
 }
 
 /* Whether a reader in a session with another encoding gets as many
@@ -4114,7 +4123,6 @@ static RWS_NOINLINE bool plan_model(
     return false;
 
   memset(model, 0, sizeof(*model));
-  model->list = x;
   model->qr = qr;
   model->frame = frame;
   model->at = (uint32_t) at_model;
@@ -4219,7 +4227,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
   /* the model whose frame this list is, if that is where a reader finds it */
   rws_model* framing = w->model != NULL && w->model->sending && w->model->frame == x && elements == x &&
-    w->filling != NULL && w->filling->list == w->model->list ? w->model : NULL;
+    w->filling == w->model->filling ? w->model : NULL;
 
   if (order.places != NULL) {
     w->versions |= RWS_VERSION_QR_LOOKUPS;
@@ -4243,6 +4251,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      another, and an ordinary list does not walk the stack. */
   rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
   w->filling = &filling;
+  if (modelled)
+    model.filling = &filling;
   for (R_xlen_t pos = 0; pos < n; pos++) {
     R_xlen_t i = rws_column_at(order, pos);
     if (pos + RWS_PREFETCH_AHEAD < n) {
@@ -4294,8 +4304,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     looked_up = write_value(w, items[i], filling.ids, name);
     /* Its attributes can run code, as labels that R has yet to make of
        numbers do. An id then holds it, and what it went out with. */
-    if (factor != NULL &&
-        (callbacks == w->callbacks || (fit_written(w, factor) && fit_source_kept(w, factor, rws_fit_hash(factor)))))
+    if (factor != NULL && (callbacks == w->callbacks || (fit_written(w, factor) && factor_kept(w, factor))))
       code_factor(w, framing, i, factor);
   }
   w->filling = filling.previous;
@@ -5992,8 +6001,9 @@ static void write_native(rws_writer* w, SEXP x)
 
   /* Whether a reader's R gives what it is handed to the code of a
      package: see fit_unchanged(). Only a writer that replays fits, or
-     looks their factors up, asks, and before any such code runs here, which can change what 'x' leads
-     to: R's serialization runs it, and so does writing what that found. */
+     looks their factors up, asks, and before any such code runs here,
+     which can change what 'x' leads to: R's serialization runs it, and so
+     does writing what that found. */
   bool reads_altrep = false;
   if ((w->policy.try_fit || w->policy.try_glm || w->policy.try_qr_lookups) && !w->handed_over) {
     /* what R is given to write: a stand-in is in place of what the

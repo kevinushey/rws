@@ -1858,7 +1858,7 @@ static const rws_model* model_factors(const rws_writer* w, size_t rows, size_t c
     return NULL;
   if (!rws_can_expand(w, (uint64_t) rows * columns * sizeof(double)))
     return NULL;
-  if (holder == NULL || holder->list != model->qr || holder->previous == NULL || holder->previous->list != model->list)
+  if (holder == NULL || holder->list != model->qr || holder->previous != model->filling)
     return NULL;
   return model;
 }
