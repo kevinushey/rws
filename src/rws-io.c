@@ -740,10 +740,6 @@ void rws_writer_before_callback(rws_writer* w)
   pin(&w->pinned_objects);
   pin_strings(w);
 
-  /* measured blocks are of the vector as it is now */
-  w->measured.recording = false;
-  w->measured.complete = false;
-
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories);

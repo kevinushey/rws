@@ -881,8 +881,8 @@ count of bytes alone. Often every other layout loses to the ordinary
 blocks, which were compressed in full to measure them. The writer keeps
 those blocks, up to 64 MiB for one vector, and writes them instead of
 compressing the vector again. Blocks that are stored unchanged stay in
-the vector until then. A callback into R discards what was kept, since
-it can change the vector. For a proposed split of one block, the writer
+the vector until then. No callback comes between the two, so the vector
+cannot have changed. For a proposed split of one block, the writer
 keeps the original candidate and stops once the smaller blocks would
 cost at least as much. It can still borrow unchanged parts of the input.
 

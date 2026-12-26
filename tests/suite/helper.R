@@ -246,9 +246,10 @@ replacing_when_written <- function(list, at, value) {
 # and with the S4 bit if 's4' says so. R's serialization writes the strings
 # that format() makes of it, which are in base 16 only if format() finds that
 # class, and it is read back from those. It is an error to write it if the
-# class does not find the names.
-formatted_state <- function(x, s4 = FALSE) {
-  .Call(native_routines()$formatted_state, x, s4)
+# class does not find the names. 'class' can put another before "hexmode",
+# whose format() method then runs in R's serialization.
+formatted_state <- function(x, s4 = FALSE, class = "hexmode") {
+  .Call(native_routines()$formatted_state, x, s4, class)
 }
 
 # One of R's wrappers around 'x' that has none of its attributes, which 'x'

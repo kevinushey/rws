@@ -136,8 +136,8 @@ test_that("a write finishes while its caller holds interrupts off, and leaves th
 })
 
 test_that("R code that a write runs can be interrupted", {
-  # A wrapper method, before and after it writes something itself, and what
-  # handles an error of the write.
+  # A wrapper method, before and after it writes something itself, what R's
+  # serialization calls, and what handles an error of the write.
   seen <- list()
   note <- function(name) seen[[name]] <<- suspended()
   set_wrapper("rws_noting", function(x) {
@@ -148,11 +148,20 @@ test_that("R code that a write runs can be interrupted", {
     note("failed")
     1
   }, identity)
-  x <- list(random_integers(20000L), structure(1, class = "rws_noting"), random_integers(20001L))
+  registerS3method("format", "rws_formatted", function(x, ...) {
+    note("serialization")
+    NextMethod()
+  }, baseenv())
+  x <- list(
+    random_integers(20000L),
+    structure(1, class = "rws_noting"),
+    formatted_state(1:20, class = c("rws_formatted", "hexmode")),
+    random_integers(20001L)
+  )
   for (mode in c("none", modes)) {
     seen <- list()
     result <- polled(x, mode)
-    expect_identical(seen, list(wrapper = FALSE, nested = FALSE, failed = FALSE))
+    expect_identical(seen, list(wrapper = FALSE, nested = FALSE, failed = FALSE, serialization = FALSE))
 
     # and holds them off again afterwards
     expect_identical(result$held, result$polls)
@@ -197,16 +206,19 @@ test_that("a trial that can take long looks for an interrupt", {
     do.call(Sys.setenv, setNames(list("0"), switch))
     with - polled(x, "compact")$polls
   }
-  set.seed(651)
-  source <- matrix(sample.int(100L, 4400L, TRUE), 1100L)
-  factor <- matrix(rnorm(8L), 4L)
   expect_gt(extra(fixture_qr()$weighted, "RWS_QR"), 0)
   expect_gt(extra(fixture_fit()$plain, "RWS_FIT"), 0)
-  # as the reference BLAS adds them up
-  product <- matrix(0, 1100L, 2L)
+
+  # A product as the reference BLAS adds it up: it is computed 1,024 rows
+  # at a time, and takes far fewer blocks than that.
+  set.seed(651)
+  rows <- 102400L
+  source <- matrix(sample.int(100L, 4L * rows, TRUE), rows)
+  factor <- matrix(rnorm(8L), 4L)
+  product <- matrix(0, rows, 2L)
   for (l in 1:4)
     product <- product + as.double(source[, l]) %o% factor[l, ]
-  expect_gt(extra(list(source, factor, product), "RWS_PRODUCTS"), 0)
+  expect_gt(extra(list(source, factor, product), "RWS_PRODUCTS"), 90)
 
   # The search for scalars spends all that it may on this matrix, which
   # takes most of a second: see test-qr.R. It looks every few milliseconds.
