@@ -52,9 +52,10 @@ no name, and no other part of the fit.
    [derived key](columns.md): a predictor that is no decimal is often a
    column of a data frame written before the fit. That is a millionth of
    each element, and for the small ones of 1, or of the column's largest
-   element if that is less. Only the rows below the first p are
-   compared, since no reader uses the others. Any other column is
-   written as it is.
+   element if that is less. Last come the
+   [polynomial contrasts](#polynomial-contrasts) of a factor in the model
+   frame. Only the rows below the first p are compared, since no reader
+   uses the others. Any other column is written as it is.
 3. If the first column is no decimal, each row may have a scale: the
    element that the first column's last step divided. Up to three
    doubles give the stored element. The columns after the first are then
@@ -188,15 +189,38 @@ do, is looked up only if it still has what went out. Strings are left
 alone where the reader could get fewer different ones, which takes a
 string that is not ASCII and not marked with its encoding.
 
+### Polynomial contrasts
+
+R gives an ordered factor the contrasts of `contr.poly()`, whose numbers
+are no decimals, and Q R is not near enough to tell them to the bit: the
+mean of a level can be thousands of units in the last place off. But they
+follow from the number of levels alone. The writer computes them as R
+does ([issue #697](https://github.com/kevinushey/rws/issues/697)), with
+`dqrdc2` and `dqrqy`, the routines behind `qr()` and `qr.qy()`, and takes
+a column that is within a millionth of one of them to be that one. The
+replay then shows whether it is, as for any other column. The file has
+the numbers themselves, so a reader computes no contrasts.
+
+This takes a factor whose integers are all of those from 1 to the number
+of its levels, at least 2 and at most 95. `lm()` and `glm()` drop unused
+levels, so theirs are. The class does not matter: a factor that is not
+ordered can have these contrasts as well.
+
+The last bits depend on the BLAS and on the machine. So a fit that was
+made on one setup and is saved on another, after it was loaded from a
+file, can have contrasts that differ in them from those that the writer
+computes. The replay then gets too many rows wrong, and the column is
+written as it is. To be done with such a column early, the writer does
+not go on to move its scalars by a few units in the last place where more
+than half of the sampled rows are still wrong before that.
+
 What this leaves:
 
-- Polynomial contrasts, which R uses for ordered factors. Their numbers
-  are no decimals, so the writer does not know those columns of the
-  model matrix to the bit, and writes them as they are. The layout has
-  room for them. `lm(log(price) ~ log(carat) + cut + color + clarity)`
-  on the `diamonds` of ggplot2 has three such factors. Beside its data
-  it takes 1,149,875 bytes in balanced mode, and 142,531 with treatment
-  contrasts.
+- Other contrasts whose numbers are no decimals of up to six places, as
+  `contr.poly()` gives for scores that are not evenly spaced.
+- An ordered factor that comes first in a fit with few different weights.
+  Few different rows then tell the scalars, and the search for them can
+  end on others.
 - An interaction, unless it is a function of one of its factors.
 - `lm(..., model = FALSE)`, and a matrix that is saved by itself.
 
@@ -392,10 +416,11 @@ workspace. Times are the fastest of seven in-memory writes and reads.
 The other 21 workspaces came to the same bytes with both builds. Over
 all 28, compact mode went from 246,125,744 to 216,961,795 bytes, 11.8%
 less. Balanced mode, which did not try the replay
-by default then, wrote the same bytes as before for these seven. `diamonds` keeps
+by default then, wrote the same bytes as before for these seven. `diamonds` kept
 its row dictionary: its predictors are a logarithm and the contrasts of
 an ordered factor, which no vector in the workspace holds, so only the
-intercept would be replayed.
+intercept would have been replayed. The writer has computed
+[those contrasts](#polynomial-contrasts) since.
 
 The QR matrices alone, written by themselves:
 
@@ -620,6 +645,32 @@ over 1%; in compact mode 871 and 204, and 8. The largest share was 13% of
 a `glm()` fit, 4,994 bytes. What is lost is what the frame was
 predicted from while it came after the matrix, mostly through the
 linear predictors and the weights of a `glm()` fit.
+
+[Issue #697](https://github.com/kevinushey/rws/issues/697) had the
+contrasts of ordered factors looked up too. On the `diamonds` of ggplot2,
+whose `cut`, `color` and `clarity` are ordered, saved with their data in
+balanced mode, macOS arm64, R 4.6.1, the fastest of seven rounds:
+
+| Fit | Bytes | Save ms | Load ms |
+| --- | ---: | ---: | ---: |
+| `lm()`, `log(carat)` and the three | 1,507,292 → 500,845 | 70 → 32 | 3 → 4 |
+| `glm()`, binomial, `depth`, `table` and the three | 4,589,495 → 872,194 | 69 → 57 | 4 → 5 |
+| `lm()`, `log(carat)` and `cut` | 582,060 → 495,792 | 24 → 17 | 2 → 2 |
+
+The first adds 143,430 bytes to its data, and 142,528 with treatment
+contrasts. The same fits made with OpenBLAS and saved with R's own BLAS
+took the bytes that they did before, in 110, 89 and 30 ms instead of 70,
+69 and 26: the trial is made and lost. Made and saved with OpenBLAS, they
+had every column of a factor looked up. With Accelerate, 15 of the 18
+were in each of the first two, and the search did not find the scalars of
+the others.
+
+Of 480 saves of random `lm()` and `glm()` fits with one to three factors,
+three in four of them ordered, 339 were smaller and none larger, for 58%
+less in all. Of the 29 workspaces only `diamonds` changed. It went from
+9,164,949 to 9,078,689 bytes in balanced mode and from 6,650,697 to
+6,564,398 in compact, and its save from 219 to 212 ms and from 548 to
+535.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

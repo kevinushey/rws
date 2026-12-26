@@ -3996,6 +3996,26 @@ static bool strings_stay_apart(SEXP x, const uint8_t* codes)
   return true;
 }
 
+/* Whether the 'levels' different values of a factor, whose codes are
+   'codes', are the integers from 1 on, as they are in a model frame, which
+   has no unused levels. Then 'integers' has the one of each code. */
+static bool all_levels(SEXP x, const uint8_t* codes, size_t levels, uint8_t* integers)
+{
+  if (TYPEOF(x) != INTSXP || levels < 2 || levels > RWS_POLY_LEVELS)
+    return false;
+
+  const int* values = DATAPTR_RO(x);
+  size_t next = 0;
+  for (size_t i = 0; next < levels; i++) {
+    if (codes[i] != next)
+      continue;
+    if (values[i] < 1 || (size_t) values[i] > levels)
+      return false;
+    integers[next++] = (uint8_t) values[i];
+  }
+  return true;
+}
+
 /* Column 'at' of the model frame of 'model' has just gone out as 'x', with
    what it still has: keep its codes for the QR matrix. */
 static void code_factor(rws_writer* w, rws_model* model, R_xlen_t at, SEXP x)
@@ -4003,7 +4023,7 @@ static void code_factor(rws_writer* w, rws_model* model, R_xlen_t at, SEXP x)
   if (model->count == RWS_QR_FACTORS)
     return;
 
-  size_t used = w->n_model_codes, needed = used + model->rows;
+  size_t used = w->n_model_codes, needed = used + rws_factor_size(model->rows);
   if (needed > w->model_codes_capacity) {
     uint8_t* codes = realloc(w->model_codes, needed);
     if (codes == NULL)
@@ -4020,6 +4040,7 @@ static void code_factor(rws_writer* w, rws_model* model, R_xlen_t at, SEXP x)
   w->n_model_codes = needed;
   model->columns[model->count] = (uint32_t) at;
   model->levels[model->count] = (uint32_t) levels;
+  model->polynomial[model->count] = all_levels(x, codes, levels, codes + model->rows);
   model->count++;
 }
 

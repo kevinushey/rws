@@ -1077,6 +1077,8 @@ typedef struct rws_glm {
 /* The most different values of one, whose codes then fit a byte. The
    indicators of a factor with more would not fit RWS_QR_MAX_COLUMNS. */
 #define RWS_QR_LEVELS 256
+/* The most levels that contr.poly() takes. */
+#define RWS_POLY_LEVELS 95
 typedef struct rws_model {
   /* The pass over the fit's elements that this is for. A wrapper around
      the fit that is reached from one of them has a pass of its own over the
@@ -1087,12 +1089,20 @@ typedef struct rws_model {
   uint32_t at;  /* where in the fit that is */
   bool sending; /* the fit is writing that element */
   size_t rows;
-  size_t codes; /* where its codes start in the writer's 'model_codes': 'rows' for each column */
+  size_t codes; /* where they start in the writer's 'model_codes': see rws_factor_size() */
   unsigned count;                   /* the columns that went out as they were coded */
   uint32_t columns[RWS_QR_FACTORS]; /* which of the frame each is */
   uint32_t levels[RWS_QR_FACTORS];  /* how many different values it has */
+  bool polynomial[RWS_QR_FACTORS];  /* whether contr.poly() can have made its contrasts */
   struct rws_model* outer;
 } rws_model;
+
+/* What 'model_codes' has for a column of the frame: the code of each row,
+   and then, if it is 'polynomial', the integer that each code stands for. */
+static inline size_t rws_factor_size(size_t rows)
+{
+  return rows + RWS_POLY_LEVELS;
+}
 
 typedef struct rws_fit_source {
   SEXP vector;

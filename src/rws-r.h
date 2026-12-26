@@ -317,6 +317,11 @@ struct R_inpstream_st {
   X(void, R_Serialize, (SEXP, R_outpstream_t))                                    \
   X(SEXP, R_Unserialize, (R_inpstream_t))                                         \
                                                                                   \
+  /* arithmetic; the first two are Fortran routines, named as its compilers do */ \
+  X(void, dqrdc2_, (double*, int*, int*, int*, double*, int*, double*, int*, double*))\
+  X(void, dqrqy_, (double*, int*, int*, double*, double*, int*, double*))         \
+  X(double, R_pow, (double, double))                                              \
+                                                                                  \
   /* evaluation, errors and interrupts */                                         \
   X(SEXP, Rf_eval, (SEXP, SEXP))                                                  \
   X(RWS_R_NORETURN void, Rf_error, (const char*, ...))                            \
@@ -482,6 +487,10 @@ struct R_inpstream_st {
 # define R_InitInPStream rws_r.r_R_InitInPStream
 # define R_Serialize rws_r.r_R_Serialize
 # define R_Unserialize rws_r.r_R_Unserialize
+
+# define dqrdc2_ rws_r.r_dqrdc2_
+# define dqrqy_ rws_r.r_dqrqy_
+# define R_pow rws_r.r_R_pow
 
 # define Rf_eval rws_r.r_Rf_eval
 # define Rf_warning rws_r.r_Rf_warning
