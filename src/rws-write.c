@@ -4178,9 +4178,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      nested plan cannot replace either its pending or emitted index. */
   bool available = !w->histories.derived || !w->histories.derived->map.rows;
   SEXP owner = table_owner(w, x, elements);
-  SEXP names = w->policy.try_row_maps && available ? frame_names(owner, n) : NULL;
+  /* A wrapper can own the names of an unnamed list. Keep them for
+     predictions even when the enclosing table has the row map. */
+  SEXP columns = w->policy.try_row_maps && (available || w->n_coefficients) ? frame_names(owner, n) : NULL;
+  if (columns != NULL)
+    PROTECT(columns);
+  SEXP names = available ? columns : NULL;
   if (names != NULL) {
-    PROTECT(names);
     w->histories.row_maps = true;
     w->histories.string_rows = w->policy.try_string_rows;
     rws_plan_rows(w, names, items, (size_t) n);
@@ -4251,7 +4255,12 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      of its own, so it writes its elements once more at most: see
      write_held(). Only a wrapper's, which can be one of a chain, looks for
      another, and an ordinary list does not walk the stack. */
-  rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
+  rws_filling filling = {
+    .list = elements,
+    .previous = w->filling,
+    .ids = elements != x && elements_repeated(w, elements),
+    .names = columns
+  };
   w->filling = &filling;
   if (modelled)
     model.filling = &filling;
@@ -4322,10 +4331,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->n_model_codes = model.codes;
   }
 
-  if (names != NULL) {
+  if (names != NULL)
     rws_end_plan(w->histories.derived);
+  if (columns != NULL)
     UNPROTECT(1);
-  }
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);

@@ -81,6 +81,38 @@ test_that("a table can precede its fit in a workspace or follow it in a list", {
   expect_true(identical(predict(restored$fit, restored$held), expected, num.eq = FALSE))
 })
 
+test_that("a replayed prediction supplies the payload of a distinct copy", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  k <- fixture_keys(4100L)
+  d <- data.frame(x = k / 73, count = k %% 47L)
+  d$value <- 1.3 + d$x * 0.17 - d$count * 0.27
+  fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, count = -0.27))
+  expect_false(has_feature(prediction_bytes(list(d, fit)), "payloads"))
+  copy <- d$value[]
+  expect_false(same_object(copy, d$value))
+  bytes <- prediction_bytes(list(d, fit, copy))
+  expect_true(has_feature(bytes, "predictions"))
+  expect_true(has_feature(bytes, "payloads"))
+  out <- rws_unserialize(bytes)
+  expect_false(same_object(out[[1]]$value, out[[3]]))
+})
+
+test_that("predictions use the column names of a wrapped table", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  wide <- x$held
+  wide[sprintf("fill%02d", 1:59)] <- 0L
+  bare <- lapply(seq_along(wide), function(i) wide[[i]])
+  framed <- bare
+  names(framed) <- names(wide)
+  attributes(framed) <- attributes(wide)
+  skip_if_not(is_altrep(framed))
+  expect_true(same_object(altrep_data1(framed), bare))
+  expect_true(has_feature(prediction_bytes(list(framed, x$fit)), "predictions"))
+})
+
 test_that("both roundings are tried and a last-row mismatch or missing value falls back", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -366,6 +398,13 @@ test_that("a prediction validates its shape, sources and final bytes", {
     result = expected
   )
   expect_true(identical(contrast, list(codes, expected), num.eq = FALSE))
+  # The same double source is valid for a number, but neither an
+  # indicator nor a contrast can use it as a column of integer codes.
+  doubles <- c(as.raw(13), varints(length(x)), writeBin(as.double(x), raw()))
+  expect_identical(stream(source = doubles), list(as.double(x), 2 * x))
+  expect_error(stream(kind = 3, source = doubles, value = varints(1)), "invalid prediction level")
+  lookup <- c(varints(2), writeBin(c(1.5, -0.75), raw()))
+  expect_error(stream(kind = 7, source = doubles, value = lookup), "invalid prediction level")
   expect_error(stream(kind = 7, value = varints(17)), "invalid prediction contrast")
   expect_error(stream(kind = 7, value = varints(1)), "invalid prediction contrast")
   expect_error(stream(kind = 2), "invalid prediction source")

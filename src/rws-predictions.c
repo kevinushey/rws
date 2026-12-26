@@ -460,7 +460,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
   SEXP frame = w->filling->list;
   if (TYPEOF(frame) != VECSXP || ALTREP(frame) || XLENGTH(frame) > 256)
     return false;
-  SEXP names = rws_map_attributes(frame, strings_attribute, R_NamesSymbol);
+  SEXP names = w->filling->names;
   if (!names || XLENGTH(names) != XLENGTH(frame))
     return false;
 
