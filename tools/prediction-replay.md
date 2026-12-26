@@ -110,13 +110,14 @@ shrink as much, from 1,862,873 to 1,707,120 bytes and from 430,006 to
 of the fit and the held-out table makes little difference: a list with
 the fit first takes 258,415 bytes.
 
-Twelve other workspaces kept their size to the byte: `flight_models`,
-`flight_tables`, `diamonds`, `portfolio`, `storm_tracks`, `electricity`,
-`clinical_trial`, `bike_trips`, `baseball`, `digits`,
-`transit_ridership` and `livestock`. The remaining 16 were not measured
-for this version, as their data or packages were out of reach. The fit
-in `electricity` transforms temperature and time, which the search does
-not evaluate.
+Seventeen other workspaces kept their size to the byte: `flight_models`,
+`flight_tables`, `diamonds`, `shakespeare`, `portfolio`,
+`health_survey`, `storm_tracks`, `electricity`, `clinical_trial`,
+`bike_trips`, `email_network`, `baseball`, `digits`, `census_income`,
+`github_events`, `transit_ridership` and `livestock`. The remaining 11
+were not measured for this version, as their data or packages were out
+of reach. The fit in `electricity` transforms temperature and time,
+which the search does not evaluate.
 
 The holdout is separate from the benchmark's `diamonds` workspace.
 It exercises polynomial contrasts for ordered factors.
