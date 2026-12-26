@@ -17,12 +17,15 @@ so the writer looks ahead for named double vectors called `coefficients`
 in ordinary top-level lists. It uses the same inspection of stored
 bindings as the workspace ordering code. It does not force promises or
 read active bindings for this search. The usual `rws_save()` policy for
-forcing promises still applies. If a wrap method could register another
-wrapper for the fit or coefficients, the writer waits until it has
-written the coefficients themselves before using them. In particular,
-if any wrapper is registered, a table that precedes a classed fit
-cannot use its coefficients. A wrapper for an unrelated class could
-register one for the fit later in the same write.
+forcing promises still applies.
+
+When wrappers are enabled and at least one is registered, a wrap
+method can replace a pending workspace binding. The workspace writer
+then waits until it has written the coefficients before using them.
+For a top-level list this restriction applies only to classed fits or
+classed coefficient vectors, since a wrap method could register another
+wrapper for their class. With `wrap = FALSE` the writer can use the
+coefficients before the fit in both cases.
 
 Names suggest an intercept, an earlier number column, or an indicator
 for a string or a factor level. For ordered factors the writer also

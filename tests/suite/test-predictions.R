@@ -425,6 +425,33 @@ test_that("a wrapper on the whole list can keep a fit out of the file", {
   expect_true(identical(rws_unserialize(plain), x, num.eq = FALSE, single.NA = FALSE))
 })
 
+test_that("a workspace wrapper can replace a pending fit binding", {
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  attr(x$held$count, "note") <- structure(42L, class = "replace_fit")
+  env <- list2env(x, parent = emptyenv())
+  replace <- function(x) {
+    class(env$fit) <- "hidden_fit"
+    unclass(x)
+  }
+  set_wrapper("replace_fit", replace, function(x) structure(x, class = "replace_fit"))
+  set_wrapper("hidden_fit", function(x) "hidden", identity)
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+
+  rws_save(file, env, "compact", wrap = FALSE)
+  if (qr_roundings()[["twice"]])
+    expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+  expect_identical(env$fit, x$fit)
+
+  rws_save(file, env, "compact")
+  expect_false(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+  restored <- new.env(parent = emptyenv())
+  rws_load(file, restored)
+  expect_identical(restored$fit, "hidden")
+  expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
+})
+
 test_that("a wrapper can hide a fit or its coefficients after a table is written", {
   scope_envvars(compression_switches)
   setter <- function(x) {
