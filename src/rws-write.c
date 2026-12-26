@@ -1076,8 +1076,6 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  if (kind == RWS_REAL && w->policy.try_predictions && w->filling)
-    rws_remember_coefficients(w, x, data, n);
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -2728,8 +2726,8 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
                        !write_dates(w, strings, n, tag, pin) &&
                        !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
       write_strings(w, strings, n, tag);
-    /* Once a fit is available, keep shared vectors and nested columns
-       for lookup by identity. Before then avoid extra copies of string
+    /* With a fit to predict from, keep shared vectors and nested columns
+       for lookup by identity. Without one avoid extra copies of string
        pointers at callbacks. Nested columns cannot shadow the parent's
        named sources. */
     bool predictor = w->n_coefficients && ((tag & RWS_FLAG_SHARED) || (w->filling && w->filling->names));
@@ -4260,7 +4258,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     .list = elements,
     .previous = w->filling,
     .ids = elements != x && elements_repeated(w, elements),
-    .owner = owner,
     .names = columns
   };
   w->filling = &filling;
@@ -4287,7 +4284,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table || (columns && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
     filling.written = rws_is_reordered(order) ? 0 : pos;
-    filling.at = i;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
     /* By its place as well: the same vector in an earlier one goes out
@@ -5063,6 +5059,19 @@ SEXP rws_workspace_names(SEXP env)
   return R_lsInternal3(env, TRUE, TRUE);
 }
 
+/* The coefficients of the fits among the variables. No promise is forced,
+   and no active binding is called. */
+static void note_fits(rws_writer* w, SEXP env, SEXP names)
+{
+  for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
+    rws_binding binding;
+    rws_get_binding(sym, env, &binding);
+    if (binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED)
+      rws_note_coefficients(w, binding.value);
+  }
+}
+
 /* In the order of their names, which is the order load() and rws_load()
    return them in, except that tables_first() moves long tables ahead, and
    a list behind the matrix that it may hold a product of. */
@@ -5070,6 +5079,8 @@ void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(w, env, names));
+  if (w->policy.try_predictions)
+    note_fits(w, env, names);
   write_bindings(w, env, names, false);
   UNPROTECT(2);
 }
@@ -6875,5 +6886,15 @@ void rws_write_object(rws_writer* w, SEXP object)
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
   w->root_object = object;
+
+  /* The fits in a list of a few objects. What a class wrapper writes in
+     place of the list need not have them. */
+  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && XLENGTH(object) <= 256 &&
+      !rws_has_class_wrapper(w, object, true)) {
+    SEXP elements = rws_plain_elements(w, object);
+    for (R_xlen_t i = 0; elements != NULL && i < XLENGTH(elements); i++)
+      rws_note_coefficients(w, VECTOR_ELT(elements, i));
+  }
+
   write_item(w, object, true);
 }

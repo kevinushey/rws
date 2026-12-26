@@ -1,7 +1,6 @@
 source("fixtures/values.R", local = TRUE)
 
-# The frozen reader fixture has the fit last. Exercise the writer with
-# the fit first so that the held-out table can use its coefficients.
+# The fixture has the fit last, as a workspace writes it.
 fit_first <- function() fixture_predictions()[c("fit", "data", "held")]
 
 prediction_bytes <- function(x, mode = "compact", wrap = TRUE) {
@@ -17,7 +16,7 @@ test_that("only compact tries exact predictions by default", {
   bytes <- prediction_bytes(x)
   expect_true(has_feature(bytes, "predictions"))
   for (wrap in c(FALSE, TRUE))
-    expect_false(has_feature(prediction_bytes(fixture_predictions(), wrap = wrap), "predictions"))
+    expect_true(has_feature(prediction_bytes(fixture_predictions(), wrap = wrap), "predictions"))
   expect_false(has_feature(prediction_bytes(x, "balanced"), "predictions"))
   Sys.setenv(RWS_PREDICTIONS = "1")
   expect_true(has_feature(prediction_bytes(x, "balanced"), "predictions"))
@@ -53,7 +52,7 @@ test_that("a numeric prediction skips an aliased coefficient and needs no string
   expect_true(has_feature(prediction_bytes(list(fit, d)), "predictions"))
 })
 
-test_that("a table replays only after its fit has been written", {
+test_that("a table can come before its fit in a workspace or after it in a list", {
   scope_envvars(compression_switches)
   set.seed(712)
   data <- data.frame(
@@ -79,13 +78,34 @@ test_that("a table replays only after its fit has been written", {
   env <- list2env(v, parent = emptyenv())
   delayedAssign("later", stop("forced"), eval.env = baseenv(), assign.env = env)
   makeActiveBinding("active", eval(quote(function() stop("active")), baseenv()), env)
-  # The workspace writer puts long tables before fits.
-  rws_save(file, env, "compact", force = FALSE, wrap = FALSE)
-  expect_false(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
-  restored <- new.env(parent = emptyenv())
-  rws_load(file, restored)
-  expect_true(identical(restored$held, held, num.eq = FALSE))
-  expect_true(identical(predict(restored$fit, restored$held), expected, num.eq = FALSE))
+  # The workspace writer puts long tables before fits. An unrelated
+  # class wrapper leaves the fit where the writer can find it.
+  set_wrapper("unrelated", unclass, identity)
+  for (wrap in c(FALSE, TRUE)) {
+    rws_save(file, env, "compact", force = FALSE, wrap = wrap)
+    if (own_blas() && replays_qr())
+      expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+    restored <- new.env(parent = emptyenv())
+    rws_load(file, restored)
+    expect_true(identical(restored$held, held, num.eq = FALSE))
+    expect_true(identical(predict(restored$fit, restored$held), expected, num.eq = FALSE))
+  }
+})
+
+test_that("only the value of a promise that is forced already supplies coefficients", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  for (forced in c(TRUE, FALSE)) {
+    env <- list2env(x[c("data", "held")], parent = emptyenv())
+    delayedAssign("fit", x$fit, assign.env = env)
+    if (forced)
+      force(env$fit)
+    rws_save(file, env, "compact", force = FALSE)
+    expect_identical(has_feature(readBin(file, "raw", file.size(file)), "predictions"), forced)
+  }
 })
 
 test_that("a replayed prediction supplies the payload of a distinct copy", {
@@ -224,9 +244,16 @@ test_that("a repeated coefficient vector takes one slot", {
   expect_false(same_object(repeated[[1L]], repeated[[2L]]))
   expect_true(same_object(repeated[[1L]]$coefficients, repeated[[2L]]$coefficients))
   expect_true(has_feature(prediction_bytes(c(repeated, x)), "predictions"))
+  # nor do copies of it
+  copies <- lapply(seq_len(16L), function(i) list(coefficients = c(x = 5.25)))
+  expect_false(same_object(copies[[1L]]$coefficients, copies[[2L]]$coefficients))
+  expect_true(has_feature(prediction_bytes(c(copies, x)), "predictions"))
+  # but the same numbers under other names are another candidate
+  renamed <- lapply(seq_len(16L), function(i) list(coefficients = setNames(5.25, paste0("x", i))))
+  expect_false(has_feature(prediction_bytes(c(renamed, x)), "predictions"))
 })
 
-test_that("a view of the root list can supply fits without counting recursive visits", {
+test_that("a view of the root list can supply fits", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
   x <- fixture_predictions()
@@ -238,7 +265,7 @@ test_that("a view of the root list can supply fits without counting recursive vi
   expect_true(has_feature(prediction_bytes(view), "predictions"))
 
   # An environment in the first fit leads through a view back into
-  # the root before the first fit has written its coefficients.
+  # the root while the first fit is being written.
   scope <- new.env(parent = emptyenv())
   first <- list(scope = scope, coefficients = x$fit$coefficients)
   others <- lapply(seq_len(16L), function(i) list(coefficients = c(other = i + 0.5)))
@@ -270,18 +297,22 @@ test_that("a view supplies its visible fit member names", {
   expect_false(has_feature(prediction_bytes(list(hidden, x$held)), "predictions"))
 })
 
-test_that("a workspace fit supplies a table inside a later binding", {
+test_that("a workspace fit supplies a table inside another binding", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
   x <- fixture_predictions()
-  env <- list2env(list(fit = x$fit, results = list(held = x$held)), parent = emptyenv())
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  rws_save(file, env, "compact")
-  expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
-  out <- new.env(parent = emptyenv())
-  rws_load(file, out)
-  expect_true(identical(out$results$held, x$held, num.eq = FALSE, single.NA = FALSE))
+  # written in the order of their names
+  for (name in c("before", "results")) {
+    env <- list2env(list(fit = x$fit), parent = emptyenv())
+    env[[name]] <- list(held = x$held)
+    rws_save(file, env, "compact")
+    expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+    out <- new.env(parent = emptyenv())
+    rws_load(file, out)
+    expect_true(identical(out[[name]]$held, x$held, num.eq = FALSE, single.NA = FALSE))
+  }
 })
 
 test_that("shared predictors take precedence over newer columns of the same name", {
@@ -595,9 +626,25 @@ test_that("a wrapper on the whole list can keep a fit out of the file", {
   expect_true(identical(rws_unserialize(bytes), pair(x), num.eq = FALSE, single.NA = FALSE))
 })
 
-test_that("restoring a fit after its position was written supplies no coefficients", {
+# A prediction carries the coefficients it uses, so it does not depend on
+# the fit that suggested them.
+test_that("a prediction is exact whatever a callback does to its fit", {
   scope_envvars(compression_switches)
+  replays <- qr_roundings()[["twice"]]
   x <- fixture_predictions()
+
+  # removed after the table is written
+  state <- new.env(parent = emptyenv())
+  swap <- replacing_when_written(state, 4L, NULL)
+  state$value <- list(x$data, x$held, swap, x$fit)
+  bytes <- rws_serialize(state$value, "compact", wrap = FALSE)
+  if (replays)
+    expect_true(has_feature(bytes, "predictions"))
+  out <- rws_unserialize(bytes)
+  expect_null(out[[4L]])
+  expect_true(identical(out[[2L]], x$held, num.eq = FALSE, single.NA = FALSE))
+
+  # gone when its turn comes, then put back
   state <- new.env(parent = emptyenv())
   remove <- replacing_when_written(state, 2L, NULL)
   restore <- replacing_when_written(state, 2L, x$fit)
@@ -605,28 +652,36 @@ test_that("restoring a fit after its position was written supplies no coefficien
   state$value <- input
   bytes <- rws_serialize(input, "compact", wrap = FALSE)
   expect_identical(input[[2L]], x$fit)
-  expect_false(has_feature(bytes, "predictions"))
+  if (replays)
+    expect_true(has_feature(bytes, "predictions"))
   out <- rws_unserialize(bytes)
   expect_null(out[[2L]])
   expect_true(identical(out[[5L]], x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
-test_that("a callback can remove a later fit without invalidating the save", {
+test_that("a prediction is exact when a wrapper replaces its fit in a workspace", {
   scope_envvars(compression_switches)
   x <- fixture_predictions()
-  state <- new.env(parent = emptyenv())
-  swap <- replacing_when_written(state, 4L, NULL)
-  state$value <- list(x$data, x$held, swap, x$fit)
+  attr(x$held$count, "note") <- structure(42L, class = "replace_fit")
+  env <- list2env(x, parent = emptyenv())
+  replace <- function(x) {
+    class(env$fit) <- "hidden_fit"
+    unclass(x)
+  }
+  set_wrapper("replace_fit", replace, function(x) structure(x, class = "replace_fit"))
+  set_wrapper("hidden_fit", function(x) "hidden", identity)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  rws_write(state$value, file, "compact", wrap = FALSE)
-  expect_false(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
-  out <- rws_read(file)
-  expect_null(out[[4L]])
-  expect_true(identical(out[[2L]], x$held, num.eq = FALSE, single.NA = FALSE))
+  rws_save(file, env, "compact")
+  if (qr_roundings()[["twice"]])
+    expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+  restored <- new.env(parent = emptyenv())
+  rws_load(file, restored)
+  expect_identical(restored$fit, "hidden")
+  expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
-test_that("a prediction uses the coefficient values sent to the reader", {
+test_that("a prediction uses the coefficients its fit had when the write began", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches, RWS_DERIVED = "0")
   for (slope in c(0.17, 0.31)) {

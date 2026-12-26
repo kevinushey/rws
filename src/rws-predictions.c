@@ -181,57 +181,79 @@ static SEXP strings_attribute(SEXP name, SEXP value, void* data)
   return matches && TYPEOF(value) == STRSXP && !ALTREP(value) ? value : NULL;
 }
 
-/* Keep only what went out. A callback can subsequently replace a
-   fit, change its coefficients in place or give them different names. */
-void rws_remember_coefficients(rws_writer* w, SEXP x, const double* data, R_xlen_t n)
+/* Whether the writer has these coefficients under the same names. R keeps
+   one copy of a string, so equal names are the same pointers. */
+static bool noted(rws_writer* w, const double* data, SEXP labels, R_xlen_t n)
 {
-  if (!n || n > MAX_TERMS || w->n_coefficients >= sizeof(w->coefficients) / sizeof(w->coefficients[0]))
-    return;
-
-  /* Check the current member only when its doubles have gone out.
-     Entering the fit is too early: a previous member can lead back
-     into the same list through a view of its backing data. */
-  const rws_filling* fit = w->filling;
-  const rws_filling* parent = fit->previous;
-  if (parent) {
-    if (parent->previous || parent->owner != w->root_object || XLENGTH(parent->list) > 256)
-      return;
-  } else if (!w->root_env) {
-    return;
+  for (unsigned i = 0; i < w->n_coefficients; i++) {
+    SEXP beta = w->coefficients[i];
+    if (XLENGTH(beta) == n && !memcmp(REAL(beta), data, (size_t) n * sizeof(double)) &&
+        !memcmp(STRING_PTR_RO(Rf_getAttrib(beta, R_NamesSymbol)), STRING_PTR_RO(labels), (size_t) n * sizeof(SEXP)))
+      return true;
   }
+  return false;
+}
 
-  SEXP list = fit->list;
-  if (TYPEOF(list) != VECSXP || ALTREP(list) || XLENGTH(list) > RWS_PRODUCT_LIST ||
-      fit->at >= XLENGTH(list) || VECTOR_ELT(list, fit->at) != x)
+/* Copy the coefficients of a fit before anything is written, as a
+   workspace puts long tables ahead of their fits. They are only a hint:
+   a prediction carries the coefficients it uses, and the writer compares
+   every byte before it replays one. So it does not matter whether the fit
+   goes out later, or what a callback does to it in the meantime. Nothing
+   here runs package code. */
+void rws_note_coefficients(rws_writer* w, SEXP fit)
+{
+  if (TYPEOF(fit) != VECSXP || XLENGTH(fit) > RWS_PRODUCT_LIST ||
+      w->n_coefficients >= sizeof(w->coefficients) / sizeof(w->coefficients[0]))
     return;
-  SEXP members = rws_map_attributes(fit->owner, strings_attribute, R_NamesSymbol);
-  if (!members || XLENGTH(members) != XLENGTH(list) || strcmp(CHAR(STRING_ELT(members, fit->at)), "coefficients"))
+
+  /* A wrapped list has the names, and the list inside it the members. */
+  SEXP list = rws_plain_elements(w, fit);
+  SEXP members = rws_map_attributes(fit, strings_attribute, R_NamesSymbol);
+  if (!list || !members || XLENGTH(members) != XLENGTH(list) || rws_has_class_wrapper(w, fit, true))
     return;
+
+  R_xlen_t at = 0;
+  while (at < XLENGTH(list) && strcmp(CHAR(STRING_ELT(members, at)), "coefficients"))
+    at++;
+  if (at == XLENGTH(list))
+    return;
+
+  SEXP x = VECTOR_ELT(list, at);
+  SEXP values = TYPEOF(x) == REALSXP ? rws_plain_data(x) : NULL;
   SEXP labels = rws_map_attributes(x, strings_attribute, R_NamesSymbol);
-  if (!labels || XLENGTH(labels) != n)
+  if (!values || !labels || rws_has_class_wrapper(w, x, true))
+    return;
+
+  R_xlen_t n = XLENGTH(values);
+  const double* data = DATAPTR_RO(values);
+  if (!n || n > MAX_TERMS || XLENGTH(labels) != n || noted(w, data, labels, n))
     return;
 
   /* An intercept alone cannot make a prediction with a source. A
      partially aliased fit can still have usable terms. */
-  for (R_xlen_t j = 0; j < n; j++) {
+  bool usable = false;
+  for (R_xlen_t j = 0; j < n && !usable; j++) {
     SEXP label = STRING_ELT(labels, j);
-    if (label == NA_STRING || !LENGTH(label) || !isfinite(data[j]) || !strcmp(CHAR(label), "(Intercept)"))
-      continue;
-
-    SEXP beta = PROTECT(Rf_allocVector(REALSXP, n));
-    memcpy(REAL(beta), data, (size_t) n * sizeof(double));
-    SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
-    for (R_xlen_t k = 0; k < n; k++)
-      SET_STRING_ELT(names, k, STRING_ELT(labels, k));
-    Rf_setAttrib(beta, R_NamesSymbol, names);
-    rws_writer_keep(w, beta);
-    w->coefficients[w->n_coefficients++] = beta;
-    UNPROTECT(2);
-
-    w->histories.row_maps = true;
-    w->histories.string_rows = w->policy.try_string_rows;
-    return;
+    usable = label != NA_STRING && LENGTH(label) && isfinite(data[j]) && strcmp(CHAR(label), "(Intercept)");
   }
+  if (!usable)
+    return;
+
+  /* An allocation can run a finalizer, which could change the fit. */
+  PROTECT(values);
+  PROTECT(labels);
+  SEXP beta = PROTECT(Rf_allocVector(REALSXP, n));
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
+  memcpy(REAL(beta), data, (size_t) n * sizeof(double));
+  for (R_xlen_t j = 0; j < n; j++)
+    SET_STRING_ELT(names, j, STRING_ELT(labels, j));
+  Rf_setAttrib(beta, R_NamesSymbol, names);
+  rws_writer_keep(w, beta);
+  w->coefficients[w->n_coefficients++] = beta;
+  UNPROTECT(4);
+
+  w->histories.row_maps = true;
+  w->histories.string_rows = w->policy.try_string_rows;
 }
 
 /* A reference did not store a key of its own. Prefer its data in
