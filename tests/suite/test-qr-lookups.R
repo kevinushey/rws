@@ -133,6 +133,31 @@ test_that("an ordered factor takes little more than one with other contrasts", {
   }
 })
 
+test_that("contrasts are computed for as many levels as contr.poly() takes", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  expect_error(contr.poly(96L), "95")
+  # its steps for the first contrast of 96 levels
+  fit <- qr(outer(seq_len(96L) - mean(seq_len(96L)), 0:95, `^`))
+  beyond <- qr.qy(fit, diag(diag(fit$qr)))[, 2L, drop = FALSE]
+  cases <- list(
+    # with the intercept
+    list(2, contr.poly(95L)[, 1L, drop = FALSE]),
+    list(2, contr.poly(95L)[, 94L, drop = FALSE]),
+    list(1, beyond / sqrt(sum(beyond^2)))
+  )
+  for (case in cases) {
+    d <- ordered_data(nrow(case[[2L]]))
+    names(d)[ncol(d)] <- "g"
+    contrasts(d$g, 1L) <- case[[2L]]
+    fit <- with_data(d, lm(y ~ price + g, d))
+    expect_identical(ncol(fit$qr$qr), 3L)
+    expect_identical(lookups(fit), c(balanced = case[[1L]], compact = case[[1L]]))
+    for (mode in c("balanced", "compact"))
+      expect_fit_restored(rws_unserialize(rws_serialize(fit, mode)), fit)
+  }
+})
+
 test_that("contrasts that only look like those of an ordered factor are kept as they are", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
