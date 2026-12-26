@@ -219,8 +219,25 @@ test_that("a repeated coefficient vector takes one slot", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
   x <- fit_first()
-  repeated <- rep(list(list(coefficients = c(x = 5.25))), 16)
+  beta <- c(x = 5.25)
+  repeated <- lapply(seq_len(16L), function(i) list(coefficients = beta))
+  expect_false(same_object(repeated[[1L]], repeated[[2L]]))
+  expect_true(same_object(repeated[[1L]]$coefficients, repeated[[2L]]$coefficients))
   expect_true(has_feature(prediction_bytes(c(repeated, x)), "predictions"))
+})
+
+test_that("a workspace fit supplies a table inside a later binding", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  env <- list2env(list(fit = x$fit, results = list(held = x$held)), parent = emptyenv())
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, env, "compact")
+  expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+  out <- new.env(parent = emptyenv())
+  rws_load(file, out)
+  expect_true(identical(out$results$held, x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("shared predictors take precedence over newer columns of the same name", {
