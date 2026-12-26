@@ -480,33 +480,6 @@ test_that("the growable bit needs SETLEVELS only where R serializes it", {
   }
 })
 
-test_that("a prediction can precede a copy of its coefficients without R_tryWrap", {
-  skip_if_not(qr_roundings()[["twice"]])
-  scope_envvars(compression_switches)
-  source("fixtures/values.R", local = TRUE)
-  x <- fixture_predictions()
-  beta <- x$fit$coefficients
-  view <- .Internal(wrap_meta(beta, NA_integer_, 0L))
-  attr(view, "scope") <- new.env(parent = emptyenv())
-  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), beta))
-
-  hide_internals("R_tryWrap")
-  on.exit(restore_internals("R_tryWrap"), add = TRUE)
-  # The environment keeps the view separate. Its attribute-free copy
-  # supplies the data that the fit later refers to.
-  obj <- list(x$data, x$held, view, x$fit)
-  bytes <- rws_serialize(obj, "compact", wrap = FALSE)
-  expect_true(has_feature(bytes, "predictions"))
-  out <- rws_unserialize(bytes)
-  expect_true(identical(out[[2L]], x$held, num.eq = FALSE, single.NA = FALSE))
-  expect_true(is.environment(attr(out[[3L]], "scope")))
-  expect_identical(as.numeric(out[[3L]]), unname(beta))
-  expect_identical(out[[4L]], x$fit)
-
-  changed <- list(x$data, x$held, changing_when_written(beta, 8), view, x$fit)
-  expect_error(rws_serialize(changed, "compact", wrap = FALSE), "prediction coefficients changed while writing")
-})
-
 test_that("a wrapper is read as a copy under an R without R_tryWrap", {
   data <- rep(c(1, 2, 3), 100L)
   labelled <- structure(data, note = "shared data")

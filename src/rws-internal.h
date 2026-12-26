@@ -939,6 +939,7 @@ typedef struct rws_filling {
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
   R_xlen_t written; /* writer: the elements before this one are written, if the list is written in order */
   SEXP names; /* writer: protected column names of the table that owns the elements */
+  SEXP coefficient; /* writer: the coefficients element currently being written, if any */
 } rws_filling;
 
 /* The blocks of the literal being laid out as rws_payload_cost() last made
@@ -1231,15 +1232,8 @@ typedef struct rws_writer {
   rws_fit_source* fit_kept;
   size_t fit_kept_capacity;
   size_t fit_hashed;
-  /* Named coefficients of fits at the top level, protected for the write. */
-  struct {
-    SEXP vector;
-    SEXP copy;   /* plain doubles at discovery, NULL if different on the wire */
-    SEXP symbol; /* workspace binding, or NULL for a list element */
-    R_xlen_t index;
-    bool written;
-    bool used; /* an emitted prediction carries these coefficients */
-  } coefficients[16];
+  /* Private snapshots of named coefficients already written. */
+  SEXP coefficients[16];
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */
@@ -1856,8 +1850,7 @@ SEXP rws_plain_data(SEXP x);
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 bool rws_string_may_change(SEXP string);
-SEXP rws_prediction_labels(SEXP beta, SEXP* values);
-bool rws_prediction_ready(rws_writer* w, unsigned i);
+void rws_remember_coefficients(rws_writer* w, SEXP x, const double* data, R_xlen_t n);
 bool rws_plan_prediction(rws_writer* w, const double* data, size_t n);
 void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);

@@ -181,30 +181,37 @@ static SEXP strings_attribute(SEXP name, SEXP value, void* data)
   return matches && TYPEOF(value) == STRSXP && !ALTREP(value) ? value : NULL;
 }
 
-/* Check at discovery so unusable vectors take no slots, and again
-   at the trial in case a callback has changed the vector. */
-SEXP rws_prediction_labels(SEXP beta, SEXP* values)
+/* Keep only what went out. A callback can subsequently replace a
+   fit, change its coefficients in place or give them different names. */
+void rws_remember_coefficients(rws_writer* w, SEXP x, const double* data, R_xlen_t n)
 {
-  if (TYPEOF(beta) != REALSXP)
-    return NULL;
-  SEXP x = rws_plain_data(beta);
-  if (!x || !XLENGTH(x) || XLENGTH(x) > MAX_TERMS)
-    return NULL;
-  SEXP labels = rws_map_attributes(beta, strings_attribute, R_NamesSymbol);
-  if (!labels || XLENGTH(labels) != XLENGTH(x))
-    return NULL;
+  if (!n || n > MAX_TERMS)
+    return;
+  SEXP labels = rws_map_attributes(x, strings_attribute, R_NamesSymbol);
+  if (!labels || XLENGTH(labels) != n)
+    return;
+
   /* An intercept alone cannot make a prediction with a source. A
      partially aliased fit can still have usable terms. */
-  const double* coefficients = DATAPTR_RO(x);
-  for (R_xlen_t j = 0; j < XLENGTH(x); j++) {
+  for (R_xlen_t j = 0; j < n; j++) {
     SEXP label = STRING_ELT(labels, j);
-    if (label != NA_STRING && LENGTH(label) && isfinite(coefficients[j]) && strcmp(CHAR(label), "(Intercept)")) {
-      if (values)
-        *values = x;
-      return labels;
-    }
+    if (label == NA_STRING || !LENGTH(label) || !isfinite(data[j]) || !strcmp(CHAR(label), "(Intercept)"))
+      continue;
+
+    SEXP beta = PROTECT(Rf_allocVector(REALSXP, n));
+    memcpy(REAL(beta), data, (size_t) n * sizeof(double));
+    SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
+    for (R_xlen_t k = 0; k < n; k++)
+      SET_STRING_ELT(names, k, STRING_ELT(labels, k));
+    Rf_setAttrib(beta, R_NamesSymbol, names);
+    rws_writer_keep(w, beta);
+    w->coefficients[w->n_coefficients++] = beta;
+    UNPROTECT(2);
+
+    w->histories.row_maps = true;
+    w->histories.string_rows = w->policy.try_string_rows;
+    return;
   }
-  return NULL;
 }
 
 /* A reference did not store a key of its own. Prefer its data in
@@ -512,13 +519,8 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
   search s = { w, RWS_INTERRUPT_BYTES };
   size_t literal = SIZE_MAX;
   for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (!rws_prediction_ready(w, i))
-      continue;
-    SEXP beta = w->coefficients[i].vector;
-    SEXP values;
-    SEXP labels = rws_prediction_labels(beta, &values);
-    if (!labels)
-      continue;
+    SEXP values = w->coefficients[i];
+    SEXP labels = Rf_getAttrib(values, R_NamesSymbol);
     /* A level in the fit can have no rows in the new data. Leave
        unmatched terms out, and let the comparison decide. */
     p->count = 0;
@@ -558,10 +560,8 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
          can match with fewer terms, but changing rounding costs the same. */
       if (literal == SIZE_MAX)
         literal = rws_payload_cost(w, (const uint8_t*) data, n * sizeof(double), 8, cost);
-      if (cost < literal) {
-        w->coefficients[i].used = true;
+      if (cost < literal)
         return true;
-      }
       break;
     }
   }

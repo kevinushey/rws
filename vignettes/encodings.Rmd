@@ -596,14 +596,13 @@ why balanced mode leaves them as they are unless `RWS_PRODUCTS=1` asks
 ([matrix-products.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md)).
 
 **Replayed predictions** store a column of linear predictions as
-coefficients and references to earlier columns. A fit saved with the
-table supplies the writer with candidate coefficients. The writer
-checks every prediction to the bit, and the reader checks a hash after
+coefficients and references to earlier columns. The writer can use
+coefficients it has already written, as in `list(fit, held)`. It checks
+every prediction to the bit, and the reader checks a hash after
 repeating the arithmetic. Both can use integer and double columns,
 indicators for strings or factor levels and polynomial contrasts for
-ordered factors. In a fresh R session with just the flight analysis
-and its dependencies, this saved 8.4% in compact mode
-([prediction-replay.md](https://github.com/kevinushey/rws/blob/main/tools/prediction-replay.md)).
+ordered factors. The [measurements](https://github.com/kevinushey/rws/blob/main/tools/prediction-replay.md)
+show how the order of a fit and its table affects the saving.
 
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the

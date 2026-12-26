@@ -1,7 +1,10 @@
 source("fixtures/values.R", local = TRUE)
 
-# Isolate lookahead from wrappers registered by other tests.
-prediction_bytes <- function(x, mode = "compact", wrap = FALSE) {
+# The frozen reader fixture has the fit last. Exercise the writer with
+# the fit first so that the held-out table can use its coefficients.
+fit_first <- function() fixture_predictions()[c("fit", "data", "held")]
+
+prediction_bytes <- function(x, mode = "compact", wrap = TRUE) {
   bytes <- rws_serialize(x, mode, wrap = wrap)
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   bytes
@@ -10,10 +13,11 @@ prediction_bytes <- function(x, mode = "compact", wrap = FALSE) {
 test_that("only compact tries exact predictions by default", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fit_first()
   bytes <- prediction_bytes(x)
   expect_true(has_feature(bytes, "predictions"))
-  expect_true(has_feature(prediction_bytes(x[c("fit", "data", "held")], wrap = TRUE), "predictions"))
+  for (wrap in c(FALSE, TRUE))
+    expect_false(has_feature(prediction_bytes(fixture_predictions(), wrap = wrap), "predictions"))
   expect_false(has_feature(prediction_bytes(x, "balanced"), "predictions"))
   Sys.setenv(RWS_PREDICTIONS = "1")
   expect_true(has_feature(prediction_bytes(x, "balanced"), "predictions"))
@@ -27,7 +31,7 @@ test_that("only compact tries exact predictions by default", {
 test_that("prediction trials require the histories their terms use", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fit_first()
   expect_true(has_feature(prediction_bytes(x), "predictions"))
   for (switch in c("RWS_ROW_MAPS", "RWS_STRING_ROW_MAPS", "RWS_DERIVED")) {
     set_compression_switches("0", switch)
@@ -46,10 +50,10 @@ test_that("a numeric prediction skips an aliased coefficient and needs no string
   d <- data.frame(x = k, alias = k, count = k %% 47L)
   d$value <- 1.3 + d$x * 0.17 - d$count * 0.27
   fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, alias = NA_real_, count = -0.27))
-  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(fit, d)), "predictions"))
 })
 
-test_that("a table can precede its fit in a workspace or follow it in a list", {
+test_that("a table replays only after its fit has been written", {
   scope_envvars(compression_switches)
   set.seed(712)
   data <- data.frame(
@@ -75,11 +79,9 @@ test_that("a table can precede its fit in a workspace or follow it in a list", {
   env <- list2env(v, parent = emptyenv())
   delayedAssign("later", stop("forced"), eval.env = baseenv(), assign.env = env)
   makeActiveBinding("active", eval(quote(function() stop("active")), baseenv()), env)
-  # Packages loaded by other tests can have registered wrappers. This
-  # test needs the table to use its classed fit before it is written.
+  # The workspace writer puts long tables before fits.
   rws_save(file, env, "compact", force = FALSE, wrap = FALSE)
-  if (own_blas() && replays_qr())
-    expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+  expect_false(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
   restored <- new.env(parent = emptyenv())
   rws_load(file, restored)
   expect_true(identical(restored$held, held, num.eq = FALSE))
@@ -93,14 +95,14 @@ test_that("a replayed prediction supplies the payload of a distinct copy", {
   d <- data.frame(x = k / 73, count = k %% 47L)
   d$value <- 1.3 + d$x * 0.17 - d$count * 0.27
   fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, count = -0.27))
-  expect_false(has_feature(prediction_bytes(list(d, fit)), "payloads"))
+  expect_false(has_feature(prediction_bytes(list(fit, d)), "payloads"))
   copy <- d$value[]
   expect_false(same_object(copy, d$value))
-  bytes <- prediction_bytes(list(d, fit, copy))
+  bytes <- prediction_bytes(list(fit, d, copy))
   expect_true(has_feature(bytes, "predictions"))
   expect_true(has_feature(bytes, "payloads"))
   out <- rws_unserialize(bytes)
-  expect_false(same_object(out[[1]]$value, out[[3]]))
+  expect_false(same_object(out[[2]]$value, out[[3]]))
 })
 
 test_that("predictions use the column names of a wrapped table", {
@@ -115,7 +117,7 @@ test_that("predictions use the column names of a wrapped table", {
   attributes(framed) <- attributes(wide)
   skip_if_not(is_altrep(framed))
   expect_true(same_object(altrep_data1(framed), bare))
-  expect_true(has_feature(prediction_bytes(list(framed, x$fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(x$fit, framed)), "predictions"))
 })
 
 test_that("both roundings are tried and a last-row mismatch or missing value falls back", {
@@ -129,7 +131,7 @@ test_that("both roundings are tried and a last-row mismatch or missing value fal
   d <- data.frame(x = x, y = beta[1] + beta[2] * x)
   fused <- .Call(rws:::r_rws_qr_fma, rep(beta[2], length(x)), x, rep(beta[1], length(x)))
   expect_false(identical(fused, d$y))
-  value <- function(d) list(d, list(coefficients = beta))
+  value <- function(d) list(list(coefficients = beta), d)
   trial <- function(d) has_feature(prediction_bytes(value(d)), "predictions")
 
   twice <- prediction_bytes(value(d))
@@ -148,7 +150,7 @@ test_that("both roundings are tried and a last-row mismatch or missing value fal
   expect_false(trial(infinite))
   expect_false(trial(d[1:1023, ]))
   expect_false(has_feature(prediction_bytes(list(d)), "predictions"))
-  expect_false(has_feature(prediction_bytes(list(d, list(coefficients = unname(beta)))), "predictions"))
+  expect_false(has_feature(prediction_bytes(list(list(coefficients = unname(beta)), d)), "predictions"))
   scope_fused_steps("never_once")
   refused <- tryCatch(rws_unserialize(once), error = identity)
   expect_s3_class(refused, "rws_unsupported_error")
@@ -164,18 +166,18 @@ test_that("prediction replay distinguishes the sign of zero in the final band", 
   x[3100L] <- 0
   d <- data.frame(x = x, value = 0.711 * x)
   fit <- list(coefficients = c(x = 0.711))
-  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
-  expect_true(has_feature(prediction_bytes(list(d$x, d, fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(fit, d)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(fit, d$x, d)), "predictions"))
   d$value[3100L] <- fixture_negative_zero
-  bytes <- prediction_bytes(list(d, fit))
+  bytes <- prediction_bytes(list(fit, d))
   expect_false(has_feature(bytes, "predictions"))
-  expect_identical(1 / rws_unserialize(bytes)[[1]]$value[3100L], -Inf)
+  expect_identical(1 / rws_unserialize(bytes)[[2]]$value[3100L], -Inf)
 })
 
 test_that("ineligible coefficients leave room for a later fit", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fit_first()
   ineligible <- list(
     1,
     setNames(numeric(), character()),
@@ -199,25 +201,26 @@ test_that("a prediction must resolve at least one term besides the intercept", {
   d <- data.frame(x = rep(1:83, length.out = 2^18), value = 1.31)
   missing <- list(coefficients = c("(Intercept)" = 1.31, absent = 0))
   present <- list(coefficients = c("(Intercept)" = 1.31, x = 0))
-  expect_false(has_feature(prediction_bytes(list(d, missing)), "predictions"))
-  expect_true(has_feature(prediction_bytes(list(d, present)), "predictions"))
+  expect_false(has_feature(prediction_bytes(list(missing, d)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(present, d)), "predictions"))
+})
+
+test_that("prediction candidates are bounded to short lists and the first 16 eligible fits", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fit_first()
+  fits <- lapply(seq_len(16L), function(i) list(coefficients = c(other = i + 0.5)))
+  expect_true(has_feature(prediction_bytes(c(fits[-1L], x)), "predictions"))
+  expect_false(has_feature(prediction_bytes(c(fits, x)), "predictions"))
+  expect_false(has_feature(prediction_bytes(c(x, vector("list", 254L))), "predictions"))
 })
 
 test_that("a repeated coefficient vector takes one slot", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fit_first()
   repeated <- rep(list(list(coefficients = c(x = 5.25))), 16)
   expect_true(has_feature(prediction_bytes(c(repeated, x)), "predictions"))
-
-  # With wrappers, neither path to the same vector permits early use.
-  set_wrapper("unrelated_prediction", identity, identity)
-  classed <- structure(x$fit, class = "prediction_fit")
-  for (fits in list(list(classed, x$fit), list(x$fit, classed))) {
-    tables <- list(x$data, x$held)
-    expect_false(has_feature(prediction_bytes(c(tables, fits), wrap = TRUE), "predictions"))
-    expect_true(has_feature(prediction_bytes(c(fits, tables), wrap = TRUE), "predictions"))
-  }
 })
 
 test_that("shared predictors take precedence over newer columns of the same name", {
@@ -230,10 +233,10 @@ test_that("shared predictors take precedence over newer columns of the same name
   held <- first
   held$value <- 1.3 + held$x * 0.17 - held$count * 0.27
   fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, count = -0.27))
-  expect_true(has_feature(prediction_bytes(list(first, shadow, held, fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(fit, first, shadow, held)), "predictions"))
 
   # With the full table first, the shared columns are in the mapped history.
-  bytes <- prediction_bytes(list(data, first, shadow, held, fit))
+  bytes <- prediction_bytes(list(fit, data, first, shadow, held))
   expect_true(has_feature(bytes, "row_maps"))
   expect_true(has_feature(bytes, "mapped_keys"))
   expect_true(has_feature(bytes, "predictions"))
@@ -259,7 +262,7 @@ test_that("a callback leaves mapped predictors available by name", {
     # The callback copies both numeric histories before value is written.
     called <- FALSE
     attr(held$count, "note") <- structure(42L, class = "prediction_marker")
-    bytes <- prediction_bytes(list(fit, d, held), wrap = TRUE)
+    bytes <- prediction_bytes(list(fit, d, held))
     expect_true(called)
     expect_true(has_feature(bytes, "row_maps"))
     expect_true(has_feature(bytes, "mapped_keys"))
@@ -284,7 +287,7 @@ test_that("a shared string predictor takes precedence over a newer column of the
   first <- x$held[names(x$held) != "value"]
   shadow <- first
   shadow$unit <- rev(first$unit)
-  bytes <- prediction_bytes(list(first, shadow, x$held, x$fit))
+  bytes <- prediction_bytes(list(x$fit, first, shadow, x$held))
   expect_true(has_feature(bytes, "predictions"))
 })
 
@@ -293,7 +296,7 @@ test_that("a mapped string predictor takes precedence over a shorter table's col
   scope_envvars(compression_switches)
   x <- fixture_predictions()
   shadow <- data.frame(unit = rev(x$held$unit), other = x$held$x, stringsAsFactors = FALSE)
-  bytes <- prediction_bytes(list(x$data, shadow, x$held, x$fit))
+  bytes <- prediction_bytes(list(x$fit, x$data, shadow, x$held))
   expect_true(has_feature(bytes, "string_rows"))
   expect_true(has_feature(bytes, "predictions"))
 })
@@ -306,7 +309,7 @@ test_that("a prediction can only select strings through a map already written", 
   held$value <- 2.8 * (held$unit == "b")
   fit <- list(coefficients = c(unitb = 2.8))
   for (order in list(c("value", "x"), c("x", "value"))) {
-    bytes <- prediction_bytes(list(x$data, held[c(order, "count", "unit")], fit))
+    bytes <- prediction_bytes(list(fit, x$data, held[c(order, "count", "unit")]))
     expect_true(has_feature(bytes, "row_maps"))
     expect_true(has_feature(bytes, "string_rows"))
     expect_identical(has_feature(bytes, "predictions"), order[1L] == "x")
@@ -324,7 +327,7 @@ test_that("a row map can select strings without changing the number of rows", {
     held <- d[sample.int(n, n, replace = replace), ]
     row.names(held) <- NULL
     held$value <- with(held, a * 0.17 - b * 0.27 + (unit == "b") * 2.8 + (unit == "c") * 0.1)
-    bytes <- prediction_bytes(list(d, held, fit))
+    bytes <- prediction_bytes(list(fit, d, held))
     expect_true(has_feature(bytes, "row_maps"))
     expect_true(has_feature(bytes, "string_rows"))
     expect_true(has_feature(bytes, "predictions"))
@@ -351,7 +354,7 @@ test_that("a direct term checks strings omitted by a sample of the same column",
     row.names(held) <- NULL
     held$original <- d$unit
     held$value <- with(held, a * 0.17 - b * 0.27 + (unit == "b") * 2.8 + (seq_len(n) == 1L) * 0.1)
-    bytes <- prediction_bytes(list(d, held, fit))
+    bytes <- prediction_bytes(list(fit, d, held))
     expect_true(has_feature(bytes, "row_maps"))
     expect_true(has_feature(bytes, "string_rows"))
     expect_identical(has_feature(bytes, "predictions"), identical(last, "x"))
@@ -378,13 +381,13 @@ test_that("a nested prediction uses its own columns while the outer table holds 
   fit <- list(coefficients = c(x = 0.17, z = -0.27, unitb = 2.8))
   for (mode in c("compact", "balanced")) {
     for (order in list(c("nested", "a", "b"), c("a", "nested", "b"))) {
-      bytes <- prediction_bytes(list(d, held[order], fit), mode)
+      bytes <- prediction_bytes(list(fit, d, held[order]), mode)
       expect_true(has_feature(bytes, "row_maps"))
       expect_true(has_feature(bytes, "predictions"))
       # A string term itself sets the string_rows bit. Without a
       # matching prediction, only a use of the outer map could set it.
       miss <- list(coefficients = c(unitb = 1))
-      bytes <- prediction_bytes(list(d, held[order], miss), mode)
+      bytes <- prediction_bytes(list(miss, d, held[order]), mode)
       expect_true(has_feature(bytes, "row_maps"))
       expect_false(has_feature(bytes, "string_rows"))
     }
@@ -406,7 +409,7 @@ test_that("a nested prediction cannot shadow the outer table's row sources", {
   child$value <- child$a * 0.17 - child$b * 0.27 + (child$unit == "b") * 2.8
   held$nested <- child
   fit <- list(coefficients = c(a = 0.17, b = -0.27, unitb = 2.8))
-  bytes <- prediction_bytes(list(d, held[c("nested", "a", "b", "unit")], fit))
+  bytes <- prediction_bytes(list(fit, d, held[c("nested", "a", "b", "unit")]))
   expect_true(has_feature(bytes, "row_maps"))
   expect_true(has_feature(bytes, "predictions"))
 })
@@ -421,9 +424,9 @@ test_that("a costly exact fit leaves a cheaper exact fit in the running", {
   d <- data.frame(x = x, g = g, y = 0.71 * x)
   cheap <- list(coefficients = c(x = 0.71))
   costly <- list(coefficients = c(x = 0.71, setNames(rep(1, 63), paste0("g", unused))))
-  expect_false(has_feature(prediction_bytes(list(d, costly)), "predictions"))
-  expect_true(has_feature(prediction_bytes(list(d, costly, cheap)), "predictions"))
-  expect_true(has_feature(prediction_bytes(list(d, cheap, costly)), "predictions"))
+  expect_false(has_feature(prediction_bytes(list(costly, d)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(costly, cheap, d)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(cheap, costly, d)), "predictions"))
 })
 
 test_that("a prediction between two numeric blocks counts as mixed with its metadata", {
@@ -435,7 +438,7 @@ test_that("a prediction between two numeric blocks counts as mixed with its meta
   d <- data.frame(x = x, y = 1.31 - 0.711 * x)
   metadata <- function(d) {
     obj <- list(list(coefficients = c("(Intercept)" = 1.31, x = -0.711)), d)
-    expect_true(has_feature(prediction_bytes(obj, "balanced", wrap = TRUE), "predictions"))
+    expect_true(has_feature(prediction_bytes(obj, "balanced"), "predictions"))
     .Call(rws:::r_rws_diagnostics, obj)[["metadata"]]
   }
   # A following large column flushes the prediction before any names
@@ -454,12 +457,12 @@ test_that("ordered factors use the writer's polynomial contrasts", {
   contrasts <- contr.poly(6)[as.integer(held$grade), ]
   held$value <- 0.37 + held$x * -1.3 + contrasts[, 1] * 5.1 + contrasts[, 2] * 0.7 +
     contrasts[, 3] * 2 + contrasts[, 4] * 0.8
-  for (x in list(list(held, fit), list(d, held, fit))) {
+  for (x in list(list(fit, held), list(fit, d, held))) {
     bytes <- prediction_bytes(x)
     expect_true(has_feature(bytes, "predictions"))
   }
   held$value[2300] <- held$value[2300] + 1
-  expect_false(has_feature(prediction_bytes(list(held, fit)), "predictions"))
+  expect_false(has_feature(prediction_bytes(list(fit, held)), "predictions"))
 })
 
 test_that("a repeated wide digit column keeps its string positions for later references", {
@@ -472,7 +475,7 @@ test_that("a repeated wide digit column keeps its string positions for later ref
   # immediately. Neither trial may borrow the digit encoder's plan.
   for (offset in c(3e9, 1)) {
     fit <- list(coefficients = c("(Intercept)" = offset, x = 1))
-    bytes <- prediction_bytes(list(d, fit, labels[c(1:40, 1200L, 40:1)]))
+    bytes <- prediction_bytes(list(fit, d, labels[c(1:40, 1200L, 40:1)]))
     expect_true(has_feature(bytes, "digits"))
     expect_false(has_feature(bytes, "predictions"))
   }
@@ -481,10 +484,10 @@ test_that("a repeated wide digit column keeps its string positions for later ref
 test_that("a class wrapper can keep a fit or its coefficients out of the file", {
   scope_envvars(compression_switches)
   set_wrapper("hidden_prediction", function(x) "hidden", function(x) NULL)
-  x <- fixture_predictions()
+  x <- fit_first()
   class(x$fit$coefficients) <- "hidden_prediction"
   expect_false(has_feature(rws_serialize(x, "compact"), "predictions"))
-  x <- fixture_predictions()
+  x <- fit_first()
   class(x$fit) <- "hidden_prediction"
   expect_false(has_feature(rws_serialize(x, "compact"), "predictions"))
 })
@@ -512,7 +515,7 @@ test_that("wrapped fits and coefficients leave room for a visible fit", {
 
 test_that("a wrapper on the whole list can keep a fit out of the file", {
   scope_envvars(compression_switches)
-  x <- structure(fixture_predictions(), class = "prediction_bundle")
+  x <- structure(fit_first(), class = "prediction_bundle")
   set_wrapper("prediction_bundle", function(x) x$held, identity)
   bytes <- rws_serialize(x, "compact")
   expect_false(has_feature(bytes, "predictions"))
@@ -531,195 +534,58 @@ test_that("a wrapper on the whole list can keep a fit out of the file", {
   expect_true(identical(rws_unserialize(bytes), pair(x), num.eq = FALSE, single.NA = FALSE))
 })
 
-test_that("lookahead after a callback requires the pending fit to still be present", {
-  skip_if_not(qr_roundings()[["twice"]])
+test_that("restoring a fit after its position was written supplies no coefficients", {
   scope_envvars(compression_switches)
-  for (remove in c(TRUE, FALSE)) {
-    x <- fixture_predictions()
-    state <- new.env(parent = emptyenv())
-    swap <- replacing_when_written(state, 4L, if (remove) NULL else x$fit)
-    input <- list(swap, x$data, x$held, x$fit)
-    state$value <- input
-    bytes <- rws_serialize(input, "compact", wrap = FALSE)
-    out <- rws_unserialize(bytes)
-    expect_identical(is.null(out[[4L]]), remove)
-    expect_identical(has_feature(bytes, "predictions"), !remove)
-    expect_true(identical(out[[3L]], x$held, num.eq = FALSE, single.NA = FALSE))
-  }
+  x <- fixture_predictions()
+  state <- new.env(parent = emptyenv())
+  remove <- replacing_when_written(state, 2L, NULL)
+  restore <- replacing_when_written(state, 2L, x$fit)
+  input <- list(remove, x$fit, restore, x$data, x$held)
+  state$value <- input
+  bytes <- rws_serialize(input, "compact", wrap = FALSE)
+  expect_identical(input[[2L]], x$fit)
+  expect_false(has_feature(bytes, "predictions"))
+  out <- rws_unserialize(bytes)
+  expect_null(out[[2L]])
+  expect_true(identical(out[[5L]], x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
-test_that("workspace lookahead rechecks the coefficient vector after a callback", {
-  skip_if_not(qr_roundings()[["twice"]])
+test_that("a callback can remove a later fit without invalidating the save", {
   scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  state <- new.env(parent = emptyenv())
+  swap <- replacing_when_written(state, 4L, NULL)
+  state$value <- list(x$data, x$held, swap, x$fit)
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  for (remove in c(TRUE, FALSE)) {
-    x <- fixture_predictions()
-    beta <- x$fit$coefficients
-    attr(x$data$x, "swap") <- replacing_when_written(x$fit, 1L, if (remove) NULL else beta)
-    env <- list2env(x, parent = emptyenv())
-    rws_save(file, env, "compact", wrap = FALSE)
-    bytes <- readBin(file, "raw", file.size(file))
-    restored <- new.env(parent = emptyenv())
-    rws_load(file, restored)
-    expect_identical(is.null(restored$fit$coefficients), remove)
-    expect_identical(has_feature(bytes, "predictions"), !remove)
-    expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
-  }
+  rws_write(state$value, file, "compact", wrap = FALSE)
+  expect_false(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
+  out <- rws_read(file)
+  expect_null(out[[4L]])
+  expect_true(identical(out[[2L]], x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("a prediction uses the coefficient values sent to the reader", {
   skip_if_not(qr_roundings()[["twice"]])
-  scope_envvars(compression_switches)
-  # Changing the slope of an all-zero column leaves every predicted
-  # byte intact. The coefficient itself must still match the fit.
-  input <- function(to) {
-    x <- fixture_predictions()
-    x$held$zero <- 0
-    x$held <- x$held[c("x", "count", "unit", "size", "zero", "value")]
-    x$fit$coefficients <- c(x$fit$coefficients, zero = 3.8)
-    x$swap <- changing_when_written(x$fit$coefficients, to)
-    x
-  }
-  late <- function(to) {
-    x <- input(to)
-    rws_serialize(x[c("data", "held", "swap", "fit")], "compact", wrap = FALSE)
-  }
-  expect_error(late(-1), "prediction coefficients changed while writing")
-  bytes <- late(3.8)
-  expect_true(has_feature(bytes, "predictions"))
-  expect_true(identical(rws_unserialize(bytes)$held, input(3.8)$held, num.eq = FALSE))
-
-  for (reference in c(TRUE, FALSE)) {
-    x <- input(-1)
-    first <- if (reference) x$fit$coefficients else x$fit
-    obj <- list(first, x$swap, x$data, x$held, x$fit)
-    bytes <- rws_serialize(obj, "compact", wrap = FALSE)
-    expect_identical(x$fit$coefficients[["zero"]], -1)
-    expect_false(has_feature(bytes, "predictions"))
+  scope_envvars(compression_switches, RWS_DERIVED = "0")
+  for (slope in c(0.17, 0.31)) {
+    fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17))
+    swap <- changing_when_written(fit$coefficients, 0.31)
+    d <- data.frame(x = fixture_keys(3100L) / 73)
+    d$value <- 1.3 + slope * d$x
+    bytes <- rws_serialize(list(fit, swap, d), "compact", wrap = FALSE)
+    expect_identical(fit$coefficients[["x"]], 0.31)
+    expect_identical(has_feature(bytes, "predictions"), slope == 0.17)
     out <- rws_unserialize(bytes)
-    expect_identical(out[[5L]]$coefficients[["zero"]], 3.8)
-    expect_true(identical(out[[4L]], x$held, num.eq = FALSE, single.NA = FALSE))
-  }
-
-  # Restoring the original vector after the fit went out cannot
-  # change the bytes already sent.
-  x <- input(-1)
-  undo <- changing_when_written(x$fit$coefficients, 3.8)
-  obj <- list(x$swap, x$fit, undo, x$data, x$held)
-  bytes <- rws_serialize(obj, "compact", wrap = FALSE)
-  expect_identical(x$fit$coefficients[["zero"]], 3.8)
-  expect_false(has_feature(bytes, "predictions"))
-  expect_identical(rws_unserialize(bytes)[[2L]]$coefficients[["zero"]], -1)
-})
-
-test_that("a fit removed after replay prevents committing the stream", {
-  skip_if_not(qr_roundings()[["twice"]])
-  scope_envvars(compression_switches)
-  input <- function() {
-    x <- fixture_predictions()
-    state <- new.env(parent = emptyenv())
-    swap <- replacing_when_written(state, 4L, NULL)
-    state$value <- list(x$data, x$held, swap, x$fit)
-    state$value
-  }
-  error <- "prediction coefficients changed while writing"
-  expect_error(rws_serialize(input(), "compact", wrap = FALSE), error)
-
-  file <- tempfile()
-  on.exit(unlink(file), add = TRUE)
-  rws_write("previous", file)
-  expect_error(rws_write(input(), file, "compact", wrap = FALSE), error)
-  expect_identical(rws_read(file), "previous")
-
-  x <- fixture_predictions()
-  attr(x$held$value, "swap") <- replacing_when_written(x$fit, 1L, NULL)
-  env <- list2env(x, parent = emptyenv())
-  expect_error(rws_save(file, env, "compact", wrap = FALSE), error)
-  expect_identical(rws_read(file), "previous")
-
-  # A trial that never emitted a prediction created no dependency.
-  Sys.setenv(RWS_PREDICTIONS = "0")
-  expect_null(rws_unserialize(rws_serialize(input(), "compact", wrap = FALSE))[[4L]])
-})
-
-test_that("an ALTREP callback can replace a pending fit in a list", {
-  scope_envvars(compression_switches)
-  x <- fixture_predictions()
-  set_wrapper("hidden_fit", function(x) "hidden", identity)
-  state <- new.env(parent = emptyenv())
-  replacement <- structure(x$fit, class = "hidden_fit")
-  swap <- replacing_when_written(state, 4L, replacement)
-  input <- list(x$data, x$held, swap, x$fit)
-  state$value <- input
-  bytes <- rws_serialize(input, "compact")
-  expect_identical(input[[4L]], replacement)
-  expect_false(has_feature(bytes, "predictions"))
-  out <- rws_unserialize(bytes)
-  expect_identical(out[[4L]], "hidden")
-  expect_true(identical(out[[2L]], x$held, num.eq = FALSE, single.NA = FALSE))
-})
-
-test_that("a workspace wrapper can replace a pending fit binding", {
-  scope_envvars(compression_switches)
-  x <- fixture_predictions()
-  attr(x$held$count, "note") <- structure(42L, class = "replace_fit")
-  env <- list2env(x, parent = emptyenv())
-  replace <- function(x) {
-    class(env$fit) <- "hidden_fit"
-    unclass(x)
-  }
-  set_wrapper("replace_fit", replace, function(x) structure(x, class = "replace_fit"))
-  set_wrapper("hidden_fit", function(x) "hidden", identity)
-  file <- tempfile()
-  on.exit(unlink(file), add = TRUE)
-
-  rws_save(file, env, "compact", wrap = FALSE)
-  if (qr_roundings()[["twice"]])
-    expect_true(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
-  expect_identical(env$fit, x$fit)
-
-  rws_save(file, env, "compact")
-  expect_false(has_feature(readBin(file, "raw", file.size(file)), "predictions"))
-  restored <- new.env(parent = emptyenv())
-  rws_load(file, restored)
-  expect_identical(restored$fit, "hidden")
-  expect_true(identical(restored$held, x$held, num.eq = FALSE, single.NA = FALSE))
-})
-
-test_that("a wrapper can hide a fit or its coefficients after a table is written", {
-  scope_envvars(compression_switches)
-  setter <- function(x) {
-    set_wrapper("private_fit", function(x) "hidden", function(x) NULL)
-    "set"
-  }
-  set_wrapper("add_wrapper", setter, function(x) NULL)
-  for (hide_fit in c(TRUE, FALSE)) {
-    set_wrapper("private_fit")
-    x <- fixture_predictions()
-    if (hide_fit)
-      class(x$fit) <- "private_fit"
-    else
-      class(x$fit$coefficients) <- "private_fit"
-    late <- list(x$data, x$held, structure(list(), class = "add_wrapper"), x$fit)
-    bytes <- rws_serialize(late, "compact")
-    expect_false(has_feature(bytes, "predictions"))
-    expected <- if (hide_fit) NULL else list(coefficients = NULL)
-    expect_identical(rws_unserialize(bytes), list(x$data, x$held, NULL, expected))
-
-    # Before registration, a fit that went out first can still be used.
-    set_wrapper("private_fit")
-    early <- list(x$fit, x$data, x$held)
-    bytes <- prediction_bytes(early, wrap = TRUE)
-    if (qr_roundings()[["twice"]])
-      expect_true(has_feature(bytes, "predictions"))
+    expect_identical(out[[1L]]$coefficients[["x"]], 0.17)
+    expect_true(identical(out[[3L]], d, num.eq = FALSE, single.NA = FALSE))
   }
 })
 
 test_that("repeated long labels count once against the prediction trial's text budget", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fit_first()
   x$data <- NULL
   x$held$unit[x$held$unit == "a"] <- strrep("x", 65536L)
   expect_true(has_feature(prediction_bytes(x), "predictions"))
@@ -733,14 +599,14 @@ test_that("a missing string level is compared once per distinct label in the sam
   d <- data.frame(x = x, unit = paste0(prefix, "1"), y = 0.71 * x, stringsAsFactors = FALSE)
   absent <- paste0("unit", prefix, "0")
   fit <- list(coefficients = c(x = 0.71, setNames(1, absent)))
-  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(fit, d)), "predictions"))
 
   # Ten absent levels times 26 distinct strings of the same length
   # exhaust the comparison budget for the column.
   d$unit <- paste0(prefix, rep(letters, length.out = nrow(d)))
   names <- paste0("unit", prefix, 0:9)
   fit$coefficients <- c(x = 0.71, setNames(rep(1, 10), names))
-  expect_false(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  expect_false(has_feature(prediction_bytes(list(fit, d)), "predictions"))
 })
 
 test_that("the prediction trial limits distinct strings in a column", {
@@ -750,16 +616,16 @@ test_that("the prediction trial limits distinct strings in a column", {
   d <- data.frame(x = fixture_keys(length(labels)), unit = labels, stringsAsFactors = FALSE)
   d$value <- 0.17 * d$x + (d$unit == "b") * 2.8
   fit <- list(coefficients = c(x = 0.17, unitb = 2.8))
-  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(fit, d)), "predictions"))
   d$unit[4097] <- "another"
   d$value[4097] <- 0.17 * d$x[4097]
-  expect_false(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  expect_false(has_feature(prediction_bytes(list(fit, d)), "predictions"))
 })
 
 test_that("strings that may merge in another locale are left out of a prediction", {
   skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fit_first()
   native <- "caf\u00e9"
   Encoding(native) <- "unknown"
   skip_if_not(Encoding(native) == "unknown")

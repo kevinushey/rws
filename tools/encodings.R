@@ -417,7 +417,7 @@ d <- data.frame(
 model <- lm(y ~ x + count + group, data = d[1:5000, ])
 held <- d[5001:20000, ]
 held$value <- predict(model, newdata = held)
-inputs$predictions <- list(held, model)
+inputs$predictions <- list(model, held)
 
 # A unit that follows from the test nine times in ten, and a flag that
 # follows from the visit but for one row in twenty (#476).

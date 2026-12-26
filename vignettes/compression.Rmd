@@ -225,15 +225,16 @@ as it took R, so balanced mode stores the scores as they are. Set
 `RWS_PRODUCTS=0` to do so in compact mode too.
 
 Compact mode can also replay a column made with
-`predict(fit, newdata = held)` when you save the fit and the table
-together. For example, if `fit` is a linear regression on two numeric
-columns and a factor, rws can store the coefficients and refer to
-those three columns in the table. The writer first checks that the
-calculation gives exactly the stored doubles. A different rounding or
-an edit to even one row can make it use ordinary compression instead.
-When class wrappers are registered, the writer waits for the
-coefficients of a classed fit to be written before using them. A
-table written first can then miss this saving.
+`predict(fit, newdata = held)` when the fit's coefficients have
+already been written. For example, in `list(fit, held)` the writer
+can store the coefficients and refer to the table columns used in a
+linear regression. It checks that the calculation gives exactly the
+stored doubles. A different rounding or an edit to even one row can
+make it use ordinary compression instead.
+
+Order matters. In `list(held, fit)` the table cannot use that fit.
+A workspace usually writes its largest tables first, so saving both
+objects together does not guarantee a saving.
 Set `RWS_PREDICTIONS=0` to skip the trial.
 
 ## Measure file size and time

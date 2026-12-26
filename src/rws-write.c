@@ -16,7 +16,6 @@ static bool write_held(rws_writer* w, SEXP x, bool force_shared, uintptr_t name)
 static bool fit_unchanged(rws_writer* w, const rws_fit* fit, SEXP x);
 static void fit_went_out(rws_writer* w, SEXP x, const void* data, size_t size);
 static bool glm_unchanged(rws_writer* w, const rws_glm* fit);
-static void wrote_coefficients(rws_writer* w, SEXP x, SEXP elements);
 static bool write_item(rws_writer* w, SEXP x, bool force_shared)
 {
   return write_value(w, x, force_shared, 0);
@@ -958,12 +957,6 @@ static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size
   w->fit_kept[*at] = (rws_fit_source) { x, 0 };
 }
 
-static bool same_coefficients(SEXP copy, SEXP values)
-{
-  return copy && values && XLENGTH(copy) == XLENGTH(values) &&
-    !memcmp(REAL(copy), DATAPTR_RO(values), (size_t) XLENGTH(copy) * sizeof(double));
-}
-
 /* 'width' says what an element is made of, for compression; see rws_put_payload(). */
 /*
  * 'elements' is 'x', or the vector inside 'x' if 'x' is a wrapper: asking a
@@ -1083,8 +1076,8 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  if (kind == RWS_REAL && w->n_coefficients)
-    wrote_coefficients(w, x, elements);
+  if (kind == RWS_REAL && w->filling && w->filling->coefficient == x)
+    rws_remember_coefficients(w, x, data, n);
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -4162,6 +4155,24 @@ static RWS_NOINLINE bool plan_model(
   return true;
 }
 
+/* Inspect just the names of a small fit in a workspace or top-level
+   list. Only write_atomic() can supply the doubles for a later table.
+   References and custom representations can bypass it altogether. */
+static R_xlen_t coefficient_position(rws_writer* w, SEXP x, R_xlen_t n)
+{
+  if (n > RWS_PRODUCT_LIST || w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]))
+    return -1;
+  if (w->filling) {
+    if (w->filling->list != w->root_object || XLENGTH(w->root_object) > 256)
+      return -1;
+  } else if (!w->root_env) {
+    return -1;
+  }
+
+  SEXP names = fit_names(x);
+  return names ? fit_position(names, "coefficients") : -1;
+}
+
 static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
 
 /* 'elements' as for write_atomic() */
@@ -4258,6 +4269,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     rws_put_varint(w, (uint64_t) n);
   }
 
+  R_xlen_t coefficient = elements == x && w->policy.try_predictions ? coefficient_position(w, x, n) : -1;
+
   /* A list's own pass can be inside a wrapper's, but not inside another
      of its own, so it writes its elements once more at most: see
      write_held(). Only a wrapper's, which can be one of a chain, looks for
@@ -4292,6 +4305,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table || (columns && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
     filling.written = rws_is_reordered(order) ? 0 : pos;
+    filling.coefficient = i == coefficient ? items[i] : NULL;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
     /* By its place as well: the same vector in an earlier one goes out
@@ -4843,95 +4857,6 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     UNPROTECT(3);
 }
 
-static SEXP fit_coefficients(SEXP x)
-{
-  SEXP names = fit_names(x);
-  if (!names || XLENGTH(names) > RWS_PRODUCT_LIST)
-    return NULL;
-  R_xlen_t at = fit_position(names, "coefficients");
-  return at < 0 ? NULL : VECTOR_ELT(x, at);
-}
-
-/* Tables precede fits in a workspace. Look for hints in the ordinary
-   bindings that tables_first() already visits, or in the elements of a
-   top-level list. No promises, ALTREP methods or class wrappers run.
-   A hint supplies only the coefficients: every input to the computation
-   has to be in the reader's history already. */
-static void note_coefficients(rws_writer* w, SEXP x, SEXP symbol, R_xlen_t index)
-{
-  SEXP beta = fit_coefficients(x);
-  if (!beta || rws_has_class_wrapper(w, x, true) ||
-      !rws_prediction_labels(beta, NULL) || rws_has_class_wrapper(w, beta, true))
-    return;
-
-  for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (w->coefficients[i].vector == beta)
-      return;
-  }
-  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]))
-    return;
-  unsigned i = w->n_coefficients++;
-  w->coefficients[i].vector = beta;
-  w->coefficients[i].symbol = symbol;
-  w->coefficients[i].index = index;
-  w->histories.row_maps = true;
-  w->histories.string_rows = w->policy.try_string_rows;
-}
-
-/* Hold the vectors even if a callback removes their fits. A protected
-   vector can still change in place, so keep its original doubles too. */
-static void protect_coefficients(rws_writer* w)
-{
-  for (unsigned i = 0; i < w->n_coefficients; i++)
-    PROTECT(w->coefficients[i].vector);
-  for (unsigned i = 0; i < w->n_coefficients; i++) {
-    SEXP values = rws_plain_data(w->coefficients[i].vector);
-    SEXP copy = PROTECT(Rf_allocVector(REALSXP, XLENGTH(values)));
-    memcpy(REAL(copy), DATAPTR_RO(values), (size_t) XLENGTH(values) * sizeof(double));
-    w->coefficients[i].copy = copy;
-  }
-}
-
-/* A wrapper could still hide any pending fit. Even with wrapping off,
-   a callback can replace a fit or its coefficients since discovery.
-   Inspect the same binding or list element without evaluating it. */
-bool rws_prediction_ready(rws_writer* w, unsigned i)
-{
-  if (!same_coefficients(w->coefficients[i].copy, rws_plain_data(w->coefficients[i].vector)))
-    return false;
-  if (w->coefficients[i].written)
-    return true;
-  if (w->wrappers)
-    return false;
-  if (!w->callbacks)
-    return true;
-
-  SEXP fit;
-  if (w->coefficients[i].symbol) {
-    rws_binding binding;
-    rws_get_binding(w->coefficients[i].symbol, w->root_env, &binding);
-    if (binding.type != RWS_BINDING_VALUE && binding.type != RWS_BINDING_FORCED)
-      return false;
-    fit = binding.value;
-  } else {
-    R_xlen_t at = w->coefficients[i].index;
-    if (at >= XLENGTH(w->root_object))
-      return false;
-    fit = VECTOR_ELT(w->root_object, at);
-  }
-  return fit_coefficients(fit) == w->coefficients[i].vector;
-}
-
-/* A callback after a prediction can still change or remove its fit.
-   Refuse the write before committing it, without running callbacks again. */
-static void check_coefficients(rws_writer* w)
-{
-  for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (w->coefficients[i].used && (!w->coefficients[i].written || !w->coefficients[i].copy))
-      rws_error("rws: prediction coefficients changed while writing");
-  }
-}
-
 /* The rows of a table long enough for a row map, or zero. Nothing is
    written yet, so no ALTREP method may run: one could change a binding. */
 static R_xlen_t table_rows(SEXP x)
@@ -5077,8 +5002,6 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     /* a forced promise holds its value, which takes no evaluation to see */
     bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
     ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i, false, i, held ? binding.value : NULL };
-    if (w->policy.try_predictions && held && !ranks[i].rows)
-      note_coefficients(w, binding.value, sym, 0);
     if (products && held && ranks[i].rows == 0 && holds_long_matrix(binding.value))
       holders[n_holders++] = i;
     any = any || ranks[i].rows != 0;
@@ -5165,10 +5088,8 @@ void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(w, env, names));
-  protect_coefficients(w);
   write_bindings(w, env, names, false);
-  check_coefficients(w);
-  UNPROTECT(2 + 2 * w->n_coefficients);
+  UNPROTECT(2);
 }
 
 /* A frame built by eval() from a pairlist can have an unnamed cell
@@ -5387,22 +5308,6 @@ typedef struct rws_pending {
   SEXP twin; /* non-NULL only while writing hidden backing data */
   const struct rws_pending* previous;
 } rws_pending;
-
-/* A reference, including RWS_SAME_DATA, restores the first bytes
-   written. Without R_tryWrap the twin in write_wrapper_data() is a
-   copy. Its bytes go out on behalf of the original backing vector. */
-static void wrote_coefficients(rws_writer* w, SEXP x, SEXP elements)
-{
-  const rws_pending* p = w->pending;
-  SEXP source = p && p->twin == x ? p->object : elements;
-  for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (!w->coefficients[i].written && rws_plain_data(w->coefficients[i].vector) == source) {
-      if (!same_coefficients(w->coefficients[i].copy, elements))
-        w->coefficients[i].copy = NULL;
-      w->coefficients[i].written = true;
-    }
-  }
-}
 
 /* A wrapper's attributes may already have established an id for
    these data. Keep it when the outer wrapper finishes. A complete
@@ -6988,13 +6893,5 @@ void rws_write_object(rws_writer* w, SEXP object)
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
   w->root_object = object;
-  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && !ALTREP(object) &&
-      XLENGTH(object) <= 256 && !rws_has_class_wrapper(w, object, true)) {
-    for (R_xlen_t i = 0; i < XLENGTH(object); i++)
-      note_coefficients(w, VECTOR_ELT(object, i), NULL, i);
-  }
-  protect_coefficients(w);
   write_item(w, object, true);
-  check_coefficients(w);
-  UNPROTECT(2 * w->n_coefficients);
 }
