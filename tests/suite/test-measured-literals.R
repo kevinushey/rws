@@ -12,7 +12,7 @@ replayed_size <- function(x, compress, limit = 0) {
   expect_identical(again[[2L]], 0)
   # not expect_identical(), which would print megabytes of bytes that differ
   expect_true(identical(replayed[[1L]], again[[1L]]))
-  # and the next look for an interrupt is due where it would have been
+  # and as many bytes count as written
   expect_identical(replayed[[3L]], again[[3L]])
   expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
   expect_identical(rws_unserialize(replayed[[1L]]), x)
@@ -112,28 +112,9 @@ test_that("no block of a column is measured twice, and few of one that codes wel
   expect_lt(measured(labels(group)), 10 + 5)
 })
 
-test_that("writing measured blocks looks for an interrupt", {
-  # Far less than the bytes between two looks, so that only the search for
-  # keys asks for one, and only while the blocks are measured.
+test_that("many measured blocks are written as they were measured", {
   scope_envvars(compression_switches)
   set.seed(1)
-  n <- 20000L
-  x <- data.frame(group = sample.int(50L, n, TRUE), integer = sample.int(2000L, n, TRUE))
-  expect_identical(replayed_size(x, "compact"), 8 * n)
-
-  taken <- 0
-  result <- withCallingHandlers(
-    .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
-    interrupt = function(condition) {
-      taken <<- taken + 1
-      invokeRestart("resume")
-    }
-  )
-  expect_identical(taken, 1)
-  expect_false(result[[2L]])
-  expect_true(identical(result[[1L]], rws_serialize(x, "compact")))
-
-  # 24 MiB, where a look is due after every 16
   x <- matrix(sample(0:1, 6 * 2^20, TRUE), ncol = 32L)
   expect_identical(replayed_size(x, "balanced"), 24 * 2^20)
 })

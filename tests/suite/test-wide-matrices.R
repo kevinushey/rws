@@ -183,7 +183,7 @@ test_that("wide matrix dimensions are checked before allocating scratch space", 
   expect_error(rws_unserialize(stream(17, 1, values = 1:17, many = TRUE)), "require wide matrices")
 })
 
-test_that("speculative row encodings do not consume the interrupt budget", {
+test_that("the trial of a wide matrix leaves an equal vector after it a reference", {
   scope_envvars(compression_switches)
   set.seed(60)
   x <- random_raw(2^20)

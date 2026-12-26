@@ -104,14 +104,6 @@ callback the writer copies no more than the first 24 MiB of each key,
 so a source of up to 24 MiB stays one, and a larger one is no source
 after it.
 
-An interrupt is a callback, and a write to a file in fast mode can look
-for one between the blocks of a vector. It puts that off until the
-vector is done if a key can hold all of it, as balanced and compact modes
-do for every vector: R code that handled the interrupt could change the
-vector, whose first blocks the reader would have from before the change
-and whose key the writer would have from after it. Longer vectors are
-still interrupted between blocks.
-
 The writer's search takes scratch space for a hash of each line of the
 source and of the matrix, a lookup table and the line numbers: at most
 14 MiB, for a source of 524,288 lines. The reader needs the line

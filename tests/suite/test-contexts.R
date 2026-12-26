@@ -566,41 +566,6 @@ test_that("a coded dictionary can have more labels than a region of chunks", {
   expect_identical(Encoding(out$id), Encoding(x$id))
 })
 
-test_that("a write looks for an interrupt after coded string columns as after ordinary ones", {
-  scope_envvars(compression_switches)
-  # The key's 4 MiB, and each column of labels the 4 MiB its indices
-  # would have taken, which make 20 and one look. One label in twenty
-  # does not follow from the key, which keeps the coded bytes above
-  # what a reader takes for so many rows.
-  set.seed(476)
-  n <- 2^20
-  key <- sample.int(40L, n, TRUE) - 1L
-  noise <- runif(n) < 0.05
-  other <- sample.int(5L, n, TRUE)
-  labels <- c("north", "south", "east", "west", "up")
-  x <- data.frame(
-    key = key,
-    a = labels[ifelse(noise, other, key %% 5L + 1L)],
-    b = labels[ifelse(noise, other, (key + 1L) %% 5L + 1L)],
-    c = labels[ifelse(noise, other, key %/% 8L + 1L)],
-    d = labels[ifelse(noise, other, (key %/% 8L + 2L) %% 5L + 1L)],
-    stringsAsFactors = FALSE
-  )
-  expect_identical(coded_columns(x), 4)
-
-  taken <- 0
-  result <- withCallingHandlers(
-    .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
-    interrupt = function(condition) {
-      taken <<- taken + 1
-      invokeRestart("resume")
-    }
-  )
-  expect_identical(taken, 1)
-  expect_false(result[[2]])
-  expect_identical(rws_unserialize(result[[1]]), x)
-})
-
 # The bytes of 'symbols' coded as a writer codes them, with 'levels'
 # contexts that are each the row before, or with a list of them, each
 # NULL for the row before or the ids of a key.

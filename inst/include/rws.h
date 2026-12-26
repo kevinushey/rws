@@ -291,7 +291,8 @@ typedef struct rws_read_options {
  *   "rws_error".
  * - R's own, such as that of an allocation of R's that fails, or of a
  *   warning that options(warn = 2) turns into an error. An interrupt is
- *   not an error.
+ *   not an error, but a write that finds one ends: R code that handles
+ *   it and resumes gets an "rws_error".
  * - Those of rws_init_with() and rws_init_from(), and of a function that
  *   is called before the library is initialized: until then, the library
  *   may not have found what it makes a condition with.

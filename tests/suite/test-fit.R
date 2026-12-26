@@ -806,50 +806,6 @@ test_that("a fit that is all but exact is replayed whatever order its BLAS summe
   }
 })
 
-test_that("the trial of a fit gives way to an interrupt", {
-  skip_if_not(replays_qr())
-  scope_envvars(compression_switches)
-  # As for a QR matrix, whose test says why the write is tried again. The
-  # first of these has its scalars from the dot products, and the other
-  # from the search.
-  fit <- fixture_fit()$plain
-  taken <- 0
-  resume <- function(condition) {
-    taken <<- taken + 1
-    invokeRestart("resume")
-  }
-
-  for (x in list(fit, summed_as(fit, fixture_dot_lanes))) {
-    # without the QR matrix's own trial, which would take the interrupt
-    Sys.setenv(RWS_QR = 0)
-    bytes <- with_and_without_fit(x)
-    expect_true(has_feature(bytes$with, "fit"))
-    for (attempt in 1:5) {
-      taken <- 0
-      result <- withCallingHandlers(
-        .Call(rws:::r_rws_serialize_interrupted, x, "compact", FALSE),
-        interrupt = resume
-      )
-      early <- taken == 1 && !result[[2L]] && identical(result[[1L]], bytes$with)
-      if (!early)
-        break
-    }
-    expect_identical(taken, 1)
-    expect_false(result[[2L]])
-    expect_false(has_feature(result[[1L]], "fit"))
-    expect_true(same_bits(rws_unserialize(result[[1L]]), x))
-
-    taken <- 0
-    result <- withCallingHandlers(
-      .Call(rws:::r_rws_serialize_interrupted, x, "compact", TRUE),
-      interrupt = resume
-    )
-    expect_identical(taken, 0)
-    expect_true(result[[2L]])
-    expect_true(identical(result[[1L]], bytes$with))
-  }
-})
-
 test_that("a fit is replayed where the squares of its response are too small for a double", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)

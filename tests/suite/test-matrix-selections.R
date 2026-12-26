@@ -380,40 +380,26 @@ test_that("rows that agree with a source in most columns are not a selection of 
   }
 })
 
-test_that("a matrix that changes while it is written is a source as it was before or after", {
-  skip_if(under_valgrind(), "too slow")
+test_that("a matrix that changes after it is written is a source as it was", {
   scope_envvars(compression_switches)
   set.seed(466)
-  # A write to a file can look for an interrupt between the blocks of a
-  # vector that is too long to be a payload to refer to. What handles the
-  # interrupt here changes the matrix in place, and the second matrix is
-  # rows of what it then is.
-  x <- matrix(rnorm(2200000L), 1000L)
-  changed <- x + 0
+  # R's serialization of the vector between the two changes the matrix in
+  # place, so that the last one is rows of what it is by then, or was.
+  original <- matrix(rnorm(40000L), 1000L)
+  changed <- original + 0
   changed[100L] <- -1
-  v <- list(x, changed[1:900, ])
-  change <- function(condition) {
-    taken <<- taken + 1
-    serialize(changing_when_written(x), NULL)
-    invokeRestart("resume")
-  }
-
-  path <- tempfile()
-  on.exit(unlink(path))
   for (mode in c("fast", "balanced", "compact")) {
-    x[100L] <- 0
-    v[[1L]] <- x
-    taken <- 0
-    withCallingHandlers(
-      .Call(rws:::r_rws_write_interrupted, v, path, mode, FALSE),
-      interrupt = change
-    )
-    expect_identical(taken, 1)
-    expect_identical(x[100L], -1)
+    for (selected in list(original, changed)) {
+      x <- original + 0
+      v <- list(x, changing_when_written(x), selected[1:900, ])
+      bytes <- rws_serialize(v, mode)
+      expect_identical(x[100L], -1)
 
-    out <- rws_read(path)
-    expect_true(out[[1L]][100L] %in% c(0, -1))
-    expect_true(identical(out[[2L]], v[[2L]]))
+      out <- rws_unserialize(bytes)
+      expect_true(identical(out[[1L]], original))
+      expect_true(identical(out[[3L]], v[[3L]]))
+      expect_identical(has_selection(bytes), identical(selected, original))
+    }
   }
 })
 

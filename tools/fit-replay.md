@@ -173,10 +173,7 @@ writer's vectors are read. It looks for an interrupt after each vector.
 As for a QR matrix, the vector has a hash of its own: a reader whose
 arithmetic gives another vector refuses it rather than return it.
 
-The writer's trial looks at the flags that R notes an interrupt in
-before each step. One ends the trial: the writer takes it there, and the
-fit is written without a replay if R code that handles it resumes the
-save.
+The writer's trial looks for an interrupt before each step.
 
 ## What a reader has when it computes
 

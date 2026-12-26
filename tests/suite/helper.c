@@ -309,7 +309,7 @@ static void init_formatted_state_class(DllInfo* dll)
   R_set_altinteger_Elt_method(formatted_state_class, fresh_state_elt);
 }
 
-static SEXP formatted_state(SEXP x, SEXP s4)
+static SEXP formatted_state(SEXP x, SEXP s4, SEXP class)
 {
   if (TYPEOF(x) != INTSXP)
     Rf_error("'x' must be an integer vector");
@@ -317,10 +317,10 @@ static SEXP formatted_state(SEXP x, SEXP s4)
   /* R 3.6 copies the vector if R code sets these */
   SEXP result = PROTECT(R_new_altrep(formatted_state_class, x, R_NilValue));
   Rf_setAttrib(result, R_NamesSymbol, PROTECT(Rf_coerceVector(x, STRSXP)));
-  Rf_setAttrib(result, R_ClassSymbol, PROTECT(Rf_mkString("hexmode")));
+  Rf_setAttrib(result, R_ClassSymbol, class);
   if (Rf_asLogical(s4))
     result = Rf_asS4(result, TRUE, 0);
-  UNPROTECT(3);
+  UNPROTECT(2);
 
   return result;
 }
@@ -531,7 +531,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
-  { "formatted_state", (DL_FUNC) &formatted_state, 2 },
+  { "formatted_state", (DL_FUNC) &formatted_state, 3 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
   { "altrep_data1", (DL_FUNC) &altrep_data1, 1 },

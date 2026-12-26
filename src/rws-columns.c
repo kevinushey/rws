@@ -279,7 +279,6 @@ static choices choose(rws_writer* w, const uint8_t* ids, unsigned matches, size_
     y[i] = values[i * count / n];
 
   for (unsigned j = 0; j < matches; j++) {
-    rws_writer_poll(w);
     const column* col = &w->histories.columns->keys[ids[j] - 1];
     const int32_t* key = col->data + w->prediction.start;
     linear_fit local = local_fit(key, values, count, col->integer);

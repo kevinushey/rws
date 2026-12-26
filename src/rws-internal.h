@@ -68,10 +68,11 @@ static inline bool rws_exact_division(void)
 }
 
 /*
- * A writer or a reader of blocks looks for an interrupt each time this
- * much has gone through them. Leaving through one is leaving through an
- * error, as far as cleaning up goes. Looking can also run a garbage
- * collection, so it is done only where one may happen.
+ * A reader of blocks calls R_CheckUserInterrupt() each time this much has
+ * gone through it. Leaving through an interrupt is leaving through an
+ * error, as far as cleaning up goes. The call can also run a garbage
+ * collection, so it is made only where one may happen. A writer looks for
+ * an interrupt in another way, and at every block: see rws_writer_poll().
  */
 #define RWS_INTERRUPT_BYTES ((size_t) 16 << 20)
 
@@ -944,7 +945,6 @@ typedef struct rws_measured {
   unsigned width;
   bool recording;
   bool complete;
-  bool polled;               /* whether making the blocks asked to look for an interrupt */
   bool unfiltered;           /* whether any block has no filter */
   rws_features versions;     /* what the blocks need of a reader */
   rws_prediction prediction; /* what the blocks were made with */
@@ -1150,9 +1150,10 @@ typedef struct rws_writer {
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
   bool blocks;
-  size_t unpolled;  /* bytes in blocks since the last look for an interrupt */
-  bool defer_poll; /* finish an atomic vector and its history before an interrupt */
-  bool poll_pending;
+
+  rws_interrupt_hold hold; /* from the header until the writer closes, but for R code that is not its own */
+  size_t unpolled; /* bytes in blocks since the last call of R_CheckUserInterrupt(): see rws_writer_look() */
+  void (*on_poll)(struct rws_writer* w); /* for tests, or NULL */
 
   /* The initial header is known before writing any content. Features
      accumulate in flags and versions until the final block is flushed. */
@@ -1344,17 +1345,26 @@ static inline bool rws_can_expand(const rws_writer* w, uint64_t bytes)
 uint64_t rws_fit_hash(SEXP x);
 /* Copy the vectors that find_repeated() still borrows. */
 void rws_snapshot_repeats(rws_writer* w);
+
+/*
+ * End the write if there is an interrupt. This does not return then: the
+ * writer closes, R handles the interrupt, and a handler that resumes gets
+ * an error, as there is nothing left to resume. So no R code sees a write
+ * that is under way, and this can be called wherever an error can be
+ * raised: the writer has to own what memory there is, or it leaks. Without
+ * an interrupt it runs no R code and costs next to nothing.
+ */
 void rws_writer_poll(rws_writer* w);
 
-/* Charge input bytes once, after choosing their layout. An atomic payload
-   can defer the callback until its original data has entered the histories. */
+/* Called between two vectors, for an R whose interrupt flags rws cannot
+   find, where rws_writer_poll() sees nothing. */
+void rws_writer_look(rws_writer* w);
+
+/* Count input bytes, once their layout is chosen. */
 static inline void rws_writer_progress(rws_writer* w, size_t n)
 {
   w->unpolled += n;
-  if (w->unpolled >= RWS_INTERRUPT_BYTES) {
-    w->unpolled = 0;
-    rws_writer_poll(w);
-  }
+  rws_writer_poll(w);
 }
 
 /*
@@ -1584,7 +1594,6 @@ typedef struct rws_measure {
   size_t size;   /* what that much takes */
   rws_prediction prediction;
   bool recording;
-  bool polled;
 } rws_measure;
 
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
@@ -1679,8 +1688,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
    last found would keep, without writing it: rws_plan_glm() then answers
    for its vectors. The caller frees it again, as a reader has none of it
    yet, and puts back what 'kept_aside' then has. Returns false if there is
-   nothing to keep, and has then left that and the scratch space alone.
-   After an interrupt it keeps nothing and returns true. */
+   nothing to keep, and has then left that and the scratch space alone. */
 bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /*

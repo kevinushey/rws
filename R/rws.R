@@ -229,6 +229,9 @@
 #' once the new file is in place: one that a front end records only
 #' through those handlers, as Rgui does for its Stop button; a limit set
 #' with [setTimeLimit()]; and any interrupt during an uncompressed save.
+#' A save that finds an interrupt cannot be resumed: a handler that
+#' invokes the `resume` restart gets an error. One that comes while a
+#' wrapper method or other R code runs is that code's to resume.
 #'
 #' On POSIX, rws syncs the temporary file before replacement, then syncs
 #' the directory. If that last sync fails, it warns that the new file is

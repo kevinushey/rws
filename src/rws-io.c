@@ -729,10 +729,8 @@ static void hash_fit_sources(rws_writer* w)
    for later comparisons, and every mode can borrow bytes. */
 void rws_writer_before_callback(rws_writer* w)
 {
-  /* Holding keys allocates. A collection there would run the R code that
-     handles an interrupt before the rest is done, and a look that had seen
-     the interrupt would then take it a second time (#639). */
-  unsigned char suspended = rws_suspend_interrupts();
+  /* or R would take the interrupt in the callback, and could resume */
+  rws_writer_poll(w);
 
   /* a fit's replays were compared with vectors as they were until now */
   w->callbacks++;
@@ -741,10 +739,6 @@ void rws_writer_before_callback(rws_writer* w)
   hold_in_progress(w);
   pin(&w->pinned_objects);
   pin_strings(w);
-
-  /* measured blocks are of the vector as it is now */
-  w->measured.recording = false;
-  w->measured.complete = false;
 
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);
@@ -760,27 +754,31 @@ void rws_writer_before_callback(rws_writer* w)
     else
       finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
   }
-
-  rws_resume_interrupts(suspended);
 }
 
-/* Look for an interrupt without running R's event handlers, so that only
-   an interrupt is a callback here, and not every look: before one, the
-   writer copies what it borrows and snapshots its histories (#370). */
 void rws_writer_poll(rws_writer* w)
 {
-  if (w->defer_poll) {
-    w->poll_pending = true;
-    return;
-  }
-
-  w->poll_pending = false;
-  if (!rws_interrupt_requested())
+  if (w->on_poll != NULL)
+    w->on_poll(w);
+  if (!rws_interrupt_held(&w->hold))
     return;
 
-  /* R code that handles the interrupt can resume the write */
-  rws_writer_before_callback(w);
+  rws_writer_close(w);
   rws_take_interrupt();
+  rws_error("rws: the write was interrupted, and cannot be resumed");
+}
+
+/* R_CheckUserInterrupt() is then the only way to learn of an interrupt. It
+   runs event handlers as well, and returns from a handler that resumes, so
+   it is a callback like any other. */
+void rws_writer_look(rws_writer* w)
+{
+  if (w->hold.active || w->unpolled < RWS_INTERRUPT_BYTES)
+    return;
+
+  w->unpolled = 0;
+  rws_writer_before_callback(w);
+  R_CheckUserInterrupt();
 }
 
 /* Whether a full buffer is sent on its way, rather than grown. */
@@ -922,6 +920,7 @@ void rws_put_bytes(rws_writer* w, const void* data, size_t n)
 void rws_writer_commit_file(rws_writer* w, int* committed)
 {
   rws_writer_flush(w, 1);
+  rws_release_interrupts(&w->hold);
 
   /* The last flush can select another block method. */
   uint8_t bytes[RWS_HEADER_SIZE];
@@ -1012,7 +1011,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   check_result_size(w, size + RWS_DIGEST_SIZE);
 
   size_t stream_size = size + (size_t) w->borrowed_size;
-  SEXP bytes = rws_alloc_uninterrupted(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
+  SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
   uint8_t* out = RAW(bytes);
 
   /* what the writer holds, with all that it borrowed where it belongs */
@@ -1039,7 +1038,6 @@ SEXP rws_writer_commit_memory(rws_writer* w)
 
 void rws_writer_keep(rws_writer* w, SEXP x)
 {
-  unsigned char suspended = rws_suspend_interrupts();
   if (w->kept == NULL) {
     SEXP kept = PROTECT(Rf_cons(R_NilValue, R_NilValue));
     R_PreserveObject(kept);
@@ -1049,7 +1047,6 @@ void rws_writer_keep(rws_writer* w, SEXP x)
   }
 
   SETCDR(w->kept, Rf_cons(x, CDR(w->kept)));
-  rws_resume_interrupts(suspended);
 }
 
 /* As with unpin(): R does not lower the counts of what a collected cell
@@ -1064,6 +1061,8 @@ static void release_kept(SEXP kept)
 
 void rws_writer_close(rws_writer* w)
 {
+  rws_release_interrupts(&w->hold);
+
   if (w->file != NULL)
     fclose(w->file);
 

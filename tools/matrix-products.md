@@ -110,10 +110,8 @@ replayed QR matrix does for the rows that differ: every product
 [measured](#other-blas) either matched in every element or differed in
 nearly all of them.
 
-Computing the rows takes as long as reading them will, and runs inside a
-literal, where the writer takes no interrupt. So the trial looks for one
-between bands, ends when it sees one, and leaves the matrix to be
-written as it is.
+Computing the rows takes as long as reading them will, so the trial looks
+for an interrupt between bands.
 
 ## Order of a workspace
 
