@@ -4856,22 +4856,18 @@ static void note_coefficients(rws_writer* w, SEXP x)
   if (!rws_prediction_labels(beta, NULL) || rws_has_class_wrapper(w, beta, true))
     return;
 
-  /* A wrap method can replace a pending workspace binding, even an
-     unclassed fit. In a list it can register a wrapper for a class.
-     In either case wait for write_atomic() to send the coefficients. */
-  bool ready = !w->wrappers || (!w->root_env && !maybe_wrapped(w, x) && !maybe_wrapped(w, beta));
   for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (w->coefficients[i].vector == beta) {
-      /* Any unwrapped path to the vector suffices, even at capacity. */
-      w->coefficients[i].ready |= ready;
+    if (w->coefficients[i].vector == beta)
       return;
-    }
   }
   if (w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]))
     return;
   unsigned i = w->n_coefficients++;
   w->coefficients[i].vector = beta;
-  w->coefficients[i].ready = ready;
+  /* A callback can replace even an unclassed fit in a binding or a
+     list with one a wrapper hides. When wrappers can run, wait for
+     write_atomic() to send the coefficients themselves. */
+  w->coefficients[i].ready = w->wrappers == NULL;
 }
 
 /* The rows of a table long enough for a row map, or zero. Nothing is

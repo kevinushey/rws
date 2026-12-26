@@ -238,7 +238,7 @@ test_that("a trial that can take long looks for an interrupt", {
 test_that("a prediction trial polls without counting its work as written bytes", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
-  x <- fixture_predictions()
+  x <- fixture_predictions()[c("fit", "data", "held")]
   for (match in c(TRUE, FALSE)) {
     if (!match)
       x$held$value[nrow(x$held)] <- x$held$value[nrow(x$held)] + 1

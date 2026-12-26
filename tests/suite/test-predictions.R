@@ -1,7 +1,8 @@
 source("fixtures/values.R", local = TRUE)
 
-prediction_bytes <- function(x, mode = "compact") {
-  bytes <- rws_serialize(x, mode)
+# Isolate lookahead from wrappers registered by other tests.
+prediction_bytes <- function(x, mode = "compact", wrap = FALSE) {
+  bytes <- rws_serialize(x, mode, wrap = wrap)
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   bytes
 }
@@ -12,6 +13,7 @@ test_that("only compact tries exact predictions by default", {
   x <- fixture_predictions()
   bytes <- prediction_bytes(x)
   expect_true(has_feature(bytes, "predictions"))
+  expect_true(has_feature(prediction_bytes(x[c("fit", "data", "held")], wrap = TRUE), "predictions"))
   expect_false(has_feature(prediction_bytes(x, "balanced"), "predictions"))
   Sys.setenv(RWS_PREDICTIONS = "1")
   expect_true(has_feature(prediction_bytes(x, "balanced"), "predictions"))
@@ -186,21 +188,20 @@ test_that("ineligible coefficients leave room for a later fit", {
   }
 })
 
-test_that("a repeated coefficient vector takes one slot and keeps its earliest use", {
+test_that("a repeated coefficient vector takes one slot", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
   x <- fixture_predictions()
   repeated <- rep(list(list(coefficients = c(x = 5.25))), 16)
   expect_true(has_feature(prediction_bytes(c(repeated, x)), "predictions"))
 
-  # An unclassed fit makes the shared coefficients available even when
-  # a classed fit filled the last slot and a wrapper could still hide it.
+  # With wrappers, neither path to the same vector permits early use.
   set_wrapper("unrelated_prediction", identity, identity)
-  other <- lapply(seq_len(15L), function(i) list(coefficients = c(x = i + 0.5)))
   classed <- structure(x$fit, class = "prediction_fit")
   for (fits in list(list(classed, x$fit), list(x$fit, classed))) {
-    bytes <- prediction_bytes(c(list(x$data, x$held), other, fits))
-    expect_true(has_feature(bytes, "predictions"))
+    tables <- list(x$data, x$held)
+    expect_false(has_feature(prediction_bytes(c(tables, fits), wrap = TRUE), "predictions"))
+    expect_true(has_feature(prediction_bytes(c(fits, tables), wrap = TRUE), "predictions"))
   }
 })
 
@@ -243,7 +244,7 @@ test_that("a callback leaves mapped predictors available by name", {
     # The callback copies both numeric histories before value is written.
     called <- FALSE
     attr(held$count, "note") <- structure(42L, class = "prediction_marker")
-    bytes <- prediction_bytes(list(d, held, fit))
+    bytes <- prediction_bytes(list(fit, d, held), wrap = TRUE)
     expect_true(called)
     expect_true(has_feature(bytes, "row_maps"))
     expect_true(has_feature(bytes, "mapped_keys"))
@@ -357,8 +358,8 @@ test_that("a prediction between two numeric blocks counts as mixed with its meta
   x <- runif(4200)
   d <- data.frame(x = x, y = 1.31 - 0.711 * x)
   metadata <- function(d) {
-    obj <- list(d, list(coefficients = c("(Intercept)" = 1.31, x = -0.711)))
-    expect_true(has_feature(prediction_bytes(obj, "balanced"), "predictions"))
+    obj <- list(list(coefficients = c("(Intercept)" = 1.31, x = -0.711)), d)
+    expect_true(has_feature(prediction_bytes(obj, "balanced", wrap = TRUE), "predictions"))
     .Call(rws:::r_rws_diagnostics, obj)[["metadata"]]
   }
   # A following large column flushes the prediction before any names
@@ -423,6 +424,31 @@ test_that("a wrapper on the whole list can keep a fit out of the file", {
   if (qr_roundings()[["twice"]])
     expect_true(has_feature(plain, "predictions"))
   expect_true(identical(rws_unserialize(plain), x, num.eq = FALSE, single.NA = FALSE))
+
+  # Even if the wrapper writes the vector first, the original list
+  # must not supply hints about fits absent from its representation.
+  pair <- function(x) list(x$fit$coefficients, x$held)
+  set_wrapper("prediction_bundle", pair, identity)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "predictions"))
+  expect_true(identical(rws_unserialize(bytes), pair(x), num.eq = FALSE, single.NA = FALSE))
+})
+
+test_that("an ALTREP callback can replace a pending fit in a list", {
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  set_wrapper("hidden_fit", function(x) "hidden", identity)
+  state <- new.env(parent = emptyenv())
+  replacement <- structure(x$fit, class = "hidden_fit")
+  swap <- replacing_when_written(state, 4L, replacement)
+  input <- list(x$data, x$held, swap, x$fit)
+  state$value <- input
+  bytes <- rws_serialize(input, "compact")
+  expect_identical(input[[4L]], replacement)
+  expect_false(has_feature(bytes, "predictions"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[4L]], "hidden")
+  expect_true(identical(out[[2L]], x$held, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("a workspace wrapper can replace a pending fit binding", {
@@ -475,7 +501,7 @@ test_that("a wrapper can hide a fit or its coefficients after a table is written
     # Before registration, a fit that went out first can still be used.
     set_wrapper("private_fit")
     early <- list(x$fit, x$data, x$held)
-    bytes <- prediction_bytes(early)
+    bytes <- prediction_bytes(early, wrap = TRUE)
     if (qr_roundings()[["twice"]])
       expect_true(has_feature(bytes, "predictions"))
   }
