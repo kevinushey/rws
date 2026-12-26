@@ -170,7 +170,10 @@ Ctrl-C, without running R's event handlers. An uncompressed save does
 not check. Three kinds of interrupt therefore usually take effect only
 once the new file is in place: one that a front end records only
 through those handlers, as Rgui does for its Stop button; a limit set
-with <code><a href="https://rdrr.io/r/base/setTimeLimit.html" class="external-link">setTimeLimit()</a></code>; and any interrupt during an uncompressed save.</p>
+with <code><a href="https://rdrr.io/r/base/setTimeLimit.html" class="external-link">setTimeLimit()</a></code>; and any interrupt during an uncompressed save.
+A save that finds an interrupt cannot be resumed: a handler that
+invokes the <code>resume</code> restart gets an error. One that comes while a
+wrapper method or other R code runs is that code's to resume.</p>
 <p>On POSIX, rws syncs the temporary file before replacement, then syncs
 the directory. If that last sync fails, it warns that the new file is
 in place but its survival after a crash is uncertain.</p>

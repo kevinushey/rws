@@ -407,9 +407,12 @@ from inside the list it wraps, and a copy of that list would miss the
 elements not yet read. So the writer puts such a wrapper around a twin
 of the list. Without `utf8locale`, rws asks R for the name of the native
 encoding. Without `R_interrupts_pending` and `R_interrupts_suspended`,
-and `UserBreak` on Windows, the writer checks for an interrupt as R’s
-own loops do, running R’s event handlers, and each check is then a
-callback (see “Temporary storage” below).
+and `UserBreak` on Windows, the writer can neither hold interrupts nor
+see them (see “Temporary storage” below). It then calls
+`R_CheckUserInterrupt()` between two vectors, once 16 MiB have gone
+through it since the last call. That runs R’s event handlers, and R code
+that handles an interrupt can resume the write, so each call is a
+callback.
 
 ## Saving memory
 
@@ -441,20 +444,19 @@ that must survive a cycle. The outer list in our example also gets an
 ID, since a C caller can hold a reference that R doesn’t count.
 
 Keying the table by address assumes that an address keeps naming the
-same object. R code can run during a write: a wrapper method, an ALTREP
-method, or R code that handles an interrupt and lets the write go on. If
-that code drops an object that already has an ID, R can give its address
-to a new object, which the table would then take for the old one. So
-before each callback the writer holds a reference to the objects and
-strings that have been given IDs since the previous one, which keeps R
-from collecting them. R’s serializer likewise holds every object in its
-reference table. An object whose ID comes after its contents, such as an
-environment after its enclosure, is held from when the writer reaches
-it. The writer also holds what it is in the middle of writing, whether
-or not it has an ID, or R code could drop a vector whose data the writer
-is still reading. When the write ends, it releases them and lowers their
-reference counts again, so that the next write sees the same owners as
-this one.
+same object. R code can run during a write: a wrapper method, for
+example, or an ALTREP method. If that code drops an object that already
+has an ID, R can give its address to a new object, which the table would
+then take for the old one. So before each callback the writer holds a
+reference to the objects and strings that have been given IDs since the
+previous one, which keeps R from collecting them. R’s serializer
+likewise holds every object in its reference table. An object whose ID
+comes after its contents, such as an environment after its enclosure, is
+held from when the writer reaches it. The writer also holds what it is
+in the middle of writing, whether or not it has an ID, or R code could
+drop a vector whose data the writer is still reading. When the write
+ends, it releases them and lowers their reference counts again, so that
+the next write sees the same owners as this one.
 
 The writer keeps a list of what it has to hold at the next callback. For
 strings, which can number in the millions, the list stops growing at
@@ -554,23 +556,25 @@ borrowed spans into intermediate storage so a callback cannot change or
 release their data. Spans still borrowed at commit are copied directly
 into the result.
 
-When it compresses, the writer checks for an interrupt once 16 MiB have
-gone through it since its last check, but it can put a check off until
-it is done with the vector it is writing and its histories, as it does
-whenever later vectors can refer to this one. An uncompressed write does
-not check. A check reads the flags in which R records an interrupt. It
-does not run R’s event handlers first, as `R_CheckUserInterrupt()` does:
-they can run R code, and every check would then be a callback that
-copies what is borrowed so far. A check is a callback only when it finds
-an interrupt, since R code that handles one can resume the write. R
-itself takes an interrupt when a garbage collection ends, which any
-allocation can bring about. So the writer has R leave interrupts alone
-while it allocates, both to get ready for a callback and between
-callbacks, where it can have borrowed data or objects it has yet to
-hold. Ctrl-C in a terminal sets those flags, and so do RStudio and
-Positron, from outside R’s event loop. A check misses an interrupt that
-only an event handler records, as Rgui does for its Stop button, and the
-time limits of
+R takes an interrupt when a garbage collection ends, which any
+allocation can bring about, and the R code that handles it can change
+what the writer has borrowed. So the writer holds interrupts from the
+header to the end of the write: R records one, and leaves it at that.
+When it compresses, the writer checks for a recorded interrupt at every
+block, and more often in searches that can take long. If it finds one,
+it closes itself first, which deletes the temporary file, and then has R
+handle the interrupt. The handler finds no write to resume, and gets an
+error if it tries. An uncompressed write checks only before it runs
+other code. The writer lets go of interrupts while it runs a wrapper
+method or R’s serializer. R handles one that comes then, as in any R
+code, and a handler can resume it: the writer is ready for a callback
+there.
+
+A check only reads the flags in which R records an interrupt, whereas
+`R_CheckUserInterrupt()` runs R’s event handlers first. Ctrl-C in a
+terminal sets those flags, and so do RStudio and Positron, from outside
+R’s event loop. A check misses an interrupt that only an event handler
+records, as Rgui does for its Stop button, and the time limits of
 [`setTimeLimit()`](https://rdrr.io/r/base/setTimeLimit.html). The reader
 still calls `R_CheckUserInterrupt()`.
 
@@ -904,15 +908,15 @@ keeps this history only for streams that use it.
 
 A vector can have several possible layouts. The writer measures their
 sizes one block at a time and writes the chosen layout once. Measuring
-leaves the stream’s version flags, text prefix, block totals and
-interrupt count alone. Often every other layout loses to the ordinary
-blocks, which were compressed in full to measure them. The writer keeps
-those blocks, up to 64 MiB for one vector, and writes them instead of
+leaves the stream’s version flags, text prefix, block totals and count
+of bytes alone. Often every other layout loses to the ordinary blocks,
+which were compressed in full to measure them. The writer keeps those
+blocks, up to 64 MiB for one vector, and writes them instead of
 compressing the vector again. Blocks that are stored unchanged stay in
-the vector until then. A callback into R discards what was kept, since
-it can change the vector. For a proposed split of one block, the writer
-keeps the original candidate and stops once the smaller blocks would
-cost at least as much. It can still borrow unchanged parts of the input.
+the vector until then. No callback comes between the two, so the vector
+cannot have changed. For a proposed split of one block, the writer keeps
+the original candidate and stops once the smaller blocks would cost at
+least as much. It can still borrow unchanged parts of the input.
 
 The reader gets the chosen method from each block header. It can decode
 a whole block that fits in the requested span into the final vector,
@@ -943,14 +947,14 @@ one goes without. The reader finds the bytes either way.
 
 Other code can change a vector by reference, as `data.table::set()`
 does. Before inspecting ALTREP metadata such as a class or namespace
-spec, calling a class wrapper, invoking R’s serializer or handling an
-interrupt, the writer copies any candidates it still borrows. It can
-then compare against their original bytes even if the callback changes a
-vector. It also copies the keys of derived columns and of row maps at
-that point, having left them in their vectors until then. For a
-character vector that is a copy of its pointers, as both sides hold
-every string of a stream to its end. All modes finish copying any blocks
-still waiting on the original data.
+spec, calling a class wrapper or invoking R’s serializer, the writer
+copies any candidates it still borrows. It can then compare against
+their original bytes even if the callback changes a vector. It also
+copies the keys of derived columns and of row maps at that point, having
+left them in their vectors until then. For a character vector that is a
+copy of its pointers, as both sides hold every string of a stream to its
+end. All modes finish copying any blocks still waiting on the original
+data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
@@ -966,9 +970,7 @@ to 2,097,152 elements, transposed or not, becomes the next key of the
 context history, from which columns coded from their contexts take their
 keys. The writer adds the key whenever it tries context coding, and the
 reader for every file that sets bit 43. Ordinary string dictionary
-indices supply lookup and column keys one block at a time. The writer
-finishes updating the histories before running a deferred interrupt
-check.
+indices supply lookup and column keys one block at a time.
 
 On a match, the writer records the slot number in one byte. The reader
 copies those bytes into a new vector and reads its own attributes. The
