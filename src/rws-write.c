@@ -2778,7 +2778,7 @@ static bool plain_wrapper(SEXP x);
    written as that vector. NULL for any other ALTREP object. Asking such a
    wrapper for its data would make it copy what it shares, as of R 4.6.2.
    Nothing here runs package code. */
-static SEXP plain_elements(rws_writer* w, SEXP x)
+SEXP rws_plain_elements(rws_writer* w, SEXP x)
 {
   if (!ALTREP(x))
     return x;
@@ -2798,7 +2798,7 @@ static SEXP plain_elements(rws_writer* w, SEXP x)
    frame. Nothing here runs package code. */
 SEXP rws_row_column(rws_writer* w, SEXP x)
 {
-  SEXP elements = plain_elements(w, x);
+  SEXP elements = rws_plain_elements(w, x);
   if (elements == NULL)
     return NULL;
 
@@ -2943,8 +2943,9 @@ static bool elements_repeated(rws_writer* w, SEXP elements)
 }
 
 /* Keep lookahead to plain columns, allowing simple attributes such
-   as factor levels or a time zone. A nested object could run a wrapper
-   or refer back to the table while it is only partly written. */
+   as factor levels or a time zone, and the wrappers that R makes to
+   change those. A nested object could run a wrapper or refer back to the
+   table while it is only partly written. */
 static SEXP complex_attribute(SEXP name, SEXP value, void* data)
 {
   (void) name;
@@ -2956,12 +2957,12 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
 {
   /* A row map can pin sources until their columns have been written.
      Its lookahead relies on the order in the original list. */
-  if (n < 3 || n > 256 || (w->histories.derived && w->histories.derived->map.rows))
+  if (n < 3 || n > RWS_ORDER_MAX_COLUMNS || (w->histories.derived && w->histories.derived->map.rows))
     return false;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP x = items[i];
     int type = TYPEOF(x);
-    if (ALTREP(x) || (type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP))
+    if ((type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP) || rws_plain_elements(w, x) == NULL)
       return false;
     R_xlen_t rows = XLENGTH(x);
     if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
@@ -2984,9 +2985,15 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
       (w->data_written.count && rws_maybe_shared(x) && rws_table_get(&w->data_written, x, &id)))
     return true;
 
+  /* A wrapper whose data went out with another object is RWS_SAME_DATA. */
+  SEXP elements = rws_plain_elements(w, x);
+  if (elements != x && rws_maybe_shared(elements) &&
+      (rws_table_get(&w->table, elements, &id) || rws_table_get(&w->data_written, elements, &id)))
+    return true;
+
   /* The unchanged prefix has no object IDs yet. */
   for (unsigned j = 0; j < prefix; j++)
-    if (items[j] == x)
+    if (rws_plain_elements(w, items[j]) == elements)
       return true;
 
   const rws_payloads* cache = &w->histories.payloads;
@@ -2995,7 +3002,7 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   uint8_t kind = vector_kind(TYPEOF(x));
   size_t size = (size_t) XLENGTH(x) * payload_width(kind);
   uint64_t hash;
-  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(x), size, &hash) >= 0;
+  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(elements), size, &hash) >= 0;
 }
 
 /* ---- fits ---- */
@@ -3729,7 +3736,7 @@ static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
 
   /* lm.fit() names the columns of a pivoted matrix, which wraps it */
   SEXP matrix = VECTOR_ELT(qr, at_matrix);
-  SEXP inside = TYPEOF(matrix) == REALSXP ? plain_elements(w, matrix) : NULL;
+  SEXP inside = TYPEOF(matrix) == REALSXP ? rws_plain_elements(w, matrix) : NULL;
   SEXP dim = inside != NULL ? rws_map_attributes(matrix, find_attribute, R_DimSymbol) : NULL;
   if (!readable_dim(dim) || XLENGTH(dim) != 2)
     return;
@@ -3815,7 +3822,7 @@ static RWS_NOINLINE bool plan_glm(
 
   /* asked of the few lists that have the name */
   SEXP eta = items[at[ETA]];
-  SEXP inside = TYPEOF(eta) == REALSXP ? plain_elements(w, eta) : NULL;
+  SEXP inside = TYPEOF(eta) == REALSXP ? rws_plain_elements(w, eta) : NULL;
   size_t rows = inside != NULL ? (size_t) XLENGTH(inside) : 0;
   SEXP eta_data = rows >= FIT_MIN_ROWS && !rws_has_class_wrapper(w, x, true) ? fit_source(w, eta, REALSXP, rows) : NULL;
   if (eta_data == NULL)
@@ -4091,7 +4098,7 @@ static RWS_NOINLINE bool plan_model(
     return false;
 
   SEXP matrix = VECTOR_ELT(qr, at_matrix);
-  SEXP elements = TYPEOF(matrix) == REALSXP ? plain_elements(w, matrix) : NULL;
+  SEXP elements = TYPEOF(matrix) == REALSXP ? rws_plain_elements(w, matrix) : NULL;
   if (elements == NULL)
     return false;
   size_t size = (size_t) XLENGTH(elements);

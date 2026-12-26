@@ -1461,6 +1461,7 @@ bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* 
 bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, uint64_t* value);
 SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
 
+SEXP rws_plain_elements(rws_writer* w, SEXP x);
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
@@ -1495,6 +1496,9 @@ bool rws_plan_selection(
 void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n, unsigned width);
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
+
+/* A table of more columns keeps its order, whose bounds are bytes. */
+#define RWS_ORDER_MAX_COLUMNS 256
 
 /* The identity order has end == 0. Each span keeps its internal order.
    'places' has the position of every element instead, if it is not NULL. */
