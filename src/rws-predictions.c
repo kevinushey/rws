@@ -207,8 +207,9 @@ SEXP rws_prediction_labels(SEXP beta, SEXP* values)
 }
 
 /* A reference did not store a key of its own. Prefer its data in
-   either history to a newer column with the same name. Keep the
-   first name match for a column whose data have been copied. */
+   either history to a newer column with the same name. After a
+   callback copies the data, take the newest name match across both
+   histories: a permutation can have the same length as its source. */
 static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t n)
 {
   unsigned width = TYPEOF(x) == REALSXP ? 8 : 4;
@@ -222,12 +223,13 @@ static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t
       const rws_source* key = keys + i;
       if (key->rows != n || key->width != width || key->bytes != n * width)
         continue;
-      if (key->data != data && (t->key || key->name != (uintptr_t) name))
+      bool shared = key->data == data;
+      if (!shared && (key->name != (uintptr_t) name || (t->key && t->key->age >= key->age)))
         continue;
       t->key = key;
       t->kind = kind + mapped;
       t->slot = i;
-      if (key->data == data)
+      if (shared)
         return true;
     }
   }
