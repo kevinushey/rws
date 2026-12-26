@@ -637,8 +637,8 @@ stand for a factor. The model frame of the fit has the factor itself, so
 the writer puts the frame ahead of the QR matrix, and each such column
 is stored as one number for each level of the factor. Text and logical
 predictors count as factors, and any contrasts will do whose numbers the
-writer can recover, which leaves out those of
-[`contr.poly()`](https://rdrr.io/r/stats/contrast.html)
+writer can recover. Those that R gives an ordered factor it computes
+itself, as [`contr.poly()`](https://rdrr.io/r/stats/contrast.html) does
 ([qr-replay.md](https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md#columns-looked-up-in-the-model-frame)).
 
 **Replayed fit vectors** store the `effects` and the `residuals` of an
