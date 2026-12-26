@@ -276,16 +276,16 @@ results <- rbind(
 
 | Method | Save | Load | File size |
 |:---|---:|---:|---:|
-| [`save.image()`](https://rdrr.io/r/base/save.html) | 10.324 s | 1.362 s | 100.12 MB |
-| `rws_save(compress = "none")` | 0.059 s | 0.043 s | 172.78 MB |
-| `rws_save(compress = "fast")` | 0.149 s | 0.076 s | 65.12 MB |
-| `rws_save(compress = "balanced")` | 0.284 s | 0.051 s | 4.16 MB |
-| `rws_save(compress = "compact")` | 0.977 s | 0.147 s | 2.11 MB |
+| [`save.image()`](https://rdrr.io/r/base/save.html) | 9.717 s | 1.301 s | 100.12 MB |
+| `rws_save(compress = "none")` | 0.052 s | 0.042 s | 172.78 MB |
+| `rws_save(compress = "fast")` | 0.145 s | 0.074 s | 65.12 MB |
+| `rws_save(compress = "balanced")` | 0.223 s | 0.048 s | 3.89 MB |
+| `rws_save(compress = "compact")` | 0.707 s | 0.144 s | 1.86 MB |
 
-By default, `rws` saved this workspace 36x faster than
+By default, `rws` saved this workspace 44x faster than
 [`save.image()`](https://rdrr.io/r/base/save.html), loaded it 27x
-faster, and wrote a file 24x smaller. With `compress = "compact"`, the
-file was 48x smaller.
+faster, and wrote a file 26x smaller. With `compress = "compact"`, the
+file was 54x smaller.
 
 The [full
 benchmark](https://github.com/kevinushey/rws/blob/main/tools/benchmark.Rmd)

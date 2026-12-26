@@ -593,6 +593,14 @@ exceptions</td>
 <td align="right">42</td>
 </tr>
 <tr class="even">
+<td align="left">Model matrix lookups</td>
+<td align="center">—</td>
+<td align="center">yes</td>
+<td align="center">yes</td>
+<td align="left"><code>RWS_QR_LOOKUPS</code></td>
+<td align="right">59</td>
+</tr>
+<tr class="odd">
 <td align="left">Replayed fit vectors</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -600,7 +608,7 @@ exceptions</td>
 <td align="left"><code>RWS_FIT</code></td>
 <td align="right">49, 51, 57</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Computed vectors of glm fits</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -636,15 +644,17 @@ columns.</li>
 <li>Computed vectors of glm fits take the linear predictors and the
 weights from a replayed QR matrix, so <code>RWS_QR=0</code> leaves those
 two as they are. The fitted values and the residuals need the list of
-the fit in another order, which <code>RWS_GLM=0</code> keeps as it is.
-<code>RWS_COLUMN_ORDER=0</code> is for the columns of data frames, and
-does not.</li>
+the fit in another order. <code>RWS_COLUMN_ORDER=0</code> is for the
+columns of data frames, and does not turn that off.</li>
 <li>
 <code>RWS_CONTEXTS=0</code> also turns off column steps, differences
 and reordering. Trying steps and differences in balanced mode takes
 <code>RWS_CONTEXTS=1</code>. Only compact mode tries reordering the
 columns of a data frame. The elements of a fit are reordered by
-<code>RWS_FIT</code> and <code>RWS_GLM</code> alone.</li>
+<code>RWS_FIT</code>, <code>RWS_GLM</code> and
+<code>RWS_QR_LOOKUPS</code> alone.</li>
+<li>Model matrix lookups are for the columns of a replayed QR matrix, so
+<code>RWS_QR=0</code> turns them off too.</li>
 <li>
 <code>RWS_DERIVED=0</code> disables differences, missing terms and
 scattered changes. <code>RWS_MISSING_TERMS=0</code> disables just
@@ -1512,8 +1522,10 @@ its original position as it goes. Set <code>RWS_COLUMN_ORDER=0</code> to
 keep the input order on disk. That is the order of the columns of a data
 frame. Replayed fit vectors and computed vectors of glm fits write the
 elements of a fit in another order with the same marker, whatever these
-two settings are, and <code>RWS_FIT=0</code> and <code>RWS_GLM=0</code>
-keep the fit in its own order.</p>
+two settings are. Model matrix lookups do so with a marker that gives
+the place of every element. <code>RWS_FIT=0</code>,
+<code>RWS_GLM=0</code> and <code>RWS_QR_LOOKUPS=0</code> together keep
+the fit in its own order.</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix, 24
 MiB for derived columns and 48 MiB for row maps, which matrix selections
@@ -1672,6 +1684,13 @@ another computer. After applying the corrections, the reader checks the
 entire matrix against a checksum of the original and stops with an error
 on a mismatch. Finding the multipliers can take many times as long as
 the original factorization. Interrupting the save ends the search (<a href="https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md" class="external-link">qr-replay.md</a>).</p>
+<p><strong>Model matrix lookups</strong> replace the columns of the
+model matrix that stand for a factor. The model frame of the fit has the
+factor itself, so the writer puts the frame ahead of the QR matrix, and
+each such column is stored as one number for each level of the factor.
+Text and logical predictors count as factors, and any contrasts will do
+whose numbers the writer can recover, which leaves out those of
+<code><a href="https://rdrr.io/r/stats/contrast.html" class="external-link">contr.poly()</a></code> (<a href="https://github.com/kevinushey/rws/blob/main/tools/qr-replay.md#columns-looked-up-in-the-model-frame" class="external-link">qr-replay.md</a>).</p>
 <p><strong>Replayed fit vectors</strong> store the <code>effects</code>
 and the <code>residuals</code> of an <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code> fit as a scalar
 for each step of the computation that R made them with, from the

@@ -663,6 +663,18 @@ computer](https://kevinushey.github.io/rws/articles/compression.html#reading-a-f
 explains how rws recovers the same bits even when the two computers use
 different linear algebra libraries.
 
+**Model matrix lookups** (`RWS_QR_LOOKUPS`) shorten the inputs. A model
+can’t multiply an airline by a number, so R gives each airline but the
+first a column of its own in the model matrix: 1 for that airline’s
+flights and 0 for all others. The fit also keeps the airlines
+themselves, in a table of the variables it used. So rws writes that
+table first. For each column it then stores only which number stands for
+which airline, and the reader fills the column in.
+
+    airline          AA  B6  UA  B6
+    column for B6     0   1   0   1      AA → 0, B6 → 1, UA → 0
+    column for UA     0   0   1   0      AA → 0, B6 → 0, UA → 1
+
 **Replayed fit vectors** (`RWS_FIT`) continue from there. With the
 matrix in hand, R computes two more results that have a value for each
 observation: the *effects* and the *residuals* of the fit. It starts
