@@ -74,64 +74,80 @@ the replay. No correction vector or approximation is used.
 
 ## Measurements
 
-We compared compact mode at `1257a3e2` and `1e73de0a` on an Apple M4
+We compared compact mode at `1257a3e2` and `5303e752` on an Apple M4
 Pro with R 4.6.1 and its reference BLAS. We installed the builds in
-separate libraries and ran this command from the second checkout.
+separate libraries. Each command starts a fresh R session.
 
 ```sh
 Rscript --vanilla tools/compare-builds.R --modes=compact --runs=5 \
-  --output=build/ordered.csv build/before build/ordered
+  --output=build/all3.csv build/before build/refine3
+Rscript --vanilla tools/compare-builds.R --modes=compact --runs=5 \
+  --workspaces=flights --output=build/isolated3.csv build/before build/refine3
 ```
 
 The script writes each workspace in memory as a named list in workspace
-order. Builds alternate in one process. The table reports the fastest
-save and load in milliseconds for each build. Times in the last row
-sum those minima. Each binding in all 29 workspaces serialized to the
+order. Builds alternate in one process. Each table reports the fastest
+save and load in milliseconds for each build. The total sums those
+minima. Other tests ran during part of the full comparison, so small
+timing differences are inconclusive. Every binding serialized to the
 same bytes in R before and after both round trips.
+
+### All 29 workspaces in one session
+
+The comparison script loads dependencies for all selected workspaces
+before it measures the first one. Loading `terra` for `air_temperature`
+registers class wrappers, so neither linear fit in `flights` can supply
+coefficients to the earlier table. No workspace changed size in this run.
+The fit in `electricity` uses transformations of temperature and time
+that the search does not evaluate.
 
 | Workspace | Bytes before | Bytes after | Saved | Save before | Save after | Load before | Load after |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| flights | 1,862,885 | 1,707,138 | 8.36% | 697.3 | 688.8 | 147.1 | 143.9 |
-| flight_models | 4,620,359 | 4,620,359 | 0.00% | 846.8 | 850.5 | 177.7 | 167.8 |
-| flight_tables | 2,103,942 | 2,103,942 | 0.00% | 580.8 | 579.4 | 140.3 | 139.4 |
-| diamonds | 6,509,970 | 6,509,970 | 0.00% | 524.0 | 524.2 | 31.8 | 31.9 |
-| air_temperature | 5,079,985 | 5,079,985 | 0.00% | 304.7 | 302.2 | 18.6 | 18.4 |
-| shakespeare | 7,018,168 | 7,018,168 | 0.00% | 225.5 | 226.0 | 92.8 | 93.6 |
-| portfolio | 28,780,135 | 28,780,135 | 0.00% | 42.2 | 41.7 | 9.3 | 9.3 |
-| rna_seq | 17,310,767 | 17,310,767 | 0.00% | 307.4 | 308.0 | 132.3 | 136.1 |
-| microarray | 12,374,915 | 12,374,915 | 0.00% | 19.9 | 19.7 | 4.5 | 4.8 |
-| single_cell | 13,491,402 | 13,491,402 | 0.00% | 872.6 | 858.9 | 40.9 | 41.2 |
-| health_survey | 2,385,584 | 2,385,584 | 0.00% | 751.5 | 754.7 | 55.5 | 55.8 |
-| storm_tracks | 588,400 | 588,400 | 0.00% | 39.4 | 38.9 | 8.0 | 7.9 |
-| stock_returns | 5,229,804 | 5,229,804 | 0.00% | 322.8 | 323.6 | 19.3 | 20.1 |
-| electricity | 375,128 | 375,128 | 0.00% | 73.3 | 73.0 | 7.5 | 7.6 |
-| clinical_trial | 707,268 | 707,268 | 0.00% | 547.5 | 549.7 | 98.3 | 101.4 |
-| health_records | 1,933,829 | 1,933,829 | 0.00% | 249.4 | 251.4 | 75.5 | 75.2 |
-| bike_trips | 946,522 | 946,522 | 0.00% | 100.8 | 101.4 | 22.3 | 22.2 |
-| commutes | 847,190 | 847,190 | 0.00% | 254.7 | 253.9 | 65.0 | 64.7 |
-| covid | 2,844,731 | 2,844,731 | 0.00% | 234.0 | 232.4 | 42.2 | 42.2 |
-| email_network | 1,068,237 | 1,068,237 | 0.00% | 105.0 | 106.0 | 8.1 | 8.2 |
-| growth_panel | 1,970,206 | 1,970,206 | 0.00% | 131.0 | 132.1 | 4.3 | 4.3 |
-| baseball | 2,448,726 | 2,448,726 | 0.00% | 457.8 | 457.0 | 84.8 | 85.1 |
-| digits | 6,111,753 | 6,111,753 | 0.00% | 316.3 | 316.4 | 40.1 | 40.2 |
-| census_income | 1,617,303 | 1,617,303 | 0.00% | 350.9 | 351.9 | 22.1 | 22.2 |
-| github_events | 2,932,082 | 2,932,082 | 0.00% | 136.6 | 137.1 | 54.7 | 55.1 |
-| hospital_events | 191,001 | 191,001 | 0.00% | 279.6 | 281.1 | 44.2 | 45.4 |
-| exchange_rates | 254,274 | 254,274 | 0.00% | 12.9 | 12.8 | 0.6 | 0.6 |
-| transit_ridership | 324,524 | 324,524 | 0.00% | 52.3 | 51.8 | 3.3 | 3.2 |
-| livestock | 130,310 | 130,310 | 0.00% | 8.7 | 8.9 | 1.8 | 1.8 |
-| **Total** | 132,059,400 | 131,903,653 | 0.12% | 8,845.6 | 8,833.7 | 1,452.9 | 1,449.5 |
+| flights | 1,862,885 | 1,862,885 | 0.00% | 713.5 | 714.2 | 154.3 | 151.7 |
+| flight_models | 4,620,359 | 4,620,359 | 0.00% | 880.7 | 870.3 | 183.0 | 177.9 |
+| flight_tables | 2,103,942 | 2,103,942 | 0.00% | 603.9 | 605.4 | 148.2 | 148.5 |
+| diamonds | 6,509,970 | 6,509,970 | 0.00% | 545.3 | 547.7 | 33.3 | 33.3 |
+| air_temperature | 5,079,985 | 5,079,985 | 0.00% | 313.8 | 316.6 | 18.9 | 19.6 |
+| shakespeare | 7,018,168 | 7,018,168 | 0.00% | 245.7 | 244.1 | 107.6 | 109.7 |
+| portfolio | 28,780,135 | 28,780,135 | 0.00% | 44.1 | 43.5 | 9.6 | 9.6 |
+| rna_seq | 17,310,767 | 17,310,767 | 0.00% | 319.4 | 320.1 | 142.6 | 141.5 |
+| microarray | 12,374,915 | 12,374,915 | 0.00% | 20.8 | 20.9 | 5.1 | 5.2 |
+| single_cell | 13,491,406 | 13,491,406 | 0.00% | 872.8 | 868.6 | 39.3 | 42.1 |
+| health_survey | 2,385,584 | 2,385,584 | 0.00% | 750.5 | 755.4 | 55.0 | 55.1 |
+| storm_tracks | 588,400 | 588,400 | 0.00% | 39.8 | 39.4 | 8.0 | 7.9 |
+| stock_returns | 5,229,804 | 5,229,804 | 0.00% | 324.0 | 323.2 | 19.6 | 19.9 |
+| electricity | 375,128 | 375,128 | 0.00% | 73.1 | 73.7 | 7.6 | 7.5 |
+| clinical_trial | 707,268 | 707,268 | 0.00% | 549.0 | 552.4 | 95.5 | 100.6 |
+| health_records | 1,933,829 | 1,933,829 | 0.00% | 250.7 | 248.8 | 75.5 | 75.7 |
+| bike_trips | 946,522 | 946,522 | 0.00% | 101.1 | 100.2 | 22.3 | 21.7 |
+| commutes | 847,190 | 847,190 | 0.00% | 258.2 | 255.8 | 66.2 | 65.3 |
+| covid | 2,844,731 | 2,844,731 | 0.00% | 233.1 | 233.2 | 42.0 | 41.5 |
+| email_network | 1,068,235 | 1,068,235 | 0.00% | 106.2 | 105.5 | 8.2 | 8.2 |
+| growth_panel | 1,970,205 | 1,970,205 | 0.00% | 131.3 | 131.1 | 4.3 | 4.2 |
+| baseball | 2,448,726 | 2,448,726 | 0.00% | 460.0 | 457.8 | 86.7 | 84.0 |
+| digits | 6,111,753 | 6,111,753 | 0.00% | 318.4 | 316.9 | 40.0 | 41.1 |
+| census_income | 1,617,303 | 1,617,303 | 0.00% | 354.1 | 352.4 | 21.6 | 22.2 |
+| github_events | 2,932,082 | 2,932,082 | 0.00% | 138.2 | 139.3 | 55.7 | 54.8 |
+| hospital_events | 191,001 | 191,001 | 0.00% | 281.5 | 283.4 | 46.0 | 44.6 |
+| exchange_rates | 254,274 | 254,274 | 0.00% | 13.1 | 12.9 | 0.7 | 0.7 |
+| transit_ridership | 324,524 | 324,524 | 0.00% | 53.0 | 53.2 | 3.4 | 3.4 |
+| livestock | 130,310 | 130,310 | 0.00% | 8.9 | 9.0 | 1.8 | 1.8 |
+| **Total** | 132,059,401 | 132,059,401 | 0.00% | 9,004.0 | 8,994.9 | 1,502.2 | 1,499.4 |
 
-The two predictions in `flights` accounted for all 155,747 bytes saved.
-Total save and load times each changed by less than 0.3%. The small
-timing differences are within run-to-run variation.
+### The flight analysis in its own session
+
+With just its own dependencies loaded, `flights` saved 155,747 bytes
+from two prediction columns. Loading `terra` before running the same
+comparison reproduced the full suite's result.
+
+| Workspace | Bytes before | Bytes after | Saved | Save before | Save after | Load before | Load after |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| flights | 1,862,885 | 1,707,138 | 8.36% | 692.0 | 690.1 | 142.2 | 150.6 |
 
 A separate file check using `rws_save()` with the switch off and on
 gave 1,862,870 and 1,707,123 bytes. The 15-byte difference from the
 table above is the difference between bindings and a named list.
 Loading both files preserved the prediction columns bit for bit.
-The fit in `electricity` uses transformations of temperature and time
-that the search does not evaluate.
 
 ### A separate holdout example
 
@@ -146,6 +162,6 @@ fit <- lm(price ~ carat + cut + color + depth + table, data = training)
 held$prediction <- predict(fit, newdata = held)
 ```
 
-It fell from 430,671 to 258,360 bytes (40.0%). Save time was 99.3 and
-98.0 ms, and load time was 11.0 and 10.9 ms. Both builds passed the
+It fell from 430,671 to 258,360 bytes (40.0%). Save time was 95.6 and
+94.3 ms, and load time was 10.6 and 10.7 ms. Both builds passed the
 same round-trip check. This example is outside the 29-workspace totals.
