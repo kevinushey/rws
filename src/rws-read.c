@@ -900,6 +900,14 @@ static uint64_t read_atomic_shape(
       rws_corrupt("invalid glm vector");
     shape->layout = RWS_LAYOUT_GLM;
     return rws_glm_shape(r);
+  case RWS_PREDICTION_MARKER:
+    if (!(r->block_versions & RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
+      rws_corrupt("invalid linear prediction");
+    length = rws_get_varint(r);
+    if (length < RWS_KEY_MIN_ROWS || length > RWS_ROW_MAX_ROWS)
+      rws_corrupt("invalid linear prediction length");
+    shape->layout = RWS_LAYOUT_PREDICTION;
+    return length;
   case RWS_PRODUCT_MARKER:
     if (!(r->block_versions & RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
       rws_corrupt("invalid matrix product");
@@ -975,6 +983,9 @@ static void read_atomic_data(
     break;
   case RWS_LAYOUT_GLM:
     rws_read_glm(r, data, n);
+    break;
+  case RWS_LAYOUT_PREDICTION:
+    rws_read_prediction(r, data, n);
     break;
   case RWS_LAYOUT_PRODUCT:
     rws_read_product(r, data, &shape->as.product);
@@ -3377,7 +3388,8 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS |
-                                                RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS)) != 0;
+                                                RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS |
+                                                RWS_VERSION_PREDICTIONS)) != 0;
   r->histories.string_rows = (r->block_versions & RWS_VERSION_STRING_ROWS) != 0;
   r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
   r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;

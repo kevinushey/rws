@@ -46,3 +46,4 @@ RWS_QR_LOOKUPS,Model matrix lookups,FALSE,TRUE,TRUE
 RWS_FIT,Replayed fit vectors,FALSE,TRUE,TRUE
 RWS_GLM,Computed vectors of glm fits,FALSE,TRUE,TRUE
 RWS_PRODUCTS,Matrix products,FALSE,FALSE,TRUE
+RWS_PREDICTIONS,Replayed predictions,FALSE,FALSE,TRUE

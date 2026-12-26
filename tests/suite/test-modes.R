@@ -405,6 +405,7 @@ test_that("compact enables every size optimization by default", {
     RWS_FIT = fixture_fit()$plain,
     RWS_GLM = fixture_glm()$inverse,
     RWS_PRODUCTS = fixture_products()[c("counts", "loadings", "plain")],
+    RWS_PREDICTIONS = fixture_predictions(),
     RWS_CONTEXTS = data.frame(test = key %% 40L, unit = ifelse(noise < 0.9, key %% 40L %% 7L, key %% 7L)),
     RWS_CONTEXT_STEPS = data.frame(start = 1.7e9 + cumsum(60 * (key %% 7L)), end = 1.7e9 + cumsum(60 * (key %% 7L)) + key %% 300L),
     RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
@@ -421,7 +422,7 @@ test_that("compact enables every size optimization by default", {
   if (!computes_glm())
     cases$RWS_GLM <- NULL
   if (!qr_roundings()[["twice"]])
-    cases$RWS_PRODUCTS <- NULL
+    cases[c("RWS_PRODUCTS", "RWS_PREDICTIONS")] <- NULL
   if (!computes_logarithms())
     cases$RWS_LOG <- NULL
   # A one-column row dictionary finds these values too, since they

@@ -571,6 +571,9 @@ static rws_layout plan_literal(
   if (v->glm != NULL && rws_plan_glm(w, v->glm, data, n) != SIZE_MAX)
     return RWS_LAYOUT_GLM;
 
+  if (column && !rows && v->kind == RWS_REAL && w->n_coefficients && rws_plan_prediction(w, data, n))
+    return RWS_LAYOUT_PREDICTION;
+
   if (selects && rws_plan_selection(w, data, n, width, rows, &plan->selection))
     return RWS_LAYOUT_SELECTION;
 
@@ -676,6 +679,9 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
     break;
   case RWS_LAYOUT_GLM:
     rws_write_glm(w, v->glm, v->data, v->n);
+    break;
+  case RWS_LAYOUT_PREDICTION:
+    rws_write_prediction(w, v->data, v->n);
     break;
   case RWS_LAYOUT_PRODUCT:
     rws_write_product(w, &plan->product, v->data, v->n);
@@ -1060,6 +1066,7 @@ static bool write_atomic(
       UNPROTECT(1);
     } else if (w->histories.derive) {
       rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
+      w->histories.derived->mapped[0].name = name;
     }
     rws_remember_context(&w->histories, kind, data, (size_t) n);
     finish_literal(w);
@@ -3923,6 +3930,18 @@ static bool is_factor(rws_writer* w, SEXP x, size_t rows)
     (!fit_written(w, x) || factor_kept(w, x));
 }
 
+/* Only unmarked non-ASCII strings may be translated in another locale. */
+bool rws_string_may_change(SEXP string)
+{
+  if (Rf_getCharCE(string) != CE_NATIVE)
+    return false;
+  for (const char* c = CHAR(string); *c != '\0'; c++) {
+    if ((unsigned char) *c > 0x7f)
+      return true;
+  }
+  return false;
+}
+
 /* Whether a reader in a session with another encoding gets as many
    different strings for 'x', whose codes are 'codes', as it has here: it
    can translate a string that has no encoding to one that 'x' has too. */
@@ -3935,12 +3954,8 @@ static bool strings_stay_apart(SEXP x, const uint8_t* codes)
       continue;
 
     next++;
-    if (Rf_getCharCE(strings[i]) != CE_NATIVE)
-      continue;
-    for (const char* c = CHAR(strings[i]); *c != '\0'; c++) {
-      if ((unsigned char) *c > 0x7f)
-        return false;
-    }
+    if (rws_string_may_change(strings[i]))
+      return false;
   }
   return true;
 }
@@ -4249,7 +4264,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = named ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
-    w->table_column = table;
+    w->table_column = table || (names && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
     filling.written = rws_is_reordered(order) ? 0 : pos;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
@@ -4802,6 +4817,28 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     UNPROTECT(3);
 }
 
+/* Tables precede fits in a workspace. Look for hints in the ordinary
+   bindings that tables_first() already visits, or in the elements of a
+   top-level list. No promises, ALTREP methods or class wrappers run.
+   A hint supplies only the coefficients: every input to the computation
+   has to be in the reader's history already. */
+static void note_coefficients(rws_writer* w, SEXP x)
+{
+  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(SEXP) ||
+      TYPEOF(x) != VECSXP || ALTREP(x) || XLENGTH(x) > RWS_PRODUCT_LIST)
+    return;
+
+  SEXP names = fit_names(x);
+  if (names == NULL)
+    return;
+  R_xlen_t at = fit_position(names, "coefficients");
+  if (at < 0 || rws_has_class_wrapper(w, x, true))
+    return;
+  SEXP beta = VECTOR_ELT(x, at);
+  if (TYPEOF(beta) == REALSXP && rws_plain_data(beta) != NULL && !rws_has_class_wrapper(w, beta, true))
+    w->coefficients[w->n_coefficients++] = beta;
+}
+
 /* The rows of a table long enough for a row map, or zero. Nothing is
    written yet, so no ALTREP method may run: one could change a binding. */
 static R_xlen_t table_rows(SEXP x)
@@ -4947,6 +4984,8 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     /* a forced promise holds its value, which takes no evaluation to see */
     bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
     ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i, false, i, held ? binding.value : NULL };
+    if (w->policy.try_predictions && held && !ranks[i].rows)
+      note_coefficients(w, binding.value);
     if (products && held && ranks[i].rows == 0 && holds_long_matrix(binding.value))
       holders[n_holders++] = i;
     any = any || ranks[i].rows != 0;
@@ -5033,8 +5072,10 @@ void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(w, env, names));
+  for (unsigned i = 0; i < w->n_coefficients; i++)
+    PROTECT(w->coefficients[i]);
   write_bindings(w, env, names, false);
-  UNPROTECT(2);
+  UNPROTECT(2 + w->n_coefficients);
 }
 
 /* A frame built by eval() from a pairlist can have an unnamed cell
@@ -6838,5 +6879,13 @@ void rws_write_object(rws_writer* w, SEXP object)
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
   w->root_object = object;
+  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && !ALTREP(object) &&
+      XLENGTH(object) <= 256 && !rws_has_class_wrapper(w, object, true)) {
+    for (R_xlen_t i = 0; i < XLENGTH(object); i++)
+      note_coefficients(w, VECTOR_ELT(object, i));
+  }
+  for (unsigned i = 0; i < w->n_coefficients; i++)
+    PROTECT(w->coefficients[i]);
   write_item(w, object, true);
+  UNPROTECT(w->n_coefficients);
 }

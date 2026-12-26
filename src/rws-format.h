@@ -279,6 +279,8 @@ typedef struct rws_header {
 /* Derived blocks of the logarithms of an earlier column, or of their
    differences. */
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
+/* Double columns replayed from earlier columns and named coefficients. */
+#define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -297,7 +299,7 @@ typedef struct rws_header {
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -583,6 +585,11 @@ enum {
 #define RWS_PRODUCT_CENTER 0x02
 #define RWS_PRODUCT_SCALE 0x04
 #define RWS_PRODUCT_FACTOR_KEY 0x08
+
+/* A double column, followed by its row count, a byte each for the
+   rounding and number of terms, the terms (see rws-predictions.c),
+   their double coefficients and the XXH64 of the resulting column. */
+#define RWS_PREDICTION_MARKER (UINT64_MAX - 20)
 
 /* In place of a STR length, a byte with the least number of digits (1 to
    RWS_DIGITS_MAX) and perhaps RWS_DIGITS_REPEAT, a byte each for the sizes

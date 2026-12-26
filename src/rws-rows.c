@@ -8,7 +8,7 @@
    Later vectors can use that map with any key of the same length, and
    character vectors with any earlier character vector of that length,
    which have a history and slots of their own (#688). */
-enum { REUSE, BITMAP, INDEX };
+enum { REUSE = RWS_MAP_REUSE, BITMAP, INDEX };
 
 /* What rws_map_is_paid() found of the number columns still to come. */
 enum { UNKNOWN, LOSES, PAYS };

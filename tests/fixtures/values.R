@@ -920,3 +920,23 @@ fixture_adjacent <- function() {
   x[[41L]][1:4] <- c(-2147483647L, 2147483647L, NA_integer_, 0L)
   x
 }
+
+# A prediction on a selection of the data. The named coefficients come
+# after the table. One level of the fit never occurs in the new rows.
+fixture_predictions <- function() {
+  k <- fixture_keys(7500L)
+  data <- data.frame(
+    x = k[1:2500] / 73,
+    count = k[2501:5000] %% 47L,
+    unit = c("a", "b", "c")[1L + k[5001:7500] %% 3L],
+    size = factor(c("L", "M", "S")[1L + k[1:2500] %% 3L]),
+    stringsAsFactors = FALSE
+  )
+  held <- data[seq_len(nrow(data)) %% 3L != 0L, ]
+  beta <- c("(Intercept)" = 1.3, x = 0.17, count = -0.27, unitb = 2.8, unitc = 0.1, unitd = 5, sizeM = 1.1, sizeS = -8)
+  held$value <- with(held,
+    1.3 + x * 0.17 + count * -0.27 + (unit == "b") * 2.8 + (unit == "c") * 0.1 +
+      (size == "M") * 1.1 + (size == "S") * -8
+  )
+  list(data = data, held = held, fit = list(coefficients = beta))
+}
