@@ -176,11 +176,15 @@ test_that("a link function that is not computed leaves the fit as it was", {
   }
 
   # with predictors that the QR matrix is replayed from, the two vectors
-  # that it has are computed, and the order of the list is left alone
+  # that it has are computed, and the order of the list is left alone, but
+  # for lookups, which have a marker of their own for it
   fit <- with_data(glm_data(), glm(late ~ group + count + price, binomial("probit"), d))
-  bytes <- rws_serialize(fit, "balanced")
+  for (lookups in 1:0) {
+    scope_envvars(RWS_QR_LOOKUPS = lookups)
+    bytes <- rws_serialize(fit, "balanced")
+    expect_true(same_fit(rws_unserialize(bytes), fit))
+  }
   expect_false(has_feature(bytes, "column_order"))
-  expect_true(same_fit(rws_unserialize(bytes), fit))
   expect_identical(glm_records(fit)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
   if (own_blas() && replays_qr()) {
     expect_true(has_glm(bytes))
@@ -694,14 +698,17 @@ test_that("a fit whose vectors come before its QR matrix asks nothing of the mat
   }
 
   # nor is the list written in another order for vectors that are
-  # references
+  # references, but for lookups, which have a marker of their own for it
   logit <- with_data(glm_data(), glm(late ~ group + count + price, binomial, d))
   before <- list(logit$fitted.values, logit$residuals, logit)
   expect_identical(glm_records(before)[c("fitted", "residuals")], c(fitted = 0, residuals = 0))
   for (mode in c("balanced", "compact")) {
-    bytes <- rws_serialize(before, mode)
+    for (lookups in 1:0) {
+      scope_envvars(RWS_QR_LOOKUPS = lookups)
+      bytes <- rws_serialize(before, mode)
+      expect_true(same_fit(rws_unserialize(bytes), before))
+    }
     expect_false(has_feature(bytes, "column_order"))
-    expect_true(same_fit(rws_unserialize(bytes), before))
   }
 })
 

@@ -422,6 +422,27 @@ test_that("a factor of as many levels as a byte numbers is looked up, and no lar
   }
 })
 
+test_that("a factor behind as many others as are kept is not looked up in", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  fit <- with_data(lookup_data(), lm(y ~ price + carrier, d))
+  frame <- as.list(fit$model)
+  for (others in 31:32) {
+    unrelated <- lapply(seq_len(others), function(i) runif(length(frame$y)) < 0.5)
+    names(unrelated) <- sprintf("x%d", seq_len(others))
+    fit$model <- c(frame["y"], unrelated, frame["carrier"])
+
+    # the intercept follows from the first of them
+    count <- if (others == 31L) 6 else 1
+    expect_identical(lookups(fit), c(balanced = count, compact = count))
+    for (mode in c("balanced", "compact")) {
+      out <- rws_unserialize(rws_serialize(fit, mode))
+      expect_true(same_bits(out$qr, fit$qr))
+      expect_true(same_bits(out$model, fit$model))
+    }
+  }
+})
+
 test_that("a fit inside the model frame of another leaves it its factors", {
   skip_if_not(own_blas() && replays_qr())
   scope_envvars(compression_switches)
