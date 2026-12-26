@@ -190,6 +190,24 @@ test_that("contrasts that only look like those of an ordered factor are kept as 
   }
 })
 
+test_that("the search for scalars ends early for contrasts that were computed elsewhere", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  d <- ordered_data(5L)
+  polynomial <- contr.poly(5L)[, 1L, drop = FALSE]
+  counts <- list()
+  for (name in c("own", "elsewhere")) {
+    contrasts(d$g5, 1L) <- if (name == "own") polynomial else polynomial * (1 + 2^-40 * 1:5)
+    fit <- with_data(d, lm(y ~ price + g5, d))
+    counts[[name]] <- .Call(rws:::r_rws_diagnostics, fit)
+    expect_fit_restored(rws_unserialize(rws_serialize(fit, "balanced")), fit)
+  }
+  expect_identical(counts$own[["qr_lookups"]], 2)
+  expect_identical(counts$elsewhere[["qr_lookups"]], 1)
+  # moving the scalars one by one takes twice as many again, or more
+  expect_lt(counts$elsewhere[["qr_steps"]], 1.5 * counts$own[["qr_steps"]])
+})
+
 test_that("a column that is looked up takes a few bytes for each value", {
   skip_if_not(own_blas() && replays_qr())
   scope_envvars(compression_switches)
