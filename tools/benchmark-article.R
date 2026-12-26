@@ -35,8 +35,8 @@ local({
   dir.create(scratch)
   knitted <- rmarkdown::render(
     "tools/benchmark.Rmd",
-    # Every refresh commits the figures again. As PNG they take three times
-    # the space, most of it for the labels of the encoding plot.
+    # Every refresh commits the figures again. As PNG they take five times
+    # the space.
     output_format = rmarkdown::html_document(dev = "ragg_webp"),
     output_dir = scratch,
     intermediates_dir = scratch,
@@ -58,7 +58,8 @@ local({
   stopifnot(
     length(figures) > 0,
     setequal(linked, basename(figures)),
-    !grepl("^\\s*```+\\s*\\{", body),
+    # ```{=html} is output, not a chunk
+    !grepl("^\\s*```+\\s*\\{[^=]", body),
     !grepl("`r ", body, fixed = TRUE)
   )
 
