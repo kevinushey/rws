@@ -407,6 +407,18 @@ set.seed(644)
 measures <- matrix(round(rnorm(4e5, 50, 10), 2), nrow = 8000)
 inputs$scores <- list(measures, prcomp(measures, rank. = 10))
 
+# A prediction for new observations, alongside its fit.
+set.seed(712)
+d <- data.frame(
+  x = rnorm(20000), count = sample.int(100, 20000, TRUE),
+  group = sample(letters[1:4], 20000, TRUE), y = rnorm(20000),
+  stringsAsFactors = FALSE
+)
+model <- lm(y ~ x + count + group, data = d[1:5000, ])
+held <- d[5001:20000, ]
+held$value <- predict(model, newdata = held)
+inputs$predictions <- list(model, held)
+
 # A unit that follows from the test nine times in ten, and a flag that
 # follows from the visit but for one row in twenty (#476).
 set.seed(476)
@@ -620,6 +632,7 @@ cases <- list(
   case("character row maps", "compact", "customers", "RWS_STRING_ROW_MAPS"),
   case("matrix selections", "compact", "split", "RWS_MATRIX_SELECTIONS"),
   case("matrix products", "compact", "scores", "RWS_PRODUCTS"),
+  case("replayed predictions", "compact", "predictions", "RWS_PREDICTIONS"),
   case("column contexts", "compact", "labs", "RWS_CONTEXTS"),
   case("column steps and differences", "compact", "visits", "RWS_CONTEXT_STEPS"),
   case("column order", "compact", "arrivals", "RWS_COLUMN_ORDER")

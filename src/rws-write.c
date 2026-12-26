@@ -677,6 +677,9 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
   case RWS_LAYOUT_GLM:
     rws_write_glm(w, v->glm, v->data, v->n);
     break;
+  case RWS_LAYOUT_PREDICTION:
+    rws_write_prediction(w, v->data, v->n);
+    break;
   case RWS_LAYOUT_PRODUCT:
     rws_write_product(w, &plan->product, v->data, v->n);
     break;
@@ -704,9 +707,16 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
 static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, bool selects, SEXP tables)
 {
   literal_plan plan;
-  size_t size;
+  size_t size = 0;
   rws_measure_literal(w, v->data, v->size);
-  rws_layout layout = plan_literal(w, v, column, selects, &plan, &size);
+  /* Only actual double columns can be predictions. write_digits() calls
+     plan_literal() on synthetic numbers while it owns the plan buffer
+     for the positions of repeated strings. */
+  rws_layout layout;
+  if (column && !v->rows && v->kind == RWS_REAL && w->n_coefficients && rws_plan_prediction(w, v->data, v->n))
+    layout = RWS_LAYOUT_PREDICTION;
+  else
+    layout = plan_literal(w, v, column, selects, &plan, &size);
   write_planned(w, v, layout, &plan, tables);
   return layout == RWS_LAYOUT_LITERAL ? w->payload_size : size;
 }
@@ -1060,11 +1070,14 @@ static bool write_atomic(
       UNPROTECT(1);
     } else if (w->histories.derive) {
       rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
+      w->histories.derived->mapped[0].name = name;
     }
     rws_remember_context(&w->histories, kind, data, (size_t) n);
     finish_literal(w);
   }
 
+  if (kind == RWS_REAL && w->policy.try_predictions && w->filling)
+    rws_remember_coefficients(w, x, data, n);
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -2715,7 +2728,12 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
                        !write_dates(w, strings, n, tag, pin) &&
                        !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
       write_strings(w, strings, n, tag);
-    rws_cache_strings(&w->histories, strings, (size_t) n, name, NULL);
+    /* Once a fit is available, keep shared vectors and nested columns
+       for lookup by identity. Before then avoid extra copies of string
+       pointers at callbacks. Nested columns cannot shadow the parent's
+       named sources. */
+    bool predictor = w->n_coefficients && ((tag & RWS_FLAG_SHARED) || (w->filling && w->filling->names));
+    rws_cache_strings(&w->histories, name || predictor ? strings : NULL, (size_t) n, name, NULL);
   }
   rws_category(w, RWS_STAT_metadata);
 
@@ -3923,6 +3941,18 @@ static bool is_factor(rws_writer* w, SEXP x, size_t rows)
     (!fit_written(w, x) || factor_kept(w, x));
 }
 
+/* Only unmarked non-ASCII strings may be translated in another locale. */
+bool rws_string_may_change(SEXP string)
+{
+  if (Rf_getCharCE(string) != CE_NATIVE)
+    return false;
+  for (const char* c = CHAR(string); *c != '\0'; c++) {
+    if ((unsigned char) *c > 0x7f)
+      return true;
+  }
+  return false;
+}
+
 /* Whether a reader in a session with another encoding gets as many
    different strings for 'x', whose codes are 'codes', as it has here: it
    can translate a string that has no encoding to one that 'x' has too. */
@@ -3935,12 +3965,8 @@ static bool strings_stay_apart(SEXP x, const uint8_t* codes)
       continue;
 
     next++;
-    if (Rf_getCharCE(strings[i]) != CE_NATIVE)
-      continue;
-    for (const char* c = CHAR(strings[i]); *c != '\0'; c++) {
-      if ((unsigned char) *c > 0x7f)
-        return false;
-    }
+    if (rws_string_may_change(strings[i]))
+      return false;
   }
   return true;
 }
@@ -4153,9 +4179,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      nested plan cannot replace either its pending or emitted index. */
   bool available = !w->histories.derived || !w->histories.derived->map.rows;
   SEXP owner = table_owner(w, x, elements);
-  SEXP names = w->policy.try_row_maps && available ? frame_names(owner, n) : NULL;
+  /* A wrapper can own the names of an unnamed list. Keep them for
+     predictions even when the enclosing table has the row map. */
+  SEXP columns = w->policy.try_row_maps && (available || w->n_coefficients) ? frame_names(owner, n) : NULL;
+  if (columns != NULL)
+    PROTECT(columns);
+  SEXP names = available ? columns : NULL;
   if (names != NULL) {
-    PROTECT(names);
     w->histories.row_maps = true;
     w->histories.string_rows = w->policy.try_string_rows;
     rws_plan_rows(w, names, items, (size_t) n);
@@ -4226,7 +4256,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
      of its own, so it writes its elements once more at most: see
      write_held(). Only a wrapper's, which can be one of a chain, looks for
      another, and an ordinary list does not walk the stack. */
-  rws_filling filling = { elements, w->filling, elements != x && elements_repeated(w, elements) };
+  rws_filling filling = {
+    .list = elements,
+    .previous = w->filling,
+    .ids = elements != x && elements_repeated(w, elements),
+    .owner = owner,
+    .names = columns
+  };
   w->filling = &filling;
   if (modelled)
     model.filling = &filling;
@@ -4249,8 +4285,9 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     uintptr_t name = named ? (uintptr_t) STRING_ELT(names, i) : 0;
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
-    w->table_column = table;
+    w->table_column = table || (columns && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
     filling.written = rws_is_reordered(order) ? 0 : pos;
+    filling.at = i;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
     /* By its place as well: the same vector in an earlier one goes out
@@ -4297,10 +4334,10 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->n_model_codes = model.codes;
   }
 
-  if (names != NULL) {
+  if (names != NULL)
     rws_end_plan(w->histories.derived);
+  if (columns != NULL)
     UNPROTECT(1);
-  }
 
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);

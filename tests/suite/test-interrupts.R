@@ -235,6 +235,84 @@ test_that("a trial that can take long looks for an interrupt", {
   })
 })
 
+test_that("a prediction trial polls without counting its work as written bytes", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()[c("fit", "data", "held")]
+  for (match in c(TRUE, FALSE)) {
+    if (!match)
+      x$held$value[nrow(x$held)] <- x$held$value[nrow(x$held)] + 1
+    Sys.setenv(RWS_PREDICTIONS = "1")
+    with <- polled(x, "compact")
+    Sys.setenv(RWS_PREDICTIONS = "0")
+    without <- polled(x, "compact")
+    expect_identical(has_feature(with$bytes, "predictions"), match)
+    expect_gt(with$polls, without$polls)
+    # Both writes count the bytes fed to the block compressor, including
+    # metadata. Only replay accounts for the doubles outside those blocks.
+    outside <- function(result) result$counted - sum(written_blocks(result$bytes)$size)
+    expect_identical(outside(with) - outside(without), if (match) 8 * nrow(x$held) else 0)
+  }
+})
+
+test_that("a missing mapped string source is checked once per predictor", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0")
+  set.seed(719)
+  n <- 4100L
+  d <- data.frame(a = rnorm(n), b = rnorm(n), unit = sample(letters[1:3], n, TRUE), stringsAsFactors = FALSE)
+  rows <- sample.int(n)
+  d$other <- d$unit
+  d$other[rows[n]] <- "x"
+  held <- d[rows, ]
+  row.names(held) <- NULL
+  # Both names have the same data in held. The map for other misses
+  # at the last row, but unit matches and supplies a nonzero term.
+  held$other <- held$unit
+  held$value <- held$a * 0.17 - held$b * 0.27 + (held$unit == "b") * 2.8
+  held <- held[c("a", "b", "value", "other", "unit")]
+  polls <- function(k) {
+    absent <- setNames(rep(1, k), paste0("other", seq_len(k)))
+    fit <- list(coefficients = c(a = 0.17, b = -0.27, absent, unitb = 2.8))
+    obj <- list(fit, d, held)
+    result <- polled(obj, "compact")
+    expect_true(has_feature(result$bytes, "row_maps"))
+    expect_true(has_feature(result$bytes, "predictions"))
+    expect_true(identical(rws_unserialize(result$bytes), obj, num.eq = FALSE, single.NA = FALSE))
+    result$polls
+  }
+  # One poll per additional level for its sample. Rechecking the
+  # whole map for each one would add another 59.
+  expect_lt(polls(60L) - polls(1L), 90)
+})
+
+test_that("absent levels share a sample budget across fits", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0", RWS_COLUMN_ORDER = "0")
+  set.seed(721)
+  n <- 1200L
+  earlier <- lapply(seq_len(32L), function(i) {
+    data.frame(unit = rep(letters[i %% 26L + 1L], n), id = i, stringsAsFactors = FALSE)
+  })
+  # The candidate precedes its string predictor. Every earlier unit
+  # column has shorter labels than any of the 64 absent suffixes.
+  held <- data.frame(value = runif(n), unit = rep("z", n), stringsAsFactors = FALSE)
+  polls <- function(k) {
+    fits <- lapply(seq_len(k), function(i) {
+      list(coefficients = setNames(rep(i + 0.5, 64L), paste0("unitabsent", seq_len(64L))))
+    })
+    obj <- c(earlier, fits, list(held))
+    result <- polled(obj, "compact")
+    expect_true(identical(rws_unserialize(result$bytes), obj, num.eq = FALSE, single.NA = FALSE))
+    result$polls
+  }
+  # Even on 32-bit R the first fit can exhaust the budget. Each
+  # additional fit would otherwise add 32 * 64 sample polls.
+  one <- polls(1L)
+  expect_gt(one, polls(0L))
+  expect_lt(polls(16L) - one, 128)
+})
+
 test_that("what a write counts as written does not depend on how it is written", {
   # An R whose interrupt flags rws cannot find is asked for an interrupt
   # each time the count has come to 16 MiB: see rws_writer_look().

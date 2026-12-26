@@ -113,6 +113,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
 | Matrix selections | yes | yes | yes | `RWS_MATRIX_SELECTIONS` | 31, 41 |
 | Matrix products | — | opt-in | yes | `RWS_PRODUCTS` | 31, 53 |
+| Replayed predictions | — | opt-in | yes | `RWS_PREDICTIONS` | 25, 30, 58, 61 |
 | Matrix row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37 |
 | One-column row dictionary | — | sampled | sampled | `RWS_MATRIX_ROWS` | 37, 38 |
 | Shared numeric dictionaries | — | sampled | sampled | `RWS_SHARED_DICTIONARIES` | 28, 37, 38 |
@@ -133,8 +134,10 @@ A few switches depend on others.
   the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
   blocks of under two bits per element, which balanced mode otherwise
   skips.
-- `RWS_ROW_MAPS=0` also turns off character row maps, which use the rows
-  that the numeric columns of a table found.
+- `RWS_ROW_MAPS=0` disables both character row maps and replayed
+  predictions. Both rely on the histories that row maps keep.
+  With `RWS_STRING_ROW_MAPS=0`, predictions cannot use strings. With
+  `RWS_DERIVED=0`, they cannot use numbers selected by a row map.
 - `RWS_SHARED_DICTIONARIES=0` disables just sharing. Setting it to `1`
   keeps the one-column eligibility checks and the sample of 32 distinct
   values used to estimate overlap.
@@ -159,8 +162,8 @@ A few switches depend on others.
 
 A build without exact IEEE 754 double division skips decimal
 prediction, the grid, per-element scales, replayed QR matrices,
-replayed fit vectors, computed vectors of glm fits and matrix
-products.
+replayed fit vectors, computed vectors of glm fits, matrix products
+and replayed predictions.
 
 ## What each encoding saved
 
@@ -591,6 +594,15 @@ fitted to. On the handwritten digits of the benchmark, the scores took
 32% off the compact file, and loading them took 26 ms longer, which is
 why balanced mode leaves them as they are unless `RWS_PRODUCTS=1` asks
 ([matrix-products.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-products.md)).
+
+**Replayed predictions** store a column of linear predictions as
+coefficients and references to earlier columns. The writer can use
+coefficients it has already written, as in `list(fit, held)`. It checks
+every prediction to the bit, and the reader checks a hash after
+repeating the arithmetic. Both can use integer and double columns,
+indicators for strings or factor levels and polynomial contrasts for
+ordered factors. The [measurements](https://github.com/kevinushey/rws/blob/main/tools/prediction-replay.md)
+show how the order of a fit and its table affects the saving.
 
 The **matrix row dictionary** stores each distinct row of a tall
 integer or double matrix once, sorted, with an index per row. On the

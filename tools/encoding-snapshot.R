@@ -76,6 +76,7 @@ labels <- c(
   customers = "table with two character columns and 80% of its rows",
   split = "matrix, training rows and test rows",
   scores = "decimals and their first 10 principal components",
+  predictions = "a linear fit and predictions on new rows",
   labs = "units by test and flags by visit",
   visits = "visits with common gaps and durations",
   arrivals = "arrival before scheduled time and delay"

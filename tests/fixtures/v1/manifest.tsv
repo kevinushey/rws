@@ -58,3 +58,4 @@ missing-terms.rws	627f73d	compact	061a3fe36966d105e7e03d7780754d71	Derived colum
 string-rows.rws	c0bc9ac	compact	67e8818cd618b9a188a8f0cee48661e7	Character columns selected by a bitmap and a permutation, the map in a number column and in a leading character column, a dictionary source, missing strings and encodings
 qr-lookups.rws	bd3062e	compact	2e331a9d8badf0321e6f8e419b6ab272	Model matrix columns looked up in strings, a factor and logicals, with treatment and other contrasts, a level in the first rows only, and lists with their elements in any order
 logarithms.rws	c7e4757	compact	b07e222f67ad4a6b4b90deb4915f620c	Logarithms of doubles and integers, and differences of them with every row, a row and seven rows left out, with rows that have none and corrections
+predictions.rws	d260bd4	compact	10472ec08c2176c13166a16b26380bf7	Linear predictions from earlier integer, double, string and factor columns on selected rows
