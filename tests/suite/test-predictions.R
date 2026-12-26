@@ -188,6 +188,17 @@ test_that("ineligible coefficients leave room for a later fit", {
   }
 })
 
+test_that("a prediction must resolve at least one term besides the intercept", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_DERIVED = "0")
+  # Eight blocks make even the constant response worth replaying.
+  d <- data.frame(x = rep(1:83, length.out = 2^18), value = 1.31)
+  missing <- list(coefficients = c("(Intercept)" = 1.31, absent = 0))
+  present <- list(coefficients = c("(Intercept)" = 1.31, x = 0))
+  expect_false(has_feature(prediction_bytes(list(d, missing)), "predictions"))
+  expect_true(has_feature(prediction_bytes(list(d, present)), "predictions"))
+})
+
 test_that("a repeated coefficient vector takes one slot", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)

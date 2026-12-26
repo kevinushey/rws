@@ -255,6 +255,37 @@ test_that("a prediction trial polls without counting its work as written bytes",
   }
 })
 
+test_that("a missing mapped string source is checked once per predictor", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0")
+  set.seed(719)
+  n <- 4100L
+  d <- data.frame(a = rnorm(n), b = rnorm(n), unit = sample(letters[1:3], n, TRUE), stringsAsFactors = FALSE)
+  rows <- sample.int(n)
+  d$other <- d$unit
+  d$other[rows[n]] <- "x"
+  held <- d[rows, ]
+  row.names(held) <- NULL
+  # Both names have the same data in held. The map for other misses
+  # at the last row, but unit matches and supplies a nonzero term.
+  held$other <- held$unit
+  held$value <- held$a * 0.17 - held$b * 0.27 + (held$unit == "b") * 2.8
+  held <- held[c("a", "b", "value", "other", "unit")]
+  polls <- function(k) {
+    absent <- setNames(rep(1, k), paste0("other", seq_len(k)))
+    fit <- list(coefficients = c(a = 0.17, b = -0.27, absent, unitb = 2.8))
+    obj <- list(fit, d, held)
+    result <- polled(obj, "compact")
+    expect_true(has_feature(result$bytes, "row_maps"))
+    expect_true(has_feature(result$bytes, "predictions"))
+    expect_true(identical(rws_unserialize(result$bytes), obj, num.eq = FALSE, single.NA = FALSE))
+    result$polls
+  }
+  # One poll per additional level for its sample. Rechecking the
+  # whole map for each one would add another 59.
+  expect_lt(polls(60L) - polls(1L), 90)
+})
+
 test_that("what a write counts as written does not depend on how it is written", {
   # An R whose interrupt flags rws cannot find is asked for an interrupt
   # each time the count has come to 16 MiB: see rws_writer_look().

@@ -31,6 +31,7 @@ enum {
   MAPPED_CONTRAST
 };
 
+#define MAX_COLUMNS 256
 #define MAX_TERMS 64
 #define MAX_LEVELS 16
 #define BAND 256
@@ -241,9 +242,9 @@ static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t
 typedef struct search {
   rws_writer* w;
   size_t left;
-  /* Reuse the last full-column comparison for other levels of a predictor. */
-  const SEXP* mapped;
-  const rws_source* source;
+  /* A frame position fixes both the name and the data for this trial.
+     Zero if unchecked, -1 on a miss, otherwise the one-based slot. */
+  int mapped[MAX_COLUMNS];
 } search;
 
 static bool same_text(search* s, const char* a, const char* b, size_t n)
@@ -263,6 +264,7 @@ static bool same_text(search* s, const char* a, const char* b, size_t n)
 static bool string_term(
   search* s,
   term* t,
+  R_xlen_t column,
   SEXP name,
   SEXP x,
   const char* suffix,
@@ -285,17 +287,14 @@ static bool string_term(
      trying a name match, even when the map changes the row count. */
   bool mapped = false;
   if (!source && h->map.mode == RWS_MAP_REUSE && h->map.rows == n) {
-    const SEXP* strings = data;
-    if (s->mapped != strings) {
+    int* cached = &s->mapped[column];
+    if (*cached == 0) {
       unsigned slot;
-      if (rws_find_string_rows(s->w, (uintptr_t) name, strings, n, &slot)) {
-        s->mapped = strings;
-        s->source = h->strings + slot;
-      }
+      *cached = rws_find_string_rows(s->w, (uintptr_t) name, data, n, &slot) ? (int) slot + 1 : -1;
       rws_writer_poll(s->w);
     }
-    if (s->mapped == strings) {
-      source = s->source;
+    if (*cached > 0) {
+      source = &h->strings[*cached - 1];
       mapped = true;
     }
   }
@@ -416,7 +415,7 @@ static bool find_term(
     const char* suffix = CHAR(label) + length;
     size_t rest = total - length;
     if (TYPEOF(x) == STRSXP) {
-      if (string_term(s, t, name, x, suffix, rest, n))
+      if (string_term(s, t, i, name, x, suffix, rest, n))
         return true;
       continue;
     }
@@ -503,7 +502,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
   if (!h || !w->filling || n < RWS_KEY_MIN_ROWS || n > RWS_ROW_MAX_ROWS)
     return false;
   SEXP frame = w->filling->list;
-  if (TYPEOF(frame) != VECSXP || ALTREP(frame) || XLENGTH(frame) > 256)
+  if (TYPEOF(frame) != VECSXP || ALTREP(frame) || XLENGTH(frame) > MAX_COLUMNS)
     return false;
   SEXP names = w->filling->names;
   if (!names || XLENGTH(names) != XLENGTH(frame))
