@@ -341,6 +341,8 @@ described by a short rule and very few corrections.
 | Multiply and add | Degrees Fahrenheit = 1.8 × degrees Celsius + 32. |
 | Add or subtract | Fitted value = observed value − residual. |
 | Divide | Batting average = hits / times at bat. |
+| Take a logarithm | Log price = log(price). |
+| Subtract the logarithm of an earlier row | Daily return = log(price) − log(price the day before). |
 | Subtract or divide by a repeating table | For each station, subtract that station’s mean from every reading. |
 
 In the last case rws can store a small table of means once and reuse it
@@ -351,6 +353,14 @@ recorded bit flips. Even if the predicted and actual numbers differ only
 in the last bit, the original survives. Where a value needed for the
 calculation is missing, rws can predict a missing result too
 (`RWS_MISSING_TERMS`).
+
+Logarithms (`RWS_LOG`) need more care, because computers don’t all agree
+on the last digit of [`log()`](https://rdrr.io/r/base/Log.html). rws
+carries its own [`log()`](https://rdrr.io/r/base/Log.html),
+[`log1p()`](https://rdrr.io/r/base/Log.html),
+[`log2()`](https://rdrr.io/r/base/Log.html) and
+[`log10()`](https://rdrr.io/r/base/Log.html), which give the same number
+everywhere, and stores the few values where your R returned a neighbor.
 
 ### Learn what is likely
 

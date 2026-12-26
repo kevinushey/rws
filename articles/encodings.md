@@ -76,6 +76,7 @@ by each encoding.
 | Derived columns | — | yes | yes | `RWS_DERIVED` | 25, 26, 27, 30, 31, 32 |
 | Missing terms | — | yes | yes | `RWS_MISSING_TERMS` | 25, 56 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
+| Logarithms | — | sampled | sampled | `RWS_LOG` | 25, 30, 31, 60 |
 | Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
@@ -140,10 +141,11 @@ A few switches depend on others.
   `RWS_GLM` and `RWS_QR_LOOKUPS` alone.
 - Model matrix lookups are for the columns of a replayed QR matrix, so
   `RWS_QR=0` turns them off too.
-- `RWS_DERIVED=0` disables differences, missing terms and scattered
-  changes. `RWS_MISSING_TERMS=0` disables just missing terms.
-  `RWS_CHANGES=0` disables just scattered changes. `RWS_CHANGES=1` keeps
-  the sample and the balanced mode size estimate.
+- `RWS_DERIVED=0` disables differences, missing terms, logarithms and
+  scattered changes. `RWS_MISSING_TERMS=0` disables just missing terms
+  and `RWS_LOG=0` just logarithms. `RWS_CHANGES=0` disables just
+  scattered changes. `RWS_CHANGES=1` keeps the sample and the balanced
+  mode size estimate.
 
 A build without exact IEEE 754 double division skips decimal prediction,
 the grid, per-element scales, replayed QR matrices, replayed fit
@@ -376,15 +378,16 @@ have to beat the other encodings, including unshuffled Zstandard. Set
 
 ### Columns
 
-The column encodings use earlier vectors with the same number of rows.
-**Linear prediction** subtracts a multiple of an earlier column. **Mixed
-radix** reads integers such as 1359 as hours and minutes, so that 1359
-and 1400 become consecutive. **Derived columns** predict a column as a
-quotient, a remainder or a linear function of an earlier one, or as the
-sum, difference or quotient of two earlier ones, such as fitted values
-from a response and residuals, or a rate from its numerator and
-denominator. An array that
-[`sweep()`](https://rdrr.io/r/base/sweep.html) or
+The column encodings use earlier vectors with the same number of rows,
+or with a few more for the differences that
+[`diff()`](https://rdrr.io/r/base/diff.html) leaves. **Linear
+prediction** subtracts a multiple of an earlier column. **Mixed radix**
+reads integers such as 1359 as hours and minutes, so that 1359 and 1400
+become consecutive. **Derived columns** predict a column as a quotient,
+a remainder or a linear function of an earlier one, or as the sum,
+difference or quotient of two earlier ones, such as fitted values from a
+response and residuals, or a rate from its numerator and denominator. An
+array that [`sweep()`](https://rdrr.io/r/base/sweep.html) or
 [`scale()`](https://rdrr.io/r/base/scale.html) made from an earlier one
 equals that array minus, or divided by, a table recycled along it. The
 writer puts the table ahead of the array. Derived columns store the XOR
@@ -392,16 +395,25 @@ of the predicted and actual bits
 ([columns.md](https://github.com/kevinushey/rws/blob/main/tools/columns.md)).
 **Missing terms** let such a block predict `NA` where a value it is
 computed from is missing, and mark the rows where only the result is.
-**Scattered changes** use the same history to find an earlier integer or
-double vector that matches most of a block bit for bit. With at most one
-change in three elements, the writer tries storing the positions and
-replacements as for a dominant value. A cleaned copy with the same
-missing value at every changed position stores that value once per
-block. The reader copies the earlier values before applying the changes.
-Balanced mode skips the trial when its sample suggests the gaps alone
-would take more bytes than the current block, allowing one byte per gap.
-**Group lookup** predicts a value from the last row with the same key
-when too few sampled keys repeat for ordinary lookup.
+**Logarithms** predict a column as
+[`log()`](https://rdrr.io/r/base/Log.html),
+[`log1p()`](https://rdrr.io/r/base/Log.html),
+[`log2()`](https://rdrr.io/r/base/Log.html) or
+[`log10()`](https://rdrr.io/r/base/Log.html) of an earlier one, or as
+the differences of the logarithms of its rows, as `diff(log(prices))`
+leaves them. The writer samples the column against each earlier one that
+is long enough. Both sides compute the logarithms with code of rws’s
+own, as C libraries round some of them differently, and the XOR restores
+what R had. **Scattered changes** use the same history to find an
+earlier integer or double vector that matches most of a block bit for
+bit. With at most one change in three elements, the writer tries storing
+the positions and replacements as for a dominant value. A cleaned copy
+with the same missing value at every changed position stores that value
+once per block. The reader copies the earlier values before applying the
+changes. Balanced mode skips the trial when its sample suggests the gaps
+alone would take more bytes than the current block, allowing one byte
+per gap. **Group lookup** predicts a value from the last row with the
+same key when too few sampled keys repeat for ordinary lookup.
 
 **Missing masks** store the positions of missing values once for several
 columns of the same length. Logical columns saved the most in our
@@ -763,6 +775,7 @@ which we haven’t found a paper to cite.
 | Ordered doubles | Differences between floats mapped to integers (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et al. 2015) |
 | Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
+| Logarithms | A logarithm from a table and a short series (Tang 1990); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
 | Scattered changes | The Equality scheme of C3, a copy of another column with exceptions (Glas 2023, section 4.2.1) |
 | Missing masks | Storing the positions of the values that aren’t null apart from the values (Abadi 2007) |
 | Row maps, matrix selections | Storing a version of a table as a list of the records it holds, in OrpheusDB (Huang et al. 2017) |
@@ -794,6 +807,10 @@ encodings themselves:
 - Samples for derived columns and scattered changes pick their rows with
   a multiplier from [a hash function by
   degski](https://gist.github.com/degski/6e2069d6035ae04d5d6f64981c995ec2).
+- The logarithms that columns are predicted with split an argument into
+  its exponent and a piece of the table as the
+  [`log()`](https://rdrr.io/r/base/Log.html) of Arm’s [optimized
+  routines](https://github.com/ARM-software/optimized-routines) does.
 - Replaying a QR matrix on a processor without a fused multiply-add uses
   the `fma()` that Szabolcs Nagy wrote for
   [musl](https://www.musl-libc.org).
@@ -917,6 +934,10 @@ encodings themselves:
   Kipf, A. (2024). Lightweight correlation-aware table compression.
   Table Representation Learning workshop at NeurIPS 2024.
   <https://arxiv.org/abs/2410.14066>
+- Tang, P.-T. P. (1990). Table-driven implementation of the logarithm
+  function in IEEE floating-point arithmetic. *ACM Transactions on
+  Mathematical Software*, 16(4), 378–400.
+  <https://doi.org/10.1145/98267.98294>
 - Zukowski, M., Héman, S., Nes, N. and Boncz, P. (2006). Super-scalar
   RAM-CPU cache compression. *Proceedings of the 22nd International
   Conference on Data Engineering*, 59.

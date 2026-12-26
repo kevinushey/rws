@@ -479,6 +479,15 @@ corrections.</p>
 <td align="left">Batting average = hits / times at bat.</td>
 </tr>
 <tr class="odd">
+<td align="left">Take a logarithm</td>
+<td align="left">Log price = log(price).</td>
+</tr>
+<tr class="even">
+<td align="left">Subtract the logarithm of an earlier row</td>
+<td align="left">Daily return = log(price) − log(price the day
+before).</td>
+</tr>
+<tr class="odd">
 <td align="left">Subtract or divide by a repeating table</td>
 <td align="left">For each station, subtract that station’s mean from
 every reading.</td>
@@ -493,6 +502,11 @@ if the predicted and actual numbers differ only in the last bit, the
 original survives. Where a value needed for the calculation is missing,
 rws can predict a missing result too
 (<code>RWS_MISSING_TERMS</code>).</p>
+<p>Logarithms (<code>RWS_LOG</code>) need more care, because computers
+don’t all agree on the last digit of <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log()</a></code>. rws carries its
+own <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log()</a></code>, <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log1p()</a></code>, <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log2()</a></code> and
+<code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log10()</a></code>, which give the same number everywhere, and stores
+the few values where your R returned a neighbor.</p>
 </div>
 <div class="section level3">
 <h3 id="learn-what-is-likely">Learn what is likely<a class="anchor" aria-label="anchor" href="#learn-what-is-likely"></a>
