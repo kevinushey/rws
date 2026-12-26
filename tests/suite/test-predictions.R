@@ -210,6 +210,33 @@ test_that("a row map can select strings without changing the number of rows", {
   }
 })
 
+test_that("a direct term checks strings omitted by a sample of the same column", {
+  skip_if_not(qr_roundings()[["twice"]] && isTRUE(l10n_info()[["UTF-8"]]))
+  scope_envvars(compression_switches)
+  marked <- "caf\u00e9"
+  native <- marked
+  Encoding(native) <- "unknown"
+  skip_if_not(Encoding(native) == "unknown" && Encoding(marked) == "UTF-8")
+  set.seed(1421)
+  n <- 4100L
+  d <- data.frame(a = rnorm(n), b = rnorm(n), unit = sample(letters[1:3], n, TRUE), stringsAsFactors = FALSE)
+  d$unit[1] <- marked
+  take <- sample.int(n - 1L, n, replace = TRUE)
+  beta <- c(a = 0.17, b = -0.27, unitb = 2.8, setNames(0.1, paste0("original", marked)))
+  fit <- list(coefficients = beta)
+  for (last in list("x", native)) {
+    d$unit[n] <- last
+    held <- d[take, ]
+    row.names(held) <- NULL
+    held$original <- d$unit
+    held$value <- with(held, a * 0.17 - b * 0.27 + (unit == "b") * 2.8 + (seq_len(n) == 1L) * 0.1)
+    bytes <- prediction_bytes(list(d, held, fit))
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_true(has_feature(bytes, "string_rows"))
+    expect_identical(has_feature(bytes, "predictions"), identical(last, "x"))
+  }
+})
+
 test_that("a nested prediction uses its own columns while the outer table holds a map", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches, RWS_CONTEXTS = "0", RWS_PREDICTIONS = "1")

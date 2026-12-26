@@ -243,7 +243,7 @@ static bool same_text(search* s, const char* a, const char* b, size_t n)
   }
   s->left -= n;
   if (n >= RWS_FILTER_MIN_SIZE)
-    rws_writer_progress(s->w, n);
+    rws_writer_poll(s->w);
   return !memcmp(a, b, n);
 }
 
@@ -281,7 +281,7 @@ static bool string_term(
         s->permuted = strings;
         s->source = h->strings + slot;
       }
-      rws_writer_progress(s->w, n * sizeof(SEXP));
+      rws_writer_poll(s->w);
     }
     if (s->permuted == strings) {
       source = s->source;
@@ -298,7 +298,7 @@ static bool string_term(
       continue;
     const SEXP* strings = (const SEXP*) key->data;
     rws_table* seen = &s->w->dictionary;
-    rws_writer_progress(s->w, RWS_KEY_MIN_ROWS * sizeof(SEXP));
+    rws_writer_poll(s->w);
     rws_table_reset(seen, 11); /* twice RWS_KEY_MIN_ROWS */
     for (unsigned k = 0; k < RWS_KEY_MIN_ROWS && s->left; k++) {
       unsigned row = selected ? h->map.index[k] : k;
@@ -426,6 +426,15 @@ static bool find_term(
 static bool portable(rws_writer* w, const linear* p, size_t n)
 {
   const rws_derived* h = w->histories.derived;
+  /* A full-length sample may omit rows. If a later term uses the
+     same source directly, check all its rows on the first visit. */
+  bool direct[RWS_STRING_KEYS] = { false };
+  for (unsigned j = 0; j < p->count; j++) {
+    const term* t = p->terms + j;
+    if (t->kind == STRING)
+      direct[t->slot] = true;
+  }
+
   bool checked[RWS_STRING_KEYS] = { false };
   size_t budget = RWS_INTERRUPT_BYTES;
   for (unsigned j = 0; j < p->count; j++) {
@@ -437,7 +446,7 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
     rws_table* seen = &w->dictionary;
     rws_table_reset(seen, RWS_DICTIONARY_BITS + 1);
     for (size_t i = 0; i < n; i++) {
-      size_t row = t->kind == STRING ? i : h->map.index[i];
+      size_t row = direct[t->slot] ? i : h->map.index[i];
       SEXP string = strings[row];
       bool inserted;
       rws_table_insert(seen, string, &inserted);
@@ -447,7 +456,7 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
       if (seen->count > RWS_DICTIONARY_MAX || length > budget || rws_string_may_change(string))
         return false;
       budget -= length;
-      rws_writer_progress(w, length);
+      rws_writer_poll(w);
     }
   }
   return true;
@@ -468,7 +477,6 @@ static bool matches(rws_writer* w, const linear* p, const double* data, size_t n
         return false;
     }
     first += count;
-    w->unpolled += count * p->count;
     rws_writer_poll(w);
   }
   return true;

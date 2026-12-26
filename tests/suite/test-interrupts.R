@@ -235,6 +235,26 @@ test_that("a trial that can take long looks for an interrupt", {
   })
 })
 
+test_that("a prediction trial polls without counting its work as written bytes", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  for (match in c(TRUE, FALSE)) {
+    if (!match)
+      x$held$value[nrow(x$held)] <- x$held$value[nrow(x$held)] + 1
+    Sys.setenv(RWS_PREDICTIONS = "1")
+    with <- polled(x, "compact")
+    Sys.setenv(RWS_PREDICTIONS = "0")
+    without <- polled(x, "compact")
+    expect_identical(has_feature(with$bytes, "predictions"), match)
+    expect_gt(with$polls, without$polls)
+    # Both writes count the bytes fed to the block compressor, including
+    # metadata. Only replay accounts for the doubles outside those blocks.
+    outside <- function(result) result$counted - sum(written_blocks(result$bytes)$size)
+    expect_identical(outside(with) - outside(without), if (match) 8 * nrow(x$held) else 0)
+  }
+})
+
 test_that("what a write counts as written does not depend on how it is written", {
   # An R whose interrupt flags rws cannot find is asked for an interrupt
   # each time the count has come to 16 MiB: see rws_writer_look().
