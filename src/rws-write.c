@@ -4843,8 +4843,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
    has to be in the reader's history already. */
 static void note_coefficients(rws_writer* w, SEXP x)
 {
-  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]) ||
-      TYPEOF(x) != VECSXP || ALTREP(x) || XLENGTH(x) > RWS_PRODUCT_LIST)
+  if (TYPEOF(x) != VECSXP || ALTREP(x) || XLENGTH(x) > RWS_PRODUCT_LIST)
     return;
 
   SEXP names = fit_names(x);
@@ -4860,9 +4859,19 @@ static void note_coefficients(rws_writer* w, SEXP x)
   /* Only a wrap method can add a wrapper during a write. Where one
      could still hide the fit or its coefficients, wait until the
      coefficients themselves go out in write_atomic(). */
+  bool ready = !maybe_wrapped(w, x) && !maybe_wrapped(w, beta);
+  for (unsigned i = 0; i < w->n_coefficients; i++) {
+    if (w->coefficients[i].vector == beta) {
+      /* Any unwrapped path to the vector suffices, even at capacity. */
+      w->coefficients[i].ready |= ready;
+      return;
+    }
+  }
+  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]))
+    return;
   unsigned i = w->n_coefficients++;
   w->coefficients[i].vector = beta;
-  w->coefficients[i].ready = !maybe_wrapped(w, x) && !maybe_wrapped(w, beta);
+  w->coefficients[i].ready = ready;
 }
 
 /* The rows of a table long enough for a row map, or zero. Nothing is

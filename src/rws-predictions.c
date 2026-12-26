@@ -242,7 +242,7 @@ typedef struct search {
   rws_writer* w;
   size_t left;
   /* Reuse the last full-column comparison for other levels of a predictor. */
-  const SEXP* permuted;
+  const SEXP* mapped;
   const rws_source* source;
 } search;
 
@@ -281,22 +281,22 @@ static bool string_term(
     }
   }
 
-  /* A permutation or a sample with replacement can keep the length.
-     Only use a map already sent to the reader. */
-  bool permuted = false;
-  if (!source && h->map.mode == RWS_MAP_REUSE && h->map.rows == n && h->map.source_rows == n) {
+  /* A mapped column has no key of its own. Verify its source before
+     trying a name match, even when the map changes the row count. */
+  bool mapped = false;
+  if (!source && h->map.mode == RWS_MAP_REUSE && h->map.rows == n) {
     const SEXP* strings = data;
-    if (s->permuted != strings) {
+    if (s->mapped != strings) {
       unsigned slot;
       if (rws_find_string_rows(s->w, (uintptr_t) name, strings, n, &slot)) {
-        s->permuted = strings;
+        s->mapped = strings;
         s->source = h->strings + slot;
       }
       rws_writer_poll(s->w);
     }
-    if (s->permuted == strings) {
+    if (s->mapped == strings) {
       source = s->source;
-      permuted = true;
+      mapped = true;
     }
   }
 
@@ -304,7 +304,7 @@ static bool string_term(
     const rws_source* key = h->strings + i;
     if (!key->data || (source ? key != source : key->name != (uintptr_t) name))
       continue;
-    bool selected = permuted || key->rows != n;
+    bool selected = mapped || key->rows != n;
     if (selected && (h->map.rows != n || h->map.source_rows != key->rows || h->map.mode != RWS_MAP_REUSE))
       continue;
     const SEXP* strings = (const SEXP*) key->data;

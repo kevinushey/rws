@@ -181,8 +181,26 @@ test_that("ineligible coefficients leave room for a later fit", {
     c("(Intercept)" = 1, x = Inf)
   )
   for (beta in ineligible) {
-    before <- rep(list(list(coefficients = beta)), 16)
+    before <- lapply(seq_len(16L), function(i) list(coefficients = beta[]))
     expect_true(has_feature(prediction_bytes(c(before, x)), "predictions"))
+  }
+})
+
+test_that("a repeated coefficient vector takes one slot and keeps its earliest use", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  repeated <- rep(list(list(coefficients = c(x = 5.25))), 16)
+  expect_true(has_feature(prediction_bytes(c(repeated, x)), "predictions"))
+
+  # An unclassed fit makes the shared coefficients available even when
+  # a classed fit filled the last slot and a wrapper could still hide it.
+  set_wrapper("unrelated_prediction", identity, identity)
+  other <- lapply(seq_len(15L), function(i) list(coefficients = c(x = i + 0.5)))
+  classed <- structure(x$fit, class = "prediction_fit")
+  for (fits in list(list(classed, x$fit), list(x$fit, classed))) {
+    bytes <- prediction_bytes(c(list(x$data, x$held), other, fits))
+    expect_true(has_feature(bytes, "predictions"))
   }
 })
 
@@ -241,6 +259,16 @@ test_that("a shared string predictor takes precedence over a newer column of the
   shadow <- first
   shadow$unit <- rev(first$unit)
   bytes <- prediction_bytes(list(first, shadow, x$held, x$fit))
+  expect_true(has_feature(bytes, "predictions"))
+})
+
+test_that("a mapped string predictor takes precedence over a shorter table's column", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  shadow <- data.frame(unit = rev(x$held$unit), other = x$held$x, stringsAsFactors = FALSE)
+  bytes <- prediction_bytes(list(x$data, shadow, x$held, x$fit))
+  expect_true(has_feature(bytes, "string_rows"))
   expect_true(has_feature(bytes, "predictions"))
 })
 
@@ -382,6 +410,19 @@ test_that("a class wrapper can keep a fit or its coefficients out of the file", 
   x <- fixture_predictions()
   class(x$fit) <- "hidden_prediction"
   expect_false(has_feature(rws_serialize(x, "compact"), "predictions"))
+})
+
+test_that("a wrapper on the whole list can keep a fit out of the file", {
+  scope_envvars(compression_switches)
+  x <- structure(fixture_predictions(), class = "prediction_bundle")
+  set_wrapper("prediction_bundle", function(x) x$held, identity)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "predictions"))
+  expect_true(identical(rws_unserialize(bytes), x$held, num.eq = FALSE, single.NA = FALSE))
+  plain <- rws_serialize(x, "compact", wrap = FALSE)
+  if (qr_roundings()[["twice"]])
+    expect_true(has_feature(plain, "predictions"))
+  expect_true(identical(rws_unserialize(plain), x, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("a wrapper can hide a fit or its coefficients after a table is written", {
