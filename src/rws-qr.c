@@ -1727,6 +1727,12 @@ typedef struct qr_work {
   double* low;          /* below: the least scale of each row */
   double* high;         /* below: the greatest */
   int32_t* votes;       /* below: columns that the greatest suits better, less those the least does */
+
+  /* polynomial contrasts, for each factor of 'model': see find_polynomial() */
+  bool computed[RWS_QR_FACTORS];       /* whether 'polynomials' has them yet */
+  double* polynomials[RWS_QR_FACTORS];
+  double* fitting;      /* see polynomial_contrasts() */
+  bool contrast;        /* whether the column at hand was taken for one */
   unsigned last_factor; /* see find_lookup() */
 
   /* what pinned_scalars() keeps from column to column, for each way of
@@ -1838,6 +1844,13 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->settled = carve(base, &used, settle * columns, sizeof(double));
   work->state = carve(base, &used, settle, sizeof(double));
   work->target = carve(base, &used, settle, sizeof(double));
+  size_t most = 0;
+  for (unsigned j = 0; work->model != NULL && j < work->model->count; j++) {
+    size_t levels = work->model->polynomial[j] ? work->model->levels[j] : 0;
+    work->polynomials[j] = carve(base, &used, levels * levels, sizeof(double));
+    most = levels > most ? levels : most;
+  }
+  work->fitting = carve(base, &used, 2 * most * (most + 2), sizeof(double));
   work->sample = carve(base, &used, sample, sizeof(size_t));
   work->squares.at = carve(base, &used, columns, sizeof(size_t));
   work->settle = carve(base, &used, settle, sizeof(size_t));
@@ -2376,6 +2389,12 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
   if (fewest == 0 || k == 0)
     return fewest;
 
+  /* Most of the rows are wrong for a contrast that was computed elsewhere,
+     whose last bits are others. No scalars make up for that, and looking
+     for them takes longer than all of the above. */
+  if (work->contrast && fewest > n / 2)
+    return fewest;
+
   settle(work, k, reciprocal, loops, t);
   return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
 }
@@ -2449,7 +2468,7 @@ static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const dou
 
 static const uint8_t* factor_codes(const qr_work* work, unsigned j)
 {
-  return work->w->model_codes + work->model->codes + j * work->rows;
+  return work->w->model_codes + work->model->codes + j * rws_factor_size(work->rows);
 }
 
 /* Whether each code of factor 'j' has one value in 'x', the first p rows
@@ -2510,6 +2529,127 @@ static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
     return RWS_QR_LOOKED_UP;
   }
   return RWS_QR_REPLAYED;
+}
+
+/* What R's sum() gives for the squares of 'n' doubles. It adds in a long
+   double, which on x86-64 has 11 bits more than a double, unless a compiler
+   makes them the same: twice the bits then stand in for them. */
+static double sum_of_squares(const double* x, size_t n)
+{
+#if LDBL_MANT_DIG == DBL_MANT_DIG && defined(_M_X64)
+  double sum = 0, lost = 0;
+  for (size_t i = 0; i < n; i++) {
+    double square = x[i] * x[i], next = sum + square, added = next - sum;
+    lost += (sum - (next - added)) + (square - added);
+    sum = next;
+  }
+  return sum + lost;
+#else
+  long double sum = 0;
+  for (size_t i = 0; i < n; i++) {
+    /* R squares first, and rounds that */
+    volatile double square = x[i] * x[i];
+    sum += square;
+  }
+  return (double) sum;
+#endif
+}
+
+/*
+ * The contrasts that R's contr.poly() gives a factor of 'n' levels, bit for
+ * bit: element i + j * n of 'out' is that of level i + 1 and degree j. It
+ * takes the powers of the centered scores, 1 to n, for the columns of a
+ * matrix, and makes them orthogonal and of length 1 with qr() and qr.qy().
+ * Those call the same two routines of R's, and those its BLAS, so the last
+ * bits are the session's own. 'space' is 2 n (n + 2) doubles.
+ */
+static void polynomial_contrasts(size_t n, double* out, double* space)
+{
+  int size = (int) n, rank = 0, pivot[RWS_POLY_LEVELS];
+  double tolerance = 1e-7;
+  double* qr = space;
+  double* diagonal = qr + n * n;
+  double* aux = diagonal + n * n;
+  double* unused = aux + n;
+
+  double middle = (double) (n + 1) / 2;
+  for (size_t j = 0; j < n; j++) {
+    pivot[j] = (int) j + 1;
+    for (size_t i = 0; i < n; i++) {
+      double score = (double) (i + 1) - middle;
+      qr[i + j * n] = j == 2 ? score * score : R_pow(score, (double) j);
+    }
+  }
+  dqrdc2_(qr, &size, &size, &size, &tolerance, &rank, aux, pivot, unused);
+
+  for (size_t j = 0; j < n; j++) {
+    for (size_t i = 0; i < n; i++)
+      diagonal[i + j * n] = i == j ? qr[i + j * n] : 0;
+  }
+  dqrqy_(qr, &size, &rank, aux, diagonal, &size, out);
+
+  for (size_t j = 0; j < n; j++) {
+    double length = sqrt(sum_of_squares(out + j * n, n));
+    for (size_t i = 0; i < n; i++)
+      out[i + j * n] /= length;
+  }
+}
+
+/*
+ * What Q R gives for column k of the model matrix is in 'product', and
+ * model_column() does not know the column: look for a factor of which it is
+ * near a polynomial contrast, as R has by default for ordered factors. The
+ * column is then taken to be that contrast, and is looked up. One that was
+ * computed elsewhere can differ in its last bits, which the replay shows.
+ */
+static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
+{
+  unsigned count = work->model == NULL ? 0 : work->model->count;
+  double* values = plan->values + k * RWS_QR_LEVELS;
+  for (unsigned i = 0; i < count; i++) {
+    unsigned j = (work->last_factor + i) % count;
+    if (!work->model->polynomial[j])
+      continue;
+
+    size_t levels = work->model->levels[j];
+    if (!work->computed[j]) {
+      polynomial_contrasts(levels, work->polynomials[j], work->fitting);
+      work->computed[j] = true;
+    }
+
+    const uint8_t* codes = factor_codes(work, j);
+    const uint8_t* integers = codes + work->rows;
+    for (size_t degree = 1; degree < levels; degree++) {
+      for (size_t code = 0; code < levels; code++)
+        values[code] = work->polynomials[j][integers[code] - 1 + degree * levels];
+
+      /* they are of length 1 */
+      size_t row = work->columns;
+      while (row < work->rows && fabs(work->product[row] - values[codes[row]]) <= SNAP_RELATIVE)
+        row++;
+      if (row < work->rows)
+        continue;
+
+      look_up(work->product, codes, work->rows, values);
+      plan->source[k] = (uint8_t) j;
+      work->last_factor = j;
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Column k of the model matrix in 'product', as model_column() has it or
+   find_polynomial(), and what that makes the column: RWS_QR_RAW if neither
+   knows it. */
+static uint8_t known_column(qr_work* work, qr_plan* plan, size_t k, const double* scale)
+{
+  work->contrast = false;
+  if (model_column(work, plan, k, scale))
+    return find_lookup(work, plan, k);
+
+  work->contrast = find_polynomial(work, plan, k);
+  return work->contrast ? RWS_QR_LOOKED_UP : RWS_QR_RAW;
 }
 
 /* model_column() of a column that the trial replayed, as it left it. */
@@ -2646,8 +2786,8 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
     return false;
 
   for (size_t k = 1; k < work->columns && k < LEADING_COLUMNS; k++) {
-    bool plain = model_column(work, plan, k, NULL);
-    bool scaled = model_column(work, plan, k, work->low);
+    bool plain = known_column(work, plan, k, NULL) != RWS_QR_RAW;
+    bool scaled = known_column(work, plan, k, work->low) != RWS_QR_RAW;
     if (plain != scaled)
       return scaled;
   }
@@ -2750,10 +2890,10 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         return SIZE_MAX;
 
       replays[k] = SIZE_MAX;
-      if (plan->reciprocal[k] == 0 || !model_column(work, plan, k, scale))
+      uint8_t kind = plan->reciprocal[k] == 0 ? RWS_QR_RAW : known_column(work, plan, k, scale);
+      if (kind == RWS_QR_RAW)
         continue;
 
-      uint8_t kind = find_lookup(work, plan, k);
       const double* x = work->product + columns;
       for (size_t i = 0; i < work->n_sample; i++) {
         size_t row = work->sample[i];
@@ -2832,10 +2972,9 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         return SIZE_MAX;
 
       size_t wrong = SIZE_MAX;
-      if (model_column(work, plan, k, scales)) {
-        plan->kinds[k] = find_lookup(work, plan, k);
+      plan->kinds[k] = known_column(work, plan, k, scales);
+      if (plan->kinds[k] != RWS_QR_RAW)
         wrong = replay_plan(plan, work, k, scales, work->a);
-      }
       if (wrong > below / CORRECTION_SHARE) {
         plan->kinds[k] = RWS_QR_RAW;
         replayed--;

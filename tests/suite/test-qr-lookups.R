@@ -83,6 +83,88 @@ test_that("the columns that stand for a factor are looked up in the model frame"
   }
 })
 
+# lookup_data() with ordered factors of 'levels' levels each, named g and the
+# number of levels, whatever contrasts the session has for them.
+ordered_data <- function(levels, n = 6000L) {
+  d <- lookup_data(n)
+  for (count in levels) {
+    g <- ordered(sample(rep(seq_len(count), length.out = n)))
+    contrasts(g) <- "contr.poly"
+    d[[sprintf("g%d", count)]] <- g
+  }
+  d
+}
+
+test_that("the columns of an ordered factor are looked up as those of any other", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  d <- ordered_data(c(2L, 3L, 5L, 8L, 20L))
+  fits <- with_data(d, list(
+    # with the intercept
+    list(2, lm(y ~ price + g2, d)),
+    list(7, lm(y ~ g3 + price + g5, d)),
+    list(27, lm(y ~ price + g8 + g20, d)),
+    list(5, lm(y ~ price + g5 - 1, d)),
+    list(10, lm(y ~ carrier + g5 + price, d)),
+    list(5, lm(y ~ price + g5, d, weights = weight)),
+    list(8, glm(late ~ g8 + price, binomial, d)),
+    list(5, glm(events ~ price + g5, poisson, d))
+  ))
+  for (case in fits) {
+    fit <- case[[2L]]
+    expect_identical(lookups(fit), c(balanced = case[[1L]], compact = case[[1L]]))
+    for (mode in c("balanced", "compact"))
+      expect_fit_restored(rws_unserialize(rws_serialize(fit, mode)), fit)
+  }
+})
+
+test_that("an ordered factor takes little more than one with other contrasts", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  d <- ordered_data(c(5L, 8L))
+  fits <- with_data(d, list(
+    polynomial = lm(y ~ price + g5 + g8, d),
+    treatment = lm(y ~ price + g5 + g8, d, contrasts = list(g5 = "contr.treatment", g8 = "contr.treatment"))
+  ))
+  for (mode in c("balanced", "compact")) {
+    sizes <- vapply(fits, function(fit) length(rws_serialize(fit, mode)), 0L)
+    # 11 columns have 72 numbers between them
+    expect_lt(sizes[["polynomial"]], sizes[["treatment"]] + 72 * 8 + 512)
+  }
+})
+
+test_that("contrasts that only look like those of an ordered factor are kept as they are", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  d <- ordered_data(5L)
+  polynomial <- contr.poly(5L)
+  near <- polynomial
+  near[2L, 1L] <- near[2L, 1L] * (1 + 2^-40)
+  others <- list(
+    # one number is not what R computes, by far less than Q R tells
+    near = near,
+    scores = contr.poly(5L, scores = c(1, 2, 4, 8, 16)),
+    # the levels in another order
+    reversed = polynomial[5:1, ]
+  )
+  for (name in names(others)) {
+    contrasts(d$g5) <- others[[name]]
+    fit <- with_data(d, lm(y ~ price + g5, d))
+    for (mode in c("balanced", "compact"))
+      expect_fit_restored(rws_unserialize(rws_serialize(fit, mode)), fit)
+  }
+
+  # a frame whose factor lacks a level, or has another in its place
+  contrasts(d$g5) <- "contr.poly"
+  fit <- with_data(d, lm(y ~ price + g5, d))
+  for (value in c(NA, 1L)) {
+    changed <- fit
+    changed$model$g5 <- replace(fit$model$g5, fit$model$g5 == 5L, value)
+    for (mode in c("balanced", "compact"))
+      expect_fit_restored(rws_unserialize(rws_serialize(changed, mode)), changed)
+  }
+})
+
 test_that("a column that is looked up takes a few bytes for each value", {
   skip_if_not(own_blas() && replays_qr())
   scope_envvars(compression_switches)
