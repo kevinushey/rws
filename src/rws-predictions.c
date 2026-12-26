@@ -180,6 +180,23 @@ static SEXP strings_attribute(SEXP name, SEXP value, void* data)
   return matches && TYPEOF(value) == STRSXP && !ALTREP(value) ? value : NULL;
 }
 
+/* Check at discovery so unusable vectors take no slots, and again
+   at the trial in case a callback has changed the vector. */
+SEXP rws_prediction_labels(SEXP beta, SEXP* values)
+{
+  if (TYPEOF(beta) != REALSXP)
+    return NULL;
+  SEXP x = rws_plain_data(beta);
+  if (!x || !XLENGTH(x) || XLENGTH(x) > MAX_TERMS)
+    return NULL;
+  SEXP labels = rws_map_attributes(beta, strings_attribute, R_NamesSymbol);
+  if (!labels || XLENGTH(labels) != XLENGTH(x))
+    return NULL;
+  if (values)
+    *values = x;
+  return labels;
+}
+
 /* One already written number column. A reference did not store a key
    of its own, so look for its data as well as its name. */
 static bool number_term(const rws_derived* h, term* t, SEXP name, SEXP x, size_t n)
@@ -321,20 +338,34 @@ static bool find_term(
 }
 
 /* A translation can merge two strings that the writer told apart.
-   Check each string column once, only after a complete match. */
-static bool portable(const linear* p, const rws_derived* h, size_t n)
+   After a complete match, use the string writer's temporary dictionary
+   to scan each spelling and encoding once per column. Give up on a
+   large dictionary or more than one interrupt interval of text. */
+static bool portable(rws_writer* w, const linear* p, size_t n)
 {
+  const rws_derived* h = w->histories.derived;
   bool checked[RWS_STRING_KEYS] = { false };
+  size_t budget = RWS_INTERRUPT_BYTES;
   for (unsigned j = 0; j < p->count; j++) {
     const term* t = p->terms + j;
     if ((t->kind != STRING && t->kind != SELECTED_STRING) || checked[t->slot])
       continue;
     checked[t->slot] = true;
     const SEXP* strings = (const SEXP*) t->key->data;
+    rws_table* seen = &w->dictionary;
+    rws_table_reset(seen, RWS_DICTIONARY_BITS + 1);
     for (size_t i = 0; i < n; i++) {
       size_t row = t->kind == STRING ? i : h->map.index[i];
-      if (rws_string_may_change(strings[row]))
+      SEXP string = strings[row];
+      bool inserted;
+      rws_table_insert(seen, string, &inserted);
+      if (!inserted)
+        continue;
+      size_t length = (size_t) LENGTH(string);
+      if (seen->count > RWS_DICTIONARY_MAX || length > budget || rws_string_may_change(string))
         return false;
+      budget -= length;
+      rws_writer_progress(w, length);
     }
   }
   return true;
@@ -378,9 +409,9 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     if (!w->coefficients[i].ready)
       continue;
     SEXP beta = w->coefficients[i].vector;
-    SEXP values = rws_plain_data(beta);
-    SEXP labels = rws_map_attributes(beta, strings_attribute, R_NamesSymbol);
-    if (!values || !labels || XLENGTH(values) != XLENGTH(labels) || !XLENGTH(values) || XLENGTH(values) > MAX_TERMS)
+    SEXP values;
+    SEXP labels = rws_prediction_labels(beta, &values);
+    if (!labels)
       continue;
     /* A level in the fit can have no rows in the new data. Leave
        unmatched terms out, and let the comparison decide. */
@@ -401,7 +432,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
 
     for (unsigned fused = 0; fused <= 1; fused++) {
       p->fused = fused != 0;
-      if (!matches(w, p, data, n) || !portable(p, h, n))
+      if (!matches(w, p, data, n) || !portable(w, p, n))
         continue;
       /* Marker, length, header and hash, and at most seven bytes
          per term besides its double. */
@@ -436,9 +467,13 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n)
       rws_put_u8(w, (uint8_t) t->slot);
     if (t->kind >= LEVEL)
       rws_put_varint(w, t->value);
-    if (t->kind >= CONTRAST)
+    if (t->kind >= CONTRAST) {
+      rws_category(w, RWS_STAT_numeric);
       rws_put_bytes(w, t->contrast, t->value * sizeof(double));
+      rws_category(w, RWS_STAT_metadata);
+    }
   }
+  rws_category(w, RWS_STAT_numeric);
   rws_put_bytes(w, p->beta, p->count * sizeof(double));
   uint64_t hash = rws_hash_bytes(data, n * sizeof(double));
   rws_put_bytes(w, &hash, sizeof(hash));

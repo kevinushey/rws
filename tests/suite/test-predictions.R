@@ -70,21 +70,59 @@ test_that("both roundings are tried and a last-row mismatch or missing value fal
   d <- data.frame(x = x, y = beta[1] + beta[2] * x)
   fused <- .Call(rws:::r_rws_qr_fma, rep(beta[2], length(x)), x, rep(beta[1], length(x)))
   expect_false(identical(fused, d$y))
-  trial <- function(d) has_feature(prediction_bytes(list(d, list(coefficients = beta))), "predictions")
+  value <- function(d) list(d, list(coefficients = beta))
+  trial <- function(d) has_feature(prediction_bytes(value(d)), "predictions")
 
-  expect_true(trial(d))
-  expect_true(trial(transform(d, y = fused)))
+  twice <- prediction_bytes(value(d))
+  once <- prediction_bytes(value(transform(d, y = fused)))
+  expect_true(has_feature(twice, "predictions"))
+  expect_true(has_feature(once, "predictions"))
   for (v in c(NA_real_, NaN, Inf, -Inf, d$y[length(x)] + .Machine$double.eps)) {
     changed <- d
     changed$y[length(x)] <- v
     expect_false(trial(changed))
   }
+  # Even a bit-for-bit match is ineligible if the result is infinite.
+  infinite <- d
+  infinite$x[length(x)] <- Inf
+  infinite$y[length(x)] <- -Inf
+  expect_false(trial(infinite))
   expect_false(trial(d[1:1023, ]))
   expect_false(has_feature(prediction_bytes(list(d)), "predictions"))
   expect_false(has_feature(prediction_bytes(list(d, list(coefficients = unname(beta)))), "predictions"))
   scope_fused_steps("never_once")
+  refused <- tryCatch(rws_unserialize(once), error = identity)
+  expect_s3_class(refused, "rws_unsupported_error")
+  expect_true(identical(rws_unserialize(twice), value(d), num.eq = FALSE))
   expect_false(trial(transform(d, y = fused)))
   expect_true(trial(d))
+})
+
+test_that("ineligible coefficients leave room for a later fit", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  for (beta in list(1, setNames(numeric(), character()), setNames(numeric(65), rep("x", 65)))) {
+    before <- rep(list(list(coefficients = beta)), 16)
+    expect_true(has_feature(prediction_bytes(c(before, x)), "predictions"))
+  }
+})
+
+test_that("a prediction between two numeric blocks counts as mixed with its metadata", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  Sys.setenv(RWS_PREDICTIONS = "1", RWS_DERIVED = "0")
+  set.seed(715)
+  x <- runif(4200)
+  d <- data.frame(x = x, y = 1.31 - 0.711 * x)
+  metadata <- function(d) {
+    obj <- list(d, list(coefficients = c("(Intercept)" = 1.31, x = -0.711)))
+    expect_true(has_feature(prediction_bytes(obj, "balanced"), "predictions"))
+    .Call(rws:::r_rws_diagnostics, obj)[["metadata"]]
+  }
+  # A following large column flushes the prediction before any names
+  # are written. The block still contains both numbers and metadata.
+  expect_identical(metadata(cbind(d, z = runif(4200))), metadata(d))
 })
 
 test_that("ordered factors use the writer's polynomial contrasts", {
@@ -160,6 +198,28 @@ test_that("a wrapper can hide a fit or its coefficients after a table is written
     if (qr_roundings()[["twice"]])
       expect_true(has_feature(bytes, "predictions"))
   }
+})
+
+test_that("repeated long labels count once against the prediction trial's text budget", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  x$data <- NULL
+  x$held$unit[x$held$unit == "a"] <- strrep("x", 65536L)
+  expect_true(has_feature(prediction_bytes(x), "predictions"))
+})
+
+test_that("the prediction trial limits distinct strings in a column", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  labels <- c("b", sprintf("level%d", 1:4095), "b")
+  d <- data.frame(x = fixture_keys(length(labels)), unit = labels, stringsAsFactors = FALSE)
+  d$value <- 0.17 * d$x + (d$unit == "b") * 2.8
+  fit <- list(coefficients = c(x = 0.17, unitb = 2.8))
+  expect_true(has_feature(prediction_bytes(list(d, fit)), "predictions"))
+  d$unit[4097] <- "another"
+  d$value[4097] <- 0.17 * d$x[4097]
+  expect_false(has_feature(prediction_bytes(list(d, fit)), "predictions"))
 })
 
 test_that("strings that may merge in another locale are left out of a prediction", {

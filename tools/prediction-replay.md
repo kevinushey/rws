@@ -42,8 +42,11 @@ It considers up to 16 candidate vectors from fits of at most 64 elements,
 with up to 64 coefficients per vector. For a top-level list it looks
 ahead only if the list has at most 256 elements. The writer looks for a
 representative of a string in the first 1,024 rows and tries polynomial
-contrasts with at most 16 levels. It can miss a rare category, an evicted
-key, transformed terms, interactions or a sum in a different order.
+contrasts with at most 16 levels. The portability check counts repeated
+strings once per column. It declines replay above 4,096 distinct strings
+in a column or 16 MiB of text across the columns it checks. The search
+can miss a rare category, an evicted key, transformed terms, interactions
+or a sum in a different order.
 
 ## Format
 

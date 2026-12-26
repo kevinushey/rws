@@ -4845,7 +4845,7 @@ static void note_coefficients(rws_writer* w, SEXP x)
   if (at < 0 || rws_has_class_wrapper(w, x, true))
     return;
   SEXP beta = VECTOR_ELT(x, at);
-  if (TYPEOF(beta) != REALSXP || !rws_plain_data(beta) || rws_has_class_wrapper(w, beta, true))
+  if (!rws_prediction_labels(beta, NULL) || rws_has_class_wrapper(w, beta, true))
     return;
 
   /* Only a wrap method can add a wrapper during a write. Where one
