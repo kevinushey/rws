@@ -20,7 +20,8 @@ writer still compares that result with any proposed subdivision. Linear and
 mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks set bit
 25. Those that add or subtract two earlier columns set bit 26 as well, and
 those that divide them bit 27. A block with a fill for
-[missing terms](#missing-terms) sets bit 56. A derived block that names a column of a row
+[missing terms](#missing-terms) sets bit 56, and one of
+[logarithms](#logarithms) bit 60. A derived block that names a column of a row
 map sets bit 30, an array that carries recycled tables sets bit 32, and a
 block that takes a key past its first 24 MiB sets bit 31. A column [coded by
 its differences](contexts.md#steps-and-differences) from an earlier one uses
@@ -325,6 +326,83 @@ repeat better, within 0.1%: 0.3% and 0.9% more at that percentile.
 The sample that finds a quotient or remainder still counts a missing
 target as a miss, so a column with more than a few per cent missing
 is not tried as one.
+
+## Logarithms
+
+A model of prices keeps `log(price)`, and returns are
+`diff(log(prices))`. Neither compresses, and both follow from a column that
+is often still in the workspace. `RWS_LOG` predicts them from it
+([#689](https://github.com/kevinushey/rws/issues/689)).
+
+R takes `log()`, `log1p()`, `log2()` and `log10()` from the C library, and
+libraries round some results differently. The prediction does not have to
+be right: it has to be the same for every writer and reader, and close
+enough that few rows need a correction. `src/rws-log.c` computes it with
+binary64 additions, multiplications and one division, none of them fused.
+On a sample of the arguments in `tests/qr/log-test.c`, checked against 200-bit
+arithmetic, it gave the nearest double for every `log()`, `log2()` and
+`log10()` and all but 0.015% of `log1p()`. The C library of macOS 27 missed
+0.003% to 0.03%. That test and `tests/suite/test-logarithms.R` hold hashes
+of what it gives for 1.9 million arguments, so a compiler that changes a
+result fails them. A build that computes something else skips these
+trials and refuses files that need them.
+
+Method 12 is a logarithm of the key, with the function in place of the
+divisor: 1 for `log()`, 2 for `log1p()`, 3 for `log2()` and 4 for
+`log10()`. Method 13 is the difference of the natural logarithms of two
+rows of the key. It has the lag, in rows, in place of the divisor and four
+more bytes after the header. Those are zero for a vector as long as the
+key, whose first `lag` rows have no prediction. Otherwise they give the
+rows in each column of the vector, and each column of the key is `lag`
+rows longer. That is what `diff()` leaves, and what is left when the row
+of `NA` that xts puts there is dropped. A row takes the block's
+[fill](#missing-terms) if it has no earlier term or if an argument has no
+logarithm: `x`, or `1 + x` for `log1p()`, has to be positive, and `x` finite
+and not subnormal. The format knows nothing of groups. Where returns were
+computed by group, the first row of each is predicted from the last row of
+the group before, and its `NA` costs the correction set aside for one. Both
+methods set bit 60.
+
+The writer looks for a key once for each vector of doubles, newest key first
+across the ordinary ones and those of row maps. It samples up to 64 values
+that are finite and not zero, and goes no further if more than 16 of them
+have six decimals or fewer. Most columns of a wide table stop there. A key
+of the same length is tried with each function and with a lag of one. For a
+longer key, the difference in length divided by the number of columns is the
+lag. The first key that agrees with nearly all of the sample is used for
+every block, and each block still has to beat its other encodings. The
+writer does not find a lag over one in a vector as long as its key, a
+logarithm to another base, or `log(x / y)`.
+
+### Measurements
+
+The table compares the defaults with `RWS_LOG=0` at `30f9c54`, on the
+[workspaces](workspaces.R) whose size changed in either mode (25 December
+2026, R 4.6.1, macOS arm64).
+
+| Workspace | Compact before | Compact after | Balanced before | Balanced after |
+| --- | ---: | ---: | ---: | ---: |
+| stock_returns | 11,673,705 | 5,230,540 | 11,736,236 | 5,293,071 |
+| exchange_rates | 407,720 | 254,321 | 464,116 | 307,132 |
+| diamonds | 6,648,215 | 6,594,019 | 9,162,485 | 9,026,159 |
+| growth_panel | 2,578,235 | 2,526,997 | 2,722,233 | 2,670,995 |
+
+Over all 29 that is 4.21% in compact and 3.32% in balanced mode, nearly
+all of it from `stock_returns`.
+
+Against the limits of the [scorecard](codec-scorecard.md), with the
+fastest of five rounds and two workspaces at a time:
+
+| Mode | Cost (ms/MiB) | Save p95 | Load | Limits | Control p95 |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Compact | 3.48 | 0.78% | +0.19% | 250, 5%, 25% | 1.10% |
+| Balanced | 2.33 | 1.31% | +0.75% | 25, 3%, 5% | 0.93% |
+
+`stock_returns` takes 20.3 ms to load instead of 17.6 ms in balanced mode,
+as each logarithm takes 5 to 7 ns, and 125 ms to save instead of 118 ms.
+The search costs most where it finds nothing in many short columns: 60
+columns of 1,024 or 4,096 normal doubles take 5 to 6% longer to save in
+balanced mode, under 0.2 ms.
 
 ## Scattered changes
 

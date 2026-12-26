@@ -34,6 +34,9 @@ clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trappin
   -c src/rws-glm.c -o "$dir/regrouped-glm.o"
 clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
   -c src/rws-exp.c -o "$dir/regrouped-exp.o"
+# nor what they do to the logarithms that columns are predicted with
+clang -fPIC -Iinst/include -O2 -fassociative-math -fno-signed-zeros -fno-trapping-math \
+  -c src/rws-log.c -o "$dir/regrouped-log.o"
 
 # Nor for a quotient taken as a product with the reciprocal, which is not
 # what sweep() took from a column before a matrix product.
@@ -96,6 +99,16 @@ saveRDS(products, "products.rds")
 bytes <- readBin("products.rws", "raw", file.size("products.rws"))
 stopifnot(has_feature(bytes, "products"))
 stopifnot(identical(.Call(calls$r_rws_read, "products.rws", TRUE), products, num.eq = FALSE))
+
+# Logarithms, as this C library gives them.
+logarithms <- c(fixture_logarithm_keys(), fixture_logarithms_native())
+saveRDS(logarithms, "logarithms.rds")
+arguments <- c(seq_len(1e5) / 100, 1 + (-5e4:5e4) / 2^36, 2^(-1022:1023))
+saveRDS(lapply(1:4, function(i) .Call(calls$r_rws_logarithms, arguments, i)), "computed.rds")
+.Call(calls$r_rws_write, logarithms, "logarithms.rws", "compact", TRUE)
+bytes <- readBin("logarithms.rws", "raw", file.size("logarithms.rws"))
+stopifnot(has_feature(bytes, "logarithms"))
+stopifnot(identical(.Call(calls$r_rws_read, "logarithms.rws", TRUE), logarithms, num.eq = FALSE))
 RS
 
 mkdir reciprocal
@@ -114,7 +127,7 @@ if (is.character(dll)) {
 RS
 
 mkdir regrouped
-R CMD SHLIB -o regrouped/rws.so init.o regrouped.o regrouped-glm.o regrouped-exp.o librws.a
+R CMD SHLIB -o regrouped/rws.so init.o regrouped.o regrouped-glm.o regrouped-exp.o regrouped-log.o librws.a
 Rscript --vanilla - "$helper" "$fixtures" <<'RS'
 # Clang may regroup the sums and products of rws-qr.c. The file turns that
 # off for itself, so a replayed matrix comes back to the bit: the one that
@@ -141,6 +154,17 @@ stopifnot(identical(.Call(calls$r_rws_read, "glm.rws", TRUE), fits, num.eq = FAL
 stopifnot(identical(.Call(calls$r_rws_compact_trials, fits)[names(records)], records))
 .Call(calls$r_rws_write, fits, "regrouped-glm.rws", "compact", TRUE)
 stopifnot(identical(.Call(calls$r_rws_read, "regrouped-glm.rws", TRUE), fits, num.eq = FALSE))
+
+# So does rws-log.c, which gives the same logarithms in both builds.
+arguments <- c(seq_len(1e5) / 100, 1 + (-5e4:5e4) / 2^36, 2^(-1022:1023))
+computed <- lapply(1:4, function(i) .Call(calls$r_rws_logarithms, arguments, i))
+stopifnot(identical(computed, readRDS("computed.rds"), num.eq = FALSE))
+logarithms <- readRDS("logarithms.rds")
+stopifnot(identical(.Call(calls$r_rws_read, "logarithms.rws", TRUE), logarithms, num.eq = FALSE))
+.Call(calls$r_rws_write, logarithms, "regrouped-logarithms.rws", "compact", TRUE)
+bytes <- readBin("regrouped-logarithms.rws", "raw", file.size("regrouped-logarithms.rws"))
+stopifnot(has_feature(bytes, "logarithms"))
+stopifnot(identical(.Call(calls$r_rws_read, "regrouped-logarithms.rws", TRUE), logarithms, num.eq = FALSE))
 RS
 
 mkdir quotients

@@ -98,6 +98,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("scattered changes require derived columns");
   if ((extensions & RWS_VERSION_MISSING_TERMS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("missing terms require derived columns");
+  if ((extensions & RWS_VERSION_LOGARITHMS) && !(extensions & RWS_VERSION_DERIVED))
+    rws_corrupt("logarithms require derived columns");
   if ((extensions & RWS_VERSION_FIT_CORRECTIONS) && !(extensions & RWS_VERSION_FIT))
     rws_corrupt("fit corrections require replayed fit vectors");
   if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
@@ -216,6 +218,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     memcpy(&second, best->data + 2, 2);
     version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0) | (recycled ? RWS_VERSION_RECYCLED : 0) |
               (ratio ? RWS_VERSION_RATIOS : 0) | (method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES : 0) |
+              (method >= RWS_LOGARITHMS_FIRST ? RWS_VERSION_LOGARITHMS : 0) |
               (method != best->data[0] ? RWS_VERSION_MISSING_TERMS : 0);
     if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
       version |= RWS_VERSION_MAPPED_KEYS;

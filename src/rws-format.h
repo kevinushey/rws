@@ -276,6 +276,9 @@ typedef struct rws_header {
 /* Columns of the model matrix of a replayed QR matrix that are looked up in
    the model frame of the fit, and lists written in any order. */
 #define RWS_VERSION_QR_LOOKUPS RWS_FEATURE(59)
+/* Derived blocks of the logarithms of an earlier column, or of their
+   differences. */
+#define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -294,7 +297,7 @@ typedef struct rws_header {
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -417,6 +420,7 @@ enum {
 #define RWS_RECYCLED_FIRST 9
 #define RWS_RATIO_FIRST 10
 #define RWS_CHANGES_FIRST 11
+#define RWS_LOGARITHMS_FIRST 12
 /* A derived method is the low nibble of its byte. The high one is zero, or
    the block's fill with RWS_VERSION_MISSING_TERMS: see rws-derived.c. */
 #define RWS_DERIVED_METHOD 0x0f

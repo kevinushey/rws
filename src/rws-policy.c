@@ -88,6 +88,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_derived = search_method(mode, "RWS_DERIVED", RWS_FULL) == RWS_FULL;
   policy.try_missing_terms = policy.try_derived && enabled("RWS_MISSING_TERMS");
   policy.try_changes = policy.try_derived && enabled("RWS_CHANGES");
+  policy.try_logarithms = policy.try_derived && enabled("RWS_LOG");
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;

@@ -176,7 +176,7 @@ test_that("fills have decoding examples and check their headers", {
   expect_error(rws_unserialize(block(0xf7)), invalid)
   expect_error(rws_unserialize(block(0x37, integer = TRUE)), invalid)
   expect_error(rws_unserialize(block(0x2b)), invalid)
-  expect_error(rws_unserialize(block(0x2c)), invalid)
+  expect_error(rws_unserialize(block(0x2e, bits = set_features(header, "logarithms"))), invalid)
   expect_error(rws_unserialize(block(0x23)), "invalid column transform")
   unmarked <- set_features(header, "missing_terms", value = FALSE)
   expect_error(rws_unserialize(block(0x27, bits = unmarked)), "invalid column transform")

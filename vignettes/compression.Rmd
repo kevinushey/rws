@@ -322,6 +322,9 @@ rws uses its own arithmetic, independent of R's BLAS. It avoids the
 system's functions such as `exp()` and `log()`, which can vary across
 libraries. The vectors of a `glm()` fit need `exp()`, so rws carries
 its own, which returns the correctly rounded result on every computer.
+It also has its own logarithms, for columns such as `log(price)`. Those
+return the same result on every computer, nearly always the correctly
+rounded one.
 
 Rounding matters in a QR step such as `a + b * c`, too. Separate
 operations round the product and then the sum. A fused multiply-add

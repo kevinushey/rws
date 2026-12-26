@@ -270,7 +270,8 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
       unsigned method = r->work[0] & RWS_DERIVED_METHOD;
-      rws_features needed = method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
+      rws_features needed = method >= RWS_LOGARITHMS_FIRST ? RWS_VERSION_LOGARITHMS :
+                            method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
                             method >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
                             method >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
                             method >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;

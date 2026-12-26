@@ -229,7 +229,13 @@ void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t row
    subtracts the second from the first, and a ratio divides the first by
    the second. A recycled block has a divisor of one, and takes its tables
    from the vector it is a block of. For scattered changes the u16
-   counts exceptions and two blocks of gaps and values replace the XOR. */
+   counts exceptions and two blocks of gaps and values replace the XOR.
+
+   Logarithms have the function, RWS_LOG_*, in place of the divisor. Their
+   differences have the lag there, in rows, and a u32 after the header: zero
+   for a vector as long as the key, whose first 'lag' rows have no
+   prediction, or the rows of each column of one that lacks those rows, as
+   diff() leaves it. A column of the key is 'lag' rows longer. */
 enum {
   AFFINE = RWS_DERIVED_FIRST,
   QUOTIENT,
@@ -238,7 +244,9 @@ enum {
   DIFFERENCE,
   RECYCLED = RWS_RECYCLED_FIRST,
   RATIO = RWS_RATIO_FIRST,
-  CHANGES = RWS_CHANGES_FIRST
+  CHANGES = RWS_CHANGES_FIRST,
+  LOGARITHM = RWS_LOGARITHMS_FIRST,
+  LOG_DIFFERENCE
 };
 #define HEADER 8
 #define SEGMENT_SIZE 20
@@ -256,6 +264,7 @@ typedef struct plan {
   uint32_t start;
   const source* second; /* paired() methods only */
   const rws_recycled* tables; /* recycled blocks only */
+  uint32_t rows; /* differences of logarithms only */
   segment pieces[RWS_DERIVED_SEGMENTS];
 } plan;
 
@@ -383,12 +392,60 @@ static void load(const source* key, size_t at, size_t n, double* x)
     x[i] = number(key->data, 4, at + i);
 }
 
+/* The row of the key that the later term of a difference is in, for the
+   i-th of a vector. */
+static uint64_t later_row(const plan* p, uint64_t i)
+{
+  return p->rows ? i + (i / p->rows + 1) * p->parameter : i;
+}
+
+/* The differences of the logarithms of a key, at most RUN of them. A run
+   shares the logarithms that two of its rows take. */
+static void difference(const plan* p, const source* key, size_t at, size_t n, double* y)
+{
+  double before[RUN];
+  size_t lag = p->parameter;
+  while (n) {
+    size_t take = n;
+    if (p->rows && take > p->rows - at % p->rows)
+      take = p->rows - at % p->rows;
+    size_t row = (size_t) later_row(p, at);
+
+    load(key, row, take, y);
+    rws_logarithms(RWS_LOG_NATURAL, y, y, take);
+
+    /* the earlier terms: rows that the key does not have, then those
+       before this run, then those in it */
+    size_t apart = take < lag ? take : lag;
+    size_t absent = row < lag ? lag - row : 0;
+    if (absent > apart)
+      absent = apart;
+    for (size_t i = 0; i < absent; i++)
+      before[i] = NAN;
+    if (absent < apart) {
+      load(key, row + absent - lag, apart - absent, before + absent);
+      rws_logarithms(RWS_LOG_NATURAL, before + absent, before + absent, apart - absent);
+    }
+    memcpy(before + apart, y, (take - apart) * sizeof(double));
+    for (size_t i = 0; i < take; i++)
+      y[i] = combine(y[i], before[i], DIFFERENCE);
+
+    at += take;
+    y += take;
+    n -= take;
+  }
+}
+
 /* The predictions for 'n' rows from 'from' on, counted within the block,
    which are not finite where the plan has none. Prediction and restoration
    use the same operation. */
 static void predict(const plan* p, const source* key, size_t from, size_t n, double* y)
 {
   size_t at = p->start + from;
+  if (p->method == LOG_DIFFERENCE) {
+    difference(p, key, at, n, y);
+    return;
+  }
   load(key, at, n, y);
 
   if (p->method == AFFINE) {
@@ -417,6 +474,8 @@ static void predict(const plan* p, const source* key, size_t from, size_t n, dou
           entry = 0;
       }
     }
+  } else if (p->method == LOGARITHM) {
+    rws_logarithms(p->parameter, y, y, n);
   } else {
     for (size_t i = 0; i < n; i++)
       y[i] = split_value(y[i], p->method, p->parameter);
@@ -702,6 +761,12 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
   memcpy(&start, coded + 4, 4);
 
   const rws_derived* h = histories->derived;
+  if ((coded[0] & RWS_DERIVED_METHOD) == LOG_DIFFERENCE) {
+    plan p = { .parameter = second };
+    memcpy(&p.rows, coded + HEADER, 4);
+    const source* key = resolve(h, coded[1]);
+    return later_row(&p, (uint64_t) start + count - 1) >= key->charge / key->width;
+  }
   const source* keys[] = { resolve(h, coded[1]), NULL };
   if (paired(coded[0] & RWS_DERIVED_METHOD))
     keys[1] = resolve(h, second);
@@ -797,7 +862,7 @@ bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, 
 
 static size_t header_size(const plan* p)
 {
-  return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : 0);
+  return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : p->method == LOG_DIFFERENCE ? 4 : 0);
 }
 
 static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
@@ -815,6 +880,8 @@ static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n
   dest[1] = p->key;
   memcpy(dest + 2, &p->parameter, 2);
   memcpy(dest + 4, &p->start, 4);
+  if (p->method == LOG_DIFFERENCE)
+    memcpy(dest + HEADER, &p->rows, 4);
   if (p->method == AFFINE) {
     for (unsigned i = 0; i < p->parameter; i++) {
       uint8_t* at = dest + HEADER + i * SEGMENT_SIZE;
@@ -1437,6 +1504,141 @@ size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigne
   return encode(w, &p, data, n, width, dest);
 }
 
+/*
+ * Logarithms
+ * ----------
+ * A model of prices keeps log(price), and returns are the differences of
+ * the logarithms of one row and the last. Neither compresses, and both
+ * follow from the prices. diff() leaves out the first rows of each column,
+ * and so does a caller who drops the row of NA that xts puts there. The key
+ * is then longer than the vector by as many rows for each column, which
+ * says what the lag was.
+ */
+
+/* Elements of a vector that could be logarithms: finite, and not zero, as
+   an unchanged price or a count of one would leave whatever the key. */
+typedef struct logarithms {
+  size_t at[SAMPLE];
+  double y[SAMPLE];
+  unsigned count;
+} logarithms;
+
+/* Logarithms are hardly ever whole numbers or short decimals, which nearly
+   all the columns of a wide table are. Those are turned away here, before
+   any key is looked at. */
+static bool sample_logarithms(logarithms* s, const double* data, size_t n)
+{
+  unsigned decimals = 0;
+  s->count = 0;
+  for (unsigned k = 0; k < 2 * SAMPLE && s->count < SAMPLE; k++) {
+    size_t i = scatter(k, n);
+    double y = data[i];
+    if (!isfinite(y) || y == 0 || !(fabs(y) < 1e6))
+      continue;
+
+    volatile double scaled = y * 1e6;
+    volatile double back = (double) (int64_t) (scaled + (y < 0 ? -0.5 : 0.5)) / 1e6;
+    decimals += back == y;
+    if (decimals > SAMPLE / 4)
+      return false;
+    s->at[s->count] = i;
+    s->y[s->count++] = y;
+  }
+  return s->count >= SAMPLE / 2;
+}
+
+/* Keep the plan if it gives nearly all of the sample that its key covers,
+   and more of it to the bit than the one kept before, or some of it if
+   there is none: a key that nothing varies with is within the tolerance of
+   every small difference. A finite target without a prediction is a miss: a
+   logarithm that is finite has an argument. The two logarithms of a
+   difference can leave more rounding than a small one has digits. Most keys
+   are unrelated, and miss at once. */
+static void try_logarithms(rws_writer* w, plan* p, const source* key, const logarithms* s, unsigned* most)
+{
+  unsigned used = 0, missed = 0, exact = 0;
+  for (unsigned k = 0; k < s->count; k++) {
+    if (later_row(p, s->at[k]) >= key->bytes / key->width)
+      continue;
+
+    double y, slack = p->method == LOGARITHM ? 4 * DBL_EPSILON * fabs(s->y[k]) : 1e-13;
+    p->start = (uint32_t) s->at[k];
+    predict(p, key, 0, 1, &y);
+    used++;
+    exact += y == s->y[k];
+    if (!(fabs(y - s->y[k]) <= slack) && ++missed > 2 + used / 16)
+      return;
+  }
+  if (used < SAMPLE / 2 || exact <= *most)
+    return;
+
+  *most = exact;
+  bool plain = p->method == LOGARITHM;
+  w->prediction.logarithms = (rws_log_plan) { p->key, plain ? p->parameter : 0, plain ? 0 : p->parameter, p->rows };
+}
+
+/* Look for an earlier vector that this one has the logarithms of, newest
+   first, for its blocks to try. */
+void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns)
+{
+  const rws_derived* h = w->histories.derived;
+  logarithms s;
+  if (!h || !w->prediction.derived_rows || n < RWS_KEY_MIN_ROWS || n > UINT32_MAX ||
+      !sample_logarithms(&s, data, n) || !rws_logarithms_exact())
+    return;
+
+  plan p;
+  unsigned j = 0, m = 0;
+  while (j < h->count || m < h->mapped_kept) {
+    /* by age, as candidates() goes through the two */
+    bool own = m == h->mapped_kept || (j < h->count && h->keys[j].age > h->mapped[m].age);
+    const source* key = own ? &h->keys[j++] : &h->mapped[m++];
+    if (key->rows < n)
+      continue;
+
+    unsigned most = 0;
+    p.key = (uint8_t) (own ? j : RWS_DERIVED_KEYS + m);
+    p.rows = 0;
+    if (key->rows == n) {
+      p.method = LOGARITHM;
+      for (unsigned f = RWS_LOG_NATURAL; f <= RWS_LOG_10; f++) {
+        p.parameter = (uint16_t) f;
+        try_logarithms(w, &p, key, &s, &most);
+      }
+      p.method = LOG_DIFFERENCE;
+      p.parameter = 1;
+      try_logarithms(w, &p, key, &s, &most);
+    } else if ((key->rows - n) % columns == 0 && (key->rows - n) / columns <= UINT16_MAX) {
+      p.method = LOG_DIFFERENCE;
+      p.parameter = (uint16_t) ((key->rows - n) / columns);
+      p.rows = (uint32_t) (n / columns);
+      try_logarithms(w, &p, key, &s, &most);
+    }
+    if (most)
+      return;
+  }
+}
+
+size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+{
+  const rws_log_plan* l = &w->prediction.logarithms;
+  size_t start = w->prediction.start, count = n / width;
+  if (width != 8 || !count)
+    return 0;
+
+  plan p = {
+    .method = l->function ? LOGARITHM : LOG_DIFFERENCE,
+    .key = (uint8_t) l->key,
+    .parameter = l->function ? (uint16_t) l->function : l->lag,
+    .start = (uint32_t) start,
+    .rows = l->rows
+  };
+  const source* key = resolve(w->histories.derived, l->key);
+  if (later_row(&p, (uint64_t) start + count - 1) >= key->bytes / key->width)
+    return 0;
+  return encode(w, &p, data, n, width, dest);
+}
+
 /* What follows RWS_RECYCLED_MARKER. Returns the vector that holds the
    tables, for the caller to protect until the vector they are for is
    read, and gives what the stream has for that vector's length. */
@@ -1481,13 +1683,20 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.key = r->work[1];
   memcpy(&p.parameter, r->work + 2, 2);
   memcpy(&p.start, r->work + 4, 4);
-  if (p.method > CHANGES || !p.parameter || fill > FILL_QUIET ||
+  if (p.method > LOG_DIFFERENCE || !p.parameter || fill > FILL_QUIET ||
       (fill && p.method == CHANGES) || (fill == FILL_QUIET && width != 8) ||
       (p.method == AFFINE && p.parameter > RWS_DERIVED_SEGMENTS) ||
       ((p.method == QUOTIENT || p.method == REMAINDER) && p.parameter < 2) ||
       (p.method == RECYCLED && (p.parameter != 1 || width != 8 || !r->recycled.entries)) ||
-      (p.method == RATIO && width != 8))
+      (p.method == LOGARITHM && p.parameter > RWS_LOG_10) ||
+      ((p.method == RATIO || p.method >= LOGARITHM) && width != 8))
     rws_corrupt("invalid derived column transform");
+  p.rows = 0;
+  if (p.method == LOG_DIFFERENCE) {
+    if (bytes <= HEADER + 4)
+      rws_corrupt("short derived column header");
+    memcpy(&p.rows, r->work + HEADER, 4);
+  }
   size_t count = n / width;
   const rws_derived* h = r->histories.derived;
   const source* key = h ? resolve(h, p.key) : NULL;
@@ -1495,7 +1704,10 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.second = h && pair ? resolve(h, p.parameter) : NULL;
   if (!key || (pair && !p.second))
     rws_corrupt("invalid derived column key");
-  if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
+  if (p.method == LOG_DIFFERENCE) {
+    if (later_row(&p, (uint64_t) p.start + count - 1) >= key->bytes / key->width)
+      rws_corrupt("invalid derived column offset");
+  } else if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
   if (p.method == CHANGES) {
     if (key->width != width)
@@ -1507,7 +1719,9 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   size_t header = header_size(&p);
   if (header >= bytes)
     rws_corrupt("short derived column header");
-  if (p.method != QUOTIENT && p.method != REMAINDER)
+  if (p.method >= LOGARITHM)
+    RWS_NEED_EXACT(r, rws_logarithms_exact());
+  else if (p.method != QUOTIENT && p.method != REMAINDER)
     RWS_NEED_EXACT(r, exact_arithmetic());
   if (p.method == AFFINE) {
     uint32_t previous = 0;

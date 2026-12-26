@@ -792,6 +792,7 @@ typedef struct rws_compression_policy {
   bool try_derived;
   bool try_missing_terms;
   bool try_changes;
+  bool try_logarithms;
   bool try_row_maps;
   bool try_string_rows;
   bool try_selections;
@@ -866,6 +867,15 @@ typedef struct rws_recycled {
    along. */
 #define RWS_RECYCLED_EXTENTS 4
 
+/* The logarithms that a vector being written was found to be. Zeroed
+   without any. */
+typedef struct rws_log_plan {
+  unsigned key;      /* the one-based derived key they are of */
+  unsigned function; /* RWS_LOG_*, or zero for differences of natural logarithms */
+  uint16_t lag;      /* rows between the two terms of a difference */
+  uint32_t rows;     /* as a block of differences stores it: see rws-derived.c */
+} rws_log_plan;
+
 /* What a writer knows of an array besides its elements. */
 typedef struct rws_array {
   size_t extents[RWS_RECYCLED_EXTENTS];
@@ -894,6 +904,7 @@ typedef struct rws_prediction {
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
   rws_float32_strides float32; /* of the array being written as it is */
   rws_recycled recycled;
+  rws_log_plan logarithms;
 } rws_prediction;
 
 /* Keys added to a writer's tables since the last callback, and the vectors
@@ -1707,6 +1718,15 @@ double rws_exp(double x);
 /* Whether rws_exp() rounds here, and now, as it does everywhere. */
 bool rws_exp_exact(void);
 
+/* The logarithms that rws-log.c computes, as a block stores them. */
+enum { RWS_LOG_NATURAL = 1, RWS_LOG_1P, RWS_LOG_2, RWS_LOG_10 };
+/* The logarithms of 'n' doubles, which can be written over them. They are
+   not finite for an argument without one, or that is subnormal. */
+void rws_logarithms(unsigned function, const double* x, double* y, size_t n);
+/* Whether they, and the difference of two, are here and now what they are
+   everywhere. */
+bool rws_logarithms_exact(void);
+
 /*
  * The vectors of a glm() fit; see rws-glm.c. The writer has the fit in
  * 'glm' while it writes the elements of its list, with the one that it is
@@ -2317,6 +2337,8 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
+size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);

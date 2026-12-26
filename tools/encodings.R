@@ -220,6 +220,11 @@ difference <- value - baseline
 difference[is.na(difference) | runif(n) < 0.1] <- NA_real_
 inputs$change <- data.frame(value, baseline, difference)
 
+# Daily returns, from the closing prices of ten stocks.
+set.seed(689)
+closing <- round(50 * exp(apply(matrix(rnorm(n, 0, 0.01), ncol = 10L), 2L, cumsum)), 2)
+inputs$returns <- list(prices = closing, returns = diff(log(closing)))
+
 # lm.fit() computes the fitted values as y - residuals.
 set.seed(17)
 x <- rnorm(n)
@@ -549,6 +554,7 @@ cases <- list(
   case("derived columns", "compact", "derived", "RWS_DERIVED"),
   case("missing terms", "compact", "change", "RWS_MISSING_TERMS"),
   case("scattered changes", "balanced", "changes", "RWS_CHANGES"),
+  case("logarithms", "balanced", "returns", "RWS_LOG"),
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),

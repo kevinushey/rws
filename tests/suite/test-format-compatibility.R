@@ -63,7 +63,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
   # The high nibble is what a derived block predicts for a missing term.
-  expect_setequal(columns %% 16L, 0:11)  # Column transforms 0..3 and derived columns 4..11
+  expect_setequal(columns %% 16L, 0:13)  # Column transforms 0..3 and derived columns 4..13
   expect_setequal(columns %/% 16L, 0:3)
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
 })
@@ -707,6 +707,47 @@ expect_glm_fixture <- function(out, expected, near) {
   }
   unlink(scratch)
 }
+
+test_that("logarithms are read as the C library of the fixture's writer gave them", {
+  header <- fixture_header(fixture_path("logarithms"))
+  expect_true(has_feature(header, "logarithms"))
+  expect_true(has_feature(header, "missing_terms"))
+  if (!computes_logarithms()) {
+    expect_error(rws_read(fixture_path("logarithms")), "numbers in a form that cannot be read exactly")
+    skip("no exact logarithms")
+  }
+
+  bytes <- readBin(fixture_path("logarithms"), "raw", file.size(fixture_path("logarithms")))
+  blocks <- written_blocks(bytes)
+  methods <- as.integer(bytes[blocks$payload[blocks$filter == "column"]])
+  expect_identical(bitwAnd(methods, 15L), c(12L, 12L, 12L, 12L, 13L, 13L, 13L))
+
+  sums <- c(
+    log = "02e3aa54f9b9b095e6c5f1494cde9285",
+    log1p = "a727a4173ad943a8a4cea90be810d56f",
+    log2 = "b923f7df252e344cab8a3f19848073a2",
+    log10 = "a93d58e88a287928b93fc3c8a3dcf5f4",
+    change = "a20130a44dd18480fc793e4eb620c9a8",
+    returns = "1890f375e607b620cd0900611077eebf",
+    weekly = "4a0ca8bf6c92b7ad926f385a786d9d75"
+  )
+  keys <- fixture_logarithm_keys()
+  near <- fixture_logarithms_native()
+  scratch <- tempfile()
+  for (out in read_fixture("logarithms")) {
+    expect_identical(names(out), c(names(keys), names(sums)))
+    expect_true(identical(out[names(keys)], keys, num.eq = FALSE, single.NA = FALSE))
+    for (name in names(sums)) {
+      writeBin(as.vector(out[[name]]), scratch)
+      expect_identical(unname(tools::md5sum(scratch)), sums[[name]])
+      expect_identical(dim(out[[name]]), dim(near[[name]]))
+      finite <- is.finite(near[[name]])
+      expect_identical(is.finite(out[[name]]), finite)
+      expect_lt(max(abs(out[[name]] - near[[name]])[finite]), 1e-12)
+    }
+  }
+  unlink(scratch)
+})
 
 test_that("the vectors of glm() fits require exact arithmetic", {
   skip_if(computes_glm() && replays_qr())

@@ -44,6 +44,7 @@ labels <- c(
   clock = "HHMM times and delays",
   derived = "Fahrenheit from Celsius",
   change = "differences with NAs of their own and of a term",
+  returns = "closing prices and their daily log returns",
   changes = "normal doubles and a copy with 1% replaced by NA",
   sums = "response, residuals and fitted values",
   quotients = "batting averages",
