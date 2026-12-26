@@ -730,6 +730,7 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(stream(terms = 0), "invalid linear prediction header")
   expect_error(stream(terms = 65), "invalid linear prediction header")
   expect_error(stream(kind = 0), "missing prediction source")
+  expect_error(stream(source = as.raw(0)), "invalid prediction term")
   expect_error(stream(kind = 9), "invalid prediction term")
   # Supply a non-polynomial contrast directly. Out-of-range and
   # missing codes have zero weight, and the stored coefficient is two.

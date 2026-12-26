@@ -62,7 +62,10 @@ only after it has written eligible coefficients. A character vector
 written earlier on its own may have no entry in the history when a
 table refers to it. Such a table can miss replay even if it follows
 the fit. This avoids copying strings' pointers at callbacks solely for
-a fit the writer might never encounter.
+a fit the writer might never encounter. A callback can also cause a
+miss by copying a shared predictor. If the copy has no column name,
+the writer has no way to match it to the later reference and uses
+ordinary compression.
 
 ## Format
 
@@ -82,7 +85,7 @@ the replay. No correction vector or approximation is used.
 
 ## Measurements
 
-We compared compact mode at `1257a3e2` and `cdad13be` on an Apple M4
+We compared compact mode at `1257a3e2` and `4164978e` on an Apple M4
 Pro with R 4.6.1 and its reference BLAS. Each build was installed in
 a separate library.
 
@@ -95,10 +98,9 @@ Rscript --vanilla tools/compare-builds.R --modes=compact --runs=5 \
 
 The script writes each workspace in memory as a named list in workspace
 order. It alternates builds and reports the fastest of five saves and
-loads in milliseconds. The total sums those minima. Other tests ran
-during part of the comparison. Small timing differences are inconclusive.
-Every binding serialized to the same bytes in R before and after both
-round trips.
+loads in milliseconds. The total sums those minima. Small timing
+differences are inconclusive. Every binding serialized to the same
+bytes in R before and after both round trips.
 
 ### Standard workspace order
 
@@ -110,36 +112,36 @@ the bindings directly takes 15 fewer bytes than saving the named list.
 
 | Workspace | Bytes in both builds | Save before | Save after | Load before | Load after |
 |:---|---:|---:|---:|---:|---:|
-| flights | 1,862,885 | 746.0 | 733.1 | 161.6 | 155.0 |
-| flight_models | 4,620,359 | 896.2 | 895.3 | 195.6 | 185.6 |
-| flight_tables | 2,103,942 | 618.0 | 617.2 | 152.5 | 152.3 |
-| diamonds | 6,509,970 | 554.7 | 555.5 | 34.5 | 33.2 |
-| air_temperature | 5,079,985 | 319.6 | 318.9 | 19.6 | 19.4 |
-| shakespeare | 7,018,168 | 253.4 | 264.3 | 114.8 | 115.5 |
-| portfolio | 28,780,135 | 45.0 | 44.6 | 9.7 | 9.9 |
-| rna_seq | 17,310,767 | 334.7 | 328.7 | 165.1 | 156.0 |
-| microarray | 12,374,915 | 21.0 | 21.0 | 4.6 | 4.7 |
-| single_cell | 13,491,403 | 903.9 | 907.9 | 41.4 | 43.2 |
-| health_survey | 2,385,584 | 797.5 | 795.3 | 60.4 | 59.7 |
-| storm_tracks | 588,400 | 41.7 | 41.7 | 8.6 | 8.5 |
-| stock_returns | 5,229,804 | 326.8 | 328.4 | 20.7 | 20.5 |
-| electricity | 375,128 | 74.4 | 74.5 | 7.6 | 7.7 |
-| clinical_trial | 707,268 | 554.8 | 555.0 | 96.9 | 102.9 |
-| health_records | 1,933,829 | 250.9 | 252.1 | 77.3 | 77.2 |
-| bike_trips | 946,522 | 101.5 | 102.9 | 22.4 | 22.4 |
-| commutes | 847,190 | 262.7 | 264.9 | 68.3 | 69.4 |
-| covid | 2,844,731 | 244.2 | 245.3 | 44.7 | 44.8 |
-| email_network | 1,068,235 | 115.8 | 114.5 | 8.6 | 8.7 |
-| growth_panel | 1,970,212 | 137.1 | 137.9 | 4.7 | 4.6 |
-| baseball | 2,448,726 | 480.3 | 477.5 | 89.3 | 89.2 |
-| digits | 6,111,753 | 329.2 | 329.1 | 42.6 | 42.8 |
-| census_income | 1,617,303 | 360.7 | 360.6 | 22.4 | 22.7 |
-| github_events | 2,932,082 | 142.3 | 144.5 | 59.9 | 60.9 |
-| hospital_events | 191,001 | 284.4 | 284.6 | 45.7 | 45.1 |
-| exchange_rates | 254,274 | 13.1 | 13.0 | 0.7 | 0.6 |
-| transit_ridership | 324,524 | 53.5 | 54.0 | 3.5 | 3.5 |
-| livestock | 130,310 | 9.0 | 9.3 | 1.9 | 1.9 |
-| **Total** | 132,059,405 | 9,272.7 | 9,271.5 | 1,585.6 | 1,567.8 |
+| flights | 1,862,885 | 719.9 | 719.5 | 153.2 | 151.8 |
+| flight_models | 4,620,359 | 882.1 | 881.0 | 188.5 | 175.8 |
+| flight_tables | 2,103,942 | 606.0 | 606.3 | 152.0 | 151.1 |
+| diamonds | 6,509,970 | 546.2 | 546.9 | 33.4 | 33.2 |
+| air_temperature | 5,079,985 | 320.1 | 321.7 | 19.6 | 19.5 |
+| shakespeare | 7,018,168 | 269.9 | 262.5 | 120.0 | 118.3 |
+| portfolio | 28,780,135 | 45.3 | 44.7 | 9.8 | 9.9 |
+| rna_seq | 17,310,767 | 333.9 | 333.8 | 169.0 | 167.1 |
+| microarray | 12,374,915 | 21.7 | 21.9 | 5.7 | 5.8 |
+| single_cell | 13,491,403 | 901.7 | 897.6 | 42.4 | 43.7 |
+| health_survey | 2,385,584 | 790.2 | 786.5 | 59.2 | 58.1 |
+| storm_tracks | 588,400 | 41.1 | 41.3 | 8.4 | 8.4 |
+| stock_returns | 5,229,804 | 337.7 | 337.9 | 21.0 | 21.2 |
+| electricity | 375,128 | 78.8 | 78.3 | 8.1 | 7.9 |
+| clinical_trial | 707,268 | 596.2 | 595.4 | 103.3 | 104.0 |
+| health_records | 1,933,829 | 264.1 | 264.1 | 82.4 | 81.0 |
+| bike_trips | 946,522 | 108.6 | 107.5 | 28.4 | 27.8 |
+| commutes | 847,190 | 277.6 | 275.0 | 81.0 | 72.5 |
+| covid | 2,844,731 | 268.6 | 271.3 | 49.3 | 50.1 |
+| email_network | 1,068,237 | 126.5 | 124.4 | 9.0 | 9.1 |
+| growth_panel | 1,970,210 | 139.6 | 139.4 | 4.7 | 4.5 |
+| baseball | 2,448,726 | 489.2 | 490.0 | 90.7 | 91.5 |
+| digits | 6,111,753 | 345.3 | 359.9 | 48.6 | 44.3 |
+| census_income | 1,617,303 | 401.5 | 407.9 | 25.3 | 24.9 |
+| github_events | 2,932,082 | 196.5 | 204.0 | 75.0 | 82.8 |
+| hospital_events | 191,001 | 306.2 | 311.5 | 50.4 | 48.4 |
+| exchange_rates | 254,274 | 13.6 | 13.6 | 0.7 | 0.7 |
+| transit_ridership | 324,524 | 56.2 | 55.9 | 3.5 | 3.6 |
+| livestock | 130,310 | 9.7 | 9.7 | 2.0 | 1.9 |
+| **Total** | 132,059,405 | 9,493.9 | 9,509.8 | 1,644.6 | 1,619.0 |
 
 ### When the fit comes first
 
@@ -152,10 +154,10 @@ row can exceed the improvement over the original workspace.
 
 | Input | Bytes before | Bytes after | Saved | Save before | Save after | Load before | Load after |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| flights, normal order | 1,862,885 | 1,862,885 | 0.00% | 709.7 | 706.4 | 150.9 | 160.3 |
-| flights, fits just before predictions | 2,008,932 | 1,853,157 | 7.75% | 833.8 | 827.4 | 185.6 | 169.3 |
-| diamonds holdout, normal order | 430,671 | 430,671 | 0.00% | 104.9 | 104.8 | 11.4 | 11.4 |
-| diamonds holdout, fit before held-out table | 430,765 | 258,454 | 40.00% | 104.8 | 103.1 | 11.3 | 11.5 |
+| flights, normal order | 1,862,885 | 1,862,885 | 0.00% | 750.7 | 748.1 | 163.2 | 168.7 |
+| flights, fits just before predictions | 2,008,932 | 1,853,157 | 7.75% | 813.4 | 804.6 | 186.9 | 166.8 |
+| diamonds holdout, normal order | 430,671 | 430,671 | 0.00% | 102.8 | 103.5 | 11.5 | 11.4 |
+| diamonds holdout, fit before held-out table | 430,765 | 258,454 | 40.00% | 107.0 | 105.4 | 11.3 | 11.6 |
 
 The holdout is separate from the benchmark's `diamonds` workspace.
 It exercises polynomial contrasts for ordered factors. To reproduce
