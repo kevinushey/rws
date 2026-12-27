@@ -1451,10 +1451,6 @@ static void probe_row(Eng* g, const CodeSpec* s, i32 row, i64 r, const i32* av, 
 static void run_probe(Planner* P, CodeSpec* s, Probe* p)
 {
   Eng* g = P->g;
-  // the destination is written again with the values it has
-  i32* keep = g->D[s->dst];
-  g->D[s->dst] = NULL;
-  g->def[s->dst] = 0;
   g->probe = probe_row;
   g->probe_arg = p;
   // what its rows look up, which no model counts: a trial stops after so
@@ -1467,9 +1463,6 @@ static void run_probe(Planner* P, CodeSpec* s, Probe* p)
   if (p->mode == 0 && p->nresid > p->maxrows)
     tc_fail(P->t);
   g->probe = NULL;
-  tc_free(P->t, g->D[s->dst]);
-  g->D[s->dst] = keep;
-  g->def[s->dst] = 1;
   tc_release(P->t, mark);
 }
 static int cmp_i64(const void* a, const void* b)
@@ -1648,10 +1641,7 @@ static double trial_cost(Planner* P, const CodeSpec* base, const CtxSpec* set, i
   size_t mark = tc_mark(t);
   CodeSpec ts;
   finish_spec(P, base, set, nset, sel, selsize, &ts);
-  i32* keep = g->D[ts.dst];
   Coder rc = g->rc;
-  g->D[ts.dst] = NULL;
-  g->def[ts.dst] = 0;
   g->rc.enc = 3;
   g->rc.cost = 0;
   g->trial_rows = P->trial_rows;
@@ -1659,9 +1649,6 @@ static double trial_cost(Planner* P, const CodeSpec* base, const CtxSpec* set, i
   double cost = (double) g->rc.cost / 256;
   g->trial_rows = 0;
   g->rc = rc;
-  tc_free(t, g->D[ts.dst]);
-  g->D[ts.dst] = keep;
-  g->def[ts.dst] = 1;
   tc_release(t, mark);
   return cost;
 }
@@ -2263,6 +2250,8 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
     return NULL;
   }
   i32 NP = P->meta[part].max + 1, N1 = P->meta[a1].max + 1;
+  // the most classes that the labels of a part are put in
+  enum { KMAX = 12 };
   // too much work?
   double work = 0;
   {
@@ -2280,10 +2269,15 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
         }
       }
     }
-    for (i32 p = 0; p < NP; p++)
+    // as many classes as the labels are put in below, after the one
+    // that none of them has
+    i64 classes = 1;
+    for (i32 p = 0; p < NP; p++) {
       work += (double) nlab[p] * nrow[p];
-    // what the model itself refuses, with the most classes there can be; and the choices of a table share their steps
-    i64 classes = (i64) NP * 12 < 4096 ? (i64) NP * 12 : 4096;
+      if (nlab[p])
+        classes += clip(nlab[p] / 10, 1, KMAX);
+    }
+    // what the model itself refuses; and the choices of a table share their steps
     if (!choice_fits(V, N1, a2 >= 0 ? (i64) P->meta[a2].max + 1 : 1, NP, classes, 1) || P->choice_steps + work > CHOICE_MAX_STEPS) {
       tc_release(t, mark);
       return NULL;
@@ -2349,7 +2343,6 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   i32* lab = (i32*) tc_array(t, (size_t) V, sizeof(i32));
   i32* asg = (i32*) tc_array(t, (size_t) V, sizeof(i32));
   double* dmin = (double*) tc_array(t, (size_t) V, sizeof(double));
-  enum { KMAX = 12 };
   double* cen = (double*) tc_array(t, (size_t) KMAX * N1, sizeof(double));
   for (i32 p = 0; p < NP; p++) {
     i32 nl = 0;

@@ -62,6 +62,19 @@ table_head <- function(bytes) {
   starts[[1L]] + 10L
 }
 
+# Where the two columns of the coded table of 'bytes' say which of its
+# columns they are, after the coded bytes: the bytes that are refused as
+# columns when they name one past the last.
+column_references <- function(bytes) {
+  blocks <- written_blocks(bytes)
+  largest <- which.max(blocks$written)
+  end <- length(file_header(bytes)) + sum(blocks$written[seq_len(largest)])
+  after <- seq(end + 1L, length(bytes))
+  candidates <- after[bytes[after] %in% as.raw(0:1)]
+  outcomes <- vapply(candidates, function(at) changed_outcome(bytes, at, 2L), "")
+  candidates[outcomes == "invalid coded column"]
+}
+
 # A stream that ends with the head of a coded table of so many rows and
 # columns whose coded bytes are said to be 'size': the header of 'bytes'
 # and the start of its table, with nothing after the head.
@@ -345,23 +358,30 @@ test_that("a column that names another column of its table than its own is refus
   expect_true(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(redigest(bytes)), d))
 
-  # After the coded bytes, each column that was coded says which of them
-  # it is: here one of the integer columns, and then the strings. Those
-  # bytes are the ones that are refused as columns when they name one past
-  # the last.
-  blocks <- written_blocks(bytes)
-  largest <- which.max(blocks$written)
-  end <- length(file_header(bytes)) + sum(blocks$written[seq_len(largest)])
-  after <- seq(end + 1L, length(bytes))
-  candidates <- after[bytes[after] %in% as.raw(0:1)]
-  outcomes <- vapply(candidates, function(at) changed_outcome(bytes, at, 2L), "")
-  references <- candidates[outcomes == "invalid coded column"]
+  # here one of the integer columns, and then the strings
+  references <- column_references(bytes)
   expect_identical(bytes[references], as.raw(0:1))
 
   # integers that name the column of strings, and strings that name the
   # column that the integers took
   expect_identical(changed_outcome(bytes, references[[1L]], 1L), "invalid coded column")
   expect_identical(changed_outcome(bytes, references[[2L]], 0L), "invalid coded column")
+})
+
+test_that("a coded column is given out once", {
+  scope_table_test()
+  set.seed(93)
+  n <- min_rows
+  d <- data.frame(a = sample.int(1440L, n, TRUE) - 1L, b = sample.int(900L, n, TRUE))
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(same_values(rws_unserialize(redigest(bytes)), d))
+  references <- column_references(bytes)
+  expect_identical(bytes[references], as.raw(0:1))
+
+  # Both columns are integers, so either could be read as the other:
+  # what refuses the second is that its column is gone by then.
+  expect_identical(changed_outcome(bytes, references[[2L]], 0L), "invalid coded column")
+  expect_identical(changed_outcome(bytes, references[[1L]], 1L), "invalid coded column")
 })
 
 test_that("a column of a coded table has the flags that a writer sets and no other", {

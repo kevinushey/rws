@@ -280,7 +280,10 @@ static void code_column(Eng* g, const CodeSpec* s)
   Coder* c = &g->rc;
   size_t mark = tc_mark(t);
   i32 n = g->n;
-  i32* dst = col_new(g, s->dst);
+  // A planner's probes and trials count what the column takes and keep
+  // none of it: a column of every row would be made, and cleared, for
+  // the few thousand rows of each.
+  i32* dst = g->probe || g->trial_rows ? NULL : col_new(g, s->dst);
   const i32* active = s->active >= 0 ? col_use(g, s->active) : NULL;
   if (s->trav < 0 || s->trav >= MAXTRAV || !g->trav[s->trav])
     tc_fail(t);
@@ -311,7 +314,8 @@ static void code_column(Eng* g, const CodeSpec* s)
     // to reach them, and a planner makes many trials.
     tc_poll(t);
     if (active && active[i] != 0) {
-      dst[i] = NA;
+      if (dst)
+        dst[i] = NA;
       passed++;
       continue;
     }
@@ -352,18 +356,20 @@ static void code_column(Eng* g, const CodeSpec* s)
     i64 v = center + r;
     if (s->cyc > 0)
       v = (i64) s->vmin + wrap(v - s->vmin, s->cyc);
-    dst[i] = to_i32(v);
-    if (dst[i] == NA)
-      dst[i] = NA + 1;
+    i32 value = to_i32(v);
+    if (value == NA)
+      value = NA + 1;
+    if (dst)
+      dst[i] = value;
 
     i32 x = (i32) clip64(r, s->clip_lo, s->clip_hi) * s->scale;
     for (int k = 0; k < s->nstat; k++)
       ew_update(es[k], x, s->stat[k].rate);
     if (ce) {
-      ew_update(ce, (i32) clip64((i64) dst[i] - s->fallback, -(1 << 22), 1 << 22), s->center_rate);
-      ce->last = dst[i];
+      ew_update(ce, (i32) clip64((i64) value - s->fallback, -(1 << 22), 1 << 22), s->center_rate);
+      ce->last = value;
     }
-    glast = dst[i];
+    glast = value;
   }
   tc_scan(t, (u64) passed);
   tc_release(t, mark);

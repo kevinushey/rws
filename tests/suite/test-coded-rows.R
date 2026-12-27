@@ -101,7 +101,6 @@ coded_rows_table <- function(n) {
     x = rnorm(n),
     y = rnorm(n),
     z = round(rnorm(n), 2),
-    # a logical column takes no part in a row map
     flag = sampled(0:1, n),
     stringsAsFactors = FALSE
   )
@@ -149,7 +148,8 @@ test_that("a selection within another, and the rest of it, follow from it", {
   completed <- take(d, complete.cases(d[c("x", "y")]))
   completed$gain <- completed$x - completed$y
 
-  # by a number, by a factor, by a string, and by nothing a column tells
+  # by a number, by a factor, by a string, and by a column of two values
+  alone <- length(rws_serialize(d, "experimental"))
   splits <- list(
     completed$month %in% 1:9,
     completed$group %in% c("a", "c"),
@@ -160,9 +160,19 @@ test_that("a selection within another, and the rest of it, follow from it", {
     input <- list(d, completed, take(completed, which(keep)), take(completed, which(!keep)))
     sizes <- coded_sizes(input)
     expect_lt(length(sizes$coded), length(sizes$plain) - 4000)
-    expect_lt(length(sizes$coded) - length(rws_serialize(d, "experimental")), 2500)
+    expect_lt(length(sizes$coded) - alone, 2500)
     expect_true(same_values(rws_unserialize(sizes$coded), input))
   }
+
+  # by nothing that a column tells: a bit for each row of the selection it
+  # is taken from, once, since the rest still follows from it
+  keep <- runif(nrow(completed)) < 0.5
+  input <- list(d, completed, take(completed, which(keep)), take(completed, which(!keep)))
+  sizes <- coded_sizes(input)
+  expect_lt(length(sizes$coded), length(sizes$plain) - 4000)
+  expect_gt(length(sizes$coded) - alone, nrow(completed) / 8)
+  expect_lt(length(sizes$coded) - alone, nrow(completed) / 8 + 1000)
+  expect_true(same_values(rws_unserialize(sizes$coded), input))
 
   # the test set alone, after the training set, is what is left
   train <- take(completed, which(completed$z > 0))
