@@ -788,6 +788,18 @@ test_that("the vectors of glm() fits are read without an fma() that rounds once"
   expect_error(rws_read(fixture_path("glm")), "numbers in a form that cannot be read exactly")
 })
 
+test_that("linear predictions replay numbers, strings and factors on selected rows", {
+  header <- fixture_header(fixture_path("predictions"))
+  for (feature in c("predictions", "mapped_keys", "string_rows"))
+    expect_true(has_feature(header, feature))
+  if (!qr_roundings()[["twice"]]) {
+    expect_error(rws_read(fixture_path("predictions")), "numbers in a form that cannot be read exactly")
+    return(invisible(NULL))
+  }
+  for (out in read_fixture("predictions"))
+    expect_true(identical(out, fixture_predictions(), num.eq = FALSE, single.NA = FALSE))
+})
+
 test_that("matrix products require exact arithmetic", {
   skip_if(replays_qr())
   expect_error(rws_read(fixture_path("products")), "numbers in a form that cannot be read exactly")

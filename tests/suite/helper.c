@@ -172,11 +172,11 @@ static SEXP changing_state(SEXP env)
 }
 
 /*
- * An ALTREP integer vector of no elements that holds a vector of doubles.
- * Its Serialized_state method sets element 100 of them to the number it
- * was made with: what a package's method could do to a vector that a save
- * has yet to write, or has compared with another, and what a second one
- * could undo. Its state is a number, so a load hands nothing that it has
+ * An ALTREP integer vector of no elements that holds doubles or strings.
+ * Its Serialized_state method changes element 100, or the last element of
+ * a shorter vector. A package's method could change a vector a save has
+ * yet to write, or has compared with another, and a second one could undo
+ * the change. Its state is a number, so a load hands nothing that it has
  * read to the Unserialize method.
  */
 static R_altrep_class_t changing_when_written_class;
@@ -184,10 +184,13 @@ static R_altrep_class_t changing_when_written_class;
 static SEXP changing_when_written_serialized_state(SEXP x)
 {
   SEXP value = R_altrep_data1(x), to = R_altrep_data2(x);
+  R_xlen_t at = XLENGTH(value) < 100 ? XLENGTH(value) - 1 : 99;
+  if (at < 0)
+    Rf_error("empty vector");
   if (TYPEOF(value) == STRSXP)
-    SET_STRING_ELT(value, 99, STRING_ELT(to, 0));
+    SET_STRING_ELT(value, at, STRING_ELT(to, 0));
   else
-    REAL(value)[99] = REAL(to)[0];
+    REAL(value)[at] = REAL(to)[0];
 
   return Rf_ScalarInteger(0);
 }
@@ -209,8 +212,8 @@ static void init_changing_when_written_class(DllInfo* dll)
 
 static SEXP changing_when_written(SEXP value, SEXP to)
 {
-  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 100)
-    Rf_error("'value' must be at least 100 doubles or strings");
+  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 1)
+    Rf_error("'value' must be a nonempty double or character vector");
   if (TYPEOF(to) != TYPEOF(value) || XLENGTH(to) != 1)
     Rf_error("'to' must be an element for 'value'");
 
@@ -262,6 +265,52 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
   SEXP x = R_new_altrep(replacing_when_written_class, list, to);
   UNPROTECT(1);
   return x;
+}
+
+/*
+ * An ALTREP list of the elements of another, which counts the calls of its
+ * Length method: what a save runs of a package's code when it asks such a
+ * list how long it is. R has had these lists since 4.3.
+ */
+#if R_VERSION >= R_Version(4, 3, 0)
+static R_altrep_class_t counting_list_class;
+
+static R_xlen_t counting_list_length(SEXP x)
+{
+  INTEGER(R_altrep_data2(x))[0]++;
+  return XLENGTH(R_altrep_data1(x));
+}
+
+static SEXP counting_list_elt(SEXP x, R_xlen_t i)
+{
+  return VECTOR_ELT(R_altrep_data1(x), i);
+}
+
+static void init_counting_list_class(DllInfo* dll)
+{
+  counting_list_class = R_make_altlist_class("counting_list", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Length_method(counting_list_class, counting_list_length);
+  R_set_altlist_Elt_method(counting_list_class, counting_list_elt);
+}
+#endif
+
+/* NULL from an R that has no such lists. */
+static SEXP counting_list(SEXP list, SEXP class)
+{
+#if R_VERSION >= R_Version(4, 3, 0)
+  if (TYPEOF(list) != VECSXP || TYPEOF(class) != STRSXP)
+    Rf_error("'list' must be a list and 'class' a character vector");
+
+  SEXP calls = PROTECT(Rf_ScalarInteger(0));
+  SEXP x = PROTECT(R_new_altrep(counting_list_class, list, calls));
+  Rf_setAttrib(x, R_ClassSymbol, class);
+  UNPROTECT(2);
+
+  return x;
+#else
+  return R_NilValue;
+#endif
 }
 
 /*
@@ -531,6 +580,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_state", (DL_FUNC) &changing_state, 1 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
+  { "counting_list", (DL_FUNC) &counting_list, 2 },
   { "formatted_state", (DL_FUNC) &formatted_state, 3 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
@@ -565,4 +615,7 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_changing_when_written_class(dll);
   init_replacing_when_written_class(dll);
   init_formatted_state_class(dll);
+#if R_VERSION >= R_Version(4, 3, 0)
+  init_counting_list_class(dll);
+#endif
 }

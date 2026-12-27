@@ -500,6 +500,11 @@ typedef struct rws_source {
   size_t column; /* writer only, the index of the planned column */
 } rws_source;
 
+#define RWS_MAP_REUSE 0
+
+/* The most fits whose coefficients a writer tries predictions with. */
+#define RWS_PREDICTION_FITS 16
+
 typedef struct rws_row_map {
   uint32_t* index;
   size_t rows;
@@ -648,7 +653,8 @@ typedef enum rws_layout {
   RWS_LAYOUT_QR,
   RWS_LAYOUT_FIT,
   RWS_LAYOUT_GLM,
-  RWS_LAYOUT_PRODUCT
+  RWS_LAYOUT_PRODUCT,
+  RWS_LAYOUT_PREDICTION
 } rws_layout;
 
 /* ---- writer ---- */
@@ -798,6 +804,7 @@ typedef struct rws_compression_policy {
   bool try_string_rows;
   bool try_selections;
   bool try_products;
+  bool try_predictions;
   bool try_contexts;
   bool try_context_steps;
   bool try_column_order;
@@ -934,6 +941,7 @@ typedef struct rws_filling {
   struct rws_filling* previous;
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
   R_xlen_t written; /* writer: the elements before this one are written, if the list is written in order */
+  SEXP names; /* writer: protected column names of the table that owns the elements */
 } rws_filling;
 
 /* The blocks of the literal being laid out as rws_payload_cost() last made
@@ -1090,6 +1098,7 @@ typedef struct rws_glm {
 #define RWS_QR_LEVELS 256
 /* The most levels that contr.poly() takes. */
 #define RWS_POLY_LEVELS 95
+void rws_polynomial_contrasts(size_t n, double* out, double* space);
 typedef struct rws_model {
   /* The pass over the fit's elements that this is for. A wrapper around
      the fit that is reached from one of them has a pass of its own over the
@@ -1225,6 +1234,10 @@ typedef struct rws_writer {
   rws_fit_source* fit_kept;
   size_t fit_kept_capacity;
   size_t fit_hashed;
+  /* Copies of the named coefficients of fits, made before the first of
+     the objects is written: see rws_note_coefficients(). */
+  SEXP coefficients[RWS_PREDICTION_FITS];
+  unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */
   rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
@@ -1839,6 +1852,10 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
 SEXP rws_plain_data(SEXP x);
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
+bool rws_string_may_change(SEXP string);
+void rws_note_coefficients(rws_writer* w, SEXP fit);
+bool rws_plan_prediction(rws_writer* w, const double* data, size_t n);
+void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
@@ -2226,6 +2243,7 @@ typedef struct rws_product_shape {
 
 size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape);
 void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape);
+void rws_read_prediction(rws_reader* r, double* data, size_t n);
 
 /* What comes in place of the length of a vector coded from its contexts. */
 typedef struct rws_context_plan {

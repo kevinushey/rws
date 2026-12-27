@@ -18,6 +18,7 @@ src/rws-masks.c
 src/rws-matrix.c
 src/rws-policy.c
 src/rws-predict.c
+src/rws-predictions.c
 src/rws-product.c
 src/rws-qr.c
 src/rws-read.c

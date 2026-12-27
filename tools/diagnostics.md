@@ -20,7 +20,8 @@ Balanced mode tries [derived columns](columns.md),
 [row maps](row-maps.md) and [matrix selections](matrix-selections.md).
 Set `RWS_DERIVED=0`, `RWS_ROW_MAPS=0` and `RWS_MATRIX_SELECTIONS=0` to
 exclude them, and `RWS_PRODUCTS=1` to try
-[matrix products](matrix-products.md) as compact mode does. Set
+[matrix products](matrix-products.md) or `RWS_PREDICTIONS=1` to try
+[replayed predictions](prediction-replay.md) as compact mode does. Set
 `RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_FIT=0`, `RWS_GLM=0`,
 `RWS_TIMESTAMPS=0` and `RWS_DIGITS=0` to exclude
 [float32 values](float32.md), [QR replay](qr-replay.md) with its
