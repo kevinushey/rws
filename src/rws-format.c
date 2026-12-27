@@ -355,8 +355,8 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   b->codec = method & RWS_CODEC_MASK;
   b->histories = 0;
   if (b->codec == RWS_CODEC_MODEL || b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_LEARNED_BLOCK) {
-    b->histories = method & (RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT);
-    method &= ~(RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT);
+    b->histories = method & RWS_MODEL_HISTORIES;
+    method &= ~RWS_MODEL_HISTORIES;
   }
   b->filter = method >> 4;
   /* Only the extra entries have a dedicated method byte. */

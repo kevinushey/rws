@@ -794,23 +794,29 @@ void rws_take_coded_column(rws_reader* r, rws_coded_column* column)
 
 /* ---- blocks of the byte model ---- */
 
-/* The display lists of recorded plots and the compiled methods of
-   ggplot layers repeat across sessions. Index examples from the fixed
-   dictionary only when a block looks likely to use them. A false hit
-   costs time and can change the predictions, never the bytes decoded. */
-static unsigned plot_histories(const uint8_t* data, size_t n, unsigned used)
+/* Look for the names a fit or plot is likely to have. Wait for a
+   ggproto object before training on the structure of a plot: a mention
+   of ggplot2 alone is common in code. A false hit costs time and can
+   change the predictions, never the bytes decoded. */
+static unsigned model_histories(const uint8_t* data, size_t n, unsigned used)
 {
-  unsigned flags = 0;
-  for (size_t i = 0; i + 7 <= n && (used | flags) != (RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT); i++) {
+  unsigned flags = used;
+  for (size_t i = 0; i + 7 <= n && flags != RWS_MODEL_HISTORIES; i++) {
     if (data[i] == 'g' && memcmp(data + i, "ggplot2", 7) == 0)
       flags |= RWS_MODEL_GGPLOT;
+    if (data[i] == 'g' && memcmp(data + i, "ggproto", 7) == 0)
+      flags |= RWS_MODEL_PLOT_STRUCTURE;
     if (data[i] == 'C' && i + 10 <= n && memcmp(data + i, "C_plot_new", 10) == 0)
       flags |= RWS_MODEL_GRAPHICS;
+    if (data[i] == '(' && i + 11 <= n && memcmp(data + i, "(Intercept)", 11) == 0)
+      flags |= RWS_MODEL_LINEAR;
+    if (data[i] == 'c' && i + 12 <= n && memcmp(data + i, "coefficients", 12) == 0)
+      flags |= RWS_MODEL_LINEAR;
   }
   return flags & ~used;
 }
 
-static void add_history(rws_bc_model* model, const uint8_t* packed, size_t size, size_t n)
+static void add_history(rws_bc_model* model, const uint8_t* packed, size_t size, size_t n, bool learn)
 {
   uint8_t* bytes = malloc(n);
   if (bytes == NULL)
@@ -818,8 +824,12 @@ static void add_history(rws_bc_model* model, const uint8_t* packed, size_t size,
   rws_zstd_decoder* decoder = rws_zstd_decoder_create();
   bool ok = decoder != NULL && rws_zstd_decompress(decoder, packed, size, bytes, n);
   rws_zstd_decoder_free(decoder);
-  if (ok)
-    rws_bc_seed(model, bytes, n);
+  if (ok) {
+    if (learn)
+      rws_bc_learn(model, RWS_BC_TEXT, bytes, n);
+    else
+      rws_bc_seed(model, bytes, n);
+  }
   free(bytes);
   if (!ok)
     rws_no_memory("rws: cannot expand the byte model dictionary");
@@ -827,10 +837,14 @@ static void add_history(rws_bc_model* model, const uint8_t* packed, size_t size,
 
 void rws_seed_byte_model(rws_bc_model* model, unsigned histories)
 {
+  if (histories & RWS_MODEL_LINEAR)
+    add_history(model, linear_history, sizeof(linear_history), LINEAR_HISTORY_SIZE, false);
   if (histories & RWS_MODEL_GRAPHICS)
-    add_history(model, graphics_history, sizeof(graphics_history), GRAPHICS_HISTORY_SIZE);
+    add_history(model, graphics_history, sizeof(graphics_history), GRAPHICS_HISTORY_SIZE, false);
   if (histories & RWS_MODEL_GGPLOT)
-    add_history(model, ggplot_history, sizeof(ggplot_history), GGPLOT_HISTORY_SIZE);
+    add_history(model, ggplot_history, sizeof(ggplot_history), GGPLOT_HISTORY_SIZE, false);
+  if (histories & RWS_MODEL_PLOT_STRUCTURE)
+    add_history(model, plot_structure_history, sizeof(plot_structure_history), PLOT_STRUCTURE_HISTORY_SIZE, true);
 }
 
 /*
@@ -872,7 +886,7 @@ size_t rws_end_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* k
   *kept = w->kept_size < n;
   size_t least = *kept ? w->kept_size : n;
 
-  unsigned histories = plot_histories(data, n, w->model_histories);
+  unsigned histories = model_histories(data, n, w->model_histories);
   if (histories) {
     rws_seed_byte_model(w->byte_model, histories);
     w->model_histories |= histories;

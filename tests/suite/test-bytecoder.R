@@ -28,25 +28,30 @@ experimental_roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, "experimental"))
 }
 
-test_that("a model takes in each plot history once, only when asked", {
+test_that("a model takes in each history once, only when asked", {
   scope_byte_model_test()
   # The strings are hints to the writer. Ordinary text can have them too.
-  x <- list("C_plot_new", integer(6000L), "ggplot2", integer(6000L), "ggplot2::ggplot")
+  # Use distinct payloads to end blocks, so none is shared with another.
+  x <- list(
+    "C_plot_new", integer(6000L), "(Intercept)", double(7000L),
+    "ggplot2", raw(8000L), c("ggplot2::ggplot", "coefficients")
+  )
   bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   expect_identical(rws_unserialize(bytes), x)
   expect_identical(written_bytes(x, "experimental"), bytes)
 
-  flags <- ifelse(blocks$method %% 16L %in% 7:9, bitwAnd(blocks$method, 192L), 0L)
-  expect_identical(flags[flags != 0L], c(64L, 128L))
+  flags <- ifelse(blocks$method %% 16L %in% 7:9, bitwAnd(blocks$method, 240L), 0L)
+  expect_identical(flags[flags != 0L], c(64L, 16L, 128L))
   i <- which(flags == 128L)[[1L]]
   at <- length(file_header(bytes)) + sum(blocks$written[seq_len(i - 1L)]) + length(varints(blocks$size[i])) + 1L
   bytes[[at]] <- as.raw(blocks$method[i] + 64L)
   expect_error(rws_unserialize(redigest(bytes)), "repeated model history")
 
-  both <- rws_serialize(c("ggplot2", "C_plot_new"), "experimental")
-  expect_true(any(bitwAnd(written_blocks(both)$method, 192L) == 192L))
-  expect_identical(rws_unserialize(both), c("ggplot2", "C_plot_new"))
+  together <- c("ggplot2", "ggproto", "C_plot_new", "coefficients")
+  bytes <- rws_serialize(together, "experimental")
+  expect_true(any(bitwAnd(written_blocks(bytes)$method, 240L) == 240L))
+  expect_identical(rws_unserialize(bytes), together)
 })
 
 test_that("a recorded plot can be replayed after experimental compression", {

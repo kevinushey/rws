@@ -102,7 +102,9 @@
  * RWS_CODEC_LEARNED_BLOCK.
  * On any of those three codecs the method byte may also name histories
  * to add to the byte model before this block. Each may be used once,
- * in the order graphics then ggplot if both are used at the same block.
+ * in the order linear models, graphics, ggplot, plot structure when
+ * several are used together. The first three supply matches only. The
+ * last trains the model as if the bytes had come from a LEARNED block.
  * They are fixed bytes of the format, never objects to deserialize.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
@@ -360,8 +362,11 @@ typedef struct rws_header {
 #define RWS_CODEC_LEARNED 8
 #define RWS_CODEC_LEARNED_BLOCK 9
 #define RWS_CODEC_MASK 0x0f
+#define RWS_MODEL_LINEAR 0x10
+#define RWS_MODEL_PLOT_STRUCTURE 0x20
 #define RWS_MODEL_GRAPHICS 0x40
 #define RWS_MODEL_GGPLOT 0x80
+#define RWS_MODEL_HISTORIES (RWS_MODEL_LINEAR | RWS_MODEL_PLOT_STRUCTURE | RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT)
 
 #define RWS_FILTER_NONE 0
 #define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
