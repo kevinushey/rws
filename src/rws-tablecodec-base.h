@@ -45,8 +45,8 @@ static void tc_fail(TC* t)
 }
 // Count what a call computes, in contexts looked up and labels ranked. A
 // writer is given so much for a table, trials and all, and declines the
-// table past that; a reader is given no limit here, as the plan it reads
-// bounds what it does.
+// table past that; a reader is given so much for each value, and refuses
+// the bytes that ask for more.
 static inline void tc_work(TC* t, u64 units)
 {
   t->work += units;
@@ -514,6 +514,7 @@ static int bm_code(BM* m, Coder* c, const u64* h, const int* msel, int depth, in
 {
   if (c->enc == 2)
     return bit;
+  tc_work(c->tc, (u64) m->nctx);
   int nin = m->nin;
   for (int k = 0; k < m->nctx; k++) {
     Slot* s = &m->tab[k][h[k] >> (64 - m->bits)];
@@ -570,7 +571,6 @@ static u32 bm_tree(BM* m, Coder* c, const u64* ch, const int* msel, int nbits, u
   // the tables were made for symbols of up to nbits_max bits
   if (nbits < 0 || nbits > m->nbits_max)
     tc_fail(c->tc);
-  tc_work(c->tc, (u64) nbits * (u64) m->nctx);
   u64 h[BM_MAXC];
   u64 node = 1;
   for (int b = nbits - 1; b >= 0; b--) {

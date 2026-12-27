@@ -56,16 +56,25 @@ static bool shape_is_planned(size_t ncol, size_t nrow)
 }
 
 /*
- * What a writer may compute for a table, in the units of tc_work(), of
- * which a core does about a hundred million a second: the trials of the
- * planner, which are of 80,000 rows at most, and then the columns
- * themselves. Flights (336,776 rows, 19 columns) takes 1.3e10 in five
+ * What a reader may compute for a table, in the units of tc_work(): 4,096
+ * for each value. The plans that a planner makes have been seen to take
+ * 180 at most, and that of flights (336,776 rows, 19 columns) 100.
+ */
+static uint64_t decode_work_limit(size_t ncol, size_t nrow)
+{
+  return UINT64_C(100000000) + (uint64_t) ncol * nrow * 4096;
+}
+
+/*
+ * What a writer may compute for a table: besides what a reader may, the
+ * trials of the planner, which are of 80,000 rows at most. A core does
+ * about a hundred million units a second, and flights takes 1.3e10 in five
  * minutes; past the limit, which is half an hour or so, the table is
  * declined.
  */
 static uint64_t plan_work_limit(size_t ncol, size_t nrow)
 {
-  return UINT64_C(100000000000) + (uint64_t) ncol * nrow * 4096;
+  return UINT64_C(100000000000) + decode_work_limit(ncol, nrow);
 }
 
 static void arena_init(TC* t, const rws_tc_host* host)
@@ -195,10 +204,11 @@ static i64 column_value(const Eng* g, i32 j, i32 v)
  * bytes, which is n (32 c + 2,400) + 800 MiB, and far less for the plans a
  * planner makes: flights (336,776 rows, 19 columns) takes 382 MiB, most of
  * it the tables of its choice of labels. The time is that of at most
- * 6 c + 73 operations, each a pass over the rows that codes at most 32
- * bits a row from 28 contexts. Besides, the choices of labels look at no
- * more than CHOICE_MAX_STEPS labels in all, and the order of the rows
- * moves a row past no more than 64 others on average.
+ * 6 c + 73 operations, each a pass over the rows, which among them look
+ * up no more contexts and rank no more labels than decode_work_limit()
+ * allows: some twenty times what a planner asks for. Besides, the choices
+ * of labels look at no more than CHOICE_MAX_STEPS labels in all, and the
+ * order of the rows moves a row past no more than 64 others on average.
  */
 static bool decode_table(
   const rws_tc_host* host,
@@ -215,6 +225,7 @@ static bool decode_table(
 
   TC arena;
   arena_init(&arena, host);
+  arena.work_limit = decode_work_limit(ncol, nrow);
   if (setjmp(arena.jb)) {
     tc_done(&arena);
     return false;
