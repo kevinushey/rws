@@ -449,7 +449,9 @@ test_that("a class that is ALTREP is not looked at to find a factor", {
   expect_true(is_altrep(attributes(fit$model$size)$class))
   expect_null(altrep_data2(classes))
   for (mode in c("balanced", "compact")) {
-    bytes <- rws_serialize(fit, mode)
+    # any wrapper, such as one of a package that another test has loaded, has
+    # the writer read every class: see test-wrappers.R (#707)
+    bytes <- rws_serialize(fit, mode, wrap = FALSE)
     expect_null(altrep_data2(classes))
     expect_false(has_feature(bytes, "qr_lookups"))
   }
