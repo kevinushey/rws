@@ -43,6 +43,8 @@ void rws_set_policy(rws_writer* w, rws_compression mode)
     w->index_policy.try_patches = w->policy.try_patches;
     w->index_policy.try_dominant = w->policy.try_dominant;
     w->index_policy.try_delta = w->policy.try_delta;
+    /* not with the switch at 1 either, which is for balanced mode */
+    w->index_policy.try_bins = false;
     w->index_policy.plain_frames = RWS_SAMPLE;
   }
 }
@@ -105,6 +107,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_patches = try_method(mode, "RWS_PATCHES");
   policy.try_dominant = mode == RWS_COMPACT && enabled("RWS_DOMINANT");
   policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");
+  policy.try_bins = try_method(mode, "RWS_BINS");
   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
   policy.try_adjacent = mode == RWS_COMPACT && policy.try_records && enabled("RWS_ADJACENT");

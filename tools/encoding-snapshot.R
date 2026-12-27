@@ -38,6 +38,8 @@ labels <- c(
   counts = "0 to 15 with 400 large outliers",
   dominant = "95% zeros with scattered random doubles",
   runs = "10,000 measurements repeated 5 to 20 times each",
+  heights = "heights in millimeters around their average",
+  drift = "a reading that drifts by small steps",
   masked = "10 double vectors sharing NAs",
   masked_logical = "10 logical vectors sharing NAs",
   linear = "width close to length",

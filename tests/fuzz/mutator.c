@@ -220,6 +220,10 @@ static bool parse_block(const uint8_t* data, size_t size, size_t pos, block* b)
     if (b->layout == ZSTD_ONLY)
       return false;
     break;
+  case RWS_CODEC_BINS:
+    if (b->layout != PACKED)
+      return false;
+    /* fall through */
   case RWS_CODEC_ZSTD:
   case RWS_CODEC_RECORDS:
   case RWS_CODEC_HEX:
@@ -292,7 +296,9 @@ static bool holds_blocks(const uint8_t* data, const block* b, size_t* first)
 
 /* Whether rewrite_block() has a way to rewrite the block, which is not
    one that holds others. No reader takes a compressed block of a sized
-   filter, and elements packed in no bits store nothing to mutate. */
+   filter, and elements packed in no bits store nothing to mutate. Bins
+   are bytes of their own, as rws_decode_bins() in src/rws-bins.c reads
+   them. */
 static bool can_rewrite(const block* b)
 {
   switch (b->codec) {
@@ -303,6 +309,7 @@ static bool can_rewrite(const block* b)
   case RWS_CODEC_HEX:
   case RWS_CODEC_STRING_PLANES:
   case RWS_CODEC_PREFIX:
+  case RWS_CODEC_BINS:
     return true;
   default:
     return false;
@@ -580,8 +587,8 @@ static size_t rewrite_whole(const uint8_t* data, const block* b, uint64_t* rando
 }
 
 /*
- * What a filter stored, or a hex or string-planes codec: if it ends with
- * frames, mutate what they decode to and put one frame in their place.
+ * What a filter stored, or a hex, string-planes or bins codec: if it ends
+ * with frames, mutate what they decode to and put one frame in their place.
  * One time in four, and whenever there are no frames, mutate the bytes
  * that are not compressed instead. Neither changes a length that the
  * block's own header gives.
@@ -594,7 +601,8 @@ static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* rand
   size_t n = 0;
   bool framed = stores_frames(b) && find_frames(stored, length, &at, &n);
 
-  size_t plain = framed ? at : b->codec == RWS_CODEC_STORED ? length : 0;
+  bool whole = b->codec == RWS_CODEC_STORED || b->codec == RWS_CODEC_BINS;
+  size_t plain = framed ? at : whole ? length : 0;
   if (plain != 0 && (!framed || next_random(random) % 4 == 0)) {
     size_t h = b->data - b->start;
     memcpy(rewritten, data + b->start, h + length);

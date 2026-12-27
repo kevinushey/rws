@@ -45,7 +45,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
 # method. The header alone cannot tell us which of a family's methods we
 # decoded.
 test_that("version 1 fixtures cover every block codec, filter and payload method", {
-  methods <- predictions <- columns <- float32 <- integer()
+  methods <- predictions <- columns <- float32 <- bins <- integer()
   for (file in list.files(fixture_dir, pattern = "[.]rws$", full.names = TRUE)) {
     bytes <- readBin(file, "raw", file.size(file))
     if (!has_feature(bytes, "blocks"))
@@ -57,8 +57,10 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
     predictions <- c(predictions, payload_methods("predict"))
     columns <- c(columns, payload_methods("column"))
     float32 <- c(float32, payload_methods("float32"))
+    binned <- blocks$filter == "pack" & blocks$method %% 16L == 7L
+    bins <- c(bins, as.integer(bytes[blocks$payload[binned]]))
   }
-  expect_setequal(methods %% 16L, 0:6)  # Codecs, including the extended filter escape
+  expect_setequal(methods %% 16L, 0:7)  # Codecs, including the extended filter escape
   expect_setequal(methods %/% 16L, 0:15)
   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
   expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
@@ -66,6 +68,15 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   expect_setequal(columns %% 16L, 0:13)  # Column transforms 0..3 and derived columns 4..13
   expect_setequal(columns %/% 16L, 0:3)
   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
+  expect_setequal(bins, 0:1)        # Codes and their differences
+  expect_true(all(c(0x37L, 0x47L) %in% methods)) # Bins of integers and of doubles
+})
+
+test_that("bins retain every bit at both widths", {
+  expect_true(has_feature(fixture_header(fixture_path("bins")), "bins"))
+  expected <- lapply(fixture_bins(), writeBin, raw())
+  for (out in read_fixture("bins"))
+    expect_identical(lapply(out, writeBin, raw()), expected)
 })
 
 test_that("numeric runs retain every bit at both widths", {

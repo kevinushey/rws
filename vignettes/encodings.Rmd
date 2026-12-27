@@ -80,6 +80,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Patches | — | opt-in | yes | `RWS_PATCHES` | 16 |
 | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
 | Numeric runs | — | — | sampled | `RWS_RLE` | 48 |
+| Bins | — | opt-in | sampled | `RWS_BINS` | 62 |
 | **Columns** | | | | | |
 | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
 | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
@@ -366,6 +367,29 @@ example, needs just four bits for its length after subtracting five.
 Runs start over at each block boundary. Both streams and their headers
 have to beat the other encodings, including unshuffled Zstandard.
 Set `RWS_RLE=0` to skip the trial.
+
+**Bins** code the numbers that a block packs, or the differences
+between successive ones, where they crowd part of their range.
+Compact mode samples 512 of them in every block that can be packed.
+If the sample suggests a saving, the writer sorts 4,096 of them,
+divides them into up to 127 ranges of about as many each, and joins
+neighbouring ranges wherever one bin costs fewer bits than two. A
+block has at most 256 bins. Each number is stored as its bin, coded
+with a tabled asymmetric numeral system in four interleaved streams,
+and its distance from the lowest number of the bin in whole bits.
+Differences are sampled only if adjacent numbers are closer to each
+other than numbers half a block apart.
+
+Bins come last, and have to save a quarter of a bit per element over
+the best of the other encodings. A reader spends about as long on an
+element in bins whatever they save, and a block that Zstandard reads
+as one long run decodes far faster. Counts below 256 seldom qualify,
+since Zstandard codes the one byte that holds them about as well.
+Measurements, prices and counts with a long tail often do, and so do
+values over a range that is no power of two
+([bins.md](https://github.com/kevinushey/rws/blob/main/tools/bins.md)).
+Set `RWS_BINS=0` to skip the trial, or `RWS_BINS=1` to try it in
+balanced mode.
 
 ### Columns
 
@@ -749,6 +773,7 @@ which we haven't found a paper to cite.
 | Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Dominant values | Frequency encoding in BtrBlocks (Kuschewski et al. 2023) |
 | Numeric runs | Cascaded run-length encoding in BtrBlocks (Kuschewski et al. 2023) |
+| Bins | Binning and the delta encodings of Pcodec (Loncaric et al. 2025); tabled asymmetric numeral systems (Duda 2013), with the state table of Zstandard's FSE (Collet and Kucherawy 2021) |
 | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
 | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
 | Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |
@@ -840,6 +865,9 @@ encodings themselves:
 - Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W. (1979).
   *LINPACK users' guide*. Society for Industrial and Applied Mathematics.
   <https://doi.org/10.1137/1.9781611971811>
+- Duda, J. (2013). Asymmetric numeral systems: Entropy coding combining
+  speed of Huffman coding with compression rate of arithmetic coding.
+  <https://arxiv.org/abs/1311.2540>
 - Fenwick, P. M. (1994). A new data structure for cumulative frequency
   tables. *Software: Practice and Experience* 24(3), 327–336.
   <https://doi.org/10.1002/spe.4380240306>

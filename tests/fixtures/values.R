@@ -815,6 +815,24 @@ fixture_dominant <- function() {
   list(integers, doubles)
 }
 
+# Numbers that crowd part of their range, which compact mode codes in bins:
+# integers around a mean with missing ones among them, hundredths around
+# another with three special doubles, and walks of integers and of
+# hundredths that take small steps but for one in ten, whose differences
+# are coded. None is a whole number of fours long.
+fixture_bins <- function() {
+  n <- 8195L
+  keys <- fixture_keys(2L * n)
+  first <- keys[seq_len(n)]
+  second <- keys[n + seq_len(n)]
+  crowd <- function(a, b, c) a %% 1024L + b %% 1024L + c %% 1024L
+  integers <- replace(crowd(first, second, rev(first)), seq(11L, n, 997L), NA_integer_)
+  doubles <- crowd(rev(second), first %/% 97L, second %/% 89L) / 100
+  doubles[c(5L, 600L, 7000L)] <- c(fixture_negative_zero, NA_real_, fixture_nan)
+  step <- function(k) ifelse(k %% 10L == 0L, k %/% 3L - 17000L, k %% 17L - 8L)
+  list(integers, doubles, cumsum(step(first))[-1L], cumsum(step(second))[-(1:2)] / 100)
+}
+
 fixture_runs <- function() {
   keys <- fixture_keys(128L)
   values <- c(0, fixture_negative_zero, fixture_nan, NA_real_, keys * pi)

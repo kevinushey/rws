@@ -104,7 +104,8 @@ enum { OUTSIDE = -1, LEAF = -1, SHORTEST = 0 };
  * own. What the block itself would decode to is 'decoded', which nothing
  * here decodes it to. Packed elements and a delta filter's bytes end with
  * no frames, so a frame at the end of those is not one to rewrite; packed
- * elements are stored without a byte count, in 'head' bytes in all.
+ * elements are stored without a byte count, in 'head' bytes in all, and
+ * their codes in bins with one.
  */
 typedef struct spec {
   uint8_t method;
@@ -180,6 +181,9 @@ static const spec specs[] = {
      and what a delta filter stored, which does too. */
   { METHOD(RWS_FILTER_PACK4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 4096 / 4 * PACKED_BITS / 8, 1, 4096 },
   { METHOD(RWS_FILTER_DELTA4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 40, 1, 4096 },
+  /* The codes of as many elements in bins, in fewer bytes than they pack
+     into, which end like a frame as well. */
+  { METHOD(RWS_FILTER_PACK4, RWS_CODEC_BINS), 512, OUTSIDE, LEAF, 0, 300, 1, 4096 },
 };
 
 enum { BLOCKS = sizeof(specs) / sizeof(specs[0]) };
@@ -211,6 +215,11 @@ static bool is_prefixed(int b)
 static bool is_packed(int b)
 {
   return specs[b].method >> 4 == RWS_FILTER_PACK4;
+}
+
+static bool is_binned(int b)
+{
+  return is_packed(b) && (specs[b].method & RWS_CODEC_MASK) == RWS_CODEC_BINS;
 }
 
 /* Whether the block's bytes are all mutated where they are. */
@@ -289,9 +298,9 @@ static size_t write_leaf(uint8_t* out, int b)
     if (is_packed(b)) {
       out[n++] = PACKED_BITS;
       n += put_varint(out + n, 0);
-    } else {
-      n += put_varint(out + n, m);
     }
+    if (!is_packed(b) || is_binned(b))
+      n += put_varint(out + n, m);
     memcpy(out + n, encoded, m);
     return n + m;
   }
@@ -441,8 +450,11 @@ static size_t decode_block(
     if (size != s->decoded || *method != s->method || out[pos] != PACKED_BITS || out[pos + 1] != 0)
       return 0;
 
-    *own = out + pos + 2;
-    return pos + 2 + s->head;
+    pos += 2;
+    if (is_binned(b) && get_varint(out, &pos) != s->head)
+      return 0;
+    *own = out + pos;
+    return pos + s->head;
   }
 
   if (s->head != 0) {

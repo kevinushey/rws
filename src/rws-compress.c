@@ -36,6 +36,7 @@ typedef struct block_search {
   rws_packing alternative;
   bool have_alternative;
   bool grid_patches;
+  const rws_packing* bins_plan; /* whose codes try_bins() is to take, or NULL */
 } block_search;
 
 static size_t best_size(const block_search* search)
@@ -1817,6 +1818,72 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
   return runs;
 }
 
+/* What bins have to save over the best of a block, in elements to a byte:
+   a quarter of a bit for each element. A reader takes about as long over
+   an element in bins whatever they save. */
+#define BINS_MIN_GAIN 32
+
+/* Whether the block is one that bins are tried on: try_bins() then comes
+   last, and has to be left the codes of a plan. */
+static bool bins_wanted(const block_search* search)
+{
+  return search->writer->policy.try_bins && rws_is_element_width(search->width) && search->n >= RWS_FILTER_MIN_SIZE;
+}
+
+/* Keep 'plan' for try_bins(). The codes of doubles need what the plan left
+   of each in 'wholes', which later trials write over, so they are taken
+   now. Those of integers are made when they are needed. */
+static void plan_bins(block_search* search, const rws_packing* plan, const int64_t* wholes)
+{
+  if (!bins_wanted(search) || plan->bits == 0)
+    return;
+
+  search->bins_plan = plan;
+  if (search->width == 8) {
+    uint32_t* codes = rws_bins_codes(&search->writer->workspace);
+    rws_plan_codes(search->data, search->n, 8, plan, wholes, codes);
+  }
+}
+
+/*
+ * Code the codes of a packing plan in bins rather than pack them: see
+ * rws-bins.c. The bins have to come to less than the packed bits, which is
+ * what the block's header says they stand in for. Returns whether they are
+ * now the block's best.
+ */
+static bool try_bins(block_search* search)
+{
+  rws_writer* w = search->writer;
+  rws_block_workspace* space = &w->workspace;
+  const rws_packing* plan = search->bins_plan;
+  size_t n = search->n;
+  unsigned width = search->width;
+  size_t count = n / width;
+  size_t gain = count / BINS_MIN_GAIN;
+  if (plan == NULL || best_size(search) <= gain)
+    return false;
+
+  size_t packed = rws_packed_size(count, plan->bits);
+  size_t budget = best_size(search) - gain < packed ? best_size(search) - gain : packed;
+  uint32_t highest = plan->bits >= 32 ? UINT32_MAX : (UINT32_C(1) << plan->bits) - 1;
+  if (width == 4)
+    rws_plan_codes(search->data, n, 4, plan, NULL, rws_bins_codes(space));
+  uint8_t* dest = spare_block(space, &search->best);
+  size_t size = rws_encode_bins(space, count, highest, budget, dest);
+  rws_encoding candidate = { dest, size, RWS_CODEC_BINS, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
+  if (size == 0 || block_size(n, &candidate, plan) + gain > best_size(search)) {
+    if (search->stats != NULL)
+      search->stats->values[RWS_STAT_bins_skipped]++;
+    return false;
+  }
+
+  choose_block(search, candidate, plan);
+  search->plan = plan;
+  if (search->trial != NULL)
+    *search->trial = (block_trial) { 0 };
+  return true;
+}
+
 static void try_alternative_packing(block_search* search)
 {
   rws_writer* w = search->writer;
@@ -1885,6 +1952,11 @@ static void try_alternative_packing(block_search* search)
     if (trial != NULL)
       *trial = (block_trial) { 0 };
   }
+
+  /* The bins of the original plan have room for its outliers. A block
+     that has no plan but this one gets bins of it. */
+  if (search->bins_plan == NULL)
+    plan_bins(search, alternative, space->wholes);
 }
 
 static void try_local_filters(block_search* search)
@@ -2352,6 +2424,10 @@ static size_t process_block(
     .plan = plan
   };
   bool runs = try_ordinary_block(&search, eligible, text);
+
+  /* The plan's whole numbers are still where it left them. */
+  if (plan != NULL)
+    plan_bins(&search, plan, space->wholes);
   if (width == 8)
     try_alternative_packing(&search);
 
@@ -2379,6 +2455,12 @@ static size_t process_block(
     if (size && block_size(n, &group, NULL) + group_gain <= before_group)
       consider_filter(&search, dest, size, filter, NULL);
   }
+
+  /* Bins are held against the best of everything above, which a reader
+     decodes faster. A context sample is screened against the blocks
+     without them, as without the trials before them. */
+  size_t before_bins = best_size(&search);
+  try_bins(&search);
 
   /* Recycled tables come last. What they are tried against is then what
      the block takes without them, the trials above choose and remember
@@ -2448,7 +2530,7 @@ static size_t process_block(
     rws_sample_savings* savings = w->prediction.sample_savings;
     if (savings && best_size(&search) == ordinary) {
       savings->bytes += before_sample - ordinary;
-      if (ordinary < before_group)
+      if (before_bins < before_group)
         savings->group_lookup = true;
     }
     if (recording)

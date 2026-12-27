@@ -1,5 +1,6 @@
 test_that("adjacent prices use their differences in cents", {
-  scope_envvars(compression_switches)
+  # Without the differences, bins of them take less in compact mode.
+  scope_envvars(compression_switches, RWS_BINS = "0")
   if (!packs_decimals())
     return()
   set.seed(549)

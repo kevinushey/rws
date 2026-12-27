@@ -221,6 +221,13 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
           for (size_t i = j; i < b->size; i += stride)
             dest[i] = r->work[at++];
       }
+    } else if (b->codec == RWS_CODEC_BINS) {
+      /* The codes are read from the work area, which has the slack that
+         reading them takes, and are turned into elements below. */
+      memcpy(r->work, r->raw_cur, b->stored_size);
+      memset(r->work + b->stored_size, 0, RWS_PACK_SLACK);
+      rws_decode_bins(r->work, b->stored_size, b->size / rws_filter_width(b->filter), r->codes);
+      ok = true;
     } else if (b->codec == RWS_CODEC_PREFIX) {
       uint32_t length;
       if (b->stored_size <= sizeof(length))
@@ -314,6 +321,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_PACK4:
   case RWS_FILTER_PACK8:
+    if (b->codec == RWS_CODEC_BINS) {
+      rws_restore_codes(r->codes, b->size, rws_filter_width(b->filter), &b->packing, dest);
+      break;
+    }
     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
     rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
     break;

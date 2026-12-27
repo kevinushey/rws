@@ -1,4 +1,5 @@
 src/rws-api.c
+src/rws-bins.c
 src/rws-columns.c
 src/rws-compat.c
 src/rws-compress.c

@@ -77,7 +77,8 @@ test_that("only columns of a table of enough rows are coded", {
 })
 
 test_that("a long numeric column is coded with up to three quarters as many values as rows", {
-  scope_envvars(compression_switches)
+  # bins take less than the coded integers
+  scope_envvars(compression_switches, RWS_BINS = "0")
   set.seed(651)
   rows <- 16384L
   stop <- sample.int(2000L, rows, TRUE)

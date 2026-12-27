@@ -339,7 +339,10 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
-  X(rle_blocks)
+  X(rle_blocks) \
+  X(bins_bytes) \
+  X(bins_blocks) \
+  X(bins_skipped)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -400,6 +403,24 @@ void rws_unpack(
   unsigned width,
   const rws_packing* packing,
   uint32_t* restrict codes,
+  uint8_t* restrict dest
+);
+
+/* The two halves of packing that are not about bits: the code of each of
+   'n' bytes of elements as planned, and the elements of those codes. */
+void rws_plan_codes(
+  const void* data,
+  size_t n,
+  unsigned width,
+  const rws_packing* packing,
+  const int64_t* wholes,
+  uint32_t* codes
+);
+void rws_restore_codes(
+  const uint32_t* restrict codes,
+  size_t n,
+  unsigned width,
+  const rws_packing* packing,
   uint8_t* restrict dest
 );
 
@@ -777,6 +798,7 @@ typedef struct rws_compression_policy {
   bool try_patches;
   bool try_dominant;
   bool try_rle;
+  bool try_bins;
   bool try_grid;
   bool try_hex;
   bool try_string_planes;
@@ -847,6 +869,7 @@ typedef struct rws_block_workspace {
   int64_t* wholes;  /* for rws_pack_plan() */
   rws_zstd_encoder* encoder;
   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
+  struct rws_bins* bins; /* for rws_encode_bins(), allocated on demand */
   rws_decimals decimals;
 } rws_block_workspace;
 
@@ -2289,6 +2312,13 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 
 
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
+
+/* Packed codes in entropy-coded bins: see rws-bins.c. */
+typedef struct rws_bins rws_bins;
+uint32_t* rws_bins_codes(rws_block_workspace* space);
+size_t rws_encode_bins(rws_block_workspace* space, size_t count, uint32_t highest, size_t budget, uint8_t* dest);
+void rws_decode_bins(const uint8_t* data, size_t bytes, size_t count, uint32_t* codes);
+void rws_free_bins(rws_bins* bins);
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 size_t rws_encode_float32(
   rws_block_workspace* w,

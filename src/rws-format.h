@@ -81,6 +81,11 @@
  * command frame as two uint32_t values, then 16 bytes per key. Commands
  * 0..3 give dashes in bit 0 and uppercase in bit 1. A larger command
  * copies that value minus three literal bytes from the frame.
+ * RWS_CODEC_BINS stores the codes of a packing filter, in place of the
+ * bits they pack into: each as one of a few ranges of codes, which is
+ * entropy coded, and its place in that range. See rws-bins.c. The stored
+ * size is smaller than that of the packed bits, and an element has at
+ * least one bit.
  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
  * a frame using that many bytes from the end of the preceding unfiltered
  * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
@@ -281,6 +286,8 @@ typedef struct rws_header {
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 /* Double columns replayed from earlier columns and named coefficients. */
 #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
+/* Packed codes in entropy-coded bins. */
+#define RWS_VERSION_BINS RWS_FEATURE(62)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -299,7 +306,8 @@ typedef struct rws_header {
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
+  RWS_VERSION_BINS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -320,8 +328,9 @@ typedef struct rws_header {
  * Block methods
  * -------------
  * The low nibble selects a codec. Only STORED and ZSTD can be combined
- * with ordinary filters. EXTENSION uses the high nibble to number the
- * filters past the first sixteen.
+ * with ordinary filters, and BINS with the two packing filters alone.
+ * EXTENSION uses the high nibble to number the filters past the first
+ * sixteen.
  */
 #define RWS_CODEC_STORED 0
 #define RWS_CODEC_ZSTD 1
@@ -330,6 +339,7 @@ typedef struct rws_header {
 #define RWS_CODEC_RECORDS 4
 #define RWS_CODEC_STRING_PLANES 5
 #define RWS_CODEC_HEX 6
+#define RWS_CODEC_BINS 7
 #define RWS_CODEC_MASK 0x0f
 
 #define RWS_FILTER_NONE 0
