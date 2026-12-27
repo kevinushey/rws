@@ -26,8 +26,15 @@ issue.
 
 ## Installation
 
-`rws` is not yet on CRAN. Install `rws` with your favourite R package
-installer.
+`rws` is not yet on CRAN. Install `rws` from
+[R-universe](https://kevinushey.r-universe.dev/rws), which provides
+pre-built binaries for Windows and macOS.
+
+``` r
+install.packages("rws", repos = "https://kevinushey.r-universe.dev")
+```
+
+Alternatively, install `rws` from source, using its GitHub repository.
 
 ``` r
 # using pak
