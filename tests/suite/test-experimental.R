@@ -252,6 +252,38 @@ test_that("what columns take apart counts the columns of strings between a colum
   expect_true(same_values(rws_unserialize(apart), d))
 })
 
+test_that("what columns take apart leaves out the columns between them that are written as references", {
+  scope_experimental_test(RWS_BYTE_MODEL = "0")
+  n <- 4096L
+  # Between a column and the same numbers moved, one column eighteen times
+  # over: the same vector, which is written once and named after that, and
+  # then copies of it, which refer to the bytes of the first. Neither
+  # stands between the two columns as a column of its own would.
+  for (copies in c(FALSE, TRUE)) {
+    set.seed(67)
+    d <- list(first = sample.int(2^30, n, TRUE))
+    again <- sample.int(9L, n, TRUE)
+    for (j in 1:18)
+      d[[sprintf("r%02d", j)]] <- if (copies) again + 0L else again
+    d$moved <- d$first + 7L
+    # columns that are worth a plan, and take less coded than apart
+    d$planned <- sample.int(1440L, n, TRUE)
+    d$late <- sample.int(300L, n, TRUE)
+    d$actual <- (d$planned + d$late) %% 1440L
+    d <- as.data.frame(d)
+
+    Sys.setenv(RWS_TABLES = "0")
+    apart <- rws_serialize(d, "experimental")
+    Sys.setenv(RWS_TABLES = "1")
+    expect_gt(length(rws_serialize(d, "experimental")), length(apart) + 4096L)
+
+    Sys.unsetenv("RWS_TABLES")
+    expect_identical(rws_serialize(d, "experimental"), apart)
+    expect_identical(table_trials(d), c(tables = 0, table_columns = 0))
+    expect_true(same_values(rws_unserialize(apart), d))
+  }
+})
+
 test_that("planning a table asks no ALTREP vector of a package how long it is", {
   scope_experimental_test(RWS_BYTE_MODEL = "0")
   set.seed(64)

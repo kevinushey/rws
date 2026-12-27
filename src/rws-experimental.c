@@ -377,7 +377,8 @@ static size_t ordinary_cost(
   for (R_xlen_t i = 0; known && i < end; i++) {
     SEXP x = items[i];
     if (x != plan->columns[j].vector) {
-      if (numbers_of_table(w, x, plan->rows))
+      /* an object that the writer has already is not written again */
+      if (numbers_of_table(w, x, plan->rows) && !rws_column_is_shared(w, items, (unsigned) i, x))
         literals[count++] = literal_of(x, plan->rows, false);
       continue;
     }

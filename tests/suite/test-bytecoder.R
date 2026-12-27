@@ -57,7 +57,8 @@ test_that("a model takes in each history once, only when asked", {
   # Use distinct payloads to end blocks, so none is shared with another.
   x <- list(
     "C_plot_new", integer(6000L), "(Intercept)", double(7000L),
-    "ggplot2", raw(8000L), c("ggplot2::ggplot", "coefficients")
+    "ggplot2", logical(9000L), "ggproto", raw(8000L),
+    c("ggplot2::ggplot", "coefficients")
   )
   bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
@@ -65,7 +66,7 @@ test_that("a model takes in each history once, only when asked", {
   expect_identical(written_bytes(x, "experimental"), bytes)
 
   flags <- ifelse(blocks$method %% 16L %in% 7:9, bitwAnd(blocks$method, 240L), 0L)
-  expect_identical(flags[flags != 0L], c(64L, 16L, 128L))
+  expect_identical(flags[flags != 0L], c(64L, 16L, 128L, 32L))
 
   # Each history changes what the model makes of the blocks after it: a
   # reader that is not told to take one in reads something else. Were a

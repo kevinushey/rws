@@ -67,6 +67,26 @@ table_head <- function(bytes) {
   starts[[1L]] + 10L
 }
 
+# The stream of a list without attributes that has the coded table of
+# 'bytes', two columns of numbers of 'n' rows: the head of the table, its
+# coded bytes, and then 'elements', which are the length of the list and
+# what it holds.
+coded_list_stream <- function(bytes, n, elements) {
+  blocks <- written_blocks(bytes)
+  largest <- which.max(blocks$written)
+  end <- length(file_header(bytes)) + sum(blocks$written[seq_len(largest)])
+  coded <- bytes[seq(blocks$payload[[largest]], end)]
+  data <- c(
+    as.raw(17L), table_marker, varints(n), as.raw(c(2, 0, 0, 0, 0)), varints(length(coded)), coded,
+    elements, as.raw(31L)
+  )
+  with_digest(c(file_header(bytes), varints(length(data)), as.raw(0), data))
+}
+
+# A vector of integers that is a column of a coded table: the marker
+# stands where its length would, and then which column it is.
+coded_integers <- function(index) c(as.raw(12L), table_marker, as.raw(index))
+
 # Where the two columns of the coded table of 'bytes' say which of its
 # columns they are, after the coded bytes: the bytes that are refused as
 # columns when they name one past the last.
@@ -450,6 +470,24 @@ test_that("a column that names another column of its table than its own is refus
   # column that the integers took
   expect_identical(changed_outcome(bytes, references[[1L]], 1L), "invalid coded column")
   expect_identical(changed_outcome(bytes, references[[2L]], 0L), "invalid coded column")
+})
+
+test_that("a coded column is given to the list that the table is of, and to no list inside it", {
+  scope_table_test()
+  set.seed(94)
+  n <- min_rows
+  d <- data.frame(a = sample.int(40L, n, TRUE), b = sample.int(1440L, n, TRUE))
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+
+  # the two columns as the elements of the list, and then the second
+  # inside a list of its own
+  first <- coded_integers(0L)
+  second <- coded_integers(1L)
+  stream <- coded_list_stream(bytes, n, c(as.raw(2L), first, second))
+  expect_true(same_values(rws_unserialize(stream), unname(as.list(d))))
+  stream <- coded_list_stream(bytes, n, c(as.raw(2L), first, as.raw(c(17L, 1L)), second))
+  expect_identical(read_outcome(stream), "unexpected coded column")
 })
 
 test_that("a coded column is given out once", {

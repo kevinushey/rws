@@ -2976,10 +2976,11 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
 
 static uint8_t vector_kind(SEXPTYPE type);
 
-/* Only check the column that a move aims to compress, after its cheap
-   screen. A reference to the object, its backing data or an equal
-   payload needs no predictor. Other columns may still benefit. */
-bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
+/* Whether the writer has the object 'x' or its backing data already,
+   among what it wrote or in the 'prefix' elements of 'items' before it.
+   Such a column goes out as the name of that object, and no history
+   hears of it. */
+bool rws_column_is_shared(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
 {
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) ||
@@ -2996,6 +2997,16 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   for (unsigned j = 0; j < prefix; j++)
     if (rws_plain_elements(w, items[j]) == elements)
       return true;
+  return false;
+}
+
+/* Only check the column that a move aims to compress, after its cheap
+   screen. A reference to the object, its backing data or an equal
+   payload needs no predictor. Other columns may still benefit. */
+bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
+{
+  if (rws_column_is_shared(w, items, prefix, x))
+    return true;
 
   const rws_payloads* cache = &w->histories.payloads;
   if (!cache->count || TYPEOF(x) == STRSXP)
@@ -3003,7 +3014,8 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   uint8_t kind = vector_kind(TYPEOF(x));
   size_t size = (size_t) XLENGTH(x) * payload_width(kind);
   uint64_t hash;
-  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(elements), size, &hash) >= 0;
+  const void* data = DATAPTR_RO(rws_plain_elements(w, x));
+  return rws_tracks_payload(cache, size) && find_payload(cache, kind, data, size, &hash) >= 0;
 }
 
 /* ---- fits ---- */
@@ -3618,6 +3630,8 @@ void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned coun
   w->aside = w->histories;
   w->histories = (rws_histories) {
     .borrow = w->aside.borrow,
+    .payloads.enabled = w->aside.payloads.enabled,
+    .payloads.sampled = w->aside.payloads.sampled,
     .lookup.sampled = w->aside.lookup.sampled,
     .context_keys = w->aside.context_keys,
     .predict = w->aside.predict,
@@ -3636,13 +3650,23 @@ void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned coun
       sizes[i] = 0;
     }
 
-    /* as the writer does after each: the indices of a dictionary are no
-       column that a later one is derived from, and take no place among
-       those that are */
+    /* As the writer does after each. The indices of a dictionary are no
+       column that a later one is derived from, and neither is a vector
+       with the bytes of an earlier one, of this table or from before it,
+       which goes out as a reference to that one: they take no place
+       among the columns that are. */
+    size_t bytes = l->n * l->width;
+    uint64_t hash = 0;
+    bool repeats = !l->indices && rws_tracks_payload(&w->histories.payloads, bytes) &&
+      (find_payload(&w->histories.payloads, l->kind, l->data, bytes, &hash) >= 0 ||
+       find_payload(&w->aside.payloads, l->kind, l->data, bytes, &hash) >= 0);
     if (l->indices) {
       rws_remember_dictionary_indices(&w->histories, l->data, l->n, 0, l->n);
+    } else if (repeats) {
+      rws_remember_reference(&w->histories, l->kind, l->data, bytes);
+      rws_remember_context(&w->histories, l->kind, l->data, l->n);
     } else {
-      rws_remember_literal(&w->histories, l->kind, l->data, l->n * l->width, 0, 0, NULL);
+      rws_remember_literal(&w->histories, l->kind, l->data, bytes, hash, 0, NULL);
       rws_remember_context(&w->histories, l->kind, l->data, l->n);
     }
   }
