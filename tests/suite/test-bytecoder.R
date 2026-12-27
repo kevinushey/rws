@@ -6,6 +6,11 @@ scope_byte_model_test <- function(frame = parent.frame()) {
   scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0", frame = frame)
 }
 
+# 'n' strings of text that are nearly all different.
+phrases <- function(n) {
+  paste0(sample(state.name, n, TRUE), " in ", sample(month.name, n, TRUE), ", ", sample(letters, n, TRUE), sample(LETTERS, n, TRUE))
+}
+
 # Which blocks the model coded, which it only took in, and which are the
 # headers of blocks that it took in.
 modelled <- function(blocks) blocks$method %% 16L == 7L
@@ -141,6 +146,41 @@ test_that("a stream starts from a model that knows nothing of the one before", {
   rws_load(files[[1L]], into)
   expect_identical(into$x, x)
   expect_identical(into$y, y)
+})
+
+test_that("a stream written while another is being written leaves its model alone", {
+  scope_byte_model_test()
+  set.seed(74)
+  y <- list(phrases(3000L), state.name)
+  alone <- rws_serialize(y, "experimental")
+
+  # The wrapper runs after two blocks of the first phrases went out, and
+  # the phrases after it are coded from what the model made of those.
+  x <- list(phrases(30000L), structure(1:10, class = "bytecoder_test_nested"), phrases(30000L))
+  old <- options(rws = NULL)
+  on.exit(options(old), add = TRUE)
+  nests <- FALSE
+  nested <- NULL
+  set_wrapper(
+    "bytecoder_test_nested",
+    function(x) {
+      if (nests)
+        nested <<- rws_serialize(y, "experimental")
+      list(values = unclass(x))
+    },
+    function(x) structure(x$values, class = "bytecoder_test_nested")
+  )
+
+  plain <- rws_serialize(x, "experimental")
+  blocks <- written_blocks(plain)
+  expect_true(all(modelled(blocks)))
+  expect_gt(sum(cumsum(blocks$size) < sum(blocks$size) / 2), 1L)
+  nests <- TRUE
+  bytes <- rws_serialize(x, "experimental")
+  expect_identical(nested, alone)
+  expect_identical(bytes, plain)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(rws_unserialize(nested), y)
 })
 
 test_that("a long repeat costs next to nothing, wherever it ends", {

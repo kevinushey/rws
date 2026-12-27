@@ -2319,6 +2319,7 @@ static void run(void* data)
   /* Check the default searches even when running diagnostics. */
   set_switch("RWS_DEDUP_PAYLOADS", NULL);
   set_switch("RWS_LARGE_DICTIONARIES", NULL);
+  set_switch("RWS_BYTE_MODEL", NULL);
   rws_write_options compressed = { .size = sizeof(rws_write_options), .compress = 1 };
   /* the one without the R package is before those that load it */
   *failed = !refused || wrong_r || null_path_fails() || error_classes_fail() || packageless_wrappers_fail()

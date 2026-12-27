@@ -498,7 +498,7 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
 
   /* RWS_TABLES=1 has every table coded that the coder takes */
   bool compared = w->policy.try_tables != RWS_FULL;
-  bool use = !failed && plan->count != 0;
+  bool use = !failed && plan->count != 0 && rws_tc_plans(plan->count, rows);
   size_t apart = 0;
   if (use && compared) {
     apart = ordinary_cost(w, plan, values, items, n);

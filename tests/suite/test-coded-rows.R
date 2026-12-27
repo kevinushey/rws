@@ -49,6 +49,42 @@ site_tables <- function(numbers, site, sites) {
   list(cbind(numbers, site = sites[site], stringsAsFactors = FALSE), take(numbers, site == 1L))
 }
 
+# What a writer made of a selection of 4,066 of 4,096 rows that nothing
+# tells apart, coded with the second of the limits: the bits, and the rows
+# that are left out.
+coded_map_bits <- as.raw(c(
+  210, 138, 64, 56, 150, 34, 191, 57, 232, 167, 16, 218, 62, 168, 68, 84, 118, 31, 26, 114, 202,
+  22, 14, 201, 193, 232, 204, 37, 36, 119, 207, 224, 125, 144, 114, 210, 231, 99, 170, 159, 128
+))
+coded_map_dropped <- c(
+  156, 464, 475, 641, 663, 827, 830, 951, 1123, 1315, 1493, 1571, 1624, 1845, 2023, 2634, 2683,
+  2744, 2775, 2780, 2892, 3222, 3296, 3347, 3423, 3569, 3668, 3669, 3738, 3802
+)
+
+# A stream written by hand: the integers from 1 to 4,096, and 'n' of them
+# that a coded selection picks. 'how' has the limit and the kind of value
+# that tells rows apart, 'mask' the columns whose missing values do, 'slot'
+# the column of the value if there is one, and 'size' the bytes that the
+# bits are said to take.
+coded_map_stream <- function(
+  n = 4066L,
+  how = 1L,
+  mask = 0,
+  slot = raw(),
+  bits = coded_map_bits,
+  size = length(bits)
+) {
+  header <- set_features(set_features(file_header(rws_serialize(1L, TRUE)), "row_maps"), "tables")
+  marker <- as.raw(c(250, rep(255, 8), 1))
+  data <- c(
+    as.raw(c(17, 2, 12)), varints(4096), writeBin(1:4096, raw()),
+    as.raw(12), marker, as.raw(c(0, 3)), varints(n),
+    as.raw(how), varints(mask), slot, varints(size), bits,
+    as.raw(31)
+  )
+  with_digest(c(header, varints(length(data)), as.raw(0), data))
+}
+
 # 'n' of 'values', in no order.
 sampled <- function(values, n) {
   values[sample.int(length(values), n, TRUE)]
@@ -340,12 +376,18 @@ test_that("tibbles, data.tables and workspaces keep their coded selections", {
     e$tbl <- tibble::as_tibble(e$d)
     e$tbl_sub <- e$tbl[!is.na(e$tbl$y), ]
   }
+  # the class is all that a writer tells a data.table by: test-data-tables.R
+  dt <- coded_rows_table(n)
+  e$dt <- structure(dt, class = c("data.table", "data.frame"))
+  e$dt_sub <- structure(take(dt, !is.na(dt$y)), class = c("data.table", "data.frame"))
 
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
   for (tables in c("0", "1")) {
     Sys.setenv(RWS_TABLES = tables)
     rws_save(file, e, compress = "experimental")
+    # without the coder of tables, the feature is that of the selections
+    expect_true(has_feature(readBin(file, "raw", file.size(file)), "tables"))
     into <- new.env()
     rws_load(file, into)
     expect_setequal(ls(into), ls(e))
@@ -368,6 +410,35 @@ test_that("only experimental mode codes selections, and a reader wants them anno
   unmarked <- redigest(set_features(bytes, "tables", value = FALSE))
   expect_error(rws_unserialize(unmarked), "invalid row map dimensions")
   expect_identical(class(tryCatch(rws_unserialize(unmarked), error = identity))[1:2], c("rws_corrupt_error", "rws_error"))
+})
+
+test_that("a coded selection checks how it is coded, what it follows, its bits and its count", {
+  kept <- as.integer(setdiff(1:4096, coded_map_dropped))
+  expect_identical(rws_unserialize(coded_map_stream()), list(1:4096, kept))
+  # the one column has no missing values, so naming it changes nothing
+  expect_identical(rws_unserialize(coded_map_stream(mask = 1)), list(1:4096, kept))
+
+  # a limit and a kind of value that there are none of, and limits that
+  # the bits were not coded with
+  for (how in c(3L, 12L, 0L, 2L))
+    expect_error(rws_unserialize(coded_map_stream(how = how)), "invalid coded row map")
+
+  # a column that the reader has not, for its missing values and for its
+  # values, and one that has too many values
+  expect_error(rws_unserialize(coded_map_stream(mask = 2)), "invalid coded row map")
+  for (slot in 1:0)
+    expect_error(rws_unserialize(coded_map_stream(how = 5L, slot = as.raw(slot))), "invalid coded row map")
+
+  # bits that end before the rows do or after them, and a size that is
+  # not theirs
+  expect_error(rws_unserialize(coded_map_stream(bits = head(coded_map_bits, -1L))), "invalid coded row map")
+  expect_error(rws_unserialize(coded_map_stream(bits = c(coded_map_bits, raw(1)))), "invalid coded row map")
+  for (size in c(40L, 42L))
+    expect_error(rws_unserialize(coded_map_stream(size = size)), "invalid coded row map")
+
+  # a row fewer and a row more than are selected
+  for (n in c(4065L, 4067L))
+    expect_error(rws_unserialize(coded_map_stream(n = n)), "invalid coded row map")
 })
 
 test_that("damaged streams with coded selections are refused or read as something", {

@@ -101,6 +101,7 @@ static void meta_scan(Planner* P, i32 ic)
       m->max = x[i];
     k[nk++] = (u64) (u32) x[i];
   }
+  tc_scan(P->t, (u64) P->n);
   m->card = count_distinct(P->t, k, nk);
   if (nk == 0)
     m->min = m->max = 0;
@@ -112,6 +113,7 @@ static void meta_scan(Planner* P, i32 ic)
       if (x[i] != NA)
         v[nk++] = x[i];
     qsort(v, (size_t) nk, sizeof(i64), cmp_i64);
+    tc_scan(P->t, (u64) P->n + (u64) nk * (u64) (ilog2((u32) nk) + 1));
     m->med = (i32) v[nk / 2];
   }
   tc_free(P->t, k);
@@ -277,6 +279,7 @@ static void plan_clocks(Planner* P)
       continue;
     const i32* x = g->S[j];
     int ok = 1, has0 = 0, has24 = 0;
+    tc_scan(P->t, (u64) P->n);
     for (i32 i = 0; i < P->n && ok; i++) {
       if (x[i] == NA)
         continue;
@@ -287,6 +290,7 @@ static void plan_clocks(Planner* P)
     if (!ok || (has0 && has24))
       continue;
     i32 k = ic_new(P, j, 0, ST_FREE, "minutes");
+    tc_scan(P->t, (u64) P->n);
     for (i32 i = 0; i < P->n; i++)
       g->S[k][i] = x[i] == NA ? NA : (x[i] / 100 * 60 + x[i] % 100) % 1440;
     meta_scan(P, k);
@@ -320,6 +324,7 @@ static void plan_date(Planner* P)
     const i32* m = g->S[j];
     const i32* d = g->S[j + 1];
     int ok = 1, leap = 0;
+    tc_scan(P->t, 2 * (u64) P->n);
     for (i32 i = 0; i < P->n; i++)
       leap |= m[i] == 2 && d[i] == 29;
     if (!y && leap)
@@ -352,6 +357,7 @@ static void plan_date(Planner* P)
       set_dep(P, yc, k);
     // the day of the week
     i32 w = ic_new(P, j, 0, ST_HELPER, "weekday");
+    tc_scan(P->t, (u64) P->n);
     for (i32 i = 0; i < P->n; i++)
       g->S[w][i] = wrap(g->S[k][i], 7);
     meta_scan(P, w);
@@ -451,6 +457,7 @@ static void plan_clocksum(Planner* P)
         i32 need = ic_new(P, c, 0, ST_HELPER, "need");
         i32 alt = ic_new(P, c, 0, ST_HELPER, "alt");
         i32 mask = ic_new(P, c, 0, ST_FREE, "missing");
+        tc_scan(P->t, (u64) n);
         for (i32 i = 0; i < n; i++) {
           g->S[sum][i] = z[i] == NA ? NA : wrap((i64) y[i] + z[i], 1440);
           g->S[mask][i] = x[i] == NA;
@@ -490,6 +497,7 @@ static void plan_clockdiff(Planner* P)
       Meta* mc = &P->meta[c];
       if (mc->state != ST_FREE || mc->cyc != 1440 || mc->nna || mc->ismask || c < g->ncol)
         continue;
+      tc_scan(P->t, (u64) n);
       for (i32 i = 0; i < n; i++)
         k[i] = (u64) (u32) g->S[c][i];
       double hc = h0_bits(P->t, k, n);
@@ -497,6 +505,7 @@ static void plan_clockdiff(Planner* P)
         Meta* ma = &P->meta[a];
         if (a == c || ma->state != ST_FREE || ma->cyc != 1440 || ma->nna || a < g->ncol || has_dep(P, a, c))
           continue;
+        tc_scan(P->t, (u64) n);
         for (i32 i = 0; i < n; i++)
           k[i] = (u64) wrap((i64) g->S[c][i] - g->S[a][i], 1440);
         double gain = hc * 0.9 - h0_bits(P->t, k, n);
@@ -510,6 +519,7 @@ static void plan_clockdiff(Planner* P)
     if (bc < 0)
       break;
     i32 d = ic_new(P, P->meta[bc].origin, 0, ST_FREE, "since");
+    tc_scan(P->t, (u64) n);
     for (i32 i = 0; i < n; i++)
       g->S[d][i] = wrap((i64) g->S[bc][i] - g->S[ba][i], 1440);
     meta_scan(P, d);
@@ -551,6 +561,7 @@ static void plan_exact_lin(Planner* P)
     Meta* mt = &P->meta[tcol];
     if (mt->state != ST_FREE || mt->label || mt->cyc || mt->card <= 256 || mt->ismask)
       continue;
+    tc_scan(P->t, 2 * (u64) n);
     for (i32 i = 0; i < n; i++) {
       use[i] = g->S[tcol][i] != NA;
       r[i] = use[i] ? g->S[tcol][i] : 0;
@@ -571,6 +582,7 @@ static void plan_exact_lin(Planner* P)
     }
     i32 terms[3], coef[3], nterm = 0;
     for (int step = 0; step < 3; step++) {
+      tc_scan(P->t, 2 * (u64) n);
       double base = spread(r, use, n);
       if (base == 0)
         break;
@@ -619,10 +631,12 @@ static void plan_exact_lin(Planner* P)
       }
       if (bx < 0)
         break;
+      tc_scan(P->t, 3 * (u64) n);
       for (i32 i = 0; i < n; i++)
         if (use[i])
           r[i] -= (i64) bk * g->S[bx][i];
       if (spread(r, use, n) > 0.5 * base) {
+        tc_scan(P->t, (u64) n);
         for (i32 i = 0; i < n; i++)
           if (use[i])
             r[i] += (i64) bk * g->S[bx][i];
@@ -633,6 +647,7 @@ static void plan_exact_lin(Planner* P)
     }
     if (nterm == 0)
       continue;
+    tc_scan(P->t, (u64) n);
     i32 nk = 0;
     int fits = 1;
     for (i32 i = 0; i < n; i++)
@@ -643,6 +658,7 @@ static void plan_exact_lin(Planner* P)
     if (!fits || count_distinct(P->t, key, nk) > 16)
       continue;
     i32 res = ic_new(P, mt->origin, 0, ST_FREE, "rest");
+    tc_scan(P->t, (u64) n);
     for (i32 i = 0; i < n; i++)
       g->S[res][i] = use[i] ? (i32) r[i] : NA;
     meta_scan(P, res);
@@ -685,6 +701,7 @@ static void plan_masks(Planner* P)
     }
     if (found < 0) {
       found = ic_new(P, m->origin, 0, ST_FREE, "missing");
+      tc_scan(P->t, (u64) n);
       for (i32 i = 0; i < n; i++)
         g->S[found][i] = g->S[x][i] == NA;
       meta_scan(P, found);
@@ -750,6 +767,7 @@ static void plan_order_key(Planner* P, OrderKey* ok)
           if (level > 0 || m->card > 4096)
             continue;
           // each value in one run?
+          tc_scan(P->t, (u64) n);
           size_t mark = tc_mark(P->t);
           Map seen;
           map_init(P->t, &seen, 8);
@@ -765,6 +783,7 @@ static void plan_order_key(Planner* P, OrderKey* ok)
           grouped = 1;
         }
       }
+      tc_scan(P->t, (u64) n);
       i32 runs = 0;
       for (i32 i = 0; i < n; i++)
         runs += brk[i] || x[i] != x[i - 1];
@@ -849,6 +868,7 @@ static double delta_cost(Planner* P, i32 c, const i32* order, const u8* newg, u6
   const i32* x = P->g->S[c];
   double cc;
   i32 nfirst = 0;
+  tc_scan(P->t, 2 * (u64) n);
   if (P->meta[c].label) {
     for (i32 i = 0; i < n; i++) {
       int eq = !newg[i] && x[order[i]] == x[order[i - 1]];
@@ -873,6 +893,7 @@ static double delta_cost(Planner* P, i32 c, const i32* order, const u8* newg, u6
 static double marginal_cost(Planner* P, i32 c, u64* k)
 {
   const i32* x = P->g->S[c];
+  tc_scan(P->t, (u64) P->n);
   for (i32 i = 0; i < P->n; i++)
     k[i] = (u64) (u32) x[i];
   return h0_bits(P->t, k, P->n);
@@ -889,6 +910,8 @@ static double grouping_cost(Planner* P, const i32* e, int ne, u64* k, u8* newg, 
   size_t mark = tc_mark(P->t);
   i32* order = sorted_by(P, e, ne, P->dn);
   double total = 0;
+  // two passes for each key, one to count the groups and one for the date
+  tc_scan(P->t, (u64) n * (2 * (u64) ne + 2));
   memset(newg, 0, (size_t) n);
   newg[0] = 1;
   for (int j = 0; j < ne; j++) {
@@ -967,6 +990,7 @@ static void plan_grouping(Planner* P, Grouping* gr)
         i32* order = sorted_by(P, gr->e, gr->ne, P->dn);
         const i32* x = g->S[c];
         i32 eq = 0, rows = 0;
+        tc_scan(P->t, (u64) n * (u64) gr->ne);
         for (i32 i = 1; i < n; i++) {
           int same = 1;
           for (int j = 0; j < gr->ne; j++)
@@ -1029,6 +1053,7 @@ static void plan_grouping(Planner* P, Grouping* gr)
       i32 kc = j < gr->ne ? gr->e[j] : P->dn;
       if (kc < 0)
         continue;
+      tc_scan(P->t, 2 * (u64) n);
       size_t m2 = tc_mark(P->t);
       Map idxm;
       map_init(P->t, &idxm, 10);
@@ -1102,6 +1127,7 @@ static WSpec* build_wspec(Planner* P, const Grouping* gr)
   // the group of each row, to try keys for the first rows of groups
   u8* newg = (u8*) tc_array(P->t, (size_t) n + 1, 1);
   newg[0] = 1;
+  tc_scan(P->t, (u64) n * (u64) gr->ne);
   for (i32 i = 1; i < n; i++)
     for (int j = 0; j < gr->ne; j++)
       newg[i] |= g->S[gr->e[j]][i] != g->S[gr->e[j]][i - 1];
@@ -1119,11 +1145,13 @@ static WSpec* build_wspec(Planner* P, const Grouping* gr)
     const i32* x = g->S[gr->a[a]];
     int nkeys = gr->ne + a;
     double raw = 0, best;
+    tc_scan(P->t, (u64) n);
     for (i32 i = 0; i < n; i++)
       raw += newg[i] ? w->a[a].bits : 0;
     best = 0.9 * raw;
     for (int k1 = 0; k1 < nkeys; k1++)
       for (int k2 = k1; k2 < nkeys; k2++) {
+        tc_scan(P->t, (u64) n);
         size_t mark = tc_mark(P->t);
         Stats st;
         stats_init(P->t, &st);
@@ -1148,6 +1176,7 @@ static WSpec* build_wspec(Planner* P, const Grouping* gr)
   }
   w->gid = ic_new(P, gr->e[0], 0, ST_HELPER, "group");
   i32 group = -1;
+  tc_scan(P->t, (u64) n);
   for (i32 i = 0; i < n; i++) {
     group += newg[i];
     g->S[w->gid][i] = group;
@@ -1177,6 +1206,7 @@ static double wstage_trial(Planner* P, const Grouping* gr)
   i32* keepS[W_MAXE + W_MAXA + 2];
   i32* keepD[W_MAXE + W_MAXA + 2];
   u8 keepdef[W_MAXE + W_MAXA + 2];
+  tc_scan(t, (u64) nc * (u64) n);
   for (i32 q = 0; q < nc; q++) {
     i32 c = cols[q];
     i32* tmp = (i32*) tc_array(t, (size_t) n + 1, sizeof(i32));
@@ -1620,6 +1650,7 @@ static void set_range(Planner* P, CodeSpec* s, Probe* pr, const Meta* mx)
   run_probe(P, s, pr);
   if (pr->nresid > 0) {
     qsort(pr->resid, (size_t) pr->nresid, sizeof(i64), cmp_i64);
+    tc_scan(P->t, (u64) pr->nresid * (u64) (ilog2((u32) pr->nresid) + 1));
     lo = pr->resid[0];
     hi = pr->resid[pr->nresid - 1];
     if (hi - lo >= ((i64) 1 << 32) - 1)
@@ -1680,7 +1711,8 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
       const i32* v = g->S[c];
       const i32* act = active >= 0 ? g->S[active] : NULL;
       i32 first = 0, varies = 0, seen = 0;
-      for (i32 i = 0; i < n && !varies; i++) {
+      i32 i = 0;
+      for (; i < n && !varies; i++) {
         if (act && act[i] != 0)
           continue;
         if (!seen) {
@@ -1689,6 +1721,7 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
         } else
           varies = v[i] != first;
       }
+      tc_scan(t, (u64) i);
       if (!varies)
         continue;
     }
@@ -1720,6 +1753,7 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     pr.nresid = 0;
     run_probe(P, s, &pr);
     qsort(pr.resid, (size_t) pr.nresid, sizeof(i64), cmp_i64);
+    tc_scan(t, (u64) pr.nresid * (u64) (ilog2((u32) pr.nresid) + 1));
     s->fallback = to_i32((i64) mx->min + pr.resid[pr.nresid / 2]);
 
     StatSpec* cen = (StatSpec*) tc_array(t, (size_t) natom + 64, sizeof(StatSpec));
@@ -1802,6 +1836,7 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
   }
   set_range(P, s, &pr, mx);
   if (quick) {
+    tc_free(t, pr.resid);
     CtxSpec plainctx = {0, {0, 0, 0}, {0, 0, 0}};
     *quick = trial_cost(P, s, &plainctx, 1, NULL, NULL);
     return NULL;
@@ -1811,6 +1846,7 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     CtxSpec plainctx = {0, {0, 0, 0}, {0, 0, 0}};
     i32 tried = nactive < P->trial_rows ? nactive : P->trial_rows;
     if (trial_cost(P, s, &plainctx, 1, NULL, NULL) < 256 + 0.01 * tried) {
+      tc_free(t, pr.resid);
       finish_spec(P, s, &plainctx, 1, NULL, NULL, s);
       return s;
     }
@@ -1898,6 +1934,8 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
         if (!dup)
           sc[nsc++].c = c;
       }
+    // at most: each join is compared with the contexts there are
+    tc_scan(t, (u64) nbest * (u64) nwith * (u64) nsc);
     score_batch(P, s, &pr, sc + first, nsc - first);
   }
   qsort(sc, (size_t) nsc, sizeof(Scored), cmp_scored);
@@ -1937,6 +1975,8 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
       taken[k] = 1;
       pool[npool++] = sc[k].c;
     }
+    // at most: each context is compared with the families seen in this pass
+    tc_scan(t, (u64) nsc * ((u64) nseen + 1));
   }
 
   // ---- choose by trial: the context that helps the coder most, given those it has, until none helps
@@ -2054,6 +2094,9 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     if (trial_cost(P, &slower, chosen, nch, sel, selsize) < cur)
       base = slower;
   }
+  // The residuals were the probes': the plan holds none of them, and a
+  // row's eight bytes would otherwise stay until the table is written.
+  tc_free(t, pr.resid);
   finish_spec(P, &base, chosen, nch, sel, selsize, s);
   return s;
 }
@@ -2081,6 +2124,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       continue;
     // rows whose label was first seen under another value
     i32* first = (i32*) tc_array(t, (size_t) V, sizeof(i32));
+    tc_scan(t, (u64) V + (u64) n);
     for (i32 v = 0; v < V; v++)
       first[v] = -1;
     i32 stray = 0, rows = 0;
@@ -2104,6 +2148,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   i32 a1 = -1, a2 = -1;
   double g1 = 0, g2 = 0;
   i32 rows = 0;
+  tc_scan(t, (u64) n);
   for (i32 i = 0; i < n; i++)
     rows += y[i] != NA;
   for (i32 c = 0; c < g->nic; c++) {
@@ -2112,6 +2157,8 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       continue;
     if (!m->label && c >= g->ncol)
       continue;
+    // the keys are written six times; what counts them charges its own pass
+    tc_scan(t, 6 * (u64) n);
     i32 q = 0;
     for (i32 i = 0; i < n; i++)
       if (y[i] != NA)
@@ -2168,6 +2215,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
     i32* nlab = (i32*) tc_array(t, (size_t) NP, sizeof(i32));
     i32* nrow = (i32*) tc_array(t, (size_t) NP, sizeof(i32));
     u8* seen = (u8*) tc_array(t, (size_t) V, 1);
+    tc_scan(t, (u64) n + (u64) NP);
     for (i32 i = 0; i < n; i++)
       if (y[i] != NA) {
         nrow[g->S[part][i]]++;
@@ -2230,6 +2278,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   i32* cnt = (i32*) tc_array(t, (size_t) V * N1, sizeof(i32));
   i32* tot = (i32*) tc_array(t, (size_t) V, sizeof(i32));
   i32* pc = (i32*) tc_array(t, (size_t) V, sizeof(i32));
+  tc_scan(t, (u64) V + (u64) n);
   for (i32 v = 0; v < V; v++)
     pc[v] = -1;
   for (i32 i = 0; i < n; i++)
@@ -2250,6 +2299,8 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
     for (i32 v = 0; v < V; v++)
       if (pc[v] == p)
         lab[nl++] = v;
+    // every label looked at for this part, and three short passes over those it has
+    tc_scan(t, (u64) V + 3 * (u64) nl);
     if (!nl)
       continue;
     i32 K = clip(nl / 10, 1, KMAX);
@@ -2265,6 +2316,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       double best = -1;
       for (i32 j = 0; j < nl; j++) {
         double d = 0;
+        tc_scan(t, (u64) N1);
         for (i32 v = 0; v < N1; v++)
           d += fabs((double) cnt[(size_t) lab[j] * N1 + v] / (tot[lab[j]] + 1e-9) - (double) cnt[(size_t) lab[sd] * N1 + v] / (tot[lab[sd]] + 1e-9));
         if (d < dmin[j])
@@ -2277,6 +2329,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       }
       seeds[q] = far;
     }
+    tc_scan(t, (u64) K * (u64) N1);
     for (i32 q = 0; q < K; q++)
       for (i32 v = 0; v < N1; v++)
         cen[(size_t) q * N1 + v] = (cnt[(size_t) lab[seeds[q]] * N1 + v] + 0.05) / (tot[lab[seeds[q]]] + 0.05 * N1);
@@ -2284,6 +2337,9 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       for (i32 j = 0; j < nl; j++) {
         double bestll = -1e300;
         i32 bk = 0;
+        // Each class is tried on the label's values, empty cells too,
+        // and below its counts are added to the one class it goes to.
+        tc_scan(t, ((u64) K + 1) * (u64) N1);
         for (i32 q = 0; q < K; q++) {
           double ll = 0;
           for (i32 v = 0; v < N1; v++)
@@ -2298,6 +2354,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       }
       for (i32 q = 0; q < K; q++) {
         double sum = 0;
+        tc_scan(t, (u64) nl + 3 * (u64) N1);
         for (i32 v = 0; v < N1; v++)
           cen[(size_t) q * N1 + v] = 0.05;
         for (i32 j = 0; j < nl; j++)
@@ -2397,6 +2454,7 @@ static i32 plan_noisy_lin(Planner* P, i32 x)
   memset(A, 0, sizeof A);
   double mean[MAXR + 1] = {0}, cnt = 0;
   u8* use = (u8*) tc_array(P->t, (size_t) n + 1, 1);
+  tc_scan(P->t, (u64) n * (2 * (u64) nreg + 1));
   for (i32 i = 0; i < n; i++) {
     use[i] = g->S[x][i] != NA;
     for (i32 j = 0; j < nreg; j++)
@@ -2418,6 +2476,8 @@ static i32 plan_noisy_lin(Planner* P, i32 x)
   i32 ng = P->gid >= 0 ? P->ngroup : 1;
   double* gm = (double*) tc_array(P->t, (size_t) ng * (MAXR + 1), sizeof(double));
   double* gc = (double*) tc_array(P->t, (size_t) ng, sizeof(double));
+  // a row's values added to its group, then their products with each other
+  tc_scan(P->t, (u64) n * ((u64) nreg + 1) * ((u64) nreg + 2));
   for (i32 i = 0; i < n; i++) {
     if (!use[i])
       continue;
@@ -2557,6 +2617,7 @@ static i32 plan_noisy_lin(Planner* P, i32 x)
     i32 k = q < ncand ? q : best;
     if (k < 0)
       break;
+    tc_scan(P->t, (u64) n * ((u64) nterm + 1));
     int fits = 1;
     for (i32 i = 0; i < n; i++) {
       if (g->S[x][i] == NA) {
@@ -2625,6 +2686,7 @@ static double keyed_cost(Planner* P, i32 x)
   const i32* v = g->S[x];
   u64* k = (u64*) tc_array(P->t, (size_t) n + 1, sizeof(u64));
   i32 q = 0;
+  tc_scan(P->t, (u64) n);
   for (i32 i = 0; i < n; i++)
     if (v[i] != NA)
       k[q++] = (u64) (u32) v[i];
@@ -2633,6 +2695,7 @@ static double keyed_cost(Planner* P, i32 x)
     Meta* m = &P->meta[c];
     if (!P->avail[c] || m->card < 2 || m->card > 4096 || m->nna)
       continue;
+    tc_scan(P->t, 2 * (u64) n);
     size_t mark = tc_mark(P->t);
     Map idxm;
     map_init(P->t, &idxm, 10);
@@ -2679,6 +2742,8 @@ static void emit_trav(Planner* P, i32 id, const i32* keys, i32 nk)
   }
   // the planner's own copy, for its passes
   run_trav(P->g, o);
+  if (nk > 0)
+    tc_scan(P->t, (u64) P->n * (u64) (ilog2((u32) P->n) + 1));
   P->cur_trav = id;
 }
 static PermSpec* plan_perm(Planner* P, const OrderKey* ok)
@@ -2698,6 +2763,7 @@ static PermSpec* plan_perm(Planner* P, const OrderKey* ok)
   s->gid = P->gid;
   // rows next to each other in the table and equal in the key: which columns tell their order?
   i32* at = (i32*) tc_array(P->t, (size_t) n + 1, sizeof(i32)); // the working row of each table row
+  tc_scan(P->t, (u64) n * ((u64) ok->nkey + 1));
   for (i32 i = 0; i < n; i++)
     at[g->origpos[i]] = i;
   u64* k = (u64*) tc_array(P->t, (size_t) n + 1, sizeof(u64));
@@ -2717,6 +2783,7 @@ static PermSpec* plan_perm(Planner* P, const OrderKey* ok)
     const i32* x = g->S[c];
     if (m->card <= 256) {
       // the order of two different values, given the pair
+      tc_scan(P->t, 2 * (u64) n);
       i32 q = 0, q2 = 0;
       for (i32 p = 1; p < n; p++) {
         if (!tie[p])
@@ -2746,6 +2813,7 @@ static PermSpec* plan_perm(Planner* P, const OrderKey* ok)
         s->a2 = c;
       }
     } else if (!m->label) {
+      tc_scan(P->t, (u64) n);
       double up = 0, down = 0;
       for (i32 p = 1; p < n; p++)
         if (tie[p]) {
@@ -2819,6 +2887,7 @@ static void plan_table(Planner* P)
   if (ok.nkey > 0) {
     // Rows equal in the key are put back by insertion: that has to stay within what a reader does.
     double steps = 0, run = 1;
+    tc_scan(t, (u64) n * (u64) ok.nkey);
     for (i32 i = 1; i <= n; i++) {
       int tie = i < n;
       for (int j = 0; j < ok.nkey && tie; j++)
@@ -2854,6 +2923,7 @@ static void plan_table(Planner* P)
     i32* order = sorted_by(P, gr.e, gr.ne, P->dn);
     i32* tmp = (i32*) tc_array(t, (size_t) n + 1, sizeof(i32));
     for (i32 c = 0; c < g->nic; c++) {
+      tc_scan(t, 2 * (u64) n);
       for (i32 i = 0; i < n; i++)
         tmp[i] = g->S[c][order[i]];
       memcpy(g->S[c], tmp, (size_t) n * sizeof(i32));

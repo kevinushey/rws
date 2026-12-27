@@ -347,6 +347,11 @@ static bool encode_in(
   return written;
 }
 
+bool rws_tc_plans(size_t ncol, size_t nrow)
+{
+  return shape_is_coded(ncol, nrow) && shape_is_planned(ncol, nrow);
+}
+
 bool rws_tc_encode(
   const rws_tc_host* host,
   const rws_tc_column* columns,
@@ -355,7 +360,7 @@ bool rws_tc_encode(
   rws_tc_output* out
 )
 {
-  if (!shape_is_coded(ncol, nrow) || !shape_is_planned(ncol, nrow))
+  if (!rws_tc_plans(ncol, nrow))
     return false;
 
   TC arena;

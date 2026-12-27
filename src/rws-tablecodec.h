@@ -74,6 +74,10 @@ bool rws_tc_encode(
   rws_tc_output* out
 );
 
+/* Whether rws_tc_encode() plans a table of this shape at all. Where it
+   does not, a caller can spare itself what it would do before asking. */
+bool rws_tc_plans(size_t ncol, size_t nrow);
+
 /*
  * Fill the values of 'ncol' columns of 'nrow' rows from the 'size' bytes
  * that rws_tc_encode() made of them. The caller has allocated the values

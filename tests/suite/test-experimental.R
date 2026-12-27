@@ -392,7 +392,7 @@ test_that("a block that the model codes leaves no feature of what it took withou
 
   # each block is tried as compact mode has it, and none goes out that way
   bytes <- rws_serialize(paths, "experimental")
-  expect_true(all(written_blocks(bytes)$method == 7))
+  expect_true(all(written_blocks(bytes)$method %% 16L == 7L))
   expect_true(has_feature(bytes, "byte_model"))
   expect_false(has_feature(bytes, "string_planes"))
   expect_identical(rws_unserialize(bytes), paths)
