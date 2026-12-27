@@ -1680,12 +1680,25 @@ static void set_range(Planner* P, CodeSpec* s, Probe* pr, const Meta* mx)
   }
 }
 // With 'quick', only what the column costs with its centre and no context is found, and nothing is returned.
+// A plan that outlives the search that made it, which is released here:
+// the candidates and their scores grow with the columns of the table, and
+// the residuals of the probes with its rows.
+static CodeSpec* keep_spec(TC* t, CodeSpec* s, size_t mark)
+{
+  tc_pin(s);
+  tc_pin(s->atom);
+  tc_pin(s->stat);
+  tc_pin(s->ctx);
+  tc_release(t, mark);
+  return s;
+}
 static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quick)
 {
   Eng* g = P->g;
   TC* t = P->t;
   i32 n = P->n;
   Meta* mx = &P->meta[x];
+  size_t mark = tc_mark(t);
   CodeSpec* s = (CodeSpec*) tc_alloc(t, sizeof(CodeSpec));
   s->dst = x;
   s->active = active;
@@ -1836,9 +1849,9 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
   }
   set_range(P, s, &pr, mx);
   if (quick) {
-    tc_free(t, pr.resid);
     CtxSpec plainctx = {0, {0, 0, 0}, {0, 0, 0}};
     *quick = trial_cost(P, s, &plainctx, 1, NULL, NULL);
+    tc_release(t, mark);
     return NULL;
   }
   {
@@ -1846,9 +1859,8 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     CtxSpec plainctx = {0, {0, 0, 0}, {0, 0, 0}};
     i32 tried = nactive < P->trial_rows ? nactive : P->trial_rows;
     if (trial_cost(P, s, &plainctx, 1, NULL, NULL) < 256 + 0.01 * tried) {
-      tc_free(t, pr.resid);
       finish_spec(P, s, &plainctx, 1, NULL, NULL, s);
-      return s;
+      return keep_spec(t, s, mark);
     }
   }
   pr.nbits = s->nbits;
@@ -2094,11 +2106,8 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     if (trial_cost(P, &slower, chosen, nch, sel, selsize) < cur)
       base = slower;
   }
-  // The residuals were the probes': the plan holds none of them, and a
-  // row's eight bytes would otherwise stay until the table is written.
-  tc_free(t, pr.resid);
   finish_spec(P, &base, chosen, nch, sel, selsize, s);
-  return s;
+  return keep_spec(t, s, mark);
 }
 
 // ---------------------------------------------------------------- a label chosen among those of its partition
