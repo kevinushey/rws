@@ -5819,11 +5819,15 @@ static bool refers_to_root(rws_writer* w, SEXP x)
  * no name. What the code was compiled from is written in its place, and R
  * compiles that again when it is used. Compiled code that is a value has
  * to stay compiled code, and is left to R's serialization.
+ *
+ * The experimental writer does that for all compiled code, which takes
+ * several times the bytes of what it was compiled from.
  */
 static void write_code(rws_writer* w, SEXP code)
 {
-  bool compiled = TYPEOF(code) == BCODESXP && w->root_env != NULL && is_named_by_r(w, w->root_env);
-  if (compiled && refers_to_root(w, code)) {
+  bool compiled = TYPEOF(code) == BCODESXP;
+  bool named = w->root_env != NULL && is_named_by_r(w, w->root_env);
+  if (compiled && (w->policy.uncompiled || (named && refers_to_root(w, code)))) {
     write_item(w, R_BytecodeExpr(code), rws_maybe_shared(code));
     return;
   }

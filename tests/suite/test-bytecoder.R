@@ -1,9 +1,15 @@
 # The byte model of experimental mode (src/rws-bytecoder.c): every block of the
 # writer's buffer goes through it, whether or not the block then goes out
 # as the model coded it, and a reader's model has to be what the writer's
-# was at each one. The coded columns of tables are left out here.
+# was at each one. The coded columns of tables are left out here, and
+# compiled code stays as it is, for the model to read.
 scope_byte_model_test <- function(frame = parent.frame()) {
-  scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0", frame = frame)
+  scope_envvars(
+    c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL", "RWS_UNCOMPILED"),
+    RWS_TABLES = "0",
+    RWS_UNCOMPILED = "0",
+    frame = frame
+  )
 }
 
 # Which blocks the model coded, which it only took in, and which are the
