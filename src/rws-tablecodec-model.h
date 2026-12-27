@@ -938,8 +938,10 @@ static void code_choice(Eng* g, ChoiceSpec* s)
         u = (u32*) tc_array(t, (size_t) fcap, sizeof(u32));
         heap = (i32*) tc_array(t, (size_t) fcap, sizeof(i32));
       }
-      // the trials of a planner are its own to bound
+      // so many for the table that is written: the trials of a planner
+      // count towards its work alone
       g->choice_steps += nf;
+      tc_work(t, (u64) nf);
       if (g->choice_steps > CHOICE_MAX_STEPS && c->enc < 2)
         tc_fail(t);
       i32 smax = INT32_MIN;

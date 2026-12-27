@@ -59,6 +59,12 @@ bool rws_tc_reserve(const rws_tc_host* host, rws_tc_output* out, size_t n);
  * Append what 'ncol' columns of 'nrow' rows are coded as to 'out', which
  * starts empty. Returns false to decline: the columns are then written as
  * they would be without the coder, and 'out' holds nothing of use.
+ *
+ * Planning takes minutes for a table of some hundred thousand rows. A
+ * table that would take more than half an hour or so is declined, some by
+ * their shape before any work and the others once that much is done: see
+ * shape_is_planned() and plan_work_limit(). What is returned has been
+ * decoded and compared with the columns.
  */
 bool rws_tc_encode(
   const rws_tc_host* host,
@@ -74,6 +80,10 @@ bool rws_tc_encode(
  * and set the labels. Returns false if the bytes are not what the encoder
  * makes for such columns. Whatever the bytes are, it reads none but
  * those, writes nothing but the values and its own memory, and ends.
+ *
+ * The shape bounds the memory and the time, and the bytes do not: no more
+ * than nrow * (32 * ncol + 2,400) bytes and 800 MiB are allocated, and
+ * far less for what an encoder makes. See decode_table().
  *
  * The caller checks that the codes of a column with labels are within
  * them, so the decoder need not.

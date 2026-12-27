@@ -55,9 +55,23 @@ static bool shape_is_planned(size_t ncol, size_t nrow)
   return ncol * rows * (32 + ncol) / 32 <= 20000000;
 }
 
+/*
+ * What a writer may compute for a table, in the units of tc_work(), of
+ * which a core does about a hundred million a second: the trials of the
+ * planner, which are of 80,000 rows at most, and then the columns
+ * themselves. Flights (336,776 rows, 19 columns) takes 1.3e10 in five
+ * minutes; past the limit, which is half an hour or so, the table is
+ * declined.
+ */
+static uint64_t plan_work_limit(size_t ncol, size_t nrow)
+{
+  return UINT64_C(100000000000) + (uint64_t) ncol * nrow * 4096;
+}
+
 static void arena_init(TC* t, const rws_tc_host* host)
 {
   memset(t, 0, sizeof *t);
+  t->work_limit = UINT64_MAX;
   t->allocate = host->allocate;
   t->release = host->release;
   t->poll = host->poll;
@@ -244,6 +258,7 @@ bool rws_tc_encode(
 
   TC arena;
   arena_init(&arena, host);
+  arena.work_limit = plan_work_limit(ncol, nrow);
   if (setjmp(arena.jb)) {
     tc_done(&arena);
     return false;

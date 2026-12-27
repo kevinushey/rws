@@ -36,11 +36,22 @@ typedef struct {
   void (*poll)(void* self);
   void* self;
   u32 poll_count;
+  u64 work, work_limit;
 } TC;
 
 static void tc_fail(TC* t)
 {
   longjmp(t->jb, 1);
+}
+// Count what a call computes, in contexts looked up and labels ranked. A
+// writer is given so much for a table, trials and all, and declines the
+// table past that; a reader is given no limit here, as the plan it reads
+// bounds what it does.
+static inline void tc_work(TC* t, u64 units)
+{
+  t->work += units;
+  if (t->work > t->work_limit)
+    tc_fail(t);
 }
 #ifdef TC_MAIN
 #include <stdio.h>
@@ -559,6 +570,7 @@ static u32 bm_tree(BM* m, Coder* c, const u64* ch, const int* msel, int nbits, u
   // the tables were made for symbols of up to nbits_max bits
   if (nbits < 0 || nbits > m->nbits_max)
     tc_fail(c->tc);
+  tc_work(c->tc, (u64) nbits * (u64) m->nctx);
   u64 h[BM_MAXC];
   u64 node = 1;
   for (int b = nbits - 1; b >= 0; b--) {
