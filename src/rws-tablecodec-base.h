@@ -137,6 +137,14 @@ static inline void tc_poll(TC* t)
   if (t->poll && (++t->poll_count & 0x3FF) == 0)
     t->poll(t->self);
 }
+// As tc_poll(), for a row that does the work of so many.
+static inline void tc_poll_rows(TC* t, u32 rows)
+{
+  u32 before = t->poll_count;
+  t->poll_count += rows;
+  if (t->poll && (before >> 10) != (t->poll_count >> 10))
+    t->poll(t->self);
+}
 // Count the rows that a planner passes over without a model, sixteen to
 // a unit of tc_work(), and let the caller stop it between its passes: a
 // table of many columns has it compare each with every other.

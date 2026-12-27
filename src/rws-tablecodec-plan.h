@@ -570,7 +570,8 @@ static void plan_exact_lin(Planner* P)
   i32 nic0 = g->nic;
   for (i32 tcol = 0; tcol < nic0; tcol++) {
     Meta* mt = &P->meta[tcol];
-    if (mt->state != ST_FREE || mt->label || mt->cyc || mt->card <= 256 || mt->ismask)
+    // not the date either: a grouping writes it, and it would be made twice
+    if (mt->state != ST_FREE || mt->label || mt->cyc || mt->card <= 256 || mt->ismask || tcol == P->dn)
       continue;
     if (!r) {
       r = (i64*) tc_array(P->t, (size_t) n + 1, sizeof(i64));

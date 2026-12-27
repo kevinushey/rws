@@ -323,6 +323,21 @@ test_that("a table coded elsewhere is read the same here", {
   expect_identical(unname(vapply(d, column_checksum, 0)), as.numeric(expected$checksum))
 })
 
+test_that("the checksum of the fixture tells a missing value from a number, and values by their places", {
+  x <- c(5, NA, -7, 3, as.numeric(1:600))
+  expect_false(column_checksum(x) == column_checksum(replace(x, 2L, -7)))
+  expect_false(column_checksum(x) == column_checksum(replace(x, 2L, 0)))
+  # the weights of the places used to repeat after 251
+  swapped <- replace(x, c(10L, 261L), x[c(261L, 10L)])
+  expect_false(column_checksum(x) == column_checksum(swapped))
+
+  words <- c("ab", NA, "ba", "", "a", "b")
+  expect_false(column_checksum(words) == column_checksum(replace(words, 2L, "")))
+  expect_false(column_checksum(words) == column_checksum(words[c(3L, 2L, 1L, 4:6)]))
+  expect_false(column_checksum(words) == column_checksum(replace(words, 5:6, c("b", "a"))))
+  expect_identical(column_checksum(words), column_checksum(words))
+})
+
 test_that("a column that names another column of its table than its own is refused", {
   scope_table_test()
   set.seed(90)
@@ -436,6 +451,27 @@ test_that("a time that is a sum comes back when what was added follows from anot
     delay = delay,
     shifted = shifted,
     label = sample(letters[1:5], n, TRUE),
+    stringsAsFactors = FALSE
+  )
+  expect_true(coded_and_back(d))
+})
+
+test_that("a table of days comes back when its date is also seven times a column and a little", {
+  scope_table_test()
+  set.seed(92)
+  days <- 1024L
+  date <- rep(as.Date("2015-01-01") + seq_len(days) - 1L, each = 4L)
+  lt <- as.POSIXlt(date)
+  # The date that the planner makes of the year, the month and the day
+  # is the week times seven and the day of the week. It is the grouping
+  # of the rows that writes it, so nothing else may.
+  d <- data.frame(
+    year = lt$year + 1900L,
+    month = lt$mon + 1L,
+    day = lt$mday,
+    week = as.integer(unclass(date)) %/% 7L,
+    site = rep(c("north", "south", "east", "west"), days),
+    count = sample.int(500L, length(date), TRUE),
     stringsAsFactors = FALSE
   )
   expect_true(coded_and_back(d))

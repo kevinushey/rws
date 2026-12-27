@@ -1174,14 +1174,21 @@ tops_result <- function(x, diagonal, scalar = NULL) {
 }
 
 # The stream of such a matrix: for each column what follows its marker.
-qr_tops_stream <- function(x, markers, after, result, flags = 0x10, byte_model = TRUE) {
+# With 'raw', the five rows of the first column as they are in the QR
+# matrix, that column is not replayed: its rows below the first two are
+# there, and then those two.
+qr_tops_stream <- function(x, markers, after, result, flags = 0x10, byte_model = TRUE, raw = NULL) {
   header <- file_header(rws_serialize(1L, TRUE))
   header <- set_features(header, "qr")
   header <- set_features(header, "byte_model", value = byte_model)
   doubles <- function(x) writeBin(as.double(x), raw())
+  first <- if (is.null(raw))
+    c(doubles(x[, 1L]), as.raw(markers[1L]), doubles(after[[1L]]), as.raw(0))
+  else
+    c(doubles(raw[3:5]), doubles(raw[1:2]))
   data <- c(
-    as.raw(13), as.raw(c(245, rep(255, 8), 1)), varints(c(5, 2)), as.raw(c(flags, 1, 1)),
-    doubles(x[, 1L]), as.raw(markers[1L]), doubles(after[[1L]]), as.raw(0),
+    as.raw(13), as.raw(c(245, rep(255, 8), 1)), varints(c(5, 2)), as.raw(c(flags, is.null(raw), 1)),
+    first,
     doubles(x[, 2L]), as.raw(markers[2L]), doubles(after[[2L]]), as.raw(0),
     .Call(rws:::r_rws_qr_hash, result), as.raw(31)
   )
@@ -1213,6 +1220,18 @@ test_that("a reader works out the first rows of a column, and its scalars, where
   for (marker in 1:2) {
     after <- list(tops[[1L]], c(diagonal[2L], if (marker == 1) scalar))
     expect_error(rws_unserialize(qr_tops_stream(x, c(0, marker), after, result)), "invalid QR matrix column")
+  }
+
+  # a first column that is not replayed has its first rows with it, and
+  # the one after it has to bring its own
+  whole <- c(-14.75, 0.25, 0.8, -0.2, 0.3)
+  result <- c(whole, tops[[2L]], (x[3:5, 2L] + scalar * whole[3:5]) * (1 / -9.125))
+  stream <- qr_tops_stream(x, c(NA, 0), list(NULL, c(tops[[2L]], scalar)), result, raw = whole)
+  expect_true(same_bits(rws_unserialize(stream), result))
+  for (marker in 1:2) {
+    after <- list(NULL, c(diagonal[2L], if (marker == 1) scalar))
+    stream <- qr_tops_stream(x, c(NA, marker), after, result, raw = whole)
+    expect_error(rws_unserialize(stream), "invalid QR matrix column")
   }
 
   # a marker that there is none of, a file that does not say it has

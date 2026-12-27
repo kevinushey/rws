@@ -832,7 +832,11 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
     i32 p1 = 0, p2 = 0;
     for (i32 y = 0; y < V; y++) {
       u64 cx[3] = {H2(1, 0), H2(2, (u64) p1), H3(3, (u64) p1, (u64) p2)};
-      s->cls[y] = idx((i32) bm_tree(&mc, c, cx, zero, cb, (u32) s->cls[y]), NC);
+      // a class that the stream made up is none of the choice's
+      u32 cl = bm_tree(&mc, c, cx, zero, cb, (u32) s->cls[y]);
+      if (cl >= (u32) NC)
+        tc_fail(t);
+      s->cls[y] = (i32) cl;
       p2 = p1;
       p1 = s->cls[y];
     }
@@ -941,7 +945,11 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
     if (isnew) {
       u64 vx[3] = {H2(1, (u64) car), H2(2, 0), H3(3, (u64) car, (u64) (u32) lastnew[car])};
       TC_ACCT(2);
-      y = idx((i32) bm_tree(&mnewv, c, vx, zero, s->lbits, (u32) truth), V);
+      // and a label that it made up is none of the column's
+      u32 label = bm_tree(&mnewv, c, vx, zero, s->lbits, (u32) truth);
+      if (label >= (u32) V)
+        tc_fail(t);
+      y = (i32) label;
       lastnew[car] = y;
       if (part[y] < 0) {
         part[y] = car;
@@ -965,6 +973,9 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
       // count towards its work alone
       g->choice_steps += nf;
       tc_work(t, (u64) nf);
+      // each of them is scored, and most are ranked: a row of thousands
+      // of labels is not to wait for a thousand rows like it
+      tc_poll_rows(t, (u32) nf / 16);
       if (g->choice_steps > CHOICE_MAX_STEPS && c->enc < 2)
         tc_fail(t);
       i32 smax = INT32_MIN;
