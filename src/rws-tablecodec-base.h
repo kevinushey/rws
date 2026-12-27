@@ -391,11 +391,18 @@ static inline int slot_class(const Slot* s)
 {
   return cnt_q[s->n0] * CNT_LEVELS + cnt_q[s->n1];
 }
-static inline void slot_update(Slot* s, int y, int limit)
+static inline void slot_update(Slot* s, int y, u8* visits)
 {
+  // The two counts forget old bits. Where the chance of a one is
+  // steadier, keep a separate count for the step of the direct estimate.
   int n = s->n0 + s->n1;
-  if (n > limit)
-    n = limit;
+  if (visits) {
+    n = *visits;
+    if (n < 255)
+      ++*visits;
+  } else if (n > 255) {
+    n = 255;
+  }
   int target = y ? 65535 : 0;
   s->p = (u16) (s->p + ((target - s->p) * 2) / (2 * n + 3));
   if (y) {
@@ -435,6 +442,7 @@ typedef struct {
   int nctx, nbits_max;
   int bits;
   Slot* tab[BM_MAXC];
+  u8* visits;
   u32* sm[BM_MAXC];
   int nin;
   int next; // inputs given by the caller, as stretched probabilities
@@ -558,7 +566,10 @@ static int bm_code(BM* m, Coder* c, const u64* h, const int* msel, int depth, in
   }
   for (int k = 0; k < m->nctx; k++) {
     sm_update(m->cursm[k], bit, 1023);
-    slot_update(m->cur[k], bit, 255);
+    u8* visits = NULL;
+    if (m->visits)
+      visits = m->visits + ((size_t) k << m->bits) + (m->cur[k] - m->tab[k]);
+    slot_update(m->cur[k], bit, visits);
   }
   return bit;
 }

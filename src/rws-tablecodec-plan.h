@@ -550,6 +550,20 @@ static void plan_exact_lin(Planner* P)
       use[i] = g->S[tcol][i] != NA;
       r[i] = use[i] ? g->S[tcol][i] : 0;
     }
+    // Where the values lie on a grid, a least-squares slope may just
+    // miss a multiple of its step. For instance, hours in seconds have
+    // step 3600, but a change of time zone can tilt the fit by seconds.
+    i64 grid = 0;
+    for (i32 i = 0; i < n && grid != 1; i++) {
+      if (!use[i])
+        continue;
+      i64 d = r[i] - mt->min;
+      while (d) {
+        i64 rem = grid % d;
+        grid = d;
+        d = rem;
+      }
+    }
     i32 terms[3], coef[3], nterm = 0;
     for (int step = 0; step < 3; step++) {
       double base = spread(r, use, n);
@@ -586,6 +600,11 @@ static void plan_exact_lin(Planner* P)
           continue;
         double slope = sxy / sxx, corr = fabs(sxy) / sqrt(sxx * syy);
         double kr = floor(slope + 0.5);
+        if (grid > 1) {
+          double multiple = grid * floor(slope / grid + 0.5);
+          if (fabs(slope - multiple) < grid / 100.0 && multiple != 0)
+            kr = multiple;
+        }
         if (kr == 0 || fabs(kr) > 1e9 || corr <= best)
           continue;
         best = corr;
@@ -1994,6 +2013,11 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     print_ctx(P, atom, stat, &sel[1]);
     tc_log("\n");
   }
+  // Try the same contexts and selectors with a slower direct estimate.
+  if (base.nbits < 32) {
+    base.steady = 1;
+    base.steady = trial_cost(P, &base, chosen, nch, sel, selsize) < cur;
+  }
   finish_spec(P, &base, chosen, nch, sel, selsize, s);
   return s;
 }
@@ -2121,7 +2145,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
       work += (double) nlab[p] * nrow[p];
     // what the model itself refuses, with the most classes there can be; and the choices of a table share their steps
     i64 classes = (i64) NP * 12 < 4096 ? (i64) NP * 12 : 4096;
-    if (!choice_fits(V, N1, a2 >= 0 ? (i64) P->meta[a2].max + 1 : 1, NP, classes) || P->choice_steps + work > CHOICE_MAX_STEPS) {
+    if (!choice_fits(V, N1, a2 >= 0 ? (i64) P->meta[a2].max + 1 : 1, NP, classes, 1) || P->choice_steps + work > CHOICE_MAX_STEPS) {
       tc_release(t, mark);
       return NULL;
     }
@@ -2287,7 +2311,7 @@ static void emit_code(Planner* P, i32 x, const char* what)
     o = op_add(P, OP_CODE);
     o->spec = s;
   } else if (ch) {
-    o = op_add(P, OP_CHOICE);
+    o = op_add(P, OP_CLASS_RUNS);
     o->spec = ch;
   } else {
     CodeSpec* s = plan_code(P, x, active, P->cur_trav, NULL);
