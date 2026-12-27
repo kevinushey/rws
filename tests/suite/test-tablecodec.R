@@ -460,6 +460,26 @@ test_that("a time that is a sum comes back when what was added follows from anot
   expect_true(coded_and_back(d[c("day", "planned", "actual", "delay", "label")]))
 })
 
+test_that("a time that is a sum comes back when the sum would give what was added", {
+  scope_table_test()
+  set.seed(92)
+  # Every delay at every planned time of one hour, and one time that is
+  # missing. The sum of the two is then a column of the planner's own
+  # with every value: the delay follows from it exactly, as it does from
+  # the delay, and only one of the two can be made from the other.
+  grid <- expand.grid(planned = 600L + 0:59, delay = 0:499)
+  actual <- grid$planned + grid$delay
+  d <- data.frame(
+    planned = grid$planned %/% 60L * 100L + grid$planned %% 60L,
+    delay = grid$delay,
+    actual = actual %/% 60L * 100L + actual %% 60L
+  )
+  d$actual[[777L]] <- NA
+  d <- d[sample.int(nrow(d)), ]
+  rownames(d) <- NULL
+  expect_true(coded_and_back(d))
+})
+
 test_that("a table of days comes back when its date is also seven times a column and a little", {
   scope_table_test()
   set.seed(92)

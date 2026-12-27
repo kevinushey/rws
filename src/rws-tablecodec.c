@@ -255,6 +255,7 @@ static bool decode_in(
 
     const i32* d = g.D[j];
     for (i32 i = 0; i < g.n; i++) {
+      tc_poll(arena);
       i64 value = column_value(&g, j, d[g.outrow ? g.outrow[i] : i]);
       if (expected == NULL)
         columns[j].values[i] = value;

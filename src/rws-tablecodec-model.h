@@ -1297,6 +1297,9 @@ static void civil_from_days(i64 z, i64* y, i64* m, i64* d)
   *y = yoe + era * 400 + (*m <= 2);
 }
 
+// Each is a pass over the rows that looks nothing up, so no work is
+// counted for it; a reader of a table of many rows can still be stopped
+// in the middle of one.
 static void run_derive(Eng* g, const Op* o)
 {
   TC* t = g->tc;
@@ -1305,8 +1308,10 @@ static void run_derive(Eng* g, const Op* o)
   switch (o->kind) {
   case OP_CONST: {
     i32* d = col_new(g, a[0]);
-    for (i32 i = 0; i < n; i++)
+    for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       d[i] = a[1];
+    }
     break;
   }
   case OP_HHMM: {
@@ -1314,6 +1319,7 @@ static void run_derive(Eng* g, const Op* o)
     const i32* m = col_use(g, a[1]);
     i32* d = col_new(g, a[0]);
     for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       if (m[i] == NA) {
         d[i] = NA;
         continue;
@@ -1332,6 +1338,7 @@ static void run_derive(Eng* g, const Op* o)
     i32* m = a[1] >= 0 ? col_new(g, a[1]) : NULL;
     i32* d = a[2] >= 0 ? col_new(g, a[2]) : NULL;
     for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       i64 yy = 0, mm = 0, dd = 0;
       if (z[i] != NA)
         civil_from_days(z[i], &yy, &mm, &dd);
@@ -1351,8 +1358,10 @@ static void run_derive(Eng* g, const Op* o)
     i32* d = col_new(g, a[0]);
     if (a[3] < 0)
       tc_fail(t);
-    for (i32 i = 0; i < n; i++)
+    for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       d[i] = x[i] == NA || y[i] == NA ? NA : a[3] ? wrap((i64) x[i] + y[i], a[3]) : to_i32((i64) x[i] + y[i]);
+    }
     break;
   }
   case OP_LIN: {
@@ -1366,6 +1375,7 @@ static void run_derive(Eng* g, const Op* o)
       x[j] = col_use(g, a[4 + 2 * j]);
     i32* d = col_new(g, a[0]);
     for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       if (r[i] == NA) {
         d[i] = NA;
         continue;
@@ -1389,6 +1399,7 @@ static void run_derive(Eng* g, const Op* o)
     if (a[2] < 1)
       tc_fail(t);
     for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       if (x[i] == NA)
         d[i] = NA;
       else {
@@ -1403,8 +1414,10 @@ static void run_derive(Eng* g, const Op* o)
     const i32* m = a[1] >= 0 ? col_use(g, a[1]) : NULL;
     const i32* x = col_use(g, a[2]);
     i32* d = col_new(g, a[0]);
-    for (i32 i = 0; i < n; i++)
+    for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       d[i] = (m && m[i] != 0) || x[i] != NA;
+    }
     break;
   }
   case OP_COALESCE: {
@@ -1413,8 +1426,10 @@ static void run_derive(Eng* g, const Op* o)
     const i32* y = col_use(g, a[2]);
     const i32* m = a[3] >= 0 ? col_use(g, a[3]) : NULL;
     i32* d = col_new(g, a[0]);
-    for (i32 i = 0; i < n; i++)
+    for (i32 i = 0; i < n; i++) {
+      tc_poll(t);
       d[i] = m && m[i] != 0 ? NA : x[i] != NA ? x[i] : y[i];
+    }
     break;
   }
   default:

@@ -491,6 +491,18 @@ static void plan_clocksum(Planner* P)
         pend(P, OP_NEED, need, mask, sum, 0);
         pend(P, OP_ADDMOD, alt, ma, r, 1440);
         pend(P, OP_COALESCE, mc, sum, alt, mask);
+        // The helpers follow from the columns too, which a later stage
+        // must not then make from them: the addend from the sum and the
+        // first term, where it has every value.
+        set_dep(P, sum, ma);
+        set_dep(P, sum, b);
+        set_dep(P, need, mask);
+        set_dep(P, need, sum);
+        set_dep(P, alt, ma);
+        set_dep(P, alt, r);
+        set_dep(P, mc, sum);
+        set_dep(P, mc, alt);
+        set_dep(P, mc, mask);
         set_dep(P, mc, r);
       }
     }
