@@ -198,6 +198,19 @@ test_that("a class without the object bit still chooses its wrapper", {
   }
 })
 
+test_that("a class that is ALTREP still chooses its wrapper", {
+  set_wrapper("6", function(x) x[[1L]], function(value) list("unwrapped", value))
+
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    x <- list(42)
+    # one that R has yet to make of numbers
+    methods::slot(x, "class", check = FALSE) <- as.character(5:6)
+    expect_true(is_altrep(attributes(x)$class))
+    out <- rws_unserialize(rws_serialize(x, mode))
+    expect_identical(out, list("unwrapped", 42))
+  }
+})
+
 test_that("a pairlist tail with a class but no object bit uses its wrapper", {
   make_tail <- function(value) {
     tail <- pairlist(value)
