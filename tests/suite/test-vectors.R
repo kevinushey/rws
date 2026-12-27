@@ -729,9 +729,27 @@ test_that("a deferred conversion that has made all of its strings is written as 
   noted <- structure(x, note = "kept")
   named <- list(setNames(rnorm(n), x), setNames(rnorm(n), x), x, noted)
   shared <- same_object(names(named[[1L]]), names(named[[2L]]))
+  standalone <- same_object(names(named[[1L]]), x)
+  wrapped <- same_object(altrep_data1(noted), x)
   bytes <- rws_serialize(named, "compact")
   expect_lt(length(bytes), length(rws_serialize(list(named[[1L]], named[[2L]]), "compact")) + 256L)
   out <- rws_unserialize(bytes)
+  # Check sharing before identical() can make the wrapper copy its data.
   expect_identical(same_object(names(out[[1L]]), names(out[[2L]])), shared)
+  expect_identical(same_object(names(out[[1L]]), out[[3L]]), standalone)
+  if (wrapped)
+    expect_true(same_object(altrep_data1(out[[4L]]), out[[3L]]))
   expect_identical(out, named)
+})
+
+test_that("a deferred conversion with shared backing strings is left to R", {
+  x <- as.character(seq_len(1024L))
+  force_strings(x)
+  skip_if_not(is_altrep(x) && is.null(altrep_data1(x)))
+  backing <- altrep_data2(x)
+
+  # The reference to the strings themselves rules out the ordinary string writer.
+  bytes <- rws_serialize(x, compress = FALSE)
+  expect_identical(bytes[length(file_header(bytes)) + 1L], as.raw(0x9a)) # shared RWS_NATIVE
+  expect_identical(rws_unserialize(bytes), backing)
 })
