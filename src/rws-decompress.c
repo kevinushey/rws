@@ -209,6 +209,12 @@ static void read_learned_block(rws_reader* r, const rws_block* b, uint8_t* dest)
 /* Decode the data of the block whose header was just read into 'dest'. */
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
+  if (b->histories) {
+    if (r->model_histories & b->histories)
+      rws_corrupt("repeated model history");
+    rws_seed_byte_model(rws_reader_byte_model(r), b->histories);
+    r->model_histories |= b->histories;
+  }
   if (b->codec == RWS_CODEC_LEARNED_BLOCK) {
     read_learned_block(r, b, dest);
     return;

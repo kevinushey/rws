@@ -2548,6 +2548,16 @@ static void code_bytes(rws_bc_model* m, coder* c, const uint8_t* in, uint8_t* ou
   }
 }
 
+void rws_bc_seed(rws_bc_model* m, const uint8_t* bytes, size_t n)
+{
+  for (size_t i = 0; i < n; i++) {
+    m->ring[(uint32_t) m->n & RING_MASK] = bytes[i];
+    m->n++;
+    for (int j = 0; j < MATCHES; j++)
+      match_update(m, &m->matches[j]);
+  }
+}
+
 size_t rws_bc_encode(
   rws_bc_model* m,
   unsigned kind,

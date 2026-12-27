@@ -28,6 +28,40 @@ experimental_roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, "experimental"))
 }
 
+test_that("a model takes in each plot history once, only when asked", {
+  scope_byte_model_test()
+  # The strings are hints to the writer. Ordinary text can have them too.
+  x <- list("C_plot_new", integer(6000L), "ggplot2", integer(6000L), "ggplot2::ggplot")
+  bytes <- rws_serialize(x, "experimental")
+  blocks <- written_blocks(bytes)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(written_bytes(x, "experimental"), bytes)
+
+  flags <- ifelse(blocks$method %% 16L %in% 7:9, bitwAnd(blocks$method, 192L), 0L)
+  expect_identical(flags[flags != 0L], c(64L, 128L))
+  i <- which(flags == 128L)[[1L]]
+  at <- length(file_header(bytes)) + sum(blocks$written[seq_len(i - 1L)]) + length(varints(blocks$size[i])) + 1L
+  bytes[[at]] <- as.raw(blocks$method[i] + 64L)
+  expect_error(rws_unserialize(redigest(bytes)), "repeated model history")
+
+  both <- rws_serialize(c("ggplot2", "C_plot_new"), "experimental")
+  expect_true(any(bitwAnd(written_blocks(both)$method, 192L) == 192L))
+  expect_identical(rws_unserialize(both), c("ggplot2", "C_plot_new"))
+})
+
+test_that("a recorded plot can be replayed after experimental compression", {
+  scope_byte_model_test()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off(), add = TRUE)
+  grDevices::dev.control(displaylist = "enable")
+  graphics::plot(1:20, sin(1:20))
+  plot <- grDevices::recordPlot()
+  bytes <- rws_serialize(plot, "experimental")
+  out <- rws_unserialize(bytes)
+  expect_identical(serialize(out, NULL), serialize(plot, NULL))
+  grDevices::replayPlot(out)
+})
+
 test_that("a model stays in step over many blocks of every size", {
   scope_byte_model_test()
   set.seed(71)

@@ -95,6 +95,23 @@ test_that("penalized regressions and random forests round-trip", {
   )
 })
 
+test_that("experimental mode can use the plot dictionary across a ggplot's blocks", {
+  skip_if_not_installed("ggplot2")
+  scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"))
+
+  # The mapping captures its environment. Keep it free of the test harness.
+  plot <- eval(quote(
+    ggplot2::ggplot(iris, ggplot2::aes(Sepal.Length, Sepal.Width, colour = Species)) +
+      ggplot2::geom_point()
+  ), globalenv())
+  bytes <- rws_serialize(plot, "experimental")
+  blocks <- written_blocks(bytes)
+  model <- blocks$method %% 16L %in% 7:9
+  expect_identical(sum(bitwAnd(blocks$method[model], 128L) != 0L), 1L)
+  out <- rws_unserialize(bytes)
+  expect_identical(ggplot2::layer_data(out), ggplot2::layer_data(plot))
+})
+
 test_that("ggplot2 plots round-trip, and still build", {
   skip_if_not_installed("ggplot2")
 

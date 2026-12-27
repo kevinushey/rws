@@ -1123,7 +1123,11 @@ written_blocks <- function(bytes) {
     method <- as.integer(bytes[[at]])
     at <- at + 1L
     codec <- method %% 16L
-    filter <- if (codec == 2L) 17L + method %/% 16L else method %/% 16L + 1L
+    # The two high bits on a model block add to its match history.
+    high <- method %/% 16L
+    if (codec %in% 7:9)
+      high <- high %% 4L
+    filter <- if (codec == 2L) 17L + high else high + 1L
 
     data <- size
     bits <- special <- exponent <- base <- NA_real_
