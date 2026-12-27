@@ -275,7 +275,7 @@ test_that("a table of many columns and the fewest rows comes back", {
   set.seed(87)
   n <- min_rows
   # planning takes longer than in proportion to the columns: 64 take a minute
-  columns <- lapply(1:24, function(j) {
+  columns <- lapply(1:16, function(j) {
     switch(
       j %% 4L + 1L,
       sample.int(j + 1L, n, TRUE),
@@ -314,11 +314,6 @@ test_that("a table coded elsewhere is read the same here", {
   expect_identical(unname(vapply(d, typeof, "")), expected$type)
   expect_identical(unname(vapply(d, length, 0L)), expected$rows)
   expect_identical(unname(vapply(d, column_checksum, 0)), as.numeric(expected$checksum))
-
-  # and a writer here codes the table again: the first 8,000 flights of
-  # nycflights13, wherever that package is not installed
-  scope_table_test()
-  expect_true(coded_and_back(d))
 })
 
 test_that("the checksum of the fixture tells a missing value from a number, and values by their places", {

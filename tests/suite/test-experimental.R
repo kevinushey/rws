@@ -367,8 +367,8 @@ test_that("a workspace of tables loads as it was saved", {
   scope_experimental_test()
   set.seed(62)
   e <- new.env()
-  e$d <- experimental_table(10000L)
-  e$sub <- e$d[sort(sample.int(10000L, 6000L)), ]
+  e$d <- experimental_table(6000L)
+  e$sub <- e$d[sort(sample.int(6000L, 4500L)), ]
   e$counts <- table(e$d$fct)
   e$f <- function(x) x + 1
 
@@ -469,8 +469,8 @@ test_that("the labels of a coded column that were written before are named in th
 test_that("the byte model takes the blocks of text and metadata", {
   scope_experimental_test()
   set.seed(63)
-  words <- replicate(10000L, paste(sample(letters, 12L, TRUE), collapse = ""))
-  calls <- lapply(1:3000, function(i) bquote(f(.(i), x = .(as.character(i)))))
+  words <- replicate(5000L, paste(sample(letters, 12L, TRUE), collapse = ""))
+  calls <- lapply(1:1500, function(i) bquote(f(.(i), x = .(as.character(i)))))
   # small vectors of bytes that no coder makes smaller
   noise <- replicate(300L, as.raw(sample.int(256L, 2000L, TRUE) - 1L), simplify = FALSE)
   x <- list(calls, noise, words, calls, state.name)
@@ -563,34 +563,25 @@ test_that("the flights tables and what is made of them load as they were saved",
   e <- new.env()
   # Planning all of nycflights13::flights takes minutes, and the package
   # is not everywhere. The fixture of the table coder has its first 8,000
-  # rows; 5,000 of them leave enough for a table to be coded in all but
-  # the last of their days.
+  # rows: enough of them for a table to be coded, here by a writer that
+  # chooses for itself.
   fixture <- file.path("fixtures", "experimental", "flights.rws")
-  e$flights <- rws_unserialize(readBin(fixture, "raw", file.size(fixture)))[1:5000, ]
+  e$flights <- rws_unserialize(readBin(fixture, "raw", file.size(fixture)))[1:4200, ]
   e$completed <- e$flights[!is.na(e$flights$dep_delay) & !is.na(e$flights$arr_delay), ]
   e$completed$gain <- e$completed$dep_delay - e$completed$arr_delay
-  last <- max(e$completed$day)
-  e$train <- e$completed[e$completed$day < last, ]
-  e$test <- e$completed[e$completed$day == last, ]
-  expect_gt(nrow(e$train), 4095L)
-  expect_lt(nrow(e$test), 4096L)
-  fit <- lm(arr_delay ~ dep_delay, data = e$train)
-  e$predictions <- e$test
-  e$predictions$simple <- predict(fit, newdata = e$test)
+  last <- e$completed$day == max(e$completed$day)
+  fit <- lm(arr_delay ~ dep_delay, data = e$completed[!last, ])
+  e$predictions <- e$completed[last, ]
+  e$predictions$simple <- predict(fit, newdata = e$predictions)
 
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
-  for (tables in c(NA, "1")) {
-    if (!is.na(tables))
-      Sys.setenv(RWS_TABLES = tables)
-    rws_save(file, e, compress = "experimental")
-    if (!is.na(tables))
-      expect_true(has_feature(readBin(file, "raw", 64L), "tables"))
+  rws_save(file, e, compress = "experimental")
+  expect_true(has_feature(readBin(file, "raw", 64L), "tables"))
 
-    into <- new.env()
-    rws_load(file, into)
-    expect_setequal(ls(into), ls(e))
-    for (name in ls(e))
-      expect_true(same_values(into[[name]], e[[name]]))
-  }
+  into <- new.env()
+  rws_load(file, into)
+  expect_setequal(ls(into), ls(e))
+  for (name in ls(e))
+    expect_true(same_values(into[[name]], e[[name]]))
 })

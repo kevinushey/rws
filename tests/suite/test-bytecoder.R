@@ -214,7 +214,7 @@ test_that("a stream written while another is being written leaves its model alon
 
   # The wrapper runs after two blocks of the first phrases went out, and
   # the phrases after it are coded from what the model made of those.
-  x <- list(phrases(30000L), structure(1:10, class = "bytecoder_test_nested"), phrases(30000L))
+  x <- list(phrases(25000L), structure(1:10, class = "bytecoder_test_nested"), phrases(3000L))
   old <- options(rws = NULL)
   on.exit(options(old), add = TRUE)
   nests <- FALSE
@@ -232,7 +232,7 @@ test_that("a stream written while another is being written leaves its model alon
   plain <- rws_serialize(x, "experimental")
   blocks <- written_blocks(plain)
   expect_true(all(modelled(blocks)))
-  expect_gt(sum(cumsum(blocks$size) < sum(blocks$size) / 2), 1L)
+  expect_gt(sum(cumsum(blocks$size) < sum(nchar(x[[1L]]))), 1L)
   nests <- TRUE
   bytes <- rws_serialize(x, "experimental")
   expect_identical(nested, alone)
