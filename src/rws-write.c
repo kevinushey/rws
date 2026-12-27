@@ -1087,12 +1087,6 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  if (kind == RWS_REAL && w->wrappers && w->n_coefficients) {
-    for (unsigned i = 0; i < w->n_coefficients; i++) {
-      if (w->coefficients[i].vector == x)
-        w->coefficients[i].ready = true;
-    }
-  }
   if (tag & RWS_FLAG_ATTR)
     write_attributes(w, x);
   return literal;
@@ -2764,10 +2758,11 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
                        !write_dates(w, strings, n, tag, pin) &&
                        !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
       write_strings(w, strings, n, tag);
-    /* A nested table cannot take over its parent's map or shadow
-       its named sources. A prediction can still find the column by
-       its data, just as it finds unnamed numeric keys. */
-    bool predictor = w->n_coefficients && w->filling && w->filling->names;
+    /* With a fit to predict from, keep shared vectors and nested columns
+       for lookup by identity. Without one avoid extra copies of string
+       pointers at callbacks. Nested columns cannot shadow the parent's
+       named sources. */
+    bool predictor = w->n_coefficients && ((tag & RWS_FLAG_SHARED) || (w->filling && w->filling->names));
     rws_cache_strings(&w->histories, name || predictor ? strings : NULL, (size_t) n, name, NULL);
   }
   rws_category(w, RWS_STAT_metadata);
@@ -4962,40 +4957,6 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     UNPROTECT(3);
 }
 
-/* Tables precede fits in a workspace. Look for hints in the ordinary
-   bindings that tables_first() already visits, or in the elements of a
-   top-level list. No promises, ALTREP methods or class wrappers run.
-   A hint supplies only the coefficients: every input to the computation
-   has to be in the reader's history already. */
-static void note_coefficients(rws_writer* w, SEXP x)
-{
-  if (TYPEOF(x) != VECSXP || ALTREP(x) || XLENGTH(x) > RWS_PRODUCT_LIST)
-    return;
-
-  SEXP names = fit_names(x);
-  if (names == NULL)
-    return;
-  R_xlen_t at = fit_position(names, "coefficients");
-  if (at < 0 || rws_has_class_wrapper(w, x, true))
-    return;
-  SEXP beta = VECTOR_ELT(x, at);
-  if (!rws_prediction_labels(beta, NULL) || rws_has_class_wrapper(w, beta, true))
-    return;
-
-  for (unsigned i = 0; i < w->n_coefficients; i++) {
-    if (w->coefficients[i].vector == beta)
-      return;
-  }
-  if (w->n_coefficients == sizeof(w->coefficients) / sizeof(w->coefficients[0]))
-    return;
-  unsigned i = w->n_coefficients++;
-  w->coefficients[i].vector = beta;
-  /* A callback can replace even an unclassed fit in a binding or a
-     list with one a wrapper hides. When wrappers can run, wait for
-     write_atomic() to send the coefficients themselves. */
-  w->coefficients[i].ready = w->wrappers == NULL;
-}
-
 /* The rows of a table long enough for a row map, or zero. Nothing is
    written yet, so no ALTREP method may run: one could change a binding. */
 static R_xlen_t table_rows(SEXP x)
@@ -5141,8 +5102,6 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     /* a forced promise holds its value, which takes no evaluation to see */
     bool held = binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED;
     ranks[i] = (ranked_name) { held ? table_rows(binding.value) : 0, i, false, i, held ? binding.value : NULL };
-    if (w->policy.try_predictions && held && !ranks[i].rows)
-      note_coefficients(w, binding.value);
     if (products && held && ranks[i].rows == 0 && holds_long_matrix(binding.value))
       holders[n_holders++] = i;
     any = any || ranks[i].rows != 0;
@@ -5222,6 +5181,21 @@ SEXP rws_workspace_names(SEXP env)
   return R_lsInternal3(env, TRUE, TRUE);
 }
 
+/* The coefficients of the fits among the variables. No promise is forced,
+   and no active binding is called. Each variable is looked up again, as
+   it is when it is written: noting a fit allocates, so the values that
+   tables_first() saw are not held across it. */
+static void note_fits(rws_writer* w, SEXP env, SEXP names)
+{
+  for (R_xlen_t i = 0; i < XLENGTH(names) && w->n_coefficients < RWS_PREDICTION_FITS; i++) {
+    SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
+    rws_binding binding;
+    rws_get_binding(sym, env, &binding);
+    if (binding.type == RWS_BINDING_VALUE || binding.type == RWS_BINDING_FORCED)
+      rws_note_coefficients(w, binding.value);
+  }
+}
+
 /* In the order of their names, which is the order load() and rws_load()
    return them in, except that tables_first() moves long tables ahead, and
    a list behind the matrix that it may hold a product of. */
@@ -5229,10 +5203,10 @@ void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(w, env, names));
-  for (unsigned i = 0; i < w->n_coefficients; i++)
-    PROTECT(w->coefficients[i].vector);
+  if (w->policy.try_predictions)
+    note_fits(w, env, names);
   write_bindings(w, env, names, false);
-  UNPROTECT(2 + w->n_coefficients);
+  UNPROTECT(2);
 }
 
 /* A frame built by eval() from a pairlist can have an unnamed cell
@@ -7066,13 +7040,16 @@ void rws_write_object(rws_writer* w, SEXP object)
   /* The caller's reference is not one R counts, so a cycle can lead back
      to the object even when it looks unshared. */
   w->root_object = object;
-  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && !ALTREP(object) &&
-      XLENGTH(object) <= 256 && !rws_has_class_wrapper(w, object, true)) {
-    for (R_xlen_t i = 0; i < XLENGTH(object); i++)
-      note_coefficients(w, VECTOR_ELT(object, i));
+
+  /* The fits in a list of a few objects. What a class wrapper writes in
+     place of the list need not have them, and only its plain elements
+     have a length that no package code is run for. */
+  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && !rws_has_class_wrapper(w, object, true)) {
+    SEXP elements = rws_plain_elements(w, object);
+    R_xlen_t n = elements != NULL && XLENGTH(elements) <= 256 ? XLENGTH(elements) : 0;
+    for (R_xlen_t i = 0; i < n; i++)
+      rws_note_coefficients(w, VECTOR_ELT(elements, i));
   }
-  for (unsigned i = 0; i < w->n_coefficients; i++)
-    PROTECT(w->coefficients[i].vector);
+
   write_item(w, object, true);
-  UNPROTECT(w->n_coefficients);
 }

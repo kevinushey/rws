@@ -504,6 +504,9 @@ typedef struct rws_source {
 
 #define RWS_MAP_REUSE 0
 
+/* The most fits whose coefficients a writer tries predictions with. */
+#define RWS_PREDICTION_FITS 16
+
 typedef struct rws_row_map {
   uint32_t* index;
   size_t rows;
@@ -1304,11 +1307,9 @@ typedef struct rws_writer {
   rws_fit_source* fit_kept;
   size_t fit_kept_capacity;
   size_t fit_hashed;
-  /* Named coefficients of fits at the top level, protected for the write. */
-  struct {
-    SEXP vector;
-    bool ready; /* safe to carry even if a wrapper is registered later */
-  } coefficients[16];
+  /* Copies of the named coefficients of fits, made before the first of
+     the objects is written: see rws_note_coefficients(). */
+  SEXP coefficients[RWS_PREDICTION_FITS];
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */
@@ -1997,7 +1998,7 @@ SEXP rws_plain_data(SEXP x);
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 bool rws_string_may_change(SEXP string);
-SEXP rws_prediction_labels(SEXP beta, SEXP* values);
+void rws_note_coefficients(rws_writer* w, SEXP fit);
 bool rws_plan_prediction(rws_writer* w, const double* data, size_t n);
 void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);

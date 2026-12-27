@@ -227,8 +227,8 @@ changing_state <- function(env) {
 }
 
 # An ALTREP vector that holds the doubles or strings 'value', and sets
-# element 100 of them to 'to' when R's serialization writes it. Nothing that
-# it writes is an object that a reader hands to other code.
+# element 100 (the last element if shorter) to 'to' when R's serialization
+# writes it. Nothing that it writes is an object a reader hands to other code.
 changing_when_written <- function(value, to = -1) {
   .Call(native_routines()$changing_when_written, value, as.vector(to, typeof(value)))
 }
@@ -240,6 +240,19 @@ changing_when_written <- function(value, to = -1) {
 # 'value' once it has all its elements.
 replacing_when_written <- function(list, at, value) {
   .Call(native_routines()$replacing_when_written, list, as.integer(at), value)
+}
+
+# An ALTREP list of the elements of 'x', of class 'class', that counts how
+# often its Length method is called. R 4.3 has the first such lists.
+counting_list <- function(x, class) {
+  out <- .Call(native_routines()$counting_list, x, class)
+  if (is.null(out))
+    skip("this R has no ALTREP lists")
+  out
+}
+
+length_calls <- function(x) {
+  altrep_data2(x)[[1L]]
 }
 
 # An ALTREP vector of the integers in 'x', of class "hexmode" and with names,

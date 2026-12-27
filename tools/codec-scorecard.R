@@ -298,3 +298,56 @@ codec_table <- function(scores, codecs) {
     check.names = FALSE
   )
 }
+
+# The share of the file each switch saved on each workspace, as an HTML table
+# with coloured cells. As an image, the hundreds of small labels take about
+# seventy times the space, and every refresh of the article commits it again.
+# The switches of a mode are sorted by their mean over the workspaces, where
+# one that left a file unchanged saved nothing.
+encoding_map <- function(results, codecs, workspaces) {
+  share <- ifelse(results$changed, results$saved / results$without, NA)
+  # the floor only avoids dividing by zero
+  depth <- pmax(share, 0) / max(share, 0.01, na.rm = TRUE)
+  cells <- ifelse(
+    is.na(share),
+    "<td></td>",
+    sprintf(
+      '<td%s style="--saved:%.2f">%s</td>',
+      ifelse(depth > 0.6, ' class="deep"', ""),
+      depth,
+      # not sprintf(), which would write a tiny loss as -0.0
+      format(round(100 * share, 1), nsmall = 1, trim = TRUE)
+    )
+  )
+
+  key <- paste(results$mode, results$switch, results$workspace)
+  names <- paste0('<th scope="col">', workspaces, "</th>", collapse = "")
+  rows <- lapply(intersect(codec_modes, results$mode), function(mode) {
+    used <- codecs[codecs$switch %in% results$switch[results$mode == mode], ]
+    shown <- match(paste(mode, used$switch, rep(workspaces, each = nrow(used))), key)
+    stopifnot(!anyNA(shown), length(shown) == sum(results$mode == mode))
+    saved <- matrix(share[shown], nrow(used))
+    sorted <- order(rowMeans(replace(saved, is.na(saved), 0)), decreasing = TRUE)
+    grid <- matrix(cells[shown], nrow(used))[sorted, , drop = FALSE]
+    c(
+      "<tbody>",
+      paste0('<tr><th scope="rowgroup">', mode, "</th>", names, "</tr>"),
+      paste0('<tr><th scope="row">', used$encoding[sorted], "</th>", apply(grid, 1, paste, collapse = ""), "</tr>"),
+      "</tbody>"
+    )
+  })
+  c("<style>", encoding_map_css, "</style>", '<table class="encoding-map">', unlist(rows), "</table>")
+}
+
+# The cells are narrow so that 29 workspaces fit the text column of the
+# website. The --bs- variable is the background of its light or dark theme.
+encoding_map_css <- trimws(r"(
+.encoding-map { display: block; overflow-x: auto; width: auto; border-collapse: separate; border-spacing: 1px; font-size: 9px; line-height: 1; font-variant-numeric: tabular-nums; }
+.encoding-map th, .encoding-map td { border: 0; padding: 0; vertical-align: middle; }
+.encoding-map td { min-width: 21px; height: 16px; text-align: center; background-color: rgb(58 58 152 / var(--saved)); }
+.encoding-map td:empty { background-color: rgb(128 128 128 / 0.08); }
+.encoding-map td.deep { color: #fff; }
+.encoding-map th { position: sticky; left: 0; z-index: 1; padding-right: 4px; text-align: right; font-weight: 400; white-space: nowrap; background-color: var(--bs-body-bg, #fff); }
+.encoding-map th[scope="col"] { position: static; padding: 4px 0; text-align: left; writing-mode: vertical-rl; transform: rotate(180deg); }
+.encoding-map th[scope="rowgroup"] { padding-top: 16px; text-align: left; vertical-align: bottom; font-size: 14px; font-weight: 600; }
+)")
