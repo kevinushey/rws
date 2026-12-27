@@ -2,7 +2,7 @@
 # a table together (src/rws-tablecodec.h), one for blocks of text and
 # metadata (src/rws-bytecoder.h). These are the tests of what is around
 # the coders, which holds whatever the coders write.
-experimental_switches <- c("RWS_TABLES", "RWS_BYTE_MODEL", "RWS_UNCOMPILED")
+experimental_switches <- c("RWS_TABLES", "RWS_BYTE_MODEL")
 
 scope_experimental_test <- function(..., frame = parent.frame()) {
   scope_envvars(c(compression_switches, experimental_switches), ..., frame = frame)
@@ -76,40 +76,10 @@ test_that("experimental mode keeps tables with columns of every kind", {
 })
 
 test_that("experimental mode without its coders writes what compact mode writes", {
-  scope_experimental_test(RWS_TABLES = "0", RWS_BYTE_MODEL = "0", RWS_UNCOMPILED = "0")
+  scope_experimental_test(RWS_TABLES = "0", RWS_BYTE_MODEL = "0")
   set.seed(62)
-  x <- list(experimental_table(5000L), quote(f(x, y = 2)), letters, rnorm(3000L), stats::median)
+  x <- list(experimental_table(5000L), quote(f(x, y = 2)), letters, rnorm(3000L))
   expect_identical(rws_serialize(x, "experimental"), rws_serialize(x, "compact"))
-})
-
-test_that("experimental mode writes compiled code as what it was compiled from", {
-  scope_experimental_test(RWS_TABLES = "0")
-  source <- quote(function(x, ...) {
-    for (i in seq_along(x))
-      x[[i]] <- x[[i]] * 2 + i
-    x
-  })
-  f <- compiler::cmpfun(eval(source, baseenv()))
-  expect_true(is_compiled(f))
-  # a second closure of the same code
-  g <- f
-  formals(g) <- alist(x = , y = 1)
-  x <- list(f, g, stats::median, letters)
-
-  bytes <- rws_serialize(x, "experimental")
-  out <- rws_unserialize(bytes)
-  expect_identical(out, x)
-  expect_false(is_compiled(out[[1L]]))
-  expect_false(is_compiled(out[[2L]]))
-  expect_false(is_compiled(out[[3L]]))
-  expect_identical(out[[1L]](1:3), f(1:3))
-  expect_lt(length(bytes), length(rws_serialize(x, "compact")))
-
-  Sys.setenv(RWS_UNCOMPILED = "0")
-  kept <- rws_unserialize(rws_serialize(x, "experimental"))
-  expect_identical(kept, x)
-  expect_true(is_compiled(kept[[1L]]))
-  expect_true(is_compiled(kept[[3L]]))
 })
 
 test_that("tables of few rows are left as they are", {

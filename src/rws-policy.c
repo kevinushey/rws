@@ -128,7 +128,6 @@ rws_compression_policy rws_policy_for(rws_compression mode)
       strcmp(tables, "1") == 0 ? RWS_FULL : RWS_SAMPLE;
     policy.try_byte_model = enabled("RWS_BYTE_MODEL");
     policy.try_coded_rows = policy.try_row_maps && enabled("RWS_CODED_ROWS");
-    policy.uncompiled = enabled("RWS_UNCOMPILED");
   }
   return policy;
 }

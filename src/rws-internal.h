@@ -850,7 +850,6 @@ typedef struct rws_compression_policy {
      RWS_FULL wherever the coder takes them. */
   rws_search try_tables;
   bool try_byte_model; /* code the blocks of text and metadata with rws-bytecoder.h */
-  bool uncompiled;     /* write compiled code as what it was compiled from */
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
