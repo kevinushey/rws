@@ -216,6 +216,23 @@ test_that("a change of offset leaves just two values to code for an hourly times
   expect_lt(length(bytes), length(before) + 750L)
 })
 
+test_that("a steady group mean leaves room for a late outlier", {
+  scope_table_test()
+  set.seed(145)
+  n <- 160000L
+  meter <- sample.int(12L, n, TRUE)
+  # Two levels around each meter's usual reading. The range has to
+  # include even a value past the rows that the planner tries.
+  value <- 200L * meter + sample.int(32L, n, TRUE) + sample(c(-40L, 40L), n, TRUE)
+  value[[n]] <- 10000L
+  d <- data.frame(meter, value)
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
+  # About 197,200 bytes when the mean follows the recent readings.
+  expect_lt(length(bytes), 196000L)
+})
+
 test_that("a table of many columns and the fewest rows comes back", {
   scope_table_test()
   set.seed(87)

@@ -2016,7 +2016,25 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
   // Try the same contexts and selectors with a slower direct estimate.
   if (base.nbits < 32) {
     base.steady = 1;
-    base.steady = trial_cost(P, &base, chosen, nch, sel, selsize) < cur;
+    double cost = trial_cost(P, &base, chosen, nch, sel, selsize);
+    base.steady = cost < cur;
+    if (base.steady)
+      cur = cost;
+  }
+  // The group mean was chosen without the contexts. Where those
+  // account for short changes, a steadier mean may now cost less.
+  // Leave room for differences of either sign and for centring their
+  // code tree at the median: a steady estimate needs a width below 32.
+  if (base.has_center && base.center_kind == 0 && nactive > base.center_rate && (i64) mx->max - mx->min < (1 << 29)) {
+    CodeSpec slower = base;
+    slower.center_rate = 512;
+    // Find the new range on all rows, without the context statistics.
+    slower.nstat = 0;
+    pr.maxrows = nactive;
+    set_range(P, &slower, &pr, mx);
+    slower.nstat = base.nstat;
+    if (trial_cost(P, &slower, chosen, nch, sel, selsize) < cur)
+      base = slower;
   }
   finish_spec(P, &base, chosen, nch, sel, selsize, s);
   return s;
