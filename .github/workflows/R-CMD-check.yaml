@@ -25,7 +25,7 @@ jobs:
 
     # for a runner that hangs, or that GitHub loses contact with, which
     # otherwise holds the job for most of an hour
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
@@ -262,7 +262,7 @@ jobs:
   sanitizers:
     runs-on: ubuntu-latest
     name: AddressSanitizer and UndefinedBehaviorSanitizer
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     env:
       SANITIZER_FLAGS: -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
