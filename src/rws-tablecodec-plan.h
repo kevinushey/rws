@@ -1445,8 +1445,9 @@ static void run_probe(Planner* P, CodeSpec* s, Probe* p)
   g->def[s->dst] = 0;
   g->probe = probe_row;
   g->probe_arg = p;
-  // what its rows look up, which no model counts
-  u64 rows = (u64) (g->trial_rows ? g->trial_rows : g->n);
+  // what its rows look up, which no model counts: a trial stops after so
+  // many rows, and a table may not have them
+  u64 rows = (u64) (g->trial_rows && g->trial_rows < g->n ? g->trial_rows : g->n);
   tc_work(P->t, rows * (u64) (p->mode == 2 ? 2 * p->ncen : p->mode == 1 ? p->ncand : 1));
   size_t mark = tc_mark(P->t);
   code_column(g, s);

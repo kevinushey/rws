@@ -733,6 +733,27 @@ static void hash_fit_sources(rws_writer* w)
   }
 }
 
+/* The strings that the codes of a planned table stand for are written
+   with their columns, and until then only the columns keep them: a
+   callback can take one out of its column. Held from the first callback
+   on, a string that is still in its place is the one that was coded,
+   which is what rws_take_planned_column() asks. A plan that is held was
+   made before those that are not, and so were the plans around it. */
+static void hold_planned_strings(rws_writer* w)
+{
+  for (rws_table_plan* plan = w->coded; plan != NULL && !plan->held; plan = plan->outer) {
+    for (unsigned j = 0; j < plan->count; j++) {
+      const rws_planned_column* column = &plan->columns[j];
+      if (column->strings == NULL || column->taken)
+        continue;
+
+      for (uint64_t i = 0; i < column->labels; i++)
+        pin_key(&w->pinned_objects, column->strings[i], (size_t) (column->labels - i));
+    }
+    plan->held = true;
+  }
+}
+
 /* A callback can change an earlier vector by reference or drop the
    last binding that keeps it alive. Compressed modes can keep histories
    for later comparisons, and every mode can borrow bytes. */
@@ -748,6 +769,7 @@ void rws_writer_before_callback(rws_writer* w)
   hold_in_progress(w);
   pin(&w->pinned_objects);
   pin_strings(w);
+  hold_planned_strings(w);
 
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);

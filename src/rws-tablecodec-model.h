@@ -183,8 +183,12 @@ static void sort_rows(TC* t, i32* a, i32 n, const SortKey* k)
     for (i32 lo = 0; lo < n; lo += 2 * w) {
       i32 mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n;
       i32 i = lo, j = mid, o = lo;
-      while (i < mid && j < hi)
+      // a reader sorts the rows of a table too, and can be stopped as
+      // it does: the last merges are of all the rows
+      while (i < mid && j < hi) {
+        tc_poll(t);
         tmp[o++] = row_cmp(k, a[j], a[i]) < 0 ? a[j++] : a[i++];
+      }
       while (i < mid)
         tmp[o++] = a[i++];
       while (j < hi)
@@ -831,6 +835,8 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
       bm_init(t, &mc, 3, 14, cb, 1, one, 0);
     i32 p1 = 0, p2 = 0;
     for (i32 y = 0; y < V; y++) {
+      // as many labels as a column may have, before the first row
+      tc_poll(t);
       u64 cx[3] = {H2(1, 0), H2(2, (u64) p1), H3(3, (u64) p1, (u64) p2)};
       // a class that the stream made up is none of the choice's
       u32 cl = bm_tree(&mc, c, cx, zero, cb, (u32) s->cls[y]);

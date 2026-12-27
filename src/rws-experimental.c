@@ -493,6 +493,9 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
     default:
       takes = string_codes(w, STRING_PTR_RO(x), rows, numbers, &column.strings, &column.labels);
       column.flags = RWS_TABLE_STRINGS;
+      /* of which strings they are, not of what the strings say */
+      if (takes)
+        column.hash = rws_hash_bytes(STRING_PTR_RO(x), rows * sizeof(SEXP));
       break;
     }
 
@@ -591,11 +594,15 @@ rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t s
       return NULL;
 
     /* Code that ran since the columns were looked at can have changed
-       them. Numbers are compared with what was coded. Strings are not:
-       those that were coded may be gone. */
-    if (plan->callbacks != w->callbacks &&
-        (strings || rws_hash_bytes(DATAPTR_RO(vector), size) != column->hash))
-      return NULL;
+       them, so they are compared with what was coded: numbers by their
+       values, strings by which ones they are. The writer holds the
+       strings that were coded from the first such code on, so the same
+       ones still say the same: see hold_planned_strings(). */
+    if (plan->callbacks != w->callbacks) {
+      const void* data = strings ? (const void*) STRING_PTR_RO(vector) : DATAPTR_RO(vector);
+      if (rws_hash_bytes(data, size) != column->hash)
+        return NULL;
+    }
 
     if (w->stats != NULL)
       w->stats->values[RWS_STAT_table_columns]++;

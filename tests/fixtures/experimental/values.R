@@ -1,5 +1,7 @@
-# What the fixture of the table coder is checked by: see
-# tools/write-tablecodec-fixture.R and tests/suite/test-tablecodec.R.
+# What the fixtures of experimental mode are checked by. For the table
+# coder see tools/write-tablecodec-fixture.R and
+# tests/suite/test-tablecodec.R, for the byte model
+# tools/write-bytecoder-fixture.R and tests/suite/test-bytecoder.R.
 
 # A number for the values of a column that comes out the same wherever it
 # is computed: whole numbers small enough for doubles to hold. A value
@@ -32,4 +34,24 @@ string_code <- function(s) {
   for (point in utf8ToInt(s))
     sum <- (sum * checksum_base + point) %% checksum_modulus
   sum
+}
+
+# What the fixture of the byte model holds, made of whole numbers small
+# enough for doubles to hold, so that it is the same wherever it is made:
+# bytes that no coder makes smaller, which the model only takes in, and
+# text for it to code. The vectors of zeros end the blocks that those
+# are in.
+model_fixture <- function() {
+  keys <- (seq_len(1800L)^2 * 7919) %% 104729
+  noise <- as.raw(keys[1:600] %% 256)
+  parts <- matrix(keys[601:1800], 300L)
+  text <- paste0(
+    state.name[parts[, 1L] %% 50 + 1],
+    " in ",
+    month.name[parts[, 2L] %% 12 + 1],
+    ", ",
+    letters[parts[, 3L] %% 26 + 1],
+    LETTERS[parts[, 4L] %% 26 + 1]
+  )
+  list(noise = noise, gap = integer(6000L), text = text, after = integer(7000L), names = state.name)
 }

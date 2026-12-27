@@ -290,6 +290,29 @@ test_that("a column that changes after its table was planned is written as it is
   expect_identical(out$kept, d$kept)
 })
 
+test_that("columns of strings that nothing changed are the coded ones, whatever ran before them", {
+  scope_experimental_test(RWS_BYTE_MODEL = "0")
+  set.seed(66)
+  n <- 6000L
+  # R writes the sequence itself, as it does every vector that is not kept
+  # as its elements: code that could have changed the columns after it
+  d <- data.frame(
+    id = seq_len(n),
+    word = sample(c("north", "south", "east"), n, TRUE),
+    count = as.numeric(sample.int(50L, n, TRUE)),
+    other = sample(letters, n, TRUE),
+    stringsAsFactors = FALSE
+  )
+  expect_true(is_altrep(d$id))
+
+  # the strings were once written a second time, after their codes
+  expect_identical(table_trials(d), c(tables = 1, table_columns = 3))
+  bytes <- rws_serialize(d, "experimental")
+  Sys.setenv(RWS_TABLES = "0")
+  expect_lt(length(bytes), length(rws_serialize(d, "experimental")))
+  expect_true(same_values(rws_unserialize(bytes), d))
+})
+
 test_that("classes with a wrapper and columns inside wrappers keep out of the coded columns", {
   scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)

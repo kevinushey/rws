@@ -391,6 +391,12 @@ test_that("a column of a coded table has the flags that a writer sets and no oth
   expect_identical(changed_outcome(bytes, flags[[2L]], 2L + 128L), "invalid coded table")
   # and strings whose codes start at one, as only those of a factor do
   expect_identical(changed_outcome(bytes, flags[[2L]], 3L), "invalid coded table")
+
+  # fewer labels than the codes of the strings name, and none at all,
+  # which only a column of nothing but missing strings has
+  labels <- head + 5L
+  expect_identical(changed_outcome(bytes, labels, 2L), "invalid coded table")
+  expect_identical(changed_outcome(bytes, labels, 0L), "invalid coded table")
 })
 
 test_that("a table of more cells than a reader takes, or of more than its bytes can hold, is refused", {

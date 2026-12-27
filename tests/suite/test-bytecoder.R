@@ -6,6 +6,8 @@ scope_byte_model_test <- function(frame = parent.frame()) {
   scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0", frame = frame)
 }
 
+source("fixtures/experimental/values.R", local = TRUE)
+
 # 'n' strings of text that are nearly all different.
 phrases <- function(n) {
   paste0(sample(state.name, n, TRUE), " in ", sample(month.name, n, TRUE), ", ", sample(letters, n, TRUE), sample(LETTERS, n, TRUE))
@@ -32,6 +34,22 @@ read_changed <- function(changed) {
 experimental_roundtrip <- function(x) {
   rws_unserialize(rws_serialize(x, "experimental"))
 }
+
+# The file was written once, on one platform: see
+# tools/write-bytecoder-fixture.R. A reader on any other has to bring its
+# model to what the writer's was, block by block, or it reads other text.
+test_that("text that the model coded elsewhere is read the same here", {
+  file <- file.path("fixtures", "experimental", "text.rws")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_true(has_feature(bytes, "byte_model"))
+  expect_false(has_feature(bytes, "tables"))
+
+  # a block that the model took in, and blocks that it coded after that
+  blocks <- written_blocks(bytes)
+  expect_true(learned(blocks)[[1L]])
+  expect_gt(sum(modelled(blocks)), 1L)
+  expect_identical(rws_unserialize(bytes), model_fixture())
+})
 
 test_that("a model takes in each history once, only when asked", {
   scope_byte_model_test()

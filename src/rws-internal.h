@@ -1187,7 +1187,7 @@ typedef struct rws_planned_column {
   uint64_t labels;
   uint8_t flags;  /* RWS_TABLE_* */
   bool taken;     /* it has been written as that column */
-  uint64_t hash;  /* of the bytes of its numbers when they were coded */
+  uint64_t hash;  /* of its numbers when they were coded, or of which strings it had */
   SEXP* strings;  /* with RWS_TABLE_STRINGS: its labels in the order of their codes */
 } rws_planned_column;
 
@@ -1200,6 +1200,7 @@ typedef struct rws_table_plan {
   uint8_t* coded; /* until rws_write_table() has written it */
   size_t coded_size;
   uint64_t callbacks;          /* the writer's count once the columns were coded */
+  bool held;                   /* the writer holds the strings that were coded; see hold_planned_strings() */
   const rws_filling* filling;  /* the pass over the table's elements */
   struct rws_table_plan* outer;
 } rws_table_plan;
