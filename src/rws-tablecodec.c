@@ -45,14 +45,15 @@ static bool shape_is_coded(size_t ncol, size_t nrow)
  * Whether a table is one to plan. The planner tries the contexts of each
  * column against the others on up to 80,000 rows, so its time grows with
  * the columns times the columns it can try: about a minute for 64 columns
- * of 4,096 rows, three for 128, and hours for a few hundred columns of
- * many rows. Past half an hour or so the table is declined, until the
- * planner has a budget of its own.
+ * of 4,096 rows, three for 128, twelve for 22 columns of 128,598 rows, and
+ * 96 columns of 83,652 were not done in fourteen. A table is declined
+ * here where tables like those measured would use up plan_work_limit(),
+ * so that it is not declined there after half an hour of work.
  */
 static bool shape_is_planned(size_t ncol, size_t nrow)
 {
   uint64_t rows = nrow < 80000 ? nrow : 80000;
-  return ncol * rows * (32 + ncol) / 32 <= 20000000;
+  return ncol * rows * (32 + ncol) / 32 <= 8000000;
 }
 
 /*
