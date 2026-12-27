@@ -1,13 +1,16 @@
 # The byte model of archive mode (src/rws-bytecoder.c): every block of the
-# writer's buffer goes through it, and a reader's model has to be what the
-# writer's was at each one. The coded columns of tables are left out here.
+# writer's buffer goes through it, whether or not the block then goes out
+# as the model coded it, and a reader's model has to be what the writer's
+# was at each one. The coded columns of tables are left out here.
 scope_byte_model_test <- function(frame = parent.frame()) {
   scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0", frame = frame)
 }
 
-# Which blocks the model coded, and which it only took in.
+# Which blocks the model coded, which it only took in, and which are the
+# headers of blocks that it took in.
 modelled <- function(blocks) blocks$method %% 16L == 7L
 learned <- function(blocks) blocks$method %% 16L == 8L
+announced <- function(blocks) blocks$method %% 16L == 9L
 
 # Where the bytes that a block was coded to are.
 stored_bytes <- function(bytes, blocks, i) {
@@ -156,6 +159,125 @@ test_that("code, serializations and what only looks like one come back", {
   for (i in 1:1500)
     deep <- call("f", deep, i)
   expect_identical(archive_roundtrip(list(deep, deep)), list(deep, deep))
+})
+
+# Short vectors of integers fill blocks that compact mode codes in less than
+# the model does, as records: running totals, each vector a little on from
+# the last.
+running_totals <- function(vectors, n) {
+  total <- sample.int(1000000L, n, TRUE)
+  lapply(seq_len(vectors), function(i) {
+    total <<- total + sample.int(1000L, n, TRUE) * (runif(n) < 0.4)
+    as.integer(total)
+  })
+}
+
+test_that("a block goes out the way that takes less, and the model takes it in either way", {
+  scope_byte_model_test()
+  set.seed(76)
+  f <- lapply(1:2000, function(i) bquote(f(.(i), x = .(as.character(i %% 17L)))))
+  h <- lapply(1:500, function(i) bquote(h(z = .(as.character(i)), .(i %% 7L))))
+  # 450 of the vectors fill two blocks and start a third
+  totals <- running_totals(900L, 300L)
+  x <- list(totals[1:450], f, totals[451:900], h)
+
+  bytes <- rws_serialize(x, "archive")
+  blocks <- written_blocks(bytes)
+  expect_identical(rws_unserialize(bytes), x)
+
+  # the header of a block that the model only took in has nothing of its
+  # own, and the block after it is of another codec
+  headers <- which(announced(blocks))
+  expect_gt(length(headers), 2L)
+  expect_true(all(blocks$written[headers] <= 4L))
+  inner <- blocks[headers + 1L, ]
+  expect_identical(inner$size, blocks$size[headers])
+  expect_false(any(modelled(inner) | learned(inner) | announced(inner)))
+  expect_true(all(inner$filter == "none"))
+
+  # blocks that the model coded lie between those and after them, and
+  # decode by what the model took in of the others
+  coded <- which(modelled(blocks))
+  expect_true(any(coded > min(headers) & coded < max(headers)))
+  expect_gt(max(coded), max(headers) + 1L)
+
+  # no block takes more than it does in compact mode, but for its header
+  compact <- rws_serialize(x, "compact")
+  expect_lt(length(bytes), length(compact))
+  expect_identical(blocks$written[headers + 1L], written_blocks(compact)$written[headers - seq_along(headers) + 1L])
+})
+
+test_that("the text of earlier blocks is found again beside the model", {
+  scope_byte_model_test()
+  set.seed(77)
+  words <- function(n) {
+    vapply(seq_len(n), function(i) paste(sample(c(letters, LETTERS, 0:9), 600L, TRUE), collapse = ""), "")
+  }
+  # Strings that nothing guesses, and a megabyte on the same with one
+  # character more: further back than the model looks, and within what a
+  # prefix reaches. The blocks in between are the model's.
+  first <- words(500L)
+  x <- list(first, words(1500L), paste0(first, "!"))
+
+  bytes <- rws_serialize(x, "archive")
+  blocks <- written_blocks(bytes)
+  expect_identical(rws_unserialize(bytes), x)
+
+  prefixed <- which(blocks$method == 3L)
+  expect_gt(length(prefixed), 0L)
+  expect_true(all(announced(blocks)[prefixed - 1L]))
+  last <- prefixed[[length(prefixed)]]
+  expect_true(any(modelled(blocks)[seq_len(last)]))
+  # the prefix of the last reaches back over blocks that the model coded
+  reach <- readBin(bytes[blocks$payload[[last]] + 0:3], integer(), 1L)
+  expect_gt(reach, 4L * 262144L)
+  expect_lt(length(bytes), length(rws_serialize(x, "compact")))
+})
+
+test_that("a block that follows the header of one that the model takes in has to be that block", {
+  scope_byte_model_test()
+  set.seed(78)
+  x <- list(running_totals(230L, 300L), lapply(1:500, function(i) bquote(g(.(i)))))
+  bytes <- rws_serialize(x, "archive")
+  blocks <- written_blocks(bytes)
+  header <- which(announced(blocks))[[1L]]
+  expect_identical(rws_unserialize(bytes), x)
+
+  # the byte that says how the block after the header was coded
+  start <- length(file_header(bytes)) + sum(blocks$written[seq_len(header)]) + 1L
+  method <- start + length(varints(blocks$size[[header]]))
+  expect_identical(as.integer(bytes[[method]]), blocks$method[[header + 1L]])
+
+  # one of the model's own
+  for (codec in 7:9) {
+    changed <- bytes
+    changed[[method]] <- as.raw(codec)
+    expect_error(rws_unserialize(redigest(changed)), "invalid modelled block")
+  }
+
+  # of another size than the header gives
+  changed <- bytes
+  changed[[start]] <- xor(changed[[start]], as.raw(1L))
+  expect_error(rws_unserialize(redigest(changed)), "invalid modelled block")
+
+  # with a filter
+  changed <- bytes
+  changed[[method]] <- as.raw(as.integer(bytes[[method]]) + 16L)
+  expect_true(inherits(read_changed(changed), "rws_corrupt_error"))
+
+  # cut short, or changed in what it stores
+  expect_true(inherits(read_changed(c(bytes[seq_len(method + 20L)], tail(bytes, 8L))), "rws_corrupt_error"))
+  outcomes <- character()
+  for (i in 1:6) {
+    stored <- stored_bytes(bytes, blocks, header + 1L)
+    at <- stored[[sample.int(length(stored), 1L)]]
+    changed <- bytes
+    changed[[at]] <- xor(changed[[at]], as.raw(2^sample(0:7, 1L)))
+    out <- read_changed(changed)
+    outcomes[[i]] <- if (inherits(out, "rws_error")) "refused" else if (inherits(out, "error")) "error" else "read"
+  }
+  expect_true(all(outcomes %in% c("refused", "read")))
+  expect_gt(sum(outcomes == "refused"), 2L)
 })
 
 test_that("a modelled block that was changed is refused, or read as what it came to", {

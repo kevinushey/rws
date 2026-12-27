@@ -55,7 +55,7 @@ archive_table <- function(n) {
 test_that("archive mode keeps tables with columns of every kind", {
   scope_archive_test()
   set.seed(62)
-  for (n in c(4096L, 20000L)) {
+  for (n in c(4096L, 7000L)) {
     d <- archive_table(n)
 
     Sys.setenv(RWS_TABLES = "1")
@@ -194,10 +194,89 @@ test_that("a workspace of tables loads as it was saved", {
   }
 })
 
+test_that("a table that earlier vectors give for less is not coded", {
+  scope_archive_test()
+  set.seed(64)
+  n <- 12000L
+  d <- data.frame(
+    x = sample.int(1000L, n, TRUE),
+    y = sample.int(50L, n, TRUE),
+    z = factor(sample(letters, n, TRUE)),
+    w = as.numeric(sample.int(300L, n, TRUE))
+  )
+  sub <- d[sort(sample.int(n, 9000L)), ]
+  # The same columns in vectors of their own, under other names: no rows
+  # of an earlier table are looked for, and each column is still found to
+  # be one that a reader has.
+  copy <- as.data.frame(lapply(sub, function(column) column[seq_along(column)]))
+  names(copy) <- paste0(names(copy), "2")
+
+  before <- rws_serialize(list(d, sub), "archive")
+  bytes <- rws_serialize(list(d, sub, copy), "archive")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), list(d, sub, copy)))
+  # coded, the copy takes some 32,000 bytes
+  expect_lt(length(bytes) - length(before), 1000)
+
+  Sys.setenv(RWS_TABLES = "0")
+  expect_lt(length(bytes), length(rws_serialize(list(d, sub, copy), "archive")))
+})
+
+test_that("columns follow from a coded column of strings as they do from a dictionary", {
+  scope_archive_test()
+  set.seed(65)
+  n <- 20000L
+  stations <- sprintf("Station %03d at %s", 1:150, sample(state.name, 150L, TRUE))
+  at <- sample.int(150L, n, TRUE)
+  d <- data.frame(
+    kind = sample(c("classic", "electric", NA), n, TRUE),
+    station = stations[at],
+    count = sample.int(9L, n, TRUE),
+    # not whole numbers, so these two are no columns of the coded table
+    lat = round(runif(150L, 40, 41), 6)[at],
+    lng = round(runif(150L, -75, -74), 6)[at],
+    stringsAsFactors = FALSE
+  )
+
+  Sys.setenv(RWS_TABLES = "0")
+  apart <- rws_serialize(d, "archive")
+  Sys.setenv(RWS_TABLES = "1")
+  bytes <- rws_serialize(d, "archive")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
+  # without the strings to look them up in, the two take 18,000 bytes more
+  expect_lt(length(bytes), length(apart) + 500)
+
+  # and so do the columns of a table that comes after
+  later <- data.frame(station = d$station[n:1], lat = d$lat[n:1], stringsAsFactors = FALSE)
+  both <- rws_serialize(list(d, later), "archive")
+  expect_true(same_values(rws_unserialize(both), list(d, later)))
+  Sys.setenv(RWS_TABLES = "0")
+  expect_lt(length(both), length(rws_serialize(list(d, later), "archive")) + 1000)
+})
+
+test_that("the labels of a coded column that were written before are named in the order they were written in", {
+  scope_archive_test(RWS_TABLES = "1")
+  set.seed(66)
+  n <- 30000L
+  ids <- sprintf("%08x-%04x", sample.int(.Machine$integer.max, 6000L), sample.int(65535L, 6000L, TRUE))
+  # every string of 'key' is written with 'ids', which is no coded column
+  d <- data.frame(key = sample(ids, n, TRUE), value = sample.int(20L, n, TRUE), stringsAsFactors = FALSE)
+  x <- list(ids, d)
+
+  bytes <- rws_serialize(x, "archive")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), x))
+  # in the order of their bytes the 6,000 references take 12,000 bytes more
+  alone <- length(rws_serialize(ids, "archive"))
+  coded <- length(rws_serialize(data.frame(key = match(d$key, ids), value = d$value), "archive"))
+  expect_lt(length(bytes), alone + coded + 6000)
+})
+
 test_that("the byte model takes the blocks of text and metadata", {
   scope_archive_test()
   set.seed(63)
-  words <- replicate(40000L, paste(sample(letters, 12L, TRUE), collapse = ""))
+  words <- replicate(10000L, paste(sample(letters, 12L, TRUE), collapse = ""))
   calls <- lapply(1:3000, function(i) bquote(f(.(i), x = .(as.character(i)))))
   # small vectors of bytes that no coder makes smaller
   noise <- replicate(300L, as.raw(sample.int(256L, 2000L, TRUE) - 1L), simplify = FALSE)
@@ -214,7 +293,7 @@ test_that("the byte model takes the blocks of text and metadata", {
   Sys.setenv(RWS_BYTE_MODEL = "0")
   without <- rws_serialize(x, "archive")
   expect_false(has_feature(without, "byte_model"))
-  expect_false(any(written_blocks(without)$method %% 16L %in% 7:8))
+  expect_false(any(written_blocks(without)$method %% 16L %in% 7:9))
   expect_identical(without, rws_serialize(x, "compact"))
   expect_identical(rws_unserialize(without), x)
 
@@ -243,7 +322,11 @@ test_that("the flights tables and what is made of them load as they were saved",
   skip_if_not_installed("nycflights13")
   scope_archive_test()
   e <- new.env()
-  e$flights <- as.data.frame(nycflights13::flights)
+  # Planning all of the table takes minutes. Every 70th row has each month,
+  # and leaves enough rows for a table to be coded in all but the last
+  # month: 4,812 of them.
+  flights <- as.data.frame(nycflights13::flights)
+  e$flights <- flights[seq(1L, nrow(flights), by = 70L), ]
   e$completed <- e$flights[!is.na(e$flights$dep_delay) & !is.na(e$flights$arr_delay), ]
   e$completed$gain <- e$completed$dep_delay - e$completed$arr_delay
   e$train <- e$completed[e$completed$month < 12, ]

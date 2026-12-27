@@ -1138,9 +1138,13 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    # a block that the byte model only takes in is stored as it is
+    # A block that the byte model only takes in is stored as it is, or is
+    # a header: the block that follows that, a row of its own here, has
+    # the bytes.
     stored <- codec == 0L || codec == 8L
-    if (!stored || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
+    if (codec == 9L) {
+      data <- 0
+    } else if (!stored || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]

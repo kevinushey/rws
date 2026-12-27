@@ -1776,12 +1776,12 @@ test_that("a block cannot claim to be larger than a block", {
   empty <- with_digest(c(header, as.raw(c(0x00, 0x00))))
   expect_error(rws_unserialize(empty), "invalid block size")
 
-  for (codec in 9:15) {
+  for (codec in 10:15) {
     unknown <- with_digest(c(header, as.raw(c(0x01, codec, 0x00))))
     expect_error(rws_unserialize(unknown), "unknown compression method")
   }
   # the codecs of the byte model, which this header does not announce
-  for (codec in 7:8) {
+  for (codec in 7:9) {
     unannounced <- with_digest(c(header, as.raw(c(0x01, codec, 0x00))))
     expect_error(rws_unserialize(unannounced), "invalid modelled block")
   }
