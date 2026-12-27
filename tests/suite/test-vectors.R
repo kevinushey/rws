@@ -711,9 +711,14 @@ test_that("a deferred conversion that has made all of its strings is written as 
   skip_if_not(is_altrep(x) && is.null(altrep_data1(x)))
   plain <- paste0("", seq_len(n))
 
+  # before R 4.0 nothing says that the strings have a single owner, and
+  # they are left to R
+  counted <- getRversion() >= "4.0.0"
+
   for (mode in c("none", "fast", "balanced", "compact")) {
     bytes <- rws_serialize(x, mode)
-    expect_identical(bytes, rws_serialize(plain, mode))
+    if (counted)
+      expect_identical(bytes, rws_serialize(plain, mode))
     out <- rws_unserialize(bytes)
     expect_false(is_altrep(out))
     expect_identical(out, unserialize(serialize(x, NULL)))

@@ -283,7 +283,9 @@ test_that("a block that follows the header of one that the model takes in has to
 test_that("a modelled block that was changed is refused, or read as what it came to", {
   scope_byte_model_test()
   set.seed(75)
-  x <- list(lapply(1:400, function(i) bquote(h(.(i), y = .(letters[i %% 26L + 1L])))), state.name, stats::median)
+  # no closure: one is in the file as R serializes it, and what a changed
+  # block makes of that is R's to read, with errors of its own
+  x <- list(lapply(1:400, function(i) bquote(h(.(i), y = .(letters[i %% 26L + 1L])))), state.name)
   bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   coded <- which(modelled(blocks))
