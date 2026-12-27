@@ -11,12 +11,13 @@
  * from the bytes has to come out the same on every platform, so the model
  * uses integers only.
  *
- * The blocks of a stream that take part are RWS_CODEC_MODEL and
- * RWS_CODEC_LEARNED, in the order that they are written in: see
- * rws-format.h. A writer gives every such block to rws_bc_encode(). A
- * reader gives a block of the first codec to rws_bc_decode() and the
- * bytes of one of the second to rws_bc_learn(), and its model is then
- * what the writer's was after the same block.
+ * The blocks of a stream that take part are RWS_CODEC_MODEL,
+ * RWS_CODEC_LEARNED and RWS_CODEC_LEARNED_BLOCK, in the order that they
+ * are written in: see rws-format.h. A writer gives every such block to
+ * rws_bc_encode(), and writes what that made of it only where nothing
+ * else takes less. A reader gives a block of the first codec to
+ * rws_bc_decode() and the bytes of one of the others to rws_bc_learn(),
+ * and its model is then what the writer's was after the same block.
  */
 
 #include <stdbool.h>

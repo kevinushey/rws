@@ -190,9 +190,30 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
   }
 }
 
+/* A block of the byte model's that went out as it would have without the
+   model: one block of the same bytes, of another codec and without a
+   filter, which the model takes in once it is decoded. That block is one
+   of the run that a prefix is taken from, as any other is. */
+static void read_learned_block(rws_reader* r, const rws_block* b, uint8_t* dest)
+{
+  rws_block inner;
+  rws_read_block_header(r, &inner);
+  if (inner.size != b->size || inner.filter != RWS_FILTER_NONE || inner.codec == RWS_CODEC_MODEL ||
+      inner.codec == RWS_CODEC_LEARNED || inner.codec == RWS_CODEC_LEARNED_BLOCK)
+    rws_corrupt("invalid modelled block");
+
+  rws_read_block_data(r, &inner, dest);
+  rws_bc_learn(rws_reader_byte_model(r), RWS_BC_TEXT, dest, b->size);
+}
+
 /* Decode the data of the block whose header was just read into 'dest'. */
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
+  if (b->codec == RWS_CODEC_LEARNED_BLOCK) {
+    read_learned_block(r, b, dest);
+    return;
+  }
+
   r->unpolled += b->size;
 
   /* a filter is undone from the work area */

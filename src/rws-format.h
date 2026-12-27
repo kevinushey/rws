@@ -90,10 +90,16 @@
  * block decodes to at most RWS_BLOCK_SIZE bytes.
  * RWS_CODEC_MODEL stores what the byte coder of rws-bytecoder.h makes of
  * the block, with a stored size like RWS_CODEC_ZSTD. Its model has taken in
- * every earlier block of this codec and of RWS_CODEC_LEARNED, which
- * stores a block as it is, without a stored size, for the model to take
- * in as well. Neither has a filter, and both count as unfiltered blocks
- * for the run that a prefix is taken from.
+ * every earlier block of this codec, of RWS_CODEC_LEARNED and of
+ * RWS_CODEC_LEARNED_BLOCK. The first of those stores a block as it is,
+ * without a stored size, for the model to take in as well. The second has
+ * no stored size and no bytes of its own: one block follows its header,
+ * of the same decoded size, without a filter and of none of these three
+ * codecs, and what that decodes to is the block, which the model takes in
+ * as well. None of the three has a filter. Blocks of RWS_CODEC_MODEL and
+ * RWS_CODEC_LEARNED count as unfiltered blocks for the run that a prefix
+ * is taken from, and so does the block that follows the header of one of
+ * RWS_CODEC_LEARNED_BLOCK.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -292,7 +298,7 @@ typedef struct rws_header {
    the source: see rws-rows.c. */
 #define RWS_VERSION_TABLES RWS_FEATURE(62)
 /* Blocks coded by a model that lasts from one to the next:
-   RWS_CODEC_MODEL and RWS_CODEC_LEARNED. */
+   RWS_CODEC_MODEL, RWS_CODEC_LEARNED and RWS_CODEC_LEARNED_BLOCK. */
 #define RWS_VERSION_BYTE_MODEL RWS_FEATURE(63)
 
 #define RWS_BLOCK_VERSIONS ( \
@@ -346,6 +352,7 @@ typedef struct rws_header {
 #define RWS_CODEC_HEX 6
 #define RWS_CODEC_MODEL 7
 #define RWS_CODEC_LEARNED 8
+#define RWS_CODEC_LEARNED_BLOCK 9
 #define RWS_CODEC_MASK 0x0f
 
 #define RWS_FILTER_NONE 0

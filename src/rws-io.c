@@ -452,6 +452,15 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   if (n == 0)
     return;
 
+  /* a block that the byte model is yet to be compared with */
+  if (w->keeping) {
+    if (n > RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX - w->kept_size)
+      rws_error("rws: a block takes more than its bytes and a header");
+    memcpy(w->kept_block + w->kept_size, data, n);
+    w->kept_size += n;
+    return;
+  }
+
   if (w->file == NULL) {
     grow(&w->output, &w->output_capacity, w->output_size, n);
     memcpy(w->output + w->output_size, data, n);
@@ -1105,6 +1114,7 @@ void rws_writer_close(rws_writer* w)
   free(w->borrowed);
   rws_memory_free(&w->codec_memory);
   rws_bc_free(w->byte_model);
+  free(w->kept_block);
 
   if (w->kept != NULL)
     release_kept(w->kept);

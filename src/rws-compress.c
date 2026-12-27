@@ -754,6 +754,13 @@ static bool text_block(size_t payload_bytes, size_t n, unsigned width)
   return width == 1 && payload_bytes <= n / 4 && n - payload_bytes >= RWS_FILTER_MIN_SIZE;
 }
 
+/* Whether a text block of 'n' bytes joins the run that a prefix is taken
+   from. */
+static bool joins_text(const rws_writer* w, size_t n)
+{
+  return w->policy.try_prefix && n >= RWS_PREFIX_MIN_SIZE;
+}
+
 /*
  * Find the smallest way of writing 'n' bytes, at most RWS_BLOCK_SIZE, as
  * one block:
@@ -2288,25 +2295,11 @@ static size_t process_block(
       w->stats->measured_blocks++;
   }
 
-  /* The byte model takes every block of the writer's buffer that holds
-     bytes, whatever they are of: a reader's model has to take in the same
-     blocks, so none is tried another way first. */
-  if (emit && w->policy.try_byte_model && data == w->buffer && width == 1) {
-    bool learned;
-    size_t bytes = rws_model_block(w, data, n, &learned);
-    pass_prefix_run(w, true);
-    if (stats != NULL) {
-      rws_encoding coded = { data, bytes, learned ? RWS_CODEC_LEARNED : RWS_CODEC_MODEL, RWS_FILTER_NONE };
-      account_block(w, stats, data, &coded, bytes);
-    }
-    return bytes;
-  }
-
   /* Only a block that is emitted joins, ends or is passed over by the
      prefix run: see pass_prefix_run(). */
   size_t payload_bytes = data == w->buffer ? w->payload_bytes : stable || target == EMIT_BINARY ? n : 0;
   bool eligible = emit && text_block(payload_bytes, n, width);
-  bool text = w->policy.try_prefix && !stable && eligible && n >= RWS_PREFIX_MIN_SIZE;
+  bool text = !stable && eligible && joins_text(w, n);
   bool passes = emit && !text;
 
   rws_packing packing;
@@ -2473,11 +2466,41 @@ static size_t process_block(
   return best_size(&search);
 }
 
+/*
+ * A block of the writer's buffer that holds bytes, whatever they are of,
+ * is the byte model's as well: it goes out as the model codes it, as it
+ * would without the model or as it is, whichever takes least, and the
+ * model takes it in each way. See rws_begin_model_block().
+ *
+ * A reader takes a block of one of the model's two codecs that hold
+ * bytes for an unfiltered one, as it is: the run that a prefix is taken
+ * from goes on with it if it is long enough, and ends with it if not. The
+ * writer's run has the block only if it is text, and ends here otherwise,
+ * as it does where an unfiltered block goes out as it would without the
+ * model.
+ */
+static void model_buffer(rws_writer* w)
+{
+  size_t n = w->size;
+  bool text = text_block(w->payload_bytes, n, 1) && joins_text(w, n);
+
+  rws_begin_model_block(w);
+  process_block(w, w->buffer, n, 1, NULL, EMIT_BLOCK);
+
+  bool kept;
+  rws_end_model_block(w, w->buffer, n, &kept);
+  if (!kept && !text)
+    rws_end_text(&w->text);
+}
+
 /* The buffer will be filled again. Never borrow it or carry its record
    offsets forward to the next block. */
 void rws_compress_buffer(rws_writer* w, unsigned width)
 {
-  process_block(w, w->buffer, w->size, width, NULL, EMIT_BLOCK);
+  if (w->policy.try_byte_model && width == 1)
+    model_buffer(w);
+  else
+    process_block(w, w->buffer, w->size, width, NULL, EMIT_BLOCK);
   if (w->records != NULL) {
     w->records->count = w->records->end = 0;
     memset(w->records->size, 0, sizeof(w->records->size));

@@ -793,37 +793,67 @@ void rws_take_coded_column(rws_reader* r, rws_coded_column* column)
 
 /* ---- blocks of the byte model ---- */
 
-size_t rws_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* learned)
+/*
+ * A block of the writer's buffer is coded twice: as it would be without
+ * the model, with all that compact mode tries, and by the model. It goes
+ * out as whichever takes less, or as it is if that takes no more. The
+ * model takes the block in each way, and so does a reader's: a block
+ * that goes out the first way follows the header of an
+ * RWS_CODEC_LEARNED_BLOCK block, which says that it is one of the
+ * model's.
+ */
+void rws_begin_model_block(rws_writer* w)
 {
   if (w->byte_model == NULL) {
     w->byte_model = rws_bc_create();
     if (w->byte_model == NULL)
       rws_no_memory("rws: cannot allocate memory");
   }
+  if (w->kept_block == NULL) {
+    w->kept_block = malloc(RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX);
+    if (w->kept_block == NULL)
+      rws_no_memory("rws: cannot allocate memory");
+  }
 
-  /* only what is smaller than the block is of use */
-  uint8_t* coded = w->workspace.second;
-  size_t size = rws_bc_encode(w->byte_model, RWS_BC_TEXT, data, n, coded, n - 1);
+  w->kept_size = 0;
+  w->keeping = true;
+}
+
+size_t rws_end_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* kept)
+{
+  w->keeping = false;
+  w->versions |= RWS_VERSION_BYTE_MODEL;
 
   uint8_t header[RWS_BLOCK_HEADER_MAX];
   uint8_t* end = rws_encode_varint(header, n);
-  w->versions |= RWS_VERSION_BYTE_MODEL;
 
-  /* the model has taken the block in either way */
+  /* the block that was kept has a header of its own, which the bytes as
+     they are do without */
+  *kept = w->kept_size < n;
+  size_t least = *kept ? w->kept_size : n;
+
+  /* the search for the block that was kept is done with the buffers, and
+     only what takes less than the other ways is of use */
+  uint8_t* coded = w->workspace.second;
+  size_t size = rws_bc_encode(w->byte_model, RWS_BC_TEXT, data, n, coded, least - 1);
+
   uint8_t stored[RWS_VARINT_MAX];
-  *learned = size == 0 || size + (size_t) (rws_encode_varint(stored, size) - stored) >= n;
-  if (*learned) {
-    *end++ = RWS_CODEC_LEARNED;
+  if (size != 0 && size + (size_t) (rws_encode_varint(stored, size) - stored) < least) {
+    *kept = false;
+    *end++ = RWS_CODEC_MODEL;
+    end = rws_encode_varint(end, size);
     rws_writer_write(w, header, (size_t) (end - header));
-    rws_writer_write(w, data, n);
-    return (size_t) (end - header) + n;
+    rws_writer_write(w, coded, size);
+    return (size_t) (end - header) + size;
   }
 
-  *end++ = RWS_CODEC_MODEL;
-  end = rws_encode_varint(end, size);
+  *end++ = *kept ? RWS_CODEC_LEARNED_BLOCK : RWS_CODEC_LEARNED;
   rws_writer_write(w, header, (size_t) (end - header));
-  rws_writer_write(w, coded, size);
-  return (size_t) (end - header) + size;
+  if (*kept)
+    rws_writer_write(w, w->kept_block, w->kept_size);
+  else
+    rws_writer_write(w, data, n);
+  return (size_t) (end - header) + least;
 }
 
 rws_bc_model* rws_reader_byte_model(rws_reader* r)

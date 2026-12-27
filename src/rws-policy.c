@@ -129,11 +129,5 @@ rws_compression_policy rws_policy_for(rws_compression mode)
     policy.try_byte_model = enabled("RWS_BYTE_MODEL");
     policy.try_coded_rows = policy.try_row_maps && enabled("RWS_CODED_ROWS");
   }
-  /* The model takes the blocks of the writer's buffer, which are most of
-     the text that a prefix is taken from and tried on. Whether a reader's
-     run of text goes by the model's blocks as a writer's would has not
-     been looked into, so a writer with a model tries no prefix. */
-  if (policy.try_byte_model)
-    policy.try_prefix = false;
   return policy;
 }

@@ -378,7 +378,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
-  if ((b->codec == RWS_CODEC_MODEL || b->codec == RWS_CODEC_LEARNED) &&
+  if ((b->codec == RWS_CODEC_MODEL || b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_LEARNED_BLOCK) &&
       (!(r->block_versions & RWS_VERSION_BYTE_MODEL) || b->filter != RWS_FILTER_NONE))
     rws_corrupt("invalid modelled block");
 
@@ -411,6 +411,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   b->stored_size = b->filtered_size;
   switch (b->codec) {
   case RWS_CODEC_LEARNED:
+  case RWS_CODEC_LEARNED_BLOCK:
     break;
   case RWS_CODEC_STORED:
     if (info->layout == ZSTD_ONLY)

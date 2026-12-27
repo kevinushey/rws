@@ -1346,6 +1346,9 @@ typedef struct rws_writer {
   rws_memory codec_memory;
   rws_table_plan* coded;    /* the innermost table whose columns were coded together, or NULL */
   rws_bc_model* byte_model; /* NULL before the first block that it codes */
+  uint8_t* kept_block;      /* room for a block and its header: see rws_begin_model_block() */
+  size_t kept_size;
+  bool keeping;             /* what is written goes there */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
@@ -1418,9 +1421,14 @@ typedef struct rws_literal {
 /* What each of 'count' columns of a table takes as a literal; see
    rws-write.c. */
 void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count, size_t* sizes);
-/* Write one block of bytes with the writer's byte model. Returns its
-   size, and whether the block is stored as it is. */
-size_t rws_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* learned);
+/* From here until rws_end_model_block(), what the writer writes is kept
+   and not written: a block of its buffer, coded as it would be without
+   the byte model. */
+void rws_begin_model_block(rws_writer* w);
+/* Write the block of 'n' bytes at 'data' as the byte model codes it, as it
+   was kept or as it is, whichever takes least. Returns what it takes, and
+   in '*kept' whether it is the block that was kept. */
+size_t rws_end_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* kept);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 
 /* Drop all that has been written, and start again without compression in the
