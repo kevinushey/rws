@@ -130,7 +130,12 @@ static inline void tc_poll(TC* t)
 #define tc_env(name) getenv(name)
 #define tc_log(...) printf(__VA_ARGS__)
 #else
-#define tc_env(name) ((const char*) NULL)
+// a function and not NULL itself, which compilers warn about testing and passing on
+static inline const char* tc_env(const char* name)
+{
+  (void) name;
+  return NULL;
+}
 static inline void tc_log(const char* format, ...)
 {
   (void) format;
@@ -441,7 +446,7 @@ typedef struct {
 static void bm_init(TC* t, BM* m, int nctx, int table_bits, int nbits_max, int nmix, const int* msize, int next)
 {
   memset(m, 0, sizeof *m);
-  if (nctx > BM_MAXC || nmix > BM_MAXM || next > 2 || nbits_max < 1 || nbits_max > 32 || table_bits < 1 || table_bits > 24)
+  if (nctx < 1 || nctx > BM_MAXC || nmix < 1 || nmix > BM_MAXM || next < 0 || next > 2 || nbits_max < 1 || nbits_max > 32 || table_bits < 1 || table_bits > 24)
     tc_fail(t);
   m->next = next;
   m->nctx = nctx;
@@ -474,6 +479,13 @@ static void bm_init(TC* t, BM* m, int nctx, int table_bits, int nbits_max, int n
   m->wf = (i32*) tc_array(t, n, sizeof(i32));
   for (size_t i = 0; i < n; i++)
     m->wf[i] = (i % (nmix + 1) == (size_t) nmix) ? 0 : (1 << WSH) / nmix;
+}
+
+// A weight moved by a step. A stream made to push a weight past 32 bits
+// wraps it, the same way everywhere, where a signed sum would be undefined.
+static inline i32 weight_add(i32 w, i64 step)
+{
+  return (i32) ((u32) w + (u32) step);
 }
 
 static inline int clampst(i64 v)
@@ -525,12 +537,12 @@ static int bm_code(BM* m, Coder* c, const u64* h, const int* msel, int depth, in
 
   int err = (bit << 16) - p;
   for (int j = 0; j <= m->nmix; j++)
-    wf[j] += (i32) (((i64) m->sk[j] * err * m->lrf + (1 << (21 + 16 - WSH))) >> (22 + 16 - WSH));
+    wf[j] = weight_add(wf[j], ((i64) m->sk[j] * err * m->lrf + (1 << (21 + 16 - WSH))) >> (22 + 16 - WSH));
   for (int j = 0; j < m->nmix; j++) {
     int e = (bit << 16) - m->pk[j];
     i32* w = m->cw[j];
     for (int i = 0; i < nin; i++)
-      w[i] += (i32) (((i64) m->x[i] * e * m->lr + (1 << (21 + 16 - WSH))) >> (22 + 16 - WSH));
+      w[i] = weight_add(w[i], ((i64) m->x[i] * e * m->lr + (1 << (21 + 16 - WSH))) >> (22 + 16 - WSH));
   }
   for (int k = 0; k < m->nctx; k++) {
     sm_update(m->cursm[k], bit, 1023);
@@ -544,6 +556,9 @@ static u32 bm_tree(BM* m, Coder* c, const u64* ch, const int* msel, int nbits, u
 {
   if (c->enc == 2)
     return v;
+  // the tables were made for symbols of up to nbits_max bits
+  if (nbits < 0 || nbits > m->nbits_max)
+    tc_fail(c->tc);
   u64 h[BM_MAXC];
   u64 node = 1;
   for (int b = nbits - 1; b >= 0; b--) {
@@ -634,15 +649,34 @@ typedef struct {
   Map map;
   Ew** blocks; // entries stay where they are as the store grows
   size_t n, nblocks, capblocks;
+  size_t limit;
+  Ew spill;
 } Stats;
 static void stats_init(TC* t, Stats* s)
 {
   map_init(t, &s->map, 12);
   s->n = s->nblocks = s->capblocks = 0;
   s->blocks = NULL;
+  s->limit = (size_t) INT32_MAX;
+  s->spill.m = 0;
+  s->spill.n = 0;
+  s->spill.last = NA;
+}
+// How many keys get an entry of their own. The keys that come after share
+// one, so that what a store holds is bounded by the rows of the table
+// whatever a plan keys it by.
+static void stats_limit(Stats* s, size_t limit)
+{
+  if (limit < s->limit)
+    s->limit = limit;
 }
 static Ew* stats_at(Stats* s, u64 key)
 {
+  if (s->n >= s->limit) {
+    const i32* at = map_find(&s->map, key);
+    return at ? &s->blocks[(size_t) *at / STATS_BLOCK][(size_t) *at % STATS_BLOCK] : &s->spill;
+  }
+
   int found;
   i32* v = map_at(&s->map, key, &found);
   if (!found) {
@@ -658,8 +692,6 @@ static Ew* stats_at(Stats* s, u64 key)
       }
       s->blocks[s->nblocks++] = (Ew*) tc_array(s->map.tc, STATS_BLOCK, sizeof(Ew));
     }
-    if (s->n >= (size_t) INT32_MAX)
-      tc_fail(s->map.tc);
     *v = (i32) s->n;
     Ew* e = &s->blocks[s->n / STATS_BLOCK][s->n % STATS_BLOCK];
     s->n++;
@@ -670,13 +702,13 @@ static Ew* stats_at(Stats* s, u64 key)
   }
   return &s->blocks[(size_t) *v / STATS_BLOCK][(size_t) *v % STATS_BLOCK];
 }
-// x must be within +-2^22
+// x must be within +-2^22, and lim above zero
 static inline void ew_update(Ew* e, int x, int lim)
 {
   if (e->n < lim)
     e->n++;
-  int d = x * 256 - e->m;
-  e->m += d / e->n;
+  i64 d = (i64) x * 256 - e->m;
+  e->m = (i32) (e->m + d / e->n);
   e->last = x;
 }
 static inline int ew_mean(const Ew* e)

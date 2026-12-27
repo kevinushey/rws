@@ -41,6 +41,20 @@ static bool shape_is_coded(size_t ncol, size_t nrow)
   return ncol >= 1 && ncol <= 512 && nrow >= 256 && nrow <= ((size_t) 1 << 28);
 }
 
+/*
+ * Whether a table is one to plan. The planner tries the contexts of each
+ * column against the others on up to 80,000 rows, so its time grows with
+ * the columns times the columns it can try: about a minute for 64 columns
+ * of 4,096 rows, three for 128, and hours for a few hundred columns of
+ * many rows. Past half an hour or so the table is declined, until the
+ * planner has a budget of its own.
+ */
+static bool shape_is_planned(size_t ncol, size_t nrow)
+{
+  uint64_t rows = nrow < 80000 ? nrow : 80000;
+  return ncol * rows * (32 + ncol) / 32 <= 20000000;
+}
+
 static void arena_init(TC* t, const rws_tc_host* host)
 {
   memset(t, 0, sizeof *t);
@@ -139,6 +153,84 @@ static void fit_columns(Eng* g, const rws_tc_column* columns)
   }
 }
 
+/* What a decoded number stands for in its column. */
+static i64 column_value(const Eng* g, i32 j, i32 v)
+{
+  if (v == NA)
+    return RWS_TC_MISSING;
+  if (g->ndict[j])
+    return g->dict[j][idx(v, g->ndict[j])];
+
+  /* an offset that the stream made up may carry the sum past 64 bits */
+  return (i64) ((u64) (i64) v + (u64) g->offset[j]);
+}
+
+/*
+ * Decodes the bytes into 'columns'; or, given the columns 'expected'
+ * instead, tells whether the bytes decode to them.
+ *
+ * What a reader may be made to hold and to do is bounded by the shape of
+ * the table and not by the bytes. With n rows and c columns, the memory is
+ * at most
+ *
+ *   4 n (6 c + 64)   the columns of the plan, 32 bits a value
+ *   + 8 n c          the values of columns that needed more than 32 bits
+ *   + 2,144 n        the orders of the rows, and the keys of the model at work
+ *   + 800 MiB        the tables of the model at work, which do not grow with n
+ *
+ * bytes, which is n (32 c + 2,400) + 800 MiB, and far less for the plans a
+ * planner makes: flights (336,776 rows, 19 columns) takes 382 MiB, most of
+ * it the tables of its choice of labels. The time is that of at most
+ * 6 c + 73 operations, each a pass over the rows that codes at most 32
+ * bits a row from 28 contexts. Besides, the choices of labels look at no
+ * more than CHOICE_MAX_STEPS labels in all, and the order of the rows
+ * moves a row past no more than 64 others on average.
+ */
+static bool decode_table(
+  const rws_tc_host* host,
+  const uint8_t* bytes,
+  size_t size,
+  rws_tc_column* columns,
+  const rws_tc_column* expected,
+  size_t ncol,
+  size_t nrow
+)
+{
+  if (!shape_is_coded(ncol, nrow))
+    return false;
+
+  TC arena;
+  arena_init(&arena, host);
+  if (setjmp(arena.jb)) {
+    tc_done(&arena);
+    return false;
+  }
+  tc_init_tables();
+
+  Eng g;
+  engine_init(&g, &arena, ncol, nrow);
+  rc_dec_init(&g.rc, &arena, bytes, size);
+  io_plan(&g);
+  for (i32 k = 0; k < g.nop; k++)
+    run_op(&g, &g.op[k]);
+
+  for (i32 j = 0; j < g.ncol; j++) {
+    if (!g.def[j])
+      tc_fail(&arena);
+
+    const i32* d = g.D[j];
+    for (i32 i = 0; i < g.n; i++) {
+      i64 value = column_value(&g, j, d[g.outrow ? g.outrow[i] : i]);
+      if (expected == NULL)
+        columns[j].values[i] = value;
+      else if (expected[j].values[i] != value)
+        tc_fail(&arena);
+    }
+  }
+  tc_done(&arena);
+  return true;
+}
+
 bool rws_tc_encode(
   const rws_tc_host* host,
   const rws_tc_column* columns,
@@ -147,7 +239,7 @@ bool rws_tc_encode(
   rws_tc_output* out
 )
 {
-  if (!shape_is_coded(ncol, nrow))
+  if (!shape_is_coded(ncol, nrow) || !shape_is_planned(ncol, nrow))
     return false;
 
   TC arena;
@@ -192,6 +284,7 @@ bool rws_tc_encode(
   for (int k = 0; k < MAXTRAV; k++)
     g.trav[k] = NULL;
   g.outrow = NULL;
+  g.choice_steps = 0;
   rc_enc_init(&g.rc, &arena);
   io_plan(&g);
   for (i32 k = 0; k < g.nop; k++)
@@ -214,6 +307,17 @@ bool rws_tc_encode(
     out->size = g.rc.len;
   }
   tc_done(&arena);
+
+  /*
+   * The check above trusts the planner's own copy of the table and the
+   * models to read no more of it than a reader has. Reading the bytes back
+   * trusts neither: it costs about what a load does, a small part of what
+   * the planning did.
+   */
+  if (written && !decode_table(host, out->bytes, out->size, NULL, columns, ncol, nrow)) {
+    out->size = 0;
+    written = false;
+  }
   return written;
 }
 
@@ -226,38 +330,5 @@ bool rws_tc_decode(
   size_t nrow
 )
 {
-  if (!shape_is_coded(ncol, nrow))
-    return false;
-
-  TC arena;
-  arena_init(&arena, host);
-  if (setjmp(arena.jb)) {
-    tc_done(&arena);
-    return false;
-  }
-  tc_init_tables();
-
-  Eng g;
-  engine_init(&g, &arena, ncol, nrow);
-  rc_dec_init(&g.rc, &arena, bytes, size);
-  io_plan(&g);
-  for (i32 k = 0; k < g.nop; k++)
-    run_op(&g, &g.op[k]);
-
-  for (i32 j = 0; j < g.ncol; j++) {
-    if (!g.def[j])
-      tc_fail(&arena);
-    const i32* d = g.D[j];
-    for (i32 i = 0; i < g.n; i++) {
-      i32 v = d[g.outrow ? g.outrow[i] : i];
-      if (v == NA)
-        columns[j].values[i] = RWS_TC_MISSING;
-      else if (g.ndict[j])
-        columns[j].values[i] = g.dict[j][idx(v, g.ndict[j])];
-      else
-        columns[j].values[i] = (i64) v + g.offset[j];
-    }
-  }
-  tc_done(&arena);
-  return true;
+  return decode_table(host, bytes, size, columns, NULL, ncol, nrow);
 }

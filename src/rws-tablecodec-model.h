@@ -6,11 +6,13 @@
 #include "rws-tablecodec-base.h"
 
 static const int zero[3] = {0, 0, 0};
-// a / b rounded down, for b above zero
+// a / b rounded down, for b above zero. Not by the sign of a % b: where b is
+// a constant power of two, MSVC 19.44 at /O2 takes the sign of a for it,
+// and a multiple of b below zero then comes out one less.
 static inline i64 floor_div(i64 a, i64 b)
 {
   i64 q = a / b;
-  return a % b < 0 ? q - 1 : q;
+  return q * b > a ? q - 1 : q;
 }
 typedef struct {
   i32 ic, base, div;
@@ -121,6 +123,7 @@ struct Eng {
   void (*probe)(Eng* g, const CodeSpec* s, i32 row, i64 resid, const i32* av, Ew* const* es);
   void* probe_arg;
   i32 trial_rows; // a planner's trial: stop after so many
+  i64 choice_steps; // labels looked at by the choices of the table, so far
 };
 
 static i32* col_use(Eng* g, i32 ic)
@@ -241,6 +244,11 @@ static int msel_value(const CtxSpec* c, i32 size, const i32* av, Ew* const* es)
   Ew* e = es[c->idx[0]];
   return e->n ? clip(lbucket(ew_mean(e)) + 12, 0, size - 1) : 0;
 }
+// The keys that the statistics of one column may hold: a few for each row.
+static size_t stats_room(i32 rows)
+{
+  return (size_t) rows * 4 + 65536;
+}
 #ifndef TC_TABLE_BITS
 #define TC_TABLE_BITS 19
 #endif
@@ -255,11 +263,13 @@ static int table_bits(i64 rows, int nbits)
 
 static void code_column(Eng* g, const CodeSpec* s)
 {
+#ifdef TC_MAIN
   if (s->skip) {
     i32* d = col_new(g, s->dst);
     memcpy(d, g->S[s->dst], (size_t) g->n * sizeof(i32));
     return;
   }
+#endif
   TC* t = g->tc;
   Coder* c = &g->rc;
   size_t mark = tc_mark(t);
@@ -280,6 +290,7 @@ static void code_column(Eng* g, const CodeSpec* s)
   Stats st, cst;
   stats_init(t, &st);
   stats_init(t, &cst);
+  stats_limit(&st, stats_room(n));
   i32* av = (i32*) tc_array(t, (size_t) s->natom + 1, sizeof(i32));
   Ew** es = (Ew**) tc_array(t, (size_t) s->nstat + 1, sizeof(Ew*));
   u64 cx[BM_MAXC];
@@ -371,6 +382,17 @@ static int cand_symbol(const i32* cand, const int* usable, int k, i32 v)
 // continues the group of the row before or starts one; attributes mostly
 // repeat a value seen in the group before.
 #define W_NCAND 5
+// How far a value is above the least of its column, within the bits the
+// column was given: a stream can make no more of it than that.
+static inline i32 above(i32 v, i32 min, int bits)
+{
+  return (i32) clip64((i64) v - min, 0, ((i64) 1 << bits) - 1);
+}
+// The symbol for a true value: what the encoder takes from the source.
+static inline u32 symbol_of(i32 truth, i32 base)
+{
+  return (u32) truth - (u32) base;
+}
 static void code_wstage(Eng* g, const WSpec* w, double* acct)
 {
   TC* t = g->tc;
@@ -439,10 +461,10 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
     c->acct = &acct[0];
 #endif
     if (i > 0) {
-      i32 L = T ? T[p] - w->tmin : 0;
+      i32 L = T ? above(T[p], w->tmin, w->tbits) : 0;
       i32 room = tspan - L;
       i32 gp = gaps[0];
-      i32 pe = (E[0][p] - w->e[0].min) >> (ebits[0] > 6 ? ebits[0] - 6 : 0);
+      i32 pe = above(E[0][p], w->e[0].min, ebits[0]) >> (ebits[0] > 6 ? ebits[0] - 6 : 0);
       u64 cx[8] = {
         H2(1, 0),
         H3(2, (u64) (room < 16 ? room : 16), (u64) (gp < 8 ? gp : 8)),
@@ -469,7 +491,7 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
       int sp = i > 0;
       for (int j = 0; j < w->ne; j++) {
         i32 pv = i > 0 ? E[j][p] : w->e[j].min;
-        i32 pvq = (pv - w->e[j].min) >> (ebits[j] > 6 ? ebits[j] - 6 : 0);
+        i32 pvq = above(pv, w->e[j].min, ebits[j]) >> (ebits[j] > 6 ? ebits[j] - 6 : 0);
         i32 first = j > 0 ? E[0][i] : 0, before = j > 0 ? E[j - 1][i] : 0;
         u64 cx[6] = {
           H2(1, (u64) sp),
@@ -482,7 +504,7 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
         // within the same prefix a number can only grow
         int delta = sp && !w->e[j].label;
         i32 base = delta ? pv : w->e[j].min;
-        u32 sym = bm_tree(&mE[j], c, cx, zero, ebits[j], c->enc ? (u32) (g->S[w->e[j].ic][i] - base) : 0);
+        u32 sym = bm_tree(&mE[j], c, cx, zero, ebits[j], c->enc ? symbol_of(g->S[w->e[j].ic][i], base) : 0);
         E[j][i] = to_i32((i64) base + sym);
         sp = sp && E[j][i] == pv;
       }
@@ -491,13 +513,13 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
       memset(gaps, 0, sizeof gaps);
       for (int a = 0; a < w->na; a++) {
         if (i > 0)
-          pgv[a] = A[a][p] - w->a[a].min;
+          pgv[a] = above(A[a][p], w->a[a].min, w->a[a].bits);
         for (int k = 0; k < 3; k++)
           fl[a][k] = 7, dv[a][k] = NOCAND;
       }
     }
     gid[i] = group;
-    e0q = (E[0][i] - w->e[0].min) >> (ebits[0] > 6 ? ebits[0] - 6 : 0);
+    e0q = above(E[0][i], w->e[0].min, ebits[0]) >> (ebits[0] > 6 ? ebits[0] - 6 : 0);
     i32 elast = E[w->ne - 1][i];
 
     // ---- time
@@ -508,10 +530,10 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
     if (T) {
       if (!same) {
         u64 cx[3] = {H2(1, 0), H2(2, (u64) e0q), H2(3, (u64) (u32) elast)};
-        u32 sym = bm_tree(&mT0, c, cx, zero, w->tbits, c->enc ? (u32) (g->S[w->tic][i] - w->tmin) : 0);
+        u32 sym = bm_tree(&mT0, c, cx, zero, w->tbits, c->enc ? symbol_of(g->S[w->tic][i], w->tmin) : 0);
         T[i] = to_i32((i64) w->tmin + sym);
       } else {
-        i32 Lp = T[p] - w->tmin;
+        i32 Lp = above(T[p], w->tmin, w->tbits);
         i32 ph = w->period ? wrap(T[p], w->period) : 0;
         u64 h7 = 7;
         for (int k = 0; k < 7; k++)
@@ -532,13 +554,13 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
           H3(13, (u64) s6, (u64) gaps[0]),
         };
         int ms[2] = {0, gaps[0] < 7 ? gaps[0] : 7};
-        gap = (i32) bm_tree(&mGap, c, cx, ms, w->tbits, c->enc ? (u32) (g->S[w->tic][i] - T[p]) : 0);
+        gap = (i32) bm_tree(&mGap, c, cx, ms, w->tbits, c->enc ? symbol_of(g->S[w->tic][i], T[p]) : 0);
         T[i] = to_i32((i64) T[p] + gap);
         for (int k = 7; k > 0; k--)
           gaps[k] = gaps[k - 1];
         gaps[0] = gap;
       }
-      L = T[i] - w->tmin;
+      L = above(T[i], w->tmin, w->tbits);
       phase = w->period ? wrap(T[i], w->period) : 0;
     }
 
@@ -550,7 +572,7 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
 #endif
       i32 min = w->a[a].min, cyc = w->a[a].cyc;
       i32 lim = (i32) (((i64) 1 << w->a[a].bits) - 1);
-      i32 truth = c->enc ? g->S[w->a[a].ic][i] - min : 0;
+      i32 truth = c->enc ? (i32) symbol_of(g->S[w->a[a].ic][i], min) : 0;
       i32 before = a > 0 ? A[a - 1][i] : 0;
       u64 kphase = H4(11, (u64) a, (u64) group, (u64) phase), kprev = H4(12, (u64) a, (u64) group, (u64) (u32) before);
       // the mean under a key, for the first row of a group
@@ -565,7 +587,7 @@ static void code_wstage(Eng* g, const WSpec* w, double* acct)
       }
       i32 v;
       if (same) {
-        i32 prev = A[a][p] - min;
+        i32 prev = above(A[a][p], min, w->a[a].bits);
         i32* q = a > 0 ? map_find(&byprev, kprev) : NULL;
         i32* r = w->period ? map_find(&byphase, kphase) : NULL;
         i32 cand[W_NCAND] = {q ? *q : NOCAND, prev, r ? *r : NOCAND, dv[a][1], dv[a][2]};
@@ -689,6 +711,23 @@ static inline int gap_bucket(i64 gap)
 #define NRB 24
 #define NFEAT 14
 #define NHR 8
+// What the choices of a table may ask for, whatever the stream says: so
+// many cells of tables for the labels, partitions and classes of each, and
+// so many steps over the labels of a partition in all. A planner that keeps
+// to choice_fits(), and to CHOICE_MAX_STEPS for the rows times labels of
+// the partitions of its choices together, is never refused here.
+#define CHOICE_MAX_CELLS 30000000
+#define CHOICE_MAX_STEPS 2000000000
+static int choice_fits(i64 V, i64 N1, i64 N2, i64 NP, i64 NC)
+{
+  if (V < 1 || V > (1 << 20) || N1 < 1 || N1 > 1024 || N2 < 1 || N2 > 64 || NP < 1 || NP > 1024 || NC < 1 || NC > 4096)
+    return 0;
+
+  i64 labels = V * (N1 + N2 + NHR);
+  i64 parts = NP * (N1 * (NGB + N1) + N1 + N2 + 3 * NGB + 8 * NRB + 256);
+  i64 classes = NC * (N1 + 1);
+  return labels + parts + classes <= CHOICE_MAX_CELLS;
+}
 typedef struct {
   i32 n, cap;
   i32* a;
@@ -707,6 +746,30 @@ static void ivec_push(TC* t, IVec* v, i32 x)
   v->a[v->n++] = x;
 }
 
+// The labels of a partition from the likeliest down: a heap of their
+// places, by weight, and by place where the weights are the same.
+static inline int ranks_before(const u32* u, i32 a, i32 b)
+{
+  return u[a] > u[b] || (u[a] == u[b] && a < b);
+}
+static void rank_sift(i32* heap, i32 n, i32 at, const u32* u)
+{
+  for (;;) {
+    i32 left = 2 * at + 1, right = left + 1, top = at;
+    if (left < n && ranks_before(u, heap[left], heap[top]))
+      top = left;
+    if (right < n && ranks_before(u, heap[right], heap[top]))
+      top = right;
+    if (top == at)
+      return;
+
+    i32 moved = heap[at];
+    heap[at] = heap[top];
+    heap[top] = moved;
+    at = top;
+  }
+}
+
 #ifdef TC_STATS
 #define TC_ACCT(k) (c->acct = acct0 ? acct0 + (k) : NULL)
 #else
@@ -722,7 +785,7 @@ static void code_choice(Eng* g, ChoiceSpec* s)
   size_t mark = tc_mark(t);
   i32 n = g->n;
   i32 V = s->nlab, N1 = s->n1, N2 = s->n2, NP = s->npart, NG = s->ngroup, NC = s->ncls;
-  if (V < 1 || V > (1 << 20) || N1 < 1 || N1 > 1024 || N2 < 1 || N2 > 64 || NP < 1 || NP > 1024 || NG < 1 || NC < 1 || NC > 4096 || s->t2span < 1)
+  if (!choice_fits(V, N1, N2, NP, NC) || NG < 1 || NG > n + 1 || s->t2span < 1 || s->lbits < 1 || s->lbits > 20)
     tc_fail(t);
   i32* dst = col_new(g, s->dst);
   const i32* active = s->active >= 0 ? col_use(g, s->active) : NULL;
@@ -764,10 +827,12 @@ static void code_choice(Eng* g, ChoiceSpec* s)
   BM mnew, mnewv, rk;
   int rsel[2] = {1, 32};
   int NRC = 20;
+  // tables that a table of few rows could not fill are made smaller for it
+  int rows_log2 = ilog2((u32) n);
   if (!dry) {
-    bm_init(t, &mnew, 6, 18, 1, 1, one, 0);
-    bm_init(t, &mnewv, 3, 18, s->lbits, 1, one, 0);
-    bm_init(t, &rk, NRC, 22, 1, 2, rsel, 1);
+    bm_init(t, &mnew, 6, clip(rows_log2 + 2, 10, 18), 1, 1, one, 0);
+    bm_init(t, &mnewv, 3, clip(rows_log2 + 2, 10, 18), s->lbits, 1, one, 0);
+    bm_init(t, &rk, NRC, clip(rows_log2 + 4, 10, 22), 1, 2, rsel, 1);
     // the mixers start from the probability the scores give
     for (size_t q = 0; q < (size_t) rk.nin; q++)
       rk.w[0][q] = q == (size_t) 2 * NRC ? 1 << WSH : 0;
@@ -776,6 +841,7 @@ static void code_choice(Eng* g, ChoiceSpec* s)
     rk.lr = 4;
   }
   const int lrw = 2000;
+  const i32 wlim = 1 << 30;
 
   i32* part = (i32*) tc_array(t, (size_t) V, sizeof(i32));
   i32* lrow = (i32*) tc_array(t, (size_t) V, sizeof(i32));
@@ -818,7 +884,7 @@ static void code_choice(Eng* g, ChoiceSpec* s)
   i32* fidx = (i32*) tc_array(t, (size_t) fcap * NFEAT, sizeof(i32));
   i32* score = (i32*) tc_array(t, (size_t) fcap, sizeof(i32));
   u32* u = (u32*) tc_array(t, (size_t) fcap, sizeof(u32));
-  u8* done = (u8*) tc_array(t, (size_t) fcap, 1);
+  i32* heap = (i32*) tc_array(t, (size_t) fcap, sizeof(i32));
 
   for (i32 q = 0; q < n; q++) {
     i32 i = trav[q];
@@ -863,11 +929,19 @@ static void code_choice(Eng* g, ChoiceSpec* s)
       if (nf > fcap) {
         while (fcap < nf)
           fcap *= 2;
+        tc_free(t, fidx);
+        tc_free(t, score);
+        tc_free(t, u);
+        tc_free(t, heap);
         fidx = (i32*) tc_array(t, (size_t) fcap * NFEAT, sizeof(i32));
         score = (i32*) tc_array(t, (size_t) fcap, sizeof(i32));
         u = (u32*) tc_array(t, (size_t) fcap, sizeof(u32));
-        done = (u8*) tc_array(t, (size_t) fcap, 1);
+        heap = (i32*) tc_array(t, (size_t) fcap, sizeof(i32));
       }
+      // the trials of a planner are its own to bound
+      g->choice_steps += nf;
+      if (g->choice_steps > CHOICE_MAX_STEPS && c->enc < 2)
+        tc_fail(t);
       i32 smax = INT32_MIN;
       for (i32 k = 0; k < nf; k++) {
         i32 z = fl->a[k];
@@ -926,14 +1000,15 @@ static void code_choice(Eng* g, ChoiceSpec* s)
         if (hit < 0)
           tc_fail(t);
       } else {
-        memset(done, 0, (size_t) nf);
+        for (i32 k = 0; k < nf; k++)
+          heap[k] = k;
+        for (i32 k = nf / 2 - 1; k >= 0; k--)
+          rank_sift(heap, nf, k, u);
         u64 rest = total;
         for (i32 rank = 0; rank < nf; rank++) {
-          i32 best = -1;
-          for (i32 k = 0; k < nf; k++)
-            if (!done[k] && (best < 0 || u[k] > u[best]))
-              best = k;
-          done[best] = 1;
+          i32 best = heap[0];
+          heap[0] = heap[nf - 1 - rank];
+          rank_sift(heap, nf - 1 - rank, 0, u);
           if (rank == nf - 1) {
             hit = best;
             break;
@@ -987,8 +1062,10 @@ static void code_choice(Eng* g, ChoiceSpec* s)
           continue;
         i32* fi = fidx + (size_t) k * NFEAT;
         i32 dw = (i32) floor_div((i64) gr * lrw, 65536);
-        for (int f = 0; f < NFEAT; f++)
-          W[f][(size_t) car * fsize[f] + fi[f]] += dw;
+        for (int f = 0; f < NFEAT; f++) {
+          i32* weight = &W[f][(size_t) car * fsize[f] + fi[f]];
+          *weight = (i32) clip64((i64) *weight + dw, -wlim, wlim);
+        }
       }
     }
     dst[i] = y;
@@ -1034,13 +1111,15 @@ static void code_choice(Eng* g, ChoiceSpec* s)
 // ---------------------------------------------------------------- the order the rows were in
 // Rows are sorted by the key the table was sorted by; rows equal in it are
 // put in by insertion, each comparison coded from the two rows.
+#define PERM_MAX_STEPS(rows) ((i64) (rows) * 64 + 65536)
 static void code_perm(Eng* g, const PermSpec* s)
 {
   TC* t = g->tc;
   Coder* c = &g->rc;
   size_t mark = tc_mark(t);
   i32 n = g->n;
-  if (s->nkey < 1 || s->nkey > 4)
+  // one order of the rows for a table
+  if (s->nkey < 1 || s->nkey > 4 || g->outrow)
     tc_fail(t);
   SortKey sk;
   memset(&sk, 0, sizeof sk);
@@ -1090,9 +1169,11 @@ static void code_perm(Eng* g, const PermSpec* s)
   int msize[3] = {1, 32, 64};
   int dry = c->enc == 2;
   if (!dry)
-    bm_init(t, &m, 9, 20, 1, 3, msize, 0);
+    bm_init(t, &m, 9, clip(ilog2((u32) n) + 2, 10, 20), 1, 3, msize, 0);
   i32* list = (i32*) tc_array(t, (size_t) n + 1, sizeof(i32));
   const i32* K1 = sk.col[0];
+  // Putting a row among those equal to it is a step for each row it passes.
+  i64 steps = 0;
   i32 i = 0;
   while (i < n) {
     i32 j = i, len = 0;
@@ -1124,6 +1205,9 @@ static void code_perm(Eng* g, const PermSpec* s)
           break;
         at--;
       }
+      steps += len - at + 1;
+      if (steps > PERM_MAX_STEPS(n))
+        tc_fail(t);
       memmove(list + at + 1, list + at, (size_t) (len - at) * sizeof(i32));
       list[at] = r;
       len++;
@@ -1230,10 +1314,11 @@ static void run_derive(Eng* g, const Op* o)
         d[i] = NA;
         continue;
       }
+      // a sum that a stream makes too large for 64 bits stops short of that
       i64 v = 0;
       for (i32 j = 0; j < nk; j++)
         if (x[j][i] != NA)
-          v += (i64) a[3 + 2 * j] * x[j][i];
+          v = clip64(v + (i64) a[3 + 2 * j] * x[j][i], -((i64) 1 << 60), (i64) 1 << 60);
       // a[11]: the sum is in units of 1 / 2^a[11], rounded down after adding a half
       if (sh)
         v = ((v + ((i64) 1 << (sh - 1))) - (((v + ((i64) 1 << (sh - 1))) % ((i64) 1 << sh) + ((i64) 1 << sh)) % ((i64) 1 << sh))) / ((i64) 1 << sh);
@@ -1401,8 +1486,10 @@ static void io_code(Eng* g, CodeSpec* s)
 {
   TC* t = g->tc;
   io_ic(g, &s->dst);
+#ifdef TC_MAIN
   if (s->skip)
     return;
+#endif
   io_ic(g, &s->active);
   io_u(g, &s->trav, MAXTRAV - 1);
   io_u(g, &s->nbits, 32);
@@ -1539,6 +1626,9 @@ static void io_plan(Eng* g)
   for (i32 j = 0; j < g->ncol; j++) {
     io_s64(g, &g->offset[j]);
     io_u(g, &g->ndict[j], 1 << 24);
+    // the values of a column are no more than its rows
+    if (g->ndict[j] > g->n)
+      tc_fail(t);
     if (g->ndict[j]) {
       if (!enc)
         g->dict[j] = (i64*) tc_array(t, (size_t) g->ndict[j], sizeof(i64));
@@ -1555,6 +1645,10 @@ static void io_plan(Eng* g)
   if (g->nic < g->ncol)
     tc_fail(t);
   io_u(g, &g->nop, 1 << 16);
+  // every operation but an order gives a column that was not there
+  if (g->nop > g->nic + MAXTRAV + 1)
+    tc_fail(t);
+  i32 norder = 0, nperm = 0;
   if (!enc) {
     g->op = (Op*) tc_array(t, (size_t) g->nop + 1, sizeof(Op));
     g->capop = g->nop;
@@ -1562,6 +1656,8 @@ static void io_plan(Eng* g)
   for (i32 k = 0; k < g->nop; k++) {
     Op* o = &g->op[k];
     io_u(g, &o->kind, OP_KINDS - 1);
+    if ((o->kind == OP_TRAV && ++norder > MAXTRAV) || (o->kind == OP_PERM && ++nperm > 1))
+      tc_fail(t);
     switch (o->kind) {
     case OP_W:
       if (!enc)
