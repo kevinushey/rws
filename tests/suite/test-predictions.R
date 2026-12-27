@@ -208,10 +208,15 @@ test_that("ineligible coefficients leave room for a later fit", {
     c(x = NA_real_),
     c("(Intercept)" = 1, x = Inf)
   )
+  # Fifteen fits that take a slot each leave the last one for the fixture's.
+  taken <- lapply(seq_len(15L), function(i) list(coefficients = c(other = i + 0.5)))
   for (beta in ineligible) {
-    before <- lapply(seq_len(16L), function(i) list(coefficients = beta[]))
+    before <- c(taken, list(list(coefficients = beta)))
     expect_true(has_feature(prediction_bytes(c(before, x)), "predictions"))
   }
+  # which one more that is eligible would take
+  before <- c(taken, list(list(coefficients = c(other = 0.5))))
+  expect_false(has_feature(prediction_bytes(c(before, x)), "predictions"))
 })
 
 test_that("a prediction must resolve at least one term besides the intercept", {
@@ -626,6 +631,28 @@ test_that("a wrapper on the whole list can keep a fit out of the file", {
   expect_true(identical(rws_unserialize(bytes), pair(x), num.eq = FALSE, single.NA = FALSE))
 })
 
+test_that("looking for fits asks no ALTREP list of a package for its length", {
+  scope_envvars(compression_switches)
+  set_wrapper("counted_list", function(x) "counted", identity)
+  x <- counting_list(fit_first(), "counted_list")
+  # R's own, as when a function returns the list
+  calls <- length_calls(x)
+
+  # as the object, as an element of it, and as a variable
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), "counted")
+  expect_identical(rws_unserialize(rws_serialize(list(x), "compact")), list("counted"))
+  env <- new.env(parent = emptyenv())
+  env$x <- x
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  rws_save(file, env, "compact")
+  restored <- new.env(parent = emptyenv())
+  rws_load(file, restored)
+  expect_identical(restored$x, "counted")
+
+  expect_identical(length_calls(x), calls)
+})
+
 # A prediction carries the coefficients it uses, so it does not depend on
 # the fit that suggested them.
 test_that("a prediction is exact whatever a callback does to its fit", {
@@ -696,6 +723,18 @@ test_that("a prediction uses the coefficients its fit had when the write began",
     expect_identical(out[[1L]]$coefficients[["x"]], 0.17)
     expect_true(identical(out[[3L]], d, num.eq = FALSE, single.NA = FALSE))
   }
+
+  # and the names, which here change before the fit is written
+  fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17))
+  rename <- changing_when_written(names(fit$coefficients), "other")
+  d <- data.frame(x = fixture_keys(3100L) / 73)
+  d$value <- 1.3 + 0.17 * d$x
+  bytes <- rws_serialize(list(rename, fit, d), "compact", wrap = FALSE)
+  expect_identical(names(fit$coefficients), c("(Intercept)", "other"))
+  expect_true(has_feature(bytes, "predictions"))
+  out <- rws_unserialize(bytes)
+  expect_identical(names(out[[2L]]$coefficients), c("(Intercept)", "other"))
+  expect_true(identical(out[[3L]], d, num.eq = FALSE, single.NA = FALSE))
 })
 
 test_that("repeated long labels count once against the prediction trial's text budget", {

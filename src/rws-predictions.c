@@ -202,14 +202,15 @@ static bool noted(rws_writer* w, const double* data, SEXP labels, R_xlen_t n)
    here runs package code. */
 void rws_note_coefficients(rws_writer* w, SEXP fit)
 {
-  if (TYPEOF(fit) != VECSXP || XLENGTH(fit) > RWS_PRODUCT_LIST ||
-      w->n_coefficients >= sizeof(w->coefficients) / sizeof(w->coefficients[0]))
+  if (TYPEOF(fit) != VECSXP || w->n_coefficients >= sizeof(w->coefficients) / sizeof(w->coefficients[0]))
     return;
 
-  /* A wrapped list has the names, and the list inside it the members. */
+  /* A wrapped list has the names, and the list inside it the members.
+     Asking any other ALTREP list for its length would run its method. */
   SEXP list = rws_plain_elements(w, fit);
   SEXP members = rws_map_attributes(fit, strings_attribute, R_NamesSymbol);
-  if (!list || !members || XLENGTH(members) != XLENGTH(list) || rws_has_class_wrapper(w, fit, true))
+  if (!list || XLENGTH(list) > RWS_PRODUCT_LIST || !members || XLENGTH(members) != XLENGTH(list) ||
+      rws_has_class_wrapper(w, fit, true))
     return;
 
   R_xlen_t at = 0;

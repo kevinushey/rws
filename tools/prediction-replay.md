@@ -24,8 +24,10 @@ uses, so the reader never needs the fit. The writer compares every byte
 before it replays a column. A callback can therefore remove, replace or
 change a fit after its table is written without making the prediction
 wrong, and the save goes ahead. The coefficients that a prediction uses
-are then in the file even if the fit is not. Anyone with the predictions
-and their predictors could solve for them.
+are then in the file even if the fit is not. The saved rows need not
+determine them: the coefficient of a factor level that none of the rows
+has is in the file too. Set `RWS_PREDICTIONS=0` for a save that must
+keep nothing of a fit that is hidden while it runs.
 
 Names suggest an intercept, an earlier number column, or an indicator
 for a string or a factor level. For ordered factors the writer also

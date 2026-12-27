@@ -6888,11 +6888,12 @@ void rws_write_object(rws_writer* w, SEXP object)
   w->root_object = object;
 
   /* The fits in a list of a few objects. What a class wrapper writes in
-     place of the list need not have them. */
-  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && XLENGTH(object) <= 256 &&
-      !rws_has_class_wrapper(w, object, true)) {
+     place of the list need not have them, and only its plain elements
+     have a length that no package code is run for. */
+  if (w->policy.try_predictions && TYPEOF(object) == VECSXP && !rws_has_class_wrapper(w, object, true)) {
     SEXP elements = rws_plain_elements(w, object);
-    for (R_xlen_t i = 0; elements != NULL && i < XLENGTH(elements); i++)
+    R_xlen_t n = elements != NULL && XLENGTH(elements) <= 256 ? XLENGTH(elements) : 0;
+    for (R_xlen_t i = 0; i < n; i++)
       rws_note_coefficients(w, VECTOR_ELT(elements, i));
   }
 

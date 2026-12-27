@@ -242,6 +242,19 @@ replacing_when_written <- function(list, at, value) {
   .Call(native_routines()$replacing_when_written, list, as.integer(at), value)
 }
 
+# An ALTREP list of the elements of 'x', of class 'class', that counts how
+# often its Length method is called. R 4.3 has the first such lists.
+counting_list <- function(x, class) {
+  out <- .Call(native_routines()$counting_list, x, class)
+  if (is.null(out))
+    skip("this R has no ALTREP lists")
+  out
+}
+
+length_calls <- function(x) {
+  altrep_data2(x)[[1L]]
+}
+
 # An ALTREP vector of the integers in 'x', of class "hexmode" and with names,
 # and with the S4 bit if 's4' says so. R's serialization writes the strings
 # that format() makes of it, which are in base 16 only if format() finds that
