@@ -263,6 +263,27 @@ test_that("a table of nothing but columns that a wrapper takes is not coded", {
   expect_true(same_values(rws_unserialize(bytes), d))
 })
 
+test_that("a list of more elements than sixteen times the columns of a table is not planned", {
+  scope_experimental_test(RWS_TABLES = "1")
+  set.seed(64)
+  n <- 4096L
+  a <- sample.int(50L, n, TRUE)
+  b <- sample.int(9L, n, TRUE)
+  # every column is one of two vectors, and each is looked for among the
+  # columns before it
+  for (columns in c(4096L, 4097L)) {
+    # not with structure(), which has R wrap a list this long
+    d <- rep(list(a, b), length.out = columns)
+    names(d) <- sprintf("v%d", seq_len(columns))
+    attr(d, "row.names") <- c(NA, -n)
+    class(d) <- "data.frame"
+    expect_false(is_altrep(d))
+    bytes <- rws_serialize(d, "experimental")
+    expect_identical(has_feature(bytes, "tables"), columns == 4096L)
+    expect_true(same_values(rws_unserialize(bytes), d))
+  }
+})
+
 test_that("a workspace of tables loads as it was saved", {
   scope_experimental_test()
   set.seed(62)

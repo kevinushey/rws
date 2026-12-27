@@ -2588,6 +2588,9 @@ bool rws_bc_decode(
     return false;
 
   coder c = decoder(data, size);
+  /* an encoder's number is within the range that it starts from */
+  if (c.code >= c.range)
+    return false;
   code_bytes(m, &c, NULL, dest, n);
 
   /* an encoder writes no byte that its decoder does not read */

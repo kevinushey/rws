@@ -189,8 +189,12 @@ static i64 column_value(const Eng* g, i32 j, i32 v)
 {
   if (v == NA)
     return RWS_TC_MISSING;
-  if (g->ndict[j])
-    return g->dict[j][idx(v, g->ndict[j])];
+  if (g->ndict[j]) {
+    /* a rank that the stream made up names no value of the column */
+    if (v < 0 || v >= g->ndict[j])
+      tc_fail(g->tc);
+    return g->dict[j][v];
+  }
 
   /* an offset that the stream made up may carry the sum past 64 bits */
   return (i64) ((u64) (i64) v + (u64) g->offset[j]);

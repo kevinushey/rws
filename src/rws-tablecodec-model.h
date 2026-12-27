@@ -1676,6 +1676,8 @@ static void io_plan(Eng* g)
         g->dict[j] = (i64*) tc_array(t, (size_t) g->ndict[j], sizeof(i64));
       i64 prev = 0;
       for (i32 k = 0; k < g->ndict[j]; k++) {
+        // as many values as there are rows, at most, each of many bits
+        tc_poll(t);
         i64 d = (i64) ((u64) g->dict[j][k] - (u64) prev);
         io_s64(g, &d);
         g->dict[j][k] = (i64) ((u64) prev + (u64) d);

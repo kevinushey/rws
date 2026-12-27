@@ -1447,6 +1447,9 @@ static void run_probe(Planner* P, CodeSpec* s, Probe* p)
   tc_work(P->t, rows * (u64) (p->mode == 2 ? 2 * p->ncen : p->mode == 1 ? p->ncand : 1));
   size_t mark = tc_mark(P->t);
   code_column(g, s);
+  // more rows than the column has values: it was coded without its mask
+  if (p->mode == 0 && p->nresid > p->maxrows)
+    tc_fail(P->t);
   g->probe = NULL;
   tc_free(P->t, g->D[s->dst]);
   g->D[s->dst] = keep;
@@ -3034,6 +3037,11 @@ static void plan_table(Planner* P)
     if (!tc_env("TC_LABELS_LATER"))
       code_free_columns(P, 0);
     for (i32 q = 0; q < nlater; q++) {
+      // An addend that is itself made of other columns comes with them,
+      // and the sum then: coded here it would be coded without the mask
+      // of its missing values, which only a free column is given.
+      if (P->meta[P->cs_b[later[q]]].state != ST_FREE)
+        continue;
       emit_code(P, P->cs_b[later[q]], "addend");
       // the second key of the order is a sum: its first term is the time of day, and this is what was added
       if (P->t3 < 0 && n1 > 1)

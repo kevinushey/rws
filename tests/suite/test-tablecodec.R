@@ -41,11 +41,37 @@ with_missing <- function(x, share = 0.1) {
 # it says is wrong with them, or "read".
 changed_outcome <- function(bytes, at, value) {
   bytes[[at]] <- as.raw(value)
-  out <- tryCatch(rws_unserialize(redigest(bytes)), rws_corrupt_error = conditionMessage)
+  read_outcome(redigest(bytes))
+}
+
+# What a reader makes of 'bytes': what it says is wrong with them, or "read".
+read_outcome <- function(bytes) {
+  out <- tryCatch(rws_unserialize(bytes), rws_corrupt_error = conditionMessage)
   if (is.character(out))
     sub("^.*[(](.*)[)]$", "\\1", out)
   else
     "read"
+}
+
+# Where the head of the first coded table of 'bytes' starts: after the
+# marker that stands where the length of the list would.
+table_marker <- as.raw(c(234, rep(255, 8), 1))
+table_head <- function(bytes) {
+  starts <- which(bytes == table_marker[[1L]])
+  starts <- starts[vapply(starts, function(at) identical(bytes[at + 0:9], table_marker), NA)]
+  starts[[1L]] + 10L
+}
+
+# A stream that ends with the head of a coded table of so many rows and
+# columns whose coded bytes are said to be 'size': the header of 'bytes'
+# and the start of its table, with nothing after the head.
+table_head_stream <- function(bytes, rows, columns, size) {
+  head <- table_head(bytes)
+  data <- c(
+    bytes[head - 11L], table_marker,
+    varints(rows), varints(columns), rep(as.raw(c(0, 0)), columns), varints(size)
+  )
+  with_digest(c(file_header(bytes), varints(length(data)), as.raw(0), data))
 }
 
 test_that("columns of every kind come back, with missing values in each", {
@@ -344,15 +370,11 @@ test_that("a column of a coded table has the flags that a writer sets and no oth
   expect_true(same_values(rws_unserialize(redigest(bytes)), d))
 
   # The head of a table is in a block of its own, before the coded bytes:
-  # a marker, which each coded column has again where it stood, then the
-  # rows, the columns that are coded, and for each of those its labels and
-  # its flags. Here an integer column that has neither, and the strings,
-  # which have three labels and the flag of strings.
-  marker <- as.raw(c(234, rep(255, 8), 1))
-  starts <- which(bytes == marker[[1L]])
-  starts <- starts[vapply(starts, function(at) identical(bytes[at + 0:9], marker), NA)]
-  expect_length(starts, 3L)
-  head <- starts[[1L]] + 10L
+  # a marker, then the rows, the columns that are coded, and for each of
+  # those its labels and its flags. Here an integer column that has
+  # neither, and the strings, which have three labels and the flag of
+  # strings.
+  head <- table_head(bytes)
   expect_identical(bytes[head + 0:6], c(varints(n), as.raw(c(2, 0, 0, 3, 2))))
   flags <- head + c(4L, 6L)
 
@@ -361,6 +383,62 @@ test_that("a column of a coded table has the flags that a writer sets and no oth
   expect_identical(changed_outcome(bytes, flags[[2L]], 2L + 128L), "invalid coded table")
   # and strings whose codes start at one, as only those of a factor do
   expect_identical(changed_outcome(bytes, flags[[2L]], 3L), "invalid coded table")
+})
+
+test_that("a table of more cells than a reader takes, or of more than its bytes can hold, is refused", {
+  scope_table_test()
+  set.seed(90)
+  n <- min_rows
+  d <- data.frame(group = sort(rows_of(1:40)), minute = sample.int(1440L, n, TRUE) - 1L)
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+
+  # a head that a reader takes: it goes on to the coded bytes, and there
+  # are none
+  expect_false(read_outcome(table_head_stream(bytes, n, 3L, 6000L)) %in% c("invalid coded table", "read"))
+
+  # the most rows with more columns than leave 2^26 cells, and with as
+  # many as do
+  expect_identical(read_outcome(table_head_stream(bytes, 2^24, 5L, 2^20)), "invalid coded table")
+  expect_false(read_outcome(table_head_stream(bytes, 2^24, 4L, 2^20)) %in% c("invalid coded table", "read"))
+
+  # columns of eight bytes a value from one coded byte, from none, and
+  # from more bytes than the stream has
+  expect_identical(read_outcome(table_head_stream(bytes, n, 3L, 1L)), "invalid coded table")
+  expect_identical(read_outcome(table_head_stream(bytes, n, 3L, 0L)), "invalid coded table")
+  expect_identical(read_outcome(table_head_stream(bytes, n, 3L, 2^30)), "invalid coded table")
+
+  # fewer rows than are coded, and no column
+  expect_identical(read_outcome(table_head_stream(bytes, n - 1L, 3L, 6000L)), "invalid coded table")
+  expect_identical(read_outcome(table_head_stream(bytes, n, 0L, 6000L)), "invalid coded table")
+})
+
+test_that("a time that is a sum comes back when what was added follows from another column", {
+  scope_table_test()
+  set.seed(91)
+  n <- 8000L
+  day <- sample.int(30L, n, TRUE)
+  planned <- sample(300:1380, n, TRUE)
+  delay <- sample(-20:400, n, TRUE)
+  actual <- (planned + delay) %% 1440L
+  rows <- order(day, actual)
+  delay <- delay[rows]
+  # The delay is a column less 300, and is missing in some rows. The rows
+  # are in the order of the time that it is added to, so it would be
+  # coded ahead of the others: it has to wait for the column it is made
+  # of, since only a column of its own has a mask for its missing values.
+  shifted <- delay + 300L
+  delay[sample.int(n, 40L)] <- NA
+  d <- data.frame(
+    day = day[rows],
+    planned = planned[rows] %/% 60L * 100L + planned[rows] %% 60L,
+    actual = actual[rows] %/% 60L * 100L + actual[rows] %% 60L,
+    delay = delay,
+    shifted = shifted,
+    label = sample(letters[1:5], n, TRUE),
+    stringsAsFactors = FALSE
+  )
+  expect_true(coded_and_back(d))
 })
 
 test_that("bytes that the coder did not write are refused or read as another table", {

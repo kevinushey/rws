@@ -195,7 +195,9 @@ test_that("a long repeat costs next to nothing, wherever it ends", {
   bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   expect_identical(rws_unserialize(bytes), x)
-  expect_lt(sum(blocks$written[modelled(blocks) | learned(blocks)]), 600)
+  # every block is the model's, with no header for one written otherwise
+  expect_true(all(modelled(blocks) | learned(blocks)))
+  expect_lt(sum(blocks$written), 600)
 
   # bytes that repeat with a period, and stop repeating
   period <- as.raw(c(1:37, 0, 0, 0))
@@ -383,6 +385,12 @@ test_that("a modelled block that was changed is refused, or read as what it came
   }
   expect_true(all(outcomes %in% c("refused", "read")))
   expect_gt(sum(outcomes == "refused"), 20L)
+
+  # A coder starts from a range of 2^32 - 1, and the number that it
+  # writes is within it: four bytes of ones are not, though every bit
+  # that is decoded from them is a zero and none is left over.
+  ones <- c(file_header(bytes), varints(8L), as.raw(7L), varints(4L), as.raw(rep(255L, 4L)))
+  expect_error(rws_unserialize(with_digest(ones)), "invalid compressed block")
 
   # a coded block has at least one byte, and its last is not zero
   stored <- stored_bytes(bytes, blocks, coded[[length(coded)]])

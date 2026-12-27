@@ -417,8 +417,17 @@ static bool worth_planning(const rws_table_plan* plan, size_t apart)
   return apart >= WORTH_PLANNING && apart >= plan->rows * plan->count / (8 * CELLS_PER_BIT);
 }
 
+/* Each element of a table is compared with those before it, to leave
+   out a column that is another one again. A list of more elements than
+   this is not planned: the coder takes RWS_TABLE_MAX_COLUMNS of them at
+   most. */
+#define TABLE_MAX_ELEMENTS (16 * RWS_TABLE_MAX_COLUMNS)
+
 rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
 {
+  if (n > TABLE_MAX_ELEMENTS)
+    return NULL;
+
   /* The rows of the table are those of its first column that is a vector
      and can be asked how long it is without running code of a package. */
   size_t rows = 0;
