@@ -5295,6 +5295,30 @@ static bool plain_wrapper(SEXP x)
   return wrapper_flags(x) == 0 && !ALTREP(R_altrep_data1(x));
 }
 
+/*
+ * The strings of a deferred conversion that has made all of them, or NULL.
+ * R lets go of the numbers then, and serializes the vector as its strings
+ * and its attributes, which is what a reader makes of the strings written
+ * here. Left to R, they would go into its stream one by one, each with a
+ * header, where no encoding of strings sees them: the names that
+ * predict() gives its values, "1" to "27020", took 14.6 KiB that way and
+ * take 87 bytes as strings.
+ *
+ * R holds the strings in a vector that nothing else can reach. One that
+ * is shared all the same is left to R.
+ */
+static SEXP expanded_strings(SEXP x)
+{
+  if (rws_altrep_class_package(x) != Rf_install("base") ||
+      rws_altrep_class_name(x) != Rf_install("deferred_string") || R_altrep_data1(x) != R_NilValue)
+    return NULL;
+
+  SEXP strings = R_altrep_data2(x);
+  if (TYPEOF(strings) != STRSXP || ALTREP(strings) || rws_has_attributes(strings) || rws_maybe_shared(strings))
+    return NULL;
+  return strings;
+}
+
 /* An ordinary object can be reached again before it has an id, for
    instance through the parent of an environment. A wrapper added
    along the way must not change how that object is written. */
@@ -6619,6 +6643,12 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     kind = vector_kind(type);
   }
 
+  SEXP expanded = kind == RWS_NATIVE && type == STRSXP ? expanded_strings(x) : NULL;
+  if (expanded != NULL) {
+    wrapped = expanded;
+    kind = RWS_STR;
+  }
+
   /* A wrapper of a list that knows something about it is written around a
      twin of the list while the list's elements are being written (see
      write_wrapper_data()). Reached again while a twin of its list is
@@ -6732,7 +6762,7 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     w->pending = &pending;
 
   /* Keep only detachable data, as in write_wrapper_data(). */
-  if (wrapped != NULL && !rws_wrapper_data_locked(x))
+  if (wrapped != NULL && (expanded != NULL || !rws_wrapper_data_locked(x)))
     rws_writer_keep(w, wrapped);
   SEXP elements = wrapped != NULL ? wrapped : x;
 
