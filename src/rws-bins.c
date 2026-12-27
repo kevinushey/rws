@@ -90,9 +90,17 @@
 
 /* ---- shared by both sides ---- */
 
+/* The bits that 'value' takes: none for zero. */
 static inline unsigned bit_length(uint32_t value)
 {
+#if defined(__GNUC__) || defined(__clang__)
   return value == 0 ? 0 : 32 - (unsigned) __builtin_clz(value);
+#else
+  unsigned bits = 0;
+  for (; value != 0; value >>= 1)
+    bits++;
+  return bits;
+#endif
 }
 
 /* Lay the bins out over the states so that each bin's states are spread
@@ -183,7 +191,7 @@ static const uint32_t log_fractions[65] = {
    every platform chooses the same bins. */
 static uint32_t log2_q16(uint32_t value)
 {
-  unsigned exponent = 31 - (unsigned) __builtin_clz(value);
+  unsigned exponent = bit_length(value) - 1;
   uint32_t fraction = (value << (31 - exponent)) & UINT32_C(0x7fffffff);
   unsigned index = fraction >> 25;
   uint32_t between = (fraction >> 9) & 0xffff;
@@ -750,20 +758,19 @@ static uint8_t take_byte(cursor* in)
   return *in->at++;
 }
 
-/* A number of at most 32 bits. */
+/* A number of at most 32 bits, in at most five bytes. */
 static uint32_t take_varint(cursor* in)
 {
   uint64_t value = 0;
-  for (unsigned shift = 0; shift < 35; shift += 7) {
+  bool ended = false;
+  for (unsigned shift = 0; shift < 35 && !ended; shift += 7) {
     uint8_t byte = take_byte(in);
     value |= (uint64_t) (byte & 0x7f) << shift;
-    if ((byte & 0x80) == 0) {
-      if (value > UINT32_MAX)
-        break;
-      return (uint32_t) value;
-    }
+    ended = (byte & 0x80) == 0;
   }
-  rws_corrupt("invalid bins header");
+  if (!ended || value > UINT32_MAX)
+    rws_corrupt("invalid bins header");
+  return (uint32_t) value;
 }
 
 /* A state: where its lane was before it, less the bits that were left;
