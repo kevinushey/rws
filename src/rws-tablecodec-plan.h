@@ -39,6 +39,7 @@ typedef struct {
   int verbose;
   i32 trial_rows;
   i32 t3;
+  double choice_steps; // rows times labels of the partitions of the choices planned so far
 } Planner;
 
 // ---------------------------------------------------------------- small tools
@@ -126,7 +127,7 @@ static i32 ic_new(Planner* P, i32 origin, int label, int state, const char* what
   m->label = (u8) label;
   m->state = (u8) state;
   m->mask = m->active = -1;
-  snprintf(m->name, sizeof m->name, "%s(%s)", what, P->meta[origin].name);
+  snprintf(m->name, sizeof m->name, "%.18s(%.18s)", what, P->meta[origin].name);
   g->D[k] = g->S[k];
   g->def[k] = 1;
   return k;
@@ -964,6 +965,7 @@ static void plan_grouping(Planner* P, Grouping* gr)
     if (P->verbose)
       tc_log("  group by + %s: %.0f bytes\n", P->meta[bx].name, best / 8);
   }
+#ifdef TC_MAIN
   if (tc_env("TC_GROUP")) {
     char buf[256];
     snprintf(buf, sizeof buf, "%s", tc_env("TC_GROUP"));
@@ -973,6 +975,7 @@ static void plan_grouping(Planner* P, Grouping* gr)
         if (!strcmp(P->meta[c].name, tok))
           gr->e[gr->ne++] = c;
   }
+#endif
   if (gr->ne == 0) {
     tc_free(P->t, k);
     tc_free(P->t, newg);
@@ -1766,6 +1769,15 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     *quick = trial_cost(P, s, &plainctx, 1, NULL, NULL);
     return NULL;
   }
+  {
+    // A column that costs next to nothing as it is has no context to look for.
+    CtxSpec plainctx = {0, {0, 0, 0}, {0, 0, 0}};
+    i32 tried = nactive < P->trial_rows ? nactive : P->trial_rows;
+    if (trial_cost(P, s, &plainctx, 1, NULL, NULL) < 256 + 0.01 * tried) {
+      finish_spec(P, s, &plainctx, 1, NULL, NULL, s);
+      return s;
+    }
+  }
   pr.nbits = s->nbits;
   pr.maxrows = 150000;
 
@@ -1857,6 +1869,8 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
   enum { POOL = 128 };
   CtxSpec pool[POOL];
   i32 npool = 0;
+  // a share of the trials for each column: wide tables have more columns to plan
+  i32 pool_size = clip(2560 / (g->ncol > 0 ? g->ncol : 1), 16, POOL);
   u8* taken = (u8*) tc_array(t, (size_t) nsc + 1, 1);
   u64* family = (u64*) tc_array(t, (size_t) nsc + 1, sizeof(u64));
   for (i32 k = 0; k < nsc; k++) {
@@ -1871,10 +1885,10 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
     }
     family[k] = f;
   }
-  for (int pass = 0; pass < 32 && npool < POOL; pass++) {
+  for (int pass = 0; pass < 32 && npool < pool_size; pass++) {
     u64 seen[POOL];
     i32 nseen = 0;
-    for (i32 k = 0; k < nsc && npool < POOL; k++) {
+    for (i32 k = 0; k < nsc && npool < pool_size; k++) {
       if (taken[k] || sc[k].cost >= plain || sc[k].c.nterm == 0)
         continue;
       int dup = 0;
@@ -2105,10 +2119,13 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
     double work = 0;
     for (i32 p = 0; p < NP; p++)
       work += (double) nlab[p] * nrow[p];
-    if (work > 2e9 || (double) V * N1 > 3e7) {
+    // what the model itself refuses, with the most classes there can be; and the choices of a table share their steps
+    i64 classes = (i64) NP * 12 < 4096 ? (i64) NP * 12 : 4096;
+    if (!choice_fits(V, N1, a2 >= 0 ? (i64) P->meta[a2].max + 1 : 1, NP, classes) || P->choice_steps + work > CHOICE_MAX_STEPS) {
       tc_release(t, mark);
       return NULL;
     }
+    P->choice_steps += work;
   }
   tc_release(t, mark);
 
@@ -2130,8 +2147,18 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   s->t2 = P->t2;
   s->t3 = P->t2 >= 0 && P->t3 >= 0 && P->avail[P->t3] && tc_env("TC_T3") ? P->t3 : -1;
   s->t2min = P->t2 >= 0 ? P->meta[P->t2].min : 0;
-  s->t2span = P->t2 >= 0 ? P->meta[P->t2].max - P->meta[P->t2].min + 1 : 1;
-  if (P->t2 >= 0 && P->meta[P->t2].cyc > 0) {
+  s->t2span = 1;
+  if (P->t2 >= 0) {
+    i64 span = (i64) P->meta[P->t2].max - P->meta[P->t2].min + 1;
+    if (span > INT32_MAX / 2) {
+      // too wide to scale: go by the first key alone
+      s->t2 = -1;
+      s->t3 = -1;
+      s->t2min = 0;
+    } else
+      s->t2span = (i32) span;
+  }
+  if (s->t2 >= 0 && P->meta[P->t2].cyc > 0) {
     // a time of day keeps its own unit
     s->t2min = 0;
     s->t2span = P->meta[P->t2].cyc;
@@ -2729,6 +2756,23 @@ static void plan_table(Planner* P)
   plan_order_key(P, &ok);
   Grouping gr;
   memset(&gr, 0, sizeof gr);
+  if (ok.nkey > 0) {
+    // Rows equal in the key are put back by insertion: that has to stay within what a reader does.
+    double steps = 0, run = 1;
+    for (i32 i = 1; i <= n; i++) {
+      int tie = i < n;
+      for (int j = 0; j < ok.nkey && tie; j++)
+        tie = g->S[ok.key[j]][i] == g->S[ok.key[j]][i - 1];
+      if (tie) {
+        run++;
+        continue;
+      }
+      steps += run * run / 2 + run;
+      run = 1;
+    }
+    if (steps > (double) PERM_MAX_STEPS(n))
+      ok.nkey = 0;
+  }
   if (ok.nkey > 0)
     plan_grouping(P, &gr);
   if (gr.ne > 0 && !tc_env("TC_GROUP"))
