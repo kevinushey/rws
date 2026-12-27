@@ -1,0 +1,315 @@
+# The coder of the columns of a table (src/rws-tablecodec.c), through
+# archive mode with the coder made to take every table that it can: what
+# it is given comes back, whatever the kinds of the columns, their values
+# and the order of the rows; and bytes that are not what it wrote are
+# refused or read as some other table, and nothing more.
+#
+# Planning a table takes a second or so even for the fewest rows that are
+# coded, so the tables here are small and few.
+source("fixtures/archive/values.R", local = TRUE)
+
+scope_table_test <- function(frame = parent.frame()) {
+  scope_envvars(
+    c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"),
+    RWS_TABLES = "1",
+    RWS_BYTE_MODEL = "0",
+    frame = frame
+  )
+}
+
+same_values <- function(x, y) {
+  identical(x, y, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
+}
+
+# The fewest rows that are coded: see RWS_TABLE_MIN_ROWS.
+min_rows <- 4096L
+
+# Whether the columns of 'd' were coded together and come back as they were.
+coded_and_back <- function(d) {
+  bytes <- rws_serialize(d, "archive")
+  has_feature(bytes, "tables") && same_values(rws_unserialize(bytes), d)
+}
+
+rows_of <- function(values, n = min_rows) values[sample.int(length(values), n, TRUE)]
+
+with_missing <- function(x, share = 0.1) {
+  x[sample.int(length(x), ceiling(share * length(x)))] <- NA
+  x
+}
+
+test_that("columns of every kind come back, with missing values in each", {
+  scope_table_test()
+  set.seed(81)
+  n <- min_rows
+  d <- data.frame(
+    int = with_missing(sample.int(500L, n, TRUE) - 100L),
+    lgl = with_missing(sample(c(TRUE, FALSE), n, TRUE)),
+    fct = with_missing(factor(rows_of(letters), levels = c(letters, "unused"))),
+    whole = with_missing(as.numeric(sample.int(100000L, n, TRUE))),
+    date = with_missing(as.Date("2013-01-01") + sort(sample.int(365L, n, TRUE))),
+    time = with_missing(as.POSIXct("2013-01-01", tz = "UTC") + 60 * sort(sample.int(500000L, n, TRUE))),
+    chr = with_missing(rows_of(c(state.name, "", "caf\u00e9"))),
+    stringsAsFactors = FALSE
+  )
+  expect_true(coded_and_back(d))
+
+  # nothing missing, and nearly everything
+  whole <- lapply(d, function(x) {
+    x[is.na(x)] <- x[!is.na(x)][[1L]]
+    x
+  })
+  expect_true(coded_and_back(as.data.frame(whole, stringsAsFactors = FALSE)))
+  sparse <- as.data.frame(lapply(d, with_missing, share = 0.97), stringsAsFactors = FALSE)
+  expect_true(coded_and_back(sparse))
+})
+
+test_that("columns of one value and columns of none come back", {
+  scope_table_test()
+  set.seed(82)
+  n <- min_rows
+  constant <- data.frame(
+    int = rep(7L, n),
+    lgl = rep(TRUE, n),
+    fct = factor(rep("b", n), levels = c("a", "b")),
+    whole = rep(-3, n),
+    date = rep(as.Date("2020-02-29"), n),
+    chr = rep("same", n),
+    stringsAsFactors = FALSE
+  )
+  expect_true(coded_and_back(constant))
+
+  missing <- data.frame(
+    int = rep(NA_integer_, n),
+    lgl = rep(NA, n),
+    fct = factor(rep(NA_character_, n), levels = c("a", "b")),
+    whole = rep(NA_real_, n),
+    chr = rep(NA_character_, n),
+    stringsAsFactors = FALSE
+  )
+  expect_true(coded_and_back(missing))
+
+  # among columns that have something to say
+  mixed <- cbind(constant[c("int", "chr")], missing[c("whole", "fct")], id = sample.int(n), key = rows_of(1:9))
+  expect_true(coded_and_back(mixed))
+  expect_true(coded_and_back(data.frame(zero = integer(n))))
+})
+
+test_that("label sets from one label to more than there are rows come back", {
+  scope_table_test()
+  set.seed(83)
+  n <- min_rows
+  words <- sprintf("w%05d", 1:6000)
+  d <- data.frame(
+    one = factor(rep("only", n)),
+    two = rows_of(c("yes", "no")),
+    few = factor(rows_of(month.name), levels = month.name),
+    many = rows_of(words[1:3000]),
+    # more levels than rows, most of them never used
+    wide = factor(rows_of(words[c(1:40, 5990:6000)]), levels = words),
+    # nearly every row a label of its own
+    own = sprintf("row %d", sample.int(n)),
+    # labels that keep to the value of another column
+    part = rows_of(1:12),
+    stringsAsFactors = FALSE
+  )
+  d$kept <- sprintf("%02d-%03d", d$part, sample.int(40L, n, TRUE)^2 %/% 40L)
+  expect_true(coded_and_back(d))
+})
+
+test_that("numbers far from zero and far apart come back", {
+  scope_table_test()
+  set.seed(84)
+  n <- min_rows
+  big <- .Machine$integer.max
+  d <- data.frame(
+    # within 32 bits of each other, far from zero
+    offset = 2^52 + sample.int(100000L, n, TRUE),
+    below = -2^53 + sample.int(1000L, n, TRUE) - 1,
+    # too far apart for that: a few values, and thousands
+    ends = rows_of(c(2^53, -2^53, 0, 1, NA)),
+    spread = with_missing(round(runif(n, -2^52, 2^52))),
+    # integers at both ends of their range
+    int_ends = rows_of(c(big, -big, 0L, NA)),
+    int_top = big - sample.int(1000L, n, TRUE),
+    int_bottom = -big + sample.int(1000L, n, TRUE),
+    seconds = as.POSIXct("1970-01-01", tz = "UTC") + round(runif(n, -1e15, 1e15))
+  )
+  expect_true(coded_and_back(d))
+})
+
+test_that("sorted and shuffled rows, ties and repeated rows come back", {
+  scope_table_test()
+  set.seed(85)
+  n <- min_rows
+  d <- data.frame(
+    group = sort(rows_of(1:60)),
+    day = as.Date("2013-01-01") + rows_of(0:6),
+    minute = sample.int(1440L, n, TRUE) - 1L,
+    kind = rows_of(c("a", "b", "c", NA)),
+    amount = round(rnorm(n, 100, 30)),
+    stringsAsFactors = FALSE
+  )
+  d$hhmm <- d$minute %/% 60L * 100L + d$minute %% 60L
+  sorted <- d[order(d$group, d$day, d$minute), ]
+  rownames(sorted) <- NULL
+  expect_true(coded_and_back(sorted))
+
+  shuffled <- sorted[sample.int(n), ]
+  rownames(shuffled) <- NULL
+  expect_true(coded_and_back(shuffled))
+
+  # sorted by a key with heavy ties, shuffled within them
+  ties <- sorted[order(sorted$day, runif(n)), ]
+  rownames(ties) <- NULL
+  expect_true(coded_and_back(ties))
+
+  # a few rows over and over, and one row only
+  again <- sorted[rows_of(1:37), ]
+  rownames(again) <- NULL
+  expect_true(coded_and_back(again))
+  one <- sorted[rep(1L, n), ]
+  rownames(one) <- NULL
+  expect_true(coded_and_back(one))
+})
+
+test_that("columns that are made of other columns come back", {
+  scope_table_test()
+  set.seed(86)
+  n <- min_rows
+  date <- as.Date("2011-11-11") + sort(sample.int(1500L, n, TRUE))
+  lt <- as.POSIXlt(date)
+  minute <- sample.int(1440L, n, TRUE) - 1L
+  delay <- with_missing(as.integer(round(rexp(n, 1 / 20))) - 5L)
+  d <- data.frame(
+    date = date,
+    year = lt$year + 1900L,
+    month = lt$mon + 1L,
+    day = lt$mday,
+    planned = minute %/% 60L * 100L + minute %% 60L,
+    delay = delay,
+    hour = minute %/% 60L,
+    part = minute %% 60L,
+    a = sample.int(1000L, n, TRUE),
+    b = sample.int(50L, n, TRUE)
+  )
+  actual <- (minute + delay) %% 1440L
+  d$actual <- actual %/% 60L * 100L + actual %% 60L
+  d$sum <- d$a + d$b
+  d$scaled <- 100 * d$a + 3 * d$b - 7
+  d$stamp <- as.POSIXct("2011-11-11", tz = "UTC") + 86400 * as.numeric(date - date[[1L]]) + 60 * minute
+  expect_true(coded_and_back(d))
+})
+
+test_that("a table of many columns and the fewest rows comes back", {
+  scope_table_test()
+  set.seed(87)
+  n <- min_rows
+  # planning takes longer than in proportion to the columns: 64 take a minute
+  columns <- lapply(1:24, function(j) {
+    switch(
+      j %% 4L + 1L,
+      sample.int(j + 1L, n, TRUE),
+      rows_of(c(letters[1:(j %% 20L + 1L)], NA)),
+      as.numeric(cumsum(sample.int(3L, n, TRUE))),
+      sample(c(TRUE, FALSE, NA), n, TRUE)
+    )
+  })
+  names(columns) <- sprintf("c%02d", seq_along(columns))
+  expect_true(coded_and_back(as.data.frame(columns, stringsAsFactors = FALSE)))
+})
+
+test_that("a table that would take too long to plan is written without the coder", {
+  scope_table_test()
+  set.seed(89)
+  n <- 20000L
+  d <- as.data.frame(matrix(sample.int(9L, n * 250L, TRUE), n))
+  bytes <- rws_serialize(d, "archive")
+  expect_false(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
+})
+
+test_that("the first flights of nycflights13 come back", {
+  skip_if_not_installed("nycflights13")
+  scope_table_test()
+  d <- as.data.frame(nycflights13::flights)[1:8000, ]
+  expect_true(coded_and_back(d))
+})
+
+# The file was written once, on one platform: see
+# tools/write-tablecodec-fixture.R. A reader on any other has to make the
+# same table of it, which is what the integers-only models are for.
+test_that("a table coded elsewhere is read the same here", {
+  file <- file.path("fixtures", "archive", "flights.rws")
+  expected <- read.delim(file.path("fixtures", "archive", "flights.tsv"), stringsAsFactors = FALSE)
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_true(has_feature(bytes, "tables"))
+  expect_false(has_feature(bytes, "byte_model"))
+
+  d <- rws_unserialize(bytes)
+  expect_identical(class(d), "data.frame")
+  expect_identical(names(d), expected$column)
+  expect_identical(unname(vapply(d, typeof, "")), expected$type)
+  expect_identical(unname(vapply(d, length, 0L)), expected$rows)
+  expect_identical(unname(vapply(d, column_checksum, 0)), as.numeric(expected$checksum))
+})
+
+test_that("bytes that the coder did not write are refused or read as another table", {
+  scope_table_test()
+  set.seed(88)
+  n <- min_rows
+  d <- data.frame(
+    group = sort(rows_of(1:40)),
+    minute = sample.int(1440L, n, TRUE) - 1L,
+    kind = rows_of(c("a", "b", "c", NA)),
+    amount = with_missing(round(rnorm(n, 100, 30))),
+    wide = rows_of(c(2^53, -2^53, 0, 1)),
+    stringsAsFactors = FALSE
+  )
+  bytes <- rws_serialize(d, "archive")
+  expect_true(has_feature(bytes, "tables"))
+
+  # the coded bytes are most of the file, and their plan is at their head
+  blocks <- written_blocks(bytes)
+  largest <- which.max(blocks$written)
+  end <- length(file_header(bytes)) + sum(blocks$written[seq_len(largest)])
+  coded <- seq(blocks$payload[[largest]], end)
+  expect_gt(length(coded), 2000L)
+
+  outcome <- function(changed) {
+    out <- tryCatch(rws_unserialize(redigest(changed)), error = identity)
+    if (inherits(out, "rws_error"))
+      "refused"
+    else if (inherits(out, "error"))
+      conditionMessage(out)
+    else if (is.data.frame(out) && nrow(out) == n)
+      "read"
+    else
+      "something else"
+  }
+
+  outcomes <- character()
+  for (i in 1:150) {
+    changed <- bytes
+    # one case in two near the head, where the plan is
+    at <- if (i %% 2L) coded[[sample.int(64L, 1L)]] else coded[[sample.int(length(coded), 1L)]]
+    how <- i %% 3L
+    if (how == 0L)
+      changed[[at]] <- xor(changed[[at]], as.raw(2^sample(0:7, 1L)))
+    else if (how == 1L)
+      changed[[at]] <- as.raw(sample.int(256L, 1L) - 1L)
+    else {
+      run <- at + 0:min(15L, coded[[length(coded)]] - at)
+      changed[run] <- as.raw(sample.int(256L, length(run), TRUE) - 1L)
+    }
+    outcomes[[i]] <- outcome(changed)
+  }
+  expect_true(all(outcomes %in% c("refused", "read")))
+  expect_gt(sum(outcomes == "refused"), 30L)
+
+  # nothing but zeros, and nothing but ones
+  for (fill in as.raw(c(0L, 255L))) {
+    changed <- bytes
+    changed[coded] <- fill
+    expect_true(outcome(changed) %in% c("refused", "read"))
+  }
+})
