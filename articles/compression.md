@@ -161,7 +161,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640446    44726     4950     4881
+    ##   640446    44203     4950     4881
 
 ``` r
 
@@ -183,7 +183,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800274   344272   178817   170749
+    ##   800274   347882   181069   172507
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -207,7 +207,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800467   140953    31964    31744
+    ##   800467   140460    31962    31742
 
 ``` r
 
@@ -273,6 +273,15 @@ sizes(list(pca, measures))
 The reader does the multiplication again, which takes about as long as
 it took R, so balanced mode stores the scores as they are. Set
 `RWS_PRODUCTS=0` to do so in compact mode too.
+
+Compact mode can also replay a column made with
+`predict(fit, newdata = held)` when you save the fit and the table
+together, in either order. For a linear regression the writer can store
+the coefficients and refer to the table columns it used. It checks that
+the calculation gives exactly the stored doubles. A different rounding
+or an edit to even one row can make it use ordinary compression instead,
+as do interactions and transformed predictors such as `log(x)`. Set
+`RWS_PREDICTIONS=0` to skip the trial.
 
 ## Measure file size and time
 
