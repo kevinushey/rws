@@ -279,9 +279,14 @@ static inline bool has_logarithm(double x)
 LOG_APART
 static inline double natural_1p(double x)
 {
-  /* the bits of a subnormal, as it can compare equal to zero */
+  /* The bits of a subnormal, as it can compare equal to zero. They go
+     through a volatile: clang 19 and 20 otherwise take "bits << 1" for
+     "x != 0", which is false for a subnormal that is flushed. */
+  volatile uint64_t held;
   uint64_t bits;
   memcpy(&bits, &x, 8);
+  held = bits;
+  bits = held;
   bool subnormal = !(bits & UINT64_C(0x7ff0000000000000)) && bits << 1;
   pair s = two_sum(1, x);
   if (subnormal || !has_logarithm(s.high))
