@@ -44,10 +44,10 @@ static void tc_fail(TC* t)
 {
   longjmp(t->jb, 1);
 }
-// Count what a call computes, in contexts looked up and labels ranked. A
-// writer is given so much for a table, trials and all, and declines the
-// table past that; a reader is given so much for each value, and refuses
-// the bytes that ask for more.
+// Count what a call computes, in contexts and statistics looked up and
+// labels ranked. A writer is given so much for a table, trials and all,
+// and declines the table past that; a reader is given so much for each
+// value, and refuses the bytes that ask for more.
 static inline void tc_work(TC* t, u64 units)
 {
   t->work += units;
@@ -324,7 +324,8 @@ static void rc_enc_flush(Coder* c)
 }
 // A decoder reads each byte that an encoder wrote and no other: one to
 // begin with, which is zero, and one for each that the encoder shifted out.
-// decode_table() has it end where the bytes do.
+// decode_table() has it end where the bytes do, with nothing left of them
+// in the code: an encoder shifts out all that there is.
 static inline u8 rc_get(Coder* c)
 {
   if (c->pos >= c->len)

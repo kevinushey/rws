@@ -290,7 +290,7 @@ static void code_column(Eng* g, const CodeSpec* s)
     bm_init(t, &m, s->nctx, table_bits(g->trial_rows && g->trial_rows < n ? g->trial_rows : n, s->nbits), s->nbits, 3, msize, 0);
   if (c->enc != 2 && s->steady)
     m.visits = (u8*) tc_array(t, (size_t) m.nctx << m.bits, 1);
-  i32 coded = 0;
+  i32 coded = 0, passed = 0;
   Stats st, cst;
   stats_init(t, &st);
   stats_init(t, &cst);
@@ -303,13 +303,18 @@ static void code_column(Eng* g, const CodeSpec* s)
 
   for (i32 q = 0; q < n; q++) {
     i32 i = trav[q];
+    // A trial of a few rows may pass over all those that have no value
+    // to reach them, and a planner makes many trials.
+    tc_poll(t);
     if (active && active[i] != 0) {
       dst[i] = NA;
+      passed++;
       continue;
     }
-    tc_poll(t);
     if (g->trial_rows && coded++ >= g->trial_rows)
       break;
+    // a statistic is looked up as a context is, whatever codes the row
+    tc_work(t, (u64) s->nstat + 1);
     for (int k = 0; k < s->natom; k++)
       av[k] = atom_value(g, &s->atom[k], i);
     for (int k = 0; k < s->nstat; k++)
@@ -356,6 +361,7 @@ static void code_column(Eng* g, const CodeSpec* s)
     }
     glast = dst[i];
   }
+  tc_scan(t, (u64) passed);
   tc_release(t, mark);
 }
 
@@ -905,11 +911,11 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
 
   for (i32 q = 0; q < n; q++) {
     i32 i = trav[q];
+    tc_poll(t);
     if (active && active[i] != 0) {
       dst[i] = NA;
       continue;
     }
-    tc_poll(t);
     i32 car = idx(Pc[i], NP), a1 = idx(A1[i], N1), a2 = A2 ? idx(A2[i], N2) : 0, e = idx(G[i], NG);
     i32 day = T1[i] == NA ? 0 : T1[i];
     i32 t2 = T2 && T2[i] != NA ? (i32) clip64(((i64) T2[i] - s->t2min) * 1440 / s->t2span, 0, 1439) : 0;

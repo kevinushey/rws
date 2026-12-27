@@ -69,7 +69,7 @@ static uint64_t decode_work_limit(size_t ncol, size_t nrow)
 /*
  * What a writer may compute for a table: besides what a reader may, the
  * trials of the planner, which are of 80,000 rows at most. A core does
- * about sixty million units a second, and flights takes 1.4e10 in four
+ * about sixty million units a second, and flights takes 1.7e10 in four
  * minutes; past the limit, which is half an hour or so, the table is
  * declined.
  */
@@ -118,6 +118,7 @@ static void fit_columns(Eng* g, const rws_tc_column* columns)
   for (i32 j = 0; j < g->ncol; j++) {
     const i64* v = columns[j].values;
     i64 lo = INT64_MAX, hi = INT64_MIN;
+    tc_scan(t, 2 * (u64) n);
     for (i32 i = 0; i < n; i++) {
       if (v[i] == RWS_TC_MISSING)
         continue;
@@ -149,6 +150,8 @@ static void fit_columns(Eng* g, const rws_tc_column* columns)
       if (v[i] != RWS_TC_MISSING)
         d[nd++] = v[i];
     qsort(d, (size_t) nd, sizeof(i64), compare_values);
+    // a sort is counted once it is done: there is no stopping it before
+    tc_scan(t, (u64) n + (u64) nd * (u64) (ilog2((u32) nd) + 1));
 
     i32 u = 0;
     for (i32 i = 0; i < nd; i++)
@@ -159,7 +162,11 @@ static void fit_columns(Eng* g, const rws_tc_column* columns)
     g->ndict[j] = u;
     g->dict[j] = d;
 
+    u64 steps = (u64) ilog2((u32) u) + 1;
     for (i32 i = 0; i < n; i++) {
+      // a search for each row, counted and stopped as the rows go by
+      if ((i & 0xFFFF) == 0)
+        tc_scan(t, (u64) (n - i < 0x10000 ? n - i : 0x10000) * steps);
       if (v[i] == RWS_TC_MISSING) {
         x[i] = NA;
         continue;
@@ -206,8 +213,9 @@ static i64 column_value(const Eng* g, i32 j, i32 v)
  * planner makes: flights (336,776 rows, 19 columns) takes 382 MiB, most of
  * it the tables of its choice of labels. The time is that of at most
  * 6 c + 73 operations, each a pass over the rows, which among them look
- * up no more contexts and rank no more labels than decode_work_limit()
- * allows: some twenty times what a planner asks for. Besides, the choices
+ * up no more contexts and statistics and rank no more labels than
+ * decode_work_limit() allows: some twenty times what a planner asks for.
+ * Besides, the choices
  * of labels look at no more than CHOICE_MAX_STEPS labels in all, and the
  * order of the rows moves a row past no more than 64 others on average.
  */
@@ -234,7 +242,7 @@ static bool decode_in(
   io_plan(&g);
   for (i32 k = 0; k < g.nop; k++)
     run_op(&g, &g.op[k]);
-  if (g.rc.pos != g.rc.len)
+  if (g.rc.pos != g.rc.len || g.rc.code != 0)
     tc_fail(arena);
 
   for (i32 j = 0; j < g.ncol; j++) {

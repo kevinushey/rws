@@ -136,6 +136,16 @@ static i32 ic_new(Planner* P, i32 origin, int label, int state, const char* what
   g->def[k] = 1;
   return k;
 }
+// Give back the newest column, which nothing has come to use.
+static void ic_drop(Planner* P, i32 k)
+{
+  Eng* g = P->g;
+  if (k != g->nic - 1)
+    tc_fail(P->t);
+  tc_free(P->t, g->S[k]);
+  g->S[k] = g->D[k] = NULL;
+  g->nic--;
+}
 static void set_dep(Planner* P, i32 a, i32 b)
 {
   i32 M = P->g->maxic;
@@ -338,7 +348,7 @@ static void plan_date(Planner* P)
       g->S[k][i] = (i32) z;
     }
     if (!ok) {
-      g->nic--;
+      ic_drop(P, k);
       continue;
     }
     meta_scan(P, k);
@@ -553,14 +563,20 @@ static void plan_exact_lin(Planner* P)
 {
   Eng* g = P->g;
   i32 n = P->n;
-  i64* r = (i64*) tc_array(P->t, (size_t) n + 1, sizeof(i64));
-  u8* use = (u8*) tc_array(P->t, (size_t) n + 1, 1);
-  u64* key = (u64*) tc_array(P->t, (size_t) n + 1, sizeof(u64));
+  // seventeen bytes a row, for as long as there are columns to try
+  i64* r = NULL;
+  u8* use = NULL;
+  u64* key = NULL;
   i32 nic0 = g->nic;
   for (i32 tcol = 0; tcol < nic0; tcol++) {
     Meta* mt = &P->meta[tcol];
     if (mt->state != ST_FREE || mt->label || mt->cyc || mt->card <= 256 || mt->ismask)
       continue;
+    if (!r) {
+      r = (i64*) tc_array(P->t, (size_t) n + 1, sizeof(i64));
+      use = (u8*) tc_array(P->t, (size_t) n + 1, 1);
+      key = (u64*) tc_array(P->t, (size_t) n + 1, sizeof(u64));
+    }
     tc_scan(P->t, 2 * (u64) n);
     for (i32 i = 0; i < n; i++) {
       use[i] = g->S[tcol][i] != NA;
@@ -676,6 +692,9 @@ static void plan_exact_lin(Planner* P)
       set_dep(P, tcol, terms[j]);
     }
   }
+  tc_free(P->t, r);
+  tc_free(P->t, use);
+  tc_free(P->t, key);
 }
 // one column for each pattern of missing values
 static void plan_masks(Planner* P)
@@ -2220,6 +2239,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   }
   i32 NP = P->meta[part].max + 1, N1 = P->meta[a1].max + 1;
   // too much work?
+  double work = 0;
   {
     i32* nlab = (i32*) tc_array(t, (size_t) NP, sizeof(i32));
     i32* nrow = (i32*) tc_array(t, (size_t) NP, sizeof(i32));
@@ -2233,7 +2253,6 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
           nlab[g->S[part][i]]++;
         }
       }
-    double work = 0;
     for (i32 p = 0; p < NP; p++)
       work += (double) nlab[p] * nrow[p];
     // what the model itself refuses, with the most classes there can be; and the choices of a table share their steps
@@ -2382,8 +2401,13 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   }
   s->ncls = next;
   tc_release(t, mark);
-  if (s->ncls > 4096)
+  if (s->ncls > 4096) {
+    // a choice that is not made leaves its steps to the others
+    P->choice_steps -= work;
+    tc_free(t, s->cls);
+    tc_free(t, s);
     return NULL;
+  }
   if (P->verbose)
     tc_log("    choice of %s: within %s, by %s and %s, %d classes\n", mx->name, P->meta[part].name, P->meta[a1].name, a2 >= 0 ? P->meta[a2].name : "-", s->ncls - 1);
   return s;
@@ -2508,6 +2532,8 @@ static i32 plan_noisy_lin(Planner* P, i32 x)
       for (i32 q = 0; q <= nreg; q++)
         A[j][q] += v[j] * v[q];
   }
+  tc_free(P->t, gm);
+  tc_free(P->t, gc);
   // Fit, drop the weakest term while one is too weak to matter or there are more than four, fit again.
   double coef[MAXR] = {0};
   int in[MAXR];
@@ -2667,10 +2693,10 @@ static i32 plan_noisy_lin(Planner* P, i32 x)
     }
   }
   if (best < 0) {
-    if (res == g->nic - 1)
-      g->nic--;
     P->meta[res].state = ST_DERIVED;
     P->meta[res].coded = 1;
+    if (res == g->nic - 1)
+      ic_drop(P, res);
     return x;
   }
   mx->state = ST_DERIVED;
@@ -2939,6 +2965,7 @@ static void plan_table(Planner* P)
     }
     memcpy(g->origpos, order, (size_t) n * sizeof(i32));
     tc_free(t, tmp);
+    tc_free(t, order);
   }
   // from here on the planner's passes read the true values as if decoded
   for (i32 c = 0; c < g->maxic; c++) {

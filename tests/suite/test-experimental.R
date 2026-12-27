@@ -232,6 +232,37 @@ test_that("classes with a wrapper and columns inside wrappers keep out of the co
   expect_true(same_values(rws_unserialize(bytes), d))
 })
 
+test_that("a table of nothing but columns that a wrapper takes is not coded", {
+  scope_experimental_test(RWS_TABLES = "1")
+  set.seed(63)
+  n <- 6000L
+  plain <- data.frame(a = sample.int(50L, n, TRUE), b = sample.int(9L, n, TRUE))
+  d <- plain
+  class(d$a) <- "experimental_test_label"
+  class(d$b) <- "experimental_test_label"
+  expect_false(is_altrep(d$a) || is_altrep(d$b))
+  expect_true(has_feature(rws_serialize(plain, "experimental"), "tables"))
+
+  old <- options(rws = NULL)
+  on.exit(options(old), add = TRUE)
+  wrapped <- 0L
+  set_wrapper(
+    "experimental_test_label",
+    function(x) {
+      wrapped <<- wrapped + 1L
+      list(values = unclass(x))
+    },
+    function(x) structure(x$values, class = "experimental_test_label")
+  )
+
+  # with no column of its own left, the table has no coded column that
+  # the values of a wrapped one could have gone to
+  bytes <- rws_serialize(d, "experimental")
+  expect_identical(wrapped, 2L)
+  expect_false(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
+})
+
 test_that("a workspace of tables loads as it was saved", {
   scope_experimental_test()
   set.seed(62)

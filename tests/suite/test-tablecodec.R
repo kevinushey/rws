@@ -330,6 +330,39 @@ test_that("a column that names another column of its table than its own is refus
   expect_identical(changed_outcome(bytes, references[[2L]], 0L), "invalid coded column")
 })
 
+test_that("a column of a coded table has the flags that a writer sets and no other", {
+  scope_table_test()
+  set.seed(90)
+  n <- min_rows
+  d <- data.frame(
+    group = sort(rows_of(1:40)),
+    minute = sample.int(1440L, n, TRUE) - 1L,
+    kind = rows_of(c("a", "b", "c", NA)),
+    stringsAsFactors = FALSE
+  )
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(same_values(rws_unserialize(redigest(bytes)), d))
+
+  # The head of a table is in a block of its own, before the coded bytes:
+  # a marker, which each coded column has again where it stood, then the
+  # rows, the columns that are coded, and for each of those its labels and
+  # its flags. Here an integer column that has neither, and the strings,
+  # which have three labels and the flag of strings.
+  marker <- as.raw(c(234, rep(255, 8), 1))
+  starts <- which(bytes == marker[[1L]])
+  starts <- starts[vapply(starts, function(at) identical(bytes[at + 0:9], marker), NA)]
+  expect_length(starts, 3L)
+  head <- starts[[1L]] + 10L
+  expect_identical(bytes[head + 0:6], c(varints(n), as.raw(c(2, 0, 0, 3, 2))))
+  flags <- head + c(4L, 6L)
+
+  # a flag that there is none of, on either column
+  expect_identical(changed_outcome(bytes, flags[[1L]], 4L), "invalid coded table")
+  expect_identical(changed_outcome(bytes, flags[[2L]], 2L + 128L), "invalid coded table")
+  # and strings whose codes start at one, as only those of a factor do
+  expect_identical(changed_outcome(bytes, flags[[2L]], 3L), "invalid coded table")
+})
+
 test_that("bytes that the coder did not write are refused or read as another table", {
   scope_table_test()
   set.seed(88)
@@ -388,6 +421,15 @@ test_that("bytes that the coder did not write are refused or read as another tab
   changed <- bytes
   expect_identical(changed[[coded[[1L]]]], as.raw(0L))
   changed[[coded[[1L]]]] <- as.raw(1L)
+  expect_identical(outcome(changed), "refused")
+
+  # and the last is all that a decoder still holds when it has read the
+  # others, which is nothing if a coder wrote them: one more changes no
+  # value that is decoded
+  changed <- bytes
+  last <- coded[[length(coded)]]
+  expect_lt(as.integer(changed[[last]]), 255L)
+  changed[[last]] <- as.raw(as.integer(changed[[last]]) + 1L)
   expect_identical(outcome(changed), "refused")
 
   # nothing but zeros, and nothing but ones
