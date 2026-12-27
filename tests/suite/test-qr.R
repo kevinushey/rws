@@ -1156,21 +1156,29 @@ test_that("a replayed matrix requires exact arithmetic", {
 
 # ---- experimental mode: the first rows and the scalars left to a reader ----
 
-# What a reader makes of two columns of five rows that bring their own first
-# rows, with steps rounded twice: 'x' is the model matrix, and the scalar
-# is from the dot product unless it is given.
-tops_result <- function(x, diagonal, scalar = NULL) {
-  first <- c(diagonal[1L], x[-1L, 1L] * (1 / -diagonal[1L]))
-  reflection <- c(1 + x[1L, 1L] * (1 / -diagonal[1L]), first[-1L])
-  if (is.null(scalar)) {
-    sum <- 0
-    for (i in 1:5)
-      sum <- sum + reflection[i] * x[i, 2L]
-    scalar <- -sum / reflection[1L]
-  }
+# The reflection that the first of two columns of five rows leaves, 'x'
+# being the model matrix.
+tops_reflection <- function(x, diagonal) {
+  c(1 + x[1L, 1L] * (1 / -diagonal[1L]), x[-1L, 1L] * (1 / -diagonal[1L]))
+}
 
-  second <- x[, 2L] + scalar * reflection
-  c(first, second[1L], diagonal[2L], second[3:5] * (1 / -diagonal[2L]))
+# The scalar of its step on the second column, from the dot product: of
+# products that are rounded before they are added, unless 'fused'.
+tops_scalar <- function(x, diagonal, fused = FALSE) {
+  reflection <- tops_reflection(x, diagonal)
+  sum <- 0
+  for (i in 1:5)
+    sum <- if (fused) fused_fma(reflection[i], x[i, 2L], sum) else sum + reflection[i] * x[i, 2L]
+  -sum / reflection[1L]
+}
+
+# What a reader makes of the two columns where they bring their own first
+# rows, with steps rounded twice unless 'fused'. The scalar is from the
+# dot product unless it is given.
+tops_result <- function(x, diagonal, scalar = tops_scalar(x, diagonal, fused), fused = FALSE) {
+  reflection <- tops_reflection(x, diagonal)
+  second <- if (fused) fused_fma(rep(scalar, 5L), reflection, x[, 2L]) else x[, 2L] + scalar * reflection
+  c(diagonal[1L], reflection[-1L], second[1L], diagonal[2L], second[3:5] * (1 / -diagonal[2L]))
 }
 
 # The stream of such a matrix: for each column what follows its marker.
@@ -1248,6 +1256,29 @@ test_that("a reader works out the first rows of a column, and its scalars, where
   # what the steps do not restore is refused
   wrong <- replace(result, 6L, result[6L] + 2^-40)
   expect_error(rws_unserialize(qr_tops_stream(x, c(1, 2), after, wrong)), "not restored as it was saved")
+})
+
+test_that("a reader takes the scalars of fused steps from a fused dot product", {
+  skip_if_not(replays_qr())
+  # a second column whose products with the reflection are not exact
+  x <- cbind(c(3, 4, 12, 0.5, -7), c(0.1, 0.2, -3.3, 11.7, 0.7))
+  diagonal <- c(-14.75, 9.125)
+  after <- list(diagonal[1L], diagonal[2L])
+
+  # with the instruction of this processor, if it has one, and without
+  for (soft in c(FALSE, TRUE)) {
+    if (soft)
+      scope_fused_steps("without_fma")
+    result <- tops_result(x, diagonal, fused = TRUE)
+    stream <- qr_tops_stream(x, c(1, 2), after, result, flags = 0x11)
+    expect_true(same_bits(rws_unserialize(stream), result))
+
+    # a sum of rounded products is another scalar, and makes other rows
+    separate <- tops_result(x, diagonal, tops_scalar(x, diagonal), fused = TRUE)
+    expect_false(same_bits(result, separate))
+    stream <- qr_tops_stream(x, c(1, 2), after, separate, flags = 0x11)
+    expect_error(rws_unserialize(stream), "not restored as it was saved")
+  }
 })
 
 test_that("experimental mode leaves the first rows and the scalars of a replayed matrix to the reader", {

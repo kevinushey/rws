@@ -1421,7 +1421,7 @@ typedef struct rws_literal {
   unsigned width;
   uint8_t kind;
   bool counted; /* its size is asked for */
-  bool sources; /* these are the elements as they would go out, which earlier vectors can give */
+  bool indices; /* of a dictionary of strings: no earlier vector gives them, and later ones follow them as such */
 } rws_literal;
 /* What each of 'count' columns of a table takes as a literal; see
    rws-write.c. */

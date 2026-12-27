@@ -78,6 +78,22 @@ static uint64_t plan_work_limit(size_t ncol, size_t nrow)
   return UINT64_C(100000000000) + decode_work_limit(ncol, nrow);
 }
 
+/* See rws_tc_test_work(). */
+static uint64_t test_plan_work, test_decode_work;
+
+void rws_tc_test_work(uint64_t plan, uint64_t decode, uint64_t before[2])
+{
+  before[0] = test_plan_work;
+  before[1] = test_decode_work;
+  test_plan_work = plan;
+  test_decode_work = decode;
+}
+
+static uint64_t within(uint64_t limit, uint64_t test)
+{
+  return test != 0 && test < limit ? test : limit;
+}
+
 static void arena_init(TC* t, const rws_tc_host* host)
 {
   memset(t, 0, sizeof *t);
@@ -281,7 +297,7 @@ static bool decode_table(
 
   TC arena;
   arena_init(&arena, host);
-  arena.work_limit = decode_work_limit(ncol, nrow);
+  arena.work_limit = within(decode_work_limit(ncol, nrow), test_decode_work);
   bool decoded = decode_in(&arena, bytes, size, columns, expected, ncol, nrow);
   tc_done(&arena);
   return decoded;
@@ -379,7 +395,7 @@ bool rws_tc_encode(
 
   TC arena;
   arena_init(&arena, host);
-  arena.work_limit = plan_work_limit(ncol, nrow);
+  arena.work_limit = within(plan_work_limit(ncol, nrow), test_plan_work);
   bool written = encode_in(&arena, host, columns, ncol, nrow, out);
   tc_done(&arena);
 

@@ -119,6 +119,25 @@ static bool codable(rws_writer* w, const SEXP* items, R_xlen_t at, size_t rows)
     !rws_column_is_reference(w, items, (unsigned) at, x);
 }
 
+/* Whether the numbers of 'x', 'size' bytes with the hash 'hash', are those
+   of a column that is planned already. The writer makes a reference to
+   that one of 'x' where it keeps such bytes to refer to, so the codes of
+   'x' would be in the table for nothing. If the bytes are gone by the time
+   'x' is written, it is written as any vector is. */
+static bool repeats_planned(const rws_writer* w, const rws_table_plan* plan, SEXP x, uint64_t hash, size_t size)
+{
+  if (!rws_tracks_payload(&w->histories.payloads, size))
+    return false;
+
+  for (unsigned j = 0; j < plan->count; j++) {
+    const rws_planned_column* column = &plan->columns[j];
+    if (column->hash == hash && TYPEOF(column->vector) == TYPEOF(x) &&
+        memcmp(DATAPTR_RO(column->vector), DATAPTR_RO(x), size) == 0)
+      return true;
+  }
+  return false;
+}
+
 static const uint64_t na_bits = UINT64_C(0x7ff00000000007a2);
 
 /* The whole numbers that the doubles are, if all of them are one that a
@@ -314,7 +333,7 @@ static bool numbers_of_table(rws_writer* w, SEXP x, size_t rows)
 
 static rws_literal literal_of(SEXP x, size_t rows, bool counted)
 {
-  rws_literal literal = { DATAPTR_RO(x), rows, sizeof(int), RWS_INT, counted, true };
+  rws_literal literal = { DATAPTR_RO(x), rows, sizeof(int), RWS_INT, counted, false };
   if (TYPEOF(x) == REALSXP) {
     literal.width = sizeof(double);
     literal.kind = RWS_REAL;
@@ -371,8 +390,7 @@ static size_t ordinary_cost(
       if (known)
         first_use_indices(values[j].values, plan->rows, labels, first, indices);
       writer_release(w, first);
-      /* no earlier vector has the indices */
-      literals[count++] = (rws_literal) { indices, plan->rows, sizeof(uint32_t), RWS_INT, true, false };
+      literals[count++] = (rws_literal) { indices, plan->rows, sizeof(uint32_t), RWS_INT, true, true };
     } else {
       literals[count++] = literal_of(x, plan->rows, true);
     }
@@ -385,7 +403,7 @@ static size_t ordinary_cost(
   for (unsigned i = 0; i < count; i++) {
     if (known)
       apart += sizes[i];
-    if (literals[i].counted && !literals[i].sources)
+    if (literals[i].indices)
       writer_release(w, (void*) literals[i].data);
   }
   writer_release(w, sizes);
@@ -498,6 +516,10 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
         column.hash = rws_hash_bytes(STRING_PTR_RO(x), rows * sizeof(SEXP));
       break;
     }
+
+    size_t size = rows * (TYPEOF(x) == REALSXP ? sizeof(double) : sizeof(int));
+    if (takes && TYPEOF(x) != STRSXP && repeats_planned(w, plan, x, column.hash, size))
+      takes = false;
 
     if (!takes) {
       writer_release(w, column.strings);

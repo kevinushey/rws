@@ -101,4 +101,13 @@ bool rws_tc_decode(
   size_t nrow
 );
 
+/*
+ * For tests: what rws_tc_encode() and rws_tc_decode() may compute, in the
+ * units of their limits, where that is less than the limit a call has
+ * anyway; zero for no such bound. A test can make a table take too long
+ * with these, and nothing can give one more time. 'before' gets the two
+ * as they were.
+ */
+void rws_tc_test_work(uint64_t plan, uint64_t decode, uint64_t before[2]);
+
 #endif /* RWS_TABLECODEC_H */

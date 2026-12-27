@@ -228,6 +228,30 @@ test_that("a table that takes more coded than its columns do apart is written as
   expect_true(same_values(rws_unserialize(apart), d))
 })
 
+test_that("what columns take apart counts the columns of strings between a column and one that follows from it", {
+  scope_experimental_test(RWS_BYTE_MODEL = "0")
+  set.seed(66)
+  n <- 4096L
+  # Numbers far apart, and the same numbers moved: apart, the second
+  # column is the first and a constant, however many columns of strings
+  # lie between the two. Coded, the first takes more than it does apart.
+  d <- list(first = sample.int(2^30, n, TRUE))
+  for (j in 1:17)
+    d[[sprintf("s%02d", j)]] <- sample(c("x", "y", "z"), n, TRUE)
+  d$moved <- d$first + 7L
+  d <- as.data.frame(d, stringsAsFactors = FALSE)
+
+  Sys.setenv(RWS_TABLES = "0")
+  apart <- rws_serialize(d, "experimental")
+  Sys.setenv(RWS_TABLES = "1")
+  expect_gt(length(rws_serialize(d, "experimental")), length(apart) + 4096L)
+
+  Sys.unsetenv("RWS_TABLES")
+  expect_identical(rws_serialize(d, "experimental"), apart)
+  expect_identical(table_trials(d), c(tables = 0, table_columns = 0))
+  expect_true(same_values(rws_unserialize(apart), d))
+})
+
 test_that("planning a table asks no ALTREP vector of a package how long it is", {
   scope_experimental_test(RWS_BYTE_MODEL = "0")
   set.seed(64)

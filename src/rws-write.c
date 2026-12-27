@@ -3611,7 +3611,7 @@ void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned coun
   rws_prediction saved = rws_suspend_prediction(w);
   for (unsigned i = 0; i < count; i++) {
     sizes[i] = SIZE_MAX;
-    if (literals[i].counted && literals[i].sources)
+    if (literals[i].counted && !literals[i].indices)
       sizes[i] = literal_cost(w, &literals[i], false);
   }
 
@@ -3636,8 +3636,15 @@ void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned coun
       sizes[i] = 0;
     }
 
-    rws_remember_literal(&w->histories, l->kind, l->data, l->n * l->width, 0, 0, NULL);
-    rws_remember_context(&w->histories, l->kind, l->data, l->n);
+    /* as the writer does after each: the indices of a dictionary are no
+       column that a later one is derived from, and take no place among
+       those that are */
+    if (l->indices) {
+      rws_remember_dictionary_indices(&w->histories, l->data, l->n, 0, l->n);
+    } else {
+      rws_remember_literal(&w->histories, l->kind, l->data, l->n * l->width, 0, 0, NULL);
+      rws_remember_context(&w->histories, l->kind, l->data, l->n);
+    }
   }
   w->prediction = saved;
 

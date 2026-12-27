@@ -37,6 +37,11 @@ with_missing <- function(x, share = 0.1) {
   x
 }
 
+# Has the coder give up on a table once it has computed 'plan' units to
+# code it or 'decode' to read it, where it would not anyway; zero for the
+# limits that it has. Returns the two as they were.
+table_work <- function(plan = 0, decode = 0) .Call(rws:::r_rws_table_test_work, plan, decode)
+
 # What a reader makes of 'bytes' with the byte at 'at' set to 'value': what
 # it says is wrong with them, or "read".
 changed_outcome <- function(bytes, at, value) {
@@ -336,6 +341,58 @@ test_that("a table that would take too long to plan is written without the coder
   bytes <- rws_serialize(d, "experimental")
   expect_false(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), d))
+})
+
+test_that("a table that takes more work than it may is written without the coder, and refused by a reader", {
+  scope_table_test()
+  on.exit(table_work(), add = TRUE)
+  set.seed(98)
+  n <- min_rows
+  d <- data.frame(
+    group = rows_of(1:40),
+    minute = sample.int(1440L, n, TRUE) - 1L,
+    kind = rows_of(c("a", "b", NA)),
+    stringsAsFactors = FALSE
+  )
+  d$both <- d$minute * 2L + d$group
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+
+  # a plan that stops part of the way, and one that stops at once
+  for (work in c(1e6, 1)) {
+    table_work(plan = work)
+    apart <- rws_serialize(d, "experimental")
+    expect_false(has_feature(apart, "tables"))
+    expect_true(same_values(rws_unserialize(apart), d))
+  }
+
+  # A reader that may do less than the plan asks of it. A writer reads
+  # what it coded as a reader will, and so declines as well.
+  table_work(decode = 1e4)
+  expect_identical(read_outcome(bytes), "invalid coded table")
+  expect_false(has_feature(rws_serialize(d, "experimental"), "tables"))
+
+  expect_identical(table_work(), c(0, 1e4))
+  expect_true(same_values(rws_unserialize(bytes), d))
+  expect_identical(rws_serialize(d, "experimental"), bytes)
+})
+
+test_that("a column with the numbers of an earlier one is left for the writer to refer to that one", {
+  scope_table_test()
+  set.seed(99)
+  n <- min_rows
+  # numbers far apart, which a table has a dictionary for
+  shared <- data.frame(group = rows_of(1:40), far = round(runif(n, -2^50, 2^50)), flag = rows_of(c(TRUE, FALSE)))
+  shared$again <- shared$far
+  copied <- shared
+  copied$again <- shared$far + 0
+  copied$flagged <- as.logical(shared$flag + 0L)
+
+  bytes <- rws_serialize(copied, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), copied))
+  shared$flagged <- shared$flag
+  expect_lt(length(bytes), length(rws_serialize(shared, "experimental")) + 64L)
 })
 
 # The file was written once, on one platform: see

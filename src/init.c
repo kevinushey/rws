@@ -810,6 +810,23 @@ static SEXP r_rws_table_trials(SEXP object)
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
 }
 
+/* Bounds what the coder of tables may compute for one, as
+   rws_tc_test_work() has it, and returns the bounds that there were. */
+static SEXP r_rws_table_test_work(SEXP plan, SEXP decode)
+{
+  double work[2] = { Rf_asReal(plan), Rf_asReal(decode) };
+  if (!(work[0] >= 0 && work[0] <= 0x1p53) || !(work[1] >= 0 && work[1] <= 0x1p53))
+    Rf_error("'plan' and 'decode' must be numbers of units from 0 to 2^53");
+
+  uint64_t before[2];
+  rws_tc_test_work((uint64_t) work[0], (uint64_t) work[1], before);
+
+  SEXP result = Rf_allocVector(REALSXP, 2);
+  REAL(result)[0] = (double) before[0];
+  REAL(result)[1] = (double) before[1];
+  return result;
+}
+
 static SEXP r_rws_diagnostics(SEXP object)
 {
   rws_diagnostics stats = { 0 };
@@ -1156,6 +1173,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
   { "r_rws_table_trials", (DL_FUNC) &r_rws_table_trials, 1 },
+  { "r_rws_table_test_work", (DL_FUNC) &r_rws_table_test_work, 2 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_replayed", (DL_FUNC) &r_rws_replayed, 3 },
