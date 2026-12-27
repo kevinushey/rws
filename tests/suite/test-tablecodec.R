@@ -1,12 +1,12 @@
 # The coder of the columns of a table (src/rws-tablecodec.c), through
-# archive mode with the coder made to take every table that it can: what
+# experimental mode with the coder made to take every table that it can: what
 # it is given comes back, whatever the kinds of the columns, their values
 # and the order of the rows; and bytes that are not what it wrote are
 # refused or read as some other table, and nothing more.
 #
 # Planning a table takes a second or so even for the fewest rows that are
 # coded, so the tables here are small and few.
-source("fixtures/archive/values.R", local = TRUE)
+source("fixtures/experimental/values.R", local = TRUE)
 
 scope_table_test <- function(frame = parent.frame()) {
   scope_envvars(
@@ -26,7 +26,7 @@ min_rows <- 4096L
 
 # Whether the columns of 'd' were coded together and come back as they were.
 coded_and_back <- function(d) {
-  bytes <- rws_serialize(d, "archive")
+  bytes <- rws_serialize(d, "experimental")
   has_feature(bytes, "tables") && same_values(rws_unserialize(bytes), d)
 }
 
@@ -223,7 +223,7 @@ test_that("a table that would take too long to plan is written without the coder
   set.seed(89)
   n <- 20000L
   d <- as.data.frame(matrix(sample.int(9L, n * 250L, TRUE), n))
-  bytes <- rws_serialize(d, "archive")
+  bytes <- rws_serialize(d, "experimental")
   expect_false(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), d))
 })
@@ -239,8 +239,8 @@ test_that("the first flights of nycflights13 come back", {
 # tools/write-tablecodec-fixture.R. A reader on any other has to make the
 # same table of it, which is what the integers-only models are for.
 test_that("a table coded elsewhere is read the same here", {
-  file <- file.path("fixtures", "archive", "flights.rws")
-  expected <- read.delim(file.path("fixtures", "archive", "flights.tsv"), stringsAsFactors = FALSE)
+  file <- file.path("fixtures", "experimental", "flights.rws")
+  expected <- read.delim(file.path("fixtures", "experimental", "flights.tsv"), stringsAsFactors = FALSE)
   bytes <- readBin(file, "raw", file.size(file))
   expect_true(has_feature(bytes, "tables"))
   expect_false(has_feature(bytes, "byte_model"))
@@ -265,7 +265,7 @@ test_that("bytes that the coder did not write are refused or read as another tab
     wide = rows_of(c(2^53, -2^53, 0, 1)),
     stringsAsFactors = FALSE
   )
-  bytes <- rws_serialize(d, "archive")
+  bytes <- rws_serialize(d, "experimental")
   expect_true(has_feature(bytes, "tables"))
 
   # the coded bytes are most of the file, and their plan is at their head

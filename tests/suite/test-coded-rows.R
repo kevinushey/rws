@@ -1,10 +1,10 @@
 # The selection of a row map coded from what a reader knows of each row of
 # the source by then: which columns are missing there, which earlier
 # selections had the row, and the value of one column (src/rws-rows.c).
-# Archive mode alone writes it, under the feature bit of coded tables.
+# Experimental mode alone writes it, under the feature bit of coded tables.
 coded_rows_switches <- c("RWS_TABLES", "RWS_BYTE_MODEL", "RWS_CODED_ROWS")
 
-# The other two coders of archive mode are off, so that sizes are those of
+# The other two coders of experimental mode are off, so that sizes are those of
 # compact mode and the selections.
 scope_coded_rows_test <- function(..., frame = parent.frame()) {
   scope_envvars(
@@ -22,10 +22,10 @@ same_values <- function(x, y) {
 
 # What 'x' takes with the selections coded, and without.
 coded_sizes <- function(x) {
-  coded <- rws_serialize(x, "archive")
+  coded <- rws_serialize(x, "experimental")
   old <- Sys.getenv("RWS_CODED_ROWS", NA)
   Sys.setenv(RWS_CODED_ROWS = "0")
-  plain <- rws_serialize(x, "archive")
+  plain <- rws_serialize(x, "experimental")
   if (is.na(old))
     Sys.unsetenv("RWS_CODED_ROWS")
   else
@@ -74,7 +74,7 @@ test_that("the rows without missing values take a few bytes", {
   set.seed(701)
   n <- 30000L
   d <- coded_rows_table(n)
-  alone <- length(rws_serialize(d, "archive"))
+  alone <- length(rws_serialize(d, "experimental"))
 
   subsets <- list(
     take(d, complete.cases(d[c("x", "y")])),
@@ -93,7 +93,7 @@ test_that("the rows without missing values take a few bytes", {
     # a bitmap of rows in no order takes most of a bit a row
     expect_lt(length(sizes$coded), length(sizes$plain) - 500)
     expect_lt(length(sizes$coded) - alone, 700)
-    expect_identical(written_bytes(input, "archive"), sizes$coded)
+    expect_identical(written_bytes(input, "experimental"), sizes$coded)
     expect_true(same_values(rws_unserialize(sizes$coded), input))
   }
 })
@@ -117,7 +117,7 @@ test_that("a selection within another, and the rest of it, follow from it", {
     input <- list(d, completed, take(completed, which(keep)), take(completed, which(!keep)))
     sizes <- coded_sizes(input)
     expect_lt(length(sizes$coded), length(sizes$plain) - 4000)
-    expect_lt(length(sizes$coded) - length(rws_serialize(d, "archive")), 2500)
+    expect_lt(length(sizes$coded) - length(rws_serialize(d, "experimental")), 2500)
     expect_true(same_values(rws_unserialize(sizes$coded), input))
   }
 
@@ -139,7 +139,7 @@ test_that("a sample of the rows takes what its share of them makes it", {
   set.seed(703)
   n <- 50000L
   d <- coded_rows_table(n)
-  alone <- length(rws_serialize(d, "archive"))
+  alone <- length(rws_serialize(d, "experimental"))
   # a selection of fewer than 1,024 rows has no row map
   for (share in c(0.03, 0.2, 0.5, 0.97)) {
     keep <- sort(sample.int(n, round(share * n)))
@@ -158,7 +158,7 @@ test_that("a run of rows left out of a table in order takes a few bytes", {
   n <- 60000L
   d <- coded_rows_table(n)
   d$time <- as.POSIXct("2013-01-01", tz = "UTC") + cumsum(sample.int(600L, n, TRUE))
-  alone <- length(rws_serialize(d, "archive"))
+  alone <- length(rws_serialize(d, "experimental"))
 
   # no column of few values tells the rows apart
   cut <- d$time[40000L]
@@ -232,7 +232,7 @@ test_that("rows that are repeated or out of order keep their index", {
 
   # and a coded selection after one of them still has what it follows from
   input <- list(d, d[order(d$id), ], d[!is.na(d$y), ], d[sample.int(n, 100L), ], d[!is.na(d$x) & !is.na(d$y), ])
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), input))
 })
@@ -250,7 +250,7 @@ test_that("coded selections take what the history has when they are written", {
     keep <- keep[sort(sample.int(length(keep), length(keep) - 1500L))]
     input[[i + 1L]] <- d[keep, ]
   }
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(same_values(rws_unserialize(bytes), input))
 
   # two sources of as many rows, whose selections come in turns
@@ -263,7 +263,7 @@ test_that("coded selections take what the history has when they are written", {
     d[!is.na(d$x) & d$month %in% 1:6, ],
     other[which(other$group == "b"), ]
   )
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(same_values(rws_unserialize(bytes), input))
 
   # a subset as long as its source, whose first columns go out as they
@@ -271,7 +271,7 @@ test_that("coded selections take what the history has when they are written", {
   full <- d[seq_len(n), ]
   full$extra <- seq_len(n)
   input <- list(d, full, d[d$month %in% 3:5, ])
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(same_values(rws_unserialize(bytes), input))
 
   # more patterns of missing values than get a number of their own, and
@@ -303,7 +303,7 @@ test_that("tibbles, data.tables and workspaces keep their coded selections", {
   on.exit(unlink(file), add = TRUE)
   for (tables in c("0", "1")) {
     Sys.setenv(RWS_TABLES = tables)
-    rws_save(file, e, compress = "archive")
+    rws_save(file, e, compress = "experimental")
     into <- new.env()
     rws_load(file, into)
     expect_setequal(ls(into), ls(e))
@@ -312,7 +312,7 @@ test_that("tibbles, data.tables and workspaces keep their coded selections", {
   }
 })
 
-test_that("only archive mode codes selections, and a reader wants them announced", {
+test_that("only experimental mode codes selections, and a reader wants them announced", {
   scope_coded_rows_test()
   set.seed(708)
   n <- 8192L
@@ -321,7 +321,7 @@ test_that("only archive mode codes selections, and a reader wants them announced
   for (mode in c("fast", "balanced", "compact"))
     expect_false(has_feature(rws_serialize(input, mode), "tables"))
 
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(has_feature(bytes, "tables"))
   unmarked <- redigest(set_features(bytes, "tables", value = FALSE))
   expect_error(rws_unserialize(unmarked), "invalid row map dimensions")
@@ -334,7 +334,7 @@ test_that("damaged streams with coded selections are refused or read as somethin
   n <- 4096L
   d <- data.frame(a = sample(c(1:5, NA), n, TRUE), b = sample(c(0.5, NA), n, TRUE), c = sample.int(3L, n, TRUE))
   input <- list(d, d[!is.na(d$a), ], d[!is.na(d$a) & d$c == 2L, ], d[sort(sample.int(n, 2000L)), ])
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(has_feature(bytes, "tables"))
 
   # the selections are in the last part of the stream, after the table

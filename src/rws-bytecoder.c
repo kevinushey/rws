@@ -1,5 +1,5 @@
 /*
- * The byte model of archive mode: a bit at a time, the chance that the
+ * The byte model of experimental mode: a bit at a time, the chance that the
  * next bit of a block is a one, from everything before it in the blocks
  * that the model has taken in, and a range coder that spends on each bit
  * what that chance makes it cost.

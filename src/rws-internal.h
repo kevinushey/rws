@@ -683,13 +683,13 @@ typedef enum rws_compression {
   RWS_FAST,
   RWS_BALANCED,
   RWS_COMPACT,
-  RWS_ARCHIVE
+  RWS_EXPERIMENTAL
 } rws_compression;
 
-/* Archive mode tries what compact mode does, and more. */
+/* Experimental mode tries what compact mode does, and more. */
 static inline bool rws_is_compact(rws_compression mode)
 {
-  return mode == RWS_COMPACT || mode == RWS_ARCHIVE;
+  return mode == RWS_COMPACT || mode == RWS_EXPERIMENTAL;
 }
 
 typedef enum rws_search {
@@ -845,7 +845,7 @@ typedef struct rws_compression_policy {
   bool try_prefix;
   rws_search try_payloads;
   bool try_transpose;
-  /* Archive mode: RWS_SAMPLE codes the columns of a table together where
+  /* Experimental mode: RWS_SAMPLE codes the columns of a table together where
      that comes to less than an estimate of what they take one by one, and
      RWS_FULL wherever the coder takes them. */
   rws_search try_tables;
@@ -1162,10 +1162,10 @@ typedef struct rws_fit_source {
 } rws_fit_source;
 
 /*
- * Memory that a writer or a reader owns for the coders of archive mode,
+ * Memory that a writer or a reader owns for the coders of experimental mode,
  * and frees when it closes: a coder can be left midway, by an interrupt or
  * an error, and R's memory would stay as garbage until the next
- * collection. See rws-archive.c.
+ * collection. See rws-experimental.c.
  */
 typedef struct rws_memory {
   void** blocks;
@@ -1343,7 +1343,7 @@ typedef struct rws_writer {
   rws_table dictionary; /* string to index, for one character vector */
   rws_table regions;    /* the same for a region of one; see write_chunks() */
 
-  /* Archive mode; see rws-archive.c. */
+  /* Experimental mode; see rws-experimental.c. */
   rws_memory codec_memory;
   rws_table_plan* coded;    /* the innermost table whose columns were coded together, or NULL */
   rws_bc_model* byte_model; /* NULL before the first block that it codes */
@@ -2193,7 +2193,7 @@ typedef struct rws_reader {
   struct rws_filling* filling;       /* lists whose elements are being read; see read_list() */
   rws_kept_qr kept_qr;               /* of the last replayed QR matrix that kept anything */
 
-  /* Archive mode; see rws-archive.c. */
+  /* Experimental mode; see rws-experimental.c. */
   rws_memory codec_memory;
   struct rws_coded_table* coded;     /* the innermost table whose coded columns are still to be taken, or NULL */
   rws_bc_model* byte_model;          /* NULL before the first block that it codes */

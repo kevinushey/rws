@@ -497,7 +497,7 @@ static rws_compression compression_mode(int compress)
     [RWS_COMPRESS_BALANCED] = RWS_BALANCED,
     [RWS_COMPRESS_FAST] = RWS_FAST,
     [RWS_COMPRESS_COMPACT] = RWS_COMPACT,
-    [RWS_COMPRESS_ARCHIVE] = RWS_ARCHIVE,
+    [RWS_COMPRESS_EXPERIMENTAL] = RWS_EXPERIMENTAL,
   };
 
   if (compress < 0 || (size_t) compress >= sizeof(modes) / sizeof(modes[0]))

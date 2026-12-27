@@ -2,7 +2,7 @@
 #define RWS_BYTECODER_H
 
 /*
- * The coder of bytes that are not the elements of a vector, for archive
+ * The coder of bytes that are not the elements of a vector, for experimental
  * mode: structure, attributes, code and strings. Its model lasts from one
  * block to the next, on both sides, so that it knows by the later blocks
  * what the earlier ones held.

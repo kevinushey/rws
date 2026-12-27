@@ -35,11 +35,11 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     i <- seq_along(bits)
     covered[i] <- covered[i] | bits
   }
-  # Archive mode is an experiment, and what its coders write is not yet
+  # Experimental mode is an experiment, and what its coders write is not yet
   # something a later reader has to read: these features get their
   # examples here when their bytes are settled. Until then the table in
-  # fixtures/archive says when the table coder's bytes change. See
-  # test-archive.R and test-tablecodec.R.
+  # fixtures/experimental says when the table coder's bytes change. See
+  # test-experimental.R and test-tablecodec.R.
   pending <- c("tables", "byte_model")
   for (bit in feature_bits[pending]) {
     at <- bit %/% 8L + 1L

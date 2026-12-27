@@ -398,7 +398,7 @@ static const struct {
   { RWS_COMPRESS_BALANCED, "balanced" },
   { RWS_COMPRESS_FAST, "fast" },
   { RWS_COMPRESS_COMPACT, "compact" },
-  { RWS_COMPRESS_ARCHIVE, "archive" },
+  { RWS_COMPRESS_EXPERIMENTAL, "experimental" },
 };
 
 /* In the flags byte, bit 0 marks compression and bit 5 payload reuse.

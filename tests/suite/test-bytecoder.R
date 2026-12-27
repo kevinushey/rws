@@ -1,4 +1,4 @@
-# The byte model of archive mode (src/rws-bytecoder.c): every block of the
+# The byte model of experimental mode (src/rws-bytecoder.c): every block of the
 # writer's buffer goes through it, whether or not the block then goes out
 # as the model coded it, and a reader's model has to be what the writer's
 # was at each one. The coded columns of tables are left out here.
@@ -24,8 +24,8 @@ read_changed <- function(changed) {
   tryCatch(rws_unserialize(redigest(changed)), error = identity)
 }
 
-archive_roundtrip <- function(x) {
-  rws_unserialize(rws_serialize(x, "archive"))
+experimental_roundtrip <- function(x) {
+  rws_unserialize(rws_serialize(x, "experimental"))
 }
 
 test_that("a model stays in step over many blocks of every size", {
@@ -41,12 +41,12 @@ test_that("a model stays in step over many blocks of every size", {
     )
   })
 
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   expect_true(has_feature(bytes, "byte_model"))
   expect_gt(sum(modelled(blocks)), 400L)
   expect_identical(rws_unserialize(bytes), x)
-  expect_identical(written_bytes(x, "archive"), bytes)
+  expect_identical(written_bytes(x, "experimental"), bytes)
 
   # the blocks after the first cost less for what the model has seen
   coded <- blocks$written[modelled(blocks)]
@@ -71,12 +71,12 @@ test_that("blocks of every byte value and of none come back", {
     bytes_string(255:1),
     raw(0L)
   )
-  out <- archive_roundtrip(x)
+  out <- experimental_roundtrip(x)
   expect_identical(out, x)
   expect_identical(Encoding(out[[6L]]), Encoding(x[[6L]]))
 
   for (small in list(NULL, list(), raw(0L), character(), "", NA, quote(x), as.raw(0L), as.raw(255L)))
-    expect_identical(archive_roundtrip(small), small)
+    expect_identical(experimental_roundtrip(small), small)
 })
 
 test_that("a stream starts from a model that knows nothing of the one before", {
@@ -85,9 +85,9 @@ test_that("a stream starts from a model that knows nothing of the one before", {
   x <- list(lapply(1:300, function(i) bquote(g(.(i)))), state.name, month.name)
   y <- list(sprintf("word%d", sample.int(5000L)), as.raw(sample.int(256L, 3000L, TRUE) - 1L))
 
-  first <- rws_serialize(x, "archive")
-  other <- rws_serialize(y, "archive")
-  expect_identical(rws_serialize(x, "archive"), first)
+  first <- rws_serialize(x, "experimental")
+  other <- rws_serialize(y, "experimental")
+  expect_identical(rws_serialize(x, "experimental"), first)
   expect_identical(rws_unserialize(other), y)
   expect_identical(rws_unserialize(first), x)
   expect_identical(rws_unserialize(other), y)
@@ -95,8 +95,8 @@ test_that("a stream starts from a model that knows nothing of the one before", {
   # and two that are open at once keep apart
   files <- c(tempfile(), tempfile())
   on.exit(unlink(files), add = TRUE)
-  rws_save(files[[1L]], list2env(list(x = x)), compress = "archive")
-  rws_save(files[[2L]], list2env(list(y = y, x = x)), compress = "archive")
+  rws_save(files[[1L]], list2env(list(x = x)), compress = "experimental")
+  rws_save(files[[2L]], list2env(list(y = y, x = x)), compress = "experimental")
   into <- new.env()
   rws_load(files[[2L]], into)
   rws_load(files[[1L]], into)
@@ -113,7 +113,7 @@ test_that("a long repeat costs next to nothing, wherever it ends", {
   names[c(100000L, 262144L - 40L)] <- c("here", "there")
   x <- list(effects = names, after = c("one", "two", "", ""), again = rep("", 5000L))
 
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   expect_identical(rws_unserialize(bytes), x)
   expect_lt(sum(blocks$written[modelled(blocks) | learned(blocks)]), 600)
@@ -121,7 +121,7 @@ test_that("a long repeat costs next to nothing, wherever it ends", {
   # bytes that repeat with a period, and stop repeating
   period <- as.raw(c(1:37, 0, 0, 0))
   x <- list(rep(period, 90L), rep(period, 95L)[-1200L], rev(rep(period, 99L)))
-  expect_identical(archive_roundtrip(x), x)
+  expect_identical(experimental_roundtrip(x), x)
 })
 
 test_that("code, serializations and what only looks like one come back", {
@@ -147,7 +147,7 @@ test_that("code, serializations and what only looks like one come back", {
     as.raw(rep(c(0x13, 0x93, 0x01, 0x13, 0x7f, 0x13, 0x02, 0x02), 400L)),
     as.raw(sample(c(0x13, 0x93, 0x10, 0x11, 0x01, 0x30, 0x00, 0xff), 3900L, TRUE))
   )
-  out <- archive_roundtrip(x)
+  out <- experimental_roundtrip(x)
   expect_identical(out[7:13], x[7:13])
   for (i in 1:6)
     expect_identical(deparse(out[[i]]), deparse(x[[i]]))
@@ -158,7 +158,7 @@ test_that("code, serializations and what only looks like one come back", {
   deep <- quote(x)
   for (i in 1:1500)
     deep <- call("f", deep, i)
-  expect_identical(archive_roundtrip(list(deep, deep)), list(deep, deep))
+  expect_identical(experimental_roundtrip(list(deep, deep)), list(deep, deep))
 })
 
 # Short vectors of integers fill blocks that compact mode codes in less than
@@ -181,7 +181,7 @@ test_that("a block goes out the way that takes less, and the model takes it in e
   totals <- running_totals(900L, 300L)
   x <- list(totals[1:450], f, totals[451:900], h)
 
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -219,7 +219,7 @@ test_that("the text of earlier blocks is found again beside the model", {
   first <- words(500L)
   x <- list(first, words(1500L), paste0(first, "!"))
 
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   expect_identical(rws_unserialize(bytes), x)
 
@@ -238,7 +238,7 @@ test_that("a block that follows the header of one that the model takes in has to
   scope_byte_model_test()
   set.seed(78)
   x <- list(running_totals(230L, 300L), lapply(1:500, function(i) bquote(g(.(i)))))
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   header <- which(announced(blocks))[[1L]]
   expect_identical(rws_unserialize(bytes), x)
@@ -284,7 +284,7 @@ test_that("a modelled block that was changed is refused, or read as what it came
   scope_byte_model_test()
   set.seed(75)
   x <- list(lapply(1:400, function(i) bquote(h(.(i), y = .(letters[i %% 26L + 1L])))), state.name, stats::median)
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   blocks <- written_blocks(bytes)
   coded <- which(modelled(blocks))
   expect_gt(length(coded), 0L)

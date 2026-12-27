@@ -2,7 +2,7 @@
 #define RWS_TABLECODEC_H
 
 /*
- * The coder of the columns of a table, for archive mode: rws-archive.c
+ * The coder of the columns of a table, for experimental mode: rws-experimental.c
  * gives it the columns that a writer would otherwise write one by one, and
  * a reader the bytes it made of them.
  *

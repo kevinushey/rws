@@ -138,7 +138,12 @@ RWS_EXPORT int rws_format_version(void);
 #define RWS_COMPRESS_BALANCED 1
 #define RWS_COMPRESS_FAST 2
 #define RWS_COMPRESS_COMPACT 3
-#define RWS_COMPRESS_ARCHIVE 4
+
+/*
+ * Not one of those modes: everything rws has, whatever the time it takes.
+ * A file written with it may not load in another version of rws.
+ */
+#define RWS_COMPRESS_EXPERIMENTAL 4
 
 /*
  * Options

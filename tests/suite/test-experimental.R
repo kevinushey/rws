@@ -1,11 +1,11 @@
-# Archive mode is compact mode and two coders more: one for the columns of
+# Experimental mode is compact mode and two coders more: one for the columns of
 # a table together (src/rws-tablecodec.h), one for blocks of text and
 # metadata (src/rws-bytecoder.h). These are the tests of what is around
 # the coders, which holds whatever the coders write.
-archive_switches <- c("RWS_TABLES", "RWS_BYTE_MODEL")
+experimental_switches <- c("RWS_TABLES", "RWS_BYTE_MODEL")
 
-scope_archive_test <- function(..., frame = parent.frame()) {
-  scope_envvars(c(compression_switches, archive_switches), ..., frame = frame)
+scope_experimental_test <- function(..., frame = parent.frame()) {
+  scope_envvars(c(compression_switches, experimental_switches), ..., frame = frame)
 }
 
 same_values <- function(x, y) {
@@ -14,7 +14,7 @@ same_values <- function(x, y) {
 
 # A table of 'n' rows with a column of every kind that is coded with the
 # others, and of the kinds that are left to the encodings of compact mode.
-archive_table <- function(n) {
+experimental_table <- function(n) {
   latin <- "caf\xe9"
   Encoding(latin) <- "latin1"
   bytes <- "\xff\x01"
@@ -52,63 +52,63 @@ archive_table <- function(n) {
   d
 }
 
-test_that("archive mode keeps tables with columns of every kind", {
-  scope_archive_test()
+test_that("experimental mode keeps tables with columns of every kind", {
+  scope_experimental_test()
   set.seed(62)
   for (n in c(4096L, 7000L)) {
-    d <- archive_table(n)
+    d <- experimental_table(n)
 
     Sys.setenv(RWS_TABLES = "1")
-    bytes <- rws_serialize(d, "archive")
+    bytes <- rws_serialize(d, "experimental")
     expect_true(has_feature(bytes, "tables"))
     expect_true(same_values(rws_unserialize(bytes), d))
-    expect_identical(written_bytes(d, "archive"), bytes)
+    expect_identical(written_bytes(d, "experimental"), bytes)
 
     # by default the columns are coded together only where that is smaller
     Sys.unsetenv("RWS_TABLES")
-    expect_true(same_values(rws_unserialize(rws_serialize(d, "archive")), d))
+    expect_true(same_values(rws_unserialize(rws_serialize(d, "experimental")), d))
 
     Sys.setenv(RWS_TABLES = "0")
-    bytes <- rws_serialize(d, "archive")
+    bytes <- rws_serialize(d, "experimental")
     expect_false(has_feature(bytes, "tables"))
     expect_true(same_values(rws_unserialize(bytes), d))
   }
 })
 
-test_that("archive mode without its coders writes what compact mode writes", {
-  scope_archive_test(RWS_TABLES = "0", RWS_BYTE_MODEL = "0")
+test_that("experimental mode without its coders writes what compact mode writes", {
+  scope_experimental_test(RWS_TABLES = "0", RWS_BYTE_MODEL = "0")
   set.seed(62)
-  x <- list(archive_table(5000L), quote(f(x, y = 2)), letters, rnorm(3000L))
-  expect_identical(rws_serialize(x, "archive"), rws_serialize(x, "compact"))
+  x <- list(experimental_table(5000L), quote(f(x, y = 2)), letters, rnorm(3000L))
+  expect_identical(rws_serialize(x, "experimental"), rws_serialize(x, "compact"))
 })
 
 test_that("tables of few rows are left as they are", {
-  scope_archive_test(RWS_TABLES = "1")
+  scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)
   for (n in c(0L, 1L, 4095L)) {
-    d <- archive_table(n)
-    bytes <- rws_serialize(d, "archive")
+    d <- experimental_table(n)
+    bytes <- rws_serialize(d, "experimental")
     expect_false(has_feature(bytes, "tables"))
     expect_true(same_values(rws_unserialize(bytes), d))
   }
 
   # the modes that are there already code no columns together
-  d <- archive_table(4096L)
+  d <- experimental_table(4096L)
   for (mode in c("fast", "balanced", "compact"))
     expect_false(has_feature(rws_serialize(d, mode), "tables"))
 })
 
 test_that("coded columns are found again by what shares them or selects from them", {
-  scope_archive_test(RWS_TABLES = "1")
+  scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)
-  d <- archive_table(8192L)
+  d <- experimental_table(8192L)
   twice <- d
   twice$again <- d$int
   keep <- which(d$int > 50L)
   sub <- d[keep, ]
   input <- list(d, twice, sub, d$chr, d$whole, d$fct, d$whole + 1)
 
-  bytes <- rws_serialize(input, "archive")
+  bytes <- rws_serialize(input, "experimental")
   expect_true(has_feature(bytes, "tables"))
   expect_true(has_feature(bytes, "row_maps"))
 
@@ -124,25 +124,25 @@ test_that("coded columns are found again by what shares them or selects from the
   # what follows the table costs what it costs after one whose columns
   # were written one by one
   Sys.setenv(RWS_TABLES = "0")
-  apart <- rws_serialize(input, "archive")
-  alone <- rws_serialize(d, "archive")
+  apart <- rws_serialize(input, "experimental")
+  alone <- rws_serialize(d, "experimental")
   Sys.setenv(RWS_TABLES = "1")
-  together <- length(rws_serialize(d, "archive"))
+  together <- length(rws_serialize(d, "experimental"))
   expect_lt(length(bytes) - together, 1.02 * (length(apart) - length(alone)) + 64)
 })
 
 test_that("tables inside tables are coded each by itself", {
-  scope_archive_test(RWS_TABLES = "1")
+  scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)
   n <- 5000L
   outer <- data.frame(id = sample.int(n), key = sample.int(100L, n, TRUE))
-  outer$inner <- archive_table(n)
+  outer$inner <- experimental_table(n)
   outer$cell <- vector("list", n)
-  outer$cell[[1L]] <- archive_table(4096L)
+  outer$cell[[1L]] <- experimental_table(4096L)
   outer$cell[[2L]] <- outer$cell[[1L]]
   outer$after <- sample.int(7L, n, TRUE)
 
-  bytes <- rws_serialize(outer, "archive")
+  bytes <- rws_serialize(outer, "experimental")
   expect_true(has_feature(bytes, "tables"))
   out <- rws_unserialize(bytes)
   expect_true(same_object(out$cell[[1L]], out$cell[[2L]]))
@@ -150,31 +150,31 @@ test_that("tables inside tables are coded each by itself", {
 })
 
 test_that("classes with a wrapper and columns inside wrappers keep out of the coded columns", {
-  scope_archive_test(RWS_TABLES = "1")
+  scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)
   n <- 6000L
   d <- data.frame(a = sample.int(50L, n, TRUE), b = sample.int(9L, n, TRUE), c = sample.int(3L, n, TRUE))
-  class(d$b) <- "archive_test_label"
+  class(d$b) <- "experimental_test_label"
   # R wraps a vector of 64 elements or more that is given attributes this way
   d$c <- structure(d$c, note = "wrapped")
   old <- options(rws = NULL)
   on.exit(options(old), add = TRUE)
   set_wrapper(
-    "archive_test_label",
+    "experimental_test_label",
     function(x) list(values = unclass(x)),
-    function(x) structure(x$values, class = "archive_test_label")
+    function(x) structure(x$values, class = "experimental_test_label")
   )
 
-  bytes <- rws_serialize(d, "archive")
+  bytes <- rws_serialize(d, "experimental")
   expect_true(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), d))
 })
 
 test_that("a workspace of tables loads as it was saved", {
-  scope_archive_test()
+  scope_experimental_test()
   set.seed(62)
   e <- new.env()
-  e$d <- archive_table(10000L)
+  e$d <- experimental_table(10000L)
   e$sub <- e$d[sort(sample.int(10000L, 6000L)), ]
   e$counts <- table(e$d$fct)
   e$f <- function(x) x + 1
@@ -184,7 +184,7 @@ test_that("a workspace of tables loads as it was saved", {
   for (tables in c(NA, "1")) {
     if (!is.na(tables))
       Sys.setenv(RWS_TABLES = tables)
-    rws_save(file, e, compress = "archive")
+    rws_save(file, e, compress = "experimental")
     into <- new.env()
     rws_load(file, into)
     expect_setequal(ls(into), ls(e))
@@ -195,7 +195,7 @@ test_that("a workspace of tables loads as it was saved", {
 })
 
 test_that("a table that earlier vectors give for less is not coded", {
-  scope_archive_test()
+  scope_experimental_test()
   set.seed(64)
   n <- 12000L
   d <- data.frame(
@@ -211,19 +211,19 @@ test_that("a table that earlier vectors give for less is not coded", {
   copy <- as.data.frame(lapply(sub, function(column) column[seq_along(column)]))
   names(copy) <- paste0(names(copy), "2")
 
-  before <- rws_serialize(list(d, sub), "archive")
-  bytes <- rws_serialize(list(d, sub, copy), "archive")
+  before <- rws_serialize(list(d, sub), "experimental")
+  bytes <- rws_serialize(list(d, sub, copy), "experimental")
   expect_true(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), list(d, sub, copy)))
   # coded, the copy takes some 32,000 bytes
   expect_lt(length(bytes) - length(before), 1000)
 
   Sys.setenv(RWS_TABLES = "0")
-  expect_lt(length(bytes), length(rws_serialize(list(d, sub, copy), "archive")))
+  expect_lt(length(bytes), length(rws_serialize(list(d, sub, copy), "experimental")))
 })
 
 test_that("columns follow from a coded column of strings as they do from a dictionary", {
-  scope_archive_test()
+  scope_experimental_test()
   set.seed(65)
   n <- 20000L
   stations <- sprintf("Station %03d at %s", 1:150, sample(state.name, 150L, TRUE))
@@ -239,9 +239,9 @@ test_that("columns follow from a coded column of strings as they do from a dicti
   )
 
   Sys.setenv(RWS_TABLES = "0")
-  apart <- rws_serialize(d, "archive")
+  apart <- rws_serialize(d, "experimental")
   Sys.setenv(RWS_TABLES = "1")
-  bytes <- rws_serialize(d, "archive")
+  bytes <- rws_serialize(d, "experimental")
   expect_true(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), d))
   # without the strings to look them up in, the two take 18,000 bytes more
@@ -249,14 +249,14 @@ test_that("columns follow from a coded column of strings as they do from a dicti
 
   # and so do the columns of a table that comes after
   later <- data.frame(station = d$station[n:1], lat = d$lat[n:1], stringsAsFactors = FALSE)
-  both <- rws_serialize(list(d, later), "archive")
+  both <- rws_serialize(list(d, later), "experimental")
   expect_true(same_values(rws_unserialize(both), list(d, later)))
   Sys.setenv(RWS_TABLES = "0")
-  expect_lt(length(both), length(rws_serialize(list(d, later), "archive")) + 1000)
+  expect_lt(length(both), length(rws_serialize(list(d, later), "experimental")) + 1000)
 })
 
 test_that("the labels of a coded column that were written before are named in the order they were written in", {
-  scope_archive_test(RWS_TABLES = "1")
+  scope_experimental_test(RWS_TABLES = "1")
   set.seed(66)
   n <- 30000L
   ids <- sprintf("%08x-%04x", sample.int(.Machine$integer.max, 6000L), sample.int(65535L, 6000L, TRUE))
@@ -264,17 +264,17 @@ test_that("the labels of a coded column that were written before are named in th
   d <- data.frame(key = sample(ids, n, TRUE), value = sample.int(20L, n, TRUE), stringsAsFactors = FALSE)
   x <- list(ids, d)
 
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   expect_true(has_feature(bytes, "tables"))
   expect_true(same_values(rws_unserialize(bytes), x))
   # in the order of their bytes the 6,000 references take 12,000 bytes more
-  alone <- length(rws_serialize(ids, "archive"))
-  coded <- length(rws_serialize(data.frame(key = match(d$key, ids), value = d$value), "archive"))
+  alone <- length(rws_serialize(ids, "experimental"))
+  coded <- length(rws_serialize(data.frame(key = match(d$key, ids), value = d$value), "experimental"))
   expect_lt(length(bytes), alone + coded + 6000)
 })
 
 test_that("the byte model takes the blocks of text and metadata", {
-  scope_archive_test()
+  scope_experimental_test()
   set.seed(63)
   words <- replicate(10000L, paste(sample(letters, 12L, TRUE), collapse = ""))
   calls <- lapply(1:3000, function(i) bquote(f(.(i), x = .(as.character(i)))))
@@ -282,16 +282,16 @@ test_that("the byte model takes the blocks of text and metadata", {
   noise <- replicate(300L, as.raw(sample.int(256L, 2000L, TRUE) - 1L), simplify = FALSE)
   x <- list(calls, noise, words, calls, state.name)
 
-  bytes <- rws_serialize(x, "archive")
+  bytes <- rws_serialize(x, "experimental")
   expect_true(has_feature(bytes, "byte_model"))
   codecs <- written_blocks(bytes)$method %% 16L
   expect_gt(sum(codecs == 7L), 1L)
   expect_gt(sum(codecs == 8L), 1L)
   expect_identical(rws_unserialize(bytes), x)
-  expect_identical(written_bytes(x, "archive"), bytes)
+  expect_identical(written_bytes(x, "experimental"), bytes)
 
   Sys.setenv(RWS_BYTE_MODEL = "0")
-  without <- rws_serialize(x, "archive")
+  without <- rws_serialize(x, "experimental")
   expect_false(has_feature(without, "byte_model"))
   expect_false(any(written_blocks(without)$method %% 16L %in% 7:9))
   expect_identical(without, rws_serialize(x, "compact"))
@@ -302,17 +302,17 @@ test_that("the byte model takes the blocks of text and metadata", {
 })
 
 test_that("a reader takes coded tables and modelled blocks only where the header announces them", {
-  scope_archive_test(RWS_TABLES = "1")
+  scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)
-  d <- archive_table(4096L)
-  bytes <- rws_serialize(d, "archive")
+  d <- experimental_table(4096L)
+  bytes <- rws_serialize(d, "experimental")
   expect_true(has_feature(bytes, "tables") && has_feature(bytes, "byte_model"))
 
   unmarked <- redigest(set_features(bytes, "byte_model", value = FALSE))
   expect_error(rws_unserialize(unmarked), "invalid modelled block")
 
   Sys.setenv(RWS_BYTE_MODEL = "0")
-  bytes <- rws_serialize(d, "archive")
+  bytes <- rws_serialize(d, "experimental")
   unmarked <- redigest(set_features(bytes, "tables", value = FALSE))
   expect_error(rws_unserialize(unmarked), "unexpected coded table")
   expect_identical(class(tryCatch(rws_unserialize(unmarked), error = identity))[1:2], c("rws_corrupt_error", "rws_error"))
@@ -320,7 +320,7 @@ test_that("a reader takes coded tables and modelled blocks only where the header
 
 test_that("the flights tables and what is made of them load as they were saved", {
   skip_if_not_installed("nycflights13")
-  scope_archive_test()
+  scope_experimental_test()
   e <- new.env()
   # Planning all of the table takes minutes. Every 70th row has each month,
   # and leaves enough rows for a table to be coded in all but the last
@@ -340,7 +340,7 @@ test_that("the flights tables and what is made of them load as they were saved",
   for (tables in c(NA, "1")) {
     if (!is.na(tables))
       Sys.setenv(RWS_TABLES = tables)
-    rws_save(file, e, compress = "archive")
+    rws_save(file, e, compress = "experimental")
     if (!is.na(tables))
       expect_true(has_feature(readBin(file, "raw", 64L), "tables"))
 

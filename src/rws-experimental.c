@@ -3,7 +3,7 @@
 #include "rws-internal.h"
 
 /*
- * What archive mode adds to compact mode, around the two coders that do
+ * What experimental mode adds to compact mode, around the two coders that do
  * the work: rws-tablecodec.h for the columns of a table, and
  * rws-bytecoder.h for blocks of text and metadata.
  *

@@ -321,7 +321,7 @@ mod unix {
             (RWS_COMPRESS_BALANCED, [0x21, 0x01, 0x21]),
             (RWS_COMPRESS_FAST, [0x21, 0x01, 0x01]),
             (RWS_COMPRESS_COMPACT, [0x21, 0x21, 0x21]),
-            (RWS_COMPRESS_ARCHIVE, [0x21, 0x21, 0x21]),
+            (RWS_COMPRESS_EXPERIMENTAL, [0x21, 0x21, 0x21]),
         ];
         for (compress, expected) in modes {
             let options = rws_write_options { compress, ..Default::default() };

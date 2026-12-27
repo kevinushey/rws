@@ -120,9 +120,9 @@ rws_compression_policy rws_policy_for(rws_compression mode)
     policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
   policy.try_transpose = policy.try_payloads != RWS_SKIP && enabled("RWS_TRANSPOSE");
 
-  /* Archive mode alone. RWS_TABLES=1 has every table that the coder
+  /* Experimental mode alone. RWS_TABLES=1 has every table that the coder
      takes coded, so that the coder can be measured where it loses. */
-  if (mode == RWS_ARCHIVE) {
+  if (mode == RWS_EXPERIMENTAL) {
     const char* tables = getenv("RWS_TABLES");
     policy.try_tables = tables == NULL ? RWS_SAMPLE : strcmp(tables, "0") == 0 ? RWS_SKIP :
       strcmp(tables, "1") == 0 ? RWS_FULL : RWS_SAMPLE;

@@ -98,8 +98,7 @@ SEXP save_and_load(SEXP target)
 
 Pass `NULL` in place of `&options` for uncompressed output with
 promises left unevaluated. The other values of `compress` are
-`RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST`, `RWS_COMPRESS_COMPACT` and
-`RWS_COMPRESS_ARCHIVE`,
+`RWS_COMPRESS_NONE`, `RWS_COMPRESS_FAST` and `RWS_COMPRESS_COMPACT`,
 matching the modes of `rws_save()` in R. The library signals failures
 as R errors, with classes that tell them apart: see
 [Tell failures apart](#tell-failures-apart) below. See the

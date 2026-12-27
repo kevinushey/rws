@@ -20,8 +20,8 @@ rws_unserialize(bytes, unwrap = TRUE)
 
 \item{file}{The path of the file to write or read.}
 
-\item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE}),
-\code{"compact"} or \code{"archive"}. See Compression for the trade-offs.}
+\item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
+or \code{"compact"}. See Compression for the trade-offs.}
 
 \item{wrap}{Whether to call class-specific \code{wrap} methods when writing.
 See Class-specific serialization.}
@@ -214,18 +214,17 @@ additional methods, including linear prediction from earlier columns,
 larger string dictionaries and a more thorough search for repeated data.
 It can take much longer to write and use more memory when writing
 and reading.
-\item \code{"archive"} does what \code{"compact"} does, and also codes the columns of
-a data frame of thousands of rows together and models text and
-metadata across the whole file. It is experimental: it is for files
-that are written once and kept, takes the longest to write and to
-read, and a file written in it can need the build of rws that wrote
-it.
 }
 
 The extra searches can cost time even when they save no space. Savings
 depend on the data. The modes use Zstandard level 1. For eligible text
 and metadata, \code{"compact"} can also try level 6 with or without a text
 prefix. It keeps the smaller result.
+
+\code{compress = "experimental"} is not one of these modes. It shows how
+small a workspace gets when time is no object: a save can take minutes
+and a load most of a minute, and a file written with it may not load
+in another version of rws.
 
 All three compressed modes can store the data of two independent
 vectors once if their types and bytes match. The vectors remain
