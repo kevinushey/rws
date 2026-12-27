@@ -131,6 +131,33 @@ test_that("coded columns are found again by what shares them or selects from the
   expect_lt(length(bytes) - together, 1.02 * (length(apart) - length(alone)) + 64)
 })
 
+test_that("experimental mode plans no table and models no bytes where a writer could not see an interrupt meanwhile", {
+  scope_experimental_test(RWS_TABLES = "1")
+  set.seed(93)
+  n <- 5000L
+  x <- list(
+    table = data.frame(
+      group = sample(letters[1:6], n, TRUE),
+      count = sample.int(300L, n, TRUE),
+      stringsAsFactors = FALSE
+    ),
+    words = sprintf("w%d", sample.int(n))
+  )
+  bytes <- rws_serialize(x, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(has_feature(bytes, "byte_model"))
+
+  # Without R's flags a writer looks for an interrupt between vectors, as
+  # R does. A plan takes minutes, and the model seconds for a megabyte.
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_hide_internals, flags)
+  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
+  bytes <- rws_serialize(x, "experimental")
+  expect_false(has_feature(bytes, "tables"))
+  expect_false(has_feature(bytes, "byte_model"))
+  expect_true(same_values(rws_unserialize(bytes), x))
+})
+
 test_that("tables inside tables are coded each by itself", {
   scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)

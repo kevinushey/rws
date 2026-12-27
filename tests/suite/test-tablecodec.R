@@ -459,26 +459,6 @@ test_that("a time that is a sum comes back when what was added follows from anot
   expect_true(coded_and_back(d[c("day", "planned", "actual", "delay", "label")]))
 })
 
-test_that("a table is not planned where a writer could not see an interrupt during the plan", {
-  scope_table_test()
-  set.seed(93)
-  d <- data.frame(
-    group = rows_of(letters[1:6]),
-    count = rows_of(1:300),
-    stringsAsFactors = FALSE
-  )
-  expect_true(coded_and_back(d))
-
-  # Without R's flags a writer looks for an interrupt between vectors, as
-  # R does, and a plan can take minutes.
-  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
-  .Call(rws:::r_rws_hide_internals, flags)
-  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
-  bytes <- rws_serialize(d, "experimental")
-  expect_false(has_feature(bytes, "tables"))
-  expect_true(same_values(rws_unserialize(bytes), d))
-})
-
 test_that("a table of days comes back when its date is also seven times a column and a little", {
   scope_table_test()
   set.seed(92)

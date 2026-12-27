@@ -128,6 +128,15 @@ rws_compression_policy rws_policy_for(rws_compression mode)
       strcmp(tables, "1") == 0 ? RWS_FULL : RWS_SAMPLE;
     policy.try_byte_model = enabled("RWS_BYTE_MODEL");
     policy.try_coded_rows = policy.try_row_maps && enabled("RWS_CODED_ROWS");
+
+    /* A plan of a table takes minutes, and the byte model seconds for a
+       megabyte. Without the flags of an interrupt a writer looks for one
+       only between vectors (see rws_writer_look()), and its polls in the
+       middle of either would see none: neither is tried. */
+    if (!rws_has_interrupt_flags()) {
+      policy.try_tables = RWS_SKIP;
+      policy.try_byte_model = false;
+    }
   }
   return policy;
 }

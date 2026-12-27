@@ -768,7 +768,7 @@ void rws_restore_internal(const char* name)
 
 /* ---- interrupts ---- */
 
-static bool has_interrupt_flags(void)
+bool rws_has_interrupt_flags(void)
 {
 #ifdef _WIN32
   if (rws_r.user_break == NULL)
@@ -783,7 +783,7 @@ static rws_interrupt_hold* innermost;
 
 void rws_hold_interrupts(rws_interrupt_hold* hold)
 {
-  if (hold->active || !has_interrupt_flags())
+  if (hold->active || !rws_has_interrupt_flags())
     return;
 
   hold->active = true;
