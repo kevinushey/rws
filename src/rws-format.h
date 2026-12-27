@@ -100,6 +100,10 @@
  * RWS_CODEC_LEARNED count as unfiltered blocks for the run that a prefix
  * is taken from, and so does the block that follows the header of one of
  * RWS_CODEC_LEARNED_BLOCK.
+ * On any of those three codecs the method byte may also name histories
+ * to add to the byte model before this block. Each may be used once,
+ * in the order graphics then ggplot if both are used at the same block.
+ * They are fixed bytes of the format, never objects to deserialize.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -356,6 +360,8 @@ typedef struct rws_header {
 #define RWS_CODEC_LEARNED 8
 #define RWS_CODEC_LEARNED_BLOCK 9
 #define RWS_CODEC_MASK 0x0f
+#define RWS_MODEL_GRAPHICS 0x40
+#define RWS_MODEL_GGPLOT 0x80
 
 #define RWS_FILTER_NONE 0
 #define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
@@ -1003,6 +1009,7 @@ typedef struct rws_block {
   size_t stored_size;
   unsigned codec;
   unsigned filter;
+  unsigned histories;
   rws_packing packing;
 } rws_block;
 

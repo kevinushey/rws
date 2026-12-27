@@ -18,7 +18,7 @@ all: $(SHLIB)
 # which source includes which header has to be kept by hand.
 # tools/test-header-dependencies.R checks this list against the sources.
 RWS_HEADERS = rws-internal.h rws-compat.h rws-r.h rws-format.h rws-zstd.h \
-  rws-zstd-symbols.h rws-bytecoder.h rws-tablecodec.h rws-tablecodec-base.h \
+  rws-zstd-symbols.h rws-plot-dictionary.h rws-bytecoder.h rws-tablecodec.h rws-tablecodec-base.h \
   rws-tablecodec-model.h rws-tablecodec-plan.h ../inst/include/rws.h
 
 $(OBJECTS): $(RWS_HEADERS)

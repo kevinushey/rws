@@ -349,10 +349,15 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (size == 0 || size > RWS_BLOCK_SIZE)
     rws_corrupt("invalid block size");
 
-  uint8_t method = rws_raw_u8(r);
+  unsigned method = rws_raw_u8(r);
   b->size = (size_t) size;
   b->filtered_size = b->size;
   b->codec = method & RWS_CODEC_MASK;
+  b->histories = 0;
+  if (b->codec == RWS_CODEC_MODEL || b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_LEARNED_BLOCK) {
+    b->histories = method & (RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT);
+    method &= ~(RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT);
+  }
   b->filter = method >> 4;
   /* Only the extra entries have a dedicated method byte. */
   if (b->codec == RWS_CODEC_EXTENSION) {

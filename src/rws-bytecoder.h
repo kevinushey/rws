@@ -32,6 +32,10 @@ typedef struct rws_bc_model rws_bc_model;
 /* NULL if there is no memory for it. */
 rws_bc_model* rws_bc_create(void);
 
+/* Add bytes to the match history alone, between blocks. The parsers
+   and the probabilities keep learning only from bytes of the stream. */
+void rws_bc_seed(rws_bc_model* model, const uint8_t* bytes, size_t n);
+
 /* Accepts NULL. */
 void rws_bc_free(rws_bc_model* model);
 

@@ -200,6 +200,22 @@ test_that("columns that are made of other columns come back", {
   expect_true(coded_and_back(d))
 })
 
+test_that("a change of offset leaves just two values to code for an hourly timestamp", {
+  scope_table_test()
+  set.seed(143)
+  d <- data.frame(
+    day = sample(0:364, min_rows, TRUE),
+    hour = sample(0:23, min_rows, TRUE)
+  )
+  before <- rws_serialize(d, "experimental")
+  d$seconds <- 86400 * d$day + 3600 * d$hour + 3600 * (d$day > 90 & d$day < 300)
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
+  # A fit off by even one second per day leaves about 3,200 bytes.
+  expect_lt(length(bytes), length(before) + 750L)
+})
+
 test_that("a table of many columns and the fewest rows comes back", {
   scope_table_test()
   set.seed(87)

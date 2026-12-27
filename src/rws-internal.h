@@ -1347,6 +1347,7 @@ typedef struct rws_writer {
   /* Experimental mode; see rws-experimental.c. */
   rws_memory codec_memory;
   rws_table_plan* coded;    /* the innermost table whose columns were coded together, or NULL */
+  unsigned model_histories;
   rws_bc_model* byte_model; /* NULL before the first block that it codes */
   uint8_t* kept_block;      /* room for a block and its header: see rws_begin_model_block() */
   size_t kept_size;
@@ -2197,6 +2198,7 @@ typedef struct rws_reader {
   /* Experimental mode; see rws-experimental.c. */
   rws_memory codec_memory;
   struct rws_coded_table* coded;     /* the innermost table whose coded columns are still to be taken, or NULL */
+  unsigned model_histories;
   rws_bc_model* byte_model;          /* NULL before the first block that it codes */
 
 
@@ -2308,6 +2310,7 @@ void rws_remember_coded_strings(rws_reader* r, const rws_coded_column* column);
 void rws_take_coded_column(rws_reader* r, rws_coded_column* column);
 /* The model of the blocks that a byte coder made, created at the first. */
 rws_bc_model* rws_reader_byte_model(rws_reader* r);
+void rws_seed_byte_model(rws_bc_model* model, unsigned histories);
 
 void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);

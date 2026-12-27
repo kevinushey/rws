@@ -34,6 +34,7 @@ typedef struct {
 typedef struct {
   i32 dst, active, trav;
   i32 nbits, rbase, cyc, vmin, scale;
+  int steady;
   i32 has_center, center_kind, center_rate, fallback;
   StatSpec cstat;
   i32 clip_lo, clip_hi;
@@ -88,7 +89,7 @@ typedef struct {
   i32 a1, a2, u, gid; // columns that tell which of two rows in a tie comes first
 } PermSpec;
 
-enum { OP_CONST, OP_W, OP_CODE, OP_CHOICE, OP_TRAV, OP_HHMM, OP_YMD, OP_ADDMOD, OP_LIN, OP_DIV, OP_MOD, OP_NEED, OP_COALESCE, OP_PERM, OP_KINDS };
+enum { OP_CONST, OP_W, OP_CODE, OP_CHOICE, OP_TRAV, OP_HHMM, OP_YMD, OP_ADDMOD, OP_LIN, OP_DIV, OP_MOD, OP_NEED, OP_COALESCE, OP_PERM, OP_CLASS_RUNS, OP_KINDS };
 #define OP_MAXARG 12
 typedef struct {
   i32 kind;
@@ -286,6 +287,8 @@ static void code_column(Eng* g, const CodeSpec* s)
   int msize[3] = {1, s->msize[0], s->msize[1]};
   if (c->enc != 2)
     bm_init(t, &m, s->nctx, table_bits(g->trial_rows && g->trial_rows < n ? g->trial_rows : n, s->nbits), s->nbits, 3, msize, 0);
+  if (c->enc != 2 && s->steady)
+    m.visits = (u8*) tc_array(t, (size_t) m.nctx << m.bits, 1);
   i32 coded = 0;
   Stats st, cst;
   stats_init(t, &st);
@@ -709,7 +712,7 @@ static inline int gap_bucket(i64 gap)
 }
 #define NGB 80
 #define NRB 24
-#define NFEAT 14
+#define NFEAT 18
 #define NHR 8
 // What the choices of a table may ask for, whatever the stream says: so
 // many cells of tables for the labels, partitions and classes of each, and
@@ -718,7 +721,7 @@ static inline int gap_bucket(i64 gap)
 // the partitions of its choices together, is never refused here.
 #define CHOICE_MAX_CELLS 30000000
 #define CHOICE_MAX_STEPS 2000000000
-static int choice_fits(i64 V, i64 N1, i64 N2, i64 NP, i64 NC)
+static int choice_fits(i64 V, i64 N1, i64 N2, i64 NP, i64 NC, int runs)
 {
   if (V < 1 || V > (1 << 20) || N1 < 1 || N1 > 1024 || N2 < 1 || N2 > 64 || NP < 1 || NP > 1024 || NC < 1 || NC > 4096)
     return 0;
@@ -726,6 +729,10 @@ static int choice_fits(i64 V, i64 N1, i64 N2, i64 NP, i64 NC)
   i64 labels = V * (N1 + N2 + NHR);
   i64 parts = NP * (N1 * (NGB + N1) + N1 + N2 + 3 * NGB + 8 * NRB + 256);
   i64 classes = NC * (N1 + 1);
+  if (runs) {
+    parts += NP * (NRB + 12 * 2 + 8 * 8 + 2 * NGB);
+    classes += NC * N2;
+  }
   return labels + parts + classes <= CHOICE_MAX_CELLS;
 }
 typedef struct {
@@ -775,7 +782,7 @@ static void rank_sift(i32* heap, i32 n, i32 at, const u32* u)
 #else
 #define TC_ACCT(k) ((void) 0)
 #endif
-static void code_choice(Eng* g, ChoiceSpec* s)
+static void code_choice(Eng* g, ChoiceSpec* s, int runs)
 {
   TC* t = g->tc;
   Coder* c = &g->rc;
@@ -785,7 +792,7 @@ static void code_choice(Eng* g, ChoiceSpec* s)
   size_t mark = tc_mark(t);
   i32 n = g->n;
   i32 V = s->nlab, N1 = s->n1, N2 = s->n2, NP = s->npart, NG = s->ngroup, NC = s->ncls;
-  if (!choice_fits(V, N1, N2, NP, NC) || NG < 1 || NG > n + 1 || s->t2span < 1 || s->lbits < 1 || s->lbits > 20)
+  if (!choice_fits(V, N1, N2, NP, NC, runs) || NG < 1 || NG > n + 1 || s->t2span < 1 || s->lbits < 1 || s->lbits > 20)
     tc_fail(t);
   i32* dst = col_new(g, s->dst);
   const i32* active = s->active >= 0 ? col_use(g, s->active) : NULL;
@@ -864,6 +871,7 @@ static void code_choice(Eng* g, ChoiceSpec* s)
   i32* entN = (i32*) tc_array(t, (size_t) NG, sizeof(i32));
   i32* entOut = (i32*) tc_array(t, (size_t) NG, sizeof(i32));
   i32* entLast = (i32*) tc_array(t, (size_t) NG, sizeof(i32));
+  i32* classRun = runs ? (i32*) tc_array(t, (size_t) NG, sizeof(i32)) : NULL;
   for (i32 e = 0; e < NG; e++)
     entLast[e] = -1;
   for (i32 q = 0; q < NP; q++)
@@ -875,10 +883,18 @@ static void code_choice(Eng* g, ChoiceSpec* s)
   map_init(t, &entCls, 14);
   i32* clsN = (i32*) tc_array(t, (size_t) NC, sizeof(i32));
   i32* cls1 = (i32*) tc_array(t, (size_t) NC * N1, sizeof(i32));
+  i32* cls2 = runs ? (i32*) tc_array(t, (size_t) NC * N2, sizeof(i32)) : NULL;
 
-  int fsize[NFEAT] = {NGB, N1 * NGB, N1 * N1, 2 * NGB, NRB, NRB, 12 * 2, 8 * 8, 4 * 20, NRB, 16, NRB, NRB, NRB};
+  // OP_CHOICE used just the first fourteen features. OP_CLASS_RUNS
+  // also uses the second key by class, runs and counts of the class
+  // in this group, and the gap since the same value of the first key.
+  int nfeat = runs ? NFEAT : 14;
+  int fsize[NFEAT] = {
+    NGB, N1 * NGB, N1 * N1, 2 * NGB, NRB, NRB, 12 * 2, 8 * 8, 4 * 20, NRB, 16, NRB, NRB, NRB,
+    NRB, 12 * 2, 8 * 8, 2 * NGB
+  };
   i32* W[NFEAT];
-  for (int f = 0; f < NFEAT; f++)
+  for (int f = 0; f < nfeat; f++)
     W[f] = (i32*) tc_array(t, (size_t) NP * fsize[f], sizeof(i32));
   i32 fcap = 256;
   i32* fidx = (i32*) tc_array(t, (size_t) fcap * NFEAT, sizeof(i32));
@@ -980,8 +996,14 @@ static void code_choice(Eng* g, ChoiceSpec* s)
         fi[12] = ratio_bucket((u32) cls1[(size_t) cl * N1 + a1], (u32) ((u64) clsN[cl] * (u32) par1[(size_t) car * N1 + a1] / ((u32) parN[car] + 1)), NRB);
         i32* cc = map_find(&entCls, H2((u64) e, (u64) cl));
         fi[13] = ratio_bucket((u32) (cc ? *cc : 0), (u32) ((u64) clsN[cl] * (u32) entN[e] / ((u32) parN[car] + 1)), NRB);
+        if (runs) {
+          fi[14] = ratio_bucket((u32) cls2[(size_t) cl * N2 + a2], (u32) ((u64) clsN[cl] * (u32) par2[(size_t) car * N2 + a2] / ((u32) parN[car] + 1)), NRB);
+          fi[15] = clip(classRun[e], 0, 11) * 2 + (entLast[e] >= 0 && s->cls[entLast[e]] == cl);
+          fi[16] = clip(ilog2(1 + (u32) (cc ? *cc : 0)), 0, 7) * 8 + clip(ilog2(1 + (u32) entN[e]), 0, 7);
+          fi[17] = (p1 == a1) * NGB + gb;
+        }
         i64 sc = 0;
-        for (int f = 0; f < NFEAT; f++)
+        for (int f = 0; f < nfeat; f++)
           sc += W[f][(size_t) car * fsize[f] + fi[f]];
         score[k] = (i32) clip64(floor_div(sc, 256), -(1 << 28), 1 << 28);
         if (score[k] > smax)
@@ -1064,7 +1086,7 @@ static void code_choice(Eng* g, ChoiceSpec* s)
           continue;
         i32* fi = fidx + (size_t) k * NFEAT;
         i32 dw = (i32) floor_div((i64) gr * lrw, 65536);
-        for (int f = 0; f < NFEAT; f++) {
+        for (int f = 0; f < nfeat; f++) {
           i32* weight = &W[f][(size_t) car * fsize[f] + fi[f]];
           *weight = (i32) clip64((i64) *weight + dw, -wlim, wlim);
         }
@@ -1097,9 +1119,13 @@ static void code_choice(Eng* g, ChoiceSpec* s)
         cntH[(size_t) y * NHR + hr]++;
       i32 cl = s->cls[y];
       clsN[cl]++;
+      if (runs)
+        cls2[(size_t) cl * N2 + a2]++;
       cls1[(size_t) cl * N1 + a1]++;
       ++*map_at(&entCls, H2((u64) e, (u64) cl), &found);
     }
+    if (runs)
+      classRun[e] = entLast[e] >= 0 && s->cls[entLast[e]] == s->cls[y] ? classRun[e] + 1 : 1;
     entLast[e] = y;
     entN[e]++;
     parN[car]++;
@@ -1405,7 +1431,8 @@ static void run_op(Eng* g, Op* o)
     code_column(g, (const CodeSpec*) o->spec);
     break;
   case OP_CHOICE:
-    code_choice(g, (ChoiceSpec*) o->spec);
+  case OP_CLASS_RUNS:
+    code_choice(g, (ChoiceSpec*) o->spec, o->kind == OP_CLASS_RUNS);
     break;
   case OP_PERM:
     code_perm(g, (const PermSpec*) o->spec);
@@ -1494,7 +1521,11 @@ static void io_code(Eng* g, CodeSpec* s)
 #endif
   io_ic(g, &s->active);
   io_u(g, &s->trav, MAXTRAV - 1);
-  io_u(g, &s->nbits, 32);
+  // Widths 33..63 signal a separate visit count for widths 1..31.
+  i32 width = s->nbits + (s->steady ? 32 : 0);
+  io_u(g, &width, 63);
+  s->steady = width > 32;
+  s->nbits = s->steady ? width - 32 : width;
   io_s(g, &s->rbase);
   io_s(g, &s->cyc);
   io_s(g, &s->vmin);
@@ -1618,7 +1649,7 @@ static void io_perm(Eng* g, PermSpec* s)
   io_ic(g, &s->u);
   io_ic(g, &s->gid);
 }
-static const int op_nargs[OP_KINDS] = {2, 0, 0, 0, 6, 3, 4, 4, 12, 3, 3, 3, 4, 0};
+static const int op_nargs[OP_KINDS] = {2, 0, 0, 0, 6, 3, 4, 4, 12, 3, 3, 3, 4, 0, 0};
 
 static void io_plan(Eng* g)
 {
@@ -1672,6 +1703,7 @@ static void io_plan(Eng* g)
       io_code(g, (CodeSpec*) o->spec);
       break;
     case OP_CHOICE:
+    case OP_CLASS_RUNS:
       if (!enc)
         o->spec = tc_alloc(t, sizeof(ChoiceSpec));
       io_choice(g, (ChoiceSpec*) o->spec);

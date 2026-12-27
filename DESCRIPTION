@@ -26,8 +26,9 @@ URL: https://kevinushey.github.io/rws/, https://github.com/kevinushey/rws
 BugReports: https://github.com/kevinushey/rws/issues
 License: MIT + file LICENSE
 Copyright: See the file inst/COPYRIGHTS for the bundled Zstandard library,
-    the copies of musl's fma() and of CORE-MATH's exp() and the finalizer
-    of MurmurHash3, which have their own authors and terms.
+    the copies of musl's fma() and of CORE-MATH's exp(), the finalizer of
+    MurmurHash3 and the plot dictionary, which have their own authors
+    and terms.
 Depends:
     R (>= 3.6.0)
 Suggests:
