@@ -262,7 +262,7 @@ jobs:
   sanitizers:
     runs-on: ubuntu-latest
     name: AddressSanitizer and UndefinedBehaviorSanitizer
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     env:
       SANITIZER_FLAGS: -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
