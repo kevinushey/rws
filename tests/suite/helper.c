@@ -239,7 +239,16 @@ static SEXP replacing_when_written_serialized_state(SEXP x)
   if (TYPEOF(list) != VECSXP || at < 1 || at > XLENGTH(list))
     Rf_error("'at' must be a position in the list");
 
-  SET_VECTOR_ELT(list, at - 1, VECTOR_ELT(to, 1));
+  /* A function is called for the element once the old one is gone, so
+     that what it allocates can be where that one was. */
+  SEXP value = VECTOR_ELT(to, 1);
+  if (TYPEOF(value) == CLOSXP) {
+    SET_VECTOR_ELT(list, at - 1, R_NilValue);
+    SEXP call = PROTECT(Rf_lang1(value));
+    value = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(1);
+  }
+  SET_VECTOR_ELT(list, at - 1, value);
 
   return Rf_ScalarInteger(0);
 }

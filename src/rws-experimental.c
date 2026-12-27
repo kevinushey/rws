@@ -484,7 +484,7 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
       break;
     }
 
-    rws_planned_column column = { .vector = x };
+    rws_planned_column column = { .vector = x, .type = (uint8_t) TYPEOF(x) };
     bool coded = false;
     bool takes = true;
     switch (TYPEOF(x)) {
@@ -616,8 +616,15 @@ rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t s
     if (column->vector != vector)
       continue;
 
+    /* The plan does not hold its vectors: code can have taken one out of
+       the table since, and another vector, of any type, can be where it
+       was. One of another type is no column of the table, whatever its
+       bytes are. */
+    if (TYPEOF(vector) != column->type)
+      return NULL;
+
     bool strings = (column->flags & RWS_TABLE_STRINGS) != 0;
-    size_t width = strings ? sizeof(SEXP) : TYPEOF(vector) == REALSXP ? sizeof(double) : sizeof(int);
+    size_t width = strings ? sizeof(SEXP) : column->type == REALSXP ? sizeof(double) : sizeof(int);
     if (column->taken || size != plan->rows * width || !rws_can_expand(w, size))
       return NULL;
 

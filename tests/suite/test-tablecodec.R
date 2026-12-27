@@ -470,6 +470,13 @@ test_that("a column that names another column of its table than its own is refus
   # column that the integers took
   expect_identical(changed_outcome(bytes, references[[1L]], 1L), "invalid coded column")
   expect_identical(changed_outcome(bytes, references[[2L]], 0L), "invalid coded column")
+
+  # Each column named once, and the head no longer says that the second
+  # of the two, with its three labels, is one of strings.
+  head <- table_head(bytes)
+  flags <- head + length(varints(n)) + 4L
+  expect_identical(bytes[flags - 1:0], as.raw(c(3L, 2L)))
+  expect_identical(changed_outcome(bytes, flags, 0L), "invalid coded column")
 })
 
 test_that("a coded column is given to the list that the table is of, and to no list inside it", {

@@ -438,6 +438,30 @@ test_that("a block that follows the header of one that the model takes in has to
   expect_gt(sum(outcomes == "refused"), 2L)
 })
 
+test_that("a block that the model takes in is refused if it has a filter", {
+  scope_byte_model_test()
+  header <- file_header(rws_serialize(letters, "experimental"))
+  expect_true(has_feature(header, "byte_model"))
+
+  # A list of 64 integers and three times NULL, in bytes that are a
+  # multiple of four: as they are, and with every fourth byte together,
+  # which Zstandard then makes less of.
+  x <- list(rep(7L, 64L), NULL, NULL, NULL)
+  data <- c(as.raw(c(17L, 4L, 12L, 64L)), writeBin(x[[1L]], raw()), raw(3L), as.raw(31L))
+  size <- varints(length(data))
+  frame <- zstd_frame(shuffle_bytes(data, 4L)[seq_along(data)])
+  filtered <- c(size, as.raw(17L), varints(length(frame)), frame)
+  expect_lt(length(frame), length(data))
+
+  # either block alone, and the first after the header of a block that
+  # the model takes in
+  expect_identical(rws_unserialize(with_digest(c(header, size, as.raw(0L), data))), x)
+  expect_identical(rws_unserialize(with_digest(c(header, filtered))), x)
+  expect_identical(rws_unserialize(with_digest(c(header, size, as.raw(9L), size, as.raw(0L), data))), x)
+
+  expect_error(rws_unserialize(with_digest(c(header, size, as.raw(9L), filtered))), "invalid modelled block")
+})
+
 test_that("a modelled block that was changed is refused, or read as what it came to", {
   scope_byte_model_test()
   set.seed(75)

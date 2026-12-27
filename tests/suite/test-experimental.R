@@ -267,9 +267,9 @@ test_that("what columns take apart leaves out the columns between them that are 
       d[[sprintf("r%02d", j)]] <- if (copies) again + 0L else again
     d$moved <- d$first + 7L
     # columns that are worth a plan, and take less coded than apart
-    d$planned <- sample.int(1440L, n, TRUE)
-    d$late <- sample.int(300L, n, TRUE)
-    d$actual <- (d$planned + d$late) %% 1440L
+    d$dozens <- sample.int(40L, n, TRUE)
+    d$units <- sample.int(12L, n, TRUE)
+    d$both <- d$dozens * 12L + d$units
     d <- as.data.frame(d)
 
     Sys.setenv(RWS_TABLES = "0")
@@ -343,6 +343,33 @@ test_that("a column that changes after its table was planned is written as it is
   out <- rws_unserialize(bytes)
   expect_identical(out$count, count)
   expect_identical(out$word, word)
+  expect_identical(out$kept, d$kept)
+})
+
+test_that("a vector of another type where a planned column was is written as what it is", {
+  scope_experimental_test(RWS_TABLES = "1", RWS_BYTE_MODEL = "0")
+  set.seed(68)
+  n <- 6000L
+  # The first element takes the second out of the table when it is
+  # written, and has a raw vector of as many bytes made once the integers
+  # are collected: R often puts that where they were, with the bytes they
+  # had. Wherever it is, it is no column of the table.
+  state <- new.env()
+  d <- list(
+    replacing = replacing_when_written(state, 2L, function() {
+      gc()
+      raw(4L * 6000L)
+    }),
+    zeros = integer(n),
+    kept = sample.int(9L, n, TRUE)
+  )
+  d <- structure(d, class = "data.frame", row.names = c(NA, -n))
+  state$value <- d
+
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out$zeros, raw(4L * n))
   expect_identical(out$kept, d$kept)
 })
 

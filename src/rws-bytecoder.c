@@ -2078,7 +2078,9 @@ static void take_byte(rws_bc_model* m, int c)
 
   if (c & 0x80) {
     m->token = mix(m->token, (uint64_t) c);
-    m->token_length++;
+    /* no context tells more than four apart */
+    if (m->token_length < 4)
+      m->token_length++;
   } else {
     uint64_t token = mix(m->token, (uint64_t) c + 256);
     for (int i = 7; i > 0; i--)

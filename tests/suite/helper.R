@@ -235,7 +235,9 @@ changing_when_written <- function(value, to = -1) {
 
 # An ALTREP vector that holds 'list', and puts 'value' in its position
 # 'at' when R's serialization writes it: the list itself is changed, and
-# every list that has it as an element with it. A list that has the
+# every list that has it as an element with it. If 'value' is a function,
+# the element is what it returns, called after the old one is taken out
+# of the list. A list that has the
 # vector in it is given as an environment, which is assigned the list as
 # 'value' once it has all its elements.
 replacing_when_written <- function(list, at, value) {

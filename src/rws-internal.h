@@ -1184,6 +1184,7 @@ void rws_memory_free(rws_memory* memory);
 /* A column that went into the coded bytes of a table. */
 typedef struct rws_planned_column {
   SEXP vector;    /* what holds its elements */
+  uint8_t type;   /* of the vector: LGLSXP, INTSXP, REALSXP or STRSXP */
   uint64_t labels;
   uint8_t flags;  /* RWS_TABLE_* */
   bool taken;     /* it has been written as that column */
