@@ -165,14 +165,25 @@ static void whole_integers(const int* data, size_t n, int first, uint64_t labels
 typedef struct label {
   SEXP string;
   uint32_t first; /* its place in the order of first use */
+  uint32_t id;    /* what the writer has it as, if it was written before */
+  bool written;
 } label;
 
-/* By their bytes, and then in the order they first occur: two strings can
-   have the same bytes in different encodings. */
+/* The strings that were written before come first, in the order that they
+   were written in: each is then a reference a little further on than the
+   last, which takes less than references in any other order. The others
+   follow by their bytes, which puts those that begin alike side by side,
+   and then in the order they first occur: two strings can have the same
+   bytes in different encodings. */
 static int compare_labels(const void* left, const void* right)
 {
   const label* a = left;
   const label* b = right;
+  if (a->written != b->written)
+    return a->written ? -1 : 1;
+  if (a->written)
+    return a->id < b->id ? -1 : a->id > b->id;
+
   size_t la = (size_t) LENGTH(a->string), lb = (size_t) LENGTH(b->string);
   int order = memcmp(CHAR(a->string), CHAR(b->string), la < lb ? la : lb);
   if (order != 0)
@@ -187,9 +198,9 @@ static int compare_labels(const void* left, const void* right)
    better: numbers, dates, keys. */
 #define ROWS_PER_LABEL 4
 
-/* The codes of the strings of a column in the sorted order of its distinct
-   strings, which are left in '*sorted'. Returns false if there are too
-   many of them, or no memory. */
+/* The codes of the strings of a column in the order of its distinct
+   strings that compare_labels() gives, which are left in '*sorted'.
+   Returns false if there are too many of them, or no memory. */
 static bool string_codes(
   rws_writer* w,
   const SEXP* strings,
@@ -231,8 +242,12 @@ static bool string_codes(
     return false;
 
   for (size_t i = 0; i < table->capacity; i++) {
-    if (table->keys[i] != NULL)
-      labels[table->ids[i]] = (label) { table->keys[i], table->ids[i] };
+    if (table->keys[i] == NULL)
+      continue;
+
+    uint32_t id = 0;
+    bool written = rws_table_get(&w->table, table->keys[i], &id);
+    labels[table->ids[i]] = (label) { table->keys[i], table->ids[i], id, written };
   }
   qsort(labels, distinct, sizeof(label), compare_labels);
   for (size_t i = 0; i < distinct; i++) {
@@ -267,49 +282,138 @@ static void free_plan(rws_writer* w, rws_table_plan* plan, rws_tc_column* values
   writer_release(w, plan);
 }
 
-/* Whether the coded bytes come to less than the columns are estimated to
-   take one by one. A character column counts as its codes on both sides:
-   its strings are written either way. */
-static bool pays(rws_writer* w, const rws_table_plan* plan, const rws_tc_column* values)
+/*
+ * The codes of a column of strings as the indices of a dictionary of its
+ * strings are: each the number of different strings ahead of where its
+ * own first occurs, a missing string counting as one. 'first' has room
+ * for one index more than there are labels.
+ */
+static void first_use_indices(const int64_t* codes, size_t n, uint64_t labels, uint32_t* first, uint32_t* indices)
 {
-  rws_literal* literals = writer_allocate(w, plan->count * sizeof(rws_literal));
-  if (literals == NULL)
-    return false;
+  memset(first, 0xff, ((size_t) labels + 1) * sizeof(uint32_t));
 
-  bool known = true;
-  for (unsigned j = 0; j < plan->count; j++) {
-    const rws_planned_column* column = &plan->columns[j];
-    SEXP x = column->vector;
-    literals[j] = (rws_literal) { NULL, plan->rows, sizeof(int), RWS_INT };
-    if (column->flags & RWS_TABLE_STRINGS) {
-      int* codes = writer_allocate(w, plan->rows * sizeof(int));
-      known = known && codes != NULL;
-      for (size_t i = 0; known && i < plan->rows; i++)
-        codes[i] = values[j].values[i] == RWS_TC_MISSING ? NA_INTEGER : (int) values[j].values[i];
-      literals[j].data = codes;
-    } else {
-      literals[j].data = DATAPTR_RO(x);
-      if (TYPEOF(x) == REALSXP) {
-        literals[j].width = sizeof(double);
-        literals[j].kind = RWS_REAL;
-      } else if (TYPEOF(x) == LGLSXP) {
-        literals[j].kind = RWS_LGL;
-      }
+  uint32_t next = 0;
+  for (size_t i = 0; i < n; i++) {
+    uint32_t* index = &first[codes[i] == RWS_TC_MISSING ? labels : (uint64_t) codes[i]];
+    if (*index == UINT32_MAX)
+      *index = next++;
+    indices[i] = *index;
+  }
+}
+
+/* Whether 'x' is a vector of numbers that later columns of a table of
+   'rows' rows can follow from as they are written one by one. */
+static bool numbers_of_table(rws_writer* w, SEXP x, size_t rows)
+{
+  int type = TYPEOF(x);
+  return (type == LGLSXP || type == INTSXP || type == REALSXP) && !ALTREP(x) && (size_t) XLENGTH(x) == rows &&
+    rws_map_attributes(x, find_attribute, R_DimSymbol) == NULL &&
+    !rws_has_class_wrapper(w, x, true);
+}
+
+static rws_literal literal_of(SEXP x, size_t rows, bool counted)
+{
+  rws_literal literal = { DATAPTR_RO(x), rows, sizeof(int), RWS_INT, counted, true };
+  if (TYPEOF(x) == REALSXP) {
+    literal.width = sizeof(double);
+    literal.kind = RWS_REAL;
+  } else if (TYPEOF(x) == LGLSXP) {
+    literal.kind = RWS_LGL;
+  }
+  return literal;
+}
+
+/*
+ * What the planned columns are estimated to take if they are written one
+ * by one, as the 'n' elements of the table are: see rws_literals_cost().
+ * Zero if there is no memory to find out.
+ *
+ * A character column counts as the indices of a dictionary of its
+ * strings here, which is how it would be written and what the columns
+ * after it would follow from. Its strings are left out on both sides:
+ * they are written either way. The vectors of numbers between the planned
+ * columns are there for those to follow from.
+ */
+static size_t ordinary_cost(
+  rws_writer* w,
+  const rws_table_plan* plan,
+  const rws_tc_column* values,
+  const SEXP* items,
+  R_xlen_t n
+) {
+  /* no further than the last of the planned columns */
+  R_xlen_t end = 0;
+  for (unsigned j = 0; end < n && j < plan->count; end++) {
+    if (items[end] == plan->columns[j].vector)
+      j++;
+  }
+
+  rws_literal* literals = writer_allocate(w, (size_t) end * sizeof(rws_literal));
+  size_t* sizes = writer_allocate(w, (size_t) end * sizeof(size_t));
+  bool known = literals != NULL && sizes != NULL;
+
+  unsigned count = 0;
+  unsigned j = 0;
+  for (R_xlen_t i = 0; known && i < end; i++) {
+    SEXP x = items[i];
+    if (x != plan->columns[j].vector) {
+      if (numbers_of_table(w, x, plan->rows))
+        literals[count++] = literal_of(x, plan->rows, false);
+      continue;
     }
+
+    if (plan->columns[j].flags & RWS_TABLE_STRINGS) {
+      uint64_t labels = plan->columns[j].labels;
+      uint32_t* indices = writer_allocate(w, plan->rows * sizeof(uint32_t));
+      uint32_t* first = writer_allocate(w, ((size_t) labels + 1) * sizeof(uint32_t));
+      known = indices != NULL && first != NULL;
+      if (known)
+        first_use_indices(values[j].values, plan->rows, labels, first, indices);
+      writer_release(w, first);
+      /* no earlier vector has the indices */
+      literals[count++] = (rws_literal) { indices, plan->rows, sizeof(uint32_t), RWS_INT, true, false };
+    } else {
+      literals[count++] = literal_of(x, plan->rows, true);
+    }
+    j++;
   }
 
-  size_t apart = known ? rws_literals_cost(w, literals, plan->count) : 0;
-  for (unsigned j = 0; j < plan->count; j++) {
-    if (plan->columns[j].flags & RWS_TABLE_STRINGS)
-      writer_release(w, (void*) literals[j].data);
+  size_t apart = 0;
+  if (known)
+    rws_literals_cost(w, literals, count, sizes);
+  for (unsigned i = 0; i < count; i++) {
+    if (known)
+      apart += sizes[i];
+    if (literals[i].counted && !literals[i].sources)
+      writer_release(w, (void*) literals[i].data);
   }
+  writer_release(w, sizes);
   writer_release(w, literals);
+  return apart;
+}
 
-  /* the marker, the rows and the count, what describes each column and
-     names it where it is written, and the headers of the blocks */
-  size_t together = plan->coded_size + 3 * RWS_VARINT_MAX + plan->count * (2 * RWS_VARINT_MAX + 2) +
+/* What the coded bytes take with all that goes with them: the marker, the
+   rows and the count, what describes each column and names it where it is
+   written, and the headers of the blocks. */
+static size_t coded_cost(const rws_table_plan* plan)
+{
+  return plan->coded_size + 3 * RWS_VARINT_MAX + plan->count * (2 * RWS_VARINT_MAX + 2) +
     (plan->coded_size / RWS_BLOCK_SIZE + 1) * 8;
-  return together < apart;
+}
+
+/*
+ * Planning a table takes from seconds to minutes, and gains no more than
+ * its columns take as they are. So a table is left alone if they are
+ * estimated to take less than this, or less than a bit for so many of
+ * its cells: columns that follow from each other, that count rows, or
+ * that an earlier table has.
+ */
+#define WORTH_PLANNING 4096
+#define CELLS_PER_BIT 4
+
+static bool worth_planning(const rws_table_plan* plan, size_t apart)
+{
+  return apart >= WORTH_PLANNING && apart >= plan->rows * plan->count / (8 * CELLS_PER_BIT);
 }
 
 rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
@@ -390,9 +494,18 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
     plan->count++;
   }
 
+  /* RWS_TABLES=1 has every table coded that the coder takes */
+  bool compared = w->policy.try_tables != RWS_FULL;
+  bool use = !failed && plan->count != 0;
+  size_t apart = 0;
+  if (use && compared) {
+    apart = ordinary_cost(w, plan, values, items, n);
+    use = worth_planning(plan, apart);
+  }
+
   rws_tc_host host = { w, writer_allocate, writer_release, writer_poll };
   rws_tc_output out = { 0 };
-  bool use = !failed && plan->count != 0 && rws_tc_encode(&host, values, plan->count, rows, &out);
+  use = use && rws_tc_encode(&host, values, plan->count, rows, &out);
   plan->coded = out.bytes;
   plan->coded_size = out.size;
 
@@ -400,8 +513,8 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
      columns: see rws_read_table() */
   use = use && out.size != 0 &&
     (uint64_t) rows * plan->count * sizeof(int64_t) <= (uint64_t) out.size * RWS_MAX_EXPANSION;
-  if (use && w->policy.try_tables != RWS_FULL)
-    use = pays(w, plan, values);
+  if (use && compared)
+    use = coded_cost(plan) < apart;
   if (!use) {
     free_plan(w, plan, values);
     return NULL;
@@ -475,6 +588,41 @@ rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t s
     return column;
   }
   return NULL;
+}
+
+/*
+ * A column of strings that was coded with its table enters the histories
+ * as the indices of a dictionary do, counted in the order that its strings
+ * first occur in, a missing one among them: the columns after it are
+ * coded from it and looked up in it as they are after a dictionary. A
+ * reader has the same of the column's codes: see
+ * rws_remember_coded_strings().
+ */
+void rws_remember_table_strings(rws_writer* w, const SEXP* strings, size_t n)
+{
+  uint32_t* indices = writer_allocate(w, n * sizeof(uint32_t));
+  if (indices == NULL)
+    rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (n * sizeof(uint32_t)));
+
+  /* as write_dictionary() has it, which is done with the table by now */
+  rws_table* table = &w->dictionary;
+  if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
+    rws_table_free(table);
+  rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
+
+  for (size_t i = 0; i < n; i++) {
+    if (i % RWS_BLOCK_SIZE == 0)
+      rws_writer_poll(w);
+
+    bool inserted;
+    uint32_t* id = rws_table_insert(table, strings[i], &inserted);
+    if (inserted)
+      *id = (uint32_t) (table->count - 1);
+    indices[i] = *id;
+  }
+
+  rws_remember_dictionary_indices(&w->histories, indices, n, 0, n);
+  writer_release(w, indices);
 }
 
 /* ---- reading a table ---- */
@@ -622,6 +770,19 @@ void rws_read_coded_column(rws_reader* r, rws_coded_column* column, uint8_t kind
 
   r->unpolled += n * (kind == RWS_REAL ? sizeof(double) : sizeof(int));
   rws_take_coded_column(r, column);
+}
+
+void rws_remember_coded_strings(rws_reader* r, const rws_coded_column* column)
+{
+  size_t n = r->coded->rows;
+  uint32_t* indices = reader_allocate(r, n * sizeof(uint32_t));
+  uint32_t* first = reader_allocate(r, ((size_t) column->labels + 1) * sizeof(uint32_t));
+
+  /* rws_read_table() has checked the codes against the labels */
+  first_use_indices(column->values, n, column->labels, first, indices);
+  rws_remember_dictionary_indices(&r->histories, indices, n, 0, n);
+  reader_release(r, first);
+  reader_release(r, indices);
 }
 
 void rws_take_coded_column(rws_reader* r, rws_coded_column* column)

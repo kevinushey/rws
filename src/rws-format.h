@@ -633,7 +633,9 @@ enum {
  * followed by the position of a coded column that has RWS_TABLE_STRINGS:
  * the strings that its labels are, in the order of their codes, each as
  * an element of a character vector is written. None is NA. A missing
- * element is NA.
+ * element is NA. The vector enters the histories as the indices of a
+ * dictionary do: the index of an element is the number of different
+ * strings ahead of where its own first occurs, NA counting as one.
  *
  * A column is taken at most once, and one that is not taken is ignored.
  */

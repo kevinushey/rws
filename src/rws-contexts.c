@@ -120,6 +120,7 @@ typedef struct plan {
   size_t coded; /* bytes in 'out' */
   unsigned transform;
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
+  size_t margin; /* of the planned size: see rws_planned_context_margin() */
 } plan;
 
 struct rws_contexts {
@@ -1819,7 +1820,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
         made = true;
         looked_up = lookup_won(w);
         coded = code_chosen(w, n, width);
-        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + margin_for(m.size, n);
+        p->margin = margin_for(m.size, n);
+        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + p->margin;
         if (size < m.size && size < ceiling) {
           *literal = m.size;
           return size;
@@ -1844,7 +1846,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
-  size_t size = coded + dictionary + margin_for(*literal, n);
+  p->margin = margin_for(*literal, n);
+  size_t size = coded + dictionary + p->margin;
   return size < ceiling ? size : SIZE_MAX;
 }
 
@@ -2303,6 +2306,13 @@ static void write_header(rws_writer* w, const plan* p)
   if (p->transform == DIFFERENCES)
     rws_put_varint(w, p->key);
   rws_put_varint(w, p->coded);
+}
+
+/* How much of the size that rws_plan_contexts() last gave is no bytes of
+   the column: what a coded column has to save to be taken. */
+size_t rws_planned_context_margin(const rws_writer* w)
+{
+  return w->histories.contexts->chosen.margin;
 }
 
 /* The coded bytes, after whatever comes between them and the header. */

@@ -2740,6 +2740,7 @@ static bool write_table_strings(rws_writer* w, SEXP x, SEXP elements, R_xlen_t n
   rws_put_varint(w, coded);
   for (uint64_t j = 0; j < column->labels; j++)
     write_string(w, column->strings[j]);
+  rws_remember_table_strings(w, STRING_PTR_RO(x), (size_t) n);
   rws_writer_progress(w, (size_t) n * sizeof(SEXP));
   return true;
 }
@@ -3570,19 +3571,52 @@ static size_t size_after(rws_writer* w, const double* eta, const double* weights
   return size;
 }
 
-/*
- * What 'count' columns of a table take as literals, each after the ones
- * before it and nothing else: an estimate of what the table takes if its
- * columns go out one by one, for rws_plan_table() to compare with what
- * they take coded together. Like size_after(), it puts the histories
- * aside, since nothing has gone out yet.
- *
- * It leaves out what the columns would find in the vectors written before
- * the table, and that a writer can change their order, so it comes out
- * somewhat high.
- */
-size_t rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count)
+/* What a column takes as a literal, going by the histories as they are.
+   'follows' says that they are ones put aside for a trial, in which the
+   columns after this one find the mask that it would leave. */
+static size_t literal_cost(rws_writer* w, const rws_literal* l, bool follows)
 {
+  atomic_vector v = { l->data, l->n, l->n * l->width, l->width, l->kind, 0, NULL, false, NULL };
+  literal_plan plan;
+  size_t size;
+  begin_literal(w, l->kind, l->n);
+  rws_layout layout = plan_literal(w, &v, true, false, &plan, &size);
+  if (size == 0)
+    size = rws_payload_cost(w, v.data, v.size, v.width, SIZE_MAX);
+  /* the bytes, where the plan's size is what it had to come under */
+  if (layout == RWS_LAYOUT_CONTEXT)
+    size -= rws_planned_context_margin(w);
+  if (follows && (layout == RWS_LAYOUT_LITERAL || layout == RWS_LAYOUT_CONTEXT))
+    rws_keep_planned_mask(w);
+  rws_forget_measured(w);
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  return size;
+}
+
+/*
+ * What each of 'count' columns of a table takes as a literal, in 'sizes':
+ * an estimate of what the table takes if its columns go out one by one,
+ * for rws_plan_table() to compare with what they take coded together. A
+ * column that is not 'counted' is one that goes out either way, and is
+ * here for the others to follow from.
+ *
+ * A column is measured twice, and takes the smaller. Once after the
+ * columns before it and nothing else: like size_after(), this puts the
+ * histories aside, since none of the columns has gone out yet. And once
+ * by the histories as they are, which have what went out before the
+ * table: the table that this one copies or was cut from. A writer has
+ * both to go by at once, and can change the order of the columns, so the
+ * estimate still comes out somewhat high.
+ */
+void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count, size_t* sizes)
+{
+  rws_prediction saved = rws_suspend_prediction(w);
+  for (unsigned i = 0; i < count; i++) {
+    sizes[i] = SIZE_MAX;
+    if (literals[i].counted && literals[i].sources)
+      sizes[i] = literal_cost(w, &literals[i], false);
+  }
+
   w->aside = w->histories;
   w->histories = (rws_histories) {
     .borrow = w->aside.borrow,
@@ -3594,24 +3628,17 @@ size_t rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned co
     .long_keys = w->aside.long_keys
   };
 
-  size_t total = 0;
-  rws_prediction saved = rws_suspend_prediction(w);
   for (unsigned i = 0; i < count; i++) {
     const rws_literal* l = &literals[i];
-    atomic_vector v = { l->data, l->n, l->n * l->width, l->width, l->kind, 0, NULL, false, NULL };
-    literal_plan plan;
-    size_t size;
-    begin_literal(w, l->kind, l->n);
-    rws_layout layout = plan_literal(w, &v, true, false, &plan, &size);
-    if (size == 0)
-      size = rws_payload_cost(w, v.data, v.size, v.width, SIZE_MAX);
-    if (layout == RWS_LAYOUT_LITERAL || layout == RWS_LAYOUT_CONTEXT)
-      rws_keep_planned_mask(w);
-    rws_forget_measured(w);
-    memset(&w->prediction, 0, sizeof(w->prediction));
-    total += size;
+    if (l->counted) {
+      size_t size = literal_cost(w, l, true);
+      if (size < sizes[i])
+        sizes[i] = size;
+    } else {
+      sizes[i] = 0;
+    }
 
-    rws_remember_literal(&w->histories, l->kind, l->data, v.size, 0, 0, NULL);
+    rws_remember_literal(&w->histories, l->kind, l->data, l->n * l->width, 0, 0, NULL);
     rws_remember_context(&w->histories, l->kind, l->data, l->n);
   }
   w->prediction = saved;
@@ -3619,7 +3646,6 @@ size_t rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned co
   rws_free_histories(&w->histories);
   w->histories = w->aside;
   memset(&w->aside, 0, sizeof(w->aside));
-  return total;
 }
 
 /* Whether 'qr' is the matrix of the fit being written, and what a replay of

@@ -1590,6 +1590,7 @@ static RWS_NOINLINE SEXP read_table_strings(rws_reader* r, uint8_t tag)
   const int64_t* codes = column->values;
   for (R_xlen_t i = 0; i < n; i++)
     SET_STRING_ELT(x, i, codes[i] == RWS_TC_MISSING ? NA_STRING : STRING_ELT(labels, (R_xlen_t) codes[i]));
+  rws_remember_coded_strings(r, column);
   rws_take_coded_column(r, column);
   r->unpolled += (size_t) n * sizeof(SEXP);
   rws_reader_poll(r);

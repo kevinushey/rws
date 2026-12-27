@@ -1403,16 +1403,21 @@ void rws_end_table_plan(rws_writer* w, rws_table_plan* plan);
  * first time. NULL otherwise. The column counts as taken.
  */
 rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t size, unsigned* index);
-/* The elements of a logical, integer or double vector. */
+/* Have the 'n' strings of a column that was taken enter the histories. */
+void rws_remember_table_strings(rws_writer* w, const SEXP* strings, size_t n);
+/* The elements of a logical, integer or double vector that is a column of
+   a table, for rws_literals_cost(). */
 typedef struct rws_literal {
   const void* data;
   size_t n;
   unsigned width;
   uint8_t kind;
+  bool counted; /* its size is asked for */
+  bool sources; /* these are the elements as they would go out, which earlier vectors can give */
 } rws_literal;
-/* What 'count' columns of a table take as literals, each after the ones
-   before it and nothing else; see rws-write.c. */
-size_t rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count);
+/* What each of 'count' columns of a table takes as a literal; see
+   rws-write.c. */
+void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count, size_t* sizes);
 /* Write one block of bytes with the writer's byte model. Returns its
    size, and whether the block is stored as it is. */
 size_t rws_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* learned);
@@ -1683,6 +1688,7 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
+size_t rws_planned_context_margin(const rws_writer* w);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
 /* The same for the indices of a string dictionary of 'distinct' strings,
@@ -2286,6 +2292,9 @@ rws_coded_column* rws_coded_column_for(rws_reader* r, uint8_t kind);
    coded column, which is then taken. */
 void rws_read_coded_column(rws_reader* r, rws_coded_column* column, uint8_t kind, void* data, size_t n);
 /* Let go of the values of a column. */
+/* Have the strings of a coded column enter the histories, as
+   rws_remember_table_strings() does for a writer. */
+void rws_remember_coded_strings(rws_reader* r, const rws_coded_column* column);
 void rws_take_coded_column(rws_reader* r, rws_coded_column* column);
 /* The model of the blocks that a byte coder made, created at the first. */
 rws_bc_model* rws_reader_byte_model(rws_reader* r);
