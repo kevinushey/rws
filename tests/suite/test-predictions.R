@@ -538,6 +538,13 @@ test_that("a nested prediction cannot shadow the outer table's row sources", {
   bytes <- prediction_bytes(list(fit, d, held[c("nested", "a", "b", "unit")]))
   expect_true(has_feature(bytes, "row_maps"))
   expect_true(has_feature(bytes, "predictions"))
+
+  # A string term sets the string_rows bit itself. Without a matching
+  # prediction, only the outer unit column can, from the rows of 'd'.
+  miss <- list(coefficients = c(unitb = 1))
+  bytes <- prediction_bytes(list(miss, d, held[c("nested", "a", "b", "unit")]))
+  expect_false(has_feature(bytes, "predictions"))
+  expect_true(has_feature(bytes, "string_rows"))
 })
 
 test_that("a costly exact fit leaves a cheaper exact fit in the running", {
