@@ -69,7 +69,7 @@ static uint64_t decode_work_limit(size_t ncol, size_t nrow)
 /*
  * What a writer may compute for a table: besides what a reader may, the
  * trials of the planner, which are of 80,000 rows at most. A core does
- * about a hundred million units a second, and flights takes 1.3e10 in five
+ * about sixty million units a second, and flights takes 1.4e10 in four
  * minutes; past the limit, which is half an hour or so, the table is
  * declined.
  */

@@ -2484,11 +2484,16 @@ static void model_buffer(rws_writer* w)
   size_t n = w->size;
   bool text = text_block(w->payload_bytes, n, 1) && joins_text(w, n);
 
+  uint64_t versions = w->versions;
   rws_begin_model_block(w);
   process_block(w, w->buffer, n, 1, NULL, EMIT_BLOCK);
 
   bool kept;
   rws_end_model_block(w, w->buffer, n, &kept);
+  /* a reader needs what the block took without the model only if that is
+     how it went out */
+  if (!kept)
+    w->versions = versions | RWS_VERSION_BYTE_MODEL;
   if (!kept && !text)
     rws_end_text(&w->text);
 }

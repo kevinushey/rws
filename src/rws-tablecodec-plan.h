@@ -423,16 +423,17 @@ static void plan_clocksum(Planner* P)
         const i32* y = g->S[ma];
         const i32* z = g->S[b];
         int ok = 1;
-        i32 all = 0, extra = 0, lost = 0;
-        for (i32 i = 0; i < n && ok; i++) {
-          if (x[i] != NA && z[i] != NA) {
-            ok = wrap((i64) y[i] + z[i] - x[i], 1440) == 0;
+        i32 all = 0, extra = 0, lost = 0, seen = 0;
+        for (; seen < n && ok; seen++) {
+          if (x[seen] != NA && z[seen] != NA) {
+            ok = wrap((i64) y[seen] + z[seen] - x[seen], 1440) == 0;
             all++;
-          } else if (x[i] != NA)
+          } else if (x[seen] != NA)
             extra++;
-          else if (z[i] != NA)
+          else if (z[seen] != NA)
             lost++;
         }
+        tc_scan(P->t, (u64) seen);
         if (!ok || all < n / 2)
           continue;
         done = 1;
@@ -585,6 +586,7 @@ static void plan_exact_lin(Planner* P)
           used |= terms[j] == x;
         if (used)
           continue;
+        tc_scan(P->t, 2 * (u64) n);
         double sx = 0, sy = 0, cnt = 0;
         for (i32 i = 0; i < n; i++)
           if (use[i]) {
@@ -674,8 +676,10 @@ static void plan_masks(Planner* P)
       if (!P->meta[k].ismask)
         continue;
       int same = 1;
-      for (i32 i = 0; i < n && same; i++)
+      i32 i = 0;
+      for (; i < n && same; i++)
         same = (g->S[x][i] == NA) == (g->S[k][i] != 0);
+      tc_scan(P->t, (u64) i);
       if (same)
         found = k;
     }
@@ -737,6 +741,7 @@ static void plan_order_key(Planner* P, OrderKey* ok)
         used |= ok->key[q] == j;
       if (used)
         continue;
+      tc_scan(P->t, 2 * (u64) n);
       const i32* x = g->S[j];
       int grouped = 0, nal = 1;
       if (!ordered_within(x, brk, n, 1)) {
@@ -1388,6 +1393,9 @@ static void run_probe(Planner* P, CodeSpec* s, Probe* p)
   g->def[s->dst] = 0;
   g->probe = probe_row;
   g->probe_arg = p;
+  // what its rows look up, which no model counts
+  u64 rows = (u64) (g->trial_rows ? g->trial_rows : g->n);
+  tc_work(P->t, rows * (u64) (p->mode == 2 ? 2 * p->ncen : p->mode == 1 ? p->ncand : 1));
   size_t mark = tc_mark(P->t);
   code_column(g, s);
   g->probe = NULL;
@@ -1431,7 +1439,10 @@ static void score_batch(Planner* P, CodeSpec* s, Probe* p, Scored* sc, i32 n)
     p->nresid = 0;
     p->n0 = 0;
     memset(p->c0, 0, sizeof p->c0);
+    // the scores are of the first rows, and no row after them is looked at
+    P->g->trial_rows = p->maxrows;
     run_probe(P, s, p);
+    P->g->trial_rows = 0;
     for (i32 k = 0; k < m; k++)
       sc[at + k].cost = cost[k];
     tc_release(P->t, mark);
@@ -1718,9 +1729,12 @@ static CodeSpec* plan_code(Planner* P, i32 x, i32 active, i32 trav, double* quic
         cen[ncen++] = (StatSpec){1, {a, 0, 0}, 48};
     i32 nsingle = ncen;
     for (int round = 0; round < 2; round++) {
+      // all the candidates share the two stores, which hold what a model's do
       Stats cst[2];
       stats_init(t, &cst[0]);
       stats_init(t, &cst[1]);
+      stats_limit(&cst[0], stats_room(n));
+      stats_limit(&cst[1], stats_room(n));
       pr.mode = 2;
       pr.ncen = ncen;
       pr.cen = cen;

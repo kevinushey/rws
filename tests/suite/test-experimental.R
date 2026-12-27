@@ -380,6 +380,24 @@ test_that("a reader takes coded tables and modelled blocks only where the header
   expect_identical(class(tryCatch(rws_unserialize(unmarked), error = identity))[1:2], c("rws_corrupt_error", "rws_error"))
 })
 
+test_that("a block that the model codes leaves no feature of what it took without the model", {
+  scope_experimental_test()
+  set.seed(66)
+  paths <- sprintf(
+    "/usr/local/lib/R/site-library/package%04d/R/file%03d.R",
+    sample.int(3000L, 20000L, TRUE),
+    sample.int(500L, 20000L, TRUE)
+  )
+  expect_true(has_feature(rws_serialize(paths, "compact"), "string_planes"))
+
+  # each block is tried as compact mode has it, and none goes out that way
+  bytes <- rws_serialize(paths, "experimental")
+  expect_true(all(written_blocks(bytes)$method == 7))
+  expect_true(has_feature(bytes, "byte_model"))
+  expect_false(has_feature(bytes, "string_planes"))
+  expect_identical(rws_unserialize(bytes), paths)
+})
+
 test_that("a derived block that its key gives whole is a header alone", {
   scope_experimental_test(RWS_TABLES = "0")
   set.seed(63)

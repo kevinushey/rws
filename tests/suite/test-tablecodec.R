@@ -37,6 +37,17 @@ with_missing <- function(x, share = 0.1) {
   x
 }
 
+# What a reader makes of 'bytes' with the byte at 'at' set to 'value': what
+# it says is wrong with them, or "read".
+changed_outcome <- function(bytes, at, value) {
+  bytes[[at]] <- as.raw(value)
+  out <- tryCatch(rws_unserialize(redigest(bytes)), rws_corrupt_error = conditionMessage)
+  if (is.character(out))
+    sub("^.*[(](.*)[)]$", "\\1", out)
+  else
+    "read"
+}
+
 test_that("columns of every kind come back, with missing values in each", {
   scope_table_test()
   set.seed(81)
@@ -284,6 +295,39 @@ test_that("a table coded elsewhere is read the same here", {
   expect_identical(unname(vapply(d, typeof, "")), expected$type)
   expect_identical(unname(vapply(d, length, 0L)), expected$rows)
   expect_identical(unname(vapply(d, column_checksum, 0)), as.numeric(expected$checksum))
+})
+
+test_that("a column that names another column of its table than its own is refused", {
+  scope_table_test()
+  set.seed(90)
+  n <- min_rows
+  d <- data.frame(
+    group = sort(rows_of(1:40)),
+    minute = sample.int(1440L, n, TRUE) - 1L,
+    kind = rows_of(c("a", "b", "c", NA)),
+    stringsAsFactors = FALSE
+  )
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(redigest(bytes)), d))
+
+  # After the coded bytes, each column that was coded says which of them
+  # it is: here one of the integer columns, and then the strings. Those
+  # bytes are the ones that are refused as columns when they name one past
+  # the last.
+  blocks <- written_blocks(bytes)
+  largest <- which.max(blocks$written)
+  end <- length(file_header(bytes)) + sum(blocks$written[seq_len(largest)])
+  after <- seq(end + 1L, length(bytes))
+  candidates <- after[bytes[after] %in% as.raw(0:1)]
+  outcomes <- vapply(candidates, function(at) changed_outcome(bytes, at, 2L), "")
+  references <- candidates[outcomes == "invalid coded column"]
+  expect_identical(bytes[references], as.raw(0:1))
+
+  # integers that name the column of strings, and strings that name the
+  # column that the integers took
+  expect_identical(changed_outcome(bytes, references[[1L]], 1L), "invalid coded column")
+  expect_identical(changed_outcome(bytes, references[[2L]], 0L), "invalid coded column")
 })
 
 test_that("bytes that the coder did not write are refused or read as another table", {

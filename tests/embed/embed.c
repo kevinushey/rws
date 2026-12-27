@@ -401,7 +401,8 @@ static const struct {
   { RWS_COMPRESS_EXPERIMENTAL, "experimental" },
 };
 
-/* In the flags byte, bit 0 marks compression and bit 5 payload reuse.
+/* In the flags byte, bit 0 marks compression and bit 5 payload reuse, and
+   bit 63 of the features is the byte model of experimental mode alone.
    'balanced' and 'fast' give the flags expected for those modes. Where the
    R package is there to compare with, each mode must also write what
    the R function writes in the same mode. */
@@ -420,8 +421,10 @@ static int compression_case_fails(SEXP object, int balanced, int fast)
     rws_write_options options = { .size = sizeof(rws_write_options), .compress = compression_modes[i].value };
     SEXP bytes = PROTECT(rws_serialize(object, &options));
     SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-    if ((header_features(bytes) & 0x21) != expected[i] || !R_compute_identical(object, out, 0) ||
-        VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
+    int modelled = (header_features(bytes) >> 63) != 0;
+    if ((header_features(bytes) & 0x21) != expected[i] ||
+        modelled != (compression_modes[i].value == RWS_COMPRESS_EXPERIMENTAL) ||
+        !R_compute_identical(object, out, 0) || VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
       printf("FAILED: compression mode %d did not write as %s mode\n", options.compress,
              compression_modes[i].name);
       failed = 1;
