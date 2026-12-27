@@ -367,6 +367,35 @@ test_that("a callback leaves mapped predictors available by name", {
   }
 })
 
+test_that("a predictor that a callback changes is used as it was written", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  k <- fixture_keys(4100L)
+  d <- data.frame(x = k / 73, count = k %% 47L)
+  fit <- list(coefficients = c("(Intercept)" = 1.3, x = 0.17, count = -0.27))
+  # selected by a row map from the table before it, and with a key of its own
+  for (mapped in c(TRUE, FALSE)) {
+    for (change in c(FALSE, TRUE)) {
+      held <- if (mapped) d[seq_len(nrow(d)) %% 3L != 0L, ] else data.frame(x = d$x + 1, count = d$count)
+      row.names(held) <- NULL
+      written <- held$x + 0
+      after <- written
+      if (change)
+        after[100L] <- -1
+      # The predictions match the predictor as the callback leaves it.
+      held$value <- 1.3 + after * 0.17 - held$count * 0.27
+      attr(held$count, "note") <- changing_when_written(held$x, after[100L])
+      bytes <- rws_serialize(c(list(fit), if (mapped) list(d), list(held)), "compact", wrap = FALSE)
+      expect_identical(held$x, after)
+      expect_identical(has_feature(bytes, "predictions"), !change)
+      out <- rws_unserialize(bytes)
+      out <- out[[length(out)]]
+      expect_identical(out$x, written)
+      expect_identical(out$value, held$value)
+    }
+  }
+})
+
 test_that("a shared string predictor can be written before the first row map source", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)

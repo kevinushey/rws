@@ -502,6 +502,9 @@ typedef struct rws_source {
 
 #define RWS_MAP_REUSE 0
 
+/* The most fits whose coefficients a writer tries predictions with. */
+#define RWS_PREDICTION_FITS 16
+
 typedef struct rws_row_map {
   uint32_t* index;
   size_t rows;
@@ -1233,7 +1236,7 @@ typedef struct rws_writer {
   size_t fit_hashed;
   /* Copies of the named coefficients of fits, made before the first of
      the objects is written: see rws_note_coefficients(). */
-  SEXP coefficients[16];
+  SEXP coefficients[RWS_PREDICTION_FITS];
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */

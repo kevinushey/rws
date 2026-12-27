@@ -202,7 +202,7 @@ static bool noted(rws_writer* w, const double* data, SEXP labels, R_xlen_t n)
    here runs package code. */
 void rws_note_coefficients(rws_writer* w, SEXP fit)
 {
-  if (TYPEOF(fit) != VECSXP || w->n_coefficients >= sizeof(w->coefficients) / sizeof(w->coefficients[0]))
+  if (TYPEOF(fit) != VECSXP || w->n_coefficients >= RWS_PREDICTION_FITS)
     return;
 
   /* A wrapped list has the names, and the list inside it the members.

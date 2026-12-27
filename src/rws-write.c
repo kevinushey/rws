@@ -5060,10 +5060,12 @@ SEXP rws_workspace_names(SEXP env)
 }
 
 /* The coefficients of the fits among the variables. No promise is forced,
-   and no active binding is called. */
+   and no active binding is called. Each variable is looked up again, as
+   it is when it is written: noting a fit allocates, so the values that
+   tables_first() saw are not held across it. */
 static void note_fits(rws_writer* w, SEXP env, SEXP names)
 {
-  for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
+  for (R_xlen_t i = 0; i < XLENGTH(names) && w->n_coefficients < RWS_PREDICTION_FITS; i++) {
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
     rws_binding binding;
     rws_get_binding(sym, env, &binding);
