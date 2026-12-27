@@ -149,6 +149,68 @@ test_that("tables inside tables are coded each by itself", {
   expect_true(same_values(out, outer))
 })
 
+test_that("planning a table asks no ALTREP vector of a package how long it is", {
+  scope_experimental_test(RWS_BYTE_MODEL = "0")
+  set.seed(64)
+  n <- 6000L
+
+  # as the first column, which the rows of a table were once counted in,
+  # and as the levels of a factor
+  words <- counting_strings(sample(c("north", "south", "east"), n, TRUE))
+  levels <- counting_strings(c("low", "mid", "high"))
+  d <- list(
+    word = words,
+    a = sample.int(50L, n, TRUE),
+    level = structure(sample.int(3L, n, TRUE), levels = levels, class = "factor"),
+    b = as.numeric(sample.int(9L, n, TRUE))
+  )
+  d <- structure(d, class = "data.frame", row.names = c(NA, -n))
+  expect_true(is_altrep(d$word))
+  expect_true(is_altrep(attr(d$level, "levels")))
+
+  # what writing the vectors themselves asks, without the plan and with it
+  asked <- list()
+  for (tables in c("0", "1")) {
+    Sys.setenv(RWS_TABLES = tables)
+    before <- c(length_calls(words), length_calls(levels))
+    bytes <- rws_serialize(d, "experimental")
+    expect_identical(has_feature(bytes, "tables"), tables == "1")
+    expect_true(same_values(rws_unserialize(bytes), d))
+    asked[[tables]] <- c(length_calls(words), length_calls(levels)) - before
+  }
+  expect_true(all(asked[["0"]] > 0L))
+  expect_identical(asked[["1"]], asked[["0"]])
+})
+
+test_that("a column that changes after its table was planned is written as it is by then", {
+  scope_experimental_test(RWS_TABLES = "1", RWS_BYTE_MODEL = "0")
+  set.seed(65)
+  n <- 6000L
+  count <- as.numeric(sample.int(50L, n, TRUE))
+  word <- sample(c("north", "south", "east"), n, TRUE)
+
+  # each column is changed by the element before it, when that is written:
+  # the plan has the numbers and the strings from before
+  d <- list(
+    changes_count = changing_when_written(count, 77),
+    count = count,
+    changes_word = changing_when_written(word, "west"),
+    word = word,
+    kept = sample.int(9L, n, TRUE)
+  )
+  d <- structure(d, class = "data.frame", row.names = c(NA, -n))
+
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_identical(count[[100L]], 77)
+  expect_identical(word[[100L]], "west")
+
+  out <- rws_unserialize(bytes)
+  expect_identical(out$count, count)
+  expect_identical(out$word, word)
+  expect_identical(out$kept, d$kept)
+})
+
 test_that("classes with a wrapper and columns inside wrappers keep out of the coded columns", {
   scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)

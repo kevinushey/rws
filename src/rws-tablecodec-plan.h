@@ -51,6 +51,7 @@ static double h0_bits(TC* t, const u64* k, i32 n)
   int f;
   for (i32 i = 0; i < n; i++)
     ++*map_at(&m, k[i], &f);
+  tc_scan(t, (u64) n);
   double bits = 0;
   for (size_t i = 0; i < m.cap; i++)
     if (m.key[i])
@@ -66,6 +67,7 @@ static i32 count_distinct(TC* t, const u64* k, i32 n)
   int f;
   for (i32 i = 0; i < n; i++)
     map_at(&m, k[i], &f);
+  tc_scan(t, (u64) n);
   i32 d = (i32) m.n;
   tc_release(t, mark);
   return d;
@@ -378,7 +380,8 @@ static void plan_divmod(Planner* P)
       for (size_t q = 0; q < sizeof ks / sizeof ks[0] && !done; q++)
         for (int mod = 0; mod < 2 && !done; mod++) {
           int ok = 1;
-          for (i32 i = 0; i < P->n && ok; i++) {
+          i32 i = 0;
+          for (; i < P->n && ok; i++) {
             if (x[i] == NA || y[i] == NA) {
               ok = x[i] == y[i];
               continue;
@@ -386,6 +389,7 @@ static void plan_divmod(Planner* P)
             i64 d = floor_div(y[i], ks[q]);
             ok = x[i] == (mod ? (i32) (y[i] - d * ks[q]) : (i32) d);
           }
+          tc_scan(P->t, (u64) i);
           if (ok) {
             m->state = ST_DERIVED;
             pend(P, mod ? OP_MOD : OP_DIV, j, s, ks[q], 0);
@@ -816,6 +820,8 @@ typedef struct {
 static i32* sorted_by(Planner* P, const i32* cols, int nc, i32 tcol)
 {
   Eng* g = P->g;
+  if (nc > W_MAXE)
+    tc_fail(P->t);
   SortKey sk;
   memset(&sk, 0, sizeof sk);
   for (int j = 0; j < nc; j++)
@@ -825,8 +831,10 @@ static i32* sorted_by(Planner* P, const i32* cols, int nc, i32 tcol)
   i32* order = (i32*) tc_array(P->t, (size_t) P->n + 1, sizeof(i32));
   for (i32 i = 0; i < P->n; i++)
     order[i] = i;
-  if (sk.nk)
+  if (sk.nk) {
     sort_rows(P->t, order, P->n, &sk);
+    tc_scan(P->t, (u64) P->n * (u64) (ilog2((u32) P->n) + 1));
+  }
   return order;
 }
 // bits for a column whose rows are told from the row before in their group
@@ -834,10 +842,7 @@ static double delta_cost(Planner* P, i32 c, const i32* order, const u8* newg, u6
 {
   i32 n = P->n;
   const i32* x = P->g->S[c];
-  double marg, cc;
-  for (i32 i = 0; i < n; i++)
-    k[i] = (u64) (u32) x[i];
-  marg = h0_bits(P->t, k, n);
+  double cc;
   i32 nfirst = 0;
   if (P->meta[c].label) {
     for (i32 i = 0; i < n; i++) {
@@ -858,7 +863,6 @@ static double delta_cost(Planner* P, i32 c, const i32* order, const u8* newg, u6
         k[nfirst++] = (u64) (u32) x[order[i]];
     cc += h0_bits(P->t, k, nfirst);
   }
-  (void) marg;
   return cc;
 }
 static double marginal_cost(Planner* P, i32 c, u64* k)

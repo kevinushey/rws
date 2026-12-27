@@ -167,10 +167,12 @@ static void put(coder* c, uint8_t byte)
     return;
   }
 
-  if (c->size == c->capacity)
-    c->full = true;
-  else
+  /* a zero that does not fit is one that finish() leaves off, unless
+     something follows it */
+  if (c->size < c->capacity)
     c->out[c->size++] = byte;
+  else if (byte != 0)
+    c->full = true;
 }
 
 static void shift_low(coder* c)

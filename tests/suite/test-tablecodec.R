@@ -339,6 +339,13 @@ test_that("bytes that the coder did not write are refused or read as another tab
   expect_true(all(outcomes %in% c("refused", "read")))
   expect_gt(sum(outcomes == "refused"), 30L)
 
+  # the first byte is one that every coder writes as zero, and nothing
+  # that is decoded depends on it
+  changed <- bytes
+  expect_identical(changed[[coded[[1L]]]], as.raw(0L))
+  changed[[coded[[1L]]]] <- as.raw(1L)
+  expect_identical(outcome(changed), "refused")
+
   # nothing but zeros, and nothing but ones
   for (fill in as.raw(c(0L, 255L))) {
     changed <- bytes

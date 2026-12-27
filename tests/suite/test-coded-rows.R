@@ -42,6 +42,13 @@ take <- function(d, keep) {
   sub
 }
 
+# A table of the columns 'numbers' and the one of 'sites' that 'site' has
+# for each row, and the numbers of the rows of the first site: which rows
+# those are, only the character column says.
+site_tables <- function(numbers, site, sites) {
+  list(cbind(numbers, site = sites[site], stringsAsFactors = FALSE), take(numbers, site == 1L))
+}
+
 # 'n' of 'values', in no order.
 sampled <- function(values, n) {
   values[sample.int(length(values), n, TRUE)]
@@ -209,6 +216,41 @@ test_that("a reader keeps what a coded selection is told apart by", {
   expect_true(has_feature(sizes$coded, "string_rows"))
   expect_lt(length(sizes$coded), length(sizes$plain) - 3000)
   expect_true(same_values(rws_unserialize(sizes$coded), input))
+})
+
+test_that("a selection follows no character column whose strings another encoding has fewer of", {
+  scope_coded_rows_test()
+  set.seed(710)
+  n <- 30000L
+  site <- sample.int(4L, n, TRUE)
+  numbers <- data.frame(id = sample.int(n), x = rnorm(n))
+  marked <- "caf\xc3\xa9"
+  Encoding(marked) <- "UTF-8"
+
+  input <- site_tables(numbers, site, c(marked, "b", "c", "d"))
+  bytes <- rws_serialize(input, "experimental")
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_true(same_values(rws_unserialize(bytes), input))
+
+  # a string without a mark is translated where another encoding reads
+  # it, and can come out as a string that the column has too
+  input <- site_tables(numbers, site, c("caf\xc3\xa9", "b", "c", "d"))
+  bytes <- rws_serialize(input, "experimental")
+  expect_false(has_feature(bytes, "string_rows"))
+  expect_true(same_values(rws_unserialize(bytes), input))
+
+  # as it does here: the first two sites are one string once they are read
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
+  initial <- Sys.getlocale("LC_CTYPE")
+  on.exit(Sys.setlocale("LC_CTYPE", initial), add = TRUE)
+  skip_if_not(set_latin1_locale())
+  input <- site_tables(numbers, site, c("caf\xe9", marked, "c", "d"))
+  bytes <- rws_serialize(input, "experimental")
+
+  Sys.setlocale("LC_CTYPE", initial)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1L]]$site == marked, site <= 2L)
+  expect_true(same_values(out[[2L]], input[[2L]]))
 })
 
 test_that("rows that are repeated or out of order keep their index", {

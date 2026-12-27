@@ -255,6 +255,12 @@ length_calls <- function(x) {
   altrep_data2(x)[[1L]]
 }
 
+# An ALTREP character vector of the strings 'x' that counts the calls of its
+# Length method in the same way.
+counting_strings <- function(x) {
+  .Call(native_routines()$counting_strings, x)
+}
+
 # An ALTREP vector of the integers in 'x', of class "hexmode" and with names,
 # and with the S4 bit if 's4' says so. R's serialization writes the strings
 # that format() makes of it, which are in base 16 only if format() finds that

@@ -211,6 +211,48 @@ static i64 column_value(const Eng* g, i32 j, i32 v)
  * of labels look at no more than CHOICE_MAX_STEPS labels in all, and the
  * order of the rows moves a row past no more than 64 others on average.
  */
+static bool decode_in(
+  TC* arena,
+  const uint8_t* bytes,
+  size_t size,
+  rws_tc_column* columns,
+  const rws_tc_column* expected,
+  size_t ncol,
+  size_t nrow
+)
+{
+  /* The arena is the caller's, which frees what it holds after a jump back
+     to here: one of this function's own, changed since setjmp(), would
+     have no value to go by then. */
+  if (setjmp(arena->jb))
+    return false;
+  tc_init_tables();
+
+  Eng g;
+  engine_init(&g, arena, ncol, nrow);
+  rc_dec_init(&g.rc, arena, bytes, size);
+  io_plan(&g);
+  for (i32 k = 0; k < g.nop; k++)
+    run_op(&g, &g.op[k]);
+  if (g.rc.pos != g.rc.len)
+    tc_fail(arena);
+
+  for (i32 j = 0; j < g.ncol; j++) {
+    if (!g.def[j])
+      tc_fail(arena);
+
+    const i32* d = g.D[j];
+    for (i32 i = 0; i < g.n; i++) {
+      i64 value = column_value(&g, j, d[g.outrow ? g.outrow[i] : i]);
+      if (expected == NULL)
+        columns[j].values[i] = value;
+      else if (expected[j].values[i] != value)
+        tc_fail(arena);
+    }
+  }
+  return true;
+}
+
 static bool decode_table(
   const rws_tc_host* host,
   const uint8_t* bytes,
@@ -227,34 +269,82 @@ static bool decode_table(
   TC arena;
   arena_init(&arena, host);
   arena.work_limit = decode_work_limit(ncol, nrow);
-  if (setjmp(arena.jb)) {
-    tc_done(&arena);
+  bool decoded = decode_in(&arena, bytes, size, columns, expected, ncol, nrow);
+  tc_done(&arena);
+  return decoded;
+}
+
+/* As decode_in() has it, the arena is the caller's. */
+static bool encode_in(
+  TC* arena,
+  const rws_tc_host* host,
+  const rws_tc_column* columns,
+  size_t ncol,
+  size_t nrow,
+  rws_tc_output* out
+)
+{
+  if (setjmp(arena->jb))
     return false;
-  }
   tc_init_tables();
 
   Eng g;
-  engine_init(&g, &arena, ncol, nrow);
-  rc_dec_init(&g.rc, &arena, bytes, size);
+  engine_init(&g, arena, ncol, nrow);
+  g.nic = (i32) ncol;
+  fit_columns(&g, columns);
+
+  Planner P;
+  memset(&P, 0, sizeof P);
+  P.g = &g;
+  P.t = arena;
+  P.n = g.n;
+  P.meta = (Meta*) tc_array(arena, (size_t) g.maxic, sizeof(Meta));
+  P.avail = (u8*) tc_array(arena, (size_t) g.maxic, 1);
+  P.pend = (Op*) tc_array(arena, (size_t) g.maxic * 2, sizeof(Op));
+  P.dep = (u8*) tc_array(arena, (size_t) g.maxic * g.maxic, 1);
+  P.mins = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
+  P.cs_b = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
+  P.cs_r = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
+  for (i32 j = 0; j < g.ncol; j++) {
+    P.meta[j].origin = j;
+    P.meta[j].mask = P.meta[j].active = -1;
+    P.meta[j].label = columns[j].labels > 0;
+  }
+  rc_enc_init(&g.rc, arena);
+  g.rc.enc = 2;
+  plan_table(&P);
+
+  /* Encode as a reader will decode: from nothing but the plan. */
+  for (i32 c = 0; c < g.maxic; c++) {
+    g.D[c] = NULL;
+    g.def[c] = 0;
+  }
+  for (int k = 0; k < MAXTRAV; k++)
+    g.trav[k] = NULL;
+  g.outrow = NULL;
+  g.choice_steps = 0;
+  rc_enc_init(&g.rc, arena);
   io_plan(&g);
   for (i32 k = 0; k < g.nop; k++)
     run_op(&g, &g.op[k]);
+  rc_enc_flush(&g.rc);
 
+  /* What was decoded along the way has to be the table, or it is not written. */
   for (i32 j = 0; j < g.ncol; j++) {
-    if (!g.def[j])
-      tc_fail(&arena);
-
-    const i32* d = g.D[j];
-    for (i32 i = 0; i < g.n; i++) {
-      i64 value = column_value(&g, j, d[g.outrow ? g.outrow[i] : i]);
-      if (expected == NULL)
-        columns[j].values[i] = value;
-      else if (expected[j].values[i] != value)
-        tc_fail(&arena);
-    }
+    if (!g.def[j] || memcmp(g.D[j], g.S[j], (size_t) g.n * sizeof(i32)) != 0)
+      tc_fail(arena);
   }
-  tc_done(&arena);
-  return true;
+  for (i32 i = 0; i < g.n; i++)
+    if ((g.outrow ? g.origpos[g.outrow[i]] : g.origpos[i]) != i)
+      tc_fail(arena);
+
+  out->size = 0;
+  bool written = rws_tc_reserve(host, out, g.rc.len);
+  if (written) {
+    memcpy(out->bytes, g.rc.buf, g.rc.len);
+    out->size = g.rc.len;
+  }
+  return written;
 }
 
 bool rws_tc_encode(
@@ -271,68 +361,7 @@ bool rws_tc_encode(
   TC arena;
   arena_init(&arena, host);
   arena.work_limit = plan_work_limit(ncol, nrow);
-  if (setjmp(arena.jb)) {
-    tc_done(&arena);
-    return false;
-  }
-  tc_init_tables();
-
-  Eng g;
-  engine_init(&g, &arena, ncol, nrow);
-  g.nic = (i32) ncol;
-  fit_columns(&g, columns);
-
-  Planner P;
-  memset(&P, 0, sizeof P);
-  P.g = &g;
-  P.t = &arena;
-  P.n = g.n;
-  P.meta = (Meta*) tc_array(&arena, (size_t) g.maxic, sizeof(Meta));
-  P.avail = (u8*) tc_array(&arena, (size_t) g.maxic, 1);
-  P.pend = (Op*) tc_array(&arena, (size_t) g.maxic * 2, sizeof(Op));
-  P.dep = (u8*) tc_array(&arena, (size_t) g.maxic * g.maxic, 1);
-  P.mins = (i32*) tc_array(&arena, ncol + 1, sizeof(i32));
-  P.cs_b = (i32*) tc_array(&arena, ncol + 1, sizeof(i32));
-  P.cs_r = (i32*) tc_array(&arena, ncol + 1, sizeof(i32));
-  for (i32 j = 0; j < g.ncol; j++) {
-    P.meta[j].origin = j;
-    P.meta[j].mask = P.meta[j].active = -1;
-    P.meta[j].label = columns[j].labels > 0;
-  }
-  rc_enc_init(&g.rc, &arena);
-  g.rc.enc = 2;
-  plan_table(&P);
-
-  /* Encode as a reader will decode: from nothing but the plan. */
-  for (i32 c = 0; c < g.maxic; c++) {
-    g.D[c] = NULL;
-    g.def[c] = 0;
-  }
-  for (int k = 0; k < MAXTRAV; k++)
-    g.trav[k] = NULL;
-  g.outrow = NULL;
-  g.choice_steps = 0;
-  rc_enc_init(&g.rc, &arena);
-  io_plan(&g);
-  for (i32 k = 0; k < g.nop; k++)
-    run_op(&g, &g.op[k]);
-  rc_enc_flush(&g.rc);
-
-  /* What was decoded along the way has to be the table, or it is not written. */
-  for (i32 j = 0; j < g.ncol; j++) {
-    if (!g.def[j] || memcmp(g.D[j], g.S[j], (size_t) g.n * sizeof(i32)) != 0)
-      tc_fail(&arena);
-  }
-  for (i32 i = 0; i < g.n; i++)
-    if ((g.outrow ? g.origpos[g.outrow[i]] : g.origpos[i]) != i)
-      tc_fail(&arena);
-
-  out->size = 0;
-  bool written = rws_tc_reserve(host, out, g.rc.len);
-  if (written) {
-    memcpy(out->bytes, g.rc.buf, g.rc.len);
-    out->size = g.rc.len;
-  }
+  bool written = encode_in(&arena, host, columns, ncol, nrow, out);
   tc_done(&arena);
 
   /*

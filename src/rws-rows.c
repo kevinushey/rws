@@ -481,11 +481,34 @@ static bool has_rows(const rws_source* key, size_t rows)
 
 /* The keys that a selection can follow from the values of: the number
    columns, or the character columns. Strings are told apart as pointers,
-   as R has one of each spelling and encoding on both sides. */
+   as R has one of each spelling and encoding on both sides: see
+   strings_stay_apart() for the ones that it has not. */
 static const rws_source* value_keys(const rws_derived* h, unsigned kind, unsigned* kept)
 {
   *kept = kind == NUMBER_VALUE ? h->kept : h->strings_kept;
   return kind == NUMBER_VALUE ? h->keys : h->strings;
+}
+
+/* Whether a reader in a session with another encoding has as many
+   different strings in the character column 'key' as there are here. It
+   translates a string that has no encoding, and can get one that the
+   column has too: the rows of the two then count as one value there, and
+   as two here. */
+static bool strings_stay_apart(coding_room* room, const rws_source* key, size_t rows)
+{
+  if (!number_keys(room, key->data, key->width, rows, VALUES, false, room->values))
+    return false;
+
+  for (size_t slot = 0; slot < TABLE_SLOTS; slot++) {
+    if (!room->numbers[slot])
+      continue;
+
+    SEXP string;
+    memcpy(&string, &room->slots[slot], sizeof(string));
+    if (rws_string_may_change(string))
+      return false;
+  }
+  return true;
 }
 
 /* The number columns of 'rows' rows in which something is missing, an NA
@@ -620,7 +643,7 @@ static size_t coded_cost(rws_writer* w)
         continue;
       tries++;
       size_t cost = 1 + rws_row_bits_cost(w, room.selected, room.contexts, rows, distinct, map->limit);
-      if (cost < best) {
+      if (cost < best && (kind != STRING_VALUE || strings_stay_apart(&room, &keys[j], rows))) {
         best = cost;
         map->value = kind;
         map->value_age = keys[j].age;

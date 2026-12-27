@@ -37,6 +37,7 @@ typedef struct {
   void* self;
   u32 poll_count;
   u64 work, work_limit;
+  u64 scanned; // rows that tc_scan() has yet to count
 } TC;
 
 static void tc_fail(TC* t)
@@ -134,6 +135,20 @@ static void tc_done(TC* t)
 static inline void tc_poll(TC* t)
 {
   if (t->poll && (++t->poll_count & 0x3FF) == 0)
+    t->poll(t->self);
+}
+// Count the rows that a planner passes over without a model, sixteen to
+// a unit of tc_work(), and let the caller stop it between its passes: a
+// table of many columns has it compare each with every other.
+static void tc_scan(TC* t, u64 rows)
+{
+  t->scanned += rows;
+  if (t->scanned < 65536)
+    return;
+
+  tc_work(t, t->scanned / 16);
+  t->scanned = 0;
+  if (t->poll)
     t->poll(t->self);
 }
 // What the harness may switch and print; neither is there in a build for use.
@@ -307,9 +322,14 @@ static void rc_enc_flush(Coder* c)
   for (int i = 0; i < 5; i++)
     rc_shift_low(c);
 }
+// A decoder reads each byte that an encoder wrote and no other: one to
+// begin with, which is zero, and one for each that the encoder shifted out.
+// decode_table() has it end where the bytes do.
 static inline u8 rc_get(Coder* c)
 {
-  return c->pos < c->len ? c->buf[c->pos++] : 0;
+  if (c->pos >= c->len)
+    tc_fail(c->tc);
+  return c->buf[c->pos++];
 }
 static void rc_dec_init(Coder* c, TC* tc, const u8* buf, size_t len)
 {
@@ -318,7 +338,8 @@ static void rc_dec_init(Coder* c, TC* tc, const u8* buf, size_t len)
   c->buf = (u8*) buf;
   c->len = len;
   c->range = 0xFFFFFFFFu;
-  rc_get(c);
+  if (rc_get(c) != 0)
+    tc_fail(tc);
   for (int i = 0; i < 4; i++)
     c->code = (c->code << 8) | rc_get(c);
 }

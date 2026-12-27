@@ -154,10 +154,11 @@ static inline i32 to_i32(i64 v)
 }
 
 // ---------------------------------------------------------------- sorting rows
+// the keys of a grouping at most, and the date that a planner sorts by after them
 typedef struct {
   int nk;
-  const i32* col[6];
-  const i32* rank[6]; // optional map applied through a lookup done by the caller
+  const i32* col[W_MAXE + 1];
+  const i32* rank[W_MAXE + 1]; // optional map applied through a lookup done by the caller
 } SortKey;
 static inline int row_cmp(const SortKey* k, i32 x, i32 y)
 {
@@ -810,11 +811,11 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
   int one[1] = {1};
   int dry = c->enc == 2;
 
-  // ---- the class of each label, as side information
-  if (!s->cls) {
-    s->cls = (i32*) tc_array(t, (size_t) V, sizeof(i32));
-    tc_pin(s->cls);
-  }
+  // ---- the class of each label, as side information: a planner has
+  // them with its plan, and a reader for as long as this choice takes
+  i32* read = NULL;
+  if (!s->cls)
+    s->cls = read = (i32*) tc_array(t, (size_t) V, sizeof(i32));
   {
     int cb = 1;
     while ((1 << cb) < NC)
@@ -1133,6 +1134,8 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
     par2[(size_t) car * N2 + a2]++;
     parH[(size_t) car * NHR + hr]++;
   }
+  if (read)
+    s->cls = NULL;
   tc_release(t, mark);
 }
 

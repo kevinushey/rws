@@ -99,7 +99,7 @@ static SEXP factor_levels(SEXP x)
     return NULL;
 
   SEXP levels = rws_map_attributes(x, find_attribute, Rf_install("levels"));
-  return levels != NULL && TYPEOF(levels) == STRSXP ? levels : NULL;
+  return levels != NULL && TYPEOF(levels) == STRSXP && !ALTREP(levels) ? levels : NULL;
 }
 
 /* Whether 'x' can be a coded column of a table of 'rows' rows whose
@@ -419,11 +419,12 @@ static bool worth_planning(const rws_table_plan* plan, size_t apart)
 
 rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
 {
-  /* the rows of the table are those of its first column that is a vector */
+  /* The rows of the table are those of its first column that is a vector
+     and can be asked how long it is without running code of a package. */
   size_t rows = 0;
   for (R_xlen_t i = 0; i < n && rows == 0; i++) {
     int type = TYPEOF(items[i]);
-    if (type == LGLSXP || type == INTSXP || type == REALSXP || type == STRSXP)
+    if (!ALTREP(items[i]) && (type == LGLSXP || type == INTSXP || type == REALSXP || type == STRSXP))
       rows = (size_t) XLENGTH(items[i]);
   }
   if (rows < RWS_TABLE_MIN_ROWS || rows > RWS_TABLE_MAX_ROWS)
