@@ -480,18 +480,21 @@ test_that("a derived block that its key gives whole is a header alone", {
 })
 
 test_that("the flights tables and what is made of them load as they were saved", {
-  skip_if_not_installed("nycflights13")
   scope_experimental_test()
   e <- new.env()
-  # Planning all of the table takes minutes. Every 70th row has each month,
-  # and leaves enough rows for a table to be coded in all but the last
-  # month: 4,812 of them.
-  flights <- as.data.frame(nycflights13::flights)
-  e$flights <- flights[seq(1L, nrow(flights), by = 70L), ]
+  # Planning all of nycflights13::flights takes minutes, and the package
+  # is not everywhere. The fixture of the table coder has its first 8,000
+  # rows; 5,000 of them leave enough for a table to be coded in all but
+  # the last of their days.
+  fixture <- file.path("fixtures", "experimental", "flights.rws")
+  e$flights <- rws_unserialize(readBin(fixture, "raw", file.size(fixture)))[1:5000, ]
   e$completed <- e$flights[!is.na(e$flights$dep_delay) & !is.na(e$flights$arr_delay), ]
   e$completed$gain <- e$completed$dep_delay - e$completed$arr_delay
-  e$train <- e$completed[e$completed$month < 12, ]
-  e$test <- e$completed[e$completed$month == 12, ]
+  last <- max(e$completed$day)
+  e$train <- e$completed[e$completed$day < last, ]
+  e$test <- e$completed[e$completed$day == last, ]
+  expect_gt(nrow(e$train), 4095L)
+  expect_lt(nrow(e$test), 4096L)
   fit <- lm(arr_delay ~ dep_delay, data = e$train)
   e$predictions <- e$test
   e$predictions$simple <- predict(fit, newdata = e$test)

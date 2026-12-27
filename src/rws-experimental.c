@@ -428,6 +428,12 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
   if (n > TABLE_MAX_ELEMENTS)
     return NULL;
 
+  /* A plan can take minutes. Without the flags of an interrupt a writer
+     looks for one only between vectors (see rws_writer_look()), and the
+     polls of a planner would see none. */
+  if (!w->hold.active)
+    return NULL;
+
   /* The rows of the table are those of its first column that is a vector
      and can be asked how long it is without running code of a package. */
   size_t rows = 0;
@@ -487,7 +493,8 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
     }
     case REALSXP:
       takes = whole_doubles(REAL(x), rows, numbers);
-      column.hash = rws_hash_bytes(REAL(x), rows * sizeof(double));
+      if (takes)
+        column.hash = rws_hash_bytes(REAL(x), rows * sizeof(double));
       break;
     default:
       takes = string_codes(w, STRING_PTR_RO(x), rows, numbers, &column.strings, &column.labels);

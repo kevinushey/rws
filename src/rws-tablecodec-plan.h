@@ -2142,8 +2142,13 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   Meta* mx = &P->meta[x];
   if (!mx->label || mx->card < 256 || mx->min < 0 || mx->max >= (1 << 20) || P->gid < 0 || P->t1 < 0)
     return NULL;
+  if (trav < 0 || trav >= MAXTRAV || !g->trav[trav])
+    return NULL;
   i32 V = mx->max + 1;
   const i32* y = g->S[x];
+  // The rows as the choice is coded: a label belongs to the part of the
+  // row that has it first, and "first" is in this order, not that of the rows.
+  const i32* tr = g->trav[trav];
   size_t mark = tc_mark(t);
   u64* k = (u64*) tc_array(t, (size_t) n + 1, sizeof(u64));
   // the partition: the smallest label column that nearly every label keeps to
@@ -2160,7 +2165,8 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
     for (i32 v = 0; v < V; v++)
       first[v] = -1;
     i32 stray = 0, rows = 0;
-    for (i32 i = 0; i < n; i++) {
+    for (i32 q = 0; q < n; q++) {
+      i32 i = tr[q];
       if (y[i] == NA)
         continue;
       rows++;
@@ -2249,7 +2255,8 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
     i32* nrow = (i32*) tc_array(t, (size_t) NP, sizeof(i32));
     u8* seen = (u8*) tc_array(t, (size_t) V, 1);
     tc_scan(t, (u64) n + (u64) NP);
-    for (i32 i = 0; i < n; i++)
+    for (i32 q = 0; q < n; q++) {
+      i32 i = tr[q];
       if (y[i] != NA) {
         nrow[g->S[part][i]]++;
         if (!seen[y[i]]) {
@@ -2257,6 +2264,7 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
           nlab[g->S[part][i]]++;
         }
       }
+    }
     for (i32 p = 0; p < NP; p++)
       work += (double) nlab[p] * nrow[p];
     // what the model itself refuses, with the most classes there can be; and the choices of a table share their steps
@@ -2313,13 +2321,15 @@ static ChoiceSpec* plan_choice(Planner* P, i32 x, i32 active, i32 trav)
   tc_scan(t, (u64) V + (u64) n);
   for (i32 v = 0; v < V; v++)
     pc[v] = -1;
-  for (i32 i = 0; i < n; i++)
+  for (i32 q = 0; q < n; q++) {
+    i32 i = tr[q];
     if (y[i] != NA) {
       cnt[(size_t) y[i] * N1 + g->S[a1][i]]++;
       tot[y[i]]++;
       if (pc[y[i]] < 0)
         pc[y[i]] = g->S[part][i];
     }
+  }
   i32 next = 1;
   i32* lab = (i32*) tc_array(t, (size_t) V, sizeof(i32));
   i32* asg = (i32*) tc_array(t, (size_t) V, sizeof(i32));
@@ -3047,7 +3057,10 @@ static void plan_table(Planner* P)
       // the second key of the order is a sum: its first term is the time of day, and this is what was added
       if (P->t3 < 0 && n1 > 1)
         P->t3 = P->cs_b[later[q]];
-      if (P->cs_r[later[q]] >= 0)
+      // The rest is coded where the sum is missing, which takes the sum's
+      // first term: one that the order does not have yet leaves the rest
+      // to the columns that follow.
+      if (P->cs_r[later[q]] >= 0 && can_code(P, P->cs_r[later[q]]))
         emit_code(P, P->cs_r[later[q]], "rest");
     }
     int all = 1;

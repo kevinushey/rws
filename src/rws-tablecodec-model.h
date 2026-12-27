@@ -1256,6 +1256,8 @@ static void code_perm(Eng* g, const PermSpec* s)
       steps += len - at + 1;
       if (steps > PERM_MAX_STEPS(n))
         tc_fail(t);
+      // a row that passed many is not to wait for a thousand like it
+      tc_poll_rows(t, (u32) (len - at) / 16);
       memmove(list + at + 1, list + at, (size_t) (len - at) * sizeof(i32));
       list[at] = r;
       len++;

@@ -298,13 +298,6 @@ test_that("a table that would take too long to plan is written without the coder
   expect_true(same_values(rws_unserialize(bytes), d))
 })
 
-test_that("the first flights of nycflights13 come back", {
-  skip_if_not_installed("nycflights13")
-  scope_table_test()
-  d <- as.data.frame(nycflights13::flights)[1:8000, ]
-  expect_true(coded_and_back(d))
-})
-
 # The file was written once, on one platform: see
 # tools/write-tablecodec-fixture.R. A reader on any other has to make the
 # same table of it, which is what the integers-only models are for.
@@ -321,6 +314,11 @@ test_that("a table coded elsewhere is read the same here", {
   expect_identical(unname(vapply(d, typeof, "")), expected$type)
   expect_identical(unname(vapply(d, length, 0L)), expected$rows)
   expect_identical(unname(vapply(d, column_checksum, 0)), as.numeric(expected$checksum))
+
+  # and a writer here codes the table again: the first 8,000 flights of
+  # nycflights13, wherever that package is not installed
+  scope_table_test()
+  expect_true(coded_and_back(d))
 })
 
 test_that("the checksum of the fixture tells a missing value from a number, and values by their places", {
@@ -454,6 +452,31 @@ test_that("a time that is a sum comes back when what was added follows from anot
     stringsAsFactors = FALSE
   )
   expect_true(coded_and_back(d))
+
+  # Without that column the delay is one of its own. What is coded where
+  # the sum is missing then waits for the planned time, which the order
+  # of the rows does not bring with it.
+  expect_true(coded_and_back(d[c("day", "planned", "actual", "delay", "label")]))
+})
+
+test_that("a table is not planned where a writer could not see an interrupt during the plan", {
+  scope_table_test()
+  set.seed(93)
+  d <- data.frame(
+    group = rows_of(letters[1:6]),
+    count = rows_of(1:300),
+    stringsAsFactors = FALSE
+  )
+  expect_true(coded_and_back(d))
+
+  # Without R's flags a writer looks for an interrupt between vectors, as
+  # R does, and a plan can take minutes.
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_hide_internals, flags)
+  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
+  bytes <- rws_serialize(d, "experimental")
+  expect_false(has_feature(bytes, "tables"))
+  expect_true(same_values(rws_unserialize(bytes), d))
 })
 
 test_that("a table of days comes back when its date is also seven times a column and a little", {

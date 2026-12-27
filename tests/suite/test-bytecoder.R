@@ -48,6 +48,17 @@ test_that("a model takes in each history once, only when asked", {
 
   flags <- ifelse(blocks$method %% 16L %in% 7:9, bitwAnd(blocks$method, 240L), 0L)
   expect_identical(flags[flags != 0L], c(64L, 16L, 128L))
+
+  # Each history changes what the model makes of the blocks after it: a
+  # reader that is not told to take one in reads something else. Were a
+  # history nothing to learn from, both sides would agree without it.
+  expect_true(modelled(blocks)[[nrow(blocks)]])
+  for (i in which(flags != 0L)) {
+    at <- length(file_header(bytes)) + sum(blocks$written[seq_len(i - 1L)]) + length(varints(blocks$size[i])) + 1L
+    untold <- replace(bytes, at, as.raw(blocks$method[i] %% 16L))
+    expect_false(identical(read_changed(untold), x))
+  }
+
   i <- which(flags == 128L)[[1L]]
   at <- length(file_header(bytes)) + sum(blocks$written[seq_len(i - 1L)]) + length(varints(blocks$size[i])) + 1L
   bytes[[at]] <- as.raw(blocks$method[i] + 64L)
