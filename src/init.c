@@ -797,6 +797,19 @@ static SEXP r_rws_compact_trials(SEXP object)
   return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
 }
 
+/* The tables that experimental mode codes of 'object', and the columns
+   that are written as their places in one. */
+static SEXP r_rws_table_trials(SEXP object)
+{
+  rws_diagnostics stats = { 0 };
+  collect_diagnostics(object, RWS_EXPERIMENTAL, &stats);
+  const diagnostic trials[] = {
+    { "tables", stats.values[RWS_STAT_tables] },
+    { "table_columns", stats.values[RWS_STAT_table_columns] }
+  };
+  return named_diagnostics(trials, sizeof(trials) / sizeof(trials[0]));
+}
+
 static SEXP r_rws_diagnostics(SEXP object)
 {
   rws_diagnostics stats = { 0 };
@@ -1142,6 +1155,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_unbind_cell", (DL_FUNC) &r_rws_unbind_cell, 2 },
   { "r_rws_without_environment", (DL_FUNC) &r_rws_without_environment, 2 },
   { "r_rws_diagnostics", (DL_FUNC) &r_rws_diagnostics, 1 },
+  { "r_rws_table_trials", (DL_FUNC) &r_rws_table_trials, 1 },
   { "r_rws_compact_trials", (DL_FUNC) &r_rws_compact_trials, 1 },
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_replayed", (DL_FUNC) &r_rws_replayed, 3 },

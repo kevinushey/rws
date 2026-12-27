@@ -3581,6 +3581,9 @@ static size_t literal_cost(rws_writer* w, const rws_literal* l, bool follows)
   /* the bytes, where the plan's size is what it had to come under */
   if (layout == RWS_LAYOUT_CONTEXT)
     size -= rws_planned_context_margin(w);
+  /* a mask won against that size: the column takes what the mask does */
+  if (layout == RWS_LAYOUT_MASK)
+    size = rws_planned_mask_cost(w);
   if (follows && (layout == RWS_LAYOUT_LITERAL || layout == RWS_LAYOUT_CONTEXT))
     rws_keep_planned_mask(w);
   rws_forget_measured(w);

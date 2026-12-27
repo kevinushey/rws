@@ -547,6 +547,8 @@ rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n)
 
 void rws_write_table(rws_writer* w, rws_table_plan* plan)
 {
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_tables]++;
   w->versions |= RWS_VERSION_TABLES;
   rws_put_varint(w, RWS_TABLE_MARKER);
   rws_put_varint(w, plan->rows);
@@ -595,6 +597,8 @@ rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t s
         (strings || rws_hash_bytes(DATAPTR_RO(vector), size) != column->hash))
       return NULL;
 
+    if (w->stats != NULL)
+      w->stats->values[RWS_STAT_table_columns]++;
     column->taken = true;
     *index = j;
     return column;

@@ -12,6 +12,10 @@ same_values <- function(x, y) {
   identical(x, y, num.eq = FALSE, single.NA = FALSE, attrib.as.set = FALSE)
 }
 
+# How many tables of 'x' experimental mode codes, and how many columns it
+# writes as their places in one.
+table_trials <- function(x) .Call(rws:::r_rws_table_trials, x)
+
 # A table of 'n' rows with a column of every kind that is coded with the
 # others, and of the kinds that are left to the encodings of compact mode.
 experimental_table <- function(n) {
@@ -158,6 +162,13 @@ test_that("experimental mode plans no table and models no bytes where a writer c
   expect_true(same_values(rws_unserialize(bytes), x))
 })
 
+# A table of two columns of whole numbers that are named after 'name'.
+nested_table <- function(rows, name) {
+  d <- data.frame(sample.int(rows), sample.int(100L, rows, TRUE))
+  names(d) <- paste0(name, c("_id", "_key"))
+  d
+}
+
 test_that("tables inside tables are coded each by itself", {
   scope_experimental_test(RWS_TABLES = "1")
   set.seed(62)
@@ -174,6 +185,47 @@ test_that("tables inside tables are coded each by itself", {
   out <- rws_unserialize(bytes)
   expect_true(same_object(out$cell[[1L]], out$cell[[2L]]))
   expect_true(same_values(out, outer))
+
+  # Three tables of columns that are all coded: the one that is a column,
+  # the one in a cell, which is written once, and the outer one, whose
+  # last column comes after both and is still its own. Each has names of
+  # its own: columns of one name can be rows of an earlier table, and a
+  # table that is written as those is not planned.
+  outer <- nested_table(n, "outer")
+  expect_identical(table_trials(outer), c(tables = 1, table_columns = 2))
+  outer$inner <- nested_table(n, "inner")
+  expect_identical(table_trials(outer), c(tables = 2, table_columns = 4))
+  outer$cell <- vector("list", n)
+  outer$cell[[1L]] <- nested_table(4096L, "cell")
+  outer$cell[[2L]] <- outer$cell[[1L]]
+  expect_identical(table_trials(outer), c(tables = 3, table_columns = 6))
+  outer$after <- sample.int(7L, n, TRUE)
+  expect_identical(table_trials(outer), c(tables = 3, table_columns = 7))
+  expect_true(same_values(rws_unserialize(rws_serialize(outer, "experimental")), outer))
+})
+
+test_that("a table that takes more coded than its columns do apart is written as they are", {
+  scope_experimental_test(RWS_BYTE_MODEL = "0")
+  set.seed(64)
+  # whole numbers far apart, in no order: coded, they are their ranks and
+  # a dictionary of what the ranks stand for
+  d <- data.frame(x = sample(cumsum(sample.int(2^30, 5000L, TRUE) + 0)))
+
+  Sys.setenv(RWS_TABLES = "0")
+  apart <- rws_serialize(d, "experimental")
+  Sys.setenv(RWS_TABLES = "1")
+  forced <- rws_serialize(d, "experimental")
+  expect_true(has_feature(forced, "tables"))
+  expect_gt(length(forced), length(apart))
+  expect_identical(table_trials(d), c(tables = 1, table_columns = 1))
+
+  # The column takes enough apart for a plan to be worth making, so it is
+  # the plan, once made, that loses.
+  expect_gt(length(apart), 4 * 4096)
+  Sys.unsetenv("RWS_TABLES")
+  expect_identical(rws_serialize(d, "experimental"), apart)
+  expect_identical(table_trials(d), c(tables = 0, table_columns = 0))
+  expect_true(same_values(rws_unserialize(apart), d))
 })
 
 test_that("planning a table asks no ALTREP vector of a package how long it is", {

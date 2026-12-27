@@ -32,7 +32,8 @@ typedef struct {
   i32* mins; // per table column: its minutes of the day, or -1
   i32 dn, wd, date_m, date_d, date_y;
   i32 gid, ngroup;
-  i32* cs_b; // per table column derived as a clock sum: the addend
+  i32* cs_a; // per table column derived as a clock sum: the first term
+  i32* cs_b; // the addend
   i32* cs_r; // and what is coded where the sum is missing
   i32 cur_trav, ntrav;
   i32 t1, t2; // columns that tell the time of a row, coarse and fine
@@ -422,7 +423,7 @@ static void plan_clocksum(Planner* P)
   Eng* g = P->g;
   i32 n = P->n;
   for (i32 c = 0; c < g->ncol; c++) {
-    P->cs_b[c] = P->cs_r[c] = -1;
+    P->cs_a[c] = P->cs_b[c] = P->cs_r[c] = -1;
     i32 mc = P->mins[c];
     if (mc < 0 || P->meta[mc].state != ST_FREE)
       continue;
@@ -454,6 +455,7 @@ static void plan_clocksum(Planner* P)
           continue;
         done = 1;
         P->meta[mc].state = ST_DERIVED;
+        P->cs_a[c] = ma;
         P->cs_b[c] = b;
         set_dep(P, mc, ma);
         set_dep(P, mc, b);
@@ -3029,12 +3031,9 @@ static void plan_table(Planner* P)
         keys1[n1++] = rep;
         keys2[n2++] = rep;
       } else if (P->cs_b[c] >= 0) {
-        // a sum: its first term stands in until the second is there
-        for (i32 q = 0; q < P->npend; q++)
-          if (P->pend[q].kind == OP_ADDMOD && (P->pend[q].a[0] == rep || P->cs_r[c] >= 0) && P->avail[P->pend[q].a[1]]) {
-            keys1[n1++] = P->pend[q].a[1];
-            break;
-          }
+        // a sum: its own first term stands in until the second is there
+        if (P->avail[P->cs_a[c]])
+          keys1[n1++] = P->cs_a[c];
         keys2[n2++] = rep;
         later[nlater++] = c;
       }

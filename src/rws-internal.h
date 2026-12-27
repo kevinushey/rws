@@ -341,7 +341,9 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
-  X(rle_blocks)
+  X(rle_blocks) \
+  X(tables) \
+  X(table_columns)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -2007,6 +2009,9 @@ void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t ro
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* What the mask that rws_plan_mask() just chose takes: its dense blocks,
+   the marker and the slot. */
+size_t rws_planned_mask_cost(const rws_writer* w);
 /* The reader keeps a new mask of every literal, in blocks or coded. Call
    this for one that is written, and not for a plan that is dropped. */
 void rws_keep_planned_mask(rws_writer* w);

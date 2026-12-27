@@ -190,6 +190,11 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
   }
 }
 
+/* The byte model takes in or decodes under half a megabyte a second: a
+   block of its bytes counts towards the next look for an interrupt as so
+   many of another codec's, which is one look for each full block. */
+#define MODEL_WORK (RWS_INTERRUPT_BYTES / RWS_BLOCK_SIZE)
+
 /* A block of the byte model's that went out as it would have without the
    model: one block of the same bytes, of another codec and without a
    filter, which the model takes in once it is decoded. That block is one
@@ -204,6 +209,7 @@ static void read_learned_block(rws_reader* r, const rws_block* b, uint8_t* dest)
 
   rws_read_block_data(r, &inner, dest);
   rws_bc_learn(rws_reader_byte_model(r), RWS_BC_TEXT, dest, b->size);
+  r->unpolled += b->size * MODEL_WORK;
 }
 
 /* Decode the data of the block whose header was just read into 'dest'. */
@@ -221,6 +227,8 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 
   r->unpolled += b->size;
+  if (b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_MODEL)
+    r->unpolled += b->size * MODEL_WORK;
 
   /* a filter is undone from the work area */
   uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;

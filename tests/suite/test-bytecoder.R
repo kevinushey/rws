@@ -70,6 +70,53 @@ test_that("a model takes in each history once, only when asked", {
   expect_identical(rws_unserialize(bytes), together)
 })
 
+test_that("a read of text that the model coded can be stopped", {
+  scope_byte_model_test()
+  set.seed(7)
+  n <- 80000L
+  workspace <- new.env(parent = emptyenv())
+  workspace$x <- sprintf("id%07d-%s%s", sample.int(n), sample(letters, n, TRUE), sample(LETTERS, n, TRUE))
+
+  file <- tempfile(fileext = ".rws")
+  on.exit(
+    {
+      setTimeLimit()
+      unlink(file)
+    },
+    add = TRUE
+  )
+
+  # A megabyte, which the model takes seconds to decode: far less than
+  # goes by between two looks for an interrupt where a byte counts as
+  # one, so a block of the model's counts for more.
+  rws_save(file, workspace, compress = "experimental")
+  blocks <- written_blocks(readBin(file, "raw", file.size(file)))
+  expect_gt(sum(modelled(blocks)), 2L)
+  expect_lt(sum(blocks$size), 2^21)
+
+  # R does not look at the clock each time it is asked to look for an
+  # interrupt: see "a read that ends in strings that repeat can be
+  # stopped" in test-compression.R. Without a look, no read is stopped.
+  stopped <- FALSE
+  for (attempt in 1:10) {
+    target <- new.env(parent = emptyenv())
+    try(
+      {
+        setTimeLimit(elapsed = 0.01, transient = TRUE)
+        rws_load(file, target)
+        setTimeLimit()
+      },
+      silent = TRUE
+    )
+    setTimeLimit()
+
+    stopped <- length(ls(target)) == 0L
+    if (stopped)
+      break
+  }
+  expect_true(stopped)
+})
+
 test_that("a recorded plot can be replayed after experimental compression", {
   scope_byte_model_test()
   grDevices::pdf(NULL)

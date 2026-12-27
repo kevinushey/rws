@@ -315,6 +315,7 @@ static bool encode_in(
   P.pend = (Op*) tc_array(arena, (size_t) g.maxic * 2, sizeof(Op));
   P.dep = (u8*) tc_array(arena, (size_t) g.maxic * g.maxic, 1);
   P.mins = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
+  P.cs_a = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
   P.cs_b = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
   P.cs_r = (i32*) tc_array(arena, ncol + 1, sizeof(i32));
   for (i32 j = 0; j < g.ncol; j++) {
