@@ -318,6 +318,35 @@ test_that("a reader takes coded tables and modelled blocks only where the header
   expect_identical(class(tryCatch(rws_unserialize(unmarked), error = identity))[1:2], c("rws_corrupt_error", "rws_error"))
 })
 
+test_that("a derived block that its key gives whole is a header alone", {
+  scope_experimental_test(RWS_TABLES = "0")
+  set.seed(63)
+  n <- 40000L
+  d <- data.frame(a = sample.int(1000000L, n), b = sample.int(1000000L, n))
+  d$difference <- d$a - d$b
+  d$scaled <- as.numeric(d$a) * 2.5 + 1
+
+  bytes <- rws_serialize(d, "experimental")
+  expect_identical(rws_unserialize(bytes), d)
+  expect_true(has_feature(bytes, "byte_model"))
+
+  # a size, a method, the size of the header and the header: 8 bytes for
+  # the difference, and 20 more for the segment of the line
+  blocks <- written_blocks(bytes)
+  derived <- blocks[blocks$filter == "column", ]
+  expect_identical(derived$written, c(13, 33, 33))
+  expect_lt(length(bytes), length(rws_serialize(d, "compact")))
+
+  unmarked <- redigest(set_features(bytes, "byte_model", value = FALSE))
+  expect_identical(class(tryCatch(rws_unserialize(unmarked), error = identity))[1:2], c("rws_corrupt_error", "rws_error"))
+
+  # without the model the blocks keep their frames, as in compact mode
+  Sys.setenv(RWS_BYTE_MODEL = "0")
+  plain <- rws_serialize(d, "experimental")
+  expect_false(has_feature(plain, "byte_model"))
+  expect_identical(plain, rws_serialize(d, "compact"))
+})
+
 test_that("the flights tables and what is made of them load as they were saved", {
   skip_if_not_installed("nycflights13")
   scope_experimental_test()

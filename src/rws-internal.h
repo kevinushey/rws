@@ -2560,6 +2560,7 @@ size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigne
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
+bool rws_derived_bare(const uint8_t* coded, size_t size);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);

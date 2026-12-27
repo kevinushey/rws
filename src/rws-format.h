@@ -298,7 +298,9 @@ typedef struct rws_header {
    the source: see rws-rows.c. */
 #define RWS_VERSION_TABLES RWS_FEATURE(62)
 /* Blocks coded by a model that lasts from one to the next:
-   RWS_CODEC_MODEL, RWS_CODEC_LEARNED and RWS_CODEC_LEARNED_BLOCK. */
+   RWS_CODEC_MODEL, RWS_CODEC_LEARNED and RWS_CODEC_LEARNED_BLOCK. Also
+   derived blocks that are a header alone, for want of a bit of their
+   own: one whose key gives every element. */
 #define RWS_VERSION_BYTE_MODEL RWS_FEATURE(63)
 
 #define RWS_BLOCK_VERSIONS ( \
