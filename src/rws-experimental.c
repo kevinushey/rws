@@ -577,6 +577,11 @@ void rws_end_table_plan(rws_writer* w, rws_table_plan* plan)
   free_plan(w, plan, NULL);
 }
 
+/* A column that is not taken leaves its codes in the table, where no
+   reader looks for them: one that code changed after the table was
+   planned, and one whose class has a wrapper by now that it had not then,
+   which never comes here. The table is in the file before any such code
+   runs, so the file is larger by those codes and right. */
 rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t size, unsigned* index)
 {
   rws_table_plan* plan = w->coded;

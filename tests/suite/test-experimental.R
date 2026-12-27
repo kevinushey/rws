@@ -290,6 +290,49 @@ test_that("a column that changes after its table was planned is written as it is
   expect_identical(out$kept, d$kept)
 })
 
+test_that("a column whose class gets a wrapper after its table was planned is left to the wrapper", {
+  scope_experimental_test(RWS_TABLES = "1", RWS_BYTE_MODEL = "0")
+  old <- options(rws = NULL)
+  on.exit(options(old), add = TRUE)
+  set.seed(95)
+  n <- 6000L
+  d <- list(
+    first = structure(sample.int(50L, n, TRUE), class = "experimental_test_first"),
+    second = structure(sample.int(900L, n, TRUE), class = "experimental_test_second"),
+    third = sample.int(7L, n, TRUE)
+  )
+  d <- structure(d, class = "data.frame", row.names = c(NA, -n))
+
+  # The wrapper of the first column registers one for the class of the
+  # second, which the plan has coded by then.
+  ran <- character()
+  set_wrapper(
+    "experimental_test_first",
+    function(x) {
+      ran <<- c(ran, "first")
+      set_wrapper(
+        "experimental_test_second",
+        function(x) {
+          ran <<- c(ran, "second")
+          list(values = rev(unclass(x)))
+        },
+        function(x) structure(rev(x$values), class = "experimental_test_second")
+      )
+      list(values = unclass(x))
+    },
+    function(x) structure(x$values, class = "experimental_test_first")
+  )
+  bytes <- rws_serialize(d, "experimental")
+  expect_true(has_feature(bytes, "tables"))
+  expect_identical(ran, c("first", "second"))
+  expect_identical(rws_unserialize(bytes), d)
+
+  # the codes of the second column stay in the table, and only the third
+  # is written as its place there
+  set_wrapper("experimental_test_second")
+  expect_identical(table_trials(d), c(tables = 1, table_columns = 1))
+})
+
 test_that("columns of strings that nothing changed are the coded ones, whatever ran before them", {
   scope_experimental_test(RWS_BYTE_MODEL = "0")
   set.seed(66)

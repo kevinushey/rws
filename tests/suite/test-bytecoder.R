@@ -474,4 +474,21 @@ test_that("a modelled block that was changed is refused, or read as what it came
   changed[[stored[[length(stored)]]]] <- as.raw(0L)
   expect_error(rws_unserialize(redigest(changed)), "invalid compressed block")
   expect_true(inherits(read_changed(changed), "rws_corrupt_error"))
+
+  # Nor does a block have bytes that its decoder never comes to. Zeros
+  # after the last are what a decoder reads there anyway, so the block
+  # decodes as before, and the byte after them is left over.
+  size <- varints(length(stored))
+  start <- stored[[1L]] - length(size)
+  expect_identical(bytes[start + seq_along(size) - 1L], size)
+  extra <- c(raw(64L), as.raw(1L))
+  expect_lt(length(stored) + length(extra), blocks$size[[coded[[length(coded)]]]])
+  padded <- c(
+    bytes[seq_len(start - 1L)],
+    varints(length(stored) + length(extra)),
+    bytes[stored],
+    extra,
+    bytes[-seq_len(stored[[length(stored)]])]
+  )
+  expect_error(rws_unserialize(redigest(padded)), "invalid compressed block")
 })

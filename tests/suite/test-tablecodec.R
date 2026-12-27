@@ -187,6 +187,33 @@ test_that("numbers far from zero and far apart come back", {
   expect_true(coded_and_back(d))
 })
 
+test_that("a coded number that the vector it is read for cannot hold is refused", {
+  scope_table_test()
+  set.seed(96)
+  n <- min_rows
+  # Whole numbers that are no integers, in a column of doubles: read for
+  # the integers before them, the first would be cut short and the second
+  # come out as a missing value. Each column names the other, so that
+  # neither is asked for twice.
+  for (far in c(2^53, -2^31)) {
+    d <- data.frame(count = sample.int(1440L, n, TRUE) - 1L, far = rows_of(c(far, 0, 1, 2)))
+    bytes <- rws_serialize(d, "experimental")
+    expect_true(same_values(rws_unserialize(redigest(bytes)), d))
+    references <- column_references(bytes)
+    expect_identical(bytes[references], as.raw(0:1))
+    swapped <- replace(bytes, references, as.raw(1:0))
+    expect_identical(read_outcome(redigest(swapped)), "invalid coded column")
+  }
+
+  # Codes that start at one, as those of a factor do: the largest whole
+  # number that a double holds for certain would be one more.
+  d <- data.frame(count = sample.int(1440L, n, TRUE) - 1L, far = rows_of(c(2^53, 0, 1, 2)))
+  bytes <- rws_serialize(d, "experimental")
+  head <- table_head(bytes)
+  expect_identical(bytes[head + 0:6], c(varints(n), as.raw(c(2, 0, 0, 0, 0))))
+  expect_identical(changed_outcome(bytes, head + 6L, 1L), "invalid coded column")
+})
+
 test_that("sorted and shuffled rows, ties and repeated rows come back", {
   scope_table_test()
   set.seed(85)
