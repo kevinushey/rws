@@ -197,6 +197,30 @@ test_that("an interrupt that comes before a wrapper method ends the write withou
   }
 })
 
+test_that("the writer looks for an interrupt once the byte model has coded a block", {
+  scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0")
+  directory <- tempfile()
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE), add = TRUE)
+  path <- file.path(directory, "object.rws")
+
+  # One block, with a look before it. The model takes far longer over a
+  # block than the other codecs do, and no block follows the last one, so
+  # there is a look after it as well.
+  Sys.setenv(RWS_BYTE_MODEL = "0")
+  plain <- polled(letters, "experimental")
+  expect_false(has_feature(plain$bytes, "byte_model"))
+  Sys.unsetenv("RWS_BYTE_MODEL")
+  modelled <- polled(letters, "experimental")
+  expect_true(has_feature(modelled$bytes, "byte_model"))
+  expect_identical(modelled$polls, plain$polls + 1)
+
+  rws_write("before", path)
+  expect_identical(ending(letters, "experimental", modelled$polls, path), "interrupted")
+  expect_identical(rws_read(path), "before")
+  expect_identical(list.files(directory, all.files = TRUE, no.. = TRUE), "object.rws")
+})
+
 test_that("a trial that can take long looks for an interrupt", {
   skip_if_not(replays_qr())
   # What looks a mode takes with a trial that it does not take without.

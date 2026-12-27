@@ -952,6 +952,9 @@ size_t rws_end_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* k
      and only what takes less than the other ways is of use. */
   uint8_t* coded = w->workspace.second;
   size_t size = rws_bc_encode(w->byte_model, RWS_BC_TEXT, data, n, coded, least - 1);
+  /* The model takes long over a block, and the last look was before it:
+     after the last block of a write there is no other. */
+  rws_writer_poll(w);
 
   uint8_t stored[RWS_VARINT_MAX];
   if (size != 0 && size + (size_t) (rws_encode_varint(stored, size) - stored) < least) {
