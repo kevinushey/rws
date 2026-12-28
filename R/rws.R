@@ -349,20 +349,20 @@
 #' loading a file that refers beyond the first 24 MiB of a vector.
 #' In fast mode, selections can use up to 48 MiB, or 128 MiB when loading
 #' such a file.
-#' rws copies this extra history only when other code could change the
-#' vectors it refers to. A save copies it only for columns written before
+#' rws copies this extra history and the history of repeated and transposed
+#' vectors only when other code could change them. A save copies them before
 #' it runs other code, such as a [wrapper][rws_wrappers] or a method of
-#' a package's ALTREP class. A load copies it only from
+#' a package's ALTREP class. A load copies them from
 #' where it first gives something it has read to other code, such as
 #' an `unwrap` method or R's own unserialization of an object that refers
 #' to others, as a compiled function can.
 #'
 #' Compact mode can also code a column of a data frame from the columns
 #' before it. For that it keeps recent vectors, up to another 48 MiB.
-#' A save copies them as it does the history above. It also copies the
-#' numbers that stand for the strings of a column, a vector that is
-#' stored as a repeat of an earlier one, and a double vector once a
-#' later column is coded from it. A load copies them all.
+#' Both saving and loading copy them as above. Both also copy the numbers
+#' that stand for the strings of a column and make a key from a double
+#' vector once a later column is coded from it. A save also copies the
+#' key of a vector stored as a repeat of an earlier one.
 #'
 #' Readers detect compression automatically. Using `"none"` avoids
 #' features such as packed ratios and matrix row dictionaries. Repeated

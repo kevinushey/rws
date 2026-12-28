@@ -1028,7 +1028,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
 
   if (n)
     read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
-  rws_remember_context(&r->histories, kind, data, (size_t) n, false);
+  rws_remember_context(&r->histories, kind, data, (size_t) n, false, x);
 
   r->recycled = (rws_recycled) { 0 };
   UNPROTECT(protected);
@@ -3033,8 +3033,8 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
  * be read included. From here on, then, any R code could change a vector
  * that a key points into: the R code of a later call, of a namespace that
  * is loaded, or of an event handler that R runs when the reader looks
- * for an interrupt. So the keys are copied now, and each later one as it
- * is read.
+ * for an interrupt. So the histories are copied now, and each later
+ * entry as it is read.
  *
  * Until here no R code can reach what the reader has made, and what
  * runs in the meantime is given none of it: the lookup of a namespace or
@@ -3047,8 +3047,10 @@ static void before_handover(rws_reader* r)
   if (r->histories.lenders == NULL)
     return;
 
+  rws_snapshot_payloads(&r->histories);
   rws_snapshot_derived(&r->histories);
   rws_snapshot_keys(&r->histories);
+  rws_snapshot_contexts(&r->histories);
   r->histories.lenders = NULL;
 }
 
@@ -3460,9 +3462,9 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;
 
-  /* a place for each key of the histories of rws_derived and of the
-     prediction history */
-  if (r->histories.derive || r->histories.row_maps || r->histories.string_rows || r->histories.predict) {
+  /* A place for each payload or key, even if several share a vector. */
+  if (r->histories.payloads.enabled || r->histories.derive || r->histories.row_maps ||
+      r->histories.string_rows || r->histories.predict || r->histories.context_keys) {
     r->histories.lenders = Rf_allocVector(VECSXP, RWS_LENDERS);
     SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
   }
