@@ -177,6 +177,19 @@ that vector for longer. The numbers it makes of digit strings, dates and
 timestamps and writes as a literal are in vectors that it holds until it
 is done, and their keys stay in those like any other's.
 
+Where an integer key is all of its vector, the copy made then is the one
+that the payloads, derived columns, row maps and contexts keep of the
+vector, on either side, and it is freed when the last of them lets go of
+it ([#760](https://github.com/kevinushey/rws/issues/760)). A compact save
+of ten integer columns of 524,288 rows, with a callback after them, copies
+20 MiB for its histories in place of 40. A key that is the first 524,288
+elements of a longer vector stays a copy of its own. Shared, it would keep
+all of the vector's copy for as long as it lasts, and the other histories
+let go of a long vector sooner than this one does: with two tables of six
+integer columns of 2,000,000 rows, each followed by a callback, a writer
+that shared those too held 4 MiB less at the first callback and 7.4 MiB
+more at the second.
+
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole

@@ -17,6 +17,7 @@
 typedef struct column {
   const int32_t* data; /* NULL while the key is still to be converted from 'lent' */
   int32_t* copy;       /* owned: reused by the key that pushes this one out, or NULL */
+  void* shared;        /* from rws_copy_lent(), in place of 'copy', or NULL */
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
   unsigned lender;     /* reader only: as in rws_source */
@@ -48,8 +49,10 @@ void rws_free_columns(rws_columns* columns)
 {
   if (columns == NULL)
     return;
-  for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++)
+  for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++) {
     free(columns->keys[j].copy);
+    rws_drop_copy(columns->keys[j].shared);
+  }
   free(columns);
 }
 
@@ -64,10 +67,17 @@ static column* push_key(rws_histories* histories, unsigned width)
   column* keys = workspace(&histories->columns)->keys;
   column* oldest = &keys[RWS_COLUMN_KEYS - 1];
   rws_release_lender(histories, &oldest->lender);
+  rws_drop_copy(oldest->shared);
   int32_t* copy = oldest->copy;
   memmove(keys + 1, keys, (RWS_COLUMN_KEYS - 1) * sizeof(column));
   keys[0] = (column) { .copy = copy, .integer = width == 4 };
   return keys;
+}
+
+static void count_key_rows(rws_histories* histories, size_t rows)
+{
+  if (histories->stats)
+    histories->stats->values[RWS_STAT_column_key_rows] += rows;
 }
 
 static void reserve_key(rws_histories* histories, column* key, size_t limit)
@@ -76,8 +86,7 @@ static void reserve_key(rws_histories* histories, column* key, size_t limit)
   if (values == NULL)
     rws_no_memory("rws: cannot allocate column keys");
   key->copy = values;
-  if (histories->stats)
-    histories->stats->values[RWS_STAT_column_key_rows] += limit;
+  count_key_rows(histories, limit);
 }
 
 /* A separate cache from rws-predict.c preserves that format's 16-bit
@@ -109,18 +118,36 @@ static void convert(int32_t* out, const void* data, size_t count, bool integer)
     out[i] = fixed_point(data, i);
 }
 
-/* Give a key numbers of its own, and let go of its vector. */
+/* Whether a key can be the copy of its vector that other histories keep:
+   see rws_copy_lent(). Only one that is all of an integer vector is. The
+   start of a longer vector would keep all of the copy, which can be many
+   times the key, for as long as the key lasts, and the other histories
+   let go of such a vector sooner than this one does: tools/columns.md has
+   what that cost when it was tried. */
+static bool shares_copy(const rws_histories* histories, const column* key)
+{
+  return histories->sharing && key->integer && key->rows <= RWS_KEY_ROWS;
+}
+
+/* Give a key numbers that no vector holds, and let go of its vector. */
 static void own(rws_histories* histories, column* key)
 {
   if (key->lent == NULL)
     return;
 
   size_t limit = kept_rows(key->rows);
-  reserve_key(histories, key, limit);
-  convert(key->copy, key->lent, limit, key->integer);
-  key->data = key->copy;
+  if (shares_copy(histories, key)) {
+    key->shared = rws_copy_lent(histories, key->lent, limit * sizeof(int32_t));
+    key->data = key->shared;
+    count_key_rows(histories, limit);
+  } else {
+    reserve_key(histories, key, limit);
+    convert(key->copy, key->lent, limit, key->integer);
+    key->data = key->copy;
+    histories->copied += limit * sizeof(int32_t);
+  }
+
   key->lent = NULL;
-  histories->copied += limit * sizeof(int32_t);
   rws_release_lender(histories, &key->lender);
 }
 

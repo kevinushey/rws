@@ -110,4 +110,5 @@ index blocks. The linear count includes slopes from adjacent differences.
 `column_key_rows` counts the rows that the writer converts or copies
 for keys of its own: those of dictionary indices and payload
 references, of doubles that a block is coded with, and of the keys
-saved before callbacks. It excludes rows inspected only by a sample.
+saved before callbacks, whether or not one of those shares its copy with
+another history. It excludes rows inspected only by a sample.

@@ -287,12 +287,18 @@ test_that("a writer's key is the vector it was made of until a callback", {
   expect_identical(key_copies(list(numbers, calls_back())), 4 * 4096)
   expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 4 * 4096)
 
+  # The column key of integers is a copy of all of them too, which their
+  # context key shares. Logicals have no column key.
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 0, RWS_DERIVED = 0, RWS_ROW_MAPS = 0)
+  expect_identical(key_copies(list(numbers, calls_back())), 2 * 4 * 4096)
+  expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 2 * 4 * 4096)
+
   # Without payloads or other keys to share it with, each key is a copy of
   # its own.
-  Sys.setenv(RWS_DEDUP_PAYLOADS = 0, RWS_DERIVED = 0, RWS_ROW_MAPS = 0)
+  Sys.setenv(RWS_LINEAR = 0, RWS_RADIX = 0)
   expect_identical(key_copies(list(numbers, calls_back())), 3 * 4 * 4096)
   expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 5 * 4 * 4096)
-  Sys.unsetenv(c("RWS_DEDUP_PAYLOADS", "RWS_DERIVED", "RWS_ROW_MAPS"))
+  Sys.unsetenv(c("RWS_DEDUP_PAYLOADS", "RWS_DERIVED", "RWS_ROW_MAPS", "RWS_LINEAR", "RWS_RADIX"))
 
   # The numbers that strings of digits are written as are a key as well,
   # which the writer holds, and which shares their copy.

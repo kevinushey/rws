@@ -580,10 +580,11 @@ typedef struct rws_column_dictionary {
    such a vector before the reader gives something it has read to other
    code: see before_handover() in rws-read.c.
 
-   The payloads, the keys of derived columns and of row maps, and the
-   context keys of integers and logicals are the bytes of a vector as they
-   are, so those of them that have the same vector share the copy that is
-   made of it then: see rws_copy_lent(). */
+   The payloads, the keys of derived columns and of row maps, the context
+   keys of integers and logicals, and the column keys that are all of an
+   integer vector are the bytes of a vector as they are, so those of them
+   that have the same vector share the copy that is made of it then: see
+   rws_copy_lent(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
                      RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
@@ -596,7 +597,8 @@ typedef struct rws_shared_copy {
 
 /* The most copies that one pass over the histories makes with
    rws_copy_lent(). */
-#define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + RWS_STRING_KEYS + RWS_CONTEXT_KEYS)
+#define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
+                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   rws_diagnostics* stats; /* writer only, or NULL */
