@@ -249,14 +249,117 @@ test_that("a failed replacement leaves the destination intact and removes the te
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
   target <- file.path(dir, "existing")
-  dir.create(target)
   file <- file.path(target, "object.rws")
-  rws_write("before", file)
+
+  # a directory that is there before the wrapper is refused before it runs
+  wrap <- function(x) {
+    dir.create(target)
+    rws_write("before", file)
+    unclass(x)
+  }
+  set_wrapper("makes_directory", wrap, identity)
 
   for (compress in c(FALSE, TRUE)) {
-    expect_error(rws_write(42, target, compress), "cannot move")
+    x <- structure(42, class = "makes_directory")
+    expect_error(rws_write(x, target, compress), "cannot move '.*' to '.*': .")
     expect_identical(list.files(dir), "existing")
     expect_identical(rws_read(file), "before")
+    unlink(target, recursive = TRUE)
+  }
+})
+
+test_that("an empty path and a directory are refused before anything is written", {
+  old <- getwd()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+  setwd(dir)
+  dir.create("existing")
+
+  wrapped <- FALSE
+  wrap <- function(x) {
+    wrapped <<- TRUE
+    unclass(x)
+  }
+  set_wrapper("notes_writing", wrap, identity)
+  x <- structure(42, class = "notes_writing")
+  env <- list2env(list(x = x), parent = emptyenv())
+
+  paths <- c("", ".", "existing", "existing/", file.path(dir, "existing"))
+  if (.Platform$OS.type != "windows" && file.symlink("existing", "link"))
+    paths <- c(paths, "link", "link/")
+  files <- list.files(all.files = TRUE)
+  for (path in paths) {
+    for (compress in c(FALSE, TRUE)) {
+      error <- tryCatch(rws_write(x, path, compress), error = identity)
+      expect_true(inherits(error, "rws_io_error"))
+      expect_true(startsWith(conditionMessage(error), sprintf("rws: cannot open '%s' for writing: ", path)))
+      expect_error(rws_save(path, env, compress), "cannot open '.*' for writing: .")
+    }
+  }
+  expect_false(wrapped)
+  expect_identical(list.files(all.files = TRUE), files)
+  expect_identical(list.files("existing"), character())
+})
+
+test_that("a program that a wrapper starts does not get the files that are open", {
+  windows <- .Platform$OS.type == "windows"
+  skip_if_not(windows || dir.exists("/dev/fd"), "the system does not list what a program has open")
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  file <- file.path(dir, "file")
+
+  # Windows does not move a file that another program has open. Each of
+  # these programs has a file for as long as it runs, and ends when the
+  # test removes it.
+  script <- file.path(dir, "script.R")
+  writeLines(c(
+    "running <- commandArgs(TRUE)",
+    "file.create(running)",
+    "until <- Sys.time() + 120",
+    "while (file.exists(running) && Sys.time() < until)",
+    "  Sys.sleep(0.1)",
+    "unlink(running)"
+  ), script)
+  running <- character()
+  counts <- integer()
+  start <- function() {
+    if (windows) {
+      running <<- c(running, file.path(dir, paste0("running-", length(running))))
+      args <- c("--vanilla", shQuote(c(script, running[length(running)])))
+      system2(file.path(R.home("bin"), "Rscript"), args, stdout = FALSE, stderr = FALSE, wait = FALSE)
+    } else {
+      counts <<- c(counts, length(system("ls /dev/fd", intern = TRUE)))
+    }
+  }
+  start()
+  wrap <- function(x) {
+    start()
+    unclass(x)
+  }
+  unwrap <- function(x) {
+    start()
+    x
+  }
+  set_wrapper("starts_program", wrap, unwrap)
+
+  for (compress in c(FALSE, TRUE)) {
+    rws_write(structure(42, class = "starts_program"), file, compress)
+    expect_identical(rws_read(file), 42)
+    rws_write(1, file)
+  }
+
+  if (windows) {
+    until <- Sys.time() + 60
+    while (!all(file.exists(running)) && Sys.time() < until)
+      Sys.sleep(0.1)
+    expect_identical(file.exists(running), rep(TRUE, 5L))
+  } else {
+    expect_identical(counts, rep(counts[1L], 5L))
   }
 })
 
@@ -340,8 +443,12 @@ test_that("a file with the longest name there can be is written and replaced", {
   unlink(c(file, temp))
 
   # a replacement that fails removes the temporary file of either name
-  dir.create(file)
-  expect_error(rws_write(42, file), "cannot move")
+  wrap <- function(x) {
+    dir.create(file)
+    unclass(x)
+  }
+  set_wrapper("makes_directory", wrap, identity)
+  expect_error(rws_write(structure(42, class = "makes_directory"), file), "cannot move")
   expect_identical(list.files(dir), name)
 })
 
@@ -751,6 +858,18 @@ test_that("an object read inside an environment cannot then hold what holds it d
   expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
   expect_true(same_object(out[[2]][[1]], out[[1]]$x))
 
+  # Two objects far apart (ids six and 107) in a list C (id three): the one
+  # holds the outer list, and the other C. C can hold only the first, and
+  # the outer list only the second, once C is complete.
+  far <- c(0x11, 102, 0x91, 1, back, rep(c(0x8c, 0), 100), 0x91, 1, 0x01, 3)
+  apart <- function(c, after) rws_unserialize(item(0x91, 2, env(0x91, 2, env(far), c), after))
+  expect_error(apart(c(0x01, 107), 0), "object contains itself")
+  expect_error(apart(0, c(0x01, 6)), "object contains itself")
+  out <- apart(c(0x01, 6), 0)
+  expect_true(same_object(out[[1]]$x[[2]][[1]], out))
+  out <- apart(0, c(0x01, 107))
+  expect_true(same_object(out[[2]][[1]], out[[1]]$x))
+
   # What an unwrap method returns can hold what it was given: here a list
   # (id three) of the outer list, under a header that allows the method.
   set_wrapper("rws_held", unclass, function(x) list(x))
@@ -814,6 +933,45 @@ test_that("an object read inside an environment cannot then hold what holds it d
   holder$frame <- frame(x)
   out <- roundtrip(x)
   expect_true(same_object(out[[1]]$frame$object, out))
+})
+
+test_that("a reader finds objects that hold an open one as fast whatever their ids are (#725)", {
+  # A list (id zero) of an environment, whose x is a list of 'objects' and
+  # then of a reference to each that 'holds' the outer list. These have the
+  # ids from three. The others are empty vectors, there to use up ids.
+  header <- file_header(rws_serialize(NULL, "none"))
+  objects <- list(as.raw(c(0x8c, 0)), as.raw(c(0x91, 1, 0x01, 0)))
+  stream <- function(holds) with_digest(c(
+    header,
+    as.raw(c(0x91, 1, 0x95, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, 0x11, 2)),
+    as.raw(0x11), varints(length(holds)), unlist(objects[holds + 1L]),
+    as.raw(0x11), varints(sum(holds)), varints(c(rbind(1, which(holds) + 2))),
+    as.raw(0x1f)
+  ))
+
+  # Some 65,000 objects with ids that a hash table of 2^17 slots has start
+  # in the first eighth of them, if it goes by the bits from the 32nd up of
+  # an id times 0x9e3779b97f4a7c15. With that table, these took 2.1 s to
+  # read, against 0.02 s for as many at random.
+  set.seed(725)
+  ids <- seq_len(2^19) + 2
+  slots <- ((ids * 0x7f4a7c15) %/% 2^32 + ids * (0x9e3779b9 %% 2^17)) %% 2^17
+  holds <- slots < 2^14
+  crafted <- stream(holds)
+  control <- stream(sample(holds))
+
+  times <- replicate(3, c(
+    system.time(rws_unserialize(crafted))[["elapsed"]],
+    system.time(rws_unserialize(control))[["elapsed"]]
+  ))
+  expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+
+  out <- rws_unserialize(crafted)
+  x <- out[[1]]$x
+  expect_identical(lengths(x[[1]]), as.integer(holds))
+  held <- x[[1]][holds]
+  expect_true(all(mapply(same_object, x[[2]], held)))
+  expect_true(all(vapply(held, function(object) same_object(object[[1]], out), NA)))
 })
 
 test_that("attribute names must be symbols and the list must end correctly", {
@@ -1266,6 +1424,108 @@ test_that("a declared workspace binding count cannot enlarge what is staged past
   peak <- gc()["Vcells", "max used"] - before
   expect_match(error, "binding name is not a symbol")
   expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
+})
+
+test_that("containers inside one another share what the input can hold (#716)", {
+  header <- set_features(file_header(rws_serialize(NULL, "fast")), "shadowed")
+  count <- varints(5e5)
+
+  # Each has the next as its first element, or in its first binding: lists;
+  # environments without a hash table, with some of the names repeated, and
+  # with a table; and what an object in R's own serialization refers to.
+  vector <- c(as.raw(0x11), count)
+  plain <- c(as.raw(c(0x95, 0x05, 0x00, 0x00)), count)
+  repeated <- c(plain, as.raw(c(0xff, 0x01)))
+  hashed <- c(as.raw(c(0x95, 0x05, 0x00, 0x02)), count, count, count)
+  native <- c(as.raw(0x9a), count)
+  first <- c(as.raw(c(0x00, 0x89, 0x0a)), charToRaw("a"))
+  again <- as.raw(c(0x00, 0x89, 0x01))
+  environments <- function(start) c(start, first, rep(c(start, again), 59))
+  streams <- list(
+    rep(vector, 60),
+    environments(plain),
+    environments(repeated),
+    environments(hashed),
+    rep(native, 60)
+  )
+
+  for (body in streams) {
+    frame <- zstd_frame(body)
+    bytes <- with_digest(c(header, varints(length(body)), as.raw(0x01), varints(length(frame)), frame))
+
+    before <- gc(reset = TRUE)["Vcells", "used"]
+    error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+    peak <- gc()["Vcells", "max used"] - before
+    expect_match(error, "length exceeds input size")
+
+    # A byte can stand for RWS_MAX_EXPANSION decoded ones. Of those, an
+    # element claims one for its pointer, and a binding two for its name
+    # and for a chain in each of two tables.
+    expect_lt(peak, 2 * 65536 * length(bytes) * .Machine$sizeof.pointer / 8)
+  }
+})
+
+test_that("what a vector takes of the input is not left for a list to claim (#716)", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  count <- varints(1000)
+
+  # Raw bytes, strings that are all NA, integers and doubles, by the bytes
+  # that an element takes. After each comes a list with no elements. It has
+  # room enough if a number claims no more than a byte.
+  widths <- c("0f" = 1, "10" = 1, "0c" = 4, "0d" = 8)
+  for (kind in names(widths)) {
+    vector <- c(as.raw(strtoi(kind, 16L)), count, raw(1000 * widths[[kind]]))
+    whole <- c(header, vector, as.raw(0x1f))
+    expect_length(rws_unserialize(with_digest(whole)), 1000L)
+
+    bytes <- with_digest(c(header, as.raw(c(0x11, 2)), vector, as.raw(0x11), count, as.raw(0x1f)))
+    expect_error(rws_unserialize(bytes), "length exceeds input size")
+  }
+
+  # The strings of a dictionary take four bytes each, for their indices.
+  # Only a stream with blocks can hold one, and there a byte stands for up
+  # to RWS_MAX_EXPANSION. This dictionary has no entries, and is in a list
+  # of 1000 elements. It takes all that the list left, and then one more.
+  header <- set_features(file_header(rws_serialize(NULL, "fast")), "dictionaries")
+  start <- c(as.raw(0x11), count, as.raw(0x1d))
+  size <- length(header) + 2 + length(start) + 4 + digest_size
+  most <- (65536 * size - 1000) / 4
+  errors <- c("invalid string dictionary size", "length exceeds input size")
+  for (i in 1:2) {
+    data <- c(start, varints(most + i - 1), as.raw(0x00))
+    bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
+    expect_length(bytes, size)
+    expect_error(rws_unserialize(bytes), errors[[i]])
+  }
+})
+
+test_that("a stream can hold as much as its counts claim (#716)", {
+  # without compression, all but the header and the lengths are claimed
+  x <- lapply(1:100, function(i) vector("list", 100))
+  x[[101]] <- raw(1e4)
+  x[[102]] <- lapply(1:1e4, function(i) vector("list", 1))
+  bytes <- rws_serialize(x, compress = FALSE)
+  claimed <- 102 + 100 * 100 + 1e4 + 1e4 + 1e4
+  expect_lt(claimed, length(bytes))
+  expect_gt(claimed, 0.79 * length(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # A shadowed binding is one of those that were counted already. These have
+  # no value, and take three bytes each where a binding claims two.
+  e <- attached_copy(rep(alist(x = ), 1000))
+  bytes <- rws_serialize(e, compress = FALSE)
+  expect_true(has_feature(bytes, "shadowed"))
+  expect_lt(length(bytes), 2 * 1000 + 2 * 999)
+  expect_serialized_alike(rws_unserialize(bytes), e)
+
+  # A vector that is a reference to an earlier one claims nothing, so that
+  # these can come to more than the input can hold.
+  scope_compression_test("RWS_DEDUP_PAYLOADS")
+  x <- lapply(1:100, function(i) rep(1, 2^15))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_gt(8 * length(unlist(x)), 65536 * length(bytes))
+  expect_identical(rws_unserialize(bytes), x)
 })
 
 # Wraps objects of class rws_short by failing to allocate, 'times' times,

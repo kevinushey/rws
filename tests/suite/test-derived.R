@@ -907,8 +907,10 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
   expect_identical(rws_unserialize(bytes), x)
 
   # After a callback the writer has only the first 24 MiB, 96 blocks,
-  # and the table only the 768 entries that those take.
-  x <- list(grid, base::sum, anomaly)
+  # and the table only the 768 entries that those take. The block of
+  # random bytes sends the callback's own bytes on their way, which would
+  # otherwise share a compressed block with the table's shape.
+  x <- list(grid, calls_back(), random_raw(2^18), anomaly)
   bytes <- rws_serialize(x, "compact")
   expect_false(has_feature(bytes, "long_keys"))
   expect_identical(bytes[derived_headers(bytes)], as.raw(rep(9, 96)))
@@ -982,7 +984,7 @@ test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts
 
   # Before a callback the writer copies the 24 MiB that the key counts,
   # and refers to no more of it from then on.
-  x <- list(key, base::sum, derived)
+  x <- list(key, calls_back(), derived)
   bytes <- rws_serialize(x, "compact")
   expect_false(has_feature(bytes, "long_keys"))
   expect_length(derived_headers(bytes), 96L)

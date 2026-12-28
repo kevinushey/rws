@@ -174,10 +174,6 @@ R's own serialization writes compiled code. A vector inside the code is
 not shared with the rest of the file, and a vector that occurs in the
 code several times is written each time, as \code{\link[=serialize]{serialize()}} writes it.
 
-A pairlist with dimensions or a \code{tsp} attribute must be read at its full
-length so R can check those attributes. If its tail is also saved
-separately, the two need not share that tail after loading.
-
 A list and a copy of it with other attributes share their elements, in R
 and in a file. The exception is a cycle, where one of the two is reached
 from inside the other. An element that nothing else refers to can then
@@ -424,8 +420,8 @@ In fast mode, selections can use up to 48 MiB, or 128 MiB when loading
 such a file.
 rws copies this extra history only when other code could change the
 vectors it refers to. A save copies it only for columns written before
-it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
-serialization of a compiled function. A load copies it only from
+it runs other code, such as a \link[=rws_wrappers]{wrapper} or a method of
+a package's ALTREP class. A load copies it only from
 where it first gives something it has read to other code, such as
 an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.

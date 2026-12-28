@@ -31,7 +31,13 @@ Compared to `save.image()`, `rws` can save a workspace up to 100x faster, and up
 
 ## Installation
 
-`rws` is not yet on CRAN. Install `rws` with your favourite R package installer.
+`rws` is not yet on CRAN. Install `rws` from [R-universe](https://kevinushey.r-universe.dev/rws), which provides pre-built binaries for Windows and macOS.
+
+```{r eval=FALSE}
+install.packages("rws", repos = "https://kevinushey.r-universe.dev")
+```
+
+Alternatively, install `rws` from source, using its GitHub repository.
 
 ```{r eval=FALSE}
 # using pak

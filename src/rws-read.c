@@ -259,49 +259,23 @@ static void note_reach(rws_reader* r, R_xlen_t id)
   reach->pending[reach->n_pending++] = id;
 }
 
-static size_t node_slot(const rws_reach* reach, R_xlen_t id)
-{
-  return (size_t) (((uint64_t) id * UINT64_C(0x9e3779b97f4a7c15)) >> 32) & (reach->node_capacity - 1);
-}
-
 /* For an id with RWS_NODE_BIT set. */
 static rws_reach_node* find_node(const rws_reach* reach, R_xlen_t id)
 {
-  size_t i = node_slot(reach, id);
-  while (reach->nodes[i].id != id)
-    i = (i + 1) & (reach->node_capacity - 1);
-  return &reach->nodes[i];
+  return &reach->nodes[reach->places[id]];
 }
 
-static void insert_node(rws_reach* reach, rws_reach_node node)
+/* An array by id finds a node, and not a hash table: a file chooses the
+   ids, and could pick ones that all start at one slot (#725). */
+static void add_node(rws_reach* reach, R_xlen_t id, rws_reach_node node)
 {
-  if (4 * (reach->n_nodes + 1) > 3 * reach->node_capacity) {
-    rws_reach_node* old = reach->nodes;
-    size_t old_capacity = reach->node_capacity;
-    size_t capacity = old_capacity == 0 ? 64 : 2 * old_capacity;
-    if (capacity > SIZE_MAX / sizeof(*old))
-      rws_no_memory("rws: cannot allocate memory");
-    rws_reach_node* nodes = malloc(capacity * sizeof(*nodes));
-    if (nodes == NULL)
-      rws_no_memory("rws: cannot allocate memory");
-    for (size_t i = 0; i < capacity; i++)
-      nodes[i].id = -1;
+  while ((size_t) id >= reach->places_capacity)
+    reach->places = grow_array(reach->places, &reach->places_capacity, sizeof(*reach->places));
+  if (reach->n_nodes == reach->node_capacity)
+    reach->nodes = grow_array(reach->nodes, &reach->node_capacity, sizeof(*reach->nodes));
 
-    reach->nodes = nodes;
-    reach->node_capacity = capacity;
-    reach->n_nodes = 0;
-    for (size_t i = 0; i < old_capacity; i++) {
-      if (old[i].id >= 0)
-        insert_node(reach, old[i]);
-    }
-    free(old);
-  }
-
-  size_t i = node_slot(reach, node.id);
-  while (reach->nodes[i].id >= 0)
-    i = (i + 1) & (reach->node_capacity - 1);
-  reach->nodes[i] = node;
-  reach->n_nodes++;
+  reach->places[id] = reach->n_nodes;
+  reach->nodes[reach->n_nodes++] = node;
 }
 
 /* Whether 'highest' still names an open object; see reached(). */
@@ -384,7 +358,7 @@ static inline R_xlen_t reached(rws_reader* r, R_xlen_t id)
 static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
 {
   rws_reach* reach = &r->reach;
-  rws_reach_node node = { id, -1, reach->n_entries, 0 };
+  rws_reach_node node = { -1, reach->n_entries, 0 };
 
   for (size_t i = mark; i < reach->n_pending; i++) {
     R_xlen_t entry = reach->pending[i];
@@ -407,7 +381,7 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
   if (node.count == 0)
     return;
 
-  insert_node(reach, node);
+  add_node(reach, id, node);
   set_object_bit(r, id, RWS_NODE_BIT);
   note_reach(r, id);
 }
@@ -1028,7 +1002,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
   uint8_t kind = tag & RWS_KIND_MASK;
   atomic_shape shape;
   length = read_atomic_shape(r, length, kind, width, &shape);
-  R_xlen_t n = rws_check_count(r, length, width);
+  R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
+                                                    rws_check_count(r, length, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1393,7 +1368,7 @@ static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
 }
 
 /* The strings of the numbers that a vector has had so far. The vector keeps
-   them alive, and 'slots' is the data of an R vector that its caller does. */
+   them alive, and 'slots' is the data of an R vector. */
 typedef struct digits_entry {
   uint64_t bits; /* of the number */
   SEXP string;   /* NULL for a slot without one */
@@ -1401,43 +1376,130 @@ typedef struct digits_entry {
 
 typedef struct digits_table {
   digits_entry* slots;
-  size_t capacity; /* a power of two */
+  size_t capacity;    /* a power of two */
   size_t count;
+  size_t steps;       /* from slot to slot, in all lookups so far */
+  size_t limit;       /* of the steps before the table goes by the seed */
   unsigned shift;
+  bool seeded;
+  PROTECT_INDEX held; /* protects 'slots' */
 } digits_table;
 
-static digits_entry* find_digits(const digits_table* table, uint64_t bits)
+/*
+ * The slot that a lookup starts at in a table that goes by the seed. The
+ * seed comes ahead of two rounds. After one, numbers of 32 bits that were
+ * picked for one slot stay close to each other with many a seed. And a
+ * first round without the seed can be undone, to pick doubles that the
+ * second keeps close with any seed.
+ */
+static RWS_NOINLINE size_t seeded_slot(uint64_t bits, unsigned shift)
 {
-  size_t at = (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> table->shift);
-  while (table->slots[at].string != NULL && table->slots[at].bits != bits)
+  bits = (bits ^ rws_hash_seed) * UINT64_C(0x9e3779b97f4a7c15);
+  return rws_value_slot(bits ^ (bits >> 32), shift);
+}
+
+/*
+ * The slot that a lookup of a number starts at. The numbers of a column
+ * are often consecutive or evenly spaced, and the multiplication alone
+ * keeps most such numbers further apart than chance would. It does badly
+ * with some spacings though, and numbers can be picked that all start at
+ * one slot (#717), so a table that takes too many steps goes by the seed.
+ */
+static inline size_t digits_slot(const digits_table* table, uint64_t bits)
+{
+  if (RWS_UNLIKELY(table->seeded))
+    return seeded_slot(bits, table->shift);
+  return (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> table->shift);
+}
+
+static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
+{
+  size_t at = digits_slot(table, bits);
+  while (table->slots[at].string != NULL && table->slots[at].bits != bits) {
     at = (at + 1) & (table->capacity - 1);
+    table->steps++;
+  }
   return &table->slots[at];
 }
 
-/* A table of twice the capacity, or the first. A column with few numbers
-   keeps a table that fits the cache, however long it is. */
-static SEXP grow_digits(digits_table* table)
+/* Move the numbers to 2^bits slots. */
+static RWS_NOINLINE void move_digits(digits_table* table, unsigned bits, bool seeded)
 {
-  digits_table larger = { NULL, 1024, table->count, 64 - 10 };
-  if (table->slots != NULL) {
-    larger.capacity = 2 * table->capacity;
-    larger.shift = table->shift - 1;
-  }
-
-  size_t bytes = larger.capacity * sizeof(digits_entry);
+  digits_table old = *table;
+  size_t bytes = sizeof(digits_entry) << bits;
   SEXP room = Rf_allocVector(RAWSXP, (R_xlen_t) bytes);
-  larger.slots = (digits_entry*) RAW(room);
-  memset(larger.slots, 0, bytes);
-  for (size_t i = 0; table->slots != NULL && i < table->capacity; i++) {
-    if (table->slots[i].string != NULL)
-      *find_digits(&larger, table->slots[i].bits) = table->slots[i];
-  }
+  table->slots = (digits_entry*) RAW(room);
+  table->capacity = (size_t) 1 << bits;
+  table->shift = 64 - bits;
+  table->seeded = seeded;
+  memset(table->slots, 0, bytes);
 
-  *table = larger;
-  return room;
+  for (size_t i = 0; i < old.capacity; i++) {
+    if (old.slots[i].string != NULL)
+      *probe_digits(table, old.slots[i].bits) = old.slots[i];
+  }
+  REPROTECT(room, table->held);
 }
 
-/* The string of a number with these bits: an int's, or a double's. */
+/* Set up a table, whose 'held' is an index already, for 'n' lookups. A
+   column with few numbers keeps one that fits the cache, however long it
+   is. The limit is well over the step or so that a lookup takes from a
+   random slot. */
+static void start_digits(digits_table* table, size_t n)
+{
+  table->limit = 8 * n;
+  move_digits(table, 10, false);
+}
+
+/* The entry of a number, without a string if this is its first use. */
+static inline digits_entry* find_digits(digits_table* table, uint64_t bits)
+{
+  if (RWS_UNLIKELY(table->steps > table->limit) && !table->seeded)
+    move_digits(table, 64 - table->shift, true);
+  return probe_digits(table, bits);
+}
+
+/* Fill the entry that find_digits() gave for a number's first use. */
+static inline void add_digits(digits_table* table, digits_entry* entry, uint64_t bits, SEXP string)
+{
+  *entry = (digits_entry) { bits, string };
+  if (++table->count * 2 > table->capacity)
+    move_digits(table, 64 - table->shift + 1, table->seeded);
+}
+
+/* The bits of number 'i' of a column: an int's, or a double's. */
+static inline uint64_t digits_bits(const uint8_t* data, size_t i, bool real)
+{
+  if (real) {
+    uint64_t bits;
+    memcpy(&bits, data + i * sizeof(bits), sizeof(bits));
+    return bits;
+  }
+
+  uint32_t half;
+  memcpy(&half, data + i * sizeof(half), sizeof(half));
+  return half;
+}
+
+/* For tests: the steps that a table takes for a column of these numbers. */
+double rws_digits_steps(const uint8_t* data, size_t n, bool real)
+{
+  digits_table table = { 0 };
+  PROTECT_WITH_INDEX(R_NilValue, &table.held);
+  start_digits(&table, n);
+
+  for (size_t i = 0; i < n; i++) {
+    uint64_t bits = digits_bits(data, i, real);
+    digits_entry* entry = find_digits(&table, bits);
+    if (entry->string == NULL)
+      add_digits(&table, entry, bits, NA_STRING);
+  }
+
+  UNPROTECT(1);
+  return (double) table.steps;
+}
+
+/* The string of a number with the bits that digits_bits() gives. */
 static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
 {
   if (bits == (real ? RWS_DIGITS_NA : (uint32_t) NA_INTEGER))
@@ -1488,25 +1550,17 @@ static SEXP read_digits(rws_reader* r, uint8_t tag)
 
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
-  digits_table table = { NULL, 0, 0, 0 };
-  PROTECT_INDEX held;
-  SEXP room = repeat ? grow_digits(&table) : R_NilValue;
-  PROTECT_WITH_INDEX(room, &held);
+  digits_table table = { 0 };
+  PROTECT_WITH_INDEX(R_NilValue, &table.held);
+  if (repeat)
+    start_digits(&table, (size_t) n);
 
   const uint8_t* data = DATAPTR_RO(numbers);
   for (R_xlen_t i = 0; i < n; i++) {
     r->unpolled += shape.prefix + RWS_DIGITS_MAX + shape.suffix;
     rws_reader_poll(r);
 
-    uint64_t bits;
-    if (real) {
-      memcpy(&bits, data + (size_t) i * sizeof(bits), sizeof(bits));
-    } else {
-      uint32_t half;
-      memcpy(&half, data + (size_t) i * sizeof(half), sizeof(half));
-      bits = half;
-    }
-
+    uint64_t bits = digits_bits(data, (size_t) i, real);
     digits_entry* entry = NULL;
     if (repeat) {
       entry = find_digits(&table, bits);
@@ -1520,11 +1574,8 @@ static SEXP read_digits(rws_reader* r, uint8_t tag)
     SET_STRING_ELT(x, i, string);
     if (string != NA_STRING)
       remember_string(r, string, NULL);
-    if (repeat) {
-      *entry = (digits_entry) { bits, string };
-      if (++table.count * 2 > table.capacity)
-        REPROTECT(room = grow_digits(&table), held);
-    }
+    if (repeat)
+      add_digits(&table, entry, bits, string);
   }
   UNPROTECT(3);
   finish_strings(r, x, tag, id);
@@ -1600,7 +1651,8 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   rws_context_plan coded = { 0 };
   if (dictionary && length == RWS_CONTEXT_MARKER)
     length = rws_context_shape(r, &coded, RWS_STR_DICT);
-  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks && !coded.rows ? sizeof(uint32_t) : 1);
+  R_xlen_t n = coded.rows ? rws_check_count(r, length, 1) :
+                            rws_claim_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1673,7 +1725,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     order.places = RAW(places);
     keep(r, places);
   }
-  R_xlen_t n = rws_check_count(r, length, 1);
+  R_xlen_t n = rws_claim_count(r, length, 1);
   SEXP x = Rf_allocVector(type, n);
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
@@ -2292,7 +2344,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   R_xlen_t shadowed = 0;
   if (r->shadowed && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
     rws_get_u8(r);
-    shadowed = rws_get_count(r, 2);
+    /* these are among the 'n' that were claimed */
+    shadowed = rws_check_count(r, rws_get_varint(r), 2);
     if (shadowed == 0 || shadowed >= n || n > INT_MAX ||
         (layout != NULL && layout->chains > (uint64_t) (n - shadowed)))
       rws_corrupt("invalid shadowed binding count");
@@ -2708,8 +2761,10 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   uint64_t remaining = r->hash_table_used < limit ? limit - r->hash_table_used : 0;
   uint64_t needed = (uint64_t) n + 1;
   if (layout.size > remaining) {
-    /* Even if a compressed count claims many bindings, do not allocate
-       their table until the bindings themselves have been read. */
+    /* A chain for each binding that was claimed keeps all such tables
+       within the input together. However many one environment claims, do
+       not start its table past the allowance: R makes it larger as the
+       bindings are read. */
     uint64_t fitted = needed < limit ? needed : limit;
     if (fitted < layout.size) {
       layout.size = fitted;

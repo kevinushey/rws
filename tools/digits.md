@@ -33,6 +33,14 @@ repeat, only the first use of each number takes one. The reader needs
 a table from numbers to strings for that, which also saves it making
 the same string twice.
 
+A number times a constant picks the slot where the reader starts to look
+for it, which keeps lookups short where numbers are consecutive or evenly
+spaced. Numbers can be picked that all start at one slot (#717), and
+some spacings, such as 2,584, are bad too. Once lookups go on to more than
+eight other slots a row, the table is filled again by a seed that each
+process chooses for itself. Only the reader has this table, so files do
+not depend on the seed.
+
 ## When to try it
 
 For vectors of 1,024 to 1,048,576 elements, 32 strings have to share a

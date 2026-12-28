@@ -719,16 +719,19 @@ typedef struct rws_borrowed {
   size_t n;
 } rws_borrowed;
 
+/* Room for text to be moved once in several blocks. */
+#define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
+
 /* The most recent 2 MiB of a run of unfiltered blocks, owned
    independently of the buffers used for direct reads and reassembly.
    rws_read_block_data() has what ends a run. */
 typedef struct rws_prefix {
-  uint8_t* bytes;
-  size_t size;
-  size_t next;
+  uint8_t* bytes; /* a ring of RWS_TEXT_HISTORY_SIZE */
+  size_t size;    /* how many of them are kept, at most RWS_PREFIX_SIZE */
+  size_t next;    /* where the bytes after them go */
 } rws_prefix;
 
-const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
+const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n);
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 
 /* What a reader's rws_prefix will hold, as the writer keeps it: in one
@@ -751,9 +754,6 @@ typedef struct rws_text_history {
   uint32_t* marks;
   size_t marked;
 } rws_text_history;
-
-/* Room for the text to be moved once in several blocks. */
-#define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
 
 void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n);
 void rws_forget_win(rws_text_history* text);
@@ -1227,6 +1227,11 @@ typedef struct rws_writer {
      it reads what is written next: see fit_unchanged(). */
   bool handed_over;
 
+  /* Whether R's serialization leaves a closure that is not compiled as it
+     is. Only R code changes that, so it is asked as the write begins and
+     not known from the first callback on: see runs_code(). */
+  bool leaves_closures;
+
   /* Each vector that a fit can be replayed from, by where it is in
      'fit_sources', and the XXH64 of what it went out with for the first
      'fit_hashed' of them: see note_fit_source(). */
@@ -1504,6 +1509,7 @@ typedef struct rws_digits {
 bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* wide);
 bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, uint64_t* value);
 SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
+double rws_digits_steps(const uint8_t* data, size_t n, bool real);
 
 SEXP rws_plain_elements(rws_writer* w, SEXP x);
 SEXP rws_row_column(rws_writer* w, SEXP x);
@@ -1842,7 +1848,9 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
 #define RWS_PRODUCT_LIST 64
 
 /* A band of the result is computed beside the matrix to compare the two,
-   so a wider result would take more working space than it is worth. */
+   so a wider result would take more working space than it is worth. A
+   reader refuses one: a replay takes a step for each element of the source
+   and column of the result, however few bytes the stream has of either. */
 #define RWS_PRODUCT_MAX_COLUMNS 4096
 
 /* The vector that holds the data of a vector 'x', where it takes no code
@@ -1925,7 +1933,6 @@ typedef struct rws_id_table {
 
 /* A completed object that still reaches an unfinished one; see settle_reach(). */
 typedef struct rws_reach_node {
-  R_xlen_t id;      /* -1 for an empty slot */
   R_xlen_t highest; /* see reached() */
   size_t start;     /* its entries in rws_reach.entries */
   size_t count;
@@ -1944,9 +1951,11 @@ typedef struct rws_reach {
   R_xlen_t* entries;     /* for completed objects */
   size_t n_entries;
   size_t entries_capacity;
-  rws_reach_node* nodes; /* open addressing on the id */
+  rws_reach_node* nodes; /* in the order the objects were completed in */
   size_t n_nodes;
-  size_t node_capacity;  /* zero or a power of two */
+  size_t node_capacity;
+  size_t* places;        /* by id, where its node is; set only if it has one */
+  size_t places_capacity;
   rws_reach_frame* stack; /* for update_reach() */
   size_t stack_capacity;
 } rws_reach;
@@ -1996,6 +2005,7 @@ typedef struct rws_reader {
 
   /* No more than this many bytes can follow the header once decoded. */
   uint64_t input_size;
+  uint64_t claimed; /* how many of them the counts read so far take up; see rws_claim_count() */
 
   /* Set by rws_reader_start_blocks(): 'cur' and 'end' then delimit decoded
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
@@ -2207,11 +2217,13 @@ static inline uint64_t rws_get_varint(rws_reader* r)
 }
 
 /*
- * Read a count of things that each occupy at least 'min_size' bytes of
- * input. Rejecting counts the input cannot hold keeps corrupt input from
- * driving an allocation out of proportion to its size.
+ * Check the length of a vector whose elements do not each have input of
+ * their own: one that is coded, or made from what was read before. A file
+ * can hold many that come to more than 'input_size' together, but no writer
+ * makes one that does. Each has its elements before anything else is read,
+ * so corrupt input gets no more than one allocated for nothing.
  */
-static inline R_xlen_t rws_check_count(rws_reader* r, uint64_t count, size_t min_size)
+static inline R_xlen_t rws_check_count(const rws_reader* r, uint64_t count, size_t min_size)
 {
   if (count > r->input_size / min_size || count > (uint64_t) R_XLEN_T_MAX)
     rws_corrupt("length exceeds input size");
@@ -2219,9 +2231,26 @@ static inline R_xlen_t rws_check_count(rws_reader* r, uint64_t count, size_t min
   return (R_xlen_t) count;
 }
 
+/*
+ * Check a count of things that each take at least 'min_size' bytes of
+ * decoded input, and claim those bytes for them. No byte is claimed twice:
+ * an item has a tag, which is what a list claims for it, and what the item
+ * holds comes after that. So all the counts of a valid stream together fit
+ * in its input, and a container can be allocated before its elements are
+ * read, however many others are still waiting for theirs.
+ */
+static inline R_xlen_t rws_claim_count(rws_reader* r, uint64_t count, size_t min_size)
+{
+  if (count > (r->input_size - r->claimed) / min_size || count > (uint64_t) R_XLEN_T_MAX)
+    rws_corrupt("length exceeds input size");
+
+  r->claimed += count * min_size;
+  return (R_xlen_t) count;
+}
+
 static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 {
-  return rws_check_count(r, rws_get_varint(r), min_size);
+  return rws_claim_count(r, rws_get_varint(r), min_size);
 }
 
 /* The lines of an earlier matrix that make up the one being read. */

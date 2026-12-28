@@ -1,5 +1,6 @@
 /* Glue between the rws library and the R package; not part of the library. */
 
+#include <limits.h>
 #include <stdlib.h>
 
 #include <Rinternals.h>
@@ -10,12 +11,17 @@
 #include "rws.h"
 #include "rws-internal.h"
 
+static SEXP as_string(SEXP value, const char* name)
+{
+  if (TYPEOF(value) != STRSXP || XLENGTH(value) != 1 || STRING_ELT(value, 0) == NA_STRING)
+    Rf_error("'%s' must be a single string", name);
+
+  return STRING_ELT(value, 0);
+}
+
 static const char* as_path(SEXP path)
 {
-  if (TYPEOF(path) != STRSXP || XLENGTH(path) != 1 || STRING_ELT(path, 0) == NA_STRING)
-    Rf_error("'file' must be a single string");
-
-  return Rf_translateChar(STRING_ELT(path, 0));
+  return Rf_translateChar(as_string(path, "file"));
 }
 
 static rws_compression as_compression(SEXP compress)
@@ -138,10 +144,31 @@ static SEXP r_rws_wrappers(void)
 
 static SEXP r_rws_find_unwrap(SEXP class, SEXP package)
 {
-  return rws_find_unwrap(STRING_ELT(class, 0), STRING_ELT(package, 0));
+  return rws_find_unwrap(as_string(class, "class"), as_string(package, "package"));
 }
 
 /* ---- helpers for the package's tests ---- */
+
+/* An installed package has these too, and any R code can call them. Each
+   checks what it is given: the library's functions trust their callers. */
+
+static SEXP as_environment(SEXP value, const char* name)
+{
+  if (TYPEOF(value) != ENVSXP)
+    Rf_error("'%s' must be an environment", name);
+
+  return value;
+}
+
+/* A negative count would wrap to a size_t far past any allocation. */
+static size_t as_count(SEXP value, const char* name)
+{
+  double count = Rf_asReal(value);
+  if (!(count >= 0 && count <= INT_MAX)) /* an NA compares as neither */
+    Rf_error("'%s' must be a count", name);
+
+  return (size_t) count;
+}
 
 static SEXP r_rws_maybe_shared(SEXP x)
 {
@@ -151,10 +178,11 @@ static SEXP r_rws_maybe_shared(SEXP x)
 /* Whether 'name' is bound to a promise in 'x' and to that same promise in 'y'. */
 static SEXP r_rws_same_promise(SEXP name, SEXP x, SEXP y)
 {
-  SEXP sym = Rf_installTrChar(STRING_ELT(name, 0));
-  SEXP promise = rws_binding_promise(sym, x);
+  SEXP sym = Rf_installTrChar(as_string(name, "name"));
+  SEXP other = as_environment(y, "y");
+  SEXP promise = rws_binding_promise(sym, as_environment(x, "x"));
 
-  return Rf_ScalarLogical(promise != NULL && promise == rws_binding_promise(sym, y));
+  return Rf_ScalarLogical(promise != NULL && promise == rws_binding_promise(sym, other));
 }
 
 /* The compatibility suite compares these bits with the union of the
@@ -268,6 +296,8 @@ static SEXP r_rws_logarithms(SEXP x, SEXP function)
 {
   if (TYPEOF(x) != REALSXP || TYPEOF(function) != INTSXP || XLENGTH(function) != 1)
     Rf_error("'x' must be a double vector and 'function' an integer");
+  if (INTEGER(function)[0] < RWS_LOG_NATURAL || INTEGER(function)[0] > RWS_LOG_10)
+    Rf_error("'function' must be from %d to %d", RWS_LOG_NATURAL, RWS_LOG_10);
 
   SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
   rws_logarithms((unsigned) INTEGER(function)[0], REAL(x), REAL(out), (size_t) XLENGTH(x));
@@ -301,6 +331,9 @@ static SEXP r_rws_optional_internals(void)
    without under this R. */
 static SEXP r_rws_hide_internals(SEXP names)
 {
+  if (TYPEOF(names) != STRSXP)
+    Rf_error("'names' must be a character vector");
+
   R_xlen_t n = XLENGTH(names);
   SEXP hidden = PROTECT(Rf_allocVector(LGLSXP, n));
   for (R_xlen_t i = 0; i < n; i++)
@@ -314,6 +347,9 @@ static SEXP r_rws_hide_internals(SEXP names)
    rws. */
 static SEXP r_rws_restore_internals(SEXP names)
 {
+  if (TYPEOF(names) != STRSXP)
+    Rf_error("'names' must be a character vector");
+
   for (R_xlen_t i = 0; i < XLENGTH(names); i++)
     rws_restore_internal(CHAR(STRING_ELT(names, i)));
 
@@ -455,8 +491,8 @@ static SEXP r_rws_no_memory(void)
    only C code can. */
 static SEXP r_rws_unbind_cell(SEXP env, SEXP name)
 {
-  SEXP sym = Rf_installTrChar(STRING_ELT(name, 0));
-  SEXP cell = rws_binding_cell(sym, env, RWS_USE_FRAME_CELLS);
+  SEXP sym = Rf_installTrChar(as_string(name, "name"));
+  SEXP cell = rws_binding_cell(sym, as_environment(env, "env"), RWS_USE_FRAME_CELLS);
   if (cell == NULL)
     Rf_error("'%s' has no cell in 'env'", CHAR(PRINTNAME(sym)));
 
@@ -471,7 +507,7 @@ static SEXP r_rws_unbind_cell(SEXP env, SEXP name)
  */
 static SEXP r_rws_without_environment(SEXP type, SEXP code)
 {
-  SEXPTYPE made = Rf_str2type(CHAR(STRING_ELT(type, 0)));
+  SEXPTYPE made = Rf_str2type(CHAR(as_string(type, "type")));
   if (made == ENVSXP)
     return rws_alloc_sexp(ENVSXP, RWS_USE_ENVIRONMENTS);
   if (made == CLOSXP)
@@ -574,7 +610,7 @@ static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
   replay_call call;
   memset(&call, 0, sizeof(call));
   call.object = object;
-  call.writer.measured.limit = (size_t) Rf_asReal(limit);
+  call.writer.measured.limit = as_count(limit, "limit");
   rws_set_policy(&call.writer, as_compression(compress));
   return R_UnwindProtect(replay_body, &call, replay_cleanup, &call, NULL);
 }
@@ -883,14 +919,25 @@ static SEXP r_rws_context_bits(SEXP symbols, SEXP distinct, SEXP model, SEXP lev
  */
 static SEXP r_rws_clustered_context_ids(SEXP count)
 {
-  int n = Rf_asInteger(count);
-  if (n == NA_INTEGER || n < 0)
-    Rf_error("'count' must be a count");
-
-  SEXP result = PROTECT(Rf_allocVector(INTSXP, n));
-  rws_context_clustered_ids((uint32_t*) INTEGER(result), (size_t) n);
+  size_t n = as_count(count, "count");
+  SEXP result = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) n));
+  rws_context_clustered_ids((uint32_t*) INTEGER(result), n);
   UNPROTECT(1);
   return result;
+}
+
+/*
+ * How many steps from slot to slot a reader takes in all to look up
+ * 'numbers', the integers or doubles of a column of strings of digits that
+ * repeat, with the seed as it is.
+ */
+static SEXP r_rws_digits_steps(SEXP numbers)
+{
+  bool real = TYPEOF(numbers) == REALSXP;
+  if (!real && TYPEOF(numbers) != INTSXP)
+    Rf_error("'numbers' must be an integer or double vector");
+  const uint8_t* data = real ? (const uint8_t*) REAL(numbers) : (const uint8_t*) INTEGER(numbers);
+  return Rf_ScalarReal(rws_digits_steps(data, (size_t) XLENGTH(numbers), real));
 }
 
 /*
@@ -937,7 +984,7 @@ static SEXP r_rws_match_after(SEXP block, SEXP count)
     Rf_error("'block' must be the bytes of a block of text");
 
   size_t n = (size_t) XLENGTH(block);
-  double copies = Rf_asReal(count);
+  size_t copies = as_count(count, "count");
   uint8_t* frame = (uint8_t*) R_alloc(n, 1);
   uint8_t* decoded = (uint8_t*) R_alloc(n, 1);
   SEXP result = PROTECT(Rf_allocVector(REALSXP, 2));
@@ -947,7 +994,7 @@ static SEXP r_rws_match_after(SEXP block, SEXP count)
     Rf_error("cannot allocate a decoder");
 
   REAL(result)[0] = match_copy(&text, decoder, block, frame, decoded);
-  for (double i = 0; i < copies; i++) {
+  for (size_t i = 0; i < copies; i++) {
     rws_end_text(&text);
     rws_keep_text(&text, RAW(block), n);
   }
@@ -968,22 +1015,12 @@ static SEXP r_rws_match_after(SEXP block, SEXP count)
  */
 #define RWS_TEST_GUARD 16
 
-/* An NA or negative offset would wrap to a size_t far past any allocation. */
-static size_t test_offset(SEXP offset, const char* name)
-{
-  int value = Rf_asInteger(offset);
-  if (value == NA_INTEGER || value < 0)
-    Rf_error("'%s' must be a count", name);
-
-  return (size_t) value;
-}
-
 static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP width, SEXP unshuffle)
 {
   if (TYPEOF(bytes) != RAWSXP)
     Rf_error("'bytes' must be a raw vector");
-  size_t skipped = test_offset(source_offset, "source_offset");
-  size_t before = test_offset(dest_offset, "dest_offset");
+  size_t skipped = as_count(source_offset, "source_offset");
+  size_t before = as_count(dest_offset, "dest_offset");
   if (skipped > (size_t) XLENGTH(bytes))
     Rf_error("'source_offset' is past the end of 'bytes'");
   size_t n = (size_t) XLENGTH(bytes) - skipped;
@@ -1000,11 +1037,13 @@ static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP
   return result;
 }
 
-/* How the library packs the integers of 'x', which it has to be able to. */
+/* How the library packs the integers of 'x', which it has to be able to.
+   It packs a block at a time, and does not check that the size of more
+   fits in a size_t. */
 static rws_packing integer_packing(SEXP x)
 {
-  if (TYPEOF(x) != INTSXP)
-    Rf_error("'x' must be an integer vector");
+  if (TYPEOF(x) != INTSXP || (size_t) XLENGTH(x) > RWS_BLOCK_SIZE / 4)
+    Rf_error("'x' must be an integer vector of at most a block");
 
   rws_packing packing;
   if (!rws_pack_plan(INTEGER(x), 4 * (size_t) XLENGTH(x), 4, &packing, NULL))
@@ -1022,7 +1061,7 @@ static SEXP r_rws_pack(SEXP x, SEXP dest_offset)
 {
   rws_packing packing = integer_packing(x);
   size_t count = (size_t) XLENGTH(x);
-  size_t before = test_offset(dest_offset, "dest_offset");
+  size_t before = as_count(dest_offset, "dest_offset");
   size_t size = rws_packed_size(count, packing.bits);
 
   SEXP result = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (before + size + RWS_TEST_GUARD)));
@@ -1045,7 +1084,7 @@ static SEXP r_rws_unpack(SEXP packed, SEXP like, SEXP source_offset)
 {
   rws_packing packing = integer_packing(like);
   size_t count = (size_t) XLENGTH(like);
-  size_t skipped = test_offset(source_offset, "source_offset");
+  size_t skipped = as_count(source_offset, "source_offset");
   size_t size = rws_packed_size(count, packing.bits);
 
   if (TYPEOF(packed) != RAWSXP || (size_t) XLENGTH(packed) != size)
@@ -1153,6 +1192,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_context_bytes", (DL_FUNC) &r_rws_context_bytes, 4 },
   { "r_rws_context_bits", (DL_FUNC) &r_rws_context_bits, 5 },
   { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
+  { "r_rws_digits_steps", (DL_FUNC) &r_rws_digits_steps, 1 },
   { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
   { "r_rws_match_after", (DL_FUNC) &r_rws_match_after, 2 },
