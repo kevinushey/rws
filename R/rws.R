@@ -119,10 +119,6 @@
 #' not shared with the rest of the file, and a vector that occurs in the
 #' code several times is written each time, as [serialize()] writes it.
 #'
-#' A pairlist with dimensions or a `tsp` attribute must be read at its full
-#' length so R can check those attributes. If its tail is also saved
-#' separately, the two need not share that tail after loading.
-#'
 #' A list and a copy of it with other attributes share their elements, in R
 #' and in a file. The exception is a cycle, where one of the two is reached
 #' from inside the other. An element that nothing else refers to can then
@@ -278,10 +274,12 @@
 #' checksum does not match. A raw vector is checked before anything in
 #' it is decoded. A file is hashed as it is read and checked at the end,
 #' before `rws_load()` assigns any bindings, so a damaged file can fail
-#' to decode first. It is checked earlier if it holds compiled code or
-#' anything else that R's own serialization wrote, since R's reader can
-#' crash on damaged input. The checksum detects accidental damage, such
-#' as an interrupted copy, not deliberate changes.
+#' to decode first. It is checked earlier, by reading the rest of it twice,
+#' before other code gets to work on what it holds: before an `unwrap`
+#' method runs, before a package is loaded or attached, and before R's own
+#' reader is given compiled code or anything else that R's serialization
+#' wrote. The checksum detects accidental damage, such as an interrupted
+#' copy, not deliberate changes.
 #'
 #' rws runs only on little-endian platforms. Some compressed numeric
 #' vectors require IEEE 754 double-precision arithmetic with rounding
@@ -358,15 +356,18 @@
 #' such a file.
 #' rws copies this extra history only when other code could change the
 #' vectors it refers to. A save copies it only for columns written before
-#' it runs other code, such as a [wrapper][rws_wrappers] or R's own
-#' serialization of a compiled function. A load copies it only from
+#' it runs other code, such as a [wrapper][rws_wrappers] or a method of
+#' a package's ALTREP class. A load copies it only from
 #' where it first gives something it has read to other code, such as
 #' an `unwrap` method or R's own unserialization of an object that refers
 #' to others, as a compiled function can.
 #'
 #' Compact mode can also code a column of a data frame from the columns
-#' before it. For that it copies recent vectors as it writes them, up to
-#' another 48 MiB. Reading a file that uses this takes as much.
+#' before it. For that it keeps recent vectors, up to another 48 MiB.
+#' A save copies them as it does the history above. It also copies the
+#' numbers that stand for the strings of a column, a vector that is
+#' stored as a repeat of an earlier one, and a double vector once a
+#' later column is coded from it. A load copies them all.
 #'
 #' Readers detect compression automatically. Using `"none"` avoids
 #' features such as packed ratios and matrix row dictionaries. Repeated

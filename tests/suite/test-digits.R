@@ -204,6 +204,31 @@ test_that("later references count an id for each number", {
   }
 })
 
+test_that("a reader finds numbers that a fixed hash puts in one slot in few steps", {
+  steps <- function(x) .Call(rws:::r_rws_digits_steps, x) / length(x)
+  expect_lt(steps(seq_len(16384L)), 1)
+  expect_lt(steps(2^49 + seq_len(16384L)), 2)
+
+  set.seed(717)
+  for (real in c(FALSE, TRUE)) {
+    numbers <- clustered_numbers(real)
+    expect_gt(length(numbers), 16000L)
+
+    # Without a limit, these take some 10,000 steps each. A table that goes
+    # by the seed after eight, and moves what it has once more on the way,
+    # takes 17. With rws_value_slot() on its own, it would take hundreds more
+    # with some of the seeds.
+    taken <- replicate(32L, {
+      scope_hash_seed(random_raw(8L))
+      steps(numbers)
+    })
+    expect_lt(max(taken), 20)
+
+    # Without a seed, numbers could be made for the second table as well.
+    expect_gt(length(unique(taken)), 1L)
+  }
+})
+
 test_that("numbers in a leading column preserve pending row maps", {
   scope_compression_test(RWS_ROW_MAPS = 1, RWS_DIGITS = 1)
   set.seed(377)

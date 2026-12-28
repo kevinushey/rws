@@ -217,6 +217,73 @@ test_that("indices are measured piece by piece, as they are written", {
   expect_identical(rws_unserialize(bytes$with), x)
 })
 
+test_that("a writer's key is the vector it was made of until a callback", {
+  scope_envvars(compression_switches)
+  # What a save copies with contexts, less what it copies without them.
+  key_copies <- function(x) {
+    Sys.setenv(RWS_CONTEXTS = 0)
+    without <- history_copies(x, "compact")
+    Sys.unsetenv("RWS_CONTEXTS")
+    history_copies(x, "compact") - without
+  }
+
+  x <- fixture_contexts(4096L)
+  whole <- as.double(x$test)
+  numbers <- data.frame(test = x$test, flag = x$flag, whole)
+  follows <- x[c("unit", "visit")]
+
+  # Three keys, and none of them copied. The unit that follows from the
+  # doubles is coded with their ids, which are made for it.
+  expect_identical(key_copies(list(numbers)), 0)
+  expect_identical(coded_columns(list(numbers["whole"], follows)), 1)
+  expect_identical(key_copies(list(numbers["whole"], follows)), 4 * 4096)
+  expect_identical(key_copies(list(numbers["test"], follows)), 0)
+
+  # Doubles that a sample is taken of, and nothing is coded with, are
+  # never folded.
+  set.seed(729)
+  unrelated <- data.frame(test = x$test, noise = rnorm(4096L))
+  expect_identical(coded_columns(list(unrelated, follows)), 1)
+  expect_identical(key_copies(list(unrelated, follows)), 0)
+
+  # A vector written as a reference to an earlier one may be gone once it
+  # is: see write_integers(). Its key is a copy from the start.
+  again <- x$test + 0L
+  alone <- length(rws_serialize(list(x$test), "compact"))
+  expect_lt(length(rws_serialize(list(x$test, again), "compact")), alone + 32)
+  expect_identical(key_copies(list(x$test, again)), 4 * 4096)
+
+  # Each key is copied once, however many callbacks follow.
+  expect_identical(key_copies(list(numbers, calls_back())), 3 * 4 * 4096)
+  expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 5 * 4 * 4096)
+
+  # The numbers that strings of digits are written as are a key as well,
+  # which the writer holds.
+  digits <- sprintf("%05d", fixture_keys(4096L) * 37L)
+  expect_true(has_feature(rws_serialize(digits, "compact"), "digits"))
+  expect_identical(key_copies(list(digits)), 0)
+  expect_identical(key_copies(list(digits, calls_back())), 4 * 4096)
+})
+
+test_that("a key that R code changes during a write is still what the reader has", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts(4096L)
+  for (key in list(x$test + 0L, as.double(x$test))) {
+    # R's serialization of the vector in between changes the key, which
+    # has gone out, where it is: the unit that follows from it is coded
+    # with what went out.
+    written <- key[]
+    object <- list(data.frame(key), changing_when_written(key), x[c("unit", "visit")])
+    bytes <- rws_serialize(object, "compact")
+    expect_identical(key[100L], as.vector(-1, typeof(key)))
+    expect_true(has_contexts(bytes))
+
+    out <- rws_unserialize(bytes)
+    expect_true(same_bits(out[[1L]]$key, written))
+    expect_true(same_bits(out[[3L]], object[[3L]]))
+  }
+})
+
 test_that("a vector written as a reference to an earlier one is a key again", {
   scope_envvars(compression_switches)
   # The 24 vectors after the key push it out of the keys, but not out of
@@ -1080,14 +1147,6 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
     "invalid string dictionary size"
   )
 })
-
-# Sets the seed of the tables of values to the eight bytes 'seed' until
-# 'frame' ends, and returns what it was.
-scope_hash_seed <- function(seed, frame = parent.frame()) {
-  old <- .Call(rws:::r_rws_hash_seed, seed)
-  do.call(on.exit, list(call(".Call", rws:::r_rws_hash_seed, old), TRUE, FALSE), envir = frame)
-  invisible(old)
-}
 
 test_that("numbering doubles that a fixed hash puts in one slot takes as long as numbering others", {
   scope_envvars(compression_switches)

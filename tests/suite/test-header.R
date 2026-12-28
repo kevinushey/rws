@@ -373,12 +373,12 @@ test_that("a digits marker requires its feature, a valid shape and plain whole n
   header <- set_features(file_header(rws_serialize(1L, "compact")), "digits")
   marker <- as.raw(c(238, rep(255, 8), 1))
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
-  object <- function(numbers = 7L, form = 1L, prefix = "", suffix = "", tag = if (is.double(numbers)) 13L else 12L) {
+  item <- function(numbers = 7L, form = 1L, prefix = "", suffix = "", tag = if (is.double(numbers)) 13L else 12L) {
     affix <- c(charToRaw(prefix), charToRaw(suffix))
     shape <- c(as.raw(c(form, nchar(prefix, "bytes"), nchar(suffix, "bytes"))), affix)
-    data <- c(as.raw(16), marker, shape, as.raw(tag), varints(length(numbers)), writeBin(numbers, raw(), endian = "little"), as.raw(31))
-    with_digest(c(header, stored(data)))
+    c(as.raw(16), marker, shape, as.raw(tag), varints(length(numbers)), writeBin(numbers, raw(), endian = "little"))
   }
+  object <- function(...) with_digest(c(header, stored(c(item(...), as.raw(31)))))
   read <- function(...) rws_unserialize(object(...))
 
   expect_identical(read(), "7")
@@ -389,15 +389,28 @@ test_that("a digits marker requires its feature, a valid shape and plain whole n
   wide <- strrep("x", 64L)
   expect_identical(read(prefix = wide, suffix = wide), paste0(wide, "7", wide))
 
+  # The item, and then the strings with the id 'id' and with the first.
+  referred <- function(numbers, form, id) {
+    data <- c(as.raw(c(17, 2)), item(numbers, form), as.raw(c(16, 2)), varints(2L * id + 1L), as.raw(c(1, 31)))
+    rws_unserialize(with_digest(c(header, stored(data))))
+  }
+
   # Every element takes a string id, or with 0x80 only the first of each
   # number. The writer can leave the flag out where strings repeat.
   for (form in c(1L, 0x81L)) {
-    whole <- object(c(7L, 7L, NA, 8L), form)
-    item <- whole[seq.int(length(header) + 3L, length(whole) - digest_size - 1L)]
-    id <- if (form == 1L) 2L else 1L
-    data <- c(as.raw(c(17, 2)), item, as.raw(c(16, 2, 2L * id + 1L, 1)), as.raw(31))
-    out <- rws_unserialize(with_digest(c(header, stored(data))))
+    out <- referred(c(7L, 7L, NA, 8L), form, if (form == 1L) 2L else 1L)
     expect_identical(out, list(c("7", "7", NA, "8"), c("8", "7")))
+  }
+
+  # The reader moves these to other slots, since they all start at one. If
+  # it lost any, the zero after them would not have the next id.
+  for (real in c(FALSE, TRUE)) {
+    numbers <- clustered_numbers(real)[1:8192]
+    strings <- sprintf("%.0f", numbers)
+    expect_identical(
+      referred(c(numbers, numbers, if (real) 0 else 0L), 0x81L, length(numbers)),
+      list(c(strings, strings, "0"), c("0", strings[1L]))
+    )
   }
 
   # Split anywhere, the item is the same in two blocks as in one.

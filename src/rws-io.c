@@ -1,5 +1,10 @@
+/* Both have to come before any header. No other source opens a file, so
+   they are here, where every build of the library gets them. */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 # define _GNU_SOURCE /* O_PATH */
+#endif
+#ifndef _FILE_OFFSET_BITS
+# define _FILE_OFFSET_BITS 64 /* files of 2 GiB and more on 32-bit Linux */
 #endif
 
 #include <errno.h>
@@ -41,13 +46,57 @@ static int process_id(void)
 #endif
 }
 
-static bool replace_file(const rws_writer* w)
+/* The flag that keeps a file from the programs that a wrapper starts. On
+   Windows, one that still ran would also keep it from being moved. */
+#ifdef _WIN32
+# define NOT_INHERITED _O_NOINHERIT
+#else
+# define NOT_INHERITED O_CLOEXEC
+#endif
+
+/* The stream of 'fd', which is closed if it cannot have one. Returns NULL
+   with errno set. */
+static FILE* open_stream(int fd, const char* mode)
+{
+#ifdef _WIN32
+  FILE* file = _fdopen(fd, mode);
+#else
+  FILE* file = fdopen(fd, mode);
+#endif
+  if (file == NULL) {
+    int error = errno;
+#ifdef _WIN32
+    _close(fd);
+#else
+    close(fd);
+#endif
+    errno = error;
+  }
+
+  return file;
+}
+
+/* Returns NULL, or why the file was not moved, which 'text' may hold. */
+static const char* replace_file(const rws_writer* w, char* text, size_t size)
 {
 #ifdef _WIN32
   /* rename() on Windows fails when the destination exists */
-  return MoveFileExA(w->temp_path, w->path, MOVEFILE_REPLACE_EXISTING) != 0;
+  if (MoveFileExA(w->temp_path, w->path, MOVEFILE_REPLACE_EXISTING))
+    return NULL;
+
+  /* It does not set errno, and its own messages end in a line break. */
+  DWORD error = GetLastError();
+  DWORD flags = FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;
+  DWORD n = FormatMessageA(flags, NULL, error, 0, text, (DWORD) size, NULL);
+  if (n == 0)
+    snprintf(text, size, "error %lu", (unsigned long) error);
+  while (n > 0 && (text[n - 1] == '\r' || text[n - 1] == '\n'))
+    text[--n] = '\0';
+  return text;
 #else
-  return renameat(w->directory, w->temp_path, w->directory, w->path) == 0;
+  (void) text;
+  (void) size;
+  return renameat(w->directory, w->temp_path, w->directory, w->path) == 0 ? NULL : strerror(errno);
 #endif
 }
 
@@ -58,6 +107,10 @@ static int open_destination_directory(const rws_writer* w)
 {
   return openat(w->directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
+#endif
+
+#ifndef _WIN32
+typedef char rws_offsets_have_64_bits[sizeof(off_t) >= 8 ? 1 : -1];
 #endif
 
 static bool file_size(FILE* file, uint64_t* size)
@@ -96,36 +149,36 @@ static bool seek_to(FILE* file, uint64_t offset)
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
 {
   if (prefix->bytes == NULL) {
-    prefix->bytes = malloc(RWS_PREFIX_SIZE);
+    prefix->bytes = malloc(RWS_TEXT_HISTORY_SIZE);
     if (prefix->bytes == NULL)
       rws_no_memory("rws: cannot allocate text prefix");
   }
   size_t at = prefix->size ? prefix->next : 0;
-  size_t first = RWS_PREFIX_SIZE - at;
+  size_t first = RWS_TEXT_HISTORY_SIZE - at;
   if (first > n)
     first = n;
   memcpy(prefix->bytes + at, data, first);
   if (first < n)
     memcpy(prefix->bytes, data + first, n - first);
-  prefix->next = (at + n) % RWS_PREFIX_SIZE;
+  prefix->next = (at + n) % RWS_TEXT_HISTORY_SIZE;
   prefix->size += n;
   if (prefix->size > RWS_PREFIX_SIZE)
     prefix->size = RWS_PREFIX_SIZE;
 }
 
 /* A reader may retain a long raw vector without ever needing a prefix.
-   Rotate a full buffer only when the requested suffix actually wraps.
-   An unfiltered block leaves one block of scratch space free. */
-const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch)
+   Move what is kept only when the requested suffix actually wraps. It
+   then starts the ring, which has room for as much again before the next
+   wrap: small blocks that each use all of it do not each have it moved. */
+const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n)
 {
-  while (prefix->next != 0 && prefix->next < n) {
-    size_t step = prefix->next < RWS_BLOCK_SIZE ? prefix->next : RWS_BLOCK_SIZE;
-    memcpy(scratch, prefix->bytes, step);
-    memmove(prefix->bytes, prefix->bytes + step, RWS_PREFIX_SIZE - step);
-    memcpy(prefix->bytes + RWS_PREFIX_SIZE - step, scratch, step);
-    prefix->next -= step;
+  if (prefix->next != 0 && prefix->next < n) {
+    size_t first = prefix->size - prefix->next;
+    memmove(prefix->bytes + first, prefix->bytes, prefix->next);
+    memcpy(prefix->bytes, prefix->bytes + RWS_TEXT_HISTORY_SIZE - first, first);
+    prefix->next = prefix->size;
   }
-  size_t end = prefix->next ? prefix->next : RWS_PREFIX_SIZE;
+  size_t end = prefix->next ? prefix->next : RWS_TEXT_HISTORY_SIZE;
   return prefix->bytes + (end - n);
 }
 
@@ -196,6 +249,8 @@ static int destination_mode(rws_writer* w, bool resolve)
   bool exists = resolve && fstatat(w->directory, w->path, &original, 0) == 0;
   if (resolve && !exists && errno != ENOENT)
     rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+  if (exists && S_ISDIR(original.st_mode))
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EISDIR));
 
   for (int links = 0;; links++) {
     if (resolve)
@@ -237,7 +292,7 @@ static int destination_mode(rws_writer* w, bool resolve)
   if (resolve && (!exists || original.st_dev != st.st_dev || original.st_ino != st.st_ino))
     rws_io_error("rws: cannot open '%s' for writing: destination changed", w->requested_path);
   if (S_ISDIR(st.st_mode))
-    return -1; /* let the rename fail as before */
+    return -1; /* made by a wrapper: let the rename fail */
   if (!S_ISREG(st.st_mode))
     rws_io_error("rws: cannot open '%s' for writing: not a regular file", w->requested_path);
   if (!(st.st_mode & 0222) || faccessat(w->directory, w->path, W_OK, 0) != 0)
@@ -272,9 +327,9 @@ static int create_temporary_file(
     }
 
 #ifdef _WIN32
-    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, mode);
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | NOT_INHERITED, mode);
 #else
-    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, mode < 0 ? 0666 : 0600);
+    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL | NOT_INHERITED, mode < 0 ? 0666 : 0600);
 #endif
     if (fd >= 0 || errno != EEXIST)
       return fd;
@@ -290,6 +345,9 @@ static void open_temporary_file(rws_writer* w)
 {
 #ifdef _WIN32
   int mode = _S_IREAD | _S_IWRITE;
+  DWORD attributes = GetFileAttributesA(w->path);
+  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EISDIR));
 #else
   int mode = destination_mode(w, true);
 #endif
@@ -314,20 +372,9 @@ static void open_temporary_file(rws_writer* w)
   }
 
   w->temp_path = temp;
-#ifdef _WIN32
-  w->file = _fdopen(fd, "wb");
-#else
-  w->file = fdopen(fd, "wb");
-#endif
-  if (w->file == NULL) {
-    int error = errno;
-#ifdef _WIN32
-    _close(fd);
-#else
-    close(fd);
-#endif
-    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
-  }
+  w->file = open_stream(fd, "wb");
+  if (w->file == NULL)
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 }
 
 static void set_destination(rws_writer* w, const char* path)
@@ -337,6 +384,10 @@ static void set_destination(rws_writer* w, const char* path)
   if (w->requested_path == NULL)
     rws_no_memory("rws: cannot allocate memory");
   memcpy(w->requested_path, path, size);
+
+  /* It would be the current directory on Windows, and a new file elsewhere. */
+  if (path[0] == '\0')
+    rws_io_error("rws: cannot open '%s' for writing: %s", path, strerror(ENOENT));
 
 #ifdef _WIN32
   /* Includes paths relative to the current directory on another drive. */
@@ -516,6 +567,24 @@ void rws_writer_swap_scratch(rws_writer* w)
   w->scratch_capacity = w->scratch_aside_capacity;
   w->scratch_aside = scratch;
   w->scratch_aside_capacity = capacity;
+}
+
+static void release_past(void** space, size_t* capacity, size_t* released)
+{
+  if (*capacity <= RWS_WORK_KEEP)
+    return;
+
+  free(*space);
+  *space = NULL;
+  *released += *capacity;
+  *capacity = 0;
+}
+
+void rws_writer_release_work(rws_writer* w)
+{
+  release_past(&w->scratch, &w->scratch_capacity, &w->work_released[0]);
+  release_past(&w->scratch_aside, &w->scratch_aside_capacity, &w->work_released[1]);
+  release_past(&w->plan, &w->plan_capacity, &w->work_released[2]);
 }
 
 void* rws_writer_plan(rws_writer* w, size_t n)
@@ -764,6 +833,7 @@ void rws_writer_before_callback(rws_writer* w)
 
   /* a fit's replays were compared with vectors as they were until now */
   w->callbacks++;
+  w->leaves_closures = false;
   hash_fit_sources(w);
 
   hold_in_progress(w);
@@ -775,6 +845,7 @@ void rws_writer_before_callback(rws_writer* w)
     rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories);
     rws_snapshot_derived(&w->histories);
+    rws_snapshot_contexts(&w->histories);
   }
   rws_snapshot_repeats(w);
 
@@ -1001,15 +1072,14 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
     rws_io_error("rws: cannot sync directory of '%s': %s", w->requested_path, strerror(errno));
 #endif
 
+  char text[256];
+  const char* failure = replace_file(w, text, sizeof(text));
+  if (failure != NULL) {
 #ifndef _WIN32
-  if (!replace_file(w)) {
     close(directory);
-    rws_io_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
-  }
-#else
-  if (!replace_file(w))
-    rws_io_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
 #endif
+    rws_io_error("rws: cannot move '%s' to '%s': %s", w->temp_path, w->requested_path, failure);
+  }
 
   /* A directory sync warning can become an error after replacement. */
   if (committed != NULL)
@@ -1188,7 +1258,13 @@ static size_t read_hashed(rws_reader* r, uint8_t* data, size_t n)
 
 void rws_reader_open_file(rws_reader* r, const char* path)
 {
-  r->file = fopen(path, "rb");
+  /* not fopen(), which C libraries differ on how to ask this of */
+#ifdef _WIN32
+  int fd = _open(path, _O_RDONLY | _O_BINARY | NOT_INHERITED);
+#else
+  int fd = open(path, O_RDONLY | NOT_INHERITED);
+#endif
+  r->file = fd < 0 ? NULL : open_stream(fd, "rb");
   if (r->file == NULL)
     rws_io_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
 
@@ -1255,11 +1331,13 @@ void rws_reader_check_memory(rws_reader* r)
 
 /*
  * Compare a file with its digest before the reader has read all of it:
- * when what comes next goes to code that does not survive damaged input,
- * and before an error that damage is the likelier cause of. The rest of
- * the file goes into a hash that starts as that of what has been read,
- * and the file is put back where the reader left it. Memory was checked
- * before anything in it was decoded.
+ * before code outside of rws runs because of what the file holds, whether
+ * that is R's own unserialization, which can crash on damaged input, the
+ * loading of a package or an unwrap method, and before an error that
+ * damage is the likelier cause of. The rest of the file goes into a hash
+ * that starts as that of what has been read, and the file is put back
+ * where the reader left it. Memory was checked before anything in it was
+ * decoded.
  */
 void rws_reader_check_ahead(rws_reader* r)
 {
@@ -1403,6 +1481,7 @@ void rws_reader_close(rws_reader* r)
   free(r->reach.pending);
   free(r->reach.entries);
   free(r->reach.nodes);
+  free(r->reach.places);
   free(r->reach.stack);
   rws_zstd_decoder_free(r->decoder);
   rws_memory_free(&r->codec_memory);

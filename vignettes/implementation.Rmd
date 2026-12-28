@@ -70,9 +70,10 @@ covers the bytes after the bitmap first and the header through the end
 of the bitmap last, because a file writer rewrites the bitmap after
 everything else. A reader checks a raw vector before decoding it. It
 hashes a file as it reads it, and checks the digest after the end
-marker. If the file holds something that R's own serialization wrote,
-the reader hashes the rest of the file and checks the digest before
-R reads the first such item.
+marker. It checks the digest earlier, by hashing the rest of the file,
+before it calls an unwrap method, R's own `R_Unserialize()`, or the
+functions of R that find a namespace or an attached package, which can
+load the package.
 
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.
@@ -136,7 +137,9 @@ object. For example, appending to a pairlist can leave its original
 dimensions in place. A slot named `tsp` can survive `asS3()` even when
 it holds a factor. In both cases the stored values and their sharing
 survive a round trip. As with base R, successful loading does not
-guarantee that every operation on the object will work.
+guarantee that every operation on the object will work. An operation
+that trusts a `dim` or `names` that the object cannot hold can crash
+R, whether the object came from a file or from `asS3()`.
 
 Format 1 preserves attribute order even when `dimnames` precedes
 `dim` or a name occurs more than once. The reader rejects bits `20`
@@ -546,9 +549,26 @@ block, and more often in searches that can take long. If it finds one,
 it closes itself first, which deletes the temporary file, and then has R
 handle the interrupt. The handler finds no write to resume, and gets an
 error if it tries. An uncompressed write checks only before it runs other
-code. The writer lets go of interrupts while it runs a wrapper method or
-R's serializer. R handles one that comes then, as in any R code, and a
-handler can resume it: the writer is ready for a callback there.
+code. The writer lets go of interrupts while it runs a wrapper method, or
+R's serializer where that can run R code. R handles one that comes then,
+as in any R code, and a handler can resume it: the writer is ready for a
+callback there.
+
+R's serializer writes compiled code, and a workspace can hold hundreds
+of functions. It runs no R code for most of them, so the writer keeps
+its hold, with which R's own look for an interrupt returns at once, and
+has nothing to copy. `runs_code()` in `src/rws-write.c` first looks
+through what R is about to write for what does run R code: an ALTREP
+vector of a package's class, whose methods R calls; an environment that R
+writes by name, where it warns of a package's and can call the function
+of an active binding to tell a namespace; and a function that is not
+compiled, which R compiles while a package that asks for that is being
+built. It gives up after 65,536 objects. Any of these is a callback.
+
+Nothing tells whether R compiles such functions but
+`compiler::compilePKGS()`, which sets that and returns what it was. The
+writer calls it as a write begins, puts back what it found, and trusts
+the answer until the first callback, as only R code can change it.
 
 A check only reads the flags in which R records an interrupt, whereas
 `R_CheckUserInterrupt()` runs R's event handlers first. Ctrl-C in a
@@ -886,6 +906,12 @@ cannot have changed. For a proposed split of one block, the writer
 keeps the original candidate and stops once the smaller blocks would
 cost at least as much. It can still borrow unchanged parts of the input.
 
+The trials take their working space from a buffer that the writer keeps
+from one to the next, and that grows to what the largest of them asks
+for. Once an object is written, the writer frees the buffer if it has
+grown past 1 MiB: a later vector would otherwise take its own memory
+beside the space of a trial that is long over.
+
 The reader gets the chosen method from each block header. It can
 decode a whole block that fits in the requested span into the final
 vector, using reusable scratch space to undo any filter. This keeps
@@ -915,11 +941,14 @@ one goes without. The reader finds the bytes either way.
 
 Other code can change a vector by reference, as `data.table::set()` does.
 Before inspecting ALTREP metadata such as a class or namespace spec,
-calling a class wrapper or invoking R's serializer, the writer copies any
+calling a class wrapper or invoking R's serializer where that can run R
+code, the writer copies any
 candidates it still borrows. It can then compare against their original bytes even if the callback changes a
 vector. It also copies the keys of
-derived columns and of row maps at that point, having left them in
-their vectors until then. For a character vector that is a copy of its
+derived columns, of row maps and of context coding at that point, having
+left them in their vectors until then. A double vector is a context key
+by the two halves of each element folded into one: the writer folds
+them at that point too, or earlier, once a column is coded with the key. For a character vector that is a copy of its
 pointers, as both sides hold every string of a stream to its end. All modes finish copying any blocks still
 waiting on the original data.
 

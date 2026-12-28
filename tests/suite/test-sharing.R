@@ -1400,7 +1400,7 @@ test_that("larger payloads keep their own attributes and aliases across callback
   x <- runif(336776)
   x[1:6] <- c(0, -0, NA_real_, NaN, -NaN, Inf)
   y <- structure(x[], note = "independent")
-  v <- list(x, base::sum, y, x, y)
+  v <- list(x, calls_back(), y, x, y)
   for (mode in c("fast", "balanced", "compact")) {
     bytes <- rws_serialize(v, mode)
     expect_lt(length(bytes), length(rws_serialize(x, mode)) + 1024)
@@ -1527,7 +1527,7 @@ test_that("the payload byte budget evicts oldest first", {
 
     # Adding 3 MiB to a full window has to evict both a and b before
     # testing the next copy of b.
-    multiple <- list(a, b, long, raw(3 * 2^20), base::sum, b[])
+    multiple <- list(a, b, long, raw(3 * 2^20), calls_back(), b[])
     bytes <- rws_serialize(multiple, mode)
     mib <- sum(written_blocks(bytes)$size) %/% 2^20
     expect_identical(mib, 21)
@@ -1560,12 +1560,13 @@ test_that("payloads are saved for reuse across native serialization", {
   scope_compression_test(on = "RWS_DEDUP_PAYLOADS")
   set.seed(246)
   x <- random_raw(2^18)
-  # A builtin makes the writer call R's serializer. Both modes must
-  # finish copying x first and keep its original bytes to compare.
-  v <- list(x, base::sum, x[])
+  # R's serializer writes compiled code, and could run R code for this
+  # one: see calls_back(). Both modes must finish copying x first and keep
+  # its original bytes to compare.
+  v <- list(x, calls_back(), x[])
   for (mode in c("balanced", "compact")) {
     expect_identical(borrowed_size(x, mode), 2^18)
-    expect_identical(borrowed_size(list(x, base::sum), mode), 0)
+    expect_identical(borrowed_size(list(x, calls_back()), mode), 0)
     bytes <- rws_serialize(v, mode)
     reused <- has_feature(bytes, "payloads")
     expect_true(reused)
@@ -1578,7 +1579,7 @@ test_that("payloads are saved for reuse across native serialization", {
   f <- compiler::cmpfun(as.function(c(alist(a = ), list(quote(a + 1))), envir = globalenv()))
   gap <- lapply(seq_len(255L), function(i) random_raw(16384L))
   y <- random_raw(32768L)
-  items <- c(list(x, f, base::sum, x[]), gap, list(y, base::prod, y[]))
+  items <- c(list(x, f, calls_back(), x[]), gap, list(y, calls_back(), y[]))
   bytes <- rws_serialize(items)
   # Only x, the 255 intervening vectors and y are literals.
   expect_identical(sum(written_blocks(bytes)$size) %/% 16384, 16 + 255 + 2)
@@ -1590,7 +1591,7 @@ test_that("payloads are saved for reuse across native serialization", {
 
   Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
   for (mode in c("balanced", "compact"))
-    expect_identical(borrowed_size(list(x, base::sum), mode), 0)
+    expect_identical(borrowed_size(list(x, calls_back()), mode), 0)
 })
 
 test_that("the writer copies the vectors it compares later ones with only before a callback", {
@@ -1600,13 +1601,13 @@ test_that("the writer copies the vectors it compares later ones with only before
   y <- random_doubles(65536L)
   size <- 8 * 65536
 
-  # A builtin makes the writer call R's serializer, and what runs then
-  # could change a vector written before it. One written after it stays
-  # where it is.
+  # R's serializer writes compiled code, and the R code it could run for
+  # this one could change a vector written before it. One written after
+  # it stays where it is.
   copies <- function(mode) {
     expect_identical(history_copies(list(x, y), mode), 0)
-    expect_identical(history_copies(list(x, y, base::sum), mode), 2 * size)
-    expect_identical(history_copies(list(x, base::sum, y), mode), size)
+    expect_identical(history_copies(list(x, y, calls_back()), mode), 2 * size)
+    expect_identical(history_copies(list(x, calls_back(), y), mode), size)
   }
 
   # An equal vector could refer to either, whichever search looks for it.
@@ -1628,15 +1629,126 @@ test_that("the writer copies the vectors it compares later ones with only before
   row.names(train) <- NULL
   expect_true(has_row_map(rws_serialize(list(d, train), "compact")))
   expect_identical(history_copies(list(d, train), "compact"), 0)
-  expect_identical(history_copies(list(d, base::sum, train), "compact"), 2 * 8 * nrow(d))
-  expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
+  expect_identical(history_copies(list(d, calls_back(), train), "compact"), 2 * 8 * nrow(d))
+  expect_identical(history_copies(list(d, train, calls_back()), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
   # With every search on, each history that holds a vector copies it:
-  # the payloads, and in balanced and compact modes the keys.
+  # the payloads, and in balanced and compact modes the keys. Compact
+  # mode also has a context key, of four bytes for each double.
   Sys.unsetenv(compression_switches)
+  expect_identical(history_copies(list(x, calls_back()), "fast"), size)
+  expect_identical(history_copies(list(x, calls_back()), "balanced"), 2 * size)
+  expect_identical(history_copies(list(x, calls_back()), "compact"), 2 * size + size / 2)
+})
+
+test_that("what R's serialization writes is a callback only where it can run R code", {
+  scope_compression_test()
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  set.seed(726)
+  x <- random_doubles(65536L)
+  size <- 8 * 65536
+  constant <- function(value) compiler::cmpfun(holds_constant(value))
+  modes <- c("fast", "balanced", "compact")
+
+  # as it is in a session that builds no package
+  compiling <- compiler::compilePKGS(FALSE)
+  on.exit(compiler::compilePKGS(compiling), add = TRUE)
+
+  # It runs none for a builtin, nor for compiled code whose constants are
+  # values, functions, or environments that it asks the writer about: most
+  # of what a workspace has it write (#726).
+  env <- new.env(parent = emptyenv())
+  plain <- as.function(alist(NULL), envir = baseenv())
+  quiet <- list(
+    base::sum,
+    compiler::cmpfun(as.function(c(alist(a = ), quote(a + 1)), envir = baseenv())),
+    constant(c(1, 2, 3)),
+    constant(compiler::cmpfun(as.function(c(alist(a = ), quote(a)), envir = baseenv()))),
+    constant(plain),
+    constant(env),
+    constant(globalenv()),
+    constant(asNamespace("stats")),
+    1:10
+  )
+  for (mode in modes) {
+    for (object in quiet)
+      expect_identical(history_copies(list(x, object), mode), 0)
+    v <- c(list(x), quiet, list(x[]))
+    expect_serialized_as_written(v, mode)
+    out <- rws_unserialize(rws_serialize(v, mode))
+    # but for the function with 'env', which comes back as another
+    expect_identical(out[-7L], v[-7L])
+  }
+
+  # It warns of a package's environment, and a calling handler runs then.
+  named <- constant(as.environment("package:stats"))
+  for (mode in modes) {
+    copies <- NULL
+    expect_warning(copies <- history_copies(list(x, named), mode), "'package:stats' may not be available")
+    expect_identical(copies, size)
+  }
+
+  # It calls a function to tell whether an environment is a namespace.
+  active <- new.env(parent = emptyenv())
+  makeActiveBinding(".__NAMESPACE__.", as.function(alist(NULL), envir = baseenv()), active)
+  expect_identical(history_copies(list(x, constant(active)), "fast"), size)
+
+  # It asks that of the environment of a function, and of the one that a
+  # promise is to be evaluated in.
+  caller <- new.env(parent = baseenv())
+  makeActiveBinding(".__NAMESPACE__.", as.function(alist(NULL), envir = baseenv()), caller)
+  enclosed <- compiler::cmpfun(as.function(alist(NULL), envir = caller))
+  expect_identical(history_copies(list(x, constant(enclosed)), "fast"), size)
+  promised <- eval(quote((function(...) get("..."))(sqrt(2))), caller)
+  expect_identical(typeof(promised), "...")
+  expect_identical(history_copies(list(x, constant(list(promised))), "fast"), size)
+
+  # and of the 'spec' of what '.__NAMESPACE__.' is
+  info <- new.env(parent = emptyenv())
+  makeActiveBinding("spec", as.function(alist(NULL), envir = baseenv()), info)
+  described <- new.env(parent = emptyenv())
+  assign(".__NAMESPACE__.", info, described)
+  expect_identical(history_copies(list(x, constant(described)), "fast"), size)
+
+  # An R that does not let a promise be looked into has R's serialization
+  # write one all the same, as a callback.
+  accessors <- c("PRCODE", "PRENV", "PRVALUE")
+  unevaluated <- constant(without_environment("promise", quote(sqrt(2))))
+  .Call(rws:::r_rws_hide_internals, accessors)
+  on.exit(.Call(rws:::r_rws_restore_internals, accessors), add = TRUE)
+  for (mode in c("none", modes))
+    expect_true(is.raw(rws_serialize(unevaluated, mode)))
+  expect_identical(history_copies(list(x, unevaluated), "fast"), size)
+  expect_identical(suppressWarnings(history_copies(list(x, named), "fast")), size)
+  .Call(rws:::r_rws_restore_internals, accessors)
+  expect_identical(history_copies(list(x, unevaluated), "fast"), 0)
+
+  # Whether it compiles a function that is not is asked as a write begins,
+  # and R code can change the answer: after a callback any such function
+  # is one.
+  expect_identical(history_copies(list(constant(active), x, constant(plain)), "fast"), size)
+
+  # It looks for an interrupt, which runs R's event handlers unless the
+  # writer holds interrupts.
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_hide_internals, flags)
+  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
   expect_identical(history_copies(list(x, base::sum), "fast"), size)
-  expect_identical(history_copies(list(x, base::sum), "balanced"), 2 * size)
-  expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size)
+  .Call(rws:::r_rws_restore_internals, flags)
+
+  # It compiles a function that is not, while a package that asks for
+  # that is being built. A write leaves that as it finds it.
+  compiler::compilePKGS(TRUE)
+  for (mode in modes)
+    expect_identical(history_copies(list(x, constant(plain)), mode), size)
+  expect_true(compiler::compilePKGS(FALSE))
+  expect_identical(history_copies(list(x, constant(plain)), "fast"), 0)
+  expect_false(compiler::compilePKGS(FALSE))
+
+  # It calls the methods of a package's ALTREP class. Last, as there may
+  # be nothing to build that class with.
+  expect_identical(history_copies(list(x, fresh_state(1:10)), "fast"), size)
+  expect_identical(history_copies(list(x, constant(fresh_state(1:10))), "fast"), size)
 })
 
 test_that("the reader copies the keys of later vectors only once it gives what it read to other code", {

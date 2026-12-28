@@ -272,7 +272,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
         r->decoder,
         r->raw_cur + sizeof(length),
         b->stored_size - sizeof(length),
-        rws_prefix_suffix(&r->prefix, length, r->work),
+        rws_prefix_suffix(&r->prefix, length),
         length,
         target,
         b->size

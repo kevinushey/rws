@@ -211,6 +211,25 @@ load_native_library <- function() {
   invisible()
 }
 
+# An object whose writing is a callback: a compiled function with one that
+# is not compiled among its constants. R's serialization writes compiled
+# code, and runs the compiler on a function that is not while a package
+# that asks for that is being built, which this turns on until 'frame'
+# ends: see runs_code() in src/rws-write.c. A builtin or a function whose
+# constants are plain values is no callback, and neither is this once
+# 'frame' has ended.
+calls_back <- function(frame = parent.frame()) {
+  if (!compiler::compilePKGS(TRUE))
+    do.call(on.exit, list(quote(compiler::compilePKGS(FALSE)), TRUE, FALSE), envir = frame)
+
+  compiler::cmpfun(holds_constant(as.function(alist(NULL), envir = baseenv())))
+}
+
+# A function with 'value' among the constants of its compiled code.
+holds_constant <- function(value) {
+  as.function(list(as.call(list(as.name("identity"), value))), envir = baseenv())
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.
@@ -436,6 +455,18 @@ frame_starts <- function(bytes) {
 # A frame that a Zstandard decoder skips, whatever it holds.
 skippable_frame <- function(held) {
   c(as.raw(c(0x50, 0x2a, 0x4d, 0x18)), writeBin(length(held), raw(), size = 4L), held)
+}
+
+# Frames that add nothing to what a Zstandard decoder gives: some of the kind
+# that it skips, one with no data, and another that does not say so.
+empty_frames <- function() {
+  c(
+    lapply(list(raw(), as.raw(1:4), raw(60)), skippable_frame),
+    list(
+      as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x00, 0x01, 0x00, 0x00)),
+      as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58, 0x01, 0x00, 0x00))
+    )
+  )
 }
 
 # 'bytes' with 'extra' ahead of the byte at 'at', which is in what block
@@ -867,6 +898,14 @@ random_doubles <- function(n) {
   readBin(random_raw(8L * n), "double", n)
 }
 
+# Sets the seed of the tables of values to the eight bytes 'seed' until
+# 'frame' ends, and returns what it was.
+scope_hash_seed <- function(seed, frame = parent.frame()) {
+  old <- .Call(rws:::r_rws_hash_seed, seed)
+  do.call(on.exit, list(call(".Call", rws:::r_rws_hash_seed, old), TRUE, FALSE), envir = frame)
+  invisible(old)
+}
+
 # 'count' words h that the multiplier C of the dictionaries' hashes and
 # of rws_value_slot() takes to consecutive numbers, so that the top bits
 # of h * C, which pick a slot, are the same for all of them:
@@ -884,6 +923,17 @@ hash_multiples <- function(count) {
     carry <- sum %/% 65536
   }
   h
+}
+
+# Some 16,000 whole numbers that a table slotted by the top bits of their
+# products with C, and no seed, has start in 1/256 of its slots. One more
+# is one more in the bits of an integer, and 8 in those of a double from
+# 2^49. The double nearest to C / 2^64 is close enough to tell them apart.
+clustered_numbers <- function(real = FALSE) {
+  apart <- ((if (real) 8 else 1) * (0x9e3779b97f4a7c15 / 2^64)) %% 1
+  steps <- seq_len(2^22)
+  steps <- steps[(steps * apart) %% 1 < 2^-8]
+  if (real) 2^49 + steps else steps
 }
 
 limbs_as_doubles <- function(limbs) {
@@ -1015,6 +1065,15 @@ borrowed_size <- function(x, compress = FALSE) {
 # counts once for each.
 history_copies <- function(x, compress = TRUE) {
   .Call(rws:::r_rws_history_copies, x, compress)
+}
+
+# How many bytes of working space rws_serialize() gave back between two
+# objects of 'x', and how many it still holds once 'x' is written: of the
+# space of its trials, of the one that a trial puts aside for another, and
+# of the plan that a trial keeps for the write.
+work_space <- function(x, compress = TRUE) {
+  out <- .Call(rws:::r_rws_work_space, x, compress)
+  matrix(out, 2L, byrow = TRUE, dimnames = list(c("released", "held"), c("scratch", "aside", "plan")))
 }
 
 # How many bytes of the vectors it makes rws_unserialize() copies to decode

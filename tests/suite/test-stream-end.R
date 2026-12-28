@@ -183,17 +183,10 @@ test_that("a file is read on from where it was compared with its digest", {
 })
 
 test_that("a file cut short before it is compared with its digest is rejected", {
+  # as for "an unsupported native encoding warns once for all strings"
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
   file <- tempfile()
   on.exit(unlink(file))
-
-  cut <- 0L
-  cutting <- function(value) {
-    if (cut > 0L)
-      writeBin(head(bytes, -cut), file)
-
-    structure(list(value = value), class = "rws_cutting")
-  }
-  set_wrapper("rws_cutting", function(x) x$value, cutting)
 
   unwrapped <- 0L
   counting <- function(value) {
@@ -202,36 +195,179 @@ test_that("a file cut short before it is compared with its digest is rejected", 
   }
   set_wrapper("rws_counted", function(x) x$value, counting)
 
-  # The first method runs before the comparison, which the sequence asks
-  # for, and the second one after it. What is cut is the end of the digest,
-  # or of a vector that the reader has not read yet.
+  # No other code is given what a file holds before the comparison, but a
+  # handler can run for the warning about an encoding that does not exist.
+  # What it cuts is the end of the digest, or of a vector that the reader
+  # has not read yet.
+  native <- "caf\u00e9"
+  Encoding(native) <- "unknown"
   set.seed(621)
-  x <- list(
-    structure(list(value = 1), class = "rws_cutting"),
-    1:10,
-    structure(list(value = 2), class = "rws_counted"),
-    runif(1e5)
-  )
+  x <- list(native, 1:10, structure(list(value = 2), class = "rws_counted"), runif(1e5))
   for (mode in c("none", "balanced")) {
-    rws_write(x, file, mode)
-    bytes <- readBin(file, "raw", file.size(file))
-    # the reader has at most 256 KiB of the file when the first method runs
+    bytes <- rws_serialize(x, mode)
+    at <- grepRaw("UTF-8", bytes, fixed = TRUE)
+    skip_if(length(at) != 1L, "header does not name UTF-8")
+    bytes[at:(at + 4L)] <- charToRaw("XXXXX")
+    bytes <- redigest(bytes)
+    # the reader has at most 256 KiB of the file when the handler runs
     expect_gt(length(bytes), 2^18 + 2000L)
 
     for (n in c(0L, 1L, 1000L)) {
       writeBin(bytes, file)
-      cut <- n
+      warned <- FALSE
       unwrapped <- 0L
+      cutting <- function(cnd) {
+        if (n > 0L)
+          writeBin(head(bytes, -n), file)
+
+        warned <<- TRUE
+        invokeRestart("muffleWarning")
+      }
+      condition <- tryCatch(withCallingHandlers(rws_read(file), warning = cutting), error = identity)
+      expect_true(warned)
       if (n == 0L) {
-        expect_identical(rws_read(file), x)
+        expect_identical(condition, x)
       } else {
-        condition <- tryCatch(rws_read(file), error = identity)
         expect_true(inherits(condition, "rws_corrupt_error"))
         expect_match(conditionMessage(condition), "unexpected end")
       }
       expect_identical(unwrapped, as.integer(n == 0L))
     }
   }
+})
+
+test_that("a damaged file is rejected before a wrapper is looked up or its method runs", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  damage <- function(bytes, at) {
+    bytes[at] <- xor(bytes[at], as.raw(1))
+    writeBin(bytes, file)
+  }
+  expect_corrupt <- function(expr) {
+    condition <- tryCatch(expr, error = identity)
+    expect_true(inherits(condition, "rws_corrupt_error"))
+  }
+
+  unwrapped <- 0L
+  unwrap <- function(value) {
+    unwrapped <<- unwrapped + 1L
+    structure(list(value = value), class = "rws_counted")
+  }
+  counted <- function(value) structure(list(value = value), class = "rws_counted")
+
+  # one alone, one in another, and one that more follows than the reader
+  # has read when it comes to it
+  set.seed(718)
+  objects <- list(counted(42), counted(list(1, counted(42))), list("a", counted(42), runif(1e5)))
+  for (mode in c("none", "fast", "balanced", "compact")) {
+    for (x in objects) {
+      set_wrapper("rws_counted", function(x) x$value, unwrap)
+      rws_write(x, file, mode)
+      written <- readBin(file, "raw", file.size(file))
+      unwrapped <- 0L
+      expect_identical(rws_read(file), x)
+      expect_gt(unwrapped, 0L)
+
+      rws_save(file, list2env(list(x = x)), mode)
+      saved <- readBin(file, "raw", file.size(file))
+      into <- new.env()
+      rws_load(file, into)
+      expect_identical(into$x, x)
+
+      # The last byte of the digest, and the last one before the end marker,
+      # which without compression is part of a number. A workspace is loaded
+      # with a warning if an object cannot be unwrapped, but not if the file
+      # is damaged.
+      for (back in c(0L, digest_size + 1L)) {
+        unwrapped <- 0L
+        damage(written, length(written) - back)
+        expect_corrupt(rws_read(file))
+
+        into <- list2env(list(x = 0L))
+        damage(saved, length(saved) - back)
+        expect_corrupt(rws_load(file, into))
+        expect_identical(as.list(into), list(x = 0L))
+        expect_identical(unwrapped, 0L)
+      }
+
+      # The digest is compared before the wrapper is looked for, and at the
+      # end when none is wanted.
+      set_wrapper("rws_counted")
+      damage(written, length(written))
+      expect_corrupt(rws_read(file))
+      expect_corrupt(rws_read(file, unwrap = FALSE))
+      writeBin(written, file)
+      expect_error(rws_read(file), "no wrapper for class 'rws_counted'")
+    }
+  }
+})
+
+test_that("a damaged file is rejected before a namespace is loaded or a package attached", {
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # Neither splines nor stats4 is loaded when R starts.
+  in_fresh_session({
+    library(rws)
+
+    damaged <- function(bytes) {
+      bytes[length(bytes)] <- xor(bytes[length(bytes)], as.raw(1))
+      writeBin(bytes, file)
+    }
+
+    rejected <- function(expr) {
+      condition <- tryCatch(expr, error = identity)
+      inherits(condition, "rws_corrupt_error") &&
+        grepl("checksum mismatch", conditionMessage(condition), fixed = TRUE)
+    }
+
+    library(stats4)
+    objects <- list(
+      namespace = list(1, asNamespace("splines")),
+      closure = as.function(alist(x = , x), envir = asNamespace("splines")),
+      package = list(1, as.environment("package:stats4"))
+    )
+    streams <- list()
+    for (mode in c("none", "balanced")) {
+      for (name in names(objects)) {
+        rws_write(objects[[name]], file, mode)
+        written <- readBin(file, "raw", file.size(file))
+        rws_save(file, list2env(objects[name]), mode)
+        saved <- readBin(file, "raw", file.size(file))
+        streams <- c(streams, list(list(name = name, written = written, saved = saved)))
+      }
+    }
+    rm(objects)
+    detach("package:stats4")
+    unloadNamespace("stats4")
+    unloadNamespace("splines")
+    absent <- function() {
+      !any(c("splines", "stats4") %in% loadedNamespaces()) && !"package:stats4" %in% search()
+    }
+    stopifnot(absent())
+
+    for (stream in streams) {
+      damaged(stream$written)
+      stopifnot(rejected(rws_read(file)), absent())
+      damaged(stream$saved)
+      into <- new.env()
+      stopifnot(rejected(rws_load(file, into)), absent(), length(ls(into)) == 0L)
+    }
+
+    # the same bytes undamaged do load each of them
+    for (stream in streams) {
+      writeBin(stream$written, file)
+      x <- suppressMessages(rws_read(file))
+      y <- switch(
+        stream$name,
+        namespace = identical(x[[2L]], asNamespace("splines")),
+        closure = identical(environment(x), asNamespace("splines")),
+        package = identical(x[[2L]], as.environment("package:stats4"))
+      )
+      stopifnot(y, !absent())
+    }
+  }, file)
 })
 
 test_that("a damaged raw vector is rejected before any unwrap callback runs", {

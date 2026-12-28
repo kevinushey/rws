@@ -62,7 +62,7 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
 
   # A callback makes the writer copy the source, and a selection of the
   # copy is the same.
-  v <- list(x, base::sum, train, test)
+  v <- list(x, calls_back(), train, test)
   bytes <- rws_serialize(v, "compact")
   expect_true(has_selection(bytes))
   expect_identical(rws_unserialize(bytes), v)
@@ -97,7 +97,7 @@ test_that("a selection keeps its own attributes and aliases, and is a literal to
   Sys.unsetenv("RWS_MATRIX_SELECTIONS")
   for (payloads in 0:1) {
     Sys.setenv(RWS_DEDUP_PAYLOADS = payloads)
-    for (v in list(list(x, train), list(x, base::sum, train))) {
+    for (v in list(list(x, train), list(x, calls_back(), train))) {
       fast <- rws_serialize(v, "fast")
       expect_true(has_selection(fast))
       expect_identical(written_bytes(v, "fast"), fast)
@@ -284,7 +284,7 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_identical(rws_unserialize(bytes), v)
 
     # After a callback the writer has only the first 24 MiB of a key.
-    v <- list(large, base::sum, large[1:1024, ])
+    v <- list(large, calls_back(), large[1:1024, ])
     bytes <- rws_serialize(v, "compact")
     expect_identical(has_selection(bytes), rows == 2047L)
     expect_false(has_feature(bytes, "long_keys"))
@@ -294,9 +294,9 @@ test_that("a source has to be whole, in the history, and within the most lines",
     # the larger would fill it with copies at a callback. A matrix product
     # takes its source from that history too.
     other <- large + 1
-    copies <- history_copies(list(large, other, base::sum), "compact")
+    copies <- history_copies(list(large, other, calls_back()), "compact")
     Sys.setenv(RWS_MATRIX_SELECTIONS = 0, RWS_PRODUCTS = 0)
-    without <- history_copies(list(large, other, base::sum), "compact")
+    without <- history_copies(list(large, other, calls_back()), "compact")
     Sys.unsetenv(c("RWS_MATRIX_SELECTIONS", "RWS_PRODUCTS"))
     expect_identical(copies > without, rows == 2047L)
   }

@@ -172,7 +172,8 @@ static SEXP changing_state(SEXP env)
 }
 
 /*
- * An ALTREP integer vector of no elements that holds doubles or strings.
+ * An ALTREP integer vector of no elements that holds doubles, integers
+ * or strings.
  * Its Serialized_state method changes element 100, or the last element of
  * a shorter vector. A package's method could change a vector a save has
  * yet to write, or has compared with another, and a second one could undo
@@ -189,6 +190,8 @@ static SEXP changing_when_written_serialized_state(SEXP x)
     Rf_error("empty vector");
   if (TYPEOF(value) == STRSXP)
     SET_STRING_ELT(value, at, STRING_ELT(to, 0));
+  else if (TYPEOF(value) == INTSXP)
+    INTEGER(value)[at] = INTEGER(to)[0];
   else
     REAL(value)[at] = REAL(to)[0];
 
@@ -212,8 +215,8 @@ static void init_changing_when_written_class(DllInfo* dll)
 
 static SEXP changing_when_written(SEXP value, SEXP to)
 {
-  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 1)
-    Rf_error("'value' must be a nonempty double or character vector");
+  if ((TYPEOF(value) != REALSXP && TYPEOF(value) != INTSXP && TYPEOF(value) != STRSXP) || XLENGTH(value) < 1)
+    Rf_error("'value' must be a nonempty double, integer or character vector");
   if (TYPEOF(to) != TYPEOF(value) || XLENGTH(to) != 1)
     Rf_error("'to' must be an element for 'value'");
 
