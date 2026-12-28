@@ -94,3 +94,40 @@ test_that("a trial with many different numbers uses four bytes a slot", {
   x$value <- sample(rep_len(seq_len(33000L), n))
   expect_identical(work_space(x, "compact"), work(held = c(4 * 33000, 0, 0)))
 })
+
+# The QR matrix of a weighted fit of 'n' rows. Where its trial finds the
+# scales of the rows, it has two to choose from for some of them, and
+# replays each column with both.
+weighted_qr <- function(n) {
+  set.seed(752)
+  d <- data.frame(
+    price = round(runif(n, 0, 50), 2),
+    count = sample.int(40L, n, TRUE),
+    weight = sample(c(0.5, 1, 2, 3.25), n, TRUE),
+    y = rnorm(n)
+  )
+  lm(y ~ price + count, d, weights = weight)$qr$qr
+}
+
+test_that("the trial of a QR matrix takes 26 bytes for each row besides its sample", {
+  skip_if_not(replays_qr())
+  # the trials of other encodings take space of their own
+  scope_compression_test("RWS_QR")
+
+  # Both matrices have more rows than the trial samples, so what the
+  # longer one takes over the shorter is what a row takes: its element of
+  # a column of the model matrix and of that column's replay, its greatest
+  # scale and two bytes of votes. The least scale is in the plan, where
+  # the chosen one ends up, and the replays with either scale take turns
+  # in one vector (#752).
+  rows <- c(100000L, 200000L)
+  for (compress in c("balanced", "compact")) {
+    space <- numeric()
+    for (n in rows) {
+      m <- weighted_qr(n)
+      expect_identical(rws_unserialize(rws_serialize(m, compress = compress)), m)
+      space <- c(space, work_space(list(m, 1:10), compress)[["released", "scratch"]])
+    }
+    expect_identical(diff(space), 26 * diff(rows))
+  }
+})
