@@ -403,12 +403,14 @@ test_that("a digits marker requires its feature, a valid shape and plain whole n
 
   # The reader moves these to other slots, since they all start at one. If
   # it lost any, the zero after them would not have the next id.
-  numbers <- clustered_numbers()
-  strings <- as.character(numbers)
-  expect_identical(
-    referred(c(numbers, numbers, 0L), 0x81L, length(numbers)),
-    list(c(strings, strings, "0"), c("0", strings[1L]))
-  )
+  for (real in c(FALSE, TRUE)) {
+    numbers <- clustered_numbers(real)[1:8192]
+    strings <- sprintf("%.0f", numbers)
+    expect_identical(
+      referred(c(numbers, numbers, if (real) 0 else 0L), 0x81L, length(numbers)),
+      list(c(strings, strings, "0"), c("0", strings[1L]))
+    )
+  }
 
   # Split anywhere, the item is the same in two blocks as in one.
   for (numbers in list(c(5L, 12L, 5L, NA), c(5e9, NA, 5e9))) {

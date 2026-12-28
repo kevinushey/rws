@@ -886,12 +886,15 @@ hash_multiples <- function(count) {
   h
 }
 
-# The whole numbers up to 2^22 whose products with C start with eight zero
-# bits: 16,384 that a table without a seed has start in its first 1/256.
-# The double nearest to C / 2^64 is close enough to tell for these.
-clustered_numbers <- function() {
-  numbers <- seq_len(2^22)
-  numbers[(numbers * (0x9e3779b97f4a7c15 / 2^64)) %% 1 < 2^-8]
+# Some 16,000 whole numbers that a table slotted by the top bits of their
+# products with C, and no seed, has start in 1/256 of its slots. One more
+# is one more in the bits of an integer, and 8 in those of a double from
+# 2^49. The double nearest to C / 2^64 is close enough to tell them apart.
+clustered_numbers <- function(real = FALSE) {
+  apart <- ((if (real) 8 else 1) * (0x9e3779b97f4a7c15 / 2^64)) %% 1
+  steps <- seq_len(2^22)
+  steps <- steps[(steps * apart) %% 1 < 2^-8]
+  if (real) 2^49 + steps else steps
 }
 
 limbs_as_doubles <- function(limbs) {

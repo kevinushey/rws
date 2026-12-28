@@ -895,14 +895,16 @@ static SEXP r_rws_clustered_context_ids(SEXP count)
 
 /*
  * How many steps from slot to slot a reader takes in all to look up
- * 'numbers', the integers of a column of strings of digits that repeat,
- * with the seed as it is.
+ * 'numbers', the integers or doubles of a column of strings of digits that
+ * repeat, with the seed as it is.
  */
 static SEXP r_rws_digits_steps(SEXP numbers)
 {
-  if (TYPEOF(numbers) != INTSXP)
-    Rf_error("'numbers' must be an integer vector");
-  return Rf_ScalarReal(rws_digits_steps((const uint32_t*) INTEGER(numbers), (size_t) XLENGTH(numbers)));
+  bool real = TYPEOF(numbers) == REALSXP;
+  if (!real && TYPEOF(numbers) != INTSXP)
+    Rf_error("'numbers' must be an integer or double vector");
+  const uint8_t* data = real ? (const uint8_t*) REAL(numbers) : (const uint8_t*) INTEGER(numbers);
+  return Rf_ScalarReal(rws_digits_steps(data, (size_t) XLENGTH(numbers), real));
 }
 
 /*

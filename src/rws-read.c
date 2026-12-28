@@ -1411,20 +1411,30 @@ typedef struct digits_table {
 } digits_table;
 
 /*
+ * The slot that a lookup starts at in a table that goes by the seed. The
+ * seed comes ahead of two rounds. After one, numbers of 32 bits that were
+ * picked for one slot stay close to each other with many a seed. And a
+ * first round without the seed can be undone, to pick doubles that the
+ * second keeps close with any seed.
+ */
+static RWS_NOINLINE size_t seeded_slot(uint64_t bits, unsigned shift)
+{
+  bits = (bits ^ rws_hash_seed) * UINT64_C(0x9e3779b97f4a7c15);
+  return rws_value_slot(bits ^ (bits >> 32), shift);
+}
+
+/*
  * The slot that a lookup of a number starts at. The numbers of a column
  * are often consecutive or evenly spaced, and the multiplication alone
  * keeps most such numbers further apart than chance would. It does badly
  * with some spacings though, and numbers can be picked that all start at
  * one slot (#717), so a table that takes too many steps goes by the seed.
- * The seed changes the product and not the number: numbers of 32 bits that
- * were picked for one slot would stay close to each other with many a seed.
  */
 static inline size_t digits_slot(const digits_table* table, uint64_t bits)
 {
-  bits *= UINT64_C(0x9e3779b97f4a7c15);
   if (RWS_UNLIKELY(table->seeded))
-    return rws_value_slot(bits ^ (bits >> 32), table->shift);
-  return (size_t) (bits >> table->shift);
+    return seeded_slot(bits, table->shift);
+  return (size_t) ((bits * UINT64_C(0x9e3779b97f4a7c15)) >> table->shift);
 }
 
 static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
@@ -1482,24 +1492,39 @@ static inline void add_digits(digits_table* table, digits_entry* entry, uint64_t
     move_digits(table, 64 - table->shift + 1, table->seeded);
 }
 
+/* The bits of number 'i' of a column: an int's, or a double's. */
+static inline uint64_t digits_bits(const uint8_t* data, size_t i, bool real)
+{
+  if (real) {
+    uint64_t bits;
+    memcpy(&bits, data + i * sizeof(bits), sizeof(bits));
+    return bits;
+  }
+
+  uint32_t half;
+  memcpy(&half, data + i * sizeof(half), sizeof(half));
+  return half;
+}
+
 /* For tests: the steps that a table takes for a column of these numbers. */
-double rws_digits_steps(const uint32_t* numbers, size_t n)
+double rws_digits_steps(const uint8_t* data, size_t n, bool real)
 {
   digits_table table = { 0 };
   PROTECT_WITH_INDEX(R_NilValue, &table.held);
   start_digits(&table, n);
 
   for (size_t i = 0; i < n; i++) {
-    digits_entry* entry = find_digits(&table, numbers[i]);
+    uint64_t bits = digits_bits(data, i, real);
+    digits_entry* entry = find_digits(&table, bits);
     if (entry->string == NULL)
-      add_digits(&table, entry, numbers[i], NA_STRING);
+      add_digits(&table, entry, bits, NA_STRING);
   }
 
   UNPROTECT(1);
   return (double) table.steps;
 }
 
-/* The string of a number with these bits: an int's, or a double's. */
+/* The string of a number with the bits that digits_bits() gives. */
 static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
 {
   if (bits == (real ? RWS_DIGITS_NA : (uint32_t) NA_INTEGER))
@@ -1560,15 +1585,7 @@ static SEXP read_digits(rws_reader* r, uint8_t tag)
     r->unpolled += shape.prefix + RWS_DIGITS_MAX + shape.suffix;
     rws_reader_poll(r);
 
-    uint64_t bits;
-    if (real) {
-      memcpy(&bits, data + (size_t) i * sizeof(bits), sizeof(bits));
-    } else {
-      uint32_t half;
-      memcpy(&half, data + (size_t) i * sizeof(half), sizeof(half));
-      bits = half;
-    }
-
+    uint64_t bits = digits_bits(data, (size_t) i, real);
     digits_entry* entry = NULL;
     if (repeat) {
       entry = find_digits(&table, bits);

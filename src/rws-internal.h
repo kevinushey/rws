@@ -1504,7 +1504,7 @@ typedef struct rws_digits {
 bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* wide);
 bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, uint64_t* value);
 SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
-double rws_digits_steps(const uint32_t* numbers, size_t n);
+double rws_digits_steps(const uint8_t* data, size_t n, bool real);
 
 SEXP rws_plain_elements(rws_writer* w, SEXP x);
 SEXP rws_row_column(rws_writer* w, SEXP x);
