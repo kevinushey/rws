@@ -751,6 +751,18 @@ test_that("an object read inside an environment cannot then hold what holds it d
   expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
   expect_true(same_object(out[[2]][[1]], out[[1]]$x))
 
+  # Two objects far apart (ids six and 107) in a list C (id three): the one
+  # holds the outer list, and the other C. C can hold only the first, and
+  # the outer list only the second, once C is complete.
+  far <- c(0x11, 102, 0x91, 1, back, rep(c(0x8c, 0), 100), 0x91, 1, 0x01, 3)
+  apart <- function(c, after) rws_unserialize(item(0x91, 2, env(0x91, 2, env(far), c), after))
+  expect_error(apart(c(0x01, 107), 0), "object contains itself")
+  expect_error(apart(0, c(0x01, 6)), "object contains itself")
+  out <- apart(c(0x01, 6), 0)
+  expect_true(same_object(out[[1]]$x[[2]][[1]], out))
+  out <- apart(0, c(0x01, 107))
+  expect_true(same_object(out[[2]][[1]], out[[1]]$x))
+
   # What an unwrap method returns can hold what it was given: here a list
   # (id three) of the outer list, under a header that allows the method.
   set_wrapper("rws_held", unclass, function(x) list(x))
