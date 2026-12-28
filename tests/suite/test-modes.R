@@ -235,7 +235,7 @@ test_that("sampled lookup keeps repeated fractional keys across skipped keys", {
   expect_identical(rws_unserialize(rws_serialize(x)), x)
 })
 
-test_that("balanced converts only the keys that reach a trial", {
+test_that("a writer converts only the keys that a lookup is coded with", {
   scope_compression_test(on = "RWS_PREDICT")
   set.seed(253)
   stats <- function(x) .Call(rws:::r_rws_diagnostics, x)
@@ -255,17 +255,24 @@ test_that("balanced converts only the keys that reach a trial", {
   expect_identical(counts[["predict_key_rows"]], as.double(n))
   expect_identical(rws_unserialize(rws_serialize(x)), x)
 
+  # A difference takes the codes of each block from the two vectors.
   # First use of a pair on a later block must include the row offset.
   a <- noise[[1L]]
   b <- noise[[2L]]
-  x <- list(a, b, replace(a - b, seq_len(n / 2), 0L))
-  counts <- stats(x)
+  difference <- list(a, b, replace(a - b, seq_len(n / 2), 0L))
+  counts <- stats(difference)
   expect_gt(counts[["difference"]], 0)
-  expect_identical(counts[["predict_key_rows"]], 2 * n)
-  expect_identical(rws_unserialize(rws_serialize(x)), x)
+  expect_identical(counts[["predict_key_rows"]], 0)
+  expect_identical(rws_unserialize(rws_serialize(difference)), difference)
 
+  # The full history of compact mode leaves its keys in their vectors
+  # as well.
   Sys.setenv(RWS_PREDICT = 1)
-  expect_identical(stats(noise)[["predict_key_rows"]], length(noise) * as.double(n))
+  expect_identical(stats(noise)[["predict_key_rows"]], 0)
+  expect_identical(stats(difference)[["predict_key_rows"]], 0)
+  counts <- stats(x)
+  expect_gt(counts[["lookup"]], 1)
+  expect_identical(counts[["predict_key_rows"]], as.double(n))
 })
 
 test_that("missing values alone do not qualify a fractional key", {

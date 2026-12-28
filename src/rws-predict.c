@@ -74,14 +74,14 @@ static rws_keys* next_key(rws_histories* histories)
   return keys;
 }
 
-static void reserve_keys(rws_key_history* history, rws_keys* key, size_t limit)
+static void reserve_keys(rws_histories* histories, rws_keys* key, size_t limit)
 {
   uint16_t* values = realloc(key->values, limit * sizeof(uint16_t));
   if (values == NULL)
     rws_no_memory("rws: cannot allocate prediction keys");
   key->values = values;
-  if (history->stats)
-    history->stats->values[RWS_STAT_predict_key_rows] += limit;
+  if (histories->stats)
+    histories->stats->values[RWS_STAT_predict_key_rows] += limit;
 }
 
 /* The sample and the full conversion must use the same 16-bit codes. */
@@ -127,7 +127,7 @@ static void materialize_keys(rws_histories* histories, rws_keys* key)
     return;
 
   size_t limit = key->rows < RWS_KEY_ROWS ? key->rows : RWS_KEY_ROWS;
-  reserve_keys(&histories->lookup, key, limit);
+  reserve_keys(histories, key, limit);
   if (key->width == 4) {
     for (size_t i = 0; i < limit; i++)
       key->values[i] = integer_key(key->source, i);
@@ -139,13 +139,11 @@ static void materialize_keys(rws_histories* histories, rws_keys* key)
   rws_release_lender(histories, &key->lender);
 }
 
+/* Before other code can change the vectors that keys are still to be
+   made from, or drop them. */
 void rws_snapshot_keys(rws_histories* histories)
 {
-  /* a writer with the full history converts each key as it writes it */
   rws_key_history* history = &histories->lookup;
-  if (!history->sampled && !histories->lenders)
-    return;
-
   unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
   for (unsigned i = 0; i < slots; i++)
     materialize_keys(histories, &history->keys[i]);
@@ -170,11 +168,12 @@ void rws_remember_keys(
   key->source = data;
   key->width = width;
 
-  /* Few of a reader's keys predict a block, and resolve() converts
-     those. The others stay in the vectors that were read. */
+  /* Few keys predict a block by lookup, and resolve() converts those.
+     The others stay in the vectors that were written or read: a search
+     converts the rows it samples, and a difference those of its block. */
   if (histories->lenders)
     rws_hold_lender(histories, &key->lender, vector);
-  else if (!history->sampled)
+  else if (!histories->borrow)
     materialize_keys(histories, key);
 }
 
@@ -191,7 +190,7 @@ void rws_remember_indices(rws_histories* histories, const void* data, size_t row
     return;
   size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   if (start == 0)
-    reserve_keys(history, key, limit);
+    reserve_keys(histories, key, limit);
   if (count > limit - start)
     count = limit - start;
   for (size_t i = 0; i < count; i++)
@@ -559,13 +558,58 @@ static inline uint32_t difference_codes(const uint32_t* restrict values, const u
   return taken;
 }
 
+/* 'n' codes of a key from row 'start', in 'made' where the key is still
+   a vector's elements. */
+static inline const uint16_t* key_codes(const rws_keys* key, size_t start, size_t n, uint16_t* made)
+{
+  if (!key->source)
+    return key->values + start;
+  if (key->width == 4) {
+    for (size_t i = 0; i < n; i++)
+      made[i] = integer_key(key->source, start + i);
+  } else {
+    for (size_t i = 0; i < n; i++)
+      made[i] = double_key(key->source, start + i);
+  }
+  return made;
+}
+
+/* The codes of 'count' values less the difference of two keys from row
+   'start', as arithmetic() makes those of the other methods. A key that
+   is still a vector's elements stays so: its codes are made a group at a
+   time, for this block only. */
+static bool differences(
+  const rws_keys* const* pair,
+  size_t start,
+  const uint32_t* values,
+  size_t count,
+  uint8_t* codes,
+  uint8_t* planes
+) {
+  uint16_t a[CODE_GROUP], b[CODE_GROUP];
+  uint32_t taken = 0;
+  size_t i = 0;
+  for (; i + CODE_GROUP <= count; i += CODE_GROUP) {
+    const uint16_t* first = key_codes(pair[0], start + i, CODE_GROUP, a);
+    const uint16_t* second = key_codes(pair[1], start + i, CODE_GROUP, b);
+    taken |= difference_codes(values + i, first, second, codes + 4 * i, CODE_GROUP);
+  }
+  const uint16_t* first = key_codes(pair[0], start + i, count - i, a);
+  const uint16_t* second = key_codes(pair[1], start + i, count - i, b);
+  taken |= difference_codes(values + i, first, second, codes + 4 * i, count - i);
+  if (taken)
+    return false;
+
+  rws_shuffle(codes, planes, count * 4, 4);
+  return true;
+}
+
 /* All differences are modulo 2^32, including across a change of sign.
    The one residual that would collide with a missing value disqualifies a
    plan. 'codes' has room for four bytes for each value, and need not be
    aligned. */
 static bool arithmetic(
   const prediction* p,
-  const uint16_t* const* keys,
   const uint32_t* values,
   bool missing,
   size_t count,
@@ -574,11 +618,7 @@ static bool arithmetic(
 ) {
   uint32_t taken = 0;
   size_t i = 0;
-  if (p->method == DIFFERENCE) {
-    for (; i + CODE_GROUP <= count; i += CODE_GROUP)
-      taken |= difference_codes(values + i, keys[0] + i, keys[1] + i, codes + 4 * i, CODE_GROUP);
-    taken |= difference_codes(values + i, keys[0] + i, keys[1] + i, codes + 4 * i, count - i);
-  } else if (p->method == ADJACENT && p->parameter == 1 && !missing && count > 0) {
+  if (p->method == ADJACENT && p->parameter == 1 && !missing && count > 0) {
     uint32_t first = zigzag(values[0]);
     taken = first == UINT32_MAX;
     memcpy(codes, &first, 4);
@@ -676,21 +716,21 @@ size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, uns
       memset(last, 0, (1u << 16) * sizeof(*last));
     }
     /* Disjoint ranges of row numbers avoid clearing the table again. */
-    const uint16_t* group = key->values + start;
     uint32_t base = j * (uint32_t) count;
     unsigned repeats = 0;
     for (size_t k = 0; k < 1024; k++) {
       size_t i = k * count / 1024;
-      uint32_t prev = last[group[i]];
+      uint16_t group = sample_key(key, start + i);
+      uint32_t prev = last[group];
       if (prev > base) {
         if (word(data, prev - base - 1, width) != word(data, i, width)) {
           repeats = 0;
           break;
         }
         /* Runs already compress well. Count a repeat only on a change. */
-        repeats += group[i] != group[i - 1];
+        repeats += group != sample_key(key, start + i - 1);
       }
-      last[group[i]] = base + (uint32_t) i + 1;
+      last[group] = base + (uint32_t) i + 1;
     }
     if (repeats > best) {
       chosen = (uint8_t) (j + 1);
@@ -800,7 +840,7 @@ size_t rws_encode_decimal_prediction(
       values[i] = (uint32_t) value;
   }
 
-  if (!arithmetic(&p, NULL, values, plan->n_special != 0, count, scratch, (uint8_t*) w->workspace.wholes))
+  if (!arithmetic(&p, values, plan->n_special != 0, count, scratch, (uint8_t*) w->workspace.wholes))
     return 0;
   p.method = RWS_DECIMAL_PREDICTION;
   p.parameter = plan->exponent;
@@ -830,7 +870,6 @@ size_t rws_encode_prediction(
   size_t start = w->prediction.start;
   size_t most = !sampled && budget < n ? budget : n;
   size_t best = most;
-  const uint16_t* keys[3] = { NULL };
   if (!w->prediction.lookup_tried && start + count <= RWS_KEY_ROWS) {
     choose_keys(w, data, count, width);
     w->prediction.lookup_tried = true;
@@ -870,19 +909,18 @@ size_t rws_encode_prediction(
     /* Adjacent prediction already factors out any common stride. */
     if (stride > 1)
       p.parameter = stride;
-    if (trial.adjacent && arithmetic(&p, keys, values, missing, count, scratch, planes))
+    if (trial.adjacent && arithmetic(&p, values, missing, count, scratch, planes))
       best = compress_prediction(w, &p, count * 4, best, dest, scratch);
 
     if (stride > 1 && (!sampled || (trial.stride && stride >= 32 && best == n))) {
       p.method = STRIDE;
-      if (arithmetic(&p, keys, values, missing, count, scratch, planes))
+      if (arithmetic(&p, values, missing, count, scratch, planes))
         best = compress_prediction(w, &p, count * 4, best, dest, scratch);
     }
 
     if (trial.difference && pair[0]) {
       diff.special = p.special;
-      resolve(&w->histories, &diff, count, keys);
-      if (arithmetic(&diff, keys, values, missing, count, scratch, planes))
+      if (differences(pair, start, values, count, scratch, planes))
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
     }
   }

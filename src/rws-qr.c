@@ -1358,7 +1358,9 @@ typedef struct qr_plan {
   double* product;    /* column k of Q R as multiples of the reflections: the k + 1
                          from product + k * columns, once the trial has wanted them */
   double* scale;      /* if scaled, per row: about right for the first p, which only
-                         model_column() divides by, and exact below them */
+                         model_column() divides by, and exact below them. While
+                         the trial counts its votes, the least that gives each
+                         row below: see row_scales(). */
   double* values;     /* RWS_QR_LEVELS per column: what each code stands for in one that is looked up */
   uint8_t* source;    /* per column: which of the factors of rws_model it is looked up in */
 } qr_plan;
@@ -1723,10 +1725,8 @@ typedef struct qr_work {
   double* square;       /* columns by columns: the first p rows, then the scalars */
   double* cross;        /* columns by columns, in a trial: see product_multiples() */
   size_t n_products;    /* how many leading columns the plan has the multiples of */
-  double* other;        /* below: one replayed with the other scales */
-  double* low;          /* below: the least scale of each row */
-  double* high;         /* below: the greatest */
-  int32_t* votes;       /* below: columns that the greatest suits better, less those the least does */
+  double* high;         /* below: the greatest scale of each row; the plan's have the least until the votes are in */
+  int16_t* votes;       /* below: columns that the greatest suits better, less those the least does */
 
   /* polynomial contrasts, for each factor of 'model': see find_polynomial() */
   bool computed[RWS_QR_FACTORS];       /* whether 'polynomials' has them yet */
@@ -1771,6 +1771,9 @@ typedef struct qr_work {
   double steps_left;    /* of SETTLE_WORK */
 } qr_work;
 
+/* each column adds or takes at most one vote of a row */
+typedef char votes_fit[RWS_QR_MAX_COLUMNS <= INT16_MAX ? 1 : -1];
+
 static size_t sample_rows(size_t below, size_t columns)
 {
   size_t limit = SAMPLE_VALUES / columns;
@@ -1803,9 +1806,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   if (!search)
     return used;
 
-  work->other = carve(base, &used, below, sizeof(double));
   work->cross = carve(base, &used, columns * columns, sizeof(double));
-  work->low = carve(base, &used, below, sizeof(double));
   work->high = carve(base, &used, below, sizeof(double));
   work->sampled = carve(base, &used, sample * columns, sizeof(double));
   work->z = carve(base, &used, sample, sizeof(double));
@@ -1838,7 +1839,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   work->sample = carve(base, &used, sample, sizeof(size_t));
   work->squares.at = carve(base, &used, columns, sizeof(size_t));
   work->settle = carve(base, &used, settle, sizeof(size_t));
-  work->votes = carve(base, &used, below, sizeof(int32_t));
+  work->votes = carve(base, &used, below, sizeof(int16_t));
   return used;
 }
 
@@ -2713,15 +2714,17 @@ static size_t corrections_size(const double* a, const double* stored, size_t bel
 }
 
 /* Take the sampled rows and a copy of the QR matrix at them. With scales,
-   only rows that have one candidate. */
-static bool take_sample(qr_work* work, bool scaled)
+   of which 'low' has the least of each row, only rows that have one
+   candidate. */
+static bool take_sample(qr_work* work, const double* low)
 {
   size_t below = work->below, columns = work->columns;
   size_t certain = below;
+  bool scaled = low != NULL;
   if (scaled) {
     certain = 0;
     for (size_t i = 0; i < below; i++)
-      certain += work->low[i] == work->high[i];
+      certain += low[i] == work->high[i];
   }
 
   size_t wanted = sample_rows(certain, columns);
@@ -2730,7 +2733,7 @@ static bool take_sample(qr_work* work, bool scaled)
 
   size_t count = 0, seen = 0;
   for (size_t i = 0; i < below && count < wanted; i++) {
-    if (scaled && work->low[i] != work->high[i])
+    if (scaled && low[i] != work->high[i])
       continue;
     /* the next of 'wanted' rows spread evenly over the certain ones */
     if ((uint64_t) seen++ * wanted / certain == count)
@@ -2768,12 +2771,13 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
     return false;
 
   memcpy(plan->scale, work->product, work->columns * sizeof(double));
-  if (!row_scales(work->lower, work->below, plan->reciprocal[0], work->low, work->high))
+  double* low = plan->scale + work->columns;
+  if (!row_scales(work->lower, work->below, plan->reciprocal[0], low, work->high))
     return false;
 
   for (size_t k = 1; k < work->columns && k < LEADING_COLUMNS; k++) {
     bool plain = known_column(work, plan, k, NULL) != RWS_QR_RAW;
-    bool scaled = known_column(work, plan, k, work->low) != RWS_QR_RAW;
+    bool scaled = known_column(work, plan, k, low) != RWS_QR_RAW;
     if (plain != scaled)
       return scaled;
   }
@@ -2827,7 +2831,8 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
   plan->fused = !exact[0];
 #endif
   plan->scaled = scaled_fit(work, plan);
-  if (!take_sample(work, plan->scaled))
+  double* scales = plan->scale + columns;
+  if (!take_sample(work, plan->scaled ? scales : NULL))
     return SIZE_MAX;
 
   /* The first pass finds the scalars of each column that can be replayed.
@@ -2848,7 +2853,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
      seldom in less. That is measured only where it can keep the trial
      going, against the replay in 'replays', and has been for the columns
      before 'measured'. */
-  const double* scale = plan->scaled ? work->low : NULL;
+  const double* scale = plan->scaled ? scales : NULL;
   bool chosen = !exact[!plan->fused], settled = false;
   size_t replayed = 0, size = 0, least = 0, measured = 0;
   size_t replays[RWS_QR_MAX_COLUMNS];
@@ -2858,7 +2863,7 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
     size = least = fixed_size(columns);
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
-      memset(work->votes, 0, below * sizeof(int32_t));
+      memset(work->votes, 0, below * sizeof(int16_t));
     work->n_kept[0] = work->n_kept[1] = 0;
 
     for (size_t k = 0; k < columns && !again; k++) {
@@ -2914,11 +2919,14 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       if (scale != NULL) {
         plan->kinds[k] = kind;
         replayed++;
-        replay_plan(plan, work, k, work->high, work->other);
-        replay_plan(plan, work, k, work->low, work->a);
+        /* one replay at a time, so that both take the same space */
         const double* stored = work->lower + k * rows;
+        replay_plan(plan, work, k, work->high, work->a);
         for (size_t i = 0; i < below; i++)
-          work->votes[i] += (int32_t) same_double(work->other[i], stored[i]) - (int32_t) same_double(work->a[i], stored[i]);
+          work->votes[i] = (int16_t) (work->votes[i] + same_double(work->a[i], stored[i]));
+        replay_plan(plan, work, k, scale, work->a);
+        for (size_t i = 0; i < below; i++)
+          work->votes[i] = (int16_t) (work->votes[i] - same_double(work->a[i], stored[i]));
         continue;
       }
 
@@ -2937,19 +2945,25 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
 
   if (plan->scaled) {
     size = fixed_size(columns) + RWS_VARINT_MAX;
-    double* scales = plan->scale + columns;
-    for (size_t i = 0; i < below; i++)
-      scales[i] = work->votes[i] > 0 ? work->high[i] : work->low[i];
 
-    /* The weights of a glm() fit are the squares of the scales, and the
+    /* A row keeps its least scale unless more columns are replayed with
+       the greatest.
+
+       The weights of a glm() fit are the squares of the scales, and the
        root of the square of a double is that double. Where the votes took
        another of the doubles that give the first column, the one whose
        square is the weight spares that weight a correction: see
        rws-glm.c. The columns below are replayed with it like any other. */
     const double* weights = rws_glm_weights(work->w, work->qr, rows, columns);
-    for (size_t i = 0; weights != NULL && i < below; i++) {
+    for (size_t i = 0; i < below; i++) {
+      double low = scales[i], high = work->high[i];
+      if (work->votes[i] > 0)
+        scales[i] = high;
+      if (weights == NULL)
+        continue;
+
       double root = sqrt(weights[columns + i]);
-      if (root >= work->low[i] && root <= work->high[i])
+      if (root >= low && root <= high)
         scales[i] = root;
     }
 

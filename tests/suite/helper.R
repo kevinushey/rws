@@ -240,9 +240,11 @@ fresh_state <- function(x) {
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
 # class sets element 100 of the doubles in 'env$value' to -1, or that of
-# strings to the first of them.
-changing_state <- function(env) {
-  .Call(native_routines()$changing_state, env)
+# strings to the first of them. The class also comes under the package that
+# R's own classes are of, "base", or under the name of one of those,
+# "deferred_string".
+changing_state <- function(env, name = "changing_state", package = "rws tests") {
+  .Call(native_routines()$changing_state, env, name, package)
 }
 
 # An ALTREP vector that holds the doubles or strings 'value', and sets
@@ -1066,6 +1068,14 @@ history_copies <- function(x, compress = TRUE) {
 work_space <- function(x, compress = TRUE) {
   out <- .Call(rws:::r_rws_work_space, x, compress)
   matrix(out, 2L, byrow = TRUE, dimnames = list(c("released", "held"), c("scratch", "aside", "plan")))
+}
+
+# The same for the arrays that the trials of the context model take, which
+# are apart from that space: the bytes given back while 'x' was written, and
+# those still held once it is.
+context_space <- function(x, compress = "compact") {
+  out <- .Call(rws:::r_rws_context_space, x, compress)
+  c(released = out[[1L]], held = out[[2L]])
 }
 
 # How many bytes of the vectors it makes rws_unserialize() copies to decode

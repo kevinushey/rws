@@ -3025,9 +3025,9 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
 
 /*
  * Called before other code is given anything that was read: an unwrap
- * method its argument, and R's unserialization the objects that what it
- * reads refers to, which the Unserialize method of a package's ALTREP
- * class can be given in turn. Such code can change a vector by reference,
+ * method its argument, and the Unserialize method of a package's ALTREP
+ * class the objects that the state of its vector refers to; see
+ * watch_for_altrep(). Such code can change a vector by reference,
  * as data.table::set() does, and can put what it was given where code
  * that runs later finds it, an environment whose variables are still to
  * be read included. From here on, then, any R code could change a vector
@@ -3038,9 +3038,9 @@ static RWS_NOINLINE SEXP read_same_data(rws_reader* r, uint8_t tag)
  *
  * Until here no R code can reach what the reader has made, and what
  * runs in the meantime is given none of it: the lookup of a namespace or
- * of an unwrap method gets names, R's unserialization without objects to
- * refer to makes all it returns, and a workspace's variables are assigned
- * at the end.
+ * of an unwrap method gets names, R's unserialization hands on what it is
+ * given to no other code than such a method, and a workspace's variables
+ * are assigned at the end.
  */
 static void before_handover(rws_reader* r)
 {
@@ -3061,7 +3061,87 @@ typedef struct native_input {
   rws_reader* r;
   uint64_t remaining;
   SEXP hooks;
+  int class_reads; /* since what may be an ALTREP vector began: see watch_for_altrep() */
+  int name_size;
 } native_input;
+
+/* The type of an ALTREP vector in R's serialization: ALTREP_SXP there. */
+#define RWS_NATIVE_ALTREP 238
+
+/*
+ * The bits of an item's flags that give its type, and those that say it is
+ * an object, and has attributes and a tag.
+ */
+#define RWS_NATIVE_ITEM 0x7ff
+
+/* The bit that marks a string as ASCII, which R reads as it is, and not in
+   the encoding that the stream names. */
+#define RWS_NATIVE_ASCII (1u << 18)
+
+/*
+ * Looks out for a vector of a package's ALTREP class in what R's
+ * unserialization reads. The Unserialize method of that class is the only
+ * code that is given any of 'hooks': R looks namespaces and packages up by
+ * name, and only stores what else it is handed.
+ *
+ * R reads the four bytes that give the type of an object by themselves,
+ * before it acts on them. Any four that may say ALTREP, in either byte
+ * order, are taken to. The class follows: a list of two symbols, its name
+ * and its package, and a number. The classes of R's own are those of the
+ * package 'base' that rws_own_altrep_name() knows, and their methods run no
+ * other code. Both names have to be spelled out: R writes a symbol for the
+ * second time as a number, and only a parser of all of R's format could
+ * tell which symbol that is. Nor may an item of the class have attributes
+ * or a tag, which R never writes there: it would read them in between, and
+ * they could hold the name in place of the package. A name that is not
+ * marked as ASCII could be converted to another. In every other case the
+ * histories are copied, at worst for nothing.
+ */
+static void watch_for_altrep(native_input* in, const void* data, int n)
+{
+  uint32_t word = 0;
+  if (n == sizeof(word))
+    memcpy(&word, data, sizeof(word));
+
+  bool altrep = (word & 0xff) == RWS_NATIVE_ALTREP || word >> 24 == RWS_NATIVE_ALTREP;
+  if (in->class_reads == 0) {
+    in->class_reads = altrep;
+    return;
+  }
+
+  uint32_t item = word & RWS_NATIVE_ITEM;
+  bool own = !altrep && n == sizeof(word);
+  switch (in->class_reads++) {
+  case 1:
+  case 6:
+    own = own && item == LISTSXP;
+    break;
+  case 2:
+  case 7:
+    own = own && item == SYMSXP;
+    break;
+  case 3:
+  case 8:
+    own = own && item == CHARSXP && (word & RWS_NATIVE_ASCII) != 0;
+    break;
+  case 4:
+    in->name_size = (int) word;
+    break;
+  case 5:
+    own = n == in->name_size && rws_own_altrep_name(data, (size_t) n);
+    break;
+  case 9:
+    own = own && word == strlen("base");
+    break;
+  default:
+    own = own && memcmp(data, "base", sizeof(word)) == 0;
+    in->class_reads = 0;
+    break;
+  }
+
+  if (!own)
+    before_handover(in->r);
+}
 
 static void native_get_bytes(R_inpstream_t stream, void* data, int n)
 {
@@ -3071,10 +3151,17 @@ static void native_get_bytes(R_inpstream_t stream, void* data, int n)
 
   rws_get_bytes(in->r, data, (size_t) n);
   in->remaining -= (uint64_t) n;
+  if (in->r->histories.lenders != NULL && XLENGTH(in->hooks) > 0)
+    watch_for_altrep(in, data, n);
 }
 
+/* R reads its text formats this way, which no writer of rws uses. */
 static int native_get_char(R_inpstream_t stream)
 {
+  native_input* in = stream->data;
+  if (XLENGTH(in->hooks) > 0)
+    before_handover(in->r);
+
   unsigned char byte;
   native_get_bytes(stream, &byte, 1);
   return byte;
@@ -3098,7 +3185,7 @@ static SEXP native_persistent_object(SEXP name, SEXP handle)
 
 static RWS_NOINLINE SEXP read_native(rws_reader* r)
 {
-  native_input in = { r, 0, R_NilValue };
+  native_input in = { r, 0, R_NilValue, 0, 0 };
 
   size_t reach = r->reach.n_pending;
   R_xlen_t n = rws_get_count(r, 1);
@@ -3116,9 +3203,6 @@ static RWS_NOINLINE SEXP read_native(rws_reader* r)
     release(r, 1);
     return x;
   }
-
-  if (n > 0)
-    before_handover(r);
 
   /* R's reader can crash on bytes that R did not write, and can allocate
      whatever a length in them asks for. */

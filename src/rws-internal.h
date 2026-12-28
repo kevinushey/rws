@@ -321,6 +321,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dict_index_estimate) \
   X(dict_reference_estimate) \
   X(predict_key_rows) \
+  X(column_key_rows) \
   X(lookup_rows_skipped) \
   X(sorted_rows) \
   X(qr_steps) \
@@ -458,9 +459,9 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 }
 
 /* A bounded history of numeric columns and ordinary dictionary indices.
-   A sampled writer can borrow numeric bytes until the next callback, and
-   a reader until it gives something it has read to other code: see
-   rws_histories. Dictionary indices always use owned keys. */
+   A writer can borrow numeric bytes until the next callback, and a reader
+   until it gives something it has read to other code: see rws_histories.
+   Dictionary indices always use owned keys. */
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
@@ -471,7 +472,6 @@ typedef struct rws_keys {
 
 typedef struct rws_key_history {
   rws_keys keys[RWS_KEY_COLUMNS];
-  rws_diagnostics* stats;
   bool sampled; /* writer only; readers retain the full history */
 } rws_key_history;
 
@@ -542,6 +542,21 @@ void rws_free_masks(rws_masks* masks);
 typedef struct rws_contexts rws_contexts;
 void rws_free_contexts(rws_contexts* contexts);
 
+/*
+ * Free the arrays of a writer's trials that are past RWS_WORK_KEEP bytes,
+ * as rws_writer_trim_work() does the working space. For write_list() once
+ * the columns of a table are written: every column's trial numbers its
+ * rows in the same arrays, so they stay from one column to the next, and
+ * no trial of a table holds them across the write of another. The arrays
+ * of the longest table would otherwise be held until the writer closes,
+ * beside whatever the fits and matrices after it take (#750).
+ */
+void rws_trim_contexts(rws_contexts* contexts);
+
+/* For tests: the bytes that rws_trim_contexts() and the trials themselves
+   gave back of those arrays, and what the trials still hold of them. */
+void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held);
+
 typedef struct rws_column_dictionary {
   uint8_t* values;
   size_t count;
@@ -555,7 +570,8 @@ typedef struct rws_column_dictionary {
    A history compares later literals with the bytes of earlier ones. A
    writer leaves them in their vectors, which what it writes keeps alive,
    until rws_writer_before_callback() copies those still in a history:
-   only a callback can change or release a vector.
+   only a callback can change or release a vector. It converts a
+   prediction key or a double column key once a block is coded with it.
 
    A reader leaves payloads and keys in the vectors it has made. It
    converts prediction keys and double column and context keys once they
@@ -567,9 +583,10 @@ typedef struct rws_column_dictionary {
                      RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
+  rws_diagnostics* stats; /* writer only, or NULL */
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
-  size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys, and a reader's column keys */
+  size_t copied; /* bytes copied for payloads, shorter repeats, and derived, column and context keys */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
@@ -620,6 +637,7 @@ void rws_cache_column(
   size_t start,
   size_t count,
   unsigned width,
+  bool stays,
   SEXP vector
 );
 void rws_snapshot_columns(rws_histories* histories);
@@ -1943,6 +1961,7 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
    wrappers, which has the attributes that 'x' was given, and NULL
    otherwise. */
 SEXP rws_plain_data(SEXP x);
+bool rws_own_altrep_name(const char* name, size_t size);
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 bool rws_string_may_change(SEXP string);

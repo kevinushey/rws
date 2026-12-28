@@ -4334,6 +4334,9 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
+  /* the trials of its columns are done with */
+  if (table || columns != NULL)
+    rws_trim_contexts(w->histories.contexts);
   if (fitted) {
     w->fit = fit.outer;
     w->n_fit_scalars = fit.scalars;
@@ -6465,6 +6468,18 @@ static SEXP attribute_holds_more(SEXP name, SEXP value, void* data)
   return holds_values(value, data) ? NULL : value;
 }
 
+/* Whether 'name', which need not end in a NUL, is that of a class of R's
+   own: a sequence, a wrapper or strings that R has yet to format. It is one
+   only under the package 'base', which any library can register a class of
+   its own under. The classes that R maps files with are not among them. */
+bool rws_own_altrep_name(const char* name, size_t size)
+{
+  static const char strings[] = "deferred_string";
+  return (size >= 8 && memcmp(name, "compact_", 8) == 0) ||
+         (size >= 5 && memcmp(name, "wrap_", 5) == 0) ||
+         (size == sizeof(strings) - 1 && memcmp(name, strings, size) == 0);
+}
+
 /* Whether an ALTREP vector is one of R's that keeps nothing but numbers,
    or wraps a vector that is not a list. Other classes can keep anything. */
 static bool known_altrep(SEXP x, SEXP* wrapped)
@@ -6474,12 +6489,12 @@ static bool known_altrep(SEXP x, SEXP* wrapped)
     return false;
 
   const char* class = CHAR(PRINTNAME(rws_altrep_class_name(x)));
-  if (strncmp(class, "wrap_", 5) == 0) {
-    *wrapped = R_altrep_data1(x);
-    return true;
-  }
+  if (!rws_own_altrep_name(class, strlen(class)))
+    return false;
 
-  return strncmp(class, "compact_", 8) == 0 || strcmp(class, "deferred_string") == 0;
+  if (strncmp(class, "wrap_", 5) == 0)
+    *wrapped = R_altrep_data1(x);
+  return true;
 }
 
 SEXP rws_plain_data(SEXP x)
