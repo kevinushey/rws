@@ -1074,7 +1074,10 @@ keys. The writer adds the key whenever it tries context coding, and the
 reader for every file that sets bit 43. Ordinary string dictionary
 indices supply lookup and column keys one block at a time.</p>
 <p>On a match, the writer records the slot number in one byte. The
-reader copies those bytes into a new vector and reads its own
+reader holds the earlier vector in a list while the history refers to
+it. Before an unwrap method or R’s unserializer can change it, the
+reader copies the history and starts copying each new entry. It always
+copies the referenced bytes into a new vector and reads its own
 attributes. The two vectors still occupy separate memory after loading.
 A reference to the same object, as in <code>list(x, x)</code>, still
 uses an object ID and restores a single vector.</p>
@@ -1083,7 +1086,7 @@ checks the dimensions, samples nine positions and verifies every byte of
 the first candidate that passes. It records the slot and the new row
 count. The reader transposes the stored data in tiles directly into the
 new vector. If a stream uses only transposed references, the reader
-needs copies only of integer and double payloads with attributes. Set
+needs to retain only integer and double payloads with attributes. Set
 <code>RWS_TRANSPOSE=0</code> to skip this search.</p>
 <p>An integer or double matrix can also be a selection of the rows of an
 earlier matrix with the same number of columns, or of the columns of one
