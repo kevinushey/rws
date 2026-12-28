@@ -324,7 +324,7 @@ test_that("a product keeps its own attributes and aliases, and is a literal to w
   # product of the copies is the same. The list of the product has no
   # factor that it could carry.
   long <- matrix(rnorm(1200L), 30L)
-  v <- list(x, long, base::sum, list(reference_product(x, long)))
+  v <- list(x, long, calls_back(), list(reference_product(x, long)))
   bytes <- rws_serialize(v, "compact")
   expect_true(has_product(bytes))
   expect_true(same_bits(rws_unserialize(bytes), v))
@@ -467,7 +467,7 @@ test_that("a source has to be whole and in the history", {
     }
 
     # After a callback the writer has only the first 24 MiB of a key.
-    v <- list(large, wide, base::sum, scores)
+    v <- list(large, wide, calls_back(), scores)
     bytes <- rws_serialize(v, "compact")
     expect_identical(has_product(bytes), rows == 2047L)
     expect_false(has_feature(bytes, "long_keys"))

@@ -211,6 +211,18 @@ load_native_library <- function() {
   invisible()
 }
 
+# An object whose writing is a callback: a compiled function with one that
+# is not compiled among its constants. R's serialization writes compiled
+# code, and runs the compiler on a function that is not while a package
+# that asks for that is being built, so the writer has to assume that R
+# code runs: see runs_code() in src/rws-write.c. A builtin or a function
+# whose constants are plain values is no callback.
+calls_back <- function() {
+  inner <- as.function(alist(NULL), envir = baseenv())
+  outer <- as.function(list(as.call(list(as.name("identity"), inner))), envir = baseenv())
+  compiler::cmpfun(outer)
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.

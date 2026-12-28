@@ -267,7 +267,7 @@ test_that("a wrapper changing a column by reference cannot change an independent
       other <- raw(16384L)
       for (write in list(rws_serialize, written_bytes)) {
         dt <- data.table::data.table(a = x[])
-        input <- c(history, list(base::sum, dt$a, other, trigger, x[], updated))
+        input <- c(history, list(calls_back(), dt$a, other, trigger, x[], updated))
         bytes <- write(input, mode)
         expect_true(has_feature(bytes, "payloads"))
         expect_identical(dt$a, updated)
