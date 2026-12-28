@@ -534,6 +534,7 @@ typedef struct borrowed_call {
   double copied;
   double tables[4];
   double work[6];
+  double contexts[2];
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -555,6 +556,10 @@ static SEXP borrowed_body(void* data)
   call->work[3] = (double) w->scratch_capacity;
   call->work[4] = (double) w->scratch_aside_capacity;
   call->work[5] = (double) w->plan_capacity;
+  size_t released, held;
+  rws_context_space(w->histories.contexts, &released, &held);
+  call->contexts[0] = (double) released;
+  call->contexts[1] = (double) held;
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -678,6 +683,22 @@ static SEXP r_rws_work_space(SEXP object, SEXP compress)
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   SEXP sizes = Rf_allocVector(REALSXP, 6);
   memcpy(REAL(sizes), call.work, sizeof(call.work));
+  return sizes;
+}
+
+/* How many bytes the trials of the context model gave back while the
+   object was written, and then how many they hold at the end; see
+   rws_trim_contexts(). */
+static SEXP r_rws_context_space(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  SEXP sizes = Rf_allocVector(REALSXP, 2);
+  memcpy(REAL(sizes), call.contexts, sizeof(call.contexts));
   return sizes;
 }
 
@@ -1222,6 +1243,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
   { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
   { "r_rws_work_space", (DL_FUNC) &r_rws_work_space, 2 },
+  { "r_rws_context_space", (DL_FUNC) &r_rws_context_space, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

@@ -4334,6 +4334,9 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
+  /* the trials of its columns are done with */
+  if (table || columns != NULL)
+    rws_trim_contexts(w->histories.contexts);
   if (fitted) {
     w->fit = fit.outer;
     w->n_fit_scalars = fit.scalars;

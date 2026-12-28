@@ -131,3 +131,141 @@ test_that("the trial of a QR matrix takes 26 bytes for each row besides its samp
     expect_identical(diff(space), 26 * diff(rows))
   }
 })
+
+# The trials of the context model number the rows of a column in arrays of
+# their own, which are apart from the writer's working space: see
+# rws_trim_contexts().
+
+# A table whose one double column has too many values to code. Its trial
+# numbers them all the same, which takes a number and a first row, of four
+# bytes each, for every row.
+numbered <- function(n, seed = 750) {
+  set.seed(seed)
+  data.frame(value = runif(n), flag = TRUE)
+}
+
+test_that("the arrays of a long table's context trials are given back once the table is written", {
+  scope_compression_test("RWS_CONTEXTS")
+  n <- 2^20
+  long <- numbered(n)
+  expect_identical(context_space(long), c(released = 8 * n, held = 0))
+
+  # between the two tables, and not only at the end: what the second takes
+  # is still held
+  short <- numbered(2^17, seed = 751)
+  x <- list(long, short)
+  expect_identical(context_space(x), c(released = 8 * n, held = 8 * 2^17))
+  expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+
+  # whatever holds the table, here a list that comes before a vector
+  x <- list(list(fit = list(model = long)), runif(1000))
+  expect_identical(context_space(x), c(released = 8 * n, held = 0))
+})
+
+test_that("the arrays of a short table's context trials are kept for the next table", {
+  scope_compression_test("RWS_CONTEXTS")
+  n <- 2^17
+  x <- list(numbered(n), numbered(n, seed = 751))
+  expect_identical(context_space(x), c(released = 0, held = 8 * n))
+})
+
+test_that("the columns of a table share the arrays of their context trials", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(750)
+  n <- 2^20
+  x <- data.frame(first = runif(n), second = runif(n), third = runif(n), flag = TRUE)
+  # given back once, after the table, and not after each column
+  expect_identical(context_space(x), c(released = 8 * n, held = 0))
+})
+
+test_that("the arrays of a trial of steps are given back after a column that tries none", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_CONTEXT_STEPS"))
+  set.seed(750)
+  n <- 2^19
+  key <- sample.int(64L, n, TRUE)
+  day <- cumsum(sample.int(3L, n, TRUE))
+  later <- cumsum(sample.int(3L, n, TRUE))
+  flag <- key > 32L
+
+  # The steps of a column take four bytes a row, beside the eight of its
+  # numbers and first rows. Two such columns in a row share them.
+  together <- data.frame(key = key, day = day, later = later, flag = flag)
+
+  # A logical column has no steps: by the next column that has, the steps
+  # of the one before are given back, and it takes its own.
+  apart <- data.frame(key = key, day = day, flag = flag, later = later)
+
+  # nor has a column of strings, which numbers the places in its dictionary
+  label <- sample(c("north", "south", "east", "west", "centre"), n, TRUE)
+  strings <- data.frame(key = key, day = day, label = label, later = later, stringsAsFactors = FALSE)
+
+  # nor one of doubles that are not whole, which turns back before any
+  noise <- runif(n)
+  fractions <- data.frame(key = key, day = day, noise = noise, later = later)
+
+  tables <- list(together, apart, strings, fractions)
+  released <- c(12 * n, 16 * n, 16 * n, 16 * n)
+  for (i in seq_along(tables)) {
+    space <- context_space(tables[[i]])
+    expect_identical(space[["released"]], released[[i]])
+    expect_lt(space[["held"]], 4 * n)
+    expect_identical(rws_unserialize(rws_serialize(tables[[i]], compress = "compact")), tables[[i]])
+  }
+})
+
+test_that("what a trial keeps of the values while it tries the steps is given back", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_CONTEXT_STEPS"))
+  set.seed(750)
+  n <- 2^21
+  key <- sample.int(64L, n, TRUE)
+  x <- data.frame(key = key, walk = 1000L + cumsum(sample(c(-1L, 1L), n, TRUE)), flag = key > 32L)
+
+  # The values of the walk have a plan, unlike those of the columns above.
+  # Its first rows and its coded bytes are kept while the steps are tried:
+  # 8 MiB and room for 2 MiB, beside 8 MiB each for the numbers, the first
+  # rows and the steps.
+  expect_identical(context_space(x)[["released"]], 34 * 2^20)
+  expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+})
+
+test_that("the coded bytes, counts and samples of a column of many values are given back", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(750)
+  distinct <- 2^18
+  n <- 5 * distinct
+  keys <- lapply(1:6, function(i) sample.int(4L + i, n, TRUE))
+  names(keys) <- paste0("key", 1:6)
+  # runif() alone repeats a few of that many values
+  x <- data.frame(keys, value = sample(rep(seq_len(distinct) + runif(distinct) / 2, 5L)))
+  bytes <- rws_serialize(x, compress = "compact")
+  expect_true(has_feature(bytes, "contexts"))
+
+  # Beside the 16 MiB that number 1,310,720 rows: the coded column, with
+  # room for 4 MiB, and with room for 2 MiB each, two arrays of a count for
+  # every value and two samples that renumber the values. The smaller
+  # sample is taken where a column has six keys to choose from.
+  expect_identical(context_space(x), c(released = 28 * 2^20, held = 0))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("the sample of a table of many columns is given back once the table is written", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(750)
+  n <- 16384L
+  x <- as.data.frame(lapply(seq_len(15L), function(i) sample.int(8L + i, n, TRUE)))
+  names(x) <- paste0("column", seq_along(x))
+
+  # A sample holds its rows, their numbers and their ids under each column
+  # before, of four bytes a row: sixteen arrays for the fifteenth column,
+  # which with the renumbering is past a mebibyte, and room for twice that.
+  expect_identical(context_space(x)[["released"]], 2^21)
+  expect_identical(context_space(x[1:14])[["released"]], 0)
+  expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+})
+
+test_that("a write that tries no contexts takes none of their arrays", {
+  scope_envvars(compression_switches)
+  x <- numbered(2^20)
+  for (compress in c("none", "fast", "balanced"))
+    expect_identical(context_space(x, compress), c(released = 0, held = 0))
+})
