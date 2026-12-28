@@ -91,7 +91,8 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
   const rws_source* source = read_key(r);
   if (source == NULL)
     rws_corrupt("invalid matrix product source");
-  if (rows == 0 || columns == 0 || source->rows % rows != 0 || rows > (uint64_t) R_XLEN_T_MAX / columns)
+  if (rows == 0 || columns == 0 || columns > RWS_PRODUCT_MAX_COLUMNS || source->rows % rows != 0 ||
+      rows > (uint64_t) R_XLEN_T_MAX / columns)
     rws_corrupt("invalid matrix product dimensions");
 
   /* as doubles in the input, or in a key that the input gave */

@@ -1842,7 +1842,9 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
 #define RWS_PRODUCT_LIST 64
 
 /* A band of the result is computed beside the matrix to compare the two,
-   so a wider result would take more working space than it is worth. */
+   so a wider result would take more working space than it is worth. A
+   reader refuses one: a replay takes a step for each element of the source
+   and column of the result, however few bytes the stream has of either. */
 #define RWS_PRODUCT_MAX_COLUMNS 4096
 
 /* The vector that holds the data of a vector 'x', where it takes no code

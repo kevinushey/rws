@@ -555,6 +555,17 @@ test_that("a product checks its feature bit, type, flags, source, shape, factor 
   for (rows in c(0, 3, 33, 2048))
     expect_error(rws_unserialize(stream(rows = rows)), "invalid matrix product dimensions")
   expect_error(rws_unserialize(stream(columns = 0L)), "invalid matrix product dimensions")
+  # as many columns as a writer gives a product, and one more
+  wide <- matrix(rep_len(-3:3, 2L * 4097L), 2L)
+  widest <- wide[, -1L]
+  expect_true(identical(
+    third(tall %*% widest, rows = 512L, columns = 4096L, terms = doubles(widest)),
+    as.vector(tall %*% widest)
+  ))
+  expect_error(
+    rws_unserialize(stream(tall %*% wide, rows = 512L, columns = 4097L, terms = doubles(wide))),
+    "invalid matrix product dimensions"
+  )
   # more terms than the input could hold
   expect_error(rws_unserialize(stream(rows = 1L, columns = 2^20)), "invalid matrix product dimensions|exceeds input size")
   # the factor is no key, is the integers, or has another size
