@@ -23,12 +23,12 @@ replayed_size <- function(x, compress, limit = 0) {
 replayed_rows_size <- function(x, compress, limit = 0) {
   replayed <- .Call(rws:::r_rws_replayed, x, compress, limit)
   again <- .Call(rws:::r_rws_replayed, x, compress, 1)
-  expect_identical(again[[4L]], 0)
+  expect_identical(again[[6L]], 0)
   expect_true(identical(replayed[[1L]], again[[1L]]))
   expect_identical(replayed[[3L]], again[[3L]])
   expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
   expect_identical(rws_unserialize(replayed[[1L]]), x)
-  replayed[[4L]]
+  replayed[[6L]]
 }
 
 # A matrix whose rows are each mostly one value, which the columns

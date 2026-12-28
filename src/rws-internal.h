@@ -437,6 +437,7 @@ typedef struct rws_payload {
   size_t size;
   uint64_t hash;
   uint8_t kind;
+  unsigned lender; /* reader only: as in rws_source */
   uint32_t rows; /* writer only, zero unless eligible for a transpose */
 } rws_payload;
 
@@ -447,7 +448,7 @@ typedef struct rws_payloads {
   size_t used;
   unsigned count;
   unsigned next;
-  unsigned pending; /* newest entries still borrowed by a writer */
+  unsigned pending; /* newest entries still borrowed, including skipped slots */
   rws_payload* slots;
 } rws_payloads;
 
@@ -556,19 +557,19 @@ typedef struct rws_column_dictionary {
    until rws_writer_before_callback() copies those still in a history:
    only a callback can change or release a vector.
 
-   A reader copies payloads. It leaves the keys of derived columns and of
-   row maps in the vectors it has made, and those of the prediction
-   history until a block is predicted from one, which few are. It holds
-   each vector in 'lenders' while a key points into it: not everything a
-   reader makes stays alive to the end. Nothing else can change such a
+   A reader leaves payloads and keys in the vectors it has made. It
+   converts prediction keys and double context keys once they are used.
+   It holds each vector in 'lenders' while a history points into it. Some
+   would otherwise be collected early. Nothing else can change such a
    vector before the reader gives something it has read to other code: see
    before_handover() in rws-read.c. */
-#define RWS_LENDERS (RWS_ROW_KEYS + RWS_MAPPED_KEYS + RWS_STRING_KEYS + RWS_KEY_COLUMNS)
+#define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
-  size_t copied; /* bytes of literals copied: payloads, shorter repeats and derived keys */
+  size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
@@ -633,7 +634,15 @@ void rws_remember_literal(
   SEXP vector
 );
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
-void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n, bool stays);
+void rws_remember_context(
+  rws_histories* histories,
+  uint8_t kind,
+  const void* data,
+  size_t n,
+  bool stays,
+  SEXP vector
+);
+unsigned rws_context_lender(const rws_contexts* h, unsigned i, const void** data);
 void rws_snapshot_contexts(rws_histories* histories);
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
@@ -1227,6 +1236,7 @@ typedef struct rws_writer {
   /* for tests: the bytes that rws_writer_trim_work() freed of the working
      space, of the one put aside and of the plan */
   size_t work_released[3];
+  size_t table_at_result; /* for tests: slots still held when allocating the raw result */
 
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */

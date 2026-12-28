@@ -1751,6 +1751,22 @@ test_that("what R's serialization writes is a callback only where it can run R c
   expect_identical(history_copies(list(x, constant(fresh_state(1:10))), "fast"), size)
 })
 
+test_that("the reader holds the last 256 payloads until the end of the read", {
+  scope_compression_test("RWS_DEDUP_PAYLOADS")
+  set.seed(742)
+  x <- replicate(260L, runif(2048L), simplify = FALSE)
+  x[[261L]] <- x[[260L]][]
+  bytes <- rws_serialize(x, "fast")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_identical(read_holds(bytes), 256)
+  expect_identical(read_copies(bytes), 0)
+  out <- rws_unserialize(bytes)
+  expect_identical(out, x)
+  expect_false(same_object(out[[260L]], out[[261L]]))
+  if (getRversion() >= "4.0.0")
+    expect_false(.Call(rws:::r_rws_maybe_shared, out[[260L]]))
+})
+
 test_that("the reader copies the keys of later vectors only once it gives what it read to other code", {
   scope_compression_test()
   skip_if_not(packs_decimals())

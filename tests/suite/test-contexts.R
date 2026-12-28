@@ -76,6 +76,34 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("a column keeps its first uses when its values outgrow the small table", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(742)
+  # The repeats put the 32,768th distinct value in row 49,151.
+  # At the limit, look up both a value added after the switch and
+  # one carried over from the small table.
+  first <- sample.int(32767L)
+  rows <- c(first, sample(first, 16383L, TRUE), 32768:49152, 32768L, first[1L])
+  doubles <- runif(49152L)
+  # A different low byte from fixture_nan, even when NaN has its bits.
+  other_nan <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
+  doubles[c(1:4, 32768:32771)] <- c(0, fixture_negative_zero, NA_real_, other_nan, fixture_nan, Inf, -Inf, 1.125)
+  for (values in list(doubles, sample.int(10000000L, 49152L))) {
+    x <- data.frame(key = rows, value = values[rows])
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_contexts(bytes))
+    expect_true(identical(written_bytes(x, "compact"), bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+
+    # One more distinct value in the same 65,537 rows exceeds the limit.
+    x$key[length(rows)] <- 49153L
+    x$value[length(rows)] <- -1L
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_contexts(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+  }
+})
+
 test_that("a long numeric column is coded with up to three quarters as many values as rows", {
   scope_envvars(compression_switches)
   set.seed(651)
@@ -263,6 +291,58 @@ test_that("a writer's key is the vector it was made of until a callback", {
   expect_true(has_feature(rws_serialize(digits, "compact"), "digits"))
   expect_identical(key_copies(list(digits)), 0)
   expect_identical(key_copies(list(digits, calls_back())), 4 * 4096)
+})
+
+test_that("a reader holds context keys until it converts or evicts them", {
+  scope_compression_test("RWS_CONTEXTS")
+  x <- fixture_contexts(8192L)
+  follows <- x[c("unit", "visit")]
+
+  for (key in list(x$test, as.double(x$test))) {
+    object <- list(data.frame(key), follows, x$flag, as.double(x$visit))
+    bytes <- rws_serialize(object, "compact")
+    expect_true(has_contexts(bytes))
+    expect_identical(rws_unserialize(bytes), object)
+
+    # Of the five vectors only a double key used for 'unit' needs ids.
+    expect_identical(read_holds(bytes), 5 - is.double(key))
+    expect_identical(read_copies(bytes), 4 * 8192 * is.double(key))
+  }
+
+  set.seed(742)
+  more <- replicate(25L, runif(8192L), simplify = FALSE)
+  bytes <- rws_serialize(c(object, more), "compact")
+  expect_identical(read_holds(bytes), 24)
+  expect_identical(read_copies(bytes), 4 * 8192)
+})
+
+test_that("an unwrap method cannot change a later context or payload reference", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_DEDUP_PAYLOADS"))
+  x <- fixture_contexts(8192L)
+  follows <- x[c("unit", "visit")]
+  trigger <- structure(1L, class = "rws_edit_read_key")
+  unwrap <- function(value) {
+    gc()
+    serialize(changing_when_written(value[[1L]]$key), NULL)
+    NULL
+  }
+  set_wrapper("rws_edit_read_key", function(value) list(first), unwrap)
+
+  for (key in list(x$test, as.double(x$test))) {
+    first <- data.frame(key)
+    bytes <- rws_serialize(list(first, trigger, follows, key[]), "compact")
+    expect_true(has_contexts(bytes))
+    expect_true(has_feature(bytes, "payloads"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[1L]]$key[100L], as.vector(-1, typeof(key)))
+    expect_identical(out[[3L]], follows)
+    expect_identical(out[[4L]], key)
+    expect_identical(read_holds(bytes), 0)
+    # Four context keys and the three literals, including the two
+    # columns read after the handover.
+    width <- if (is.double(key)) 8 else 4
+    expect_identical(read_copies(bytes), (4 * 4 + 2 * 4 + width) * 8192)
+  }
 })
 
 test_that("a key that R code changes during a write is still what the reader has", {

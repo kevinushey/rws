@@ -527,7 +527,7 @@ typedef struct borrowed_call {
   SEXP object;
   double size;
   double copied;
-  double tables[3];
+  double tables[4];
   double work[6];
 } borrowed_call;
 
@@ -544,6 +544,7 @@ static SEXP borrowed_body(void* data)
   call->tables[0] = (double) w->table.count;
   call->tables[1] = (double) w->table.capacity;
   call->tables[2] = (double) w->pinned_strings.pins.capacity;
+  call->tables[3] = (double) w->dictionary.capacity;
   for (int i = 0; i < 3; i++)
     call->work[i] = (double) w->work_released[i];
   call->work[3] = (double) w->scratch_capacity;
@@ -592,11 +593,15 @@ static SEXP replay_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 4));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 6));
+  size_t slots = w->table.capacity;
+  w->table_at_result = SIZE_MAX;
   SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
   SET_VECTOR_ELT(result, 1, Rf_ScalarReal((double) w->measured.replayed));
   SET_VECTOR_ELT(result, 2, Rf_ScalarReal((double) w->unpolled));
-  SET_VECTOR_ELT(result, 3, Rf_ScalarReal((double) w->wide.replayed));
+  SET_VECTOR_ELT(result, 3, Rf_ScalarReal((double) slots));
+  SET_VECTOR_ELT(result, 4, Rf_ScalarReal((double) w->table_at_result));
+  SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->wide.replayed));
   UNPROTECT(1);
   return result;
 }
@@ -608,9 +613,11 @@ static void replay_cleanup(void* data, Rboolean jump)
 }
 
 /* What rws_serialize() makes of an object, how many bytes of its vectors
-   it wrote as the blocks that measuring them had made, how many bytes
-   it counted as written, and how many bytes of wide matrices it wrote as
-   the blocks that measuring their rows had made. It keeps at most 'limit' bytes of blocks for a vector, or as many as
+   it wrote as the blocks that measuring them had made, and how many bytes
+   it counted as written. Also the slots in the object table after writing
+   the object and when allocating the result, and how many bytes of wide
+   matrices it wrote as the blocks that measuring their rows had made. It
+   keeps at most 'limit' bytes of blocks for a vector, or as many as
    rws_serialize() does if that is 0. A header takes more than one byte,
    so with a limit of 1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
@@ -638,7 +645,8 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
 }
 
 /* How many objects and strings have ids once an object is written, the
-   slots of their table, and the room in the list of new strings. */
+   slots of their table, the room in the list of new strings and the
+   slots left in the temporary string dictionary. */
 static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
 {
   borrowed_call call;
@@ -647,7 +655,7 @@ static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
   rws_set_policy(&call.writer, as_compression(compress));
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
-  SEXP sizes = Rf_allocVector(REALSXP, 3);
+  SEXP sizes = Rf_allocVector(REALSXP, 4);
   memcpy(REAL(sizes), call.tables, sizeof(call.tables));
   return sizes;
 }
@@ -668,56 +676,35 @@ static SEXP r_rws_work_space(SEXP object, SEXP compress)
   return sizes;
 }
 
-/* How many of 'keys' are in the vector they were read into. Each has a
-   place of its own in 'lenders', taken by that vector; every other key is
-   a copy. */
+/* A history entry either owns its data or points into the vector held
+   for it alone. Count the latter. */
+static double count_lender(unsigned lender, const void* data, SEXP lenders, bool* taken)
+{
+  if (!lender) {
+    if (data != NULL)
+      Rf_error("a history points into a vector it does not hold");
+    return 0;
+  }
+
+  if (lender > Rf_xlength(lenders) || taken[lender - 1])
+    Rf_error("a history entry does not have a place of its own");
+  taken[lender - 1] = true;
+
+  SEXP vector = VECTOR_ELT(lenders, lender - 1);
+  if (vector == R_NilValue || data != DATAPTR_RO(vector))
+    Rf_error("a history points into a vector other than the one held for it");
+  return 1;
+}
+
 static double count_lent(const rws_source* keys, unsigned kept, SEXP lenders, bool* taken)
 {
   double lent = 0;
   for (unsigned i = 0; i < kept; i++) {
     const rws_source* key = &keys[i];
-    if (!key->lender) {
-      if (key->copy == NULL)
-        Rf_error("a key is neither a copy nor in a vector that is held");
-      continue;
-    }
-
-    if (key->copy != NULL || key->lender > Rf_xlength(lenders) || taken[key->lender - 1])
-      Rf_error("a key does not have a place of its own");
-    taken[key->lender - 1] = true;
-
-    SEXP vector = VECTOR_ELT(lenders, key->lender - 1);
-    if (vector == R_NilValue || key->data != DATAPTR_RO(vector))
-      Rf_error("a key points into a vector other than the one held for it");
-    lent++;
+    if (!key->lender && !key->copy)
+      Rf_error("a key is neither a copy nor in a vector that is held");
+    lent += count_lender(key->lender, key->copy ? NULL : key->data, lenders, taken);
   }
-
-  return lent;
-}
-
-/* How many keys of the prediction history are still to be made from the
-   vector they were read into, each with a place of its own as above. */
-static double count_unconverted(const rws_key_history* history, SEXP lenders, bool* taken)
-{
-  double lent = 0;
-  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
-    const rws_keys* key = &history->keys[i];
-    if (!key->lender) {
-      if (key->source != NULL)
-        Rf_error("a prediction key is neither converted nor in a vector that is held");
-      continue;
-    }
-
-    if (key->source == NULL || key->lender > Rf_xlength(lenders) || taken[key->lender - 1])
-      Rf_error("a prediction key does not have a place of its own");
-    taken[key->lender - 1] = true;
-
-    SEXP vector = VECTOR_ELT(lenders, key->lender - 1);
-    if (vector == R_NilValue || key->source != DATAPTR_RO(vector))
-      Rf_error("a prediction key points into a vector other than the one held for it");
-    lent++;
-  }
-
   return lent;
 }
 
@@ -751,7 +738,23 @@ static SEXP read_copies_body(void* data)
     call->held += count_lent(h->mapped, h->mapped_kept, lenders, taken);
     call->held += count_lent(h->strings, h->strings_kept, lenders, taken);
   }
-  call->held += count_unconverted(&r->histories.lookup, lenders, taken);
+  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
+    const rws_keys* key = &r->histories.lookup.keys[i];
+    call->held += count_lender(key->lender, key->source, lenders, taken);
+  }
+  for (unsigned i = 0; i < RWS_CONTEXT_KEYS; i++) {
+    const void* lent = NULL;
+    unsigned lender = rws_context_lender(r->histories.contexts, i, &lent);
+    call->held += count_lender(lender, lent, lenders, taken);
+  }
+  const rws_payload* slots = r->histories.payloads.slots;
+  if (slots != NULL) {
+    for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+      const rws_payload* entry = &slots[i];
+      const void* lent = entry->snapshot ? NULL : entry->data;
+      call->held += count_lender(entry->lender, lent, lenders, taken);
+    }
+  }
 
   for (R_xlen_t i = 0; i < Rf_xlength(lenders); i++) {
     if ((VECTOR_ELT(lenders, i) != R_NilValue) != taken[i])

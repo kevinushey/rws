@@ -59,15 +59,15 @@
 
 /* ---- the history of keys ---- */
 
-/* A reader's key has its ids from the start. A writer's is the vector it
-   was made of, where that stays as it is until a callback: an integer or
-   logical vector's elements are its ids, and a double vector's are folded
-   when a column is coded with the key, or at the callback. */
+/* While a key can stay in its vector, the elements of an integer or
+   logical vector are its ids. A double vector's elements are folded
+   only once a column is coded with the key, or the vector could change. */
 typedef struct context_key {
   const uint32_t* ids; /* NULL while they are still to be folded from 'lent' */
   uint32_t* copy;      /* the ids that the history owns, or NULL */
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
+  unsigned lender;     /* reader only: as in rws_source */
 } context_key;
 
 /* A context searched one entry at a time has at most this many numbers.
@@ -247,6 +247,7 @@ static context_key* push_key(rws_histories* histories, size_t rows)
   while (h->kept == RWS_CONTEXT_KEYS || (h->kept && h->used + bytes > RWS_CONTEXT_BUDGET)) {
     context_key* oldest = &h->keys[--h->kept];
     h->used -= oldest->rows * sizeof(uint32_t);
+    rws_release_lender(histories, &oldest->lender);
     free(oldest->copy);
   }
 
@@ -288,8 +289,8 @@ static void keep_ids(rws_histories* histories, context_key* key)
     memcpy(ids, lent, key->rows * sizeof(uint32_t));
   }
   key->lent = NULL;
-  if (histories->borrow)
-    histories->copied += key->rows * sizeof(uint32_t);
+  rws_release_lender(histories, &key->lender);
+  histories->copied += key->rows * sizeof(uint32_t);
 }
 
 /* The ids of a key, made now if they were still to be folded. */
@@ -314,10 +315,17 @@ static bool key_rows(size_t n)
  *
  * 'stays' says that 'data' is as it is until a writer's next callback, as
  * what rws_remember_literal() borrows is: the key is then those elements
- * until rws_snapshot_contexts().
+ * until rws_snapshot_contexts(). A reader supplies 'vector' to hold
+ * while the key points into it.
  */
-void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n, bool stays)
-{
+void rws_remember_context(
+  rws_histories* histories,
+  uint8_t kind,
+  const void* data,
+  size_t n,
+  bool stays,
+  SEXP vector
+) {
   if (!histories->context_keys || !key_rows(n) || (kind != RWS_LGL && kind != RWS_INT && kind != RWS_REAL))
     return;
 
@@ -325,12 +333,14 @@ void rws_remember_context(rws_histories* histories, uint8_t kind, const void* da
   key->lent = data;
   if (kind != RWS_REAL)
     key->ids = data;
-  if (!stays || !histories->borrow)
+  if (histories->lenders)
+    rws_hold_lender(histories, &key->lender, vector);
+  else if (!stays || !histories->borrow)
     keep_ids(histories, key);
 }
 
-/* Before a writer's callback, which can change the vectors that its keys
-   are still made of, or drop them. */
+/* Before other code can change the vectors that the keys are still
+   made of, or drop them. */
 void rws_snapshot_contexts(rws_histories* histories)
 {
   rws_contexts* h = histories->contexts;
@@ -342,6 +352,17 @@ void rws_snapshot_contexts(rws_histories* histories)
     if (key->lent != NULL)
       keep_ids(histories, key);
   }
+}
+
+/* For the reader's tests of which vectors it holds. */
+unsigned rws_context_lender(const rws_contexts* h, unsigned i, const void** data)
+{
+  if (h == NULL || i >= h->kept)
+    return 0;
+
+  const context_key* key = &h->keys[i];
+  *data = key->lent;
+  return key->lender;
 }
 
 /* The indices of an ordinary string dictionary, 'count' from 'start' of
@@ -1066,7 +1087,8 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
  * Number the 'n' elements of 'width' bytes by first use, into h->symbols,
  * with the row of each number's first use in h->firsts. Doubles are told
  * apart by their bits, so that -0 and each NaN keep their own number.
- * Returns how many there are, or zero past 'limit'.
+ * Returns how many there are, or zero past 'limit', with the first row
+ * still to be numbered in h->firsts[limit].
  */
 static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
@@ -1082,12 +1104,75 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
     bool inserted = false;
     uint32_t* number = find(seen, bits, true, &inserted);
     if (inserted) {
+      h->firsts[distinct] = (uint32_t) i;
       if (distinct == limit)
         return 0;
-      h->firsts[distinct] = (uint32_t) i;
       *number = (uint32_t) distinct++;
     }
     h->symbols[i] = *number;
+  }
+  return distinct;
+}
+
+/* The slot of a value, holding one plus the row where it first appeared.
+   Its bytes and its number are already there. */
+static size_t value_slot(const uint32_t* slots, size_t capacity, unsigned shift,
+                         const uint8_t* data, unsigned width, size_t row)
+{
+  const uint8_t* value = data + row * width;
+  uint64_t bits = 0;
+  memcpy(&bits, value, width);
+  size_t at = rws_value_slot(bits, shift);
+  while (slots[at] && memcmp(data + (slots[at] - 1) * width, value, width) != 0)
+    at = (at + 1) & (capacity - 1);
+  return at;
+}
+
+/*
+ * Start in the model's table as for a sample. For many distinct values,
+ * use four bytes a slot in the space that will next hold those values,
+ * with room for 'limit' at three quarters full. Wait until at least
+ * 32,768 values, and until growing the half-full table of 16-byte slots
+ * would cost as much as the new table. find() grows before looking up
+ * the next value, so stop one short.
+ */
+static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n,
+                            unsigned width, size_t limit)
+{
+  size_t capacity = 2;
+  unsigned shift = 63;
+  while (limit * 4 > capacity * 3) {
+    capacity *= 2;
+    shift--;
+  }
+  size_t small = (capacity / 16 > 32768 ? capacity / 16 : 32768) - 1;
+  if (limit <= small)
+    return number_values(h, data, n, width, limit);
+
+  size_t distinct = number_values(h, data, n, width, small);
+  if (distinct)
+    return distinct;
+
+  /* Seed the new table from the first uses. Even if the switch came
+     late, rows already numbered need no second pass. */
+  uint32_t* slots = rws_writer_scratch(w, capacity * sizeof(*slots));
+  memset(slots, 0, capacity * sizeof(*slots));
+  for (size_t i = 0; i < small; i++) {
+    uint32_t row = h->firsts[i];
+    slots[value_slot(slots, capacity, shift, data, width, row)] = row + 1;
+  }
+  distinct = small;
+  for (size_t i = h->firsts[small]; i < n; i++) {
+    size_t at = value_slot(slots, capacity, shift, data, width, i);
+    if (slots[at]) {
+      h->symbols[i] = h->symbols[slots[at] - 1];
+    } else {
+      if (distinct == limit)
+        return 0;
+      slots[at] = (uint32_t) i + 1;
+      h->firsts[distinct] = (uint32_t) i;
+      h->symbols[i] = (uint32_t) distinct++;
+    }
   }
   return distinct;
 }
@@ -1845,7 +1930,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   size_t most = n / DISTINCT_SHARE;
   if (transform == VALUES && n >= MANY_MIN_ROWS)
     most = n * (DISTINCT_SHARE - 1) / DISTINCT_SHARE;
-  p->distinct = number_values(h, numbers, n, width, most);
+  p->distinct = number_column(w, h, numbers, n, width, most);
   if (p->distinct < 2)
     return SIZE_MAX;
 
@@ -2583,8 +2668,10 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
 
   plan p = { shape->levels, { 0 }, shape->model, shape->rows, shape->distinct, shape->coded, VALUES, 0 };
   coding k = coding_of(&p, shape->model);
-  for (unsigned j = 0; j < shape->levels; j++)
-    k.ids[j] = shape->picks[j] ? h->keys[shape->picks[j] - 1].ids : NULL;
+  for (unsigned j = 0; j < shape->levels; j++) {
+    unsigned pick = shape->picks[j];
+    k.ids[j] = pick ? key_ids(&r->histories, &h->keys[pick - 1]) : NULL;
+  }
 
   /* A limit of RWS_CONTEXT_MAX_CONTEXTS or more never comes into play. */
   bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
