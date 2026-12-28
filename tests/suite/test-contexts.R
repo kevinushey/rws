@@ -254,15 +254,15 @@ test_that("a writer's key is the vector it was made of until a callback", {
   expect_identical(key_copies(list(x$test, again)), 4 * 4096)
 
   # Each key is copied once, however many callbacks follow.
-  expect_identical(key_copies(list(numbers, base::sum)), 3 * 4 * 4096)
-  expect_identical(key_copies(list(numbers, base::sum, follows, base::length)), 5 * 4 * 4096)
+  expect_identical(key_copies(list(numbers, calls_back())), 3 * 4 * 4096)
+  expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 5 * 4 * 4096)
 
   # The numbers that strings of digits are written as are a key as well,
   # which the writer holds.
   digits <- sprintf("%05d", fixture_keys(4096L) * 37L)
   expect_true(has_feature(rws_serialize(digits, "compact"), "digits"))
   expect_identical(key_copies(list(digits)), 0)
-  expect_identical(key_copies(list(digits, base::sum)), 4 * 4096)
+  expect_identical(key_copies(list(digits, calls_back())), 4 * 4096)
 })
 
 test_that("a key that R code changes during a write is still what the reader has", {
