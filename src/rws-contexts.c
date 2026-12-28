@@ -1066,7 +1066,8 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
  * Number the 'n' elements of 'width' bytes by first use, into h->symbols,
  * with the row of each number's first use in h->firsts. Doubles are told
  * apart by their bits, so that -0 and each NaN keep their own number.
- * Returns how many there are, or zero past 'limit'.
+ * Returns how many there are, or zero past 'limit', with the first row
+ * still to be numbered in h->firsts[limit].
  */
 static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsigned width, size_t limit)
 {
@@ -1082,12 +1083,75 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
     bool inserted = false;
     uint32_t* number = find(seen, bits, true, &inserted);
     if (inserted) {
+      h->firsts[distinct] = (uint32_t) i;
       if (distinct == limit)
         return 0;
-      h->firsts[distinct] = (uint32_t) i;
       *number = (uint32_t) distinct++;
     }
     h->symbols[i] = *number;
+  }
+  return distinct;
+}
+
+/* The slot of a value, holding one plus the row where it first appeared.
+   Its bytes and its number are already there. */
+static size_t value_slot(const uint32_t* slots, size_t capacity, unsigned shift,
+                         const uint8_t* data, unsigned width, size_t row)
+{
+  const uint8_t* value = data + row * width;
+  uint64_t bits = 0;
+  memcpy(&bits, value, width);
+  size_t at = rws_value_slot(bits, shift);
+  while (slots[at] && memcmp(data + (slots[at] - 1) * width, value, width) != 0)
+    at = (at + 1) & (capacity - 1);
+  return at;
+}
+
+/*
+ * Start in the model's table as for a sample. For many distinct values,
+ * use four bytes a slot in the space that will next hold those values,
+ * with room for 'limit' at three quarters full. Wait until at least
+ * 32,768 values, and until growing the half-full table of 16-byte slots
+ * would cost as much as the new table. find() grows before looking up
+ * the next value, so stop one short.
+ */
+static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n,
+                            unsigned width, size_t limit)
+{
+  size_t capacity = 2;
+  unsigned shift = 63;
+  while (limit * 4 > capacity * 3) {
+    capacity *= 2;
+    shift--;
+  }
+  size_t small = (capacity / 16 > 32768 ? capacity / 16 : 32768) - 1;
+  if (limit <= small)
+    return number_values(h, data, n, width, limit);
+
+  size_t distinct = number_values(h, data, n, width, small);
+  if (distinct)
+    return distinct;
+
+  /* Seed the new table from the first uses. Even if the switch came
+     late, rows already numbered need no second pass. */
+  uint32_t* slots = rws_writer_scratch(w, capacity * sizeof(*slots));
+  memset(slots, 0, capacity * sizeof(*slots));
+  for (size_t i = 0; i < small; i++) {
+    uint32_t row = h->firsts[i];
+    slots[value_slot(slots, capacity, shift, data, width, row)] = row + 1;
+  }
+  distinct = small;
+  for (size_t i = h->firsts[small]; i < n; i++) {
+    size_t at = value_slot(slots, capacity, shift, data, width, i);
+    if (slots[at]) {
+      h->symbols[i] = h->symbols[slots[at] - 1];
+    } else {
+      if (distinct == limit)
+        return 0;
+      slots[at] = (uint32_t) i + 1;
+      h->firsts[distinct] = (uint32_t) i;
+      h->symbols[i] = (uint32_t) distinct++;
+    }
   }
   return distinct;
 }
@@ -1845,7 +1909,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   size_t most = n / DISTINCT_SHARE;
   if (transform == VALUES && n >= MANY_MIN_ROWS)
     most = n * (DISTINCT_SHARE - 1) / DISTINCT_SHARE;
-  p->distinct = number_values(h, numbers, n, width, most);
+  p->distinct = number_column(w, h, numbers, n, width, most);
   if (p->distinct < 2)
     return SIZE_MAX;
 

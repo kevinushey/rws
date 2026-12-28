@@ -76,6 +76,24 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("a column keeps its first uses when its values outgrow the small table", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(742)
+  # Let 16,384 repeats come before the 32,768th distinct value. At the
+  # end three quarters of the rows have different values.
+  first <- sample.int(32767L)
+  rows <- c(first, sample(first, 16384L, TRUE), 32768:49152, first[1L])
+  doubles <- runif(49152L)
+  doubles[c(1:4, 32768:32771)] <- c(0, fixture_negative_zero, NA_real_, NaN, fixture_nan, Inf, -Inf, 1.125)
+  for (values in list(doubles, sample.int(10000000L, 49152L))) {
+    x <- data.frame(key = rows, value = values[rows])
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_contexts(bytes))
+    expect_true(identical(written_bytes(x, "compact"), bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+  }
+})
+
 test_that("a long numeric column is coded with up to three quarters as many values as rows", {
   scope_envvars(compression_switches)
   set.seed(651)
