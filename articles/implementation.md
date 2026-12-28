@@ -1009,12 +1009,12 @@ indices supply lookup and column keys one block at a time.
 
 On a match, the writer records the slot number in one byte. The reader
 holds the earlier vector in a list while the history refers to it.
-Before an unwrap method or R’s unserializer can change it, the reader
-copies the history and starts copying each new entry. It always copies
-the referenced bytes into a new vector and reads its own attributes. The
-two vectors still occupy separate memory after loading. A reference to
-the same object, as in `list(x, x)`, still uses an object ID and
-restores a single vector.
+Before an unwrap method or a method of a package’s ALTREP class can
+change it, the reader copies the history and starts copying each new
+entry. It always copies the referenced bytes into a new vector and reads
+its own attributes. The two vectors still occupy separate memory after
+loading. A reference to the same object, as in `list(x, x)`, still uses
+an object ID and restores a single vector.
 
 An integer or double matrix can also supply its transpose. The writer
 checks the dimensions, samples nine positions and verifies every byte of

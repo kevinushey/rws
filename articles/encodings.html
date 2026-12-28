@@ -1568,10 +1568,13 @@ together.</p>
 <p>The histories of derived columns, row maps and repeated or transposed
 vectors leave the data where they are, on both sides. The writer copies
 those in its history only before it calls anything that could change
-them, such as R’s serializer for a compiled function. The reader copies
-them, and each later one as it reads it, once it gives something it has
-read to an unwrap method or to R’s unserializer for an object that
-refers to others.</p>
+them, such as a wrapper method, or R’s serializer for a vector of a
+package’s ALTREP class. The reader copies them, and each later one as it
+reads it, once it gives something it has read to an unwrap method or to
+a method of a package’s ALTREP class. The reader does the same with the
+keys for linear prediction and mixed radix, except that it converts a
+column of doubles once a block is predicted from it. The writer copies
+those as it goes.</p>
 <p>Column contexts keep up to 24 recent columns. Each row counts as four
 bytes against a 48 MiB budget for context IDs. Until the reader folds
 doubles into IDs, they take eight bytes per row, so this history can
