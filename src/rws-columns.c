@@ -13,7 +13,8 @@
    or read into. One of doubles is converted once a block is coded with it
    or reads it, or the vector could change: until then a writer converts
    the few elements that it samples. The keys of dictionary indices, and
-   of what a writer has only for the moment, are copies from the start. */
+   of what a writer has only for the moment or has made itself, are copies
+   from the start. */
 typedef struct column {
   const int32_t* data; /* NULL while the key is still to be converted from 'lent' */
   int32_t* copy;       /* owned: reused by the key that pushes this one out, or NULL */
@@ -192,6 +193,13 @@ void rws_snapshot_columns(rws_histories* histories)
 
   for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++)
     own(histories, &histories->columns->keys[j]);
+}
+
+void rws_own_column(rws_histories* histories, const void* data)
+{
+  rws_columns* columns = histories->columns;
+  if (columns != NULL && columns->keys[0].lent == data)
+    own(histories, &columns->keys[0]);
 }
 
 /* For the reader's tests of which vectors it holds. */

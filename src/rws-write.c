@@ -2051,8 +2051,10 @@ static size_t integer_cost(rws_writer* w, SEXP x, size_t limit)
    before returning, so keep only the storage of a literal. */
 static void write_integers(rws_writer* w, SEXP x, bool pin)
 {
-  if (write_atomic(w, x, x, RWS_INT, sizeof(int), sizeof(int), 0, false, pin))
+  if (write_atomic(w, x, x, RWS_INT, sizeof(int), sizeof(int), 0, false, pin)) {
     rws_writer_keep(w, x);
+    rws_own_literal_keys(&w->histories, INTEGER(x));
+  }
 }
 
 /* Try only columns of mostly new timestamps. The ordinary dictionaries
@@ -2659,6 +2661,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       rws_pin_rows(w, v.data, v.n, width);
     write_planned(w, &v, layout, &plan, R_NilValue);
     rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, NULL);
+    rws_own_literal_keys(&w->histories, v.data);
     rws_remember_context(&w->histories, kind, v.data, v.n, true, NULL);
     finish_literal(w);
   }

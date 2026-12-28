@@ -149,6 +149,13 @@ void rws_snapshot_keys(rws_histories* histories)
     materialize_keys(histories, &history->keys[i]);
 }
 
+void rws_own_keys(rws_histories* histories, const void* data)
+{
+  rws_key_history* history = &histories->lookup;
+  if (!history->sampled && history->keys[0].source == data)
+    materialize_keys(histories, &history->keys[0]);
+}
+
 void rws_remember_keys(
   rws_histories* histories,
   const void* data,

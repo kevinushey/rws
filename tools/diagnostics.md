@@ -108,6 +108,6 @@ The [column methods](columns.md) report `column_blocks` and
 `derived` identify which methods won. The first two include dictionary
 index blocks. The linear count includes slopes from adjacent differences.
 `column_key_rows` counts the rows that the writer converts or copies
-for keys of its own: those of dictionary indices and payload
-references, of doubles that a block is coded with, and of the keys
-saved before callbacks. It excludes rows inspected only by a sample.
+for keys of its own: those of dictionary indices, payload references
+and the numbers it makes of strings, of doubles that a block is coded
+with, and of the keys saved before callbacks. It excludes rows inspected only by a sample.

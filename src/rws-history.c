@@ -156,6 +156,21 @@ void rws_remember_literal(
 }
 
 /*
+ * After rws_remember_literal(), for 'data' in a vector that the writer made
+ * for the item and holds itself: how long it does is not for the newest
+ * column key and the newest key of a full prediction history to depend on
+ * (#749), so they are copies from here, as each was before it could stay in
+ * a vector. The other histories borrow the vector as they did.
+ */
+void rws_own_literal_keys(rws_histories* histories, const void* data)
+{
+  if (histories->predict)
+    rws_own_keys(histories, data);
+  if (histories->transform)
+    rws_own_column(histories, data);
+}
+
+/*
  * Called once per vector written or read as a payload reference, with the
  * bytes of the vector, in place of rws_remember_literal(). The vector is
  * the next key of the column history, which holds the last few columns:

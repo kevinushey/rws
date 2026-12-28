@@ -171,7 +171,10 @@ they are, and converts all of a key of doubles once it codes a block with
 it. Before a callback, which could change a vector or drop it, it copies
 the integers and converts the doubles that are still in one. The key of a
 vector written as a payload reference is a copy from the start, as that of
-a dictionary is: the writer need not have that vector for longer.
+a dictionary is: the writer need not have that vector for longer. So is
+that of the numbers it makes of digit strings, dates and timestamps, until
+it says how long it holds those
+([#749](https://github.com/kevinushey/rws/issues/749)).
 
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
