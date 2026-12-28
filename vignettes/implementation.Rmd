@@ -561,8 +561,13 @@ through what R is about to write for what does run R code: an ALTREP
 vector of a package's class, whose methods R calls; an environment that R
 writes by name, where it warns of a package's and can call the function
 of an active binding to tell a namespace; and a function that is not
-compiled, which R compiles when a package that asks for that is being
+compiled, which R compiles while a package that asks for that is being
 built. It gives up after 65,536 objects. Any of these is a callback.
+
+Nothing tells whether R compiles such functions but
+`compiler::compilePKGS()`, which sets that and returns what it was. The
+writer calls it as a write begins, puts back what it found, and trusts
+the answer until the first callback, as only R code can change it.
 
 A check only reads the flags in which R records an interrupt, whereas
 `R_CheckUserInterrupt()` runs R's event handlers first. Ctrl-C in a

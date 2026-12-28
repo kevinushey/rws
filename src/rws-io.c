@@ -734,6 +734,7 @@ void rws_writer_before_callback(rws_writer* w)
 
   /* a fit's replays were compared with vectors as they were until now */
   w->callbacks++;
+  w->leaves_closures = false;
   hash_fit_sources(w);
 
   hold_in_progress(w);

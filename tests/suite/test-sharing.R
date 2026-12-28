@@ -1646,20 +1646,20 @@ test_that("what R's serialization writes is a callback only where it can run R c
   set.seed(726)
   x <- random_doubles(65536L)
   size <- 8 * 65536
-  constant <- function(value) {
-    compiler::cmpfun(as.function(list(as.call(list(as.name("identity"), value))), envir = baseenv()))
-  }
+  constant <- function(value) compiler::cmpfun(holds_constant(value))
   modes <- c("fast", "balanced", "compact")
 
   # It runs none for a builtin, nor for compiled code whose constants are
-  # values, a function that is compiled, or an environment that it asks
-  # the writer about: most of what a workspace has it write (#726).
+  # values, functions, or environments that it asks the writer about: most
+  # of what a workspace has it write (#726).
   env <- new.env(parent = emptyenv())
+  plain <- as.function(alist(NULL), envir = baseenv())
   quiet <- list(
     base::sum,
     compiler::cmpfun(as.function(c(alist(a = ), quote(a + 1)), envir = baseenv())),
     constant(c(1, 2, 3)),
     constant(compiler::cmpfun(as.function(c(alist(a = ), quote(a)), envir = baseenv()))),
+    constant(plain),
     constant(env),
     constant(globalenv()),
     constant(asNamespace("stats")),
@@ -1672,12 +1672,8 @@ test_that("what R's serialization writes is a callback only where it can run R c
     expect_serialized_as_written(v, mode)
     out <- rws_unserialize(rws_serialize(v, mode))
     # but for the function with 'env', which comes back as another
-    expect_identical(out[-6L], v[-6L])
+    expect_identical(out[-7L], v[-7L])
   }
-
-  # It compiles a function that is not, when a package is being built.
-  for (mode in modes)
-    expect_identical(history_copies(list(x, calls_back()), mode), size)
 
   # It warns of a package's environment, and a calling handler runs then.
   named <- constant(as.environment("package:stats"))
@@ -1692,6 +1688,11 @@ test_that("what R's serialization writes is a callback only where it can run R c
   makeActiveBinding(".__NAMESPACE__.", as.function(alist(NULL), envir = baseenv()), active)
   expect_identical(history_copies(list(x, constant(active)), "fast"), size)
 
+  # Whether it compiles a function that is not is asked as a write begins,
+  # and R code can change the answer: after a callback any such function
+  # is one.
+  expect_identical(history_copies(list(constant(active), x, constant(plain)), "fast"), size)
+
   # It looks for an interrupt, which runs R's event handlers unless the
   # writer holds interrupts.
   flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
@@ -1699,6 +1700,16 @@ test_that("what R's serialization writes is a callback only where it can run R c
   on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
   expect_identical(history_copies(list(x, base::sum), "fast"), size)
   .Call(rws:::r_rws_restore_internals, flags)
+
+  # It compiles a function that is not, while a package that asks for
+  # that is being built. A write leaves that as it finds it.
+  old <- compiler::compilePKGS(TRUE)
+  on.exit(compiler::compilePKGS(old), add = TRUE)
+  for (mode in modes)
+    expect_identical(history_copies(list(x, constant(plain)), mode), size)
+  expect_true(compiler::compilePKGS(FALSE))
+  expect_identical(history_copies(list(x, constant(plain)), "fast"), 0)
+  expect_false(compiler::compilePKGS(FALSE))
 
   # It calls the methods of a package's ALTREP class. Last, as there may
   # be nothing to build that class with.

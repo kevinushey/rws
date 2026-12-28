@@ -214,13 +214,20 @@ load_native_library <- function() {
 # An object whose writing is a callback: a compiled function with one that
 # is not compiled among its constants. R's serialization writes compiled
 # code, and runs the compiler on a function that is not while a package
-# that asks for that is being built, so the writer has to assume that R
-# code runs: see runs_code() in src/rws-write.c. A builtin or a function
-# whose constants are plain values is no callback.
-calls_back <- function() {
-  inner <- as.function(alist(NULL), envir = baseenv())
-  outer <- as.function(list(as.call(list(as.name("identity"), inner))), envir = baseenv())
-  compiler::cmpfun(outer)
+# that asks for that is being built, which this turns on until 'frame'
+# ends: see runs_code() in src/rws-write.c. A builtin or a function whose
+# constants are plain values is no callback, and neither is this once
+# 'frame' has ended.
+calls_back <- function(frame = parent.frame()) {
+  if (!compiler::compilePKGS(TRUE))
+    do.call(on.exit, list(quote(compiler::compilePKGS(FALSE)), TRUE, FALSE), envir = frame)
+
+  compiler::cmpfun(holds_constant(as.function(alist(NULL), envir = baseenv())))
+}
+
+# A function with 'value' among the constants of its compiled code.
+holds_constant <- function(value) {
+  as.function(list(as.call(list(as.name("identity"), value))), envir = baseenv())
 }
 
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of

@@ -5938,6 +5938,7 @@ static bool known_altrep(SEXP x, SEXP* wrapped);
 /* What reads_package_altrep() has left to look at, and has found. */
 typedef struct native_walk {
   int budget;
+  bool leaves_closures; /* the writer's, see leaves_closures() */
 
   /* whether R's serialization can run R code other than a method of a
      package's ALTREP class: see runs_code() */
@@ -6047,9 +6048,7 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
       x = rws_bytecode_constants(x);
       break;
     case CLOSXP:
-      /* R compiles a closure that is not, and so runs the compiler, when
-         it is building a package that asks for that */
-      if (TYPEOF(rws_closure_body(x)) != BCODESXP)
+      if (!walk->leaves_closures && TYPEOF(rws_closure_body(x)) != BCODESXP)
         walk->runs_code = true;
       if (reads_package_altrep(rws_closure_env(x), walk) || reads_package_altrep(rws_closure_formals(x), walk))
         return true;
@@ -6080,6 +6079,56 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
 }
 
 /*
+ * Whether R's serialization leaves a closure that is not compiled as it
+ * is. It compiles one, and so runs the compiler, while a package that asks
+ * for that is being built: compiler::compilePKGS() turns that on, and
+ * nothing tells whether it is on but the call that sets it, which returns
+ * what it was. That call is R code, and so is the one that puts it back.
+ */
+static SEXP eval_in_base(void* data)
+{
+  return Rf_eval(data, R_BaseEnv);
+}
+
+static SEXP no_answer(SEXP condition, void* data)
+{
+  return R_NilValue;
+}
+
+static bool leaves_closures(void)
+{
+  /* Whether R has the function, which is asked with the first call of a
+     process: catching an error that never comes took four times as long
+     as writing a small object. */
+  static enum { UNKNOWN, ABSENT, PRESENT } function = UNKNOWN;
+  if (function == ABSENT)
+    return false;
+
+  SEXP off = PROTECT(Rf_lang2(Rf_install("compilePKGS"), Rf_ScalarLogical(FALSE)));
+  SEXP call = PROTECT(Rf_lang2(Rf_install(".Internal"), off));
+
+  SEXP was;
+  if (function == UNKNOWN) {
+    SEXP errors = PROTECT(Rf_mkString("error"));
+    was = R_tryCatch(eval_in_base, call, errors, no_answer, NULL, NULL, NULL);
+    UNPROTECT(1);
+    function = TYPEOF(was) == LGLSXP && XLENGTH(was) == 1 ? PRESENT : ABSENT;
+  } else {
+    was = Rf_eval(call, R_BaseEnv);
+  }
+
+  /* an R without the function is not known to leave them */
+  bool left = function == PRESENT && LOGICAL(was)[0] == FALSE;
+  if (function == PRESENT && !left) {
+    SETCAR(CDR(off), Rf_ScalarLogical(TRUE));
+    Rf_eval(call, R_BaseEnv);
+  }
+
+  UNPROTECT(2);
+  return left;
+}
+
+/*
  * Whether R's serialization of 'x' can run R code, which makes it a
  * callback: see rws_writer_before_callback(). It runs none for most of what
  * it is given, compiled code above all, and a writer that announced a
@@ -6089,7 +6138,8 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
  * - the methods of an ALTREP class of a package, and anything at all once
  *   the walk has given up;
  * - what env_runs_code() tells of an environment;
- * - the compiler, on a closure that is not compiled;
+ * - the compiler, on a closure that is not compiled, unless
+ *   leaves_closures() found that R leaves those as they are;
  * - a look for an interrupt, which R's serialization takes every so many
  *   objects, unless the writer holds interrupts: R then returns from the
  *   look at once, so the hold has to stay for as long as R writes.
@@ -6100,7 +6150,7 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
  */
 static bool runs_code(rws_writer* w, SEXP x, bool* reads_altrep)
 {
-  native_walk walk = { RWS_NATIVE_WALK, false };
+  native_walk walk = { RWS_NATIVE_WALK, w->leaves_closures, false };
   *reads_altrep = reads_package_altrep(x, &walk);
   return *reads_altrep || walk.runs_code || !w->hold.active;
 }
@@ -6136,7 +6186,7 @@ static void write_native(rws_writer* w, SEXP x)
   } else if (subject != x) {
     /* what R is given to write: a stand-in is in place of what the
        writer writes itself, which is asked about when it is written */
-    native_walk walk = { RWS_NATIVE_WALK, false };
+    native_walk walk = { RWS_NATIVE_WALK, w->leaves_closures, false };
     reads_altrep = reads_package_altrep(subject, &walk);
   }
 
@@ -6995,6 +7045,9 @@ void rws_write_header(rws_writer* w, uint8_t content)
 
   if (compress)
     rws_writer_start_blocks(w);
+
+  /* R code, so before there is anything for it to change */
+  w->leaves_closures = leaves_closures();
 
   /* from here on there is something to borrow, and to hold */
   rws_hold_interrupts(&w->hold);
