@@ -989,18 +989,23 @@ typedef struct rws_measured {
 /* The blocks of the rows of a wide matrix as rws_plan_wide() last measured
    them all, for rws_write_wide() to write rather than make again. A row is
    gathered into a buffer that the next one takes, so its blocks are kept
-   whole: none of their bytes stay in the matrix. */
+   whole: none of their bytes stay in the matrix. The blocks of the matrix's
+   literal are kept meanwhile, and only one of the two is written, so the
+   blocks kept can be those of the last rows alone: see
+   rws_doubt_wide_rows(). */
 typedef struct rws_wide_rows {
   rws_measured row;      /* the blocks of the row being measured */
-  const void* data;      /* the matrix, or NULL if its blocks are not all here */
+  const void* data;      /* the matrix, or NULL if no blocks of it are kept to its end */
   size_t n;
   size_t rows;
+  size_t start;          /* the blocks are of the rows from this byte of them on */
   bool unfiltered;
   rws_features versions;
   uint8_t* bytes;
   size_t size;
   size_t capacity;
   size_t replayed; /* for tests: the bytes of matrices written this way */
+  size_t most;     /* for tests: the most bytes of blocks kept at a time */
 } rws_wide_rows;
 
 /* An object that the writer is in the middle of, or has read and is about
@@ -1389,9 +1394,13 @@ void rws_forget_measured(rws_writer* w);
    rows before it. */
 void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
 size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-/* Write the blocks that were kept, if they are those of every row of this
-   matrix: 'n' is its size in bytes. Returns false if they are not. */
-bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
+/* The rows measured so far, 'done' bytes of them, are not on course to
+   win. */
+void rws_doubt_wide_rows(rws_writer* w, size_t done);
+/* Write the blocks that were kept, if they are those of this matrix after
+   'done' bytes of its rows: 'n' is its size in bytes. Returns false if
+   they are not. */
+bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows, size_t done);
 void rws_forget_wide_rows(rws_writer* w);
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 

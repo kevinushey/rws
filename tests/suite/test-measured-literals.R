@@ -31,6 +31,12 @@ replayed_rows_size <- function(x, compress, limit = 0) {
   replayed[[6L]]
 }
 
+# The most bytes of blocks that were kept at a time for the rows of the
+# wide matrices of 'x'.
+kept_rows_size <- function(x, compress) {
+  .Call(rws:::r_rws_replayed, x, compress, 0)[[7L]]
+}
+
 # A matrix whose rows are each mostly one value, which the columns
 # interleave: the rows win, and are measured to the last to find that out.
 constant_rows <- function(rows, columns) {
@@ -298,4 +304,47 @@ test_that("a wide matrix is written as the blocks that measuring its rows made",
   expect_false(has_feature(rws_serialize(z, "compact"), "wide"))
   expect_identical(replayed_rows_size(z, "compact"), 0)
   expect_identical(replayed_size(z, "compact"), 8 * length(z))
+})
+
+test_that("rows that are behind the literal they have to beat keep few of their blocks", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  columns <- 16384L
+  # what a writer keeps between vectors, and the block that a row is here
+  few <- 4 * 2^20
+  row <- 8 * columns
+
+  # Rows with nothing to tell them apart take what the literal does, or a
+  # little more. Their blocks would be kept to the last row, beside those
+  # of the literal, which alone is written.
+  noise <- matrix(rnorm(48L * columns), 48L)
+  bytes <- rws_serialize(noise, "compact")
+  expect_false(has_feature(bytes, "wide"))
+  expect_gt(length(bytes), few + row)
+  expect_identical(replayed_rows_size(noise, "compact"), 0)
+  expect_identical(replayed_size(noise, "compact"), 8 * length(noise))
+  expect_gt(kept_rows_size(noise, "compact"), few)
+  expect_lte(kept_rows_size(noise, "compact"), few + row)
+
+  # Rows that win after such a start are written as the same bytes. The
+  # blocks kept start over after the rows that were behind, which are made
+  # again, and those of the rows after them are written as they are.
+  late <- rbind(noise[1:40, ], constant_rows(100L, columns))
+  expect_true(has_feature(rws_serialize(late, "compact"), "wide"))
+  replayed <- replayed_rows_size(late, "compact")
+  expect_lte(100 * row, replayed)
+  expect_lt(replayed, 8 * length(late) - few)
+  expect_lte(kept_rows_size(late, "compact"), few + row)
+
+  # The other way around they are ahead all along, and so are rows that
+  # are alike and win: every block is kept and written, however many.
+  early <- rbind(constant_rows(100L, columns), noise[1:40, ])
+  alike <- matrix(rnorm(1024L), 1024L, 1024L)
+  other <- sample.int(length(alike), 0.6 * length(alike))
+  alike[other] <- alike[other] + rexp(length(other))
+  for (x in list(early, alike)) {
+    expect_true(has_feature(rws_serialize(x, "compact"), "wide"))
+    expect_identical(replayed_rows_size(x, "compact"), 8 * length(x))
+    expect_gt(kept_rows_size(x, "compact"), few + row)
+  }
 })
