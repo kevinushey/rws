@@ -1023,11 +1023,13 @@ static SEXP r_rws_shuffle(SEXP bytes, SEXP source_offset, SEXP dest_offset, SEXP
   return result;
 }
 
-/* How the library packs the integers of 'x', which it has to be able to. */
+/* How the library packs the integers of 'x', which it has to be able to.
+   It packs a block at a time, and does not check that the size of more
+   fits in a size_t. */
 static rws_packing integer_packing(SEXP x)
 {
-  if (TYPEOF(x) != INTSXP)
-    Rf_error("'x' must be an integer vector");
+  if (TYPEOF(x) != INTSXP || (size_t) XLENGTH(x) > RWS_BLOCK_SIZE / 4)
+    Rf_error("'x' must be an integer vector of at most a block");
 
   rws_packing packing;
   if (!rws_pack_plan(INTEGER(x), 4 * (size_t) XLENGTH(x), 4, &packing, NULL))

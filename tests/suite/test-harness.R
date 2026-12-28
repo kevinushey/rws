@@ -104,6 +104,10 @@ test_that("the package's routines for tests check what they are given", {
     expect_error(.Call(rws:::r_rws_replayed, 1, TRUE, value), "'limit' must be a count")
     expect_error(.Call(rws:::r_rws_match_after, block, value), "'count' must be a count")
   }
+  for (value in list(1, NULL, integer(2^16 + 1))) {
+    expect_error(.Call(rws:::r_rws_pack, value, 0L), "'x' must be an integer vector of at most a block")
+    expect_error(.Call(rws:::r_rws_unpack, raw(), value, 0L), "'x' must be an integer vector of at most a block")
+  }
   for (value in c(0L, 5L, NA))
     expect_error(.Call(rws:::r_rws_logarithms, 1, value), "'function' must be from 1 to 4")
   # which would not have ended
