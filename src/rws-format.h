@@ -89,6 +89,24 @@
  * filter does not: the run goes on after it, without it. The prefix
  * length counts towards the stored size when comparing encodings. A
  * block decodes to at most RWS_BLOCK_SIZE bytes.
+ * RWS_CODEC_MODEL stores what the byte coder of rws-bytecoder.h makes of
+ * the block, with a stored size like RWS_CODEC_ZSTD. Its model has taken in
+ * every earlier block of this codec, of RWS_CODEC_LEARNED and of
+ * RWS_CODEC_LEARNED_BLOCK. The first of those stores a block as it is,
+ * without a stored size, for the model to take in as well. The second has
+ * no stored size and no bytes of its own: one block follows its header,
+ * of the same decoded size, without a filter and of none of these three
+ * codecs, and what that decodes to is the block, which the model takes in
+ * as well. None of the three has a filter. Blocks of RWS_CODEC_MODEL and
+ * RWS_CODEC_LEARNED count as unfiltered blocks for the run that a prefix
+ * is taken from, and so does the block that follows the header of one of
+ * RWS_CODEC_LEARNED_BLOCK.
+ * On any of those three codecs the method byte may also name histories
+ * to add to the byte model before this block. Each may be used once,
+ * in the order linear models, graphics, ggplot, plot structure when
+ * several are used together. The first three supply matches only. The
+ * last trains the model as if the bytes had come from a LEARNED block.
+ * They are fixed bytes of the format, never objects to deserialize.
  * The payload of a vector starts a block of its own
  * unless it is small, so a reader can decode most of it straight into the
  * vector.
@@ -282,6 +300,15 @@ typedef struct rws_header {
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 /* Double columns replayed from earlier columns and named coefficients. */
 #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
+/* The columns of a table coded together: RWS_TABLE_MARKER. Also the
+   selection of a row map coded from what the reader knows of each row of
+   the source: see rws-rows.c. */
+#define RWS_VERSION_TABLES RWS_FEATURE(62)
+/* Blocks coded by a model that lasts from one to the next:
+   RWS_CODEC_MODEL, RWS_CODEC_LEARNED and RWS_CODEC_LEARNED_BLOCK. Also
+   derived blocks that are a header alone, for want of a bit of their
+   own: one whose key gives every element. */
+#define RWS_VERSION_BYTE_MODEL RWS_FEATURE(63)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -300,7 +327,8 @@ typedef struct rws_header {
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
+  RWS_VERSION_TABLES | RWS_VERSION_BYTE_MODEL \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -331,7 +359,15 @@ typedef struct rws_header {
 #define RWS_CODEC_RECORDS 4
 #define RWS_CODEC_STRING_PLANES 5
 #define RWS_CODEC_HEX 6
+#define RWS_CODEC_MODEL 7
+#define RWS_CODEC_LEARNED 8
+#define RWS_CODEC_LEARNED_BLOCK 9
 #define RWS_CODEC_MASK 0x0f
+#define RWS_MODEL_LINEAR 0x10
+#define RWS_MODEL_PLOT_STRUCTURE 0x20
+#define RWS_MODEL_GRAPHICS 0x40
+#define RWS_MODEL_GGPLOT 0x80
+#define RWS_MODEL_HISTORIES (RWS_MODEL_LINEAR | RWS_MODEL_PLOT_STRUCTURE | RWS_MODEL_GRAPHICS | RWS_MODEL_GGPLOT)
 
 #define RWS_FILTER_NONE 0
 #define RWS_FILTER_SHUFFLE4 1 /* bytes of 4-byte elements, shuffled */
@@ -592,6 +628,47 @@ enum {
    their double coefficients and the XXH64 of the resulting column. */
 #define RWS_PREDICTION_MARKER (UINT64_MAX - 20)
 
+/*
+ * Ahead of the length of an RWS_LIST, or of what comes in its place: the
+ * number of rows, from RWS_TABLE_MIN_ROWS to RWS_TABLE_MAX_ROWS, the number
+ * of coded columns, from 1 to RWS_TABLE_MAX_COLUMNS, for each of them the
+ * number of its labels and a byte of RWS_TABLE_*, and the size of the
+ * coded bytes, which follow and are what rws-tablecodec.h makes of the
+ * columns. The rows times the columns are no more than
+ * RWS_TABLE_MAX_CELLS, and eight bytes for each no more than
+ * RWS_MAX_EXPANSION times the coded bytes.
+ *
+ * A coded column holds whole numbers, with one value for a missing
+ * element. With labels, of which it has no more than RWS_TABLE_MAX_LABELS,
+ * each number is a code from zero to one less than their count.
+ *
+ * In place of the length of an RWS_LGL, RWS_INT or RWS_REAL that is an
+ * element of that list, followed by the position of a coded column: the
+ * vector has the numbers of that column, and one more than each with
+ * RWS_TABLE_ONE_BASED. A missing element is NA. The numbers are within
+ * what an integer holds, or within RWS_WHOLE_LIMIT either side of zero
+ * for a double. The vector enters the histories as a literal does, but
+ * for those of missing masks, which it leaves alone.
+ *
+ * In place of the length of an RWS_STR that is an element of that list,
+ * followed by the position of a coded column that has RWS_TABLE_STRINGS:
+ * the strings that its labels are, in the order of their codes, each as
+ * an element of a character vector is written. None is NA. A missing
+ * element is NA. The vector enters the histories as the indices of a
+ * dictionary do: the index of an element is the number of different
+ * strings ahead of where its own first occurs, NA counting as one.
+ *
+ * A column is taken at most once, and one that is not taken is ignored.
+ */
+#define RWS_TABLE_MARKER (UINT64_MAX - 21)
+#define RWS_TABLE_ONE_BASED 0x01
+#define RWS_TABLE_STRINGS 0x02
+#define RWS_TABLE_MIN_ROWS 4096
+#define RWS_TABLE_MAX_ROWS (1u << 24)
+#define RWS_TABLE_MAX_COLUMNS 256
+#define RWS_TABLE_MAX_CELLS (1u << 26)
+#define RWS_TABLE_MAX_LABELS (1u << 20)
+
 /* In place of a STR length, a byte with the least number of digits (1 to
    RWS_DIGITS_MAX) and perhaps RWS_DIGITS_REPEAT, a byte each for the sizes
    of a prefix and a suffix, their ASCII bytes, and an unshared INT or REAL
@@ -836,6 +913,10 @@ enum {
    lines from. */
 #define RWS_SELECTION_MAX_LINES 524288
 
+/* The selections that a later one of the rows of as long a source is
+   coded from: those of the row maps written last. */
+#define RWS_ROW_SELECTIONS 4
+
 /* Columns written through a row map have their own history, evicted
    oldest first, so they never push a row map's source out of the other. */
 #define RWS_MAPPED_KEYS 32
@@ -934,6 +1015,7 @@ typedef struct rws_block {
   size_t stored_size;
   unsigned codec;
   unsigned filter;
+  unsigned histories;
   rws_packing packing;
 } rws_block;
 

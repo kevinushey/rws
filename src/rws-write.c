@@ -698,6 +698,7 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
   case RWS_LAYOUT_REFERENCE:
   case RWS_LAYOUT_TRANSPOSE:
   case RWS_LAYOUT_ROW_MAP:
+  case RWS_LAYOUT_TABLE:
     rws_error("rws: internal error: unexpected reference in a literal");
   }
   rws_forget_measured(w);
@@ -1062,7 +1063,17 @@ static bool write_atomic(
       rws_glm* glm = w->glm;
       if (glm != NULL && glm->writing == x && kind == RWS_REAL && glm_unchanged(w, glm))
         vector.glm = glm;
-      write_literal(w, &vector, column, selects, tables);
+      /* A column that was coded with the others of its table names its
+         place among them, and is a literal in every other way. */
+      unsigned coded;
+      if (elements == x && vector.fit == NULL && vector.glm == NULL && tables == R_NilValue &&
+          rws_take_planned_column(w, x, size, &coded) != NULL) {
+        rws_put_varint(w, RWS_TABLE_MARKER);
+        rws_put_varint(w, coded);
+        rws_writer_progress(w, size);
+      } else {
+        write_literal(w, &vector, column, selects, tables);
+      }
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
         w->histories.derived->keys[0].name = name;
@@ -2723,6 +2734,26 @@ static bool write_string_rows(rws_writer* w, const SEXP* strings, R_xlen_t n, ui
   return use;
 }
 
+/* A column that was coded with the others of its table, as the place of
+   its codes among them and the strings that the codes stand for. */
+static bool write_table_strings(rws_writer* w, SEXP x, SEXP elements, R_xlen_t n, uint8_t tag)
+{
+  unsigned coded;
+  rws_planned_column* column = elements == x
+    ? rws_take_planned_column(w, x, (size_t) n * sizeof(SEXP), &coded) : NULL;
+  if (column == NULL)
+    return false;
+
+  rws_put_u8(w, tag);
+  rws_put_varint(w, RWS_TABLE_MARKER);
+  rws_put_varint(w, coded);
+  for (uint64_t j = 0; j < column->labels; j++)
+    write_string(w, column->strings[j]);
+  rws_remember_table_strings(w, STRING_PTR_RO(x), (size_t) n);
+  rws_writer_progress(w, (size_t) n * sizeof(SEXP));
+  return true;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, uintptr_t name, bool column)
 {
@@ -2737,7 +2768,8 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
     note_fit_source(w, x, strings, (size_t) n * sizeof(SEXP));
   rws_category(w, RWS_STAT_character);
   if (!w->blocks || !write_string_rows(w, strings, n, tag, name)) {
-    if (!w->blocks || (!write_digits(w, strings, n, tag, pin, column) && !write_dictionary(w, strings, n, tag, column) &&
+    if (!w->blocks || (!write_table_strings(w, x, elements, n, tag) &&
+                       !write_digits(w, strings, n, tag, pin, column) && !write_dictionary(w, strings, n, tag, column) &&
                        !write_dates(w, strings, n, tag, pin) &&
                        !write_chunks(w, strings, n, tag) && !write_timestamps(w, strings, n, tag, pin)))
       write_strings(w, strings, n, tag);
@@ -2959,10 +2991,11 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
 
 static uint8_t vector_kind(SEXPTYPE type);
 
-/* Only check the column that a move aims to compress, after its cheap
-   screen. A reference to the object, its backing data or an equal
-   payload needs no predictor. Other columns may still benefit. */
-bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
+/* Whether the writer has the object 'x' or its backing data already,
+   among what it wrote or in the 'prefix' elements of 'items' before it.
+   Such a column goes out as the name of that object, and no history
+   hears of it. */
+bool rws_column_is_shared(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
 {
   uint32_t id;
   if (rws_table_get(&w->table, x, &id) ||
@@ -2979,6 +3012,16 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   for (unsigned j = 0; j < prefix; j++)
     if (rws_plain_elements(w, items[j]) == elements)
       return true;
+  return false;
+}
+
+/* Only check the column that a move aims to compress, after its cheap
+   screen. A reference to the object, its backing data or an equal
+   payload needs no predictor. Other columns may still benefit. */
+bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x)
+{
+  if (rws_column_is_shared(w, items, prefix, x))
+    return true;
 
   const rws_payloads* cache = &w->histories.payloads;
   if (!cache->count || TYPEOF(x) == STRSXP)
@@ -2986,7 +3029,8 @@ bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, 
   uint8_t kind = vector_kind(TYPEOF(x));
   size_t size = (size_t) XLENGTH(x) * payload_width(kind);
   uint64_t hash;
-  return rws_tracks_payload(cache, size) && find_payload(cache, kind, DATAPTR_RO(elements), size, &hash) >= 0;
+  const void* data = DATAPTR_RO(rws_plain_elements(w, x));
+  return rws_tracks_payload(cache, size) && find_payload(cache, kind, data, size, &hash) >= 0;
 }
 
 /* ---- fits ---- */
@@ -3547,6 +3591,105 @@ static size_t size_after(rws_writer* w, const double* eta, const double* weights
   w->histories = w->aside;
   memset(&w->aside, 0, sizeof(w->aside));
   return size;
+}
+
+/* What a column takes as a literal, going by the histories as they are.
+   'follows' says that they are ones put aside for a trial, in which the
+   columns after this one find the mask that it would leave. */
+static size_t literal_cost(rws_writer* w, const rws_literal* l, bool follows)
+{
+  atomic_vector v = { l->data, l->n, l->n * l->width, l->width, l->kind, 0, NULL, false, NULL };
+  literal_plan plan;
+  size_t size;
+  begin_literal(w, l->kind, l->n);
+  rws_layout layout = plan_literal(w, &v, true, false, &plan, &size);
+  if (size == 0)
+    size = rws_payload_cost(w, v.data, v.size, v.width, SIZE_MAX);
+  /* the bytes, where the plan's size is what it had to come under */
+  if (layout == RWS_LAYOUT_CONTEXT)
+    size -= rws_planned_context_margin(w);
+  /* a mask won against that size: the column takes what the mask does */
+  if (layout == RWS_LAYOUT_MASK)
+    size = rws_planned_mask_cost(w);
+  if (follows && (layout == RWS_LAYOUT_LITERAL || layout == RWS_LAYOUT_CONTEXT))
+    rws_keep_planned_mask(w);
+  rws_forget_measured(w);
+  memset(&w->prediction, 0, sizeof(w->prediction));
+  return size;
+}
+
+/*
+ * What each of 'count' columns of a table takes as a literal, in 'sizes':
+ * an estimate of what the table takes if its columns go out one by one,
+ * for rws_plan_table() to compare with what they take coded together. A
+ * column that is not 'counted' is one that goes out either way, and is
+ * here for the others to follow from.
+ *
+ * A column is measured twice, and takes the smaller. Once after the
+ * columns before it and nothing else: like size_after(), this puts the
+ * histories aside, since none of the columns has gone out yet. And once
+ * by the histories as they are, which have what went out before the
+ * table: the table that this one copies or was cut from. A writer has
+ * both to go by at once, and can change the order of the columns, so the
+ * estimate still comes out somewhat high.
+ */
+void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count, size_t* sizes)
+{
+  rws_prediction saved = rws_suspend_prediction(w);
+  for (unsigned i = 0; i < count; i++) {
+    sizes[i] = SIZE_MAX;
+    if (literals[i].counted && !literals[i].indices)
+      sizes[i] = literal_cost(w, &literals[i], false);
+  }
+
+  w->aside = w->histories;
+  w->histories = (rws_histories) {
+    .borrow = w->aside.borrow,
+    .payloads.enabled = w->aside.payloads.enabled,
+    .payloads.sampled = w->aside.payloads.sampled,
+    .lookup.sampled = w->aside.lookup.sampled,
+    .context_keys = w->aside.context_keys,
+    .predict = w->aside.predict,
+    .transform = w->aside.transform,
+    .derive = w->aside.derive,
+    .long_keys = w->aside.long_keys
+  };
+
+  for (unsigned i = 0; i < count; i++) {
+    const rws_literal* l = &literals[i];
+    if (l->counted) {
+      size_t size = literal_cost(w, l, true);
+      if (size < sizes[i])
+        sizes[i] = size;
+    } else {
+      sizes[i] = 0;
+    }
+
+    /* As the writer does after each. The indices of a dictionary are no
+       column that a later one is derived from, and neither is a vector
+       with the bytes of an earlier one, of this table or from before it,
+       which goes out as a reference to that one: they take no place
+       among the columns that are. */
+    size_t bytes = l->n * l->width;
+    uint64_t hash = 0;
+    bool repeats = !l->indices && rws_tracks_payload(&w->histories.payloads, bytes) &&
+      (find_payload(&w->histories.payloads, l->kind, l->data, bytes, &hash) >= 0 ||
+       find_payload(&w->aside.payloads, l->kind, l->data, bytes, &hash) >= 0);
+    if (l->indices) {
+      rws_remember_dictionary_indices(&w->histories, l->data, l->n, 0, l->n);
+    } else if (repeats) {
+      rws_remember_reference(&w->histories, l->kind, l->data, bytes);
+      rws_remember_context(&w->histories, l->kind, l->data, l->n, false);
+    } else {
+      rws_remember_literal(&w->histories, l->kind, l->data, bytes, hash, 0, NULL);
+      rws_remember_context(&w->histories, l->kind, l->data, l->n, false);
+    }
+  }
+  w->prediction = saved;
+
+  rws_free_histories(&w->histories);
+  w->histories = w->aside;
+  memset(&w->aside, 0, sizeof(w->aside));
 }
 
 /* Whether 'qr' is the matrix of the fit being written, and what a replay of
@@ -4204,6 +4347,12 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     rws_plan_rows(w, names, items, (size_t) n);
   }
   bool table = w->policy.try_contexts && n >= 2 && is_table(owner);
+  /* A table that selects rows of an earlier one has its columns from
+     there, and they are no literals. */
+  rws_table_plan* coded = NULL;
+  if (w->policy.try_tables != RWS_SKIP && elements == x && !ALTREP(x) && (tag & RWS_KIND_MASK) == RWS_LIST &&
+      is_table(owner) && (!w->histories.derived || !w->histories.derived->map.rows))
+    coded = rws_plan_table(w, items, n);
   rws_column_order order = { 0 };
   /* The reader takes an order only for a list with attributes of its own. */
   if (table && (tag & RWS_FLAG_ATTR) && w->policy.try_column_order && elements == x &&
@@ -4249,6 +4398,9 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   rws_model* framing = w->model != NULL && w->model->sending && w->model->frame == x && elements == x &&
     w->filling == w->model->filling ? w->model : NULL;
 
+  if (coded != NULL)
+    rws_write_table(w, coded);
+
   if (order.places != NULL) {
     w->versions |= RWS_VERSION_QR_LOOKUPS;
     rws_put_varint(w, RWS_LIST_ORDER_MARKER);
@@ -4278,6 +4430,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   w->filling = &filling;
   if (modelled)
     model.filling = &filling;
+  if (coded != NULL)
+    coded->filling = &filling;
   for (R_xlen_t pos = 0; pos < n; pos++) {
     R_xlen_t i = rws_column_at(order, pos);
     if (pos + RWS_PREFETCH_AHEAD < n) {
@@ -4334,6 +4488,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
+  if (coded != NULL)
+    rws_end_table_plan(w, coded);
   if (fitted) {
     w->fit = fit.outer;
     w->n_fit_scalars = fit.scalars;

@@ -1153,3 +1153,175 @@ test_that("a replayed matrix requires exact arithmetic", {
   expect_false(has_replay(rws_serialize(m, "compact")))
   expect_true(same_bits(rws_unserialize(rws_serialize(m, "compact")), m))
 })
+
+# ---- experimental mode: the first rows and the scalars left to a reader ----
+
+# The reflection that the first of two columns of five rows leaves, 'x'
+# being the model matrix.
+tops_reflection <- function(x, diagonal) {
+  c(1 + x[1L, 1L] * (1 / -diagonal[1L]), x[-1L, 1L] * (1 / -diagonal[1L]))
+}
+
+# The scalar of its step on the second column, from the dot product: of
+# products that are rounded before they are added, unless 'fused'.
+tops_scalar <- function(x, diagonal, fused = FALSE) {
+  reflection <- tops_reflection(x, diagonal)
+  sum <- 0
+  for (i in 1:5)
+    sum <- if (fused) fused_fma(reflection[i], x[i, 2L], sum) else sum + reflection[i] * x[i, 2L]
+  -sum / reflection[1L]
+}
+
+# What a reader makes of the two columns where they bring their own first
+# rows, with steps rounded twice unless 'fused'. The scalar is from the
+# dot product unless it is given.
+tops_result <- function(x, diagonal, scalar = tops_scalar(x, diagonal, fused), fused = FALSE) {
+  reflection <- tops_reflection(x, diagonal)
+  second <- if (fused) fused_fma(rep(scalar, 5L), reflection, x[, 2L]) else x[, 2L] + scalar * reflection
+  c(diagonal[1L], reflection[-1L], second[1L], diagonal[2L], second[3:5] * (1 / -diagonal[2L]))
+}
+
+# The stream of such a matrix: for each column what follows its marker.
+# With 'raw', the five rows of the first column as they are in the QR
+# matrix, that column is not replayed: its rows below the first two are
+# there, and then those two.
+qr_tops_stream <- function(x, markers, after, result, flags = 0x10, byte_model = TRUE, raw = NULL) {
+  header <- file_header(rws_serialize(1L, TRUE))
+  header <- set_features(header, "qr")
+  header <- set_features(header, "byte_model", value = byte_model)
+  doubles <- function(x) writeBin(as.double(x), raw())
+  first <- if (is.null(raw))
+    c(doubles(x[, 1L]), as.raw(markers[1L]), doubles(after[[1L]]), as.raw(0))
+  else
+    c(doubles(raw[3:5]), doubles(raw[1:2]))
+  data <- c(
+    as.raw(13), as.raw(c(245, rep(255, 8), 1)), varints(c(5, 2)), as.raw(c(flags, is.null(raw), 1)),
+    first,
+    doubles(x[, 2L]), as.raw(markers[2L]), doubles(after[[2L]]), as.raw(0),
+    .Call(rws:::r_rws_qr_hash, result), as.raw(31)
+  )
+
+  with_digest(c(header, varints(length(data)), as.raw(0), data))
+}
+
+test_that("a reader works out the first rows of a column, and its scalars, where the stream says so", {
+  skip_if_not(replays_qr())
+  x <- cbind(c(3, 4, 12, 0.5, -7), c(0.1, 2, -3.5, 11, 0.7))
+  diagonal <- c(-14.75, 9.125)
+  scalar <- -0.3 - 2^-40
+
+  # only the diagonal, with the scalar given and then computed
+  result <- tops_result(x, diagonal, scalar)
+  stream <- qr_tops_stream(x, c(1, 1), list(diagonal[1L], c(diagonal[2L], scalar)), result)
+  expect_true(same_bits(rws_unserialize(stream), result))
+  result <- tops_result(x, diagonal)
+  stream <- qr_tops_stream(x, c(1, 2), list(diagonal[1L], diagonal[2L]), result)
+  expect_true(same_bits(rws_unserialize(stream), result))
+  expect_false(same_bits(result, tops_result(x, diagonal, scalar)))
+
+  # first rows that are given, which those of a later column then are too
+  tops <- list(c(-14.75, 0.25), c(6, 9.125))
+  below <- x[3:5, 1L] * (1 / 14.75)
+  result <- c(tops[[1L]], below, tops[[2L]], (x[3:5, 2L] + scalar * below) * (1 / -9.125))
+  stream <- qr_tops_stream(x, c(0, 0), list(tops[[1L]], c(tops[[2L]], scalar)), result)
+  expect_true(same_bits(rws_unserialize(stream), result))
+  for (marker in 1:2) {
+    after <- list(tops[[1L]], c(diagonal[2L], if (marker == 1) scalar))
+    expect_error(rws_unserialize(qr_tops_stream(x, c(0, marker), after, result)), "invalid QR matrix column")
+  }
+
+  # a first column that is not replayed has its first rows with it, and
+  # the one after it has to bring its own
+  whole <- c(-14.75, 0.25, 0.8, -0.2, 0.3)
+  result <- c(whole, tops[[2L]], (x[3:5, 2L] + scalar * whole[3:5]) * (1 / -9.125))
+  stream <- qr_tops_stream(x, c(NA, 0), list(NULL, c(tops[[2L]], scalar)), result, raw = whole)
+  expect_true(same_bits(rws_unserialize(stream), result))
+  for (marker in 1:2) {
+    after <- list(NULL, c(diagonal[2L], if (marker == 1) scalar))
+    stream <- qr_tops_stream(x, c(NA, marker), after, result, raw = whole)
+    expect_error(rws_unserialize(stream), "invalid QR matrix column")
+  }
+
+  # a marker that there is none of, a file that does not say it has
+  # them, and scales, which leave the first rows unknown
+  result <- tops_result(x, diagonal)
+  after <- list(diagonal[1L], diagonal[2L])
+  expect_error(rws_unserialize(qr_tops_stream(x, c(1, 3), after, result)), "invalid QR matrix column")
+  expect_error(
+    rws_unserialize(qr_tops_stream(x, c(1, 2), after, result, byte_model = FALSE)),
+    "invalid QR matrix flags"
+  )
+  expect_error(rws_unserialize(qr_tops_stream(x, c(1, 2), after, result, flags = 0x12)), "invalid QR matrix flags")
+
+  # what the steps do not restore is refused
+  wrong <- replace(result, 6L, result[6L] + 2^-40)
+  expect_error(rws_unserialize(qr_tops_stream(x, c(1, 2), after, wrong)), "not restored as it was saved")
+})
+
+test_that("a reader takes the scalars of fused steps from a fused dot product", {
+  skip_if_not(replays_qr())
+  # a second column whose products with the reflection are not exact
+  x <- cbind(c(3, 4, 12, 0.5, -7), c(0.1, 0.2, -3.3, 11.7, 0.7))
+  diagonal <- c(-14.75, 9.125)
+  after <- list(diagonal[1L], diagonal[2L])
+
+  # with the instruction of this processor, if it has one, and without
+  for (soft in c(FALSE, TRUE)) {
+    if (soft)
+      scope_fused_steps("without_fma")
+    result <- tops_result(x, diagonal, fused = TRUE)
+    stream <- qr_tops_stream(x, c(1, 2), after, result, flags = 0x11)
+    expect_true(same_bits(rws_unserialize(stream), result))
+
+    # a sum of rounded products is another scalar, and makes other rows
+    separate <- tops_result(x, diagonal, tops_scalar(x, diagonal), fused = TRUE)
+    expect_false(same_bits(result, separate))
+    stream <- qr_tops_stream(x, c(1, 2), after, separate, flags = 0x11)
+    expect_error(rws_unserialize(stream), "not restored as it was saved")
+  }
+})
+
+test_that("experimental mode leaves the first rows and the scalars of a replayed matrix to the reader", {
+  skip_if_not(replays_qr())
+  scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL", "RWS_UNCOMPILED"), RWS_TABLES = "0")
+  set.seed(709)
+  n <- 6000L
+  d <- data.frame(
+    group = factor(sample(letters[1:5], n, TRUE)),
+    count = sample.int(40L, n, TRUE),
+    price = round(runif(n, 1, 90), 2),
+    weight = sample(c(0.5, 1, 2, 3.25), n, TRUE)
+  )
+  d$twice <- 2 * d$count
+  d$y <- 2 + d$count / 7 + d$price * 0.3 + rnorm(n)
+  d$late <- as.integer(d$y + rnorm(n) > 20)
+
+  # a matrix of p columns says p diagonals in place of p * p elements, and
+  # where the BLAS is R's own, none of its p * (p - 1) / 2 scalars
+  for (formula in list(y ~ group + count + price, y ~ 0 + count + price + group, y ~ group * count + price)) {
+    qr <- lm(formula, d)$qr
+    p <- ncol(qr$qr)
+    bytes <- rws_serialize(qr, "experimental")
+    expect_true(same_bits(rws_unserialize(bytes), qr))
+    saved <- length(rws_serialize(qr, "compact")) - length(bytes)
+    if (own_blas())
+      expect_gt(saved, 8 * (p * (p - 1) + p * (p - 1) / 2) * 0.9)
+  }
+
+  # matrices that say their first rows: with scales, of less than full
+  # rank, and of a column that is no model matrix's
+  odd <- qr(cbind(1, d$count, d$price, rnorm(n)))
+  fits <- list(
+    lm(y ~ group + count + price, d, weights = weight)$qr,
+    glm(late ~ group + count + price, binomial, d)$qr,
+    lm(y ~ count + twice + price + group, d)$qr,
+    odd
+  )
+  for (qr in fits)
+    expect_true(same_bits(rws_unserialize(rws_serialize(qr, "experimental")), qr))
+
+  # under another BLAS the first rows still follow from the scalars
+  moved <- lm(y ~ group + count + price, d)$qr
+  moved$qr <- off_above(moved$qr)
+  expect_true(same_bits(rws_unserialize(rws_serialize(moved, "experimental")), moved))
+})

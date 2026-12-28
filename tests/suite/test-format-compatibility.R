@@ -35,6 +35,18 @@ test_that("version 1 fixtures match their manifest and cover all features", {
     i <- seq_along(bits)
     covered[i] <- covered[i] | bits
   }
+  # Experimental mode is an experiment, and what its coders write is not yet
+  # something a later reader has to read: these features get their
+  # examples here when their bytes are settled. Until then the table in
+  # fixtures/experimental says when the table coder's bytes change. See
+  # test-experimental.R and test-tablecodec.R.
+  pending <- c("tables", "byte_model")
+  for (bit in feature_bits[pending]) {
+    at <- bit %/% 8L + 1L
+    mask <- as.raw(2^(bit %% 8L))
+    expect_identical(covered[at] & mask, as.raw(0))
+    covered[at] <- covered[at] | mask
+  }
   expect_identical(covered, known)
   # a new feature takes the next bit, so that none are skipped
   expect_identical(sort(unname(feature_bits)), seq_along(feature_bits) - 1L)

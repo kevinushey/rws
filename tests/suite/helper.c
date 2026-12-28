@@ -242,7 +242,16 @@ static SEXP replacing_when_written_serialized_state(SEXP x)
   if (TYPEOF(list) != VECSXP || at < 1 || at > XLENGTH(list))
     Rf_error("'at' must be a position in the list");
 
-  SET_VECTOR_ELT(list, at - 1, VECTOR_ELT(to, 1));
+  /* A function is called for the element once the old one is gone, so
+     that what it allocates can be where that one was. */
+  SEXP value = VECTOR_ELT(to, 1);
+  if (TYPEOF(value) == CLOSXP) {
+    SET_VECTOR_ELT(list, at - 1, R_NilValue);
+    SEXP call = PROTECT(Rf_lang1(value));
+    value = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(1);
+  }
+  SET_VECTOR_ELT(list, at - 1, value);
 
   return Rf_ScalarInteger(0);
 }
@@ -270,6 +279,13 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
   return x;
 }
 
+/* The Length method of a vector that counts its calls. */
+static R_xlen_t counting_length(SEXP x)
+{
+  INTEGER(R_altrep_data2(x))[0]++;
+  return XLENGTH(R_altrep_data1(x));
+}
+
 /*
  * An ALTREP list of the elements of another, which counts the calls of its
  * Length method: what a save runs of a package's code when it asks such a
@@ -277,12 +293,6 @@ static SEXP replacing_when_written(SEXP list, SEXP at, SEXP value)
  */
 #if R_VERSION >= R_Version(4, 3, 0)
 static R_altrep_class_t counting_list_class;
-
-static R_xlen_t counting_list_length(SEXP x)
-{
-  INTEGER(R_altrep_data2(x))[0]++;
-  return XLENGTH(R_altrep_data1(x));
-}
 
 static SEXP counting_list_elt(SEXP x, R_xlen_t i)
 {
@@ -293,7 +303,7 @@ static void init_counting_list_class(DllInfo* dll)
 {
   counting_list_class = R_make_altlist_class("counting_list", CLASS_PACKAGE, dll);
 
-  R_set_altrep_Length_method(counting_list_class, counting_list_length);
+  R_set_altrep_Length_method(counting_list_class, counting_length);
   R_set_altlist_Elt_method(counting_list_class, counting_list_elt);
 }
 #endif
@@ -314,6 +324,50 @@ static SEXP counting_list(SEXP list, SEXP class)
 #else
   return R_NilValue;
 #endif
+}
+
+/*
+ * An ALTREP character vector of the strings of another, which counts the
+ * calls of its Length method as counting_list does. It has no state of its
+ * own, so it is written as the strings.
+ */
+static R_altrep_class_t counting_strings_class;
+
+static SEXP counting_strings_elt(SEXP x, R_xlen_t i)
+{
+  return STRING_ELT(R_altrep_data1(x), i);
+}
+
+static void* counting_strings_dataptr(SEXP x, Rboolean writeable)
+{
+  return (void*) DATAPTR_RO(R_altrep_data1(x));
+}
+
+static const void* counting_strings_dataptr_or_null(SEXP x)
+{
+  return DATAPTR_RO(R_altrep_data1(x));
+}
+
+static void init_counting_strings_class(DllInfo* dll)
+{
+  counting_strings_class = R_make_altstring_class("counting_strings", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Length_method(counting_strings_class, counting_length);
+  R_set_altstring_Elt_method(counting_strings_class, counting_strings_elt);
+  R_set_altvec_Dataptr_method(counting_strings_class, counting_strings_dataptr);
+  R_set_altvec_Dataptr_or_null_method(counting_strings_class, counting_strings_dataptr_or_null);
+}
+
+static SEXP counting_strings(SEXP strings)
+{
+  if (TYPEOF(strings) != STRSXP)
+    Rf_error("'strings' must be a character vector");
+
+  SEXP calls = PROTECT(Rf_ScalarInteger(0));
+  SEXP x = R_new_altrep(counting_strings_class, strings, calls);
+  UNPROTECT(1);
+
+  return x;
 }
 
 /*
@@ -584,6 +638,7 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
   { "counting_list", (DL_FUNC) &counting_list, 2 },
+  { "counting_strings", (DL_FUNC) &counting_strings, 1 },
   { "formatted_state", (DL_FUNC) &formatted_state, 3 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
@@ -618,6 +673,7 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_changing_when_written_class(dll);
   init_replacing_when_written_class(dll);
   init_formatted_state_class(dll);
+  init_counting_strings_class(dll);
 #if R_VERSION >= R_Version(4, 3, 0)
   init_counting_list_class(dll);
 #endif

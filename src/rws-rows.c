@@ -7,8 +7,52 @@
    selection bitmap or a packed column of zero-based source row numbers.
    Later vectors can use that map with any key of the same length, and
    character vectors with any earlier character vector of that length,
-   which have a history and slots of their own (#688). */
-enum { REUSE = RWS_MAP_REUSE, BITMAP, INDEX };
+   which have a history and slots of their own (#688).
+
+   Under RWS_VERSION_TABLES the selection can be coded instead. Then come
+   a byte of how, a varint with a bit for the slot of each number column
+   whose missing values tell rows apart, the slot of a column of the
+   source if the first byte names one, and the size of the coded bytes as
+   a varint. The coded bytes are a bit for each row of the source,
+   range-coded given what both sides know of the row by then: which of
+   those number columns are missing there, which of the last
+   RWS_ROW_SELECTIONS maps of as long a source had the row, and its value
+   in the column named, a number column or a character column in its own
+   history. See row_patterns(). So the rows that drop_na() or
+   complete.cases() leave take a few bytes, and so do those of a training
+   set within them that a column tells from the rest, and the test set
+   that is the rest. A sample of the rows takes what its share of them
+   makes it, as it has to. */
+enum { REUSE = RWS_MAP_REUSE, BITMAP, INDEX, CODED };
+
+/* The byte of how a selection is coded: which limit its counts have, of
+   those of run_selection() in rws-contexts.c, and what the column is
+   whose values tell rows apart. */
+#define CODED_LIMIT 0x03u
+#define CODED_VALUE_SHIFT 2
+enum { NO_VALUE, NUMBER_VALUE, STRING_VALUE, VALUE_KINDS };
+
+/* The most numbers that the rows of a source get for what is known of
+   them, and the most values of a column that can be part of that: a
+   column with more is as good as a number for each row. */
+#define CONTEXTS 4096
+#define VALUES 256
+/* The most columns of so few values that a writer counts the bits with. */
+#define VALUE_TRIES 48
+#define TABLE_BITS 13
+#define TABLE_SLOTS ((size_t) 1 << TABLE_BITS)
+
+/* What a bitmap's cost is found to overstate, in bytes: the bitmap of
+   the 8,601 of 12,810 rows of a panel that a model kept took about 110
+   bytes in the text of its file, and 175 as a block. */
+#define BITMAP_MARGIN 64
+
+/* Where a pattern has the number of the row's value, above a bit for
+   each key and each selection. */
+#define VALUE_SHIFT 48
+#if RWS_ROW_KEYS + RWS_ROW_SELECTIONS > VALUE_SHIFT
+# error "a pattern has no room for every key and selection"
+#endif
 
 /* What rws_map_is_paid() found of the number columns still to come. */
 enum { UNKNOWN, LOSES, PAYS };
@@ -67,6 +111,7 @@ static unsigned find_rows(
     if (from[i] == to[j])
       map->index[j++] = (uint32_t) i;
   }
+  map->ordered = j == n;
   if (j == n) {
     /* An ordered subset can be so sparse that even uncompressed
        row numbers take less space than one bit per source row. */
@@ -315,16 +360,402 @@ void rws_end_pins(rws_derived* h, const void* scope)
 }
 
 /* One bit per source row, set for each selected row. */
-static SEXP selection(const rws_row_map* map)
+static void set_bits(const rws_row_map* map, uint8_t* bits)
 {
-  size_t bytes = (map->source_rows + 7) / 8;
-  SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) bytes));
-  uint8_t* bits = RAW(mask);
-  memset(bits, 0, bytes);
+  memset(bits, 0, (map->source_rows + 7) / 8);
   for (size_t i = 0; i < map->rows; i++)
     bits[map->index[i] / 8] |= 1u << (map->index[i] % 8);
+}
+
+static SEXP selection(const rws_row_map* map)
+{
+  SEXP mask = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) ((map->source_rows + 7) / 8)));
+  set_bits(map, RAW(mask));
   UNPROTECT(1);
   return mask;
+}
+
+/* ---- coded selections ---- */
+
+/* The newest of the selections is the map's from now on. A map that no
+   column uses is never written, and never gets here on either side. */
+static void remember_selection(rws_derived* h)
+{
+  const rws_row_map* map = &h->map;
+  rws_row_selection* oldest = &h->selections[RWS_ROW_SELECTIONS - 1];
+  uint8_t* bits = realloc(oldest->bits, (map->source_rows + 7) / 8);
+  if (!bits)
+    rws_no_memory("rws: cannot allocate row map");
+
+  memmove(h->selections + 1, h->selections, (RWS_ROW_SELECTIONS - 1) * sizeof(rws_row_selection));
+  h->selections[0] = (rws_row_selection) { bits, map->source_rows };
+  set_bits(map, bits);
+}
+
+static inline bool missing_at(const uint8_t* data, size_t i, unsigned width)
+{
+  if (width == 4) {
+    uint32_t bits;
+    memcpy(&bits, data + i * 4, 4);
+    return bits == UINT32_C(0x80000000);
+  }
+  uint64_t bits;
+  memcpy(&bits, data + i * 8, 8);
+  return (bits & (UINT64_MAX >> 1)) > UINT64_C(0x7ff0000000000000);
+}
+
+/* What coding a selection of the rows of a source works in. For each
+   row: what is known of it, the number that stands for that, the number
+   of its value in a column, and whether the selection has it. And a
+   table to number them with. */
+typedef struct coding_room {
+  uint64_t* patterns;
+  uint64_t* slots;
+  uint16_t* contexts;
+  uint16_t* values;
+  uint16_t* numbers; /* one more than the number of the key in the slot, or zero */
+  uint8_t* selected;
+} coding_room;
+
+/* The caller protects it. */
+static SEXP allocate_room(size_t rows, coding_room* room)
+{
+  SEXP memory = Rf_allocVector(RAWSXP, (R_xlen_t) (rows * 13 + TABLE_SLOTS * 10));
+  /* a raw vector's bytes are aligned as doubles are */
+  room->patterns = (uint64_t*) (void*) RAW(memory);
+  room->slots = room->patterns + rows;
+  room->contexts = (uint16_t*) (void*) (room->slots + TABLE_SLOTS);
+  room->values = room->contexts + rows;
+  room->numbers = room->values + rows;
+  room->selected = (uint8_t*) (room->numbers + TABLE_SLOTS);
+  return memory;
+}
+
+/* Number the 'rows' keys of 'width' bytes at 'keys' in order of first
+   use, into 'out'. Returns how many numbers that took. Past 'limit' of
+   them, the keys not seen before share the last if 'share', and the
+   answer is zero otherwise. Neither depends on where the table has a
+   key, which differs from one process to the next. */
+static unsigned number_keys(
+  coding_room* room,
+  const uint8_t* keys,
+  unsigned width,
+  size_t rows,
+  unsigned limit,
+  bool share,
+  uint16_t* out
+) {
+  memset(room->numbers, 0, TABLE_SLOTS * sizeof(uint16_t));
+  unsigned distinct = 0;
+  uint64_t last = 0;
+  uint16_t number = 0;
+  for (size_t i = 0; i < rows; i++) {
+    uint64_t key = 0;
+    memcpy(&key, keys + i * width, width);
+    if (i == 0 || key != last) {
+      size_t slot = rws_value_slot(key, 64 - TABLE_BITS);
+      while (room->numbers[slot] && room->slots[slot] != key)
+        slot = (slot + 1) % TABLE_SLOTS;
+      if (!room->numbers[slot] && distinct < limit) {
+        room->slots[slot] = key;
+        room->numbers[slot] = (uint16_t) ++distinct;
+      }
+      if (!room->numbers[slot] && !share)
+        return 0;
+      last = key;
+      number = room->numbers[slot] ? (uint16_t) (room->numbers[slot] - 1) : (uint16_t) (limit - 1);
+    }
+    out[i] = number;
+  }
+  return distinct;
+}
+
+/* Whether 'key' has an element for each of 'rows' rows. One of no more
+   than RWS_ROW_MAX_ROWS keeps them all, on both sides. A writer can have
+   left out the strings of a character vector. */
+static bool has_rows(const rws_source* key, size_t rows)
+{
+  return key->rows == rows && (key->width == 4 || key->width == 8) && key->data != NULL &&
+         key->bytes >= rows * key->width;
+}
+
+/* The keys that a selection can follow from the values of: the number
+   columns, or the character columns. Strings are told apart as pointers,
+   as R has one of each spelling and encoding on both sides: see
+   strings_stay_apart() for the ones that it has not. */
+static const rws_source* value_keys(const rws_derived* h, unsigned kind, unsigned* kept)
+{
+  *kept = kind == NUMBER_VALUE ? h->kept : h->strings_kept;
+  return kind == NUMBER_VALUE ? h->keys : h->strings;
+}
+
+/* Whether a reader in a session with another encoding has as many
+   different strings in the character column 'key' as there are here. It
+   translates a string that has no encoding, and can get one that the
+   column has too: the rows of the two then count as one value there, and
+   as two here. */
+static bool strings_stay_apart(coding_room* room, const rws_source* key, size_t rows)
+{
+  if (!number_keys(room, key->data, key->width, rows, VALUES, false, room->values))
+    return false;
+
+  for (size_t slot = 0; slot < TABLE_SLOTS; slot++) {
+    if (!room->numbers[slot])
+      continue;
+
+    SEXP string;
+    memcpy(&string, &room->slots[slot], sizeof(string));
+    if (rws_string_may_change(string))
+      return false;
+  }
+  return true;
+}
+
+/* The number columns of 'rows' rows in which something is missing, an NA
+   or a NaN, as a bit for the slot of each. A writer names them, and does
+   not leave it to the reader to find them: a reader can have keys of as
+   many rows that the writer no longer has, from before the writer kept
+   the longer history that row maps need. */
+static uint64_t missing_keys(const rws_derived* h, size_t rows)
+{
+  uint64_t mask = 0;
+  for (unsigned j = 0; j < h->kept; j++) {
+    const rws_source* key = &h->keys[j];
+    if (!has_rows(key, rows))
+      continue;
+    for (size_t i = 0; i < rows; i++) {
+      if (missing_at(key->data, i, key->width)) {
+        mask |= UINT64_C(1) << j;
+        break;
+      }
+    }
+  }
+  return mask;
+}
+
+/* What a reader knows of each of the 'rows' rows of a source before it
+   has the selection: which of the number columns in 'mask' are missing
+   there, and which of the remembered selections of as long a source have
+   the row. Such columns are the source's own, as a rule, and such
+   selections earlier subsets of it, but nothing depends on that: both
+   sides have those keys and have remembered the same selections,
+   whatever they are. */
+static void row_patterns(const rws_derived* h, size_t rows, uint64_t mask, uint64_t* patterns)
+{
+  memset(patterns, 0, rows * sizeof(uint64_t));
+
+  unsigned bit = 0;
+  for (unsigned j = 0; j < h->kept; j++) {
+    if (!(mask >> j & 1))
+      continue;
+
+    const rws_source* key = &h->keys[j];
+    if (key->width == 4) {
+      for (size_t i = 0; i < rows; i++)
+        patterns[i] |= (uint64_t) missing_at(key->data, i, 4) << bit;
+    } else {
+      for (size_t i = 0; i < rows; i++)
+        patterns[i] |= (uint64_t) missing_at(key->data, i, 8) << bit;
+    }
+    bit++;
+  }
+
+  for (unsigned j = 0; j < RWS_ROW_SELECTIONS; j++) {
+    const rws_row_selection* s = &h->selections[j];
+    if (s->bits == NULL || s->source_rows != rows)
+      continue;
+    for (size_t i = 0; i < rows; i++)
+      patterns[i] |= (uint64_t) ((s->bits[i / 8] >> (i % 8)) & 1) << bit;
+    bit++;
+  }
+}
+
+/* The number of each row in room->contexts: equal for rows with one
+   pattern and, if there is a 'value', one value in that column. Returns
+   how many numbers there are, or zero for a column of more than VALUES
+   values. The patterns stay as they were. */
+static unsigned row_contexts(coding_room* room, size_t rows, const rws_source* value)
+{
+  uint64_t* patterns = room->patterns;
+  if (value != NULL) {
+    unsigned values = number_keys(room, value->data, value->width, rows, VALUES, false, room->values);
+    if (values < 2)
+      return 0;
+    for (size_t i = 0; i < rows; i++)
+      patterns[i] |= (uint64_t) room->values[i] << VALUE_SHIFT;
+  }
+
+  unsigned distinct = number_keys(room, (const uint8_t*) patterns, 8, rows, CONTEXTS, true, room->contexts);
+  if (value != NULL) {
+    for (size_t i = 0; i < rows; i++)
+      patterns[i] &= (UINT64_C(1) << VALUE_SHIFT) - 1;
+  }
+  return distinct;
+}
+
+static void set_selected(const rws_row_map* map, uint8_t* selected)
+{
+  memset(selected, 0, map->source_rows);
+  for (size_t i = 0; i < map->rows; i++)
+    selected[map->index[i]] = 1;
+}
+
+/* The column that the map's selection was found to follow from, where
+   it is in the history now, or NULL. */
+static const rws_source* value_key(const rws_derived* h)
+{
+  const rws_row_map* map = &h->map;
+  if (map->value == NO_VALUE)
+    return NULL;
+
+  unsigned kept;
+  const rws_source* keys = value_keys(h, map->value, &kept);
+  for (unsigned j = 0; j < kept; j++) {
+    if (keys[j].age == map->value_age)
+      return has_rows(&keys[j], map->source_rows) ? &keys[j] : NULL;
+  }
+  return NULL;
+}
+
+/* What put_coded() would write of the map, having chosen how: the number
+   column whose values leave the least to say, if any does better than
+   none, and then how fast the counts forget. */
+static size_t coded_cost(rws_writer* w)
+{
+  rws_derived* h = w->histories.derived;
+  rws_row_map* map = &h->map;
+  size_t rows = map->source_rows;
+  coding_room room;
+  PROTECT(allocate_room(rows, &room));
+  row_patterns(h, rows, missing_keys(h, rows), room.patterns);
+  set_selected(map, room.selected);
+
+  map->limit = 1;
+  map->value = NO_VALUE;
+  unsigned distinct = row_contexts(&room, rows, NULL);
+  size_t best = rws_row_bits_cost(w, room.selected, room.contexts, rows, distinct, map->limit);
+  unsigned tries = 0;
+  for (unsigned kind = NUMBER_VALUE; kind < VALUE_KINDS; kind++) {
+    unsigned kept;
+    const rws_source* keys = value_keys(h, kind, &kept);
+    for (unsigned j = 0; j < kept && tries < VALUE_TRIES; j++) {
+      if (!has_rows(&keys[j], rows) || !(distinct = row_contexts(&room, rows, &keys[j])))
+        continue;
+      tries++;
+      size_t cost = 1 + rws_row_bits_cost(w, room.selected, room.contexts, rows, distinct, map->limit);
+      if (cost < best && (kind != STRING_VALUE || strings_stay_apart(&room, &keys[j], rows))) {
+        best = cost;
+        map->value = kind;
+        map->value_age = keys[j].age;
+      }
+    }
+  }
+
+  distinct = row_contexts(&room, rows, value_key(h));
+  for (unsigned limit = 0; limit < RWS_ROW_BIT_LIMITS; limit++) {
+    if (limit == 1)
+      continue;
+    size_t cost = (map->value != NO_VALUE) + rws_row_bits_cost(w, room.selected, room.contexts, rows, distinct, limit);
+    if (cost < best) {
+      best = cost;
+      map->limit = limit;
+    }
+  }
+  UNPROTECT(1);
+  return 1 + RWS_VARINT_MAX / 2 + best;
+}
+
+/* The numbers are those of the history as it is now, which is what the
+   reader has when it gets here: columns can have gone in and out of it
+   since the cost was taken. */
+static void put_coded(rws_writer* w)
+{
+  const rws_derived* h = w->histories.derived;
+  const rws_row_map* map = &h->map;
+  size_t rows = map->source_rows;
+  coding_room room;
+  PROTECT(allocate_room(rows, &room));
+  uint64_t mask = missing_keys(h, rows);
+  row_patterns(h, rows, mask, room.patterns);
+  set_selected(map, room.selected);
+  const rws_source* value = value_key(h);
+  unsigned distinct = row_contexts(&room, rows, value);
+
+  size_t size;
+  const uint8_t* coded = rws_code_row_bits(w, room.selected, room.contexts, rows, distinct, map->limit, &size);
+  unsigned kind = value != NULL ? map->value : NO_VALUE;
+
+  /* A reader keeps the keys that it is told it needs: those of number
+     columns for row maps, which this can be the first of where its own
+     source is a character column, and the character vectors for theirs. */
+  w->versions |= RWS_VERSION_TABLES;
+  if (mask != 0 || kind == NUMBER_VALUE)
+    w->versions |= RWS_VERSION_ROW_MAPS;
+  if (kind == STRING_VALUE)
+    w->versions |= RWS_VERSION_STRING_ROWS;
+
+  rws_put_u8(w, (uint8_t) (map->limit | kind << CODED_VALUE_SHIFT));
+  rws_put_varint(w, mask);
+  if (value != NULL) {
+    unsigned kept;
+    rws_put_u8(w, (uint8_t) (value - value_keys(h, kind, &kept)));
+  }
+  rws_put_varint(w, size);
+  rws_put_bytes(w, coded, size);
+  UNPROTECT(1);
+}
+
+/* The selection of a coded map, into its index. */
+static void read_coded(rws_reader* r, size_t rows)
+{
+  const rws_derived* h = r->histories.derived;
+  rws_row_map* map = &r->histories.derived->map;
+  unsigned how = rws_get_u8(r);
+  unsigned limit = how & CODED_LIMIT, kind = how >> CODED_VALUE_SHIFT;
+  if (limit >= RWS_ROW_BIT_LIMITS || kind >= VALUE_KINDS)
+    rws_corrupt("invalid coded row map");
+
+  uint64_t mask = rws_get_varint(r);
+  if (mask >> RWS_ROW_KEYS)
+    rws_corrupt("invalid coded row map");
+  for (unsigned j = 0; j < RWS_ROW_KEYS; j++) {
+    if ((mask >> j & 1) && (j >= h->kept || !has_rows(&h->keys[j], rows)))
+      rws_corrupt("invalid coded row map");
+  }
+
+  const rws_source* value = NULL;
+  if (kind != NO_VALUE) {
+    unsigned kept;
+    const rws_source* keys = value_keys(h, kind, &kept);
+    unsigned slot = rws_get_u8(r);
+    if (slot >= kept || !has_rows(&keys[slot], rows))
+      rws_corrupt("invalid coded row map");
+    value = &keys[slot];
+  }
+  uint64_t coded = rws_get_varint(r);
+
+  coding_room room;
+  PROTECT(allocate_room(rows, &room));
+  row_patterns(h, rows, mask, room.patterns);
+  unsigned distinct = row_contexts(&room, rows, value);
+  if (!distinct)
+    rws_corrupt("invalid coded row map");
+
+  rws_read_row_bits(r, room.selected, room.contexts, rows, distinct, limit, coded);
+  size_t count = 0;
+  for (size_t i = 0; i < rows; i++) {
+    if (room.selected[i]) {
+      if (count >= map->rows)
+        rws_corrupt("invalid coded row map");
+      map->index[count++] = (uint32_t) i;
+    }
+  }
+  if (count != map->rows)
+    rws_corrupt("invalid coded row map");
+  UNPROTECT(1);
+
+  r->unpolled += rows;
+  rws_reader_poll(r);
 }
 
 /* At most what the next column that uses the current map takes: a
@@ -348,6 +779,17 @@ size_t rws_map_cost(rws_writer* w)
     } else
       map->cost = rws_matrix_cost(w, (const uint8_t*) map->index, map->rows * 4, 4);
     w->prediction = saved;
+
+    /* Rows that are repeated or out of order have no bit to code. A
+       bitmap goes into the text, where it takes less than the block of
+       its own that its cost is of. */
+    if (w->policy.try_coded_rows && map->ordered) {
+      size_t coded = RWS_VARINT_MAX + coded_cost(w);
+      if (coded + (map->mode == BITMAP ? BITMAP_MARGIN : 0) < map->cost) {
+        map->cost = coded;
+        map->mode = CODED;
+      }
+    }
   }
   return cost + RWS_VARINT_MAX + map->cost;
 }
@@ -368,10 +810,14 @@ static void put_map(rws_writer* w, unsigned slot)
       SEXP mask = PROTECT(selection(map));
       rws_put_bytes(w, RAW(mask), (size_t) XLENGTH(mask));
       UNPROTECT(1);
+    } else if (map->mode == CODED) {
+      put_coded(w);
     } else {
       rws_writer_flush(w, 1);
       rws_matrix_blocks(w, (const uint8_t*) map->index, map->rows * 4, 4);
     }
+    if (w->policy.try_coded_rows)
+      remember_selection(w->histories.derived);
     map->mode = REUSE;
   }
   w->prediction = saved;
@@ -470,7 +916,8 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
     return map->rows;
   }
   uint64_t n = rws_get_varint(r);
-  if (mode > INDEX || n < RWS_KEY_MIN_ROWS || n > rows)
+  bool tables = (r->block_versions & RWS_VERSION_TABLES) != 0;
+  if (mode > CODED || (mode == CODED && !tables) || n < RWS_KEY_MIN_ROWS || n > rows)
     rws_corrupt("invalid row map dimensions");
   map->rows = (size_t) n;
   map->source_rows = rows;
@@ -491,12 +938,18 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
     if (count != map->rows)
       rws_corrupt("invalid row map bitmap");
     UNPROTECT(1);
+  } else if (mode == CODED) {
+    read_coded(r, rows);
   } else {
     rws_get_bytes(r, map->index, map->rows * 4);
     for (size_t i = 0; i < map->rows; i++)
       if (map->index[i] >= rows)
         rws_corrupt("invalid row map index");
   }
+  /* what a writer that codes selections remembered, whichever way it
+     wrote this one */
+  if (tables)
+    remember_selection(r->histories.derived);
   return map->rows;
 }
 

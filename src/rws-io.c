@@ -503,6 +503,15 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
   if (n == 0)
     return;
 
+  /* a block that the byte model is yet to be compared with */
+  if (w->keeping) {
+    if (n > RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX - w->kept_size)
+      rws_error("rws: a block takes more than its bytes and a header");
+    memcpy(w->kept_block + w->kept_size, data, n);
+    w->kept_size += n;
+    return;
+  }
+
   if (w->file == NULL) {
     grow(&w->output, &w->output_capacity, w->output_size, n);
     memcpy(w->output + w->output_size, data, n);
@@ -793,6 +802,27 @@ static void hash_fit_sources(rws_writer* w)
   }
 }
 
+/* The strings that the codes of a planned table stand for are written
+   with their columns, and until then only the columns keep them: a
+   callback can take one out of its column. Held from the first callback
+   on, a string that is still in its place is the one that was coded,
+   which is what rws_take_planned_column() asks. A plan that is held was
+   made before those that are not, and so were the plans around it. */
+static void hold_planned_strings(rws_writer* w)
+{
+  for (rws_table_plan* plan = w->coded; plan != NULL && !plan->held; plan = plan->outer) {
+    for (unsigned j = 0; j < plan->count; j++) {
+      const rws_planned_column* column = &plan->columns[j];
+      if (column->strings == NULL || column->taken)
+        continue;
+
+      for (uint64_t i = 0; i < column->labels; i++)
+        pin_key(&w->pinned_objects, column->strings[i], (size_t) (column->labels - i));
+    }
+    plan->held = true;
+  }
+}
+
 /* A callback can change an earlier vector by reference or drop the
    last binding that keeps it alive. Compressed modes can keep histories
    for later comparisons, and every mode can borrow bytes. */
@@ -809,6 +839,7 @@ void rws_writer_before_callback(rws_writer* w)
   hold_in_progress(w);
   pin(&w->pinned_objects);
   pin_strings(w);
+  hold_planned_strings(w);
 
   if (w->histories.borrow) {
     rws_snapshot_payloads(&w->histories);
@@ -1213,6 +1244,9 @@ void rws_writer_close(rws_writer* w)
   rws_free_text(&w->text);
   free(w->output);
   free(w->borrowed);
+  rws_memory_free(&w->codec_memory);
+  rws_bc_free(w->byte_model);
+  free(w->kept_block);
 
   if (w->kept != NULL)
     release_kept(w->kept);
@@ -1490,6 +1524,8 @@ void rws_reader_close(rws_reader* r)
   free(r->reach.places);
   free(r->reach.stack);
   rws_zstd_decoder_free(r->decoder);
+  rws_memory_free(&r->codec_memory);
+  rws_bc_free(r->byte_model);
 
   if (r->to_native != NULL && r->to_native != (void*) -1)
     Riconv_close(r->to_native);

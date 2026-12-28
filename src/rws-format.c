@@ -185,7 +185,7 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
       count = (counters) COUNTERS(packed);
     else if (chosen->codec == RWS_CODEC_STRING_PLANES)
       count = (counters) COUNTERS(shuffled);
-    else if (chosen->codec != RWS_CODEC_STORED)
+    else if (chosen->codec != RWS_CODEC_STORED && chosen->codec != RWS_CODEC_LEARNED)
       count = (counters) COUNTERS(plain);
   } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_ZSTD) {
     count = (counters) COUNTERS(repacked);
@@ -222,6 +222,8 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
               (method != best->data[0] ? RWS_VERSION_MISSING_TERMS : 0);
     if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
       version |= RWS_VERSION_MAPPED_KEYS;
+    if (rws_derived_bare(best->data, best->size))
+      version |= RWS_VERSION_BYTE_MODEL;
   }
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
@@ -347,10 +349,15 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (size == 0 || size > RWS_BLOCK_SIZE)
     rws_corrupt("invalid block size");
 
-  uint8_t method = rws_raw_u8(r);
+  unsigned method = rws_raw_u8(r);
   b->size = (size_t) size;
   b->filtered_size = b->size;
   b->codec = method & RWS_CODEC_MASK;
+  b->histories = 0;
+  if (b->codec == RWS_CODEC_MODEL || b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_LEARNED_BLOCK) {
+    b->histories = method & RWS_MODEL_HISTORIES;
+    method &= ~RWS_MODEL_HISTORIES;
+  }
   b->filter = method >> 4;
   /* Only the extra entries have a dedicated method byte. */
   if (b->codec == RWS_CODEC_EXTENSION) {
@@ -377,6 +384,10 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (b->codec == RWS_CODEC_PREFIX &&
       (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
+
+  if ((b->codec == RWS_CODEC_MODEL || b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_LEARNED_BLOCK) &&
+      (!(r->block_versions & RWS_VERSION_BYTE_MODEL) || b->filter != RWS_FILTER_NONE))
+    rws_corrupt("invalid modelled block");
 
   /* An unassigned tag has no entry. */
   if (info->width == 0)
@@ -406,6 +417,9 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
 
   b->stored_size = b->filtered_size;
   switch (b->codec) {
+  case RWS_CODEC_LEARNED:
+  case RWS_CODEC_LEARNED_BLOCK:
+    break;
   case RWS_CODEC_STORED:
     if (info->layout == ZSTD_ONLY)
       rws_corrupt("invalid block");
@@ -417,6 +431,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   case RWS_CODEC_HEX:
   case RWS_CODEC_STRING_PLANES:
   case RWS_CODEC_PREFIX:
+  case RWS_CODEC_MODEL:
   case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
     if (stored_size == 0 || stored_size >= b->filtered_size)

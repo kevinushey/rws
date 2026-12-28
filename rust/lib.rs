@@ -73,6 +73,9 @@ pub const RWS_COMPRESS_BALANCED: c_int = 1;
 pub const RWS_COMPRESS_FAST: c_int = 2;
 /// Compact compression tries additional encodings to reduce file size.
 pub const RWS_COMPRESS_COMPACT: c_int = 3;
+/// Not one of the supported modes: everything rws has, whatever the time
+/// it takes. A file written with it may not load in another version.
+pub const RWS_COMPRESS_EXPERIMENTAL: c_int = 4;
 
 /// If the writer selects a wrapper from the `rws` option, raise an R error
 /// before calling it, even if a package supplies a wrapper for the same class.

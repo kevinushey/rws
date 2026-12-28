@@ -421,6 +421,9 @@ typedef struct rws_interrupt_hold {
   struct rws_interrupt_hold* outer;
 } rws_interrupt_hold;
 
+/* Whether this R has the flags of an interrupt where rws can find them. */
+bool rws_has_interrupt_flags(void);
+
 /* Under an R whose flags rws cannot find, there is nothing to hold them
    with, and the hold stays inactive. */
 void rws_hold_interrupts(rws_interrupt_hold* hold);

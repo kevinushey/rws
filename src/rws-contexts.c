@@ -126,6 +126,7 @@ typedef struct plan {
   size_t coded; /* bytes in 'out' */
   unsigned transform;
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
+  size_t margin; /* of the planned size: see rws_planned_context_margin() */
 } plan;
 
 struct rws_contexts {
@@ -177,6 +178,14 @@ struct rws_contexts {
   size_t kept_firsts_room;
 
   struct tally* tally; /* writer only: see tally_bits() */
+
+  /* a selection of rows: see run_selection() */
+  uint32_t* bit_counts;
+  size_t bit_counts_room;
+  uint8_t* selection; /* writer only: the coded bits of the last one */
+  uint8_t* aside;     /* writer only: 'out', while a selection is coded */
+  size_t aside_size;
+  size_t aside_room;
 };
 
 static void* grow(void* data, size_t* room, size_t needed, size_t size)
@@ -223,6 +232,9 @@ void rws_free_contexts(rws_contexts* h)
   free(h->transformed);
   free(h->kept_out);
   free(h->kept_firsts);
+  free(h->bit_counts);
+  free(h->selection);
+  free(h->aside);
   free(h->tally);
   free(h);
 }
@@ -1960,7 +1972,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
         made = true;
         looked_up = lookup_won(w);
         coded = code_chosen(w, n, width);
-        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + margin_for(m.size, n);
+        p->margin = margin_for(m.size, n);
+        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + p->margin;
         if (size < m.size && size < ceiling) {
           *literal = m.size;
           return size;
@@ -1985,7 +1998,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
-  size_t size = coded + dictionary + margin_for(*literal, n);
+  p->margin = margin_for(*literal, n);
+  size_t size = coded + dictionary + p->margin;
   return size < ceiling ? size : SIZE_MAX;
 }
 
@@ -2446,6 +2460,13 @@ static void write_header(rws_writer* w, const plan* p)
   rws_put_varint(w, p->coded);
 }
 
+/* How much of the size that rws_plan_contexts() last gave is no bytes of
+   the column: what a coded column has to save to be taken. */
+size_t rws_planned_context_margin(const rws_writer* w)
+{
+  return w->histories.contexts->chosen.margin;
+}
+
 /* The coded bytes, after whatever comes between them and the header. */
 static void write_coded(rws_writer* w)
 {
@@ -2602,6 +2623,150 @@ const uint32_t* rws_write_context_indices(rws_writer* w)
   write_coded(w);
   rws_writer_progress(w, h->chosen.rows * sizeof(uint32_t));
   return h->symbols;
+}
+
+/* ---- selections of rows ----
+ *
+ * Which rows of a table a selection has, for a row map: a bit for each
+ * row of the source, range-coded from how often the bits before it were
+ * set and clear in the same context. A context is the number that the
+ * caller gives the row, below 'distinct', and whether the row before was
+ * selected. See row_contexts() in rws-rows.c for what the numbers stand
+ * for. Rows that the numbers tell apart from the others cost next to
+ * nothing, as do runs of rows; the rest cost what their share of the
+ * rows makes them.
+ *
+ * The counts of a context are halved when they come to a limit, which
+ * the writer picks: none, for a selection that is the same kind of thing
+ * from the first row to the last, and lower ones for one that changes
+ * along the rows, as where the rows of some months are left out of a
+ * table that is in order of time.
+ */
+static const uint32_t bit_limits[RWS_ROW_BIT_LIMITS] = { UINT32_MAX, 256, 32 };
+
+/* What one earlier bit counts for, where a bit not seen yet counts for
+   one. A context that has only ever had one answer then takes about a
+   bit for all its rows, and the first exception to n rows takes
+   log2(16 n) bits. */
+#define BIT_WEIGHT 16
+
+static double run_selection(
+  rws_contexts* h,
+  coder* c,
+  int mode,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit
+) {
+  uint32_t most = bit_limits[limit];
+  size_t slots = (size_t) distinct * 4;
+  h->bit_counts = grow(h->bit_counts, &h->bit_counts_room, slots, sizeof(uint32_t));
+  memset(h->bit_counts, 0, slots * sizeof(uint32_t));
+
+  unsigned before = 0;
+  for (size_t i = 0; i < rows; i++) {
+    uint32_t* seen = h->bit_counts + ((size_t) contexts[i] * 2 + before) * 2;
+    uint64_t zeros = (uint64_t) BIT_WEIGHT * seen[0] + 1;
+    uint64_t ones = (uint64_t) BIT_WEIGHT * seen[1] + 1;
+    unsigned bit;
+    if (mode == DECODE) {
+      uint64_t unit = c->range / (zeros + ones);
+      bit = target(c, zeros + ones, unit) >= zeros;
+      narrow_by(h, c, DECODE, bit ? zeros : 0, bit ? ones : zeros, unit);
+      selected[i] = (uint8_t) bit;
+    } else {
+      bit = selected[i] != 0;
+      narrow(h, c, mode, bit ? zeros : 0, bit ? ones : zeros, zeros + ones);
+    }
+    seen[bit]++;
+    if (seen[0] + seen[1] >= most) {
+      seen[0] -= seen[0] / 2;
+      seen[1] -= seen[1] / 2;
+    }
+    before = bit;
+  }
+  return mode == COUNT ? counted_bits(c) : 0;
+}
+
+/* The bytes that rws_code_row_bits() makes of the same. */
+size_t rws_row_bits_cost(
+  rws_writer* w,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit
+) {
+  coder c = counter(INFINITY);
+  double bits = run_selection(contexts_of(&w->histories), &c, COUNT, selected, contexts, rows, distinct, limit);
+  return (size_t) (bits / 8) + 9;
+}
+
+/* Code whether each of 'rows' rows is selected. The '*size' bytes
+   returned are the writer's, until it codes another selection. */
+const uint8_t* rws_code_row_bits(
+  rws_writer* w,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit,
+  size_t* size
+) {
+  rws_contexts* h = contexts_of(&w->histories);
+
+  /* 'out' can hold a column that is planned and not written yet. All
+     three are the model's to free, if there is no memory for more. */
+  h->aside = h->out;
+  h->aside_size = h->out_size;
+  h->aside_room = h->out_room;
+  h->out = NULL;
+  h->out_size = h->out_room = 0;
+
+  coder c = encoder();
+  run_selection(h, &c, ENCODE, selected, contexts, rows, distinct, limit);
+  for (int i = 0; i < 8; i++) {
+    put(h, (uint8_t) (c.low >> 56));
+    c.low <<= 8;
+  }
+
+  free(h->selection);
+  h->selection = h->out;
+  *size = h->out_size;
+  h->out = h->aside;
+  h->out_size = h->aside_size;
+  h->out_room = h->aside_room;
+  h->aside = NULL;
+  return h->selection;
+}
+
+/* Decode it from the 'coded' bytes that come next. */
+void rws_read_row_bits(
+  rws_reader* r,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit,
+  uint64_t coded
+) {
+  if (coded < 8 || coded > r->input_size)
+    rws_corrupt("invalid coded row map");
+
+  rws_contexts* h = contexts_of(&r->histories);
+  h->out = grow(h->out, &h->out_room, (size_t) coded, 1);
+  rws_get_bytes(r, h->out, (size_t) coded);
+
+  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, (size_t) coded, 0, 1, 1, 0, INFINITY };
+  for (int i = 0; i < 8; i++)
+    c.code = (c.code << 8) | take(&c);
+  run_selection(h, &c, DECODE, selected, contexts, rows, distinct, limit);
+
+  /* as for a column: the digits of 'low' leave nothing over */
+  if (c.at != coded || c.code != 0)
+    rws_corrupt("invalid coded row map");
 }
 
 /* ---- the reader ---- */

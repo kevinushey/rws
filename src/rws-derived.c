@@ -27,6 +27,8 @@ void rws_free_derived(rws_derived* cache)
   for (unsigned j = 0; j < cache->strings_kept; j++)
     free(cache->strings[j].copy);
   free(cache->map.index);
+  for (unsigned j = 0; j < RWS_ROW_SELECTIONS; j++)
+    free(cache->selections[j].bits);
   free(cache);
 }
 
@@ -863,6 +865,19 @@ static size_t header_size(const plan* p)
   return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : p->method == LOG_DIFFERENCE ? 4 : 0);
 }
 
+static bool all_zero(const uint8_t* bytes, size_t n)
+{
+  return n == 0 || (bytes[0] == 0 && memcmp(bytes, bytes + 1, n - 1) == 0);
+}
+
+/* Whether a derived block of 'size' bytes is a header without a frame. */
+bool rws_derived_bare(const uint8_t* coded, size_t size)
+{
+  plan p = { .method = coded[0] & RWS_DERIVED_METHOD };
+  memcpy(&p.parameter, coded + 2, 2);
+  return p.method != CHANGES && size == header_size(&p);
+}
+
 static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   const source* key = resolve(w->histories.derived, p->key);
@@ -870,9 +885,15 @@ static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n
   unsigned fill = w->policy.try_missing_terms ? choose_fill(p, key, data, n / width, width) : NO_FILL;
   apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width, fill, false);
   rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
-  size_t bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
-  if (!bytes)
-    return 0;
+
+  /* A block that the key gives whole has nothing to add, and under the
+     byte model's feature bit a reader takes its header alone. */
+  size_t bytes = 0;
+  if (!w->policy.try_byte_model || !all_zero((const uint8_t*) w->workspace.wholes, n)) {
+    bytes = rws_zstd_compress(w->workspace.encoder, w->workspace.wholes, n, dest + header, n - header);
+    if (!bytes)
+      return 0;
+  }
 
   dest[0] = (uint8_t) (p->method | fill << FILL_SHIFT);
   dest[1] = p->key;
@@ -1673,7 +1694,7 @@ SEXP rws_read_recycled(rws_reader* r, uint64_t* length)
 
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
-  if (bytes <= HEADER)
+  if (bytes < HEADER)
     rws_corrupt("short derived column header");
   plan p;
   p.method = r->work[0] & RWS_DERIVED_METHOD;
@@ -1691,7 +1712,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid derived column transform");
   p.rows = 0;
   if (p.method == LOG_DIFFERENCE) {
-    if (bytes <= HEADER + 4)
+    if (bytes < HEADER + 4)
       rws_corrupt("short derived column header");
     memcpy(&p.rows, r->work + HEADER, 4);
   }
@@ -1715,7 +1736,7 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     return;
   }
   size_t header = header_size(&p);
-  if (header >= bytes)
+  if (header > bytes || (header == bytes && !(r->block_versions & RWS_VERSION_BYTE_MODEL)))
     rws_corrupt("short derived column header");
   if (p.method >= LOGARITHM)
     RWS_NEED_EXACT(r, rws_logarithms_exact());
@@ -1736,7 +1757,9 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     if (previous != count)
       rws_corrupt("incomplete derived column segments");
   }
-  if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, r->codes, n))
+  if (bytes == header)
+    memset(r->codes, 0, n);
+  else if (!rws_zstd_decompress(r->decoder, r->work + header, bytes - header, r->codes, n))
     rws_corrupt("invalid derived column frame");
   rws_unshuffle((const uint8_t*) r->codes, r->work, n, width);
   p.tables = &r->recycled;

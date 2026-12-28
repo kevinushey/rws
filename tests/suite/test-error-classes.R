@@ -108,8 +108,7 @@ test_that("input from a version that this one cannot read is an rws_unsupported_
   unsupported <- classes_of("rws_unsupported_error")
   bytes <- rws_serialize(1, compress = FALSE)
 
-  check <- function(at, value, message) {
-    bytes[at] <- as.raw(value)
+  check <- function(bytes, message) {
     expect_identical(error_classes(rws_unserialize(bytes)), unsupported)
     expect_error(rws_unserialize(bytes), message)
 
@@ -117,10 +116,12 @@ test_that("input from a version that this one cannot read is an rws_unsupported_
     expect_identical(error_classes(rws_read(file)), unsupported)
   }
 
-  check(10, 2, "format version 2, but rws reads only version 1")
+  check(replace(bytes, 10L, as.raw(2)), "format version 2, but rws reads only version 1")
 
-  # bit 63 is unassigned
-  check(flags_byte + 7L, 0x80, "unsupported extensions")
+  # every bit of the eight bytes of a bitmap has a use: the next is unassigned
+  bits <- c(bytes[flags_byte:bitmap_end(bytes)], as.raw(0x01))
+  expect_length(bits, 9L)
+  check(with_bitmap(bytes, bits), "unsupported features in bitmap byte 9")
 })
 
 test_that("a file that cannot be opened, read or written is an rws_io_error", {

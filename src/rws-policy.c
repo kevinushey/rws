@@ -11,7 +11,7 @@ static rws_search search_method(rws_compression mode, const char* name, rws_sear
   const char* value = getenv(name);
   if (value != NULL && strcmp(value, "0") == 0)
     return RWS_SKIP;
-  if (mode == RWS_COMPACT || (value != NULL && strcmp(value, "1") == 0))
+  if (rws_is_compact(mode) || (value != NULL && strcmp(value, "1") == 0))
     return RWS_FULL;
   return balanced;
 }
@@ -38,7 +38,7 @@ void rws_set_policy(rws_writer* w, rws_compression mode)
 {
   w->policy = rws_policy_for(mode);
   w->index_policy = w->policy;
-  if (mode == RWS_COMPACT) {
+  if (rws_is_compact(mode)) {
     w->index_policy = rws_policy_for(RWS_BALANCED);
     w->index_policy.try_patches = w->policy.try_patches;
     w->index_policy.try_dominant = w->policy.try_dominant;
@@ -62,7 +62,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
      grids in tools/float32.md. */
   policy.try_float32_strides = !policy.try_float32 ? RWS_SKIP :
     search_method(mode, "RWS_FLOAT32_STRIDES", RWS_SAMPLE);
-  if (mode == RWS_COMPACT && policy.try_float32_strides == RWS_FULL)
+  if (rws_is_compact(mode) && policy.try_float32_strides == RWS_FULL)
     policy.try_float32_strides = RWS_SAMPLE;
   policy.try_delta = search_method(mode, "RWS_DELTA", RWS_SAMPLE);
   policy.try_predict = search_method(mode, "RWS_PREDICT", RWS_SAMPLE);
@@ -93,7 +93,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_contexts = try_method(mode, "RWS_CONTEXTS");
   /* steps and differences come with the trial unless the switch is 0 */
   policy.try_context_steps = policy.try_contexts && search_method(mode, "RWS_CONTEXT_STEPS", RWS_FULL) == RWS_FULL;
-  policy.try_column_order = mode == RWS_COMPACT && policy.try_contexts && enabled("RWS_COLUMN_ORDER");
+  policy.try_column_order = rws_is_compact(mode) && policy.try_contexts && enabled("RWS_COLUMN_ORDER");
   policy.try_timestamps = mode != RWS_FAST && enabled("RWS_TIMESTAMPS");
   policy.try_dates = try_method(mode, "RWS_DATES");
   policy.try_digits = mode != RWS_FAST && enabled("RWS_DIGITS");
@@ -103,14 +103,14 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_string_planes = search_method(mode, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
   policy.try_chunks = try_method(mode, "RWS_LARGE_DICTIONARIES");
   policy.try_patches = try_method(mode, "RWS_PATCHES");
-  policy.try_dominant = mode == RWS_COMPACT && enabled("RWS_DOMINANT");
-  policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");
+  policy.try_dominant = rws_is_compact(mode) && enabled("RWS_DOMINANT");
+  policy.try_rle = rws_is_compact(mode) && enabled("RWS_RLE");
   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
-  policy.try_adjacent = mode == RWS_COMPACT && policy.try_records && enabled("RWS_ADJACENT");
+  policy.try_adjacent = rws_is_compact(mode) && policy.try_records && enabled("RWS_ADJACENT");
   policy.try_prefix = try_method(mode, "RWS_TEXT_PREFIX");
   policy.text_zstd = try_method(mode, "RWS_TEXT_ZSTD");
-  policy.plain_frames = mode == RWS_COMPACT ? RWS_FULL : RWS_SKIP;
+  policy.plain_frames = rws_is_compact(mode) ? RWS_FULL : RWS_SKIP;
 
   policy.try_string_deltas = enabled("RWS_STRING_DELTAS");
   /* Even an explicit request for full hashes leaves fast mode sampled. */
@@ -119,5 +119,24 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   else
     policy.try_payloads = search_method(mode, "RWS_DEDUP_PAYLOADS", RWS_SAMPLE);
   policy.try_transpose = policy.try_payloads != RWS_SKIP && enabled("RWS_TRANSPOSE");
+
+  /* Experimental mode alone. RWS_TABLES=1 has every table that the coder
+     takes coded, so that the coder can be measured where it loses. */
+  if (mode == RWS_EXPERIMENTAL) {
+    const char* tables = getenv("RWS_TABLES");
+    policy.try_tables = tables == NULL ? RWS_SAMPLE : strcmp(tables, "0") == 0 ? RWS_SKIP :
+      strcmp(tables, "1") == 0 ? RWS_FULL : RWS_SAMPLE;
+    policy.try_byte_model = enabled("RWS_BYTE_MODEL");
+    policy.try_coded_rows = policy.try_row_maps && enabled("RWS_CODED_ROWS");
+
+    /* A plan of a table takes minutes, and the byte model seconds for a
+       megabyte. Without the flags of an interrupt a writer looks for one
+       only between vectors (see rws_writer_look()), and its polls in the
+       middle of either would see none: neither is tried. */
+    if (!rws_has_interrupt_flags()) {
+      policy.try_tables = RWS_SKIP;
+      policy.try_byte_model = false;
+    }
+  }
   return policy;
 }

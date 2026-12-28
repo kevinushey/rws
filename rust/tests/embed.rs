@@ -303,12 +303,14 @@ mod unix {
         eval(c"options(old)");
 
         // The constants are declared apart from the header's, so each is
-        // told apart by bit 0 (compression) and bit 5 (payload reuse).
+        // told apart by bit 0 (compression) and bit 5 (payload reuse), and
+        // experimental mode from compact by bit 63 (the byte model).
         // Only balanced switches to a full search on the third write.
         // See compression_fails() in tests/embed/embed.c.
         eval(
             c"{
                 Sys.unsetenv('RWS_DEDUP_PAYLOADS')
+                Sys.unsetenv('RWS_BYTE_MODEL')
                 set.seed(135)
                 x <- cumsum(sample.int(8L, 65536L, TRUE))
                 adjacent <- list(x, x[])
@@ -317,21 +319,27 @@ mod unix {
         );
         let lists = [eval(c"adjacent"), eval(c"scattered"), eval(c"scattered")];
         let modes = [
-            (RWS_COMPRESS_NONE, [0x00, 0x00, 0x00]),
-            (RWS_COMPRESS_BALANCED, [0x21, 0x01, 0x21]),
-            (RWS_COMPRESS_FAST, [0x21, 0x01, 0x01]),
-            (RWS_COMPRESS_COMPACT, [0x21, 0x21, 0x21]),
+            (RWS_COMPRESS_NONE, [0x00, 0x00, 0x00], 0x00),
+            (RWS_COMPRESS_BALANCED, [0x21, 0x01, 0x21], 0x00),
+            (RWS_COMPRESS_FAST, [0x21, 0x01, 0x01], 0x00),
+            (RWS_COMPRESS_COMPACT, [0x21, 0x21, 0x21], 0x00),
+            (RWS_COMPRESS_EXPERIMENTAL, [0x21, 0x21, 0x21], 0x80),
         ];
-        for (compress, expected) in modes {
+        for (compress, expected, model) in modes {
             let options = rws_write_options { compress, ..Default::default() };
             for (i, (list, flags)) in lists.iter().zip(expected).enumerate() {
                 if i == 2 {
                     eval(c"Sys.setenv(RWS_DEDUP_PAYLOADS = '1')");
                 }
                 let bytes = (r.protect)(rws_serialize(*list, &options));
-                let features = if (r.xlength)(bytes) > 11 { *(r.raw)(bytes).add(11) & 0x21 } else { 0xff };
+                // the features follow their length in bytes, the lowest
+                // first: bit 63 is in the eighth, if there are so many
+                let raw = (r.raw)(bytes);
+                let length = if (r.xlength)(bytes) > 18 { *raw.add(10) } else { 0 };
+                let features = if length > 0 { *raw.add(11) & 0x21 } else { 0xff };
+                let modelled = if length >= 8 { *raw.add(18) & 0x80 } else { 0x00 };
                 (r.unprotect)(1);
-                if features != flags {
+                if features != flags || modelled != model {
                     return Some("a compression mode did not write as its constant names");
                 }
             }

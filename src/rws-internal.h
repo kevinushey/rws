@@ -29,6 +29,8 @@ typedef fenv_t rws_arithmetic;
 #include "rws-compat.h"
 #include "rws.h"
 #include "rws-zstd.h"
+#include "rws-bytecoder.h"
+#include "rws-tablecodec.h"
 
 /* Vector payloads are written as they sit in memory, and read back the same way. */
 #if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -339,7 +341,9 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
-  X(rle_blocks)
+  X(rle_blocks) \
+  X(tables) \
+  X(table_columns)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {
@@ -513,8 +517,23 @@ typedef struct rws_row_map {
   size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
   unsigned later; /* writer only: see rws_map_is_paid() */
+  bool ordered; /* writer only: rows of the source in its order, each at most once */
+  /* writer only, of a selection that is coded: which limit its counts
+     have, and the kind and the age of the key whose values it follows
+     from, if any */
+  unsigned limit;
+  unsigned value;
+  size_t value_age;
   const SEXP* items; /* writer only, the columns of the table */
 } rws_row_map;
+
+/* The rows of a source that an earlier map had, a bit for each: what a
+   later selection of the rows of as long a source is coded from. Kept
+   only where RWS_VERSION_TABLES can be set. */
+typedef struct rws_row_selection {
+  uint8_t* bits;
+  size_t source_rows;
+} rws_row_selection;
 
 typedef struct rws_derived {
   rws_source keys[RWS_ROW_KEYS];
@@ -522,6 +541,7 @@ typedef struct rws_derived {
   unsigned kept;    /* all keys available for row maps */
   unsigned count;   /* prefix available to older predictors */
   rws_row_map map;
+  rws_row_selection selections[RWS_ROW_SELECTIONS]; /* newest first */
   rws_source mapped[RWS_MAPPED_KEYS]; /* columns written through a row map */
   size_t mapped_used;
   unsigned mapped_kept;
@@ -664,7 +684,8 @@ typedef enum rws_layout {
   RWS_LAYOUT_FIT,
   RWS_LAYOUT_GLM,
   RWS_LAYOUT_PRODUCT,
-  RWS_LAYOUT_PREDICTION
+  RWS_LAYOUT_PREDICTION,
+  RWS_LAYOUT_TABLE
 } rws_layout;
 
 /* ---- writer ---- */
@@ -673,8 +694,15 @@ typedef enum rws_compression {
   RWS_NONE,
   RWS_FAST,
   RWS_BALANCED,
-  RWS_COMPACT
+  RWS_COMPACT,
+  RWS_EXPERIMENTAL
 } rws_compression;
+
+/* Experimental mode tries what compact mode does, and more. */
+static inline bool rws_is_compact(rws_compression mode)
+{
+  return mode == RWS_COMPACT || mode == RWS_EXPERIMENTAL;
+}
 
 typedef enum rws_search {
   RWS_SKIP,
@@ -812,6 +840,7 @@ typedef struct rws_compression_policy {
   bool try_logarithms;
   bool try_row_maps;
   bool try_string_rows;
+  bool try_coded_rows; /* code the selection of a row map from what is known of the source's rows */
   bool try_selections;
   bool try_products;
   bool try_predictions;
@@ -828,6 +857,11 @@ typedef struct rws_compression_policy {
   bool try_prefix;
   rws_search try_payloads;
   bool try_transpose;
+  /* Experimental mode: RWS_SAMPLE codes the columns of a table together where
+     that comes to less than an estimate of what they take one by one, and
+     RWS_FULL wherever the coder takes them. */
+  rws_search try_tables;
+  bool try_byte_model; /* code the blocks of text and metadata with rws-bytecoder.h */
 } rws_compression_policy;
 
 rws_compression_policy rws_policy_for(rws_compression mode);
@@ -1156,6 +1190,49 @@ typedef struct rws_fit_source {
   uint64_t hash;
 } rws_fit_source;
 
+/*
+ * Memory that a writer or a reader owns for the coders of experimental mode,
+ * and frees when it closes: a coder can be left midway, by an interrupt or
+ * an error, and R's memory would stay as garbage until the next
+ * collection. See rws-experimental.c.
+ */
+typedef struct rws_memory {
+  void** blocks;
+  size_t count;
+  size_t capacity;
+} rws_memory;
+
+/* NULL if there is no memory. */
+void* rws_memory_allocate(rws_memory* memory, size_t bytes);
+/* Accepts NULL, and takes no notice of what is not the memory's. */
+void rws_memory_release(rws_memory* memory, void* block);
+void rws_memory_free(rws_memory* memory);
+
+/* A column that went into the coded bytes of a table. */
+typedef struct rws_planned_column {
+  SEXP vector;    /* what holds its elements */
+  uint8_t type;   /* of the vector: LGLSXP, INTSXP, REALSXP or STRSXP */
+  uint64_t labels;
+  uint8_t flags;  /* RWS_TABLE_* */
+  bool taken;     /* it has been written as that column */
+  uint64_t hash;  /* of its numbers when they were coded, or of which strings it had */
+  SEXP* strings;  /* with RWS_TABLE_STRINGS: its labels in the order of their codes */
+} rws_planned_column;
+
+/* The columns of a table that were coded together, while the table's
+   elements are written; see rws_plan_table(). */
+typedef struct rws_table_plan {
+  size_t rows;
+  unsigned count;
+  rws_planned_column* columns;
+  uint8_t* coded; /* until rws_write_table() has written it */
+  size_t coded_size;
+  uint64_t callbacks;          /* the writer's count once the columns were coded */
+  bool held;                   /* the writer holds the strings that were coded; see hold_planned_strings() */
+  const rws_filling* filling;  /* the pass over the table's elements */
+  struct rws_table_plan* outer;
+} rws_table_plan;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   /* What blocks of a dictionary's index are searched with; see
@@ -1308,6 +1385,15 @@ typedef struct rws_writer {
   rws_table dictionary; /* string to index, for one character vector */
   rws_table regions;    /* the same for a region of one; see write_chunks() */
 
+  /* Experimental mode; see rws-experimental.c. */
+  rws_memory codec_memory;
+  rws_table_plan* coded;    /* the innermost table whose columns were coded together, or NULL */
+  unsigned model_histories;
+  rws_bc_model* byte_model; /* NULL before the first block that it codes */
+  uint8_t* kept_block;      /* room for a block and its header: see rws_begin_model_block() */
+  size_t kept_size;
+  bool keeping;             /* what is written goes there */
+
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
 } rws_writer;
@@ -1325,7 +1411,7 @@ static inline rws_prediction rws_suspend_prediction(rws_writer* w)
    even when the search for repeated payloads is turned off. */
 static inline bool rws_writer_guards_columns(const rws_writer* w)
 {
-  return w->policy.mode == RWS_BALANCED || w->policy.mode == RWS_COMPACT;
+  return w->policy.mode == RWS_BALANCED || rws_is_compact(w->policy.mode);
 }
 
 /* Record a boundary without flushing or changing compression choices. */
@@ -1345,6 +1431,48 @@ static inline void rws_category(rws_writer* w, unsigned category)
 }
 
 void rws_set_policy(rws_writer* w, rws_compression mode);
+
+/*
+ * Code together the columns of a table of 'n' elements that would
+ * otherwise be written as literals, if that is worth it. Returns the plan,
+ * which is then the writer's innermost, or NULL. Nothing is written.
+ * 'rows' is the length of the first element.
+ */
+rws_table_plan* rws_plan_table(rws_writer* w, const SEXP* items, R_xlen_t n);
+/* Write the marker, the columns' descriptions and the coded bytes. */
+void rws_write_table(rws_writer* w, rws_table_plan* plan);
+/* The table's elements are written: the plan is no longer the innermost. */
+void rws_end_table_plan(rws_writer* w, rws_table_plan* plan);
+/*
+ * The column of the innermost plan that 'vector' is, if a reader can take
+ * it from there: the vector is being written as an element of the plan's
+ * table, as 'size' bytes of what it held when it was coded, and for the
+ * first time. NULL otherwise. The column counts as taken.
+ */
+rws_planned_column* rws_take_planned_column(rws_writer* w, SEXP vector, size_t size, unsigned* index);
+/* Have the 'n' strings of a column that was taken enter the histories. */
+void rws_remember_table_strings(rws_writer* w, const SEXP* strings, size_t n);
+/* The elements of a logical, integer or double vector that is a column of
+   a table, for rws_literals_cost(). */
+typedef struct rws_literal {
+  const void* data;
+  size_t n;
+  unsigned width;
+  uint8_t kind;
+  bool counted; /* its size is asked for */
+  bool indices; /* of a dictionary of strings: no earlier vector gives them, and later ones follow them as such */
+} rws_literal;
+/* What each of 'count' columns of a table takes as a literal; see
+   rws-write.c. */
+void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned count, size_t* sizes);
+/* From here until rws_end_model_block(), what the writer writes is kept
+   and not written: a block of its buffer, coded as it would be without
+   the byte model. */
+void rws_begin_model_block(rws_writer* w);
+/* Write the block of 'n' bytes at 'data' as the byte model codes it, as it
+   was kept or as it is, whichever takes least. Returns what it takes, and
+   in '*kept' whether it is the block that was kept. */
+size_t rws_end_model_block(rws_writer* w, const uint8_t* data, size_t n, bool* kept);
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress);
 
 /* Drop all that has been written, and start again without compression in the
@@ -1639,6 +1767,7 @@ static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
   return i < order.first + right ? i + left : i - right;
 }
 
+bool rws_column_is_shared(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
 bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
 rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows);
 
@@ -1646,6 +1775,7 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
+size_t rws_planned_context_margin(const rws_writer* w);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
 /* The same for the indices of a string dictionary of 'distinct' strings,
@@ -1664,6 +1794,27 @@ size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, con
 size_t rws_planned_index_blocks(rws_writer* w);
 void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
+
+/* How many of the limits there are that the counts of a coded selection
+   can have: see run_selection() in rws-contexts.c. */
+#define RWS_ROW_BIT_LIMITS 3
+size_t rws_row_bits_cost(
+  rws_writer* w,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit
+);
+const uint8_t* rws_code_row_bits(
+  rws_writer* w,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit,
+  size_t* size
+);
 
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
@@ -1935,6 +2086,9 @@ void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t ro
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* What the mask that rws_plan_mask() just chose takes: its dense blocks,
+   the marker and the slot. */
+size_t rws_planned_mask_cost(const rws_writer* w);
 /* The reader keeps a new mask of every literal, in blocks or coded. Call
    this for one that is written, and not for a plan that is dropped. */
 void rws_keep_planned_mask(rws_writer* w);
@@ -2124,6 +2278,12 @@ typedef struct rws_reader {
   struct rws_filling* filling;       /* lists whose elements are being read; see read_list() */
   rws_kept_qr kept_qr;               /* of the last replayed QR matrix that kept anything */
 
+  /* Experimental mode; see rws-experimental.c. */
+  rws_memory codec_memory;
+  struct rws_coded_table* coded;     /* the innermost table whose coded columns are still to be taken, or NULL */
+  unsigned model_histories;
+  rws_bc_model* byte_model;          /* NULL before the first block that it codes */
+
 
   /* The variable of a workspace that is being read, for a message. */
   const char* variable;
@@ -2198,6 +2358,42 @@ void rws_reader_init_tables(rws_reader* r);
 /* Read what follows the header, which has just been read, as blocks. */
 void rws_reader_start_blocks(rws_reader* r);
 void rws_reader_close(rws_reader* r);
+
+/* The coded columns of a table, from RWS_TABLE_MARKER until the table's
+   elements are read. */
+typedef struct rws_coded_column {
+  int64_t* values; /* NULL once the column is taken */
+  uint64_t labels;
+  uint8_t flags;
+} rws_coded_column;
+
+typedef struct rws_coded_table {
+  size_t rows;
+  unsigned count;
+  rws_coded_column* columns;
+  const struct rws_filling* filling; /* the pass over the table's elements, or NULL before it starts */
+  struct rws_coded_table* outer;
+} rws_coded_table;
+
+/* Read what follows RWS_TABLE_MARKER ahead of a list, and decode the
+   columns. The table is then the reader's innermost. */
+void rws_read_table(rws_reader* r);
+/* Free the innermost table, whose elements are read. */
+void rws_end_table(rws_reader* r);
+/* Read the position of a coded column in place of the length of a vector
+   of 'kind', and check that the vector can take it. Returns the column. */
+rws_coded_column* rws_coded_column_for(rws_reader* r, uint8_t kind);
+/* Fill the 'n' elements of a logical, integer or double vector from a
+   coded column, which is then taken. */
+void rws_read_coded_column(rws_reader* r, rws_coded_column* column, uint8_t kind, void* data, size_t n);
+/* Let go of the values of a column. */
+/* Have the strings of a coded column enter the histories, as
+   rws_remember_table_strings() does for a writer. */
+void rws_remember_coded_strings(rws_reader* r, const rws_coded_column* column);
+void rws_take_coded_column(rws_reader* r, rws_coded_column* column);
+/* The model of the blocks that a byte coder made, created at the first. */
+rws_bc_model* rws_reader_byte_model(rws_reader* r);
+void rws_seed_byte_model(rws_bc_model* model, unsigned histories);
 
 void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);
@@ -2365,6 +2561,15 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
+void rws_read_row_bits(
+  rws_reader* r,
+  uint8_t* selected,
+  const uint16_t* contexts,
+  size_t rows,
+  unsigned distinct,
+  unsigned limit,
+  uint64_t coded
+);
 void rws_read_pins(rws_reader* r);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
@@ -2463,6 +2668,7 @@ size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigne
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
+bool rws_derived_bare(const uint8_t* coded, size_t size);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);

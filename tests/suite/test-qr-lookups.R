@@ -83,6 +83,27 @@ test_that("the columns that stand for a factor are looked up in the model frame"
   }
 })
 
+test_that("experimental mode looks columns up beside the first rows that it leaves to a reader", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(c(compression_switches, "RWS_TABLES", "RWS_BYTE_MODEL"), RWS_TABLES = "0")
+  # Without scales the other columns of the matrix say their diagonals in
+  # place of their first rows, and a reader works those out from columns
+  # that it looked up.
+  fits <- with_data(lookup_data(), list(
+    lm(y ~ price + carrier, d),
+    lm(y ~ carrier + size + weekend + price, d),
+    lm(y ~ 0 + carrier + size + weekend + price, d)
+  ))
+  for (fit in fits) {
+    bytes <- with_and_without_lookups(fit, "experimental")
+    expect_true(has_feature(bytes$with, "qr_lookups"))
+    expect_true(has_feature(bytes$with, "byte_model"))
+    expect_false(has_feature(bytes$without, "qr_lookups"))
+    expect_lt(length(bytes$with), length(bytes$without))
+    expect_fit_restored(rws_unserialize(bytes$with), fit)
+  }
+})
+
 # lookup_data() with ordered factors of 'levels' levels each, named g and the
 # number of levels, whatever contrasts the session has for them.
 ordered_data <- function(levels, n = 6000L) {

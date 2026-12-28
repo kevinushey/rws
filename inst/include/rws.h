@@ -141,6 +141,12 @@ RWS_EXPORT int rws_format_version(void);
 #define RWS_COMPRESS_COMPACT 3
 
 /*
+ * Not one of those modes: everything rws has, whatever the time it takes.
+ * A file written with it may not load in another version of rws.
+ */
+#define RWS_COMPRESS_EXPERIMENTAL 4
+
+/*
  * Options
  *
  * Every operation takes a pointer to a structure of options, and NULL for

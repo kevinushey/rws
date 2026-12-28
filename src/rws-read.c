@@ -811,6 +811,7 @@ typedef struct atomic_shape {
     rws_selection selection;
     rws_product_shape product;
     rws_context_plan coded;
+    rws_coded_column* column;
   } as;
 } atomic_shape;
 
@@ -882,6 +883,12 @@ static uint64_t read_atomic_shape(
       rws_corrupt("invalid linear prediction length");
     shape->layout = RWS_LAYOUT_PREDICTION;
     return length;
+  case RWS_TABLE_MARKER:
+    if (!numeric && kind != RWS_LGL)
+      rws_corrupt("invalid coded column");
+    shape->layout = RWS_LAYOUT_TABLE;
+    shape->as.column = rws_coded_column_for(r, kind);
+    return r->coded->rows;
   case RWS_PRODUCT_MARKER:
     if (!(r->block_versions & RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
       rws_corrupt("invalid matrix product");
@@ -969,6 +976,10 @@ static void read_atomic_data(
     break;
   case RWS_LAYOUT_MATRIX:
     rws_read_matrix(r, data, n, width, shape->rows, shape->distinct);
+    break;
+  case RWS_LAYOUT_TABLE:
+    rws_read_coded_column(r, shape->as.column, kind, data, n);
+    rws_reader_poll(r);
     break;
   case RWS_LAYOUT_CONTEXT:
   case RWS_LAYOUT_LITERAL:
@@ -1608,6 +1619,38 @@ static SEXP read_string_rows(rws_reader* r, uint8_t tag)
 }
 
 /* Keep the batch out of the recursive read_item() frame. */
+/* A column of strings that was coded with the others of its table: the
+   strings that its codes stand for come here. */
+static RWS_NOINLINE SEXP read_table_strings(rws_reader* r, uint8_t tag)
+{
+  rws_coded_column* column = rws_coded_column_for(r, RWS_STR);
+  R_xlen_t n = (R_xlen_t) r->coded->rows;
+  R_xlen_t count = rws_check_count(r, column->labels, 1);
+  SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+  R_xlen_t id = begin(r, x, tag);
+
+  SEXP labels = PROTECT(Rf_allocVector(STRSXP, count));
+  for (R_xlen_t j = 0; j < count; j++) {
+    SEXP string = read_string(r);
+    if (string == NA_STRING)
+      rws_corrupt("invalid coded column");
+    SET_STRING_ELT(labels, j, string);
+  }
+
+  /* rws_read_table() has checked the codes against the labels */
+  const int64_t* codes = column->values;
+  for (R_xlen_t i = 0; i < n; i++)
+    SET_STRING_ELT(x, i, codes[i] == RWS_TC_MISSING ? NA_STRING : STRING_ELT(labels, (R_xlen_t) codes[i]));
+  rws_remember_coded_strings(r, column);
+  rws_take_coded_column(r, column);
+  r->unpolled += (size_t) n * sizeof(SEXP);
+  rws_reader_poll(r);
+
+  UNPROTECT(2);
+  finish_strings(r, x, tag, id);
+  return x;
+}
+
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
   bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
@@ -1642,6 +1685,8 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     return read_digits(r, tag);
   if (!dictionary && length == RWS_ROW_MAP_MARKER)
     return read_string_rows(r, tag);
+  if (!dictionary && length == RWS_TABLE_MARKER)
+    return read_table_strings(r, tag);
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
     if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
@@ -1706,6 +1751,13 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   uint64_t length = rws_get_varint(r);
+  bool coded = length == RWS_TABLE_MARKER;
+  if (coded) {
+    if (!(r->block_versions & RWS_VERSION_TABLES) || type != VECSXP)
+      rws_corrupt("unexpected coded table");
+    rws_read_table(r);
+    length = rws_get_varint(r);
+  }
   rws_column_order order = { 0 };
   SEXP places = R_NilValue;
   if (length == RWS_COLUMN_ORDER_MARKER) {
@@ -1734,10 +1786,14 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   size_t mark = open_object(r, id);
   rws_filling filling = { x, r->filling };
   r->filling = &filling;
+  if (coded)
+    r->coded->filling = &filling;
   for (R_xlen_t i = 0; i < n; i++)
     SET_VECTOR_ELT(x, rws_column_at(order, i), read_item(r));
   r->filling = filling.previous;
   rws_end_pins(r->histories.derived, &filling);
+  if (coded)
+    rws_end_table(r);
   close_objects(r, mark);
 
   finish(r, x, tag, id);

@@ -190,10 +190,45 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
   }
 }
 
+/* The byte model takes in or decodes under half a megabyte a second: a
+   block of its bytes counts towards the next look for an interrupt as so
+   many of another codec's, which is one look for each full block. */
+#define MODEL_WORK (RWS_INTERRUPT_BYTES / RWS_BLOCK_SIZE)
+
+/* A block of the byte model's that went out as it would have without the
+   model: one block of the same bytes, of another codec and without a
+   filter, which the model takes in once it is decoded. That block is one
+   of the run that a prefix is taken from, as any other is. */
+static void read_learned_block(rws_reader* r, const rws_block* b, uint8_t* dest)
+{
+  rws_block inner;
+  rws_read_block_header(r, &inner);
+  if (inner.size != b->size || inner.filter != RWS_FILTER_NONE || inner.codec == RWS_CODEC_MODEL ||
+      inner.codec == RWS_CODEC_LEARNED || inner.codec == RWS_CODEC_LEARNED_BLOCK)
+    rws_corrupt("invalid modelled block");
+
+  rws_read_block_data(r, &inner, dest);
+  rws_bc_learn(rws_reader_byte_model(r), RWS_BC_TEXT, dest, b->size);
+  r->unpolled += b->size * MODEL_WORK;
+}
+
 /* Decode the data of the block whose header was just read into 'dest'. */
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
+  if (b->histories) {
+    if (r->model_histories & b->histories)
+      rws_corrupt("repeated model history");
+    rws_seed_byte_model(rws_reader_byte_model(r), b->histories);
+    r->model_histories |= b->histories;
+  }
+  if (b->codec == RWS_CODEC_LEARNED_BLOCK) {
+    read_learned_block(r, b, dest);
+    return;
+  }
+
   r->unpolled += b->size;
+  if (b->codec == RWS_CODEC_LEARNED || b->codec == RWS_CODEC_MODEL)
+    r->unpolled += b->size * MODEL_WORK;
 
   /* a filter is undone from the work area */
   uint8_t* target = b->filter == RWS_FILTER_NONE ? dest : r->work;
@@ -202,6 +237,9 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     read_records(r, b, dest);
   } else if (b->codec == RWS_CODEC_STORED) {
     rws_raw_read(r, target, b->filtered_size);
+  } else if (b->codec == RWS_CODEC_LEARNED) {
+    rws_raw_read(r, target, b->size);
+    rws_bc_learn(rws_reader_byte_model(r), RWS_BC_TEXT, target, b->size);
   } else {
     /* a stored size is smaller than RWS_BLOCK_SIZE, so the buffer can hold it */
     if (!rws_raw_fill(r, b->stored_size))
@@ -221,6 +259,8 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
           for (size_t i = j; i < b->size; i += stride)
             dest[i] = r->work[at++];
       }
+    } else if (b->codec == RWS_CODEC_MODEL) {
+      ok = rws_bc_decode(rws_reader_byte_model(r), RWS_BC_TEXT, r->raw_cur, b->stored_size, target, b->size);
     } else if (b->codec == RWS_CODEC_PREFIX) {
       uint32_t length;
       if (b->stored_size <= sizeof(length))

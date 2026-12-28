@@ -398,15 +398,17 @@ static const struct {
   { RWS_COMPRESS_BALANCED, "balanced" },
   { RWS_COMPRESS_FAST, "fast" },
   { RWS_COMPRESS_COMPACT, "compact" },
+  { RWS_COMPRESS_EXPERIMENTAL, "experimental" },
 };
 
-/* In the flags byte, bit 0 marks compression and bit 5 payload reuse.
+/* In the flags byte, bit 0 marks compression and bit 5 payload reuse, and
+   bit 63 of the features is the byte model of experimental mode alone.
    'balanced' and 'fast' give the flags expected for those modes. Where the
    R package is there to compare with, each mode must also write what
    the R function writes in the same mode. */
 static int compression_case_fails(SEXP object, int balanced, int fast)
 {
-  const uint64_t expected[] = { 0x00, balanced, fast, 0x21 };
+  const uint64_t expected[] = { 0x00, balanced, fast, 0x21, 0x21 };
   SEXP env = PROTECT(new_workspace());
   Rf_defineVar(Rf_install("object"), object, env);
   int compare = getenv("RWS_TEST_PACKAGE") != NULL;
@@ -419,8 +421,10 @@ static int compression_case_fails(SEXP object, int balanced, int fast)
     rws_write_options options = { .size = sizeof(rws_write_options), .compress = compression_modes[i].value };
     SEXP bytes = PROTECT(rws_serialize(object, &options));
     SEXP out = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
-    if ((header_features(bytes) & 0x21) != expected[i] || !R_compute_identical(object, out, 0) ||
-        VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
+    int modelled = (header_features(bytes) >> 63) != 0;
+    if ((header_features(bytes) & 0x21) != expected[i] ||
+        modelled != (compression_modes[i].value == RWS_COMPRESS_EXPERIMENTAL) ||
+        !R_compute_identical(object, out, 0) || VECTOR_ELT(out, 0) == VECTOR_ELT(out, last)) {
       printf("FAILED: compression mode %d did not write as %s mode\n", options.compress,
              compression_modes[i].name);
       failed = 1;
@@ -480,7 +484,7 @@ static SEXP mode_error(SEXP condition, void* data)
 /* A value that names no mode is an error, not a guess at one. */
 static int unknown_mode_fails(void)
 {
-  const int modes[] = { -1, 4 };
+  const int modes[] = { -1, 5 };
   int failed = 0;
   for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
     mode_call call = { modes[i], 0 };
@@ -2362,6 +2366,7 @@ static void run(void* data)
   /* Check the default searches even when running diagnostics. */
   set_switch("RWS_DEDUP_PAYLOADS", NULL);
   set_switch("RWS_LARGE_DICTIONARIES", NULL);
+  set_switch("RWS_BYTE_MODEL", NULL);
   rws_write_options compressed = { .size = sizeof(rws_write_options), .compress = 1 };
   /* the one without the R package is before those that load it */
   *failed = !refused || wrong_r || null_path_fails() || error_classes_fail() || packageless_wrappers_fail()

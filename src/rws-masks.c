@@ -20,6 +20,7 @@ struct rws_masks {
   rws_mask slots[RWS_MASK_SLOTS];
   unsigned next;
   rws_mask found; /* what find_mask() did not have: its bits are in 'scratch' */
+  size_t planned; /* what the mask that rws_plan_mask() last chose takes */
   uint8_t* block;
   uint8_t scratch[RWS_MASK_MAX_ROWS / 8];
 };
@@ -205,7 +206,13 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
      the old length. Both block totals include their headers. */
   bool smaller = size + RWS_VARINT_MAX + 1 < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   w->prediction = saved;
+  masks->planned = size + RWS_VARINT_MAX + 1;
   return smaller ? slot : -1;
+}
+
+size_t rws_planned_mask_cost(const rws_writer* w)
+{
+  return w->histories.masks->planned;
 }
 
 void rws_keep_planned_mask(rws_writer* w)

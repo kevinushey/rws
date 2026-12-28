@@ -254,7 +254,9 @@ changing_when_written <- function(value, to = -1) {
 
 # An ALTREP vector that holds 'list', and puts 'value' in its position
 # 'at' when R's serialization writes it: the list itself is changed, and
-# every list that has it as an element with it. A list that has the
+# every list that has it as an element with it. If 'value' is a function,
+# the element is what it returns, called after the old one is taken out
+# of the list. A list that has the
 # vector in it is given as an environment, which is assigned the list as
 # 'value' once it has all its elements.
 replacing_when_written <- function(list, at, value) {
@@ -272,6 +274,12 @@ counting_list <- function(x, class) {
 
 length_calls <- function(x) {
   altrep_data2(x)[[1L]]
+}
+
+# An ALTREP character vector of the strings 'x' that counts the calls of its
+# Length method in the same way.
+counting_strings <- function(x) {
+  .Call(native_routines()$counting_strings, x)
 }
 
 # An ALTREP vector of the integers in 'x', of class "hexmode" and with names,
@@ -495,7 +503,7 @@ feature_bits <- c(
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
   column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, products = 53L, digits = 54L, dates = 55L,
   missing_terms = 56L, fit_corrections = 57L, string_rows = 58L, qr_lookups = 59L, logarithms = 60L,
-  predictions = 61L
+  predictions = 61L, tables = 62L, byte_model = 63L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.
@@ -1182,7 +1190,11 @@ written_blocks <- function(bytes) {
     method <- as.integer(bytes[[at]])
     at <- at + 1L
     codec <- method %% 16L
-    filter <- if (codec == 2L) 17L + method %/% 16L else method %/% 16L + 1L
+    # The high nibble of a model block names histories, not a filter.
+    high <- method %/% 16L
+    if (codec %in% 7:9)
+      high <- 0L
+    filter <- if (codec == 2L) 17L + high else high + 1L
 
     data <- size
     bits <- special <- exponent <- base <- NA_real_
@@ -1210,7 +1222,13 @@ written_blocks <- function(bytes) {
         at <- at + 8L * as.integer(special)
     }
 
-    if (codec != 0L || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
+    # A block that the byte model only takes in is stored as it is, or is
+    # a header: the block that follows that, a row of its own here, has
+    # the bytes.
+    stored <- codec == 0L || codec == 8L
+    if (codec == 9L) {
+      data <- 0
+    } else if (!stored || filters[[filter]] %in% c("patches", "palette", "delta", "float32", "predict", "column")) {
       data <- varint_at(bytes, at)
       at <- data[[2]]
       data <- data[[1]]
@@ -1221,7 +1239,7 @@ written_blocks <- function(bytes) {
       size = size,
       filter = filters[[filter]],
       method = method,
-      compressed = codec != 0L && codec != 2L, # extended filters are stored
+      compressed = !stored && codec != 2L, # extended filters are stored
       written = at - start,
       payload = at - data,
       bits = bits,

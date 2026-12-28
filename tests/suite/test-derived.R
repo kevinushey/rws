@@ -562,6 +562,14 @@ test_that("derived blocks have independent decoding examples and check their hea
   expect_error(rws_unserialize(block(4, 0)), "invalid derived column transform")
   expect_error(rws_unserialize(block(4, 17)), "invalid derived column transform")
   expect_error(rws_unserialize(block(4, 2)), "short derived column header")
+
+  # a header alone is a block that its key gives whole, and only what
+  # announces the byte model has such blocks
+  whole <- block(5, 100, frame = raw())
+  expect_error(rws_unserialize(whole), "short derived column header")
+  whole <- redigest(set_features(whole, "byte_model"))
+  expect_identical(rws_unserialize(whole), list(key, rep(c(0, -2, 0, 1), 4)))
+
   unmarked <- set_features(block(5, 10), "derived", value = FALSE)
   unmarked <- set_features(unmarked, "columns")
   expect_error(rws_unserialize(redigest(unmarked)), "invalid column transform")

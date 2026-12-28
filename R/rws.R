@@ -323,6 +323,11 @@
 #' and metadata, `"compact"` can also try level 6 with or without a text
 #' prefix. It keeps the smaller result.
 #'
+#' `compress = "experimental"` is not one of these modes. It shows how
+#' small a workspace gets when time is no object: a save can take minutes
+#' and a load most of a minute, and a file written with it may not load
+#' in another version of rws.
+#'
 #' All three compressed modes can store the data of two independent
 #' vectors once if their types and bytes match. The vectors remain
 #' independent after loading, each with its own attributes. This search

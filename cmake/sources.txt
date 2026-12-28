@@ -1,4 +1,6 @@
 src/rws-api.c
+src/rws-experimental.c
+src/rws-bytecoder.c
 src/rws-columns.c
 src/rws-compat.c
 src/rws-compress.c
@@ -24,6 +26,7 @@ src/rws-qr.c
 src/rws-read.c
 src/rws-rows.c
 src/rws-table.c
+src/rws-tablecodec.c
 src/rws-text.c
 src/rws-timestamps.c
 src/rws-wrappers.c

@@ -39,13 +39,15 @@
  * After RWS_QR_MARKER come
  *
  *   rows and columns, as varints
- *   a flags byte: RWS_QR_FUSED, RWS_QR_SCALED
+ *   a flags byte: RWS_QR_FUSED, RWS_QR_SCALED, RWS_QR_TOPS
  *   a byte per column: RWS_QR_RAW, RWS_QR_REPLAYED or RWS_QR_LOOKED_UP
  *   if any is RWS_QR_LOOKED_UP, the position of the model frame as a varint
  *     and, for each that is, two varints: which column of the frame it is
  *     looked up in, and how many different values that has
- *   the first p rows, as p * p doubles in column order
- *   the scalars of each replayed column k, k of them, as doubles
+ *   the first p rows, as p * p doubles in column order, unless
+ *     RWS_QR_TOPS has each column bring its own
+ *   the scalars of each replayed column k, k of them, as doubles, unless
+ *     RWS_QR_TOPS has each column bring its own
  *   for each column that is looked up, a double for each of those values
  *   with RWS_QR_SCALED, the scale of each row below the first p: n - p
  *     doubles after their count, or as a row dictionary of one column
@@ -56,7 +58,12 @@
  *     otherwise the n doubles of that column of the model matrix, unless
  *     it is looked up, a varint count of corrections and, for each, the
  *     varint distance in rows from the one before it (from row p for the
- *     first) and the 8 bytes of the element
+ *     first) and the 8 bytes of the element;
+ *     with RWS_QR_TOPS, after a raw column its first p rows as bytes, and
+ *     before the corrections of another a byte, RWS_QR_TOP_GIVEN,
+ *     RWS_QR_TOP_STEPS or RWS_QR_TOP_DOTS, then its first p rows, or its
+ *     diagonal alone unless they are given, then its scalars, unless they
+ *     are from dot products
  *   the XXH64 of the bytes of the whole matrix, with seed 0
  *
  * The doubles are payloads for the numeric block codecs, each starting a
@@ -66,6 +73,20 @@
  * length are: a model's predictors are often columns of a data frame
  * written before it. Only the whole matrix enters the prediction
  * histories. A dictionary of scales can take a shared dictionary slot.
+ *
+ * The first p rows of a column take the same steps as the rows below
+ * them, each from the row it starts on: step l reads on row l the element
+ * that reflection l keeps on its diagonal, which the matrix does not hold,
+ * and leaves that row as the matrix has it. Under RWS_QR_TOPS a reader
+ * runs them on those rows of the model matrix: see derive_top(). It needs
+ * what the reflection of every column before it keeps, so a column says
+ * only its diagonal as long as every column before it did, and it needs
+ * rows that scales leave unknown, so a matrix with scales has no
+ * RWS_QR_TOPS. With every row of the column a reader can also compute the
+ * scalars as dqrdc2 did, which gives the doubles that it used where its
+ * BLAS summed a dot product in order, as R's own does: see
+ * derive_column(). The experimental writer sets RWS_QR_TOPS, under
+ * RWS_VERSION_BYTE_MODEL for want of a bit of its own.
  *
  * A column that is looked up is replayed like any other. The matrix is then
  * an element of a list, fit$qr, that is an element of another, the fit. The
@@ -111,6 +132,13 @@
 #define RWS_QR_SCALED 0x02
 #define RWS_QR_PRODUCT 0x04
 #define RWS_QR_KEEPS_SCALES 0x08
+#define RWS_QR_TOPS 0x10
+
+/* Where the first p rows of a column come from under RWS_QR_TOPS, and the
+   scalars of its steps. */
+#define RWS_QR_TOP_GIVEN 0
+#define RWS_QR_TOP_STEPS 1
+#define RWS_QR_TOP_DOTS 2
 
 /* The reader runs up to this many steps on every element. */
 static bool valid_shape(uint64_t rows, uint64_t columns)
@@ -1087,6 +1115,83 @@ static inline bool same_double(double replayed, double stored)
   return a == b && replayed == replayed;
 }
 
+static bool same_doubles(const double* replayed, const double* stored, size_t n)
+{
+  for (size_t i = 0; i < n; i++) {
+    if (!same_double(replayed[i], stored[i]))
+      return false;
+  }
+  return true;
+}
+
+/*
+ * The first p rows of column k, in place of those of the model matrix in
+ * 'top': steps 0 to k-1, each from its own row down, then what dqrdc2
+ * makes of the rest once it has the column's length, which is 'diagonal'
+ * with its sign changed. 'qr' holds the columns before this one, and
+ * 'kept' the element that each of their reflections keeps; that of this
+ * one is added to it.
+ */
+static void derive_top(
+  double* top,
+  size_t k,
+  size_t p,
+  const double* qr,
+  size_t rows,
+  double* kept,
+  const double* t,
+  double diagonal,
+  step_loops loops
+) {
+  for (size_t l = 0; l < k; l++) {
+    loops.one(top + l, &kept[l], t[l], 1);
+    loops.one(top + l + 1, qr + l * rows + l + 1, t[l], p - l - 1);
+  }
+
+  double reciprocal = 1.0 / -diagonal;
+  kept[k] = kept_element(top[k], reciprocal);
+  top[k] = diagonal;
+  for (size_t i = k + 1; i < p; i++)
+    top[i] *= reciprocal;
+}
+
+/*
+ * Column k whole, in place of that of the model matrix in 'column': as
+ * derive_top() for every row, with the scalar of each step from the dot
+ * product that dqrdc2 takes it from. Returns false at a scalar that is not
+ * the one in 'expected', if that is given, and leaves the column part way.
+ */
+static bool derive_column(
+  double* column,
+  size_t k,
+  const double* qr,
+  size_t rows,
+  double* kept,
+  double diagonal,
+  step_loops loops,
+  dot_fn dot,
+  const double* expected
+) {
+  for (size_t l = 0; l < k; l++) {
+    const double* v = qr + l * rows;
+    double sum = dot(&kept[l], column + l, 1, 0);
+    sum = dot(v + l + 1, column + l + 1, rows - l - 1, sum);
+    double t = -sum / kept[l];
+    if (expected != NULL && !same_double(t, expected[l]))
+      return false;
+
+    loops.one(column + l, &kept[l], t, 1);
+    loops.one(column + l + 1, v + l + 1, t, rows - l - 1);
+  }
+
+  double reciprocal = 1.0 / -diagonal;
+  kept[k] = kept_element(column[k], reciprocal);
+  column[k] = diagonal;
+  for (size_t i = k + 1; i < rows; i++)
+    column[i] *= reciprocal;
+  return true;
+}
+
 /* ---- reader ---- */
 
 size_t rws_qr_shape(rws_reader* r, size_t* rows)
@@ -1149,7 +1254,11 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
   if (r->block_versions & RWS_VERSION_GLM)
     known |= RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES;
-  if ((flags & ~known) || ((flags & RWS_QR_KEEPS_SCALES) && !(flags & RWS_QR_SCALED)))
+  if (r->block_versions & RWS_VERSION_BYTE_MODEL)
+    known |= RWS_QR_TOPS;
+  bool tops = flags & RWS_QR_TOPS;
+  if ((flags & ~known) || ((flags & RWS_QR_KEEPS_SCALES) && !(flags & RWS_QR_SCALED)) ||
+      (tops && (flags & RWS_QR_SCALED)))
     rws_corrupt("invalid QR matrix flags");
 
   uint8_t kinds[RWS_QR_MAX_COLUMNS];
@@ -1159,7 +1268,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   for (size_t k = 0; k < p; k++) {
     if (kinds[k] > last_kind)
       rws_corrupt("invalid QR matrix column");
-    if (kinds[k] != RWS_QR_RAW)
+    if (kinds[k] != RWS_QR_RAW && !tops)
       n_scalars += k;
     n_lookups += kinds[k] == RWS_QR_LOOKED_UP;
   }
@@ -1184,7 +1293,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
   bool fused = flags & RWS_QR_FUSED;
 
-  SEXP top_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) (p * p)));
+  SEXP top_ = PROTECT(Rf_allocVector(REALSXP, tops ? 0 : (R_xlen_t) (p * p)));
   SEXP scalars_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_scalars));
   SEXP scale_ = PROTECT(Rf_allocVector(REALSXP, flags & RWS_QR_SCALED ? (R_xlen_t) below : 0));
   SEXP values_ = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n_values));
@@ -1192,7 +1301,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   const double* top = REAL(top_);
   const double* scalars = REAL(scalars_);
   const double* scale = REAL(scale_);
-  rws_get_bytes(r, REAL(top_), p * p * 8);
+  if (!tops)
+    rws_get_bytes(r, REAL(top_), p * p * 8);
   rws_get_bytes(r, REAL(scalars_), n_scalars * 8);
   rws_get_bytes(r, REAL(values_), n_values * 8);
   if (flags & RWS_QR_SCALED)
@@ -1215,6 +1325,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   const double* values = REAL(values_);
   uint64_t coded = UINT64_MAX; /* the column of the frame that 'codes_' is of */
   size_t distinct = 0;         /* and how many different values it has */
+  bool derives = tops;         /* whether every column so far said only its diagonal */
+  double kept[RWS_QR_MAX_COLUMNS];
+  double own[RWS_QR_MAX_COLUMNS];
+  double own_scalars[RWS_QR_MAX_COLUMNS];
   for (size_t k = 0; k < p; k++) {
     double* column = data + k * rows;
     double* a = column + p;
@@ -1222,7 +1336,11 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       if (product != NULL && multipliers[k] != 0)
         rws_corrupt("invalid QR matrix product");
       rws_get_bytes(r, a, below * 8);
-      memcpy(column, top + k * p, p * 8);
+      if (tops)
+        rws_get_bytes(r, column, p * 8);
+      else
+        memcpy(column, top + k * p, p * 8);
+      derives = false;
       continue;
     }
 
@@ -1240,6 +1358,19 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       rws_get_bytes(r, column, rows * 8);
     }
 
+    const double* first = tops ? own : top + k * p;
+    const double* t = tops ? own_scalars : scalars;
+    uint8_t marker = RWS_QR_TOP_GIVEN;
+    if (tops) {
+      marker = rws_get_u8(r);
+      if (marker > RWS_QR_TOP_DOTS || (marker != RWS_QR_TOP_GIVEN && !derives))
+        rws_corrupt("invalid QR matrix column");
+      derives = marker != RWS_QR_TOP_GIVEN;
+      rws_get_bytes(r, own, (derives ? 1 : p) * 8);
+      if (marker != RWS_QR_TOP_DOTS)
+        rws_get_bytes(r, own_scalars, k * 8);
+    }
+
     /* For each column, and not once: reading one can look for an
        interrupt, and the event handlers that run then can change the
        rounding mode. Nothing runs between here and the last step. */
@@ -1250,14 +1381,22 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
        those of the QR matrix */
     if (product != NULL)
       loops.one(product, column, multipliers[k], rows);
-    memcpy(column, top + k * p, p * 8);
+    if (marker == RWS_QR_TOP_DOTS) {
+      derive_column(column, k, data, rows, kept, first[0], loops, fused ? fused_dots() : dot_separate, NULL);
+    } else {
+      if (derives)
+        derive_top(column, k, p, data, rows, kept, t, first[0], loops);
+      else
+        memcpy(column, first, p * 8);
 
-    if (flags & RWS_QR_SCALED) {
-      for (size_t i = 0; i < below; i++)
-        a[i] *= scale[i];
+      if (flags & RWS_QR_SCALED) {
+        for (size_t i = 0; i < below; i++)
+          a[i] *= scale[i];
+      }
+      replay_column(a, below, data + p, rows, k, t, 1.0 / -column[k], loops);
     }
-    replay_column(a, below, data + p, rows, k, scalars, 1.0 / -column[k], loops);
-    scalars += k;
+    if (!tops)
+      scalars += k;
 
     uint64_t count = rws_get_varint(r);
     if (count > below)
@@ -1272,7 +1411,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     }
 
     /* a step on an element takes about as long as a byte of a block */
-    r->unpolled += k * below + (product != NULL ? rows : 0);
+    r->unpolled += (marker == RWS_QR_TOP_DOTS ? 2 : 1) * k * below + (product != NULL ? rows : 0);
     rws_reader_poll(r);
   }
   UNPROTECT(5);
@@ -1798,7 +1937,7 @@ static size_t work_layout(qr_work* work, uint8_t* base, bool search)
   size_t settle = search ? 2 * SETTLE_ROWS : 0;
   size_t used = 0;
   work->product = carve(base, &used, work->rows, sizeof(double));
-  work->a = carve(base, &used, search ? work->rows : below, sizeof(double));
+  work->a = carve(base, &used, work->rows, sizeof(double));
   work->square = carve(base, &used, columns * columns, sizeof(double));
   if (!search)
     return used;
@@ -3227,9 +3366,15 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   double multipliers[RWS_QR_MAX_COLUMNS];
   bool product = gives_product(w, plan, qr, rows, columns, multipliers);
   bool keeps_scales = plan->scaled && rws_glm_weights(w, qr, rows, columns) != NULL;
+  /* a reader that takes the byte model's blocks also works out the first
+     p rows of a column, which scales would keep it from */
+  bool tops = w->policy.try_byte_model && !plan->scaled;
   uint8_t flags = (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0) |
-                             (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0));
+                             (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0) |
+                             (tops ? RWS_QR_TOPS : 0));
 
+  if (tops)
+    w->versions |= RWS_VERSION_BYTE_MODEL;
   w->versions |= RWS_VERSION_QR;
   rws_put_varint(w, RWS_QR_MARKER);
   rws_put_varint(w, rows);
@@ -3247,10 +3392,12 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   qr_work work;
   work_at(&work, w, &matrix, qr, rows, columns, false);
   size_t n_scalars = 0;
-  for (size_t k = 0; k < columns; k++)
-    memcpy(work.square + k * columns, qr + k * rows, columns * sizeof(double));
-  put_doubles(w, work.square, columns * columns);
-  for (size_t k = 0; k < columns; k++) {
+  if (!tops) {
+    for (size_t k = 0; k < columns; k++)
+      memcpy(work.square + k * columns, qr + k * rows, columns * sizeof(double));
+    put_doubles(w, work.square, columns * columns);
+  }
+  for (size_t k = 0; k < columns && !tops; k++) {
     if (plan->kinds[k] != RWS_QR_RAW) {
       memcpy(work.square + n_scalars, plan->scalars + k * columns, k * sizeof(double));
       n_scalars += k;
@@ -3286,10 +3433,18 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   step_loops loops = plan->fused ? work.fused : work.separate;
 
   const double* values = plan->values;
+  bool derives = tops; /* whether a reader has what every reflection so far keeps */
+  dot_fn dot = plan->fused ? work.fused_dot : dot_separate;
+  double kept[RWS_QR_MAX_COLUMNS];
+  double top[RWS_QR_MAX_COLUMNS];
   for (size_t k = 0; k < columns; k++) {
     const double* stored = work.lower + k * rows;
+    const double* first = qr + k * rows;
     if (plan->kinds[k] == RWS_QR_RAW) {
       put_doubles(w, stored, below);
+      if (tops)
+        rws_put_bytes(w, first, columns * sizeof(double));
+      derives = false;
       continue;
     }
 
@@ -3304,12 +3459,45 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
     if (product)
       loops.one(w->kept_qr.product, work.product, multipliers[k], rows);
 
-    if (plan->matched[k]) {
+    /* what a reader can make of the first p rows and of the scalars, by
+       doing here what it would */
+    const double* t = plan->scalars + k * columns;
+    bool from_dots = false;
+    if (derives) {
+      memcpy(work.a, work.product, rows * sizeof(double));
+      from_dots = derive_column(work.a, k, qr, rows, kept, first[k], loops, dot, t) &&
+        same_doubles(work.a, first, columns);
+    }
+    if (derives && !from_dots) {
+      memcpy(top, work.product, columns * sizeof(double));
+      derive_top(top, k, columns, qr, rows, kept, t, first[k], loops);
+      derives = same_doubles(top, first, columns);
+    }
+    if (tops) {
+      rws_put_u8(w, from_dots ? RWS_QR_TOP_DOTS : derives ? RWS_QR_TOP_STEPS : RWS_QR_TOP_GIVEN);
+      if (derives)
+        rws_put_bytes(w, first + k, sizeof(double));
+      else
+        rws_put_bytes(w, first, columns * sizeof(double));
+      if (!from_dots)
+        rws_put_bytes(w, t, k * sizeof(double));
+    }
+
+    if (plan->matched[k] && !from_dots) {
       rws_put_varint(w, 0);
       continue;
     }
 
-    size_t wrong = replay_plan(plan, &work, k, scale, work.a);
+    /* 'a' is the column as a reader has it before the corrections, below
+       the first p rows */
+    size_t wrong = 0;
+    if (from_dots) {
+      memmove(work.a, work.a + columns, below * sizeof(double));
+      for (size_t i = 0; i < below; i++)
+        wrong += !same_double(work.a[i], stored[i]);
+    } else {
+      wrong = replay_plan(plan, &work, k, scale, work.a);
+    }
     rws_put_varint(w, wrong);
     size_t row = 0;
     for (size_t i = 0; i < below; i++) {
