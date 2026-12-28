@@ -1848,15 +1848,30 @@ test_that("large temporary string dictionaries are released after the trial", {
     expect_identical(rws_unserialize(bytes), object)
     expect_identical(table_sizes(x, "compact")[["dictionary"]], 0)
 
-    # Keep the ordinary table for another column. A trial that fails
-    # late can also leave a fresh one for the fallback.
+    # Keep the ordinary table for another column.
     expect_identical(table_sizes(x[1:8192], "compact")[["dictionary"]], 2^14)
+
+    # For digits the fallback would itself trim the table. Make both
+    # stretches that periodic_strings() checks repeat, so it skips it.
+    if (feature == "digits") {
+      for (start in c(1L, 2L) * (n %/% 3L))
+        x[start + seq_len(257L)] <- x[1L]
+    }
     x[n - 1L] <- "invalid"
     bytes <- rws_serialize(x, "compact")
     expect_false(has_feature(bytes, feature))
     expect_identical(rws_unserialize(bytes), x)
-    expect_lte(table_sizes(x, "compact")[["dictionary"]], 2^14)
+    expect_identical(table_sizes(x, "compact")[["dictionary"]], 0)
   }
+
+  # A timestamp trial also stops early when only half the strings
+  # are distinct. Let it see the repeats by skipping chunk dictionaries.
+  Sys.setenv(RWS_LARGE_DICTIONARIES = 0)
+  x <- rep(columns$timestamps, 2L)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "timestamps"))
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(table_sizes(x, "compact")[["dictionary"]], 0)
 })
 
 test_that("distinct strings take little more memory than their table", {
