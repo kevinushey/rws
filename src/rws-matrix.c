@@ -499,9 +499,11 @@ static size_t wide_blocks(
         count = RWS_BLOCK_SIZE / width;
       copy_strided(block, width, data + (i + j * rows) * width, rows * width, count, width);
       if (pass == MEASURE_ROWS) {
-        size += rws_matrix_cost(w, block, count * width, width);
-        if (size >= limit)
+        size += rws_wide_row_cost(w, block, count * width, width);
+        if (size >= limit) {
+          rws_forget_wide_rows(w);
           return size;
+        }
       } else {
         rws_matrix_blocks(w, block, count * width, width);
       }
@@ -630,9 +632,13 @@ bool rws_plan_wide(
   }
   rws_prediction saved = rws_suspend_prediction(w);
   uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
+  rws_start_wide_rows(w, data, n * width, rows);
   size_t size = wide_blocks(w, data, rows, columns, width, block, MEASURE_ROWS, literal);
   w->prediction = saved;
-  return size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
+  bool wins = size + 3 * RWS_VARINT_MAX < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
+  if (!wins)
+    rws_forget_wide_rows(w);
+  return wins;
 }
 
 void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows)
@@ -646,7 +652,9 @@ void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width
   rws_put_varint(w, columns);
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
-  wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
+  if (!rws_replay_wide_rows(w, data, n * width, rows))
+    wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
+  rws_forget_wide_rows(w);
   w->prediction = saved;
 }
 

@@ -2028,6 +2028,15 @@ test_that("diagnostics account for exactly the compressed stream", {
     expect_identical(packed$exponent, 1)
     expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
   }
+
+  # The rows of a wide matrix are counted as they are written, not as they
+  # are measured: see rws_start_wide_rows().
+  scope_envvars(RWS_MATRIX_ROWS = "1")
+  wide <- matrix(sample.int(30000L, 48L), 48L, 8192L)
+  other <- sample.int(length(wide), length(wide) / 10L)
+  wide[other] <- wide[other] + sample.int(1000L, length(other), TRUE)
+  expect_true(has_feature(rws_serialize(wide, TRUE), "wide"))
+  diagnose(wide)
 })
 
 test_that("Numeric palettes preserve distinct bit patterns", {
