@@ -5952,30 +5952,45 @@ static SEXP attribute_reads_altrep(SEXP name, SEXP value, void* data)
   return reads_package_altrep(value, data) ? value : NULL;
 }
 
+/* Whether looking a variable up in 'env' can run the code of a package,
+   as it does in a user-defined database. An R without HASHTAB does not
+   tell one from another environment. */
+static bool lookup_runs_code(SEXP env)
+{
+  return rws_r.hashtab == NULL || rws_env_is_database(env);
+}
+
 /*
  * Whether R's serialization runs R code when it comes to 'env'. It asks
  * native_persistent_name() about an environment unless R_IsNamespaceEnv()
  * or R_IsPackageEnv() says that it has a name, and then writes the name:
  *
- * - the first calls the function of an active binding that it looks up,
- *   see is_namespace(), and R reads the elements of what it found there;
+ * - the first looks up '.__NAMESPACE__.' and the 'spec' of that, which
+ *   calls the function of an active binding and the code of a
+ *   user-defined database, and R reads the elements of what it found;
  * - the second reads the elements of the 'name' attribute;
  * - R warns that a package may not be available when loading, and a
  *   calling handler runs at the warning.
  *
  * The elements matter where the vector is ALTREP, whose class can be of a
- * package.
+ * package. Nothing is looked up here before it is known to run no code.
  */
 static bool env_runs_code(SEXP env)
 {
   if (env == R_GlobalEnv || env == R_BaseEnv || env == R_EmptyEnv || env == R_BaseNamespace)
     return false;
-  if (namespace_check_evaluates(env))
+  if (lookup_runs_code(env) || is_active(R_NamespaceEnvSymbol, env))
     return true;
 
-  SEXP spec = namespace_spec(env);
-  if (spec != NULL && ALTREP(spec))
-    return true;
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  if (info != NULL && TYPEOF(info) == ENVSXP) {
+    if (lookup_runs_code(info) || is_active(R_SpecSymbol, info))
+      return true;
+
+    SEXP spec = bound_value(R_SpecSymbol, info);
+    if (spec != NULL && ALTREP(spec))
+      return true;
+  }
 
   SEXP name = rws_has_attributes(env) ? rws_map_attributes(env, find_attribute, Rf_install("name")) : NULL;
   if (name != NULL && ALTREP(name))
@@ -6055,6 +6070,11 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
       x = rws_closure_body(x);
       break;
     case PROMSXP: {
+      /* an R that does not let a promise be looked into: R's
+         serialization writes one all the same, so this is to give up */
+      if (rws_r.prcode == NULL || rws_r.prenv == NULL || rws_r.prvalue == NULL)
+        return true;
+
       rws_binding promise;
       rws_promise_binding(x, &promise);
       if (reads_package_altrep(promise.env, walk))

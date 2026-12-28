@@ -1692,6 +1692,28 @@ test_that("what R's serialization writes is a callback only where it can run R c
   makeActiveBinding(".__NAMESPACE__.", as.function(alist(NULL), envir = baseenv()), active)
   expect_identical(history_copies(list(x, constant(active)), "fast"), size)
 
+  # It asks that of the environment of a function, and of the one that a
+  # promise is to be evaluated in.
+  caller <- new.env(parent = baseenv())
+  makeActiveBinding(".__NAMESPACE__.", as.function(alist(NULL), envir = baseenv()), caller)
+  enclosed <- compiler::cmpfun(as.function(alist(NULL), envir = caller))
+  expect_identical(history_copies(list(x, constant(enclosed)), "fast"), size)
+  promised <- eval(quote((function(...) get("..."))(sqrt(2))), caller)
+  expect_identical(typeof(promised), "...")
+  expect_identical(history_copies(list(x, constant(list(promised))), "fast"), size)
+
+  # An R that does not let a promise be looked into has R's serialization
+  # write one all the same, as a callback.
+  accessors <- c("PRCODE", "PRENV", "PRVALUE")
+  unevaluated <- constant(without_environment("promise", quote(sqrt(2))))
+  .Call(rws:::r_rws_hide_internals, accessors)
+  on.exit(.Call(rws:::r_rws_restore_internals, accessors), add = TRUE)
+  for (mode in c("none", modes))
+    expect_true(is.raw(rws_serialize(unevaluated, mode)))
+  expect_identical(history_copies(list(x, unevaluated), "fast"), size)
+  .Call(rws:::r_rws_restore_internals, accessors)
+  expect_identical(history_copies(list(x, unevaluated), "fast"), 0)
+
   # Whether it compiles a function that is not is asked as a write begins,
   # and R code can change the answer: after a callback any such function
   # is one.
