@@ -3,33 +3,79 @@
 
 # A matrix of 'n' rows, ten of them different. The trial of a dictionary of
 # its rows takes 32 bytes of working space for each row.
-few_rows <- function(n) {
-  set.seed(1)
+few_rows <- function(n, seed = 1) {
+  set.seed(seed)
   rows <- matrix(as.numeric(sample.int(1000L, 30L)), 10L)
   rows[sample.int(10L, n, TRUE), ]
 }
 
+# What work_space() gives, from the bytes of each kind.
+work <- function(released = c(0, 0, 0), held = c(0, 0, 0)) {
+  matrix(c(released, held), 2L, byrow = TRUE, dimnames = list(c("released", "held"), c("scratch", "aside", "plan")))
+}
+
 test_that("the space of a large trial is given back once its vector is written", {
-  scope_envvars(compression_switches)
+  # a matrix would otherwise be looked for in the one before it, in space
+  # that goes by the larger of the two
+  scope_envvars(compression_switches, RWS_MATRIX_SELECTIONS = "0")
   large <- few_rows(200000L)
+  small <- few_rows(20000L, seed = 2)
   for (compress in c("balanced", "compact")) {
-    # not kept beside whatever the vectors after it take
-    expect_identical(work_space(list(large, 1:10), compress), c(released = 32 * 200000, held = 0))
-    expect_identical(work_space(large, compress), c(released = 32 * 200000, held = 0))
-    expect_identical(rws_unserialize(rws_serialize(list(large, 1:10), compress = compress)), list(large, 1:10))
+    expect_identical(work_space(large, compress), work(released = c(32 * 200000, 0, 0)))
+
+    # between the two, and not only at the end: what the second takes is
+    # still held, and is no part of what the first took
+    x <- list(large, small)
+    expect_identical(work_space(x, compress), work(released = c(32 * 200000, 0, 0), held = c(32 * 20000, 0, 0)))
+    expect_identical(rws_unserialize(rws_serialize(x, compress = compress)), x)
   }
 })
 
 test_that("the space of a small trial is kept for the next one", {
-  scope_envvars(compression_switches)
-  small <- few_rows(20000L)
+  scope_envvars(compression_switches, RWS_MATRIX_SELECTIONS = "0")
+  x <- list(few_rows(20000L), few_rows(10000L, seed = 2))
   for (compress in c("balanced", "compact"))
-    expect_identical(work_space(list(small, 1:10), compress), c(released = 0, held = 32 * 20000))
+    expect_identical(work_space(x, compress), work(held = c(32 * 20000, 0, 0)))
+})
+
+test_that("a large plan is given back once its strings are written", {
+  # two numbers for each string, of where it is repeated from
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 200000L
+  x <- list(sprintf("%d", sample.int(50000L, n, TRUE) + 1000000L), 1:10)
+  for (compress in c("balanced", "compact")) {
+    space <- work_space(x, compress)
+    expect_identical(space["released", "plan"], 8 * n)
+    expect_identical(space["held", ], c(scratch = 0, aside = 0, plan = 0))
+    expect_identical(rws_unserialize(rws_serialize(x, compress = compress)), x)
+  }
+})
+
+test_that("the space that a trial put aside for another is given back as well", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+
+  # A fit to factors has few different rows: the plan of a dictionary of
+  # them is put aside while the replay is tried.
+  set.seed(1)
+  n <- 120000L
+  f <- factor(sample.int(8L, n, TRUE))
+  g <- factor(sample.int(3L, n, TRUE))
+  x <- list(lm(rnorm(n) ~ f + g)$qr$qr, 1:10)
+  for (compress in c("balanced", "compact")) {
+    space <- work_space(x, compress)
+    expect_identical(space[["released", "scratch"]], 32 * n)
+    expect_gt(space[["released", "aside"]], 2^20)
+    expect_identical(space[["held", "scratch"]], 0)
+    expect_identical(space[["held", "aside"]], 0)
+    expect_identical(rws_unserialize(rws_serialize(x, compress = compress)), x)
+  }
 })
 
 test_that("a write without trials takes no working space", {
   scope_envvars(compression_switches)
-  large <- few_rows(200000L)
+  x <- list(few_rows(200000L), 1:10)
   for (compress in c("none", "fast"))
-    expect_identical(work_space(list(large, 1:10), compress), c(released = 0, held = 0))
+    expect_identical(work_space(x, compress), work())
 })

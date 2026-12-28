@@ -1205,7 +1205,9 @@ typedef struct rws_writer {
   /* What a trial keeps for its write; see rws_writer_plan(). */
   void* plan;
   size_t plan_capacity;
-  size_t work_released; /* for tests: the bytes that rws_writer_trim_work() freed */
+  /* for tests: the bytes that rws_writer_trim_work() freed of the working
+     space, of the one put aside and of the plan */
+  size_t work_released[3];
 
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */

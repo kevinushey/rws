@@ -509,22 +509,22 @@ void rws_writer_swap_scratch(rws_writer* w)
   w->scratch_aside_capacity = capacity;
 }
 
-static void release_past(rws_writer* w, void** space, size_t* capacity)
+static void release_past(void** space, size_t* capacity, size_t* released)
 {
   if (*capacity <= RWS_WORK_KEEP)
     return;
 
   free(*space);
   *space = NULL;
-  w->work_released += *capacity;
+  *released += *capacity;
   *capacity = 0;
 }
 
 void rws_writer_release_work(rws_writer* w)
 {
-  release_past(w, &w->scratch, &w->scratch_capacity);
-  release_past(w, &w->scratch_aside, &w->scratch_aside_capacity);
-  release_past(w, &w->plan, &w->plan_capacity);
+  release_past(&w->scratch, &w->scratch_capacity, &w->work_released[0]);
+  release_past(&w->scratch_aside, &w->scratch_aside_capacity, &w->work_released[1]);
+  release_past(&w->plan, &w->plan_capacity, &w->work_released[2]);
 }
 
 void* rws_writer_plan(rws_writer* w, size_t n)

@@ -1029,12 +1029,12 @@ history_copies <- function(x, compress = TRUE) {
 }
 
 # How many bytes of working space rws_serialize() gave back between two
-# objects of 'x', and how many it still holds once 'x' is written: the
-# space of its trials and the plans that they keep for the write.
+# objects of 'x', and how many it still holds once 'x' is written: of the
+# space of its trials, of the one that a trial puts aside for another, and
+# of the plan that a trial keeps for the write.
 work_space <- function(x, compress = TRUE) {
   out <- .Call(rws:::r_rws_work_space, x, compress)
-  names(out) <- c("released", "held")
-  out
+  matrix(out, 2L, byrow = TRUE, dimnames = list(c("released", "held"), c("scratch", "aside", "plan")))
 }
 
 # How many bytes of the vectors it makes rws_unserialize() copies to decode
