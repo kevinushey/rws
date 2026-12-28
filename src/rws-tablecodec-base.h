@@ -770,14 +770,20 @@ static inline int ew_mean(const Ew* e)
 }
 
 // ---------------------------------------------------------------- small helpers
+// The place of the highest bit of x, and zero for zero. A label choice
+// asks for it some twenty times for every label it scores.
 static inline int ilog2(u32 x)
 {
+#if defined(__GNUC__)
+  return x > 1 ? 31 - __builtin_clz(x) : 0;
+#else
   int r = 0;
   while (x > 1) {
     x >>= 1;
     r++;
   }
   return r;
+#endif
 }
 static inline int clip(int x, int lo, int hi)
 {

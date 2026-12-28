@@ -905,6 +905,19 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
   map_init(t, &trans, 16);
   map_init(t, &entCls, 14);
   i32* clsN = (i32*) tc_array(t, (size_t) NC, sizeof(i32));
+
+  // What the maps hold for the group of the row being coded, by label,
+  // by the group that a label was last in, and by class: filled in from
+  // the keys that the group has in each map before the labels of the
+  // partition are scored, and cleared after, so that scoring a label
+  // looks nothing up in a map.
+  IVec* groupLabels = (IVec*) tc_array(t, (size_t) NG, sizeof(IVec));
+  IVec* groupSources = (IVec*) tc_array(t, (size_t) NG, sizeof(IVec));
+  IVec* groupClasses = (IVec*) tc_array(t, (size_t) NG, sizeof(IVec));
+  i32* rowLab = (i32*) tc_array(t, (size_t) V, sizeof(i32));
+  i32* rowLabDay = (i32*) tc_array(t, (size_t) V, sizeof(i32));
+  i32* rowTrans = (i32*) tc_array(t, (size_t) NG, sizeof(i32));
+  i32* rowCls = (i32*) tc_array(t, (size_t) NC, sizeof(i32));
   i32* cls1 = (i32*) tc_array(t, (size_t) NC * N1, sizeof(i32));
   i32* cls2 = runs ? (i32*) tc_array(t, (size_t) NC * N2, sizeof(i32)) : NULL;
 
@@ -985,6 +998,22 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
       // count towards its work alone
       g->choice_steps += nf;
       tc_work(t, (u64) nf);
+
+      const IVec* labels = &groupLabels[e];
+      const IVec* sources = &groupSources[e];
+      const IVec* classes = &groupClasses[e];
+      // a group can have had more labels than the partition has
+      tc_work(t, (u64) labels->n + (u64) sources->n + (u64) classes->n);
+      for (i32 j = 0; j < labels->n; j++) {
+        i32 z = labels->a[j];
+        rowLab[z] = *map_find(&entLab, H2((u64) e, (u64) z));
+        rowLabDay[z] = *map_find(&entLabDay, H2((u64) e, (u64) z));
+      }
+      for (i32 j = 0; j < sources->n; j++)
+        rowTrans[sources->a[j]] = *map_find(&trans, H2((u64) sources->a[j], (u64) e));
+      for (i32 j = 0; j < classes->n; j++)
+        rowCls[classes->a[j]] = *map_find(&entCls, H2((u64) e, (u64) classes->a[j]));
+
       // each of them is scored, and most are ranked: a row of thousands
       // of labels is not to wait for a thousand rows like it
       tc_poll_rows(t, (u32) nf / 16);
@@ -1003,19 +1032,16 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
         fi[2] = p1 * N1 + a1;
         fi[3] = (p2 == a2) * NGB + gb;
         fi[4] = ratio_bucket(cnt1[(size_t) z * N1 + a1], (u32) ((u64) ny[z] * (u32) par1[(size_t) car * N1 + a1] / ((u32) parN[car] + 1)), NRB);
-        i32* ec = map_find(&entLab, H2((u64) e, (u64) z));
-        i32 ecnt = ec ? *ec : 0;
+        i32 ecnt = rowLab[z];
         fi[5] = ratio_bucket((u32) ecnt, (u32) ((u64) ny[z] * (u32) entN[e] / ((u32) parN[car] + 1)), NRB);
         int since = 0;
         if (ecnt) {
-          i32* ed = map_find(&entLabDay, H2((u64) e, (u64) z));
-          i64 dd = ed ? (i64) day - *ed : 99;
+          i64 dd = (i64) day - rowLabDay[z];
           since = dd == 0 ? 11 : dd < 0 ? 10 : dd <= 7 ? (int) dd : dd <= 14 ? 8 : dd <= 28 ? 9 : 10;
         }
         fi[6] = since * 2 + (entLast[e] == z);
         i32 le = lent[z];
-        i32* tr = map_find(&trans, H2((u64) le, (u64) e));
-        i32 tcnt = tr ? *tr : 0;
+        i32 tcnt = rowTrans[le];
         fi[7] = clip(tcnt < 4 ? tcnt : 3 + ilog2((u32) tcnt) - 1, 0, 7) * 8 + clip(ilog2((u32) entOut[le] + 1), 0, 7);
         i32 tc2 = dday[z] == day ? dayc[z] : 0;
         fi[8] = clip(tc2, 0, 3) * 20 + (int) clip64(gap < 600 ? gap / 40 : 15 + (gap - 600) / 300, 0, 19);
@@ -1024,12 +1050,12 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
         fi[11] = ratio_bucket(cntH[(size_t) z * NHR + hr], (u32) ((u64) ny[z] * (u32) parH[(size_t) car * NHR + hr] / ((u32) parN[car] + 1)), NRB);
         i32 cl = s->cls[z];
         fi[12] = ratio_bucket((u32) cls1[(size_t) cl * N1 + a1], (u32) ((u64) clsN[cl] * (u32) par1[(size_t) car * N1 + a1] / ((u32) parN[car] + 1)), NRB);
-        i32* cc = map_find(&entCls, H2((u64) e, (u64) cl));
-        fi[13] = ratio_bucket((u32) (cc ? *cc : 0), (u32) ((u64) clsN[cl] * (u32) entN[e] / ((u32) parN[car] + 1)), NRB);
+        i32 ccnt = rowCls[cl];
+        fi[13] = ratio_bucket((u32) ccnt, (u32) ((u64) clsN[cl] * (u32) entN[e] / ((u32) parN[car] + 1)), NRB);
         if (runs) {
           fi[14] = ratio_bucket((u32) cls2[(size_t) cl * N2 + a2], (u32) ((u64) clsN[cl] * (u32) par2[(size_t) car * N2 + a2] / ((u32) parN[car] + 1)), NRB);
           fi[15] = clip(classRun[e], 0, 11) * 2 + (entLast[e] >= 0 && s->cls[entLast[e]] == cl);
-          fi[16] = clip(ilog2(1 + (u32) (cc ? *cc : 0)), 0, 7) * 8 + clip(ilog2(1 + (u32) entN[e]), 0, 7);
+          fi[16] = clip(ilog2(1 + (u32) ccnt), 0, 7) * 8 + clip(ilog2(1 + (u32) entN[e]), 0, 7);
           fi[17] = (p1 == a1) * NGB + gb;
         }
         i64 sc = 0;
@@ -1121,6 +1147,13 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
           *weight = (i32) clip64((i64) *weight + dw, -wlim, wlim);
         }
       }
+
+      for (i32 j = 0; j < labels->n; j++)
+        rowLab[labels->a[j]] = 0;
+      for (i32 j = 0; j < sources->n; j++)
+        rowTrans[sources->a[j]] = 0;
+      for (i32 j = 0; j < classes->n; j++)
+        rowCls[classes->a[j]] = 0;
     }
     dst[i] = y;
     // ---- state
@@ -1128,9 +1161,13 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
       int found;
       if (ny[y] > 0) {
         ++*map_at(&trans, H2((u64) lent[y], (u64) e), &found);
+        if (!found)
+          ivec_push(t, &groupSources[e], lent[y]);
         entOut[lent[y]]++;
       }
       ++*map_at(&entLab, H2((u64) e, (u64) y), &found);
+      if (!found)
+        ivec_push(t, &groupLabels[e], y);
       *map_at(&entLabDay, H2((u64) e, (u64) y), &found) = day;
       lrow[y] = i;
       ltime[y] = now;
@@ -1153,6 +1190,8 @@ static void code_choice(Eng* g, ChoiceSpec* s, int runs)
         cls2[(size_t) cl * N2 + a2]++;
       cls1[(size_t) cl * N1 + a1]++;
       ++*map_at(&entCls, H2((u64) e, (u64) cl), &found);
+      if (!found)
+        ivec_push(t, &groupClasses[e], cl);
     }
     if (runs)
       classRun[e] = entLast[e] >= 0 && s->cls[entLast[e]] == s->cls[y] ? classRun[e] + 1 : 1;
