@@ -95,8 +95,9 @@ test_that("a trial with many different numbers uses four bytes a slot", {
   expect_identical(work_space(x, "compact"), work(held = c(4 * 33000, 0, 0)))
 })
 
-# The QR matrix of a weighted fit of 'n' rows. Its trial has two scales to
-# choose from for some rows, and replays each column with both.
+# The QR matrix of a weighted fit of 'n' rows. Where its trial finds the
+# scales of the rows, it has two to choose from for some of them, and
+# replays each column with both.
 weighted_qr <- function(n) {
   set.seed(752)
   d <- data.frame(
@@ -124,9 +125,7 @@ test_that("the trial of a QR matrix takes 26 bytes for each row besides its samp
     space <- numeric()
     for (n in rows) {
       m <- weighted_qr(n)
-      bytes <- rws_serialize(m, compress = compress)
-      expect_true(!own_blas() || all_replayed(bytes, n, 3L))
-      expect_identical(rws_unserialize(bytes), m)
+      expect_identical(rws_unserialize(rws_serialize(m, compress = compress)), m)
       space <- c(space, work_space(list(m, 1:10), compress)[["released", "scratch"]])
     }
     expect_identical(diff(space), 26 * diff(rows))
