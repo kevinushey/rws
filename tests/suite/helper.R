@@ -430,6 +430,18 @@ skippable_frame <- function(held) {
   c(as.raw(c(0x50, 0x2a, 0x4d, 0x18)), writeBin(length(held), raw(), size = 4L), held)
 }
 
+# Frames that add nothing to what a Zstandard decoder gives: some of the kind
+# that it skips, one with no data, and another that does not say so.
+empty_frames <- function() {
+  c(
+    lapply(list(raw(), as.raw(1:4), raw(60)), skippable_frame),
+    list(
+      as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x00, 0x01, 0x00, 0x00)),
+      as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58, 0x01, 0x00, 0x00))
+    )
+  )
+}
+
 # 'bytes' with 'extra' ahead of the byte at 'at', which is in what block
 # number 'block' stores, or just after it. The size that the block gives
 # for that grows by as much. See written_blocks().

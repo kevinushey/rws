@@ -75,3 +75,41 @@ test_that("the package has none of the routines of the suite's own library", {
   # a routine that needs nothing of rws is in suite/helper.c, and not both
   expect_identical(intersect(sub("^r_rws_", "", package), names(native_routines())), character())
 })
+
+test_that("the package's routines for tests check what they are given", {
+  env <- new.env()
+  delayedAssign("promise", 1, assign.env = env)
+  block <- as.raw(rep(1:16, 256))
+  expect_true(.Call(rws:::r_rws_same_promise, "promise", env, env))
+
+  # the library's own functions do not: a number was a segfault here
+  for (value in list(1, NULL, character(), "env", list(env))) {
+    expect_error(.Call(rws:::r_rws_same_promise, "promise", value, env), "'x' must be an environment")
+    expect_error(.Call(rws:::r_rws_same_promise, "promise", env, value), "'y' must be an environment")
+    expect_error(.Call(rws:::r_rws_same_promise, "none", env, value), "'y' must be an environment")
+    expect_error(.Call(rws:::r_rws_unbind_cell, value, "promise"), "'env' must be an environment")
+  }
+  for (value in list(1, NULL, character(), NA_character_, c("promise", "promise"))) {
+    expect_error(.Call(rws:::r_rws_same_promise, value, env, env), "'name' must be a single string")
+    expect_error(.Call(rws:::r_rws_unbind_cell, env, value), "'name' must be a single string")
+    expect_error(.Call(rws:::r_rws_without_environment, value, NULL), "'type' must be a single string")
+    expect_error(.Call(rws:::r_rws_find_unwrap, value, "rws"), "'class' must be a single string")
+    expect_error(.Call(rws:::r_rws_find_unwrap, "none", value), "'package' must be a single string")
+  }
+  for (value in list(1, NULL, list("HASHTAB"))) {
+    expect_error(.Call(rws:::r_rws_hide_internals, value), "'names' must be a character vector")
+    expect_error(.Call(rws:::r_rws_restore_internals, value), "'names' must be a character vector")
+  }
+  for (value in list(-1, -0.5, NA, NULL)) {
+    expect_error(.Call(rws:::r_rws_replayed, 1, TRUE, value), "'limit' must be a count")
+    expect_error(.Call(rws:::r_rws_match_after, block, value), "'count' must be a count")
+  }
+  for (value in list(1, NULL, integer(2^16 + 1))) {
+    expect_error(.Call(rws:::r_rws_pack, value, 0L), "'x' must be an integer vector of at most a block")
+    expect_error(.Call(rws:::r_rws_unpack, raw(), value, 0L), "'x' must be an integer vector of at most a block")
+  }
+  for (value in c(0L, 5L, NA))
+    expect_error(.Call(rws:::r_rws_logarithms, 1, value), "'function' must be from 1 to 4")
+  # which would not have ended
+  expect_error(.Call(rws:::r_rws_match_after, block, Inf), "'count' must be a count")
+})

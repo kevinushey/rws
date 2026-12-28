@@ -719,16 +719,19 @@ typedef struct rws_borrowed {
   size_t n;
 } rws_borrowed;
 
+/* Room for text to be moved once in several blocks. */
+#define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
+
 /* The most recent 2 MiB of a run of unfiltered blocks, owned
    independently of the buffers used for direct reads and reassembly.
    rws_read_block_data() has what ends a run. */
 typedef struct rws_prefix {
-  uint8_t* bytes;
-  size_t size;
-  size_t next;
+  uint8_t* bytes; /* a ring of RWS_TEXT_HISTORY_SIZE */
+  size_t size;    /* how many of them are kept, at most RWS_PREFIX_SIZE */
+  size_t next;    /* where the bytes after them go */
 } rws_prefix;
 
-const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch);
+const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n);
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 
 /* What a reader's rws_prefix will hold, as the writer keeps it: in one
@@ -751,9 +754,6 @@ typedef struct rws_text_history {
   uint32_t* marks;
   size_t marked;
 } rws_text_history;
-
-/* Room for the text to be moved once in several blocks. */
-#define RWS_TEXT_HISTORY_SIZE (2 * RWS_PREFIX_SIZE)
 
 void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n);
 void rws_forget_win(rws_text_history* text);
@@ -1843,7 +1843,9 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
 #define RWS_PRODUCT_LIST 64
 
 /* A band of the result is computed beside the matrix to compare the two,
-   so a wider result would take more working space than it is worth. */
+   so a wider result would take more working space than it is worth. A
+   reader refuses one: a replay takes a step for each element of the source
+   and column of the result, however few bytes the stream has of either. */
 #define RWS_PRODUCT_MAX_COLUMNS 4096
 
 /* The vector that holds the data of a vector 'x', where it takes no code

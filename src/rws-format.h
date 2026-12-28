@@ -74,7 +74,8 @@
  * A compressed block includes its stored size, smaller than the input
  * to the codec. The data of RWS_CODEC_ZSTD is one
  * Zstandard frame or several, one after another, which together decode to
- * what the codec was given. RWS_CODEC_RECORDS contains a presence byte
+ * what the codec was given. Every frame in a block has data, and gives the
+ * size of it. RWS_CODEC_RECORDS contains a presence byte
  * followed by blocks for a scatter map, the intervening bytes and up to
  * four numeric streams. See encode_records().
  * RWS_CODEC_HEX stores the offset and decoded size of a compressed

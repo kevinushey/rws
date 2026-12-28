@@ -29,7 +29,7 @@ fn main() {
     if compiler.is_like_msvc() {
         // 'restrict' is not a keyword of the compiler's default language
         build.flag("/std:c11");
-        // fopen() and strerror() are used as the C standard has them
+        // _open() and strerror() are what is meant, whatever MSVC says of them
         build.define("_CRT_SECURE_NO_WARNINGS", None);
     } else {
         build.flag_if_supported("-std=gnu99");

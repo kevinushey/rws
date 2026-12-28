@@ -473,9 +473,7 @@ test_that("R finds no ALTREP class in the package when a stream names one of the
 })
 
 test_that("a writer lets go of what it held once it is done, or has failed", {
-  dir <- tempfile()
-  dir.create(dir)
-  on.exit(unlink(dir, recursive = TRUE))
+  set_wrapper("fails_to_wrap", function(x) stop("not wrapped"), identity)
 
   finalized <- character()
   for (case in c("written", "failed")) {
@@ -489,7 +487,7 @@ test_that("a writer lets go of what it held once it is done, or has failed", {
     if (case == "written")
       rws_serialize(code)
     else
-      expect_error(rws_write(code, dir), "cannot move")
+      expect_error(rws_serialize(list(code, structure(1, class = "fails_to_wrap"))), "not wrapped")
   }
 
   rm(env, code)
