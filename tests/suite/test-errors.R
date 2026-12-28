@@ -308,17 +308,34 @@ test_that("an empty path and a directory are refused before anything is written"
 test_that("a program that a wrapper starts does not get the files that are open", {
   windows <- .Platform$OS.type == "windows"
   skip_if_not(windows || dir.exists("/dev/fd"), "the system does not list what a program has open")
-  file <- tempfile()
-  on.exit(unlink(file))
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  file <- file.path(dir, "file")
 
-  # Windows does not move a file that another program has open
-  start <- function() {
-    if (windows)
-      system("ping -n 3 127.0.0.1", wait = FALSE, show.output.on.console = FALSE)
-    else
-      counts <<- c(counts, length(system("ls /dev/fd", intern = TRUE)))
-  }
+  # Windows does not move a file that another program has open. Each of
+  # these programs has a file for as long as it runs, and ends when the
+  # test removes it.
+  script <- file.path(dir, "script.R")
+  writeLines(c(
+    "running <- commandArgs(TRUE)",
+    "file.create(running)",
+    "until <- Sys.time() + 120",
+    "while (file.exists(running) && Sys.time() < until)",
+    "  Sys.sleep(0.1)",
+    "unlink(running)"
+  ), script)
+  running <- character()
   counts <- integer()
+  start <- function() {
+    if (windows) {
+      running <<- c(running, file.path(dir, paste0("running-", length(running))))
+      args <- c("--vanilla", shQuote(c(script, running[length(running)])))
+      system2(file.path(R.home("bin"), "Rscript"), args, stdout = FALSE, stderr = FALSE, wait = FALSE)
+    } else {
+      counts <<- c(counts, length(system("ls /dev/fd", intern = TRUE)))
+    }
+  }
   start()
   wrap <- function(x) {
     start()
@@ -333,9 +350,17 @@ test_that("a program that a wrapper starts does not get the files that are open"
   for (compress in c(FALSE, TRUE)) {
     rws_write(structure(42, class = "starts_program"), file, compress)
     expect_identical(rws_read(file), 42)
+    rws_write(1, file)
   }
-  if (!windows)
+
+  if (windows) {
+    until <- Sys.time() + 60
+    while (!all(file.exists(running)) && Sys.time() < until)
+      Sys.sleep(0.1)
+    expect_identical(file.exists(running), rep(TRUE, 5L))
+  } else {
     expect_identical(counts, rep(counts[1L], 5L))
+  }
 })
 
 test_that("a directory that cannot be synced leaves the previous file intact", {
