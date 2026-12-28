@@ -169,13 +169,13 @@ The writer leaves a key in the vector it wrote it from in the same way
 finds the keys to try from 512 sampled rows of a block and their
 neighbours, which it converts where they are, and converts all of a key of
 doubles once it codes a block with it. Mixed radix reads integer keys
-only, which are never converted. Before a callback, which could change a vector or drop it, it copies
-the integers and converts the doubles that are still in one. The key of a
-vector written as a payload reference is a copy from the start, as that of
-a dictionary is: the writer need not have that vector for longer. So is
-that of the numbers it makes of digit strings, dates and timestamps, until
-it says how long it holds those
-([#749](https://github.com/kevinushey/rws/issues/749)).
+only, which are never converted. Before a callback, which could change a
+vector or drop it, it copies the integers and converts the doubles that
+are still in one. The key of a vector written as a payload reference is a
+copy from the start, as that of a dictionary is: the writer need not have
+that vector for longer. The numbers it makes of digit strings, dates and
+timestamps and writes as a literal are in vectors that it holds until it
+is done, and their keys stay in those like any other's.
 
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use

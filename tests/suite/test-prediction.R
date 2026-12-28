@@ -469,12 +469,14 @@ test_that("the writer converts a key when a lookup is coded with it or R code co
   expect_identical(key_rows(list(a, b, near), 2L), 0)
   expect_identical(key_rows(list(a + 0, b + 0, near), 2L), 0)
 
-  # The key of numbers the writer has made of strings is converted at
-  # once: it holds those itself, for as long as it sees fit (#749).
+  # Numbers that the writer makes of strings are literals like any other:
+  # it holds them until it is done, and their key stays in them until R
+  # code runs.
   Sys.setenv(RWS_DIGITS = 1)
   ids <- sprintf("id%08d", a)
   expect_true(has_feature(rws_serialize(ids, "compact"), "digits"))
-  expect_identical(key_rows(list(ids), integer()), as.double(n))
+  expect_identical(key_rows(list(ids), integer()), 0)
+  expect_identical(key_rows(list(ids, calls_back()), integer()), as.double(n))
   Sys.unsetenv("RWS_DIGITS")
 
   # R code could change a vector that was written before it runs, or

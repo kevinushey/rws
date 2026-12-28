@@ -99,9 +99,9 @@ callback can change the original bytes. A difference converts the rows
 of its block from the two vectors, 256 at a time, and keeps none of
 them. Eviction can therefore discard an unused column without
 converting it. The writer copies dictionary indices from the reusable
-block buffer immediately, and the full search converts at once the
-numbers that the writer makes of digit strings, dates and timestamps
-([#749](https://github.com/kevinushey/rws/issues/749)).
+block buffer immediately. The numbers it makes of digit strings, dates
+and timestamps are in vectors that it holds until it is done, and are
+keys like any other.
 
 The reader leaves an eligible numeric column in the vector it read it
 into, which it holds meanwhile. It builds the 16-bit keys when a block

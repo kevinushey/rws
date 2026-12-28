@@ -615,7 +615,6 @@ void rws_remember_keys(
 );
 void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count);
 void rws_snapshot_keys(rws_histories* histories);
-void rws_own_keys(rws_histories* histories, const void* data);
 void rws_cache_column(
   rws_histories* histories,
   const void* data,
@@ -627,7 +626,6 @@ void rws_cache_column(
   SEXP vector
 );
 void rws_snapshot_columns(rws_histories* histories);
-void rws_own_column(rws_histories* histories, const void* data);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
 /* Dictionary indices advance the histories one block at a time. */
@@ -649,7 +647,6 @@ void rws_remember_literal(
   SEXP vector
 );
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size, SEXP vector);
-void rws_own_literal_keys(rws_histories* histories, const void* data);
 void rws_remember_context(
   rws_histories* histories,
   uint8_t kind,

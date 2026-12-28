@@ -531,19 +531,24 @@ test_that("the writer leaves column keys in its vectors until a block is coded w
   expect_identical(key_rows(c(list(key), others[1:10], list(key[], -key))), 8192)
   Sys.unsetenv("RWS_DEDUP_PAYLOADS")
 
-  # And that of numbers the writer has made of strings, which it holds
-  # itself for as long as it sees fit (#749).
+  # Numbers that the writer makes of strings are literals like any other:
+  # it holds them until it is done, and their keys stay in them until R
+  # code runs. A date is a year and a day.
   Sys.setenv(RWS_DIGITS = 1, RWS_DATES = 1, RWS_TIMESTAMPS = 1)
   made <- list(
-    digits = list(sprintf("id%08d", key), -key),
-    dates = list(format(as.Date("1990-01-01") + sample.int(20000L, 8192L)), -key),
-    timestamps = list(format(.POSIXct(1.5e9 + sample.int(5e7L, 8192L), tz = "UTC")), -key)
+    digits = sprintf("id%08d", key),
+    dates = format(as.Date("1990-01-01") + sample.int(20000L, 8192L)),
+    timestamps = format(.POSIXct(1.5e9 + sample.int(5e7L, 8192L), tz = "UTC"))
   )
   for (feature in names(made)) {
     expect_true(has_feature(rws_serialize(made[[feature]], "compact"), feature))
-    # A date is a year and a day.
-    expect_identical(key_rows(made[[feature]], linear = NA), 8192 * (1 + (feature == "dates")))
+    expect_identical(key_rows(list(made[[feature]], -key), linear = NA), 0)
+    expect_identical(
+      key_rows(list(made[[feature]], calls_back(), -key), linear = NA),
+      8192 * (1 + (feature == "dates"))
+    )
   }
+  expect_identical(key_rows(list(made$digits, -key)), 0)
   Sys.unsetenv(c("RWS_DIGITS", "RWS_DATES", "RWS_TIMESTAMPS"))
 
   # R code could change a vector that was written before it runs, or
