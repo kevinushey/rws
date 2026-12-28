@@ -270,8 +270,8 @@ test_that("balanced converts only the keys that reach a trial", {
 
 test_that("missing values alone do not qualify a fractional key", {
   scope_compression_test(on = "RWS_PREDICT")
-  # Serializing a primitive forces the writer to finish pending keys.
-  key_rows <- function(x) .Call(rws:::r_rws_diagnostics, list(x, base::sum))[["predict_key_rows"]]
+  # A callback forces the writer to finish pending keys.
+  key_rows <- function(x) .Call(rws:::r_rws_diagnostics, list(x, calls_back()))[["predict_key_rows"]]
   x <- seq_len(65536L) + 0.125
   sample_rows <- 1L + (0:255) * 256L
   for (missing in list(NA_real_, NaN)) {

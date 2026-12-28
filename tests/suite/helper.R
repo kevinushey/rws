@@ -211,6 +211,25 @@ load_native_library <- function() {
   invisible()
 }
 
+# An object whose writing is a callback: a compiled function with one that
+# is not compiled among its constants. R's serialization writes compiled
+# code, and runs the compiler on a function that is not while a package
+# that asks for that is being built, which this turns on until 'frame'
+# ends: see runs_code() in src/rws-write.c. A builtin or a function whose
+# constants are plain values is no callback, and neither is this once
+# 'frame' has ended.
+calls_back <- function(frame = parent.frame()) {
+  if (!compiler::compilePKGS(TRUE))
+    do.call(on.exit, list(quote(compiler::compilePKGS(FALSE)), TRUE, FALSE), envir = frame)
+
+  compiler::cmpfun(holds_constant(as.function(alist(NULL), envir = baseenv())))
+}
+
+# A function with 'value' among the constants of its compiled code.
+holds_constant <- function(value) {
+  as.function(list(as.call(list(as.name("identity"), value))), envir = baseenv())
+}
+
 # An ALTREP vector of the integers in 'x'. What R's serialization writes of
 # it is an environment with a copy of 'x' in it, both of which are made for
 # the occasion: nothing holds them once they have been written.
@@ -428,6 +447,18 @@ frame_starts <- function(bytes) {
 # A frame that a Zstandard decoder skips, whatever it holds.
 skippable_frame <- function(held) {
   c(as.raw(c(0x50, 0x2a, 0x4d, 0x18)), writeBin(length(held), raw(), size = 4L), held)
+}
+
+# Frames that add nothing to what a Zstandard decoder gives: some of the kind
+# that it skips, one with no data, and another that does not say so.
+empty_frames <- function() {
+  c(
+    lapply(list(raw(), as.raw(1:4), raw(60)), skippable_frame),
+    list(
+      as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x00, 0x01, 0x00, 0x00)),
+      as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58, 0x01, 0x00, 0x00))
+    )
+  )
 }
 
 # 'bytes' with 'extra' ahead of the byte at 'at', which is in what block

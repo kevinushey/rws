@@ -215,18 +215,21 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
 }
 
 /*
- * Whether one of the frames of 'source' is of the kind that a decoder
- * skips. Such a frame holds anything, of any size, and adds nothing to the
- * output, so a stream with one would read as the stream without it. The
- * library writes none. Frames with data can be several: a block's planes
- * each have their own. What else is wrong with them is the decoder's to
- * find.
+ * Whether one of the frames of 'source' adds nothing to the output: one of
+ * the kind that a decoder skips, which holds anything, of any size, or one
+ * with no data. A stream with such a frame would read as the stream without
+ * it. The library writes neither. Frames with data can be several: a
+ * block's planes each have their own. What else is wrong with them is the
+ * decoder's to find.
  */
-static bool has_skippable_frame(const void* source, size_t size)
+static bool has_empty_frame(const void* source, size_t size)
 {
   const unsigned char* at = source;
   while (size > 0) {
-    if (ZSTD_isSkippableFrame(at, size))
+    /* Zero for a skippable frame too. A frame need not give the size of its
+       data, but the library's all do, and one that does not could be empty. */
+    unsigned long long content = ZSTD_getFrameContentSize(at, size);
+    if (content == 0 || content == ZSTD_CONTENTSIZE_UNKNOWN)
       return true;
 
     size_t frame = ZSTD_findFrameCompressedSize(at, size);
@@ -242,7 +245,7 @@ static bool has_skippable_frame(const void* source, size_t size)
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n)
 {
   /* an error is a size that no output has */
-  return !has_skippable_frame(source, source_size) &&
+  return !has_empty_frame(source, source_size) &&
          ZSTD_decompressDCtx((ZSTD_DCtx*) decoder, dest, n, source, source_size) == n;
 }
 
@@ -428,7 +431,7 @@ bool rws_zstd_unprefix(
   size_t n
 )
 {
-  return raw_prefix(prefix, length) && !has_skippable_frame(source, size) &&
+  return raw_prefix(prefix, length) && !has_empty_frame(source, size) &&
          ZSTD_decompress_usingDict((ZSTD_DCtx*) decoder, dest, n, source, size, prefix, length) == n;
 }
 

@@ -106,7 +106,7 @@ test_that("slot numbering survives skipped snapshots, callbacks and ring wraparo
   earlier <- runif(2048)
   for (mode in c("fast", "balanced", "compact")) {
     expect_false(has_feature(rws_serialize(list(small, t(small)), mode), "transpose"))
-    v <- list(earlier, prefix, a, base::sum, runif(2048), b, b[])
+    v <- list(earlier, prefix, a, calls_back(), runif(2048), b, b[])
     bytes <- rws_serialize(v, mode)
     expect_true(has_feature(bytes, "transpose"))
     expect_false(has_feature(bytes, "payloads"))
