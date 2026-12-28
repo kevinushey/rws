@@ -259,49 +259,23 @@ static void note_reach(rws_reader* r, R_xlen_t id)
   reach->pending[reach->n_pending++] = id;
 }
 
-static size_t node_slot(const rws_reach* reach, R_xlen_t id)
-{
-  return (size_t) (((uint64_t) id * UINT64_C(0x9e3779b97f4a7c15)) >> 32) & (reach->node_capacity - 1);
-}
-
 /* For an id with RWS_NODE_BIT set. */
 static rws_reach_node* find_node(const rws_reach* reach, R_xlen_t id)
 {
-  size_t i = node_slot(reach, id);
-  while (reach->nodes[i].id != id)
-    i = (i + 1) & (reach->node_capacity - 1);
-  return &reach->nodes[i];
+  return &reach->nodes[reach->places[id]];
 }
 
-static void insert_node(rws_reach* reach, rws_reach_node node)
+/* An array by id finds a node, and not a hash table: a file chooses the
+   ids, and could pick ones that all start at one slot (#725). */
+static void add_node(rws_reach* reach, R_xlen_t id, rws_reach_node node)
 {
-  if (4 * (reach->n_nodes + 1) > 3 * reach->node_capacity) {
-    rws_reach_node* old = reach->nodes;
-    size_t old_capacity = reach->node_capacity;
-    size_t capacity = old_capacity == 0 ? 64 : 2 * old_capacity;
-    if (capacity > SIZE_MAX / sizeof(*old))
-      rws_no_memory("rws: cannot allocate memory");
-    rws_reach_node* nodes = malloc(capacity * sizeof(*nodes));
-    if (nodes == NULL)
-      rws_no_memory("rws: cannot allocate memory");
-    for (size_t i = 0; i < capacity; i++)
-      nodes[i].id = -1;
+  while ((size_t) id >= reach->places_capacity)
+    reach->places = grow_array(reach->places, &reach->places_capacity, sizeof(*reach->places));
+  if (reach->n_nodes == reach->node_capacity)
+    reach->nodes = grow_array(reach->nodes, &reach->node_capacity, sizeof(*reach->nodes));
 
-    reach->nodes = nodes;
-    reach->node_capacity = capacity;
-    reach->n_nodes = 0;
-    for (size_t i = 0; i < old_capacity; i++) {
-      if (old[i].id >= 0)
-        insert_node(reach, old[i]);
-    }
-    free(old);
-  }
-
-  size_t i = node_slot(reach, node.id);
-  while (reach->nodes[i].id >= 0)
-    i = (i + 1) & (reach->node_capacity - 1);
-  reach->nodes[i] = node;
-  reach->n_nodes++;
+  reach->places[id] = reach->n_nodes;
+  reach->nodes[reach->n_nodes++] = node;
 }
 
 /* Whether 'highest' still names an open object; see reached(). */
@@ -384,7 +358,7 @@ static inline R_xlen_t reached(rws_reader* r, R_xlen_t id)
 static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
 {
   rws_reach* reach = &r->reach;
-  rws_reach_node node = { id, -1, reach->n_entries, 0 };
+  rws_reach_node node = { -1, reach->n_entries, 0 };
 
   for (size_t i = mark; i < reach->n_pending; i++) {
     R_xlen_t entry = reach->pending[i];
@@ -407,7 +381,7 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
   if (node.count == 0)
     return;
 
-  insert_node(reach, node);
+  add_node(reach, id, node);
   set_object_bit(r, id, RWS_NODE_BIT);
   note_reach(r, id);
 }
@@ -1028,7 +1002,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
   uint8_t kind = tag & RWS_KIND_MASK;
   atomic_shape shape;
   length = read_atomic_shape(r, length, kind, width, &shape);
-  R_xlen_t n = rws_check_count(r, length, width);
+  R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
+                                                    rws_check_count(r, length, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1676,7 +1651,8 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   rws_context_plan coded = { 0 };
   if (dictionary && length == RWS_CONTEXT_MARKER)
     length = rws_context_shape(r, &coded, RWS_STR_DICT);
-  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks && !coded.rows ? sizeof(uint32_t) : 1);
+  R_xlen_t n = coded.rows ? rws_check_count(r, length, 1) :
+                            rws_claim_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1749,7 +1725,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     order.places = RAW(places);
     keep(r, places);
   }
-  R_xlen_t n = rws_check_count(r, length, 1);
+  R_xlen_t n = rws_claim_count(r, length, 1);
   SEXP x = Rf_allocVector(type, n);
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
@@ -2368,7 +2344,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   R_xlen_t shadowed = 0;
   if (r->shadowed && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
     rws_get_u8(r);
-    shadowed = rws_get_count(r, 2);
+    /* these are among the 'n' that were claimed */
+    shadowed = rws_check_count(r, rws_get_varint(r), 2);
     if (shadowed == 0 || shadowed >= n || n > INT_MAX ||
         (layout != NULL && layout->chains > (uint64_t) (n - shadowed)))
       rws_corrupt("invalid shadowed binding count");
@@ -2784,8 +2761,10 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   uint64_t remaining = r->hash_table_used < limit ? limit - r->hash_table_used : 0;
   uint64_t needed = (uint64_t) n + 1;
   if (layout.size > remaining) {
-    /* Even if a compressed count claims many bindings, do not allocate
-       their table until the bindings themselves have been read. */
+    /* A chain for each binding that was claimed keeps all such tables
+       within the input together. However many one environment claims, do
+       not start its table past the allowance: R makes it larger as the
+       bindings are read. */
     uint64_t fitted = needed < limit ? needed : limit;
     if (fitted < layout.size) {
       layout.size = fitted;

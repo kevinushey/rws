@@ -418,8 +418,8 @@ In fast mode, selections can use up to 48 MiB, or 128 MiB when loading
 such a file.
 rws copies this extra history only when other code could change the
 vectors it refers to. A save copies it only for columns written before
-it runs other code, such as a \link[=rws_wrappers]{wrapper} or R's own
-serialization of a compiled function. A load copies it only from
+it runs other code, such as a \link[=rws_wrappers]{wrapper} or a method of
+a package's ALTREP class. A load copies it only from
 where it first gives something it has read to other code, such as
 an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.

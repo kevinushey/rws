@@ -233,9 +233,9 @@ test_that("the writer copies the short vectors it compares only before a callbac
   for (mode in modes) {
     expect_identical(history_copies(list(x, y), mode), 0)
     expect_identical(history_copies(list(x, y, x[]), mode), 0)
-    expect_identical(history_copies(list(x, base::sum, y), mode), 8000)
+    expect_identical(history_copies(list(x, calls_back(), y), mode), 8000)
     # once, however many callbacks follow, and not again for a copy
-    expect_identical(history_copies(list(x, y, base::sum, x[], base::length), mode), 16000)
+    expect_identical(history_copies(list(x, y, calls_back(), x[], calls_back()), mode), 16000)
   }
 })
 

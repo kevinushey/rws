@@ -79,7 +79,7 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
  * Decompress 'source_size' bytes into exactly 'n' bytes at 'dest'. Returns
  * false, having written no further than 'n' bytes, if the input is not a
  * valid compression of that many. The input can be one frame or several,
- * one after another.
+ * one after another. Each has to have data, and to give the size of it.
  */
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n);
 

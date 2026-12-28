@@ -50,11 +50,11 @@ test_that("compact can reuse the preceding text block and still decode independe
     bad[at + 4L] <- as.raw(0L)
     expect_error(rws_unserialize(redigest(bad)), "invalid compressed block")
 
-    # a frame that the decoder skips, after the one with the text
+    # a frame that adds nothing, after the one with the text
     end <- start + blocks$written[matches[1]]
     expect_identical(rws_unserialize(grown_block(bytes, matches[1], end, raw())), x)
-    bad <- grown_block(bytes, matches[1], end, skippable_frame(as.raw(1:4)))
-    expect_error(rws_unserialize(bad), "invalid compressed block")
+    for (empty in empty_frames())
+      expect_error(rws_unserialize(grown_block(bytes, matches[1], end, empty)), "invalid compressed block")
 
     # A dependent first block has no source for the prefix.
     bad <- bytes
@@ -595,6 +595,83 @@ test_that("a prefix reaches back two MiB and no further once the writer has move
   expect_true(full$written[18] > 2^17)
   expect_true(full$written[19] < 4096)
   expect_identical(rws_unserialize(bytes), far)
+})
+
+# A Zstandard frame of 'n' bytes, at least 131, that are all one match with
+# the first of the 'back' bytes before it: no literals, and one sequence with
+# each of its codes on its own.
+copied_frame <- function(back, n) {
+  offset <- floor(log2(back + 3))
+  length <- floor(log2(n - 3))
+
+  # The decoder reads from the last bit set: what is left of the offset after
+  # its code, and then of the length.
+  bits <- 2^(offset + length) + (back + 3 - 2^offset) * 2^length + (n - 3 - 2^length)
+  sequence <- bits %/% 256^(0:((offset + length) %/% 8)) %% 256
+  block <- as.raw(c(0, 1, 0x54, 0, offset, length + 36, sequence))
+
+  size <- 8 * length(block) + 5
+  c(as.raw(c(0x28, 0xb5, 0x2f, 0xfd, 0xa0)), writeBin(as.integer(n), raw()), as.raw(c(size, 0, 0)), block)
+}
+
+# A stream with a raw vector of 'n' bytes, which 'blocks' hold.
+raw_stream <- function(n, blocks) {
+  plain <- rws_serialize(raw(1), FALSE)
+  tag <- plain[[length(file_header(plain)) + 1L]]
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "prefix")
+  with_digest(c(header, stored_block(c(tag, varints(n))), blocks, stored_block(as.raw(31))))
+}
+
+# A block that holds 'data' as it is, and one that is coded with 'method'.
+stored_block <- function(data) c(varints(length(data)), as.raw(0), data)
+coded_block <- function(size, method, stored) c(varints(size), as.raw(method), varints(length(stored)), stored)
+
+test_that("a prefix is found wherever the reader's text wraps", {
+  set.seed(719)
+  whole <- 2^21
+  n <- 400L
+  sizes <- sample(4096:2^16, n, TRUE)
+  back <- ifelse(seq_len(n) %% 3L == 0L, sample(2^16:whole, n, TRUE), whole)
+  text <- as.raw(sample(0:255, whole + sum(sizes), TRUE))
+
+  # Two MiB, and then blocks that each copy the start of their prefix. They
+  # go through the reader's room of four MiB several times, and end anywhere
+  # in it. Every tenth is stored as it is.
+  expect_gt(sum(sizes), 3 * 2^22)
+  blocks <- lapply(1:8, function(i) stored_block(text[(i - 1) * 2^18 + seq_len(2^18)]))
+  at <- whole
+  for (i in seq_len(n)) {
+    to <- at + seq_len(sizes[i])
+    if (i %% 10L == 0L) {
+      blocks[[8L + i]] <- stored_block(text[to])
+    } else {
+      text[to] <- text[to - back[i]]
+      stored <- c(writeBin(as.integer(back[i]), raw()), copied_frame(back[i], sizes[i]))
+      blocks[[8L + i]] <- coded_block(sizes[i], 3, stored)
+    }
+    at <- at + sizes[i]
+  }
+  expect_true(identical(rws_unserialize(raw_stream(length(text), unlist(blocks))), text))
+})
+
+test_that("small blocks that each use a whole prefix take as long to read as others", {
+  n <- 2^14
+  start <- rep(coded_block(2^18, 1, zstd_frame(raw(2^18))), 8L)
+  stream <- function(back) {
+    stored <- c(writeBin(as.integer(back), raw()), zstd_frame(raw(4096)))
+    raw_stream(2^21 + 4096 * n, c(start, rep(coded_block(4096, 3, stored), n)))
+  }
+  crafted <- stream(2^21)
+  control <- stream(4096)
+
+  # The reader moved all 2 MiB for each block: 0.5 s, against 0.01 s for
+  # the control.
+  times <- replicate(3, c(
+    system.time(rws_unserialize(crafted))[["elapsed"]],
+    system.time(rws_unserialize(control))[["elapsed"]]
+  ))
+  expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 0.25))
+  expect_true(identical(rws_unserialize(crafted), raw(2^21 + 4096 * n)))
 })
 
 test_that("part of a block can repeat text from eight blocks back", {
