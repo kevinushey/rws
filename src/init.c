@@ -366,6 +366,7 @@ typedef struct polled_call {
   double polls;
   double held;
   double counted;
+  double kept;
   bool left;
   SEXP bytes;
 } polled_call;
@@ -413,6 +414,7 @@ static SEXP polled_body(void* data)
     call->bytes = rws_writer_commit_memory(w);
 
   call->counted = (double) w->unpolled;
+  call->kept = (double) w->kept_at_result;
   call->left = *rws_r.interrupts_pending != 0;
 #ifdef _WIN32
   call->left |= *rws_r.user_break != 0;
@@ -439,6 +441,8 @@ static void polled_cleanup(void* data, Rboolean jump)
  * writer looked, how many of those times R had its interrupts suspended,
  * how many bytes the writer counted as written, and whether the interrupt
  * is still noted at the end. It is then cleared, so that R takes none later.
+ * Last, the most that the output held past what was left to copy into the
+ * raw result; see rws_writer_commit_memory().
  */
 static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP suspend)
 {
@@ -463,12 +467,13 @@ static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP su
   R_UnwindProtect(polled_body, &call, polled_cleanup, &call, NULL);
   PROTECT(call.bytes);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 5));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 6));
   SET_VECTOR_ELT(result, 0, call.bytes);
   SET_VECTOR_ELT(result, 1, Rf_ScalarReal(call.polls));
   SET_VECTOR_ELT(result, 2, Rf_ScalarReal(call.held));
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal(call.counted));
   SET_VECTOR_ELT(result, 4, Rf_ScalarLogical(call.left));
+  SET_VECTOR_ELT(result, 5, Rf_ScalarReal(call.kept));
   UNPROTECT(2);
   return result;
 }
@@ -593,7 +598,7 @@ static SEXP replay_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 5));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 6));
   size_t slots = w->table.capacity;
   w->table_at_result = SIZE_MAX;
   SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
@@ -601,6 +606,7 @@ static SEXP replay_body(void* data)
   SET_VECTOR_ELT(result, 2, Rf_ScalarReal((double) w->unpolled));
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal((double) slots));
   SET_VECTOR_ELT(result, 4, Rf_ScalarReal((double) w->table_at_result));
+  SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->wide.replayed));
   UNPROTECT(1);
   return result;
 }
@@ -614,9 +620,10 @@ static void replay_cleanup(void* data, Rboolean jump)
 /* What rws_serialize() makes of an object, how many bytes of its vectors
    it wrote as the blocks that measuring them had made, and how many bytes
    it counted as written. Also the slots in the object table after writing
-   the object and when allocating the result. It keeps at most 'limit' bytes
-   of blocks for a vector, or as many as rws_serialize() does if that is 0.
-   A header takes more than one byte,
+   the object and when allocating the result, and how many bytes of wide
+   matrices it wrote as the blocks that measuring their rows had made. It
+   keeps at most 'limit' bytes of blocks for a vector, or as many as
+   rws_serialize() does if that is 0. A header takes more than one byte,
    so with a limit of 1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
 {

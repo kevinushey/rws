@@ -439,6 +439,24 @@ single_cell changed, and only in compact mode: 23,017,913 bytes to
 compact total went from 229.39 MB to 220.49 MB. Every other workspace
 kept its bytes in both modes, and its save time to within 1%.
 
+A matrix whose rows win was compressed twice until #736: once to
+measure its rows, and again to write them. The writer now keeps the
+blocks that measuring the rows makes and writes those, as it does for a
+literal whose other layouts lose (`rws_measured` in
+`src/rws-internal.h`). A row is gathered into a buffer that the next row
+reuses, so a block that is stored unchanged is copied too, where a
+literal's would stay in its vector. The blocks kept for one matrix are
+limited to 64 MiB, as a literal's are, and past that the rows are
+compressed again. The limit is of the rows alone: the blocks of the
+matrix's literal, measured before them, are kept under a limit of their
+own until one of the two is written, so the two together can take twice
+that. A trial that stops early or loses keeps nothing.
+Measured with `tools/compare-builds.R` (fastest of five runs) against
+`de43a0c` on x86-64 Linux, single_cell saves in 1,178 ms instead of
+1,576 in compact mode. No workspace changed its bytes in either mode,
+and the other 28 kept their compact save times to within 5% either way,
+6,920 to 6,922 ms in total in balanced mode.
+
 Two variants were measured and left out:
 
 - Blocks that run across rows. Each row is written as its own run of

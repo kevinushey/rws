@@ -19,6 +19,35 @@ replayed_size <- function(x, compress, limit = 0) {
   replayed[[2L]]
 }
 
+# The same for the rows of wide matrices: see rws_wide_rows.
+replayed_rows_size <- function(x, compress, limit = 0) {
+  replayed <- .Call(rws:::r_rws_replayed, x, compress, limit)
+  again <- .Call(rws:::r_rws_replayed, x, compress, 1)
+  expect_identical(again[[6L]], 0)
+  expect_true(identical(replayed[[1L]], again[[1L]]))
+  expect_identical(replayed[[3L]], again[[3L]])
+  expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
+  expect_identical(rws_unserialize(replayed[[1L]]), x)
+  replayed[[6L]]
+}
+
+# A matrix whose rows are each mostly one value, which the columns
+# interleave: the rows win, and are measured to the last to find that out.
+constant_rows <- function(rows, columns) {
+  x <- matrix(round(rnorm(rows, 100, 30), 2), rows, columns)
+  other <- sample.int(length(x), length(x) / 10L)
+  x[other] <- x[other] + round(rexp(length(other)), 3)
+  x
+}
+
+# The same in integers, with four rows in the middle that nothing makes
+# smaller: they are stored as they are, without a filter.
+stored_rows <- function(rows, columns) {
+  x <- matrix(as.integer(100 * constant_rows(rows, columns)), rows, columns)
+  half <- rows %/% 2L
+  rbind(x[seq_len(half), ], matrix(random_integers(4L * columns), 4L, columns), x[-seq_len(half), ])
+}
+
 test_that("columns that lose a context trial are written as their measured blocks", {
   scope_envvars(compression_switches)
   set.seed(1)
@@ -136,6 +165,15 @@ test_that("measured blocks do to the text around them what blocks made again do"
   expect_true(passes_filter(rws_serialize(between(packed), "compact")))
   expect_identical(replayed_size(between(split), "compact"), 2^18)
   expect_false(passes_filter(rws_serialize(between(split), "compact")))
+
+  # The rows of a wide matrix are one such run of blocks: a row without a
+  # filter ends the text before it, whichever rows follow.
+  filtered <- matrix(as.integer(100 * constant_rows(48L, 8192L)), 48L)
+  stored <- stored_rows(48L, 8192L)
+  expect_identical(replayed_rows_size(between(filtered), "compact"), 4 * length(filtered))
+  expect_true(passes_filter(rws_serialize(between(filtered), "compact")))
+  expect_identical(replayed_rows_size(between(stored), "compact"), 4 * length(stored))
+  expect_false(passes_filter(rws_serialize(between(stored), "compact")))
 })
 
 test_that("measured blocks keep their predictors, constants and features", {
@@ -200,4 +238,64 @@ test_that("copies of a column written as its measured blocks can share a block",
   size <- length(rws_serialize(repeated, "compact"))
   scope_envvars(RWS_DEDUP_PAYLOADS = "0")
   expect_lt(size, length(rws_serialize(repeated, "compact")) / 2)
+})
+
+test_that("a wide matrix is written as the blocks that measuring its rows made", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  rows <- 48L
+  columns <- 8192L
+
+  whole <- function(x) matrix(as.integer(100 * x), rows, columns)
+  x <- constant_rows(rows, columns)
+  y <- constant_rows(rows, columns)
+  cases <- list(list(x = x, y = y, width = 8), list(x = whole(x), y = whole(y), width = 4))
+  for (case in cases) {
+    expect_true(has_feature(rws_serialize(case$x, "compact"), "wide"))
+    expect_identical(replayed_rows_size(case$x, "compact"), case$width * length(case$x))
+    # only compact mode tries the layout
+    expect_identical(replayed_rows_size(case$x, "balanced"), 0)
+    expect_identical(replayed_rows_size(case$x, "fast"), 0)
+    # blocks that take more than is kept are made again
+    expect_identical(replayed_rows_size(case$x, "compact", limit = 1e4), 0)
+    # among other vectors, and one matrix after another
+    expect_identical(
+      replayed_rows_size(list(1:10, case$x, runif(1e4), case$y), "compact"),
+      2 * case$width * length(case$x)
+    )
+  }
+
+  # Rows that nothing makes smaller are stored as they are, and have their
+  # bytes in the buffer the row was gathered into, which the next row takes.
+  z <- stored_rows(rows, columns)
+  expect_true(has_feature(rws_serialize(z, "compact"), "wide"))
+  expect_gt(length(rws_serialize(z, "compact")), 16 * columns)
+  expect_identical(replayed_rows_size(z, "compact"), 4 * length(z))
+  # what is kept is every block of a row whole, the stored ones too
+  blocks <- written_blocks(rws_serialize(z, "compact"))
+  kept <- sum(blocks$written[blocks$size == 4 * columns])
+  expect_gt(sum(blocks$written[blocks$size == 4 * columns & blocks$method == 0L]), 16 * columns)
+  expect_identical(replayed_rows_size(z, "compact", limit = kept), 4 * length(z))
+  expect_identical(replayed_rows_size(z, "compact", limit = kept - 1), 0)
+
+  # A row that is split has smaller blocks of both kinds, one among the
+  # other: those that are stored are in the buffer too.
+  z <- constant_rows(rows, 32768L)
+  z[23:26, 1:16384] <- sample.int(20000L, 4L * 16384L, TRUE)
+  z[23:26, 16385:32768] <- random_doubles(4L * 16384L)
+  bytes <- rws_serialize(z, "compact")
+  expect_true(has_feature(bytes, "wide"))
+  blocks <- written_blocks(bytes)
+  halves <- blocks[blocks$size > 1024 & blocks$size < 2^18, ]
+  expect_gt(sum(halves$method == 0L), 4)
+  expect_gt(sum(halves$method != 0L), 4)
+  expect_true(any(diff(halves$method == 0L) != 0))
+  expect_identical(replayed_rows_size(z, "compact"), 8 * length(z))
+
+  # A layout that loses keeps nothing: the literal is written as its own
+  # measured blocks, or made again.
+  z <- matrix(runif(rows * columns), rows, columns)
+  expect_false(has_feature(rws_serialize(z, "compact"), "wide"))
+  expect_identical(replayed_rows_size(z, "compact"), 0)
+  expect_identical(replayed_size(z, "compact"), 8 * length(z))
 })

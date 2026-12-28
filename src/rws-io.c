@@ -1067,44 +1067,76 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
 #endif
 }
 
+/* How much of the output is copied into the raw result before it lets go of
+   that much. macOS takes back at once what realloc() cuts off a large
+   block, if that is no more than 2 MiB. It keeps larger pieces for a while,
+   and all that free() is given, so chunks would save nothing there. */
+#define RWS_RELEASE_SIZE ((size_t) 1 << 20)
+
+/* Cut off what a buffer holds past the 'size' bytes in use, if that is
+   enough for the system to get it back. */
+static void release_tail(uint8_t** buffer, size_t* capacity, size_t size)
+{
+  if (size == 0 || *capacity - size < RWS_RELEASE_SIZE)
+    return;
+
+  /* it is still there, and as large, if this fails */
+  uint8_t* data = realloc(*buffer, size);
+  if (data == NULL)
+    return;
+
+  *buffer = data;
+  *capacity = size;
+}
+
 SEXP rws_writer_commit_memory(rws_writer* w)
 {
-  uint8_t* data = w->buffer;
-  size_t size = w->size;
+  uint8_t** buffer = &w->buffer;
+  size_t* capacity = &w->capacity;
+  size_t* size = &w->size;
   if (w->blocks) {
     rws_writer_flush(w, 1);
-    data = w->output;
-    size = w->output_size;
+    buffer = &w->output;
+    capacity = &w->output_capacity;
+    size = &w->output_size;
   }
 
-  rws_encode_header(data, w);
-  check_result_size(w, size + RWS_DIGEST_SIZE);
+  rws_encode_header(*buffer, w);
+  check_result_size(w, *size + RWS_DIGEST_SIZE);
 
   /* All object and string references have been written. Give back their
      table before allocating the result. The pins and the vectors that
      supply borrowed spans stay alive until rws_writer_close(). */
   rws_table_free(&w->table);
-  size_t stream_size = size + (size_t) w->borrowed_size;
+  release_tail(buffer, capacity, *size);
+  size_t stream_size = *size + (size_t) w->borrowed_size;
   w->table_at_result = w->table.capacity;
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
-  uint8_t* out = RAW(bytes);
 
-  /* what the writer holds, with all that it borrowed where it belongs */
-  size_t done = 0;
-  for (size_t i = 0; i < w->n_borrowed; i++) {
-    const rws_borrowed* borrowed = &w->borrowed[i];
+  /* What the writer holds, with all that it borrowed where it belongs. The
+     buffer can be as large as the result, whose memory is only taken as it
+     is written to. Copy from the end, where the buffer can let go of what
+     has been copied, so that the two never take much more than one. */
+  uint8_t* out = RAW(bytes) + stream_size;
+  size_t spans = w->n_borrowed;
+  while (spans > 0 || *size > 0) {
+    size_t start = spans > 0 ? w->borrowed[spans - 1].offset : 0;
+    if (spans > 0 && start == *size) {
+      const rws_borrowed* span = &w->borrowed[--spans];
+      out -= span->n;
+      memcpy(out, span->data, span->n);
+      continue;
+    }
 
-    size_t ahead = borrowed->offset - done;
-    memcpy(out, data + done, ahead);
-    out += ahead;
-    done = borrowed->offset;
+    size_t n = *size - start < RWS_RELEASE_SIZE ? *size - start : RWS_RELEASE_SIZE;
+    *size -= n;
+    out -= n;
+    memcpy(out, *buffer + *size, n);
 
-    memcpy(out, borrowed->data, borrowed->n);
-    out += borrowed->n;
+    if (*capacity - *size > w->kept_at_result)
+      w->kept_at_result = *capacity - *size;
+    release_tail(buffer, capacity, *size);
   }
-
-  if (size != done)
-    memcpy(out, data + done, size - done);
 
   uint64_t digest = rws_hash_stream(RAW(bytes), stream_size, RWS_HEADER_SIZE);
   memcpy(RAW(bytes) + stream_size, &digest, sizeof(digest));
@@ -1164,6 +1196,9 @@ void rws_writer_close(rws_writer* w)
   free_workspace(&w->workspace);
   free(w->measured.bytes);
   free(w->measured.spans);
+  free(w->wide.bytes);
+  free(w->wide.row.bytes);
+  free(w->wide.row.spans);
   free(w->records);
   free(w->repeats);
   free(w->scratch);

@@ -2240,6 +2240,118 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
   return true;
 }
 
+/* ---- the rows of a wide matrix ---- */
+
+void rws_forget_wide_rows(rws_writer* w)
+{
+  rws_wide_rows* rows = &w->wide;
+  rows->data = NULL;
+  rows->size = 0;
+  if (rows->capacity > KEEP_MEASURED) {
+    free(rows->bytes);
+    rows->bytes = NULL;
+    rows->capacity = 0;
+  }
+  if (rows->row.capacity > KEEP_MEASURED) {
+    free(rows->row.bytes);
+    rows->row.bytes = NULL;
+    rows->row.capacity = 0;
+  }
+}
+
+/* As rws_measure_literal(): counters are of the blocks as they are made. */
+void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
+{
+  rws_wide_rows* kept = &w->wide;
+  kept->data = w->stats == NULL ? data : NULL;
+  kept->n = n;
+  kept->rows = rows;
+  kept->unfiltered = false;
+  kept->versions = 0;
+  kept->size = 0;
+}
+
+/* The record only saves time, as that of a literal does. */
+static bool keep_wide_bytes(rws_wide_rows* kept, const void* data, size_t n, size_t limit)
+{
+  if (n > limit - kept->size)
+    return false;
+
+  if (n > kept->capacity - kept->size) {
+    size_t capacity = kept->capacity == 0 ? RWS_BLOCK_SIZE : kept->capacity;
+    while (n > capacity - kept->size)
+      capacity *= 2;
+    uint8_t* bytes = realloc(kept->bytes, capacity);
+    if (bytes == NULL)
+      return false;
+    kept->bytes = bytes;
+    kept->capacity = capacity;
+  }
+  memcpy(kept->bytes + kept->size, data, n);
+  kept->size += n;
+  return true;
+}
+
+static void swap_measured(rws_measured* a, rws_measured* b)
+{
+  rws_measured other = *a;
+  *a = *b;
+  *b = other;
+}
+
+size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+{
+  rws_wide_rows* kept = &w->wide;
+  if (kept->data == NULL)
+    return rws_payload_cost(w, data, n, width, SIZE_MAX);
+
+  /* The row is measured as the literal of its own that it is written as,
+     and the blocks of the matrix's own literal stay as they are. The two
+     records change places, so that the writer owns each of them once
+     wherever measuring ends the write: see rws_writer_poll(). */
+  swap_measured(&w->measured, &kept->row);
+  w->measured.limit = kept->row.limit;
+  w->measured.complete = false;
+  w->measured.data = data;
+  w->measured.n = n;
+  size_t cost = rws_payload_cost(w, data, n, width, SIZE_MAX);
+  swap_measured(&w->measured, &kept->row);
+
+  /* a block left as it is has its bytes in the row, which goes */
+  const rws_measured* m = &kept->row;
+  size_t limit = w->measured.limit ? w->measured.limit : MAX_MEASURED;
+  bool whole = m->complete;
+  size_t start = 0;
+  for (size_t i = 0; whole && i < m->n_spans; i++) {
+    const rws_borrowed* span = &m->spans[i];
+    whole = keep_wide_bytes(kept, m->bytes + start, span->offset - start, limit) &&
+      keep_wide_bytes(kept, span->data, span->n, limit);
+    start = span->offset;
+  }
+  whole = whole && keep_wide_bytes(kept, m->bytes + start, m->size - start, limit);
+  if (!whole) {
+    kept->data = NULL;
+    return cost;
+  }
+  kept->unfiltered |= m->unfiltered;
+  kept->versions |= m->versions;
+  return cost;
+}
+
+bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
+{
+  rws_wide_rows* kept = &w->wide;
+  if (kept->data == NULL || kept->data != data || kept->n != n || kept->rows != rows)
+    return false;
+
+  rws_writer_progress(w, n);
+  kept->replayed += n;
+  w->versions |= kept->versions;
+  pass_prefix_run(w, kept->unfiltered);
+  rws_writer_write(w, kept->bytes, kept->size);
+  return true;
+}
+
 /*
  * Return the stored size of a block, including its header. Matrix
  * measurements share the search and its inter-block trial decisions.
