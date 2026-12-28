@@ -1852,12 +1852,18 @@ test_that("a method of a package's ALTREP class can change what the reader has m
   before <- state$value[]
 
   # The first vector is changed, and is what the last one is read from.
-  bytes <- rws_serialize(list(state, changing_state(state), before), "fast")
-  expect_true(has_feature(bytes, "payloads"))
-  expect_lt(length(bytes), 1.5 * 8 * 2048)
-  out <- rws_unserialize(bytes)
-  expect_identical(out[[1L]]$value[100L], -1)
-  expect_identical(out[[3L]], before)
+  # The class comes with the name of its package, or in compiled code that
+  # has the name as a symbol of its own, with a reference to that.
+  changing <- changing_state(state)
+  named <- compiler::cmpfun(holds_constant(list(as.name("rws tests"), changing)))
+  for (value in list(changing, named)) {
+    bytes <- rws_serialize(list(state, value, before), "fast")
+    expect_true(has_feature(bytes, "payloads"))
+    expect_lt(length(bytes), 1.5 * 8 * 2048)
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[1L]]$value[100L], -1)
+    expect_identical(out[[3L]], before)
+  }
 })
 
 test_that("the reader finds a package's ALTREP class in each format of R's serialization", {
