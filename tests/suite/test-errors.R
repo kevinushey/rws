@@ -1268,6 +1268,64 @@ test_that("a declared workspace binding count cannot enlarge what is staged past
   expect_lt(peak, 3.5e6 * .Machine$sizeof.pointer / 8)
 })
 
+test_that("containers inside one another share what the input can hold (#716)", {
+  header <- set_features(file_header(rws_serialize(NULL, "fast")), "shadowed")
+  count <- varints(5e5)
+
+  # Each has the next as its first element, or in its first binding: lists;
+  # environments without a hash table, with some of the names repeated, and
+  # with a table; and what an object in R's own serialization refers to.
+  vector <- c(as.raw(0x11), count)
+  plain <- c(as.raw(c(0x95, 0x05, 0x00, 0x00)), count)
+  repeated <- c(plain, as.raw(c(0xff, 0x01)))
+  hashed <- c(as.raw(c(0x95, 0x05, 0x00, 0x02)), count, count, count)
+  native <- c(as.raw(0x9a), count)
+  first <- c(as.raw(c(0x00, 0x89, 0x0a)), charToRaw("a"))
+  again <- as.raw(c(0x00, 0x89, 0x01))
+  environments <- function(start) c(start, first, rep(c(start, again), 59))
+  streams <- list(
+    rep(vector, 60),
+    environments(plain),
+    environments(repeated),
+    environments(hashed),
+    rep(native, 60)
+  )
+
+  for (body in streams) {
+    frame <- zstd_frame(body)
+    bytes <- with_digest(c(header, varints(length(body)), as.raw(0x01), varints(length(frame)), frame))
+
+    before <- gc(reset = TRUE)["Vcells", "used"]
+    error <- tryCatch(rws_unserialize(bytes), error = conditionMessage)
+    peak <- gc()["Vcells", "max used"] - before
+    expect_match(error, "length exceeds input size")
+
+    # A byte can stand for RWS_MAX_EXPANSION decoded ones. Of those, an
+    # element claims one for its pointer, and a binding two for its name
+    # and for a chain in each of two tables.
+    expect_lt(peak, 2 * 65536 * length(bytes) * .Machine$sizeof.pointer / 8)
+  }
+})
+
+test_that("a stream can hold as much as its counts claim (#716)", {
+  # without compression, all but the header and the lengths are claimed
+  x <- lapply(1:100, function(i) vector("list", 100))
+  x[[101]] <- raw(1e4)
+  x[[102]] <- lapply(1:1e4, function(i) vector("list", 1))
+  bytes <- rws_serialize(x, compress = FALSE)
+  claimed <- 102 + 100 * 100 + 1e4 + 1e4 + 1e4
+  expect_lt(claimed, length(bytes))
+  expect_gt(claimed, 0.79 * length(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # A vector that is a reference to an earlier one claims nothing, so that
+  # these can come to more than the input can hold.
+  x <- lapply(1:100, function(i) rep(1, 2^15))
+  bytes <- rws_serialize(x, "compact")
+  expect_gt(8 * length(unlist(x)), 65536 * length(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 # Wraps objects of class rws_short by failing to allocate, 'times' times,
 # and then with 1.
 set_short_wrapper <- function(times) {

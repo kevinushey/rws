@@ -1996,6 +1996,7 @@ typedef struct rws_reader {
 
   /* No more than this many bytes can follow the header once decoded. */
   uint64_t input_size;
+  uint64_t claimed; /* how many of them the counts read so far take up; see rws_claim_count() */
 
   /* Set by rws_reader_start_blocks(): 'cur' and 'end' then delimit decoded
      bytes in 'decoded', and 'raw_cur' and 'raw_end' the input not yet
@@ -2205,11 +2206,13 @@ static inline uint64_t rws_get_varint(rws_reader* r)
 }
 
 /*
- * Read a count of things that each occupy at least 'min_size' bytes of
- * input. Rejecting counts the input cannot hold keeps corrupt input from
- * driving an allocation out of proportion to its size.
+ * Check the length of a vector whose elements do not each have input of
+ * their own: one that is coded, or made from what was read before. A file
+ * can hold many that come to more than 'input_size' together, but no writer
+ * makes one that does. Each has its elements before anything else is read,
+ * so corrupt input gets no more than one allocated for nothing.
  */
-static inline R_xlen_t rws_check_count(rws_reader* r, uint64_t count, size_t min_size)
+static inline R_xlen_t rws_check_count(const rws_reader* r, uint64_t count, size_t min_size)
 {
   if (count > r->input_size / min_size || count > (uint64_t) R_XLEN_T_MAX)
     rws_corrupt("length exceeds input size");
@@ -2217,9 +2220,26 @@ static inline R_xlen_t rws_check_count(rws_reader* r, uint64_t count, size_t min
   return (R_xlen_t) count;
 }
 
+/*
+ * Check a count of things that each take at least 'min_size' bytes of
+ * decoded input, and claim those bytes for them. No byte is claimed twice:
+ * an item has a tag, which is what a list claims for it, and what the item
+ * holds comes after that. So all the counts of a valid stream together fit
+ * in its input, and a container can be allocated before its elements are
+ * read, however many others are still waiting for theirs.
+ */
+static inline R_xlen_t rws_claim_count(rws_reader* r, uint64_t count, size_t min_size)
+{
+  if (count > (r->input_size - r->claimed) / min_size || count > (uint64_t) R_XLEN_T_MAX)
+    rws_corrupt("length exceeds input size");
+
+  r->claimed += count * min_size;
+  return (R_xlen_t) count;
+}
+
 static inline R_xlen_t rws_get_count(rws_reader* r, size_t min_size)
 {
-  return rws_check_count(r, rws_get_varint(r), min_size);
+  return rws_claim_count(r, rws_get_varint(r), min_size);
 }
 
 /* The lines of an earlier matrix that make up the one being read. */
