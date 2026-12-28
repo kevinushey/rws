@@ -1653,13 +1653,21 @@ test_that("the writer copies the vectors it compares later ones with only before
   }
 
   # The copy lasts as long as its last key does: the column history has
-  # ten keys, and here the eleventh vector after the callback pushes the
-  # integers out of it.
+  # ten keys, and here the tenth vector after the callback pushes the
+  # integers out of it. The payloads still have them, and an equal vector
+  # written after that is read from theirs.
   later <- lapply(1:12, function(j) sample.int(1000000000L, 4096L + j, replace = TRUE))
   expect_identical(
     history_copies(c(list(i, calls_back()), later, list(calls_back())), "compact"),
     4 * 65536 + 4 * sum(lengths(later))
   )
+  pushed <- c(list(i, calls_back()), later)
+  bytes <- rws_serialize(c(pushed, list(i[])), "compact")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_lt(length(bytes), length(rws_serialize(pushed, "compact")) + 64)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[length(out)]], i)
+  expect_false(same_object(out[[1L]], out[[length(out)]]))
 
   # A column key is the first 524,288 elements of a longer vector, and
   # would keep all of the copy for them once the other histories have let
