@@ -1240,7 +1240,13 @@ test_that("the raw result keeps references and borrowed spans after a large stri
 
   for (mode in c("none", "fast")) {
     expect_true(borrowed_size(x, mode) >= length(payload))
+    # The table grows to hold the labels, then is gone by the time
+    # the writer allocates the raw result.
+    written <- .Call(rws:::r_rws_replayed, x, mode, 0)
+    expect_gt(written[[4L]], length(labels))
+    expect_identical(written[[5L]], 0)
     bytes <- rws_serialize(x, mode)
+    expect_true(identical(written[[1L]], bytes))
     expect_true(identical(written_bytes(x, mode), bytes))
     out <- rws_unserialize(bytes)
     expect_identical(out, x)

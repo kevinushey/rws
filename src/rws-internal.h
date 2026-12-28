@@ -1209,6 +1209,7 @@ typedef struct rws_writer {
   /* for tests: the bytes that rws_writer_trim_work() freed of the working
      space, of the one put aside and of the plan */
   size_t work_released[3];
+  size_t table_at_result; /* for tests: slots still held when allocating the raw result */
 
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */

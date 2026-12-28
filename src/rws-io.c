@@ -1085,6 +1085,7 @@ SEXP rws_writer_commit_memory(rws_writer* w)
      supply borrowed spans stay alive until rws_writer_close(). */
   rws_table_free(&w->table);
   size_t stream_size = size + (size_t) w->borrowed_size;
+  w->table_at_result = w->table.capacity;
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
   uint8_t* out = RAW(bytes);
 
