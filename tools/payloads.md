@@ -25,7 +25,7 @@ fingerprint search checks occupied slots from newest to oldest.
   It checks all candidates with a matching type, length and hash.
 
 Either search borrows the original bytes of its candidates, and the
-reader copies them.
+reader borrows the bytes of the vectors it has read.
 
 After checking for equality, all three modes can also search the same
 history for a [transposed matrix](matrix-transpose.md). Transposed
@@ -177,17 +177,14 @@ references still follow the object graph.
 
 The slot number occupies one byte, so it can name any of the 256 slots.
 There is one history for every stream that refers to payloads. A reader
-of a stream with ordinary references copies every eligible literal, up
-to 16 MiB of them at a time, even if the stream refers only to an
-early, small one. With transposed references alone, it copies only
-those that could supply a transpose
+of a stream with ordinary references holds the vector of every eligible
+literal, up to 16 MiB of them at a time. With transposed references
+alone, it holds only those that could supply a transpose
 ([matrix-transpose.md](matrix-transpose.md)), though every eligible
-literal still takes a slot. A stream that refers to a 16 KiB vector and
-then holds 32 unrelated 8 MiB double vectors took about 5 ms longer to
-read (7%, from 70 ms in fast mode) than with a reader that let literals
-over 1 MiB pass uncopied, and 16 MiB more peak memory (473 MiB).
-Without the reference, neither reader copies anything. At `5061ca1`, R 4.6.1, macOS arm64; two
-copies of one build differed by under 2%.
+literal still takes a slot. Before the reader hands anything it has read
+to other code, it copies the payloads still in the history, and from then
+on it copies each new one. This preserves the original bytes even if an
+unwrap method changes a vector in place.
 
 ## Measurements
 

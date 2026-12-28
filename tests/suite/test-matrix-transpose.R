@@ -102,6 +102,12 @@ test_that("slot numbering survives skipped snapshots, callbacks and ring wraparo
   prefix <- lapply(seq_len(256L), function(i) rep(as.raw(i - 1L), 16384L))
   a <- matrix(sample.int(4096L), 128L)
   b <- t(a)
+  # The raw vectors occupy slots but only the matrix needs to be held.
+  bytes <- rws_serialize(list(prefix, a, t(a)), "fast")
+  expect_true(has_feature(bytes, "transpose"))
+  expect_identical(read_holds(bytes), 1)
+  expect_identical(read_copies(bytes), 0)
+
   small <- a[-1, ]
   earlier <- runif(2048)
   for (mode in c("fast", "balanced", "compact")) {

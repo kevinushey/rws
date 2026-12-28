@@ -666,56 +666,35 @@ static SEXP r_rws_work_space(SEXP object, SEXP compress)
   return sizes;
 }
 
-/* How many of 'keys' are in the vector they were read into. Each has a
-   place of its own in 'lenders', taken by that vector; every other key is
-   a copy. */
+/* A history entry either owns its data or points into the vector held
+   for it alone. Count the latter. */
+static double count_lender(unsigned lender, const void* data, SEXP lenders, bool* taken)
+{
+  if (!lender) {
+    if (data != NULL)
+      Rf_error("a history points into a vector it does not hold");
+    return 0;
+  }
+
+  if (lender > Rf_xlength(lenders) || taken[lender - 1])
+    Rf_error("a history entry does not have a place of its own");
+  taken[lender - 1] = true;
+
+  SEXP vector = VECTOR_ELT(lenders, lender - 1);
+  if (vector == R_NilValue || data != DATAPTR_RO(vector))
+    Rf_error("a history points into a vector other than the one held for it");
+  return 1;
+}
+
 static double count_lent(const rws_source* keys, unsigned kept, SEXP lenders, bool* taken)
 {
   double lent = 0;
   for (unsigned i = 0; i < kept; i++) {
     const rws_source* key = &keys[i];
-    if (!key->lender) {
-      if (key->copy == NULL)
-        Rf_error("a key is neither a copy nor in a vector that is held");
-      continue;
-    }
-
-    if (key->copy != NULL || key->lender > Rf_xlength(lenders) || taken[key->lender - 1])
-      Rf_error("a key does not have a place of its own");
-    taken[key->lender - 1] = true;
-
-    SEXP vector = VECTOR_ELT(lenders, key->lender - 1);
-    if (vector == R_NilValue || key->data != DATAPTR_RO(vector))
-      Rf_error("a key points into a vector other than the one held for it");
-    lent++;
+    if (!key->lender && !key->copy)
+      Rf_error("a key is neither a copy nor in a vector that is held");
+    lent += count_lender(key->lender, key->copy ? NULL : key->data, lenders, taken);
   }
-
-  return lent;
-}
-
-/* How many keys of the prediction history are still to be made from the
-   vector they were read into, each with a place of its own as above. */
-static double count_unconverted(const rws_key_history* history, SEXP lenders, bool* taken)
-{
-  double lent = 0;
-  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
-    const rws_keys* key = &history->keys[i];
-    if (!key->lender) {
-      if (key->source != NULL)
-        Rf_error("a prediction key is neither converted nor in a vector that is held");
-      continue;
-    }
-
-    if (key->source == NULL || key->lender > Rf_xlength(lenders) || taken[key->lender - 1])
-      Rf_error("a prediction key does not have a place of its own");
-    taken[key->lender - 1] = true;
-
-    SEXP vector = VECTOR_ELT(lenders, key->lender - 1);
-    if (vector == R_NilValue || key->source != DATAPTR_RO(vector))
-      Rf_error("a prediction key points into a vector other than the one held for it");
-    lent++;
-  }
-
   return lent;
 }
 
@@ -749,7 +728,23 @@ static SEXP read_copies_body(void* data)
     call->held += count_lent(h->mapped, h->mapped_kept, lenders, taken);
     call->held += count_lent(h->strings, h->strings_kept, lenders, taken);
   }
-  call->held += count_unconverted(&r->histories.lookup, lenders, taken);
+  for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
+    const rws_keys* key = &r->histories.lookup.keys[i];
+    call->held += count_lender(key->lender, key->source, lenders, taken);
+  }
+  for (unsigned i = 0; i < RWS_CONTEXT_KEYS; i++) {
+    const void* lent = NULL;
+    unsigned lender = rws_context_lender(r->histories.contexts, i, &lent);
+    call->held += count_lender(lender, lent, lenders, taken);
+  }
+  const rws_payload* slots = r->histories.payloads.slots;
+  if (slots != NULL) {
+    for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++) {
+      const rws_payload* entry = &slots[i];
+      const void* lent = entry->snapshot ? NULL : entry->data;
+      call->held += count_lender(entry->lender, lent, lenders, taken);
+    }
+  }
 
   for (R_xlen_t i = 0; i < Rf_xlength(lenders); i++) {
     if ((VECTOR_ELT(lenders, i) != R_NilValue) != taken[i])

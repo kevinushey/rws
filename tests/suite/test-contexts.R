@@ -265,6 +265,58 @@ test_that("a writer's key is the vector it was made of until a callback", {
   expect_identical(key_copies(list(digits, calls_back())), 4 * 4096)
 })
 
+test_that("a reader holds context keys until it converts or evicts them", {
+  scope_compression_test("RWS_CONTEXTS")
+  x <- fixture_contexts(8192L)
+  follows <- x[c("unit", "visit")]
+
+  for (key in list(x$test, as.double(x$test))) {
+    object <- list(data.frame(key), follows, x$flag, as.double(x$visit))
+    bytes <- rws_serialize(object, "compact")
+    expect_true(has_contexts(bytes))
+    expect_identical(rws_unserialize(bytes), object)
+
+    # Of the five vectors only a double key used for 'unit' needs ids.
+    expect_identical(read_holds(bytes), 5 - is.double(key))
+    expect_identical(read_copies(bytes), 4 * 8192 * is.double(key))
+  }
+
+  set.seed(742)
+  more <- replicate(25L, runif(8192L), simplify = FALSE)
+  bytes <- rws_serialize(c(object, more), "compact")
+  expect_identical(read_holds(bytes), 24)
+  expect_identical(read_copies(bytes), 4 * 8192)
+})
+
+test_that("an unwrap method cannot change a later context or payload reference", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_DEDUP_PAYLOADS"))
+  x <- fixture_contexts(8192L)
+  follows <- x[c("unit", "visit")]
+  trigger <- structure(1L, class = "rws_edit_read_key")
+  unwrap <- function(value) {
+    gc()
+    serialize(changing_when_written(value[[1L]]$key), NULL)
+    NULL
+  }
+  set_wrapper("rws_edit_read_key", function(value) list(first), unwrap)
+
+  for (key in list(x$test, as.double(x$test))) {
+    first <- data.frame(key)
+    bytes <- rws_serialize(list(first, trigger, follows, key[]), "compact")
+    expect_true(has_contexts(bytes))
+    expect_true(has_feature(bytes, "payloads"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[1L]]$key[100L], as.vector(-1, typeof(key)))
+    expect_identical(out[[3L]], follows)
+    expect_identical(out[[4L]], key)
+    expect_identical(read_holds(bytes), 0)
+    # Four context keys and the three literals, including the two
+    # columns read after the handover.
+    width <- if (is.double(key)) 8 else 4
+    expect_identical(read_copies(bytes), (4 * 4 + 2 * 4 + width) * 8192)
+  }
+})
+
 test_that("a key that R code changes during a write is still what the reader has", {
   scope_envvars(compression_switches)
   x <- fixture_contexts(4096L)

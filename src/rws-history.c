@@ -16,10 +16,11 @@ static void snapshot_payload(rws_histories* histories, rws_payload* entry)
   memcpy(bytes, entry->data, entry->size);
   entry->data = bytes;
   histories->copied += entry->size;
+  rws_release_lender(histories, &entry->lender);
 }
 
 /* A writer borrows the same bytes as rws_put_payload(), whichever search
-   it makes. The reader copies them immediately.
+   it makes. A reader holds the decoded vector until before_handover().
    A skipped literal still takes a slot, but has no bytes to compare. */
 static void remember_payload(
   rws_histories* histories,
@@ -27,7 +28,8 @@ static void remember_payload(
   const void* data,
   size_t size,
   uint64_t hash,
-  uint32_t rows
+  uint32_t rows,
+  SEXP vector
 )
 {
   rws_payloads* cache = &histories->payloads;
@@ -41,19 +43,23 @@ static void remember_payload(
     unsigned oldest = (cache->next + RWS_PAYLOAD_SLOTS - cache->count) % RWS_PAYLOAD_SLOTS;
     rws_payload* entry = &cache->slots[oldest];
     cache->used -= entry->size;
+    rws_release_lender(histories, &entry->lender);
     free(entry->snapshot);
     *entry = (rws_payload) { 0 };
     cache->count--;
   }
 
   rws_payload* entry = &cache->slots[cache->next];
-  *entry = (rws_payload) { data, NULL, size, hash, kind, rows };
+  *entry = (rws_payload) { .data = data, .size = size, .hash = hash, .kind = kind, .rows = rows };
   cache->used += size;
   cache->count++;
   cache->next = (cache->next + 1) % RWS_PAYLOAD_SLOTS;
-  if (!histories->borrow)
+  if (!histories->borrow && !histories->lenders) {
     snapshot_payload(histories, entry);
-  else {
+  } else {
+    if (histories->lenders && data)
+      rws_hold_lender(histories, &entry->lender, vector);
+
     /* Pending borrows form a suffix. Eviction can remove part of it. */
     cache->pending++;
     if (cache->pending > cache->count)
@@ -129,12 +135,12 @@ void rws_remember_literal(
   rws_payloads* cache = &histories->payloads;
   if (rws_tracks_payload(cache, size)) {
     /* If the only references are transposes, the reader can reserve a slot
-       without copying bytes for literals that cannot be matrices. */
+       without holding on to literals that cannot be matrices. */
     bool possible_matrix = (tag & RWS_FLAG_ATTR) && (kind == RWS_INT || kind == RWS_REAL);
     if (cache->transposes_only && !possible_matrix)
-      remember_payload(histories, 0, NULL, size, 0, 0);
+      remember_payload(histories, 0, NULL, size, 0, 0, NULL);
     else
-      remember_payload(histories, kind, data, size, hash, matrix_rows);
+      remember_payload(histories, kind, data, size, hash, matrix_rows, vector);
   }
 
   if (kind != RWS_INT && kind != RWS_REAL)
