@@ -272,6 +272,19 @@ test_that("a wide matrix is written as the blocks that measuring its rows made",
   expect_gt(length(rws_serialize(z, "compact")), 16 * columns)
   expect_identical(replayed_rows_size(z, "compact"), 4 * length(z))
 
+  # A row that is split has smaller blocks of both kinds, one among the
+  # other: those that are stored are in the buffer too.
+  z <- constant_rows(rows, 32768L)
+  z[23:26, 16385:32768] <- random_doubles(4L * 16384L)
+  bytes <- rws_serialize(z, "compact")
+  expect_true(has_feature(bytes, "wide"))
+  blocks <- written_blocks(bytes)
+  halves <- blocks[blocks$size > 1024 & blocks$size < 2^18, ]
+  expect_gt(sum(halves$method == 0L), 4)
+  expect_gt(sum(halves$method != 0L), 4)
+  expect_true(any(diff(halves$method == 0L) != 0))
+  expect_identical(replayed_rows_size(z, "compact"), 8 * length(z))
+
   # A layout that loses keeps nothing: the literal is written as its own
   # measured blocks, or made again.
   z <- matrix(runif(rows * columns), rows, columns)
