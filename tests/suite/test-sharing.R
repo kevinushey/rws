@@ -1632,14 +1632,25 @@ test_that("the writer copies the vectors it compares later ones with only before
   expect_identical(history_copies(list(d, calls_back(), train), "compact"), 2 * 8 * nrow(d))
   expect_identical(history_copies(list(d, train, calls_back()), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
-  # With every search on, each history that holds a vector copies it:
-  # the payloads, and in balanced and compact modes the keys. Compact
-  # mode also has a column key and a context key, each of four bytes
-  # for each double.
+  # With every search on, several histories hold a vector: the payloads,
+  # and in balanced and compact modes the keys. They share one copy of
+  # it. Compact mode also has a column key and a context key, which for
+  # a double are not its bytes: each is four bytes for each double.
   Sys.unsetenv(compression_switches)
   expect_identical(history_copies(list(x, calls_back()), "fast"), size)
-  expect_identical(history_copies(list(x, calls_back()), "balanced"), 2 * size)
-  expect_identical(history_copies(list(x, calls_back()), "compact"), 3 * size)
+  expect_identical(history_copies(list(x, calls_back()), "balanced"), size)
+  expect_identical(history_copies(list(x, calls_back()), "compact"), 2 * size)
+
+  # An integer's context key is its elements, and shares the copy too.
+  # Its column key is a copy of its own.
+  i <- sample.int(1000000000L, 65536L, replace = TRUE)
+  for (mode in c("fast", "balanced", "compact")) {
+    copied <- 4 * 65536 * (1 + (mode == "compact"))
+    expect_identical(history_copies(list(i, calls_back()), mode), copied)
+    # once, however many callbacks follow
+    expect_identical(history_copies(list(i, calls_back(), calls_back()), mode), copied)
+    expect_identical(history_copies(list(i, calls_back(), y, calls_back()), mode), copied + history_copies(list(y, calls_back()), mode))
+  }
 })
 
 test_that("what R's serialization writes is a callback only where it can run R code", {
@@ -1800,6 +1811,17 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   expect_identical(copies(list(x, y, trigger)), 2 * size)
   expect_identical(copies(list(x, trigger, y)), 2 * size)
   expect_identical(copies(list(trigger, x, y)), 2 * size)
+
+  # A vector that an equal one could refer to as well is in two histories.
+  # They share its copy if it was read before the method. One read after
+  # it is copied for each.
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+  bytes <- rws_serialize(list(x, y, trigger, x[]), "compact")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_true(has_feature(bytes, "derived"))
+  expect_identical(copies(list(x, y, trigger, x[])), 2 * size)
+  expect_identical(copies(list(x, trigger, y, x[])), 3 * size)
+  Sys.setenv(RWS_DEDUP_PAYLOADS = "0")
 
   # The columns of a table are keys, and so are those of its subset,
   # which are read as rows of the table's, once one of them is the key

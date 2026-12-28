@@ -281,16 +281,25 @@ test_that("a writer's key is the vector it was made of until a callback", {
   expect_lt(length(rws_serialize(list(x$test, again), "compact")), alone + 32)
   expect_identical(key_copies(list(x$test, again)), 4 * 4096)
 
-  # Each key is copied once, however many callbacks follow.
+  # Before a callback the key of integers or of logicals is the copy that
+  # the payloads have of them, and only the ids of the doubles are made:
+  # once, however many callbacks follow.
+  expect_identical(key_copies(list(numbers, calls_back())), 4 * 4096)
+  expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 4 * 4096)
+
+  # Without payloads or other keys to share it with, each key is a copy of
+  # its own.
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 0, RWS_DERIVED = 0, RWS_ROW_MAPS = 0)
   expect_identical(key_copies(list(numbers, calls_back())), 3 * 4 * 4096)
   expect_identical(key_copies(list(numbers, calls_back(), follows, calls_back())), 5 * 4 * 4096)
+  Sys.unsetenv(c("RWS_DEDUP_PAYLOADS", "RWS_DERIVED", "RWS_ROW_MAPS"))
 
   # The numbers that strings of digits are written as are a key as well,
-  # which the writer holds.
+  # which the writer holds, and which shares their copy.
   digits <- sprintf("%05d", fixture_keys(4096L) * 37L)
   expect_true(has_feature(rws_serialize(digits, "compact"), "digits"))
   expect_identical(key_copies(list(digits)), 0)
-  expect_identical(key_copies(list(digits, calls_back())), 4 * 4096)
+  expect_identical(key_copies(list(digits, calls_back())), 0)
 })
 
 test_that("a reader holds context keys until it converts or evicts them", {
@@ -339,9 +348,11 @@ test_that("an unwrap method cannot change a later context or payload reference",
     expect_identical(out[[4L]], key)
     expect_identical(read_holds(bytes), 0)
     # Four context keys and the three literals, including the two
-    # columns read after the handover.
+    # columns read after the handover. At the handover a key of integers
+    # is the copy that the payloads take of them.
     width <- if (is.double(key)) 8 else 4
-    expect_identical(read_copies(bytes), (4 * 4 + 2 * 4 + width) * 8192)
+    shared <- if (is.double(key)) 0 else 4
+    expect_identical(read_copies(bytes), (4 * 4 + 2 * 4 + width - shared) * 8192)
   }
 })
 
@@ -362,6 +373,71 @@ test_that("a key that R code changes during a write is still what the reader has
     expect_true(same_bits(out[[1L]]$key, written))
     expect_true(same_bits(out[[3L]], object[[3L]]))
   }
+})
+
+test_that("a vector that R code changes during a write is in every history as it was written", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts(8192L)
+  follows <- x[c("unit", "visit")]
+  for (mode in c("balanced", "compact")) {
+    for (key in list(x$test + 0L, as.double(x$test))) {
+      # The payloads, the derived keys and the context keys have the key,
+      # and share one copy of what went out before R's serialization of
+      # the vector in between changes it where it is. An equal vector,
+      # twice the key and the unit that follows from it come after that.
+      written <- key[]
+      object <- list(data.frame(key), changing_when_written(key), written[], 2 * written, follows)
+      bytes <- rws_serialize(object, mode)
+      expect_identical(key[100L], as.vector(-1, typeof(key)))
+      expect_true(has_feature(bytes, "payloads"))
+      expect_identical(has_contexts(bytes), mode == "compact")
+
+      out <- rws_unserialize(bytes)
+      expect_true(same_bits(out[[1L]]$key, written))
+      expect_true(same_bits(out[[3L]], written))
+      expect_true(same_bits(out[[4L]], 2 * written))
+      expect_true(same_bits(out[[5L]], follows))
+    }
+  }
+})
+
+test_that("a copy that histories share is there for as long as one of them has the vector", {
+  scope_compression_test(c("RWS_DEDUP_PAYLOADS", "RWS_DERIVED", "RWS_CONTEXTS"))
+  n <- 16384L
+  x <- fixture_contexts(n)
+  key <- x$test + 0L
+  follows <- x[c("unit", "visit")]
+  first <- list(data.frame(key), calls_back())
+  for (mode in c("balanced", "compact"))
+    expect_identical(history_copies(first, mode), 4 * n)
+
+  written <- function(object, mode) {
+    bytes <- rws_serialize(object, mode)
+    expect_identical(rws_unserialize(bytes), object)
+    bytes
+  }
+
+  # 300 raw vectors push the key out of the 256 payloads, which let go of
+  # the copy. The key is still a derived key, which an equal vector
+  # follows from, and a context key for the unit.
+  set.seed(748)
+  raws <- replicate(300L, as.raw(sample.int(256L, n, replace = TRUE) - 1L), simplify = FALSE)
+  for (mode in c("balanced", "compact")) {
+    bytes <- written(c(first, raws, list(calls_back(), key[])), mode)
+    expect_false(has_feature(bytes, "payloads"))
+    expect_true(has_feature(bytes, "derived"))
+  }
+  expect_true(has_contexts(written(c(first, raws, list(calls_back(), follows)), "compact")))
+
+  # 40 vectors of integers push it out of the keys of both kinds, and an
+  # equal vector still refers to the payload.
+  ints <- replicate(40L, sample.int(1000000000L, n, replace = TRUE), simplify = FALSE)
+  for (mode in c("balanced", "compact")) {
+    bytes <- written(c(first, ints, list(calls_back(), key[])), mode)
+    expect_true(has_feature(bytes, "payloads"))
+    expect_false(has_feature(bytes, "derived"))
+  }
+  expect_false(has_contexts(written(c(first, ints, list(calls_back(), follows)), "compact")))
 })
 
 test_that("a vector written as a reference to an earlier one is a key again", {

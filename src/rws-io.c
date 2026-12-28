@@ -811,11 +811,13 @@ void rws_writer_before_callback(rws_writer* w)
   pin_strings(w);
 
   if (w->histories.borrow) {
+    rws_share_copies(&w->histories);
     rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories);
     rws_snapshot_columns(&w->histories);
     rws_snapshot_derived(&w->histories);
     rws_snapshot_contexts(&w->histories);
+    rws_copies_made(&w->histories);
   }
   rws_snapshot_repeats(w);
 

@@ -3047,11 +3047,13 @@ static void before_handover(rws_reader* r)
   if (r->histories.lenders == NULL)
     return;
 
+  rws_share_copies(&r->histories);
   rws_snapshot_payloads(&r->histories);
   rws_snapshot_derived(&r->histories);
   rws_snapshot_keys(&r->histories);
   rws_snapshot_columns(&r->histories);
   rws_snapshot_contexts(&r->histories);
+  rws_copies_made(&r->histories);
   r->histories.lenders = NULL;
 }
 

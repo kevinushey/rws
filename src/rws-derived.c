@@ -21,11 +21,11 @@ void rws_free_derived(rws_derived* cache)
   if (!cache)
     return;
   for (unsigned j = 0; j < cache->kept; j++)
-    free(cache->keys[j].copy);
+    rws_drop_copy(cache->keys[j].copy);
   for (unsigned j = 0; j < cache->mapped_kept; j++)
-    free(cache->mapped[j].copy);
+    rws_drop_copy(cache->mapped[j].copy);
   for (unsigned j = 0; j < cache->strings_kept; j++)
-    free(cache->strings[j].copy);
+    rws_drop_copy(cache->strings[j].copy);
   free(cache->map.index);
   free(cache);
 }
@@ -41,13 +41,8 @@ static void own(rws_histories* histories, source* key)
 
   if (histories->borrow)
     key->bytes = key->charge;
-  key->copy = malloc(key->bytes);
-  if (!key->copy)
-    rws_no_memory("rws: cannot allocate derived column key");
-
-  memcpy(key->copy, key->data, key->bytes);
+  key->copy = rws_copy_lent(histories, key->data, key->bytes);
   key->data = key->copy;
-  histories->copied += key->bytes;
   rws_release_lender(histories, &key->lender);
 }
 
@@ -162,7 +157,7 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
     if (h->keys[j].pinned)
       j = h->kept - 1;
     h->used -= h->keys[j].charge;
-    free(h->keys[j].copy);
+    rws_drop_copy(h->keys[j].copy);
     rws_release_lender(histories, &h->keys[j].lender);
     memmove(h->keys + j, h->keys + j + 1, (--h->kept - j) * sizeof(source));
   }
@@ -187,7 +182,7 @@ static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, 
 {
   source* oldest = &keys[--*kept];
   *used -= oldest->charge;
-  free(oldest->copy);
+  rws_drop_copy(oldest->copy);
   rws_release_lender(histories, &oldest->lender);
 }
 
