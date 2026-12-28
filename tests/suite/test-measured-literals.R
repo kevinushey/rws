@@ -271,6 +271,12 @@ test_that("a wide matrix is written as the blocks that measuring its rows made",
   expect_true(has_feature(rws_serialize(z, "compact"), "wide"))
   expect_gt(length(rws_serialize(z, "compact")), 16 * columns)
   expect_identical(replayed_rows_size(z, "compact"), 4 * length(z))
+  # what is kept is every block of a row whole, the stored ones too
+  blocks <- written_blocks(rws_serialize(z, "compact"))
+  kept <- sum(blocks$written[blocks$size == 4 * columns])
+  expect_gt(sum(blocks$written[blocks$size == 4 * columns & blocks$method == 0L]), 16 * columns)
+  expect_identical(replayed_rows_size(z, "compact", limit = kept), 4 * length(z))
+  expect_identical(replayed_rows_size(z, "compact", limit = kept - 1), 0)
 
   # A row that is split has smaller blocks of both kinds, one among the
   # other: those that are stored are in the buffer too.
