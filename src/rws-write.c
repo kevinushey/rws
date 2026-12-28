@@ -5960,6 +5960,13 @@ static bool lookup_runs_code(SEXP env)
   return rws_r.hashtab == NULL || rws_env_is_database(env);
 }
 
+/* Whether this R lets a promise be looked into, which a look at a
+   variable that is bound to one needs. */
+static bool reads_promises(void)
+{
+  return rws_r.prcode != NULL && rws_r.prenv != NULL && rws_r.prvalue != NULL;
+}
+
 /*
  * Whether R's serialization runs R code when it comes to 'env'. It asks
  * native_persistent_name() about an environment unless R_IsNamespaceEnv()
@@ -5979,7 +5986,7 @@ static bool env_runs_code(SEXP env)
 {
   if (env == R_GlobalEnv || env == R_BaseEnv || env == R_EmptyEnv || env == R_BaseNamespace)
     return false;
-  if (lookup_runs_code(env) || is_active(R_NamespaceEnvSymbol, env))
+  if (!reads_promises() || lookup_runs_code(env) || is_active(R_NamespaceEnvSymbol, env))
     return true;
 
   SEXP info = bound_value(R_NamespaceEnvSymbol, env);
@@ -6072,7 +6079,7 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
     case PROMSXP: {
       /* an R that does not let a promise be looked into: R's
          serialization writes one all the same, so this is to give up */
-      if (rws_r.prcode == NULL || rws_r.prenv == NULL || rws_r.prvalue == NULL)
+      if (!reads_promises())
         return true;
 
       rws_binding promise;

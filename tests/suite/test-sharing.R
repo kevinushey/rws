@@ -1702,6 +1702,13 @@ test_that("what R's serialization writes is a callback only where it can run R c
   expect_identical(typeof(promised), "...")
   expect_identical(history_copies(list(x, constant(list(promised))), "fast"), size)
 
+  # and of the 'spec' of what '.__NAMESPACE__.' is
+  info <- new.env(parent = emptyenv())
+  makeActiveBinding("spec", as.function(alist(NULL), envir = baseenv()), info)
+  described <- new.env(parent = emptyenv())
+  assign(".__NAMESPACE__.", info, described)
+  expect_identical(history_copies(list(x, constant(described)), "fast"), size)
+
   # An R that does not let a promise be looked into has R's serialization
   # write one all the same, as a callback.
   accessors <- c("PRCODE", "PRENV", "PRVALUE")
@@ -1711,6 +1718,7 @@ test_that("what R's serialization writes is a callback only where it can run R c
   for (mode in c("none", modes))
     expect_true(is.raw(rws_serialize(unevaluated, mode)))
   expect_identical(history_copies(list(x, unevaluated), "fast"), size)
+  expect_identical(suppressWarnings(history_copies(list(x, named), "fast")), size)
   .Call(rws:::r_rws_restore_internals, accessors)
   expect_identical(history_copies(list(x, unevaluated), "fast"), 0)
 
