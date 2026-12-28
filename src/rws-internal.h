@@ -1928,7 +1928,6 @@ typedef struct rws_id_table {
 
 /* A completed object that still reaches an unfinished one; see settle_reach(). */
 typedef struct rws_reach_node {
-  R_xlen_t id;      /* -1 for an empty slot */
   R_xlen_t highest; /* see reached() */
   size_t start;     /* its entries in rws_reach.entries */
   size_t count;
@@ -1947,9 +1946,11 @@ typedef struct rws_reach {
   R_xlen_t* entries;     /* for completed objects */
   size_t n_entries;
   size_t entries_capacity;
-  rws_reach_node* nodes; /* open addressing on the id */
+  rws_reach_node* nodes; /* in the order the objects were completed in */
   size_t n_nodes;
-  size_t node_capacity;  /* zero or a power of two */
+  size_t node_capacity;
+  size_t* places;        /* by id, where its node is; set only if it has one */
+  size_t places_capacity;
   rws_reach_frame* stack; /* for update_reach() */
   size_t stack_capacity;
 } rws_reach;

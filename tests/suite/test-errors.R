@@ -858,6 +858,18 @@ test_that("an object read inside an environment cannot then hold what holds it d
   expect_true(same_object(out[[2]], out[[1]]$x[[1]]$x))
   expect_true(same_object(out[[2]][[1]], out[[1]]$x))
 
+  # Two objects far apart (ids six and 107) in a list C (id three): the one
+  # holds the outer list, and the other C. C can hold only the first, and
+  # the outer list only the second, once C is complete.
+  far <- c(0x11, 102, 0x91, 1, back, rep(c(0x8c, 0), 100), 0x91, 1, 0x01, 3)
+  apart <- function(c, after) rws_unserialize(item(0x91, 2, env(0x91, 2, env(far), c), after))
+  expect_error(apart(c(0x01, 107), 0), "object contains itself")
+  expect_error(apart(0, c(0x01, 6)), "object contains itself")
+  out <- apart(c(0x01, 6), 0)
+  expect_true(same_object(out[[1]]$x[[2]][[1]], out))
+  out <- apart(0, c(0x01, 107))
+  expect_true(same_object(out[[2]][[1]], out[[1]]$x))
+
   # What an unwrap method returns can hold what it was given: here a list
   # (id three) of the outer list, under a header that allows the method.
   set_wrapper("rws_held", unclass, function(x) list(x))
@@ -921,6 +933,45 @@ test_that("an object read inside an environment cannot then hold what holds it d
   holder$frame <- frame(x)
   out <- roundtrip(x)
   expect_true(same_object(out[[1]]$frame$object, out))
+})
+
+test_that("a reader finds objects that hold an open one as fast whatever their ids are (#725)", {
+  # A list (id zero) of an environment, whose x is a list of 'objects' and
+  # then of a reference to each that 'holds' the outer list. These have the
+  # ids from three. The others are empty vectors, there to use up ids.
+  header <- file_header(rws_serialize(NULL, "none"))
+  objects <- list(as.raw(c(0x8c, 0)), as.raw(c(0x91, 1, 0x01, 0)))
+  stream <- function(holds) with_digest(c(
+    header,
+    as.raw(c(0x91, 1, 0x95, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78, 0x11, 2)),
+    as.raw(0x11), varints(length(holds)), unlist(objects[holds + 1L]),
+    as.raw(0x11), varints(sum(holds)), varints(c(rbind(1, which(holds) + 2))),
+    as.raw(0x1f)
+  ))
+
+  # Some 65,000 objects with ids that a hash table of 2^17 slots has start
+  # in the first eighth of them, if it goes by the bits from the 32nd up of
+  # an id times 0x9e3779b97f4a7c15. With that table, these took 2.1 s to
+  # read, against 0.02 s for as many at random.
+  set.seed(725)
+  ids <- seq_len(2^19) + 2
+  slots <- ((ids * 0x7f4a7c15) %/% 2^32 + ids * (0x9e3779b9 %% 2^17)) %% 2^17
+  holds <- slots < 2^14
+  crafted <- stream(holds)
+  control <- stream(sample(holds))
+
+  times <- replicate(3, c(
+    system.time(rws_unserialize(crafted))[["elapsed"]],
+    system.time(rws_unserialize(control))[["elapsed"]]
+  ))
+  expect_lt(min(times[1, ]), max(20 * min(times[2, ]), 1))
+
+  out <- rws_unserialize(crafted)
+  x <- out[[1]]$x
+  expect_identical(lengths(x[[1]]), as.integer(holds))
+  held <- x[[1]][holds]
+  expect_true(all(mapply(same_object, x[[2]], held)))
+  expect_true(all(vapply(held, function(object) same_object(object[[1]], out), NA)))
 })
 
 test_that("attribute names must be symbols and the list must end correctly", {

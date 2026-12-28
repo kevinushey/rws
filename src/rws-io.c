@@ -1425,6 +1425,7 @@ void rws_reader_close(rws_reader* r)
   free(r->reach.pending);
   free(r->reach.entries);
   free(r->reach.nodes);
+  free(r->reach.places);
   free(r->reach.stack);
   rws_zstd_decoder_free(r->decoder);
 
