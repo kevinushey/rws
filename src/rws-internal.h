@@ -2138,7 +2138,9 @@ void rws_reader_check_memory(rws_reader* r);
 void rws_reader_check_end(rws_reader* r);
 
 /* Compare a file with its digest now, and go on reading from here if they
-   match. Does nothing for memory, which rws_reader_check_memory() checked. */
+   match. Call it before running code outside of rws that the file names or
+   that is given part of it. Does nothing once a file has matched, or for
+   memory, which rws_reader_check_memory() checked. */
 void rws_reader_check_ahead(rws_reader* r);
 
 /*
