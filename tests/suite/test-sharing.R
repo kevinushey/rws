@@ -1649,6 +1649,10 @@ test_that("what R's serialization writes is a callback only where it can run R c
   constant <- function(value) compiler::cmpfun(holds_constant(value))
   modes <- c("fast", "balanced", "compact")
 
+  # as it is in a session that builds no package
+  compiling <- compiler::compilePKGS(FALSE)
+  on.exit(compiler::compilePKGS(compiling), add = TRUE)
+
   # It runs none for a builtin, nor for compiled code whose constants are
   # values, functions, or environments that it asks the writer about: most
   # of what a workspace has it write (#726).
@@ -1703,8 +1707,7 @@ test_that("what R's serialization writes is a callback only where it can run R c
 
   # It compiles a function that is not, while a package that asks for
   # that is being built. A write leaves that as it finds it.
-  old <- compiler::compilePKGS(TRUE)
-  on.exit(compiler::compilePKGS(old), add = TRUE)
+  compiler::compilePKGS(TRUE)
   for (mode in modes)
     expect_identical(history_copies(list(x, constant(plain)), mode), size)
   expect_true(compiler::compilePKGS(FALSE))

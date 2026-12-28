@@ -1335,9 +1335,54 @@ static int coded_read_poll_fails(void)
   return failed;
 }
 
+/* R's serialization looks for an interrupt every 10,000 objects or so,
+   which runs R's event handlers unless interrupts are suspended. The
+   writer keeps them so while R writes what it runs no R code for, and has
+   copied nothing out of the way of such code: only R's serialization of
+   what is a callback is to look. */
+static int native_look_fails(void)
+{
+  SEXP quiet = PROTECT(evaluate(
+    "compiler::cmpfun(as.function(list(as.call(list(as.name('identity'), as.list(1:30000)))), envir = baseenv()))",
+    R_BaseEnv
+  ));
+  SEXP callback = PROTECT(evaluate(
+    "local({ env <- new.env(parent = emptyenv()); "
+    "makeActiveBinding('.__NAMESPACE__.', as.function(alist(NULL), envir = baseenv()), env); "
+    "compiler::cmpfun(as.function(list(as.call(list(as.name('identity'), c(as.list(1:30000), env)))), envir = baseenv())) })",
+    R_BaseEnv
+  ));
+  int failed = 0;
+
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  have_r_look();
+  ptr_R_ProcessEvents = note_look;
+  looked = 0;
+  rws_serialize(quiet, &compact);
+  ptr_R_ProcessEvents = old_events;
+  if (looked) {
+    printf("FAILED: R's serialization of compiled code looked for an interrupt\n");
+    failed = 1;
+  }
+
+  have_r_look();
+  ptr_R_ProcessEvents = note_look;
+  looked = 0;
+  rws_serialize(callback, &compact);
+  ptr_R_ProcessEvents = old_events;
+  if (!looked) {
+    printf("FAILED: R's serialization of what is a callback did not look for an interrupt\n");
+    failed = 1;
+  }
+
+  UNPROTECT(2);
+  return failed;
+}
+
 static int poll_fails(void)
 {
   int failed = interrupted_write_fails();
+  failed |= native_look_fails();
   failed |= qr_rounding_fails();
   failed |= product_rounding_fails();
   failed |= coded_read_poll_fails();

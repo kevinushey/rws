@@ -6083,7 +6083,8 @@ static bool reads_package_altrep(SEXP x, native_walk* walk)
  * is. It compiles one, and so runs the compiler, while a package that asks
  * for that is being built: compiler::compilePKGS() turns that on, and
  * nothing tells whether it is on but the call that sets it, which returns
- * what it was. That call is R code, and so is the one that puts it back.
+ * what it was. That call is R code, and so is the one that puts it back:
+ * an interrupt between the two would leave it off.
  */
 static SEXP eval_in_base(void* data)
 {
@@ -7046,11 +7047,12 @@ void rws_write_header(rws_writer* w, uint8_t content)
   if (compress)
     rws_writer_start_blocks(w);
 
-  /* R code, so before there is anything for it to change */
-  w->leaves_closures = leaves_closures();
-
   /* from here on there is something to borrow, and to hold */
   rws_hold_interrupts(&w->hold);
+
+  /* R code, so before there is anything for it to change, and with
+     interrupts held, so that none comes between its two calls */
+  w->leaves_closures = leaves_closures();
 }
 
 void rws_write_object(rws_writer* w, SEXP object)
