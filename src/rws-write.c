@@ -1702,6 +1702,15 @@ static bool coded_labels(rws_writer* w, const SEXP* strings, R_xlen_t n, const S
   return chunks == SIZE_MAX || (chunks > kept && rws_context_saves(coded, chunks - kept, (size_t) n));
 }
 
+/* Keep the ordinary dictionary for the next column. Give back a larger
+   trial table after its last lookup, before the stream's own table grows
+   to hold the same strings. */
+static void trim_dictionary(rws_table* table)
+{
+  if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
+    rws_table_free(table);
+}
+
 /*
  * A column of labels can be the first few strings of the stream, or
  * come after millions of others. Give it indices of its own so they
@@ -1736,8 +1745,7 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
      one grown for a column of more labels, which every later column
      would have to clear all of. */
   rws_table* table = &w->dictionary;
-  if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
-    rws_table_free(table);
+  trim_dictionary(table);
   rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
 
   /* Room for the labels. More of them than 'limit' go in the writer's
@@ -2082,6 +2090,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP string = strings[i];
     if (!rws_timestamp(string, values + i)) {
+      trim_dictionary(table);
       UNPROTECT(1);
       return false;
     }
@@ -2095,7 +2104,9 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
     }
     trial_string(&plain, string, *ref);
   }
-  if (table->count <= (size_t) n / 2) {
+  size_t distinct = table->count;
+  trim_dictionary(table);
+  if (distinct <= (size_t) n / 2) {
     UNPROTECT(1);
     return false;
   }
@@ -2216,6 +2227,7 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
     if (added) {
       e->string = strings[i];
       if (!rws_date(strings[i], &e->day)) {
+        trim_dictionary(table);
         UNPROTECT(2);
         return false;
       }
@@ -2238,6 +2250,8 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
     day[i] = e->day.day;
     trial_string(&plain, strings[i], e->reference);
   }
+  size_t distinct = table->count;
+  trim_dictionary(table);
   trial_flush(&plain);
 
   /* Leave a sixteenth for the text codecs that this trial left out. The
@@ -2255,7 +2269,7 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
   if (use) {
     /* Each date takes an id where the rows first use it, even if its
        string has an older one, which a reader cannot tell. */
-    for (size_t i = 0; i < table->count; i++) {
+    for (size_t i = 0; i < distinct; i++) {
       SEXP string = entries[i].string;
       if (string == NA_STRING)
         continue;
@@ -2305,8 +2319,7 @@ static bool sample_digits(rws_writer* w, digits_column* c)
 {
   /* a table of the size that write_dictionary() keeps */
   rws_table* table = &w->dictionary;
-  if (table->capacity > (size_t) 1 << (RWS_DICTIONARY_BITS + 2))
-    rws_table_free(table);
+  trim_dictionary(table);
   rws_table_reset(table, RWS_DICTIONARY_BITS + 2);
 
   size_t n = (size_t) c->n;
@@ -2583,6 +2596,8 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     c.numbers = REAL(numbers);
     use = parse_digits(w, &c, &wide);
   }
+  /* The first rows and indices in the plan suffice from here on. */
+  trim_dictionary(&w->dictionary);
   if (!use) {
     UNPROTECT(1);
     return false;

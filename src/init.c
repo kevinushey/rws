@@ -527,7 +527,7 @@ typedef struct borrowed_call {
   SEXP object;
   double size;
   double copied;
-  double tables[3];
+  double tables[4];
   double work[6];
 } borrowed_call;
 
@@ -544,6 +544,7 @@ static SEXP borrowed_body(void* data)
   call->tables[0] = (double) w->table.count;
   call->tables[1] = (double) w->table.capacity;
   call->tables[2] = (double) w->pinned_strings.pins.capacity;
+  call->tables[3] = (double) w->dictionary.capacity;
   for (int i = 0; i < 3; i++)
     call->work[i] = (double) w->work_released[i];
   call->work[3] = (double) w->scratch_capacity;
@@ -642,7 +643,8 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
 }
 
 /* How many objects and strings have ids once an object is written, the
-   slots of their table, and the room in the list of new strings. */
+   slots of their table, the room in the list of new strings and the
+   slots left in the temporary string dictionary. */
 static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
 {
   borrowed_call call;
@@ -651,7 +653,7 @@ static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
   rws_set_policy(&call.writer, as_compression(compress));
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
-  SEXP sizes = Rf_allocVector(REALSXP, 3);
+  SEXP sizes = Rf_allocVector(REALSXP, 4);
   memcpy(REAL(sizes), call.tables, sizeof(call.tables));
   return sizes;
 }

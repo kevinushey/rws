@@ -1824,12 +1824,58 @@ test_that("an error in saving reports the call that saved", {
   expect_identical(evaluated, 1)
 })
 
-test_that("distinct strings take little more memory than their table", {
-  sizes <- function(n) {
-    out <- .Call(rws:::r_rws_table_sizes, sprintf("%d", seq_len(n)), "none")
-    names(out) <- c("count", "slots", "listed")
-    out
+table_sizes <- function(x, compress) {
+  out <- .Call(rws:::r_rws_table_sizes, x, compress)
+  names(out) <- c("count", "slots", "listed", "dictionary")
+  out
+}
+
+test_that("large temporary string dictionaries are released after the trial", {
+  scope_envvars(compression_switches)
+  set.seed(742)
+  n <- 32768L
+  s <- seq_len(n)
+  columns <- list(
+    dates = format(as.Date("1900-01-01") + sample.int(n)),
+    timestamps = sprintf("2024-01-01 %02d:%02d:%02d", s %/% 3600L, s %/% 60L %% 60L, s %% 60L),
+    digits = sprintf("%08d", sample.int(65536L, n, TRUE))
+  )
+  for (feature in names(columns)) {
+    x <- columns[[feature]]
+    object <- list(x, x[c(17L, 4L, 12L)])
+    bytes <- rws_serialize(object, "compact")
+    expect_true(has_feature(bytes, feature))
+    expect_identical(rws_unserialize(bytes), object)
+    expect_identical(table_sizes(x, "compact")[["dictionary"]], 0)
+
+    # Keep the ordinary table for another column.
+    expect_identical(table_sizes(x[1:8192], "compact")[["dictionary"]], 2^14)
+
+    # For digits the fallback would itself trim the table. Make both
+    # stretches that periodic_strings() checks repeat, so it skips it.
+    if (feature == "digits") {
+      for (start in c(1L, 2L) * (n %/% 3L))
+        x[start + seq_len(257L)] <- x[1L]
+    }
+    x[n - 1L] <- "invalid"
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_feature(bytes, feature))
+    expect_identical(rws_unserialize(bytes), x)
+    expect_identical(table_sizes(x, "compact")[["dictionary"]], 0)
   }
+
+  # A timestamp trial also stops early when only half the strings
+  # are distinct. Let it see the repeats by skipping chunk dictionaries.
+  Sys.setenv(RWS_LARGE_DICTIONARIES = 0)
+  x <- rep(columns$timestamps, 2L)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "timestamps"))
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(table_sizes(x, "compact")[["dictionary"]], 0)
+})
+
+test_that("distinct strings take little more memory than their table", {
+  sizes <- function(n) table_sizes(sprintf("%d", seq_len(n)), "none")
 
   # five eighths of a small table's slots
   small <- sizes(6e5)
