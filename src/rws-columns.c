@@ -127,8 +127,14 @@ static void own(rws_histories* histories, column* key)
 
 /* The next key, from a whole vector: one that a reader has made and
    holds, or one that 'stays' as it is until a writer's next callback. */
-static void lend_column(rws_histories* histories, const void* data, size_t rows, unsigned width, bool stays, SEXP vector)
-{
+static void lend_column(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  unsigned width,
+  bool stays,
+  SEXP vector
+) {
   column* key = push_key(histories, width);
   key->lent = data;
   key->rows = rows;
