@@ -1335,8 +1335,9 @@ static int coded_read_poll_fails(void)
   return failed;
 }
 
-/* R's serialization looks for an interrupt every 10,000 objects or so,
-   which runs R's event handlers unless interrupts are suspended. The
+/* From R 4.4.0, R's serialization looks for an interrupt every 10,000
+   objects or so, which runs R's event handlers unless interrupts are
+   suspended; before that it never looks. The
    writer keeps them so while R writes what it runs no R code for, and has
    copied nothing out of the way of such code: only R's serialization of
    what is a callback is to look. */
@@ -1370,8 +1371,9 @@ static int native_look_fails(void)
   looked = 0;
   rws_serialize(callback, &compact);
   ptr_R_ProcessEvents = old_events;
-  if (!looked) {
-    printf("FAILED: R's serialization of what is a callback did not look for an interrupt\n");
+  int looks = Rf_asLogical(evaluate("getRversion() >= '4.4.0'", R_BaseEnv));
+  if (looked != looks) {
+    printf("FAILED: R's serialization of what is a callback did not look for an interrupt as this R does\n");
     failed = 1;
   }
 
