@@ -165,10 +165,11 @@ as it reads it. The indices of a dictionary are in no vector, so their key
 is always a copy.
 
 The writer leaves a key in the vector it wrote it from in the same way
-([#753](https://github.com/kevinushey/rws/issues/753)). It finds the keys
-to try from 512 sampled rows and their neighbours, which it converts where
-they are, and converts all of a key of doubles once it codes a block with
-it. Before a callback, which could change a vector or drop it, it copies
+([#753](https://github.com/kevinushey/rws/issues/753)). Linear prediction
+finds the keys to try from 512 sampled rows of a block and their
+neighbours, which it converts where they are, and converts all of a key of
+doubles once it codes a block with it. Mixed radix reads integer keys
+only, which are never converted. Before a callback, which could change a vector or drop it, it copies
 the integers and converts the doubles that are still in one. The key of a
 vector written as a payload reference is a copy from the start, as that of
 a dictionary is: the writer need not have that vector for longer. So is
