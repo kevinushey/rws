@@ -1564,6 +1564,16 @@ test_that("an error in saving reports the call that saved", {
   expect_identical(evaluated, 1)
 })
 
+test_that("a table keeps its keys and their ids as it grows", {
+  # through the sizes at which a table fills further, and is moved in parts
+  for (n in c(0, 1, 640, 641, 1e5, 2e6))
+    expect_true(.Call(rws:::r_rws_table_keeps, n, FALSE))
+
+  # keys that go from the last slots on into the first
+  for (n in c(700, 5000))
+    expect_true(.Call(rws:::r_rws_table_keeps, n, TRUE))
+})
+
 test_that("distinct strings take little more memory than their table", {
   sizes <- function(n) {
     out <- .Call(rws:::r_rws_table_sizes, sprintf("%d", seq_len(n)), "none")

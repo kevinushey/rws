@@ -608,6 +608,63 @@ static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
   return sizes;
 }
 
+/*
+ * Fill a table with 'n' made-up keys, which it never looks into, and say
+ * whether each is then found with the id it was given, and nothing else
+ * is in the table. The hashes of 'clustered' keys are next to each other
+ * at the top of their range, so the keys fill the last slots of a table
+ * and go on in its first ones, however often it grows.
+ */
+static SEXP r_rws_table_keeps(SEXP n, SEXP clustered)
+{
+  size_t count = (size_t) Rf_asReal(n);
+  bool cluster = Rf_asLogical(clustered) == TRUE;
+
+  /* the inverse of the multiplier of rws_table_index(), by Newton's method */
+  uint64_t multiplier = UINT64_C(0x9E3779B97F4A7C15);
+  uint64_t inverse = multiplier;
+  for (int i = 0; i < 6; i++)
+    inverse *= 2 - multiplier * inverse;
+
+  rws_table table = { 0 };
+  bool kept = true;
+  uint64_t state = 1;
+  for (int pass = 0; pass < 2; pass++) {
+    state = 1;
+    for (size_t i = 0; i < count; i++) {
+      uint64_t hash;
+      if (cluster)
+        hash = UINT64_MAX - (uint64_t) i * 1024;
+      else {
+        /* a full-period generator, so no hash comes twice */
+        state = state * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+        hash = state;
+      }
+      SEXP key = (SEXP) (uintptr_t) (hash * inverse);
+      if (key == NULL)
+        continue;
+
+      if (pass == 0) {
+        bool inserted;
+        uint32_t* id = rws_table_insert(&table, key, &inserted);
+        kept = kept && inserted;
+        *id = (uint32_t) i;
+      } else {
+        uint32_t id;
+        kept = kept && rws_table_get(&table, key, &id) && id == (uint32_t) i;
+      }
+    }
+  }
+
+  size_t filled = 0;
+  for (size_t i = 0; i < table.capacity; i++)
+    filled += table.keys[i] != NULL;
+  kept = kept && filled == table.count && filled <= count && filled + 1 >= count;
+
+  rws_table_free(&table);
+  return Rf_ScalarLogical(kept);
+}
+
 /* How many of 'keys' are in the vector they were read into. Each has a
    place of its own in 'lenders', taken by that vector; every other key is
    a copy. */
@@ -1159,6 +1216,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_replayed", (DL_FUNC) &r_rws_replayed, 3 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
   { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
+  { "r_rws_table_keeps", (DL_FUNC) &r_rws_table_keeps, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

@@ -141,9 +141,10 @@ static inline bool rws_class_sets_object(SEXP value)
 /* ---- pointer table ---- */
 
 /*
- * Open-addressing map from object address to id. The ids follow the keys
- * in one allocation, so there is no padding after each id and a probe
- * need only look at the keys.
+ * Open-addressing map from object address to id. The ids are apart from
+ * the keys, so there is no padding after each id and a probe need only
+ * look at the keys, and each in a block of its own, for a table that
+ * grows to give both up as it goes: see resize_table().
  */
 typedef struct rws_table {
   SEXP* keys;
@@ -217,8 +218,9 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
 {
   /* Growing before the lookup keeps the table at most 5/8 full, or 3/4 for
      a large one, so that rws_table_find() always reaches an empty slot.
-     While a table grows, its old and new slots take 36 bytes for each old
-     one, which for a large table is worth a few longer lookups to put off. */
+     A table that has grown takes 24 bytes for each of its old slots, and
+     more while it grows, which for a large table is worth a few longer
+     lookups to put off. */
   size_t eighths = table->capacity >= RWS_TABLE_LARGE ? 6 : 5;
   if (RWS_UNLIKELY((table->count + 1) * 8 > table->capacity * eighths))
     rws_table_grow(table);
