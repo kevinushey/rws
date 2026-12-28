@@ -1237,6 +1237,7 @@ typedef struct rws_writer {
      space, of the one put aside and of the plan */
   size_t work_released[3];
   size_t table_at_result; /* for tests: slots still held when allocating the raw result */
+  size_t kept_at_result;  /* for tests: the most that the output held past what was left to copy */
 
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */

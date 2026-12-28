@@ -366,6 +366,7 @@ typedef struct polled_call {
   double polls;
   double held;
   double counted;
+  double kept;
   bool left;
   SEXP bytes;
 } polled_call;
@@ -413,6 +414,7 @@ static SEXP polled_body(void* data)
     call->bytes = rws_writer_commit_memory(w);
 
   call->counted = (double) w->unpolled;
+  call->kept = (double) w->kept_at_result;
   call->left = *rws_r.interrupts_pending != 0;
 #ifdef _WIN32
   call->left |= *rws_r.user_break != 0;
@@ -439,6 +441,8 @@ static void polled_cleanup(void* data, Rboolean jump)
  * writer looked, how many of those times R had its interrupts suspended,
  * how many bytes the writer counted as written, and whether the interrupt
  * is still noted at the end. It is then cleared, so that R takes none later.
+ * Last, the most that the output held past what was left to copy into the
+ * raw result; see rws_writer_commit_memory().
  */
 static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP suspend)
 {
@@ -463,12 +467,13 @@ static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP su
   R_UnwindProtect(polled_body, &call, polled_cleanup, &call, NULL);
   PROTECT(call.bytes);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 5));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 6));
   SET_VECTOR_ELT(result, 0, call.bytes);
   SET_VECTOR_ELT(result, 1, Rf_ScalarReal(call.polls));
   SET_VECTOR_ELT(result, 2, Rf_ScalarReal(call.held));
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal(call.counted));
   SET_VECTOR_ELT(result, 4, Rf_ScalarLogical(call.left));
+  SET_VECTOR_ELT(result, 5, Rf_ScalarReal(call.kept));
   UNPROTECT(2);
   return result;
 }

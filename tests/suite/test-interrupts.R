@@ -14,7 +14,7 @@ ended <- "the write was interrupted, and cannot be resumed"
 # returns nothing.
 polled <- function(x, compress, at = NA, path = NULL, suspend = FALSE) {
   result <- .Call(rws:::r_rws_polled, x, path, compress, at, suspend)
-  setNames(result, c("bytes", "polls", "held", "counted", "left"))
+  setNames(result, c("bytes", "polls", "held", "counted", "left", "kept"))
 }
 
 suspended <- function() .Call(rws:::r_rws_interrupts_suspended)
