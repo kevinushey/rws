@@ -1907,8 +1907,33 @@ test_that("the reader finds a package's ALTREP class in each format of R's seria
   expect_identical(read_copies(holding(written)), 0)
   expect_identical(rws_unserialize(holding(written))[[2L]], as.character(1:3))
   at <- grepRaw("base", written, fixed = TRUE)
-  written[at + 3L] <- charToRaw("f")
-  expect_identical(suppressWarnings(read_copies(holding(written))), size)
+  renamed <- written
+  renamed[at + 3L] <- charToRaw("f")
+  expect_identical(suppressWarnings(read_copies(holding(renamed))), size)
+
+  # Nor is one that R does not mark as ASCII, which it reads in the encoding
+  # that the stream names: 'base' is 'bas' in CP1258 to some iconv().
+  unmarked <- written
+  unmarked[at - 6L] <- as.raw(0x00)
+  expect_identical(read_copies(holding(unmarked)), size)
+
+  # A file can have R read the name 'base' where it is not the package of
+  # the class: as the tag of the cell that has the package, which R reads
+  # before the package, or in an attribute of the string that names the
+  # class, which R reads and drops. R itself writes neither.
+  item <- function(x) serialize(x, NULL, version = 2L, xdr = FALSE)[-seq_len(14L)]
+  written <- embedded(changing, xdr = FALSE)
+  at <- grepRaw("changing_state", written, fixed = TRUE)
+  end <- at + nchar("changing_state")
+  tagged <- append(written, item(as.name("base")), end + 3L)
+  tagged[end + 1L] <- as.raw(0x04)
+  annotated <- append(written, item(pairlist(as.name("base"))), end - 1L)
+  annotated[at - 7L] <- as.raw(0x02)
+  for (to in list(tagged, annotated)) {
+    bytes <- holding(to)
+    expect_identical(rws_unserialize(bytes)[[1L]]$value[100L], -1)
+    expect_identical(read_copies(bytes), size)
+  }
 })
 
 test_that("the reader holds a vector for as long as a key points into it", {

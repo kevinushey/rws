@@ -3068,6 +3068,15 @@ typedef struct native_input {
 #define RWS_NATIVE_ALTREP 238
 
 /*
+ * The bits of an item's flags that give its type, and those that say it is
+ * an object, and has attributes and a tag.
+ */
+#define RWS_NATIVE_ITEM 0x7ff
+
+/* The bit that marks a string as ASCII, which R reads as it is. */
+#define RWS_NATIVE_ASCII (1u << 18)
+
+/*
  * Looks out for a vector of a package's ALTREP class in what R's
  * unserialization reads. The Unserialize method of that class is the only
  * code that is given any of 'hooks': R looks namespaces and packages up by
@@ -3079,8 +3088,12 @@ typedef struct native_input {
  * and its package, and a number. The classes of R's own are those of the
  * package 'base', and their methods run no other code. That name has to be
  * spelled out: R writes a symbol for the second time as a number, and only
- * a parser of all of R's format could tell which symbol that is. In every
- * other case the histories are copied, at worst for nothing.
+ * a parser of all of R's format could tell which symbol that is. Nor may an
+ * item of the class have attributes or a tag, which R never writes there:
+ * it would read them in between, and they could hold the name in place of
+ * the package. A name that is not marked as ASCII could be converted to
+ * another. In every other case the histories are copied, at worst for
+ * nothing.
  */
 static void watch_for_altrep(native_input* in, const void* data, int n)
 {
@@ -3088,32 +3101,34 @@ static void watch_for_altrep(native_input* in, const void* data, int n)
   if (n == sizeof(word))
     memcpy(&word, data, sizeof(word));
 
-  uint32_t type = word & 0xff;
-  bool altrep = type == RWS_NATIVE_ALTREP || word >> 24 == RWS_NATIVE_ALTREP;
+  bool altrep = (word & 0xff) == RWS_NATIVE_ALTREP || word >> 24 == RWS_NATIVE_ALTREP;
   if (in->class_reads == 0) {
     in->class_reads = altrep;
     return;
   }
 
+  uint32_t item = word & RWS_NATIVE_ITEM;
   bool own = !altrep && n == sizeof(word);
   switch (in->class_reads++) {
   case 1:
   case 6:
-    own = own && type == LISTSXP;
+    own = own && item == LISTSXP;
     break;
   case 2:
   case 7:
-    own = own && type == SYMSXP;
+    own = own && item == SYMSXP;
     break;
   case 3:
-  case 8:
-    own = own && type == CHARSXP;
+    own = own && item == CHARSXP;
     break;
   case 4:
     in->name_size = (int) word;
     break;
   case 5:
     own = !altrep && n == in->name_size;
+    break;
+  case 8:
+    own = own && item == CHARSXP && (word & RWS_NATIVE_ASCII) != 0;
     break;
   case 9:
     own = own && word == strlen("base");
