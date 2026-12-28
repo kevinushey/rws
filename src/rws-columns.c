@@ -9,9 +9,16 @@
 
 #define SAMPLE 512
 
+/* A reader's integer key can be the elements of the vector it was read
+   into. One of doubles is converted once a block reads it, or the vector
+   could change. A writer's keys, and those of dictionary indices, are
+   copies from the start. */
 typedef struct column {
-  int32_t* data;
+  const int32_t* data; /* NULL while the key is still to be converted from 'lent' */
+  int32_t* copy;       /* owned: reused by the key that pushes this one out, or NULL */
+  const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
+  unsigned lender;     /* reader only: as in rws_source */
   bool integer;
 } column;
 
@@ -41,46 +48,139 @@ void rws_free_columns(rws_columns* columns)
   if (columns == NULL)
     return;
   for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++)
-    free(columns->keys[j].data);
+    free(columns->keys[j].copy);
   free(columns);
+}
+
+static size_t kept_rows(size_t rows)
+{
+  return rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
+}
+
+/* The newest key, which has no rows yet. */
+static column* push_key(rws_histories* histories, unsigned width)
+{
+  column* keys = workspace(&histories->columns)->keys;
+  column* oldest = &keys[RWS_COLUMN_KEYS - 1];
+  rws_release_lender(histories, &oldest->lender);
+  int32_t* copy = oldest->copy;
+  memmove(keys + 1, keys, (RWS_COLUMN_KEYS - 1) * sizeof(column));
+  keys[0] = (column) { .copy = copy, .integer = width == 4 };
+  return keys;
+}
+
+static void reserve_key(column* key, size_t limit)
+{
+  int32_t* values = realloc(key->copy, limit * sizeof(int32_t));
+  if (values == NULL)
+    rws_no_memory("rws: cannot allocate column keys");
+  key->copy = values;
 }
 
 /* A separate cache from rws-predict.c preserves that format's 16-bit
    hashes. Here doubles contribute a signed fixed-point approximation.
    Scaling by a power of two and truncating is reproducible. Even a poor
    approximation only affects the size of the residuals. */
-void rws_cache_column(rws_columns** cache, const void* data, size_t rows, size_t start, size_t count, unsigned width)
+static void convert(int32_t* out, const void* data, size_t count, bool integer)
 {
+  if (integer) {
+    memcpy(out, data, count * 4);
+    return;
+  }
+
+  const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
+  for (size_t i = 0; i < count; i++) {
+    double x;
+    memcpy(&x, (const uint8_t*) data + i * 8, 8);
+    out[i] = x >= -bound && x < bound ? (int32_t) (x * RWS_COLUMN_SCALE) : 0;
+  }
+}
+
+/* Give a key numbers of its own, and let go of its vector. */
+static void own(rws_histories* histories, column* key)
+{
+  if (key->lent == NULL)
+    return;
+
+  size_t limit = kept_rows(key->rows);
+  reserve_key(key, limit);
+  convert(key->copy, key->lent, limit, key->integer);
+  key->data = key->copy;
+  key->lent = NULL;
+  histories->copied += limit * sizeof(int32_t);
+  rws_release_lender(histories, &key->lender);
+}
+
+/* The next key, from a whole vector that a reader has made. */
+static void lend_column(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
+{
+  column* key = push_key(histories, width);
+  key->lent = data;
+  key->rows = rows;
+  if (key->integer)
+    key->data = data;
+
+  if (histories->lenders) {
+    free(key->copy);
+    key->copy = NULL;
+    rws_hold_lender(histories, &key->lender, vector);
+  } else {
+    own(histories, key);
+  }
+}
+
+/* 'vector' is what a reader has all of 'data' in, and NULL for a writer
+   and for the indices of a dictionary. */
+void rws_cache_column(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  size_t start,
+  size_t count,
+  unsigned width,
+  SEXP vector
+) {
   if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
-  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
-  column* keys = workspace(cache)->keys;
+  if (vector != NULL) {
+    lend_column(histories, data, rows, width, vector);
+    return;
+  }
+
+  size_t limit = kept_rows(rows);
+  column* key = start == 0 ? push_key(histories, width) : histories->columns->keys;
   if (start == 0) {
-    int32_t* values = realloc(keys[RWS_COLUMN_KEYS - 1].data, limit * sizeof(int32_t));
-    if (values == NULL)
-      rws_no_memory("rws: cannot allocate column keys");
-    memmove(keys + 1, keys, (RWS_COLUMN_KEYS - 1) * sizeof(column));
-    keys->data = values;
-    keys->integer = width == 4;
-    keys->rows = 0;
+    reserve_key(key, limit);
+    key->data = key->copy;
   }
 
   if (count > limit - start)
     count = limit - start;
-  int32_t* out = keys->data + start;
-  if (width == 4) {
-    memcpy(out, data, count * 4);
-  } else {
-    const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
-    for (size_t i = 0; i < count; i++) {
-      double x;
-      memcpy(&x, (const uint8_t*) data + i * 8, 8);
-      out[i] = x >= -bound && x < bound ? (int32_t) (x * RWS_COLUMN_SCALE) : 0;
-    }
-  }
+  convert(key->copy + start, data, count, key->integer);
   /* A dictionary arrives in pieces. Never predict from a partial key. */
   if (start + count == limit)
-    keys->rows = rows;
+    key->rows = rows;
+}
+
+/* Before other code can change the vectors that a reader's keys are
+   still in. */
+void rws_snapshot_columns(rws_histories* histories)
+{
+  if (histories->columns == NULL)
+    return;
+
+  for (unsigned j = 0; j < RWS_COLUMN_KEYS; j++)
+    own(histories, &histories->columns->keys[j]);
+}
+
+/* For the reader's tests of which vectors it holds. */
+unsigned rws_column_lender(const rws_columns* columns, unsigned j, const void** data)
+{
+  if (columns == NULL)
+    return 0;
+
+  *data = columns->keys[j].lent;
+  return columns->keys[j].lender;
 }
 
 /* A 16-byte header followed by one Zstandard frame. The first four
@@ -336,7 +436,7 @@ static void compress_trial(trial* t, const transform* p, size_t bytes)
   t->best = size + HEADER;
 }
 
-/* The column indices have already been checked or chosen by the writer. */
+/* The column indices have already been chosen by the writer. */
 static const int32_t* key_at(const rws_columns* cols, unsigned id, size_t start)
 {
   return id ? cols->keys[id - 1].data + start : NULL;
@@ -587,6 +687,18 @@ static inline unsigned decode_codes(const decoding* d, uint8_t* dest, unsigned m
   return used;
 }
 
+/* The same for a reader, once validate() has checked the index. */
+static const int32_t* read_key(rws_histories* histories, unsigned id, size_t start)
+{
+  if (id == 0)
+    return NULL;
+
+  column* key = &histories->columns->keys[id - 1];
+  if (key->data == NULL)
+    own(histories, key);
+  return key->data + start;
+}
+
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
   if (bytes <= HEADER)
@@ -596,8 +708,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   memcpy(&p.slope, r->work + 8, 4);
   memcpy(&p.exceptions, r->work + 12, 4);
   size_t count = n / width;
-  rws_columns* cols = r->histories.columns;
-  validate(r, cols, &p, count, width);
+  validate(r, r->histories.columns, &p, count, width);
 
   size_t length = count * 4 + p.exceptions * 8;
   if (!rws_zstd_decompress(r->decoder, r->work + HEADER, bytes - HEADER, r->codes, length))
@@ -610,8 +721,8 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   decoding d = {
     r->work,
     (const uint8_t*) r->codes + count * 4,
-    key_at(cols, p.first, p.start),
-    key_at(cols, p.second, p.start),
+    read_key(&r->histories, p.first, p.start),
+    read_key(&r->histories, p.second, p.start),
     count,
     power10(p.exponent),
     p.slope,

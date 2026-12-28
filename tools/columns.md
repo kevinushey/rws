@@ -154,6 +154,16 @@ Integer and dictionary keys retain their signed 32-bit values. Doubles in
 Other doubles contribute zero. Loss of key precision affects how well
 prediction works. The residuals preserve the values.
 
+The reader leaves a key in the vector it read it into, which it holds
+meanwhile ([#743](https://github.com/kevinushey/rws/issues/743)). An
+integer key is that vector's elements. A key of doubles is converted once
+a block names it, which few are: of the 42 keys in the flights workspace
+of `tools/workspaces.R`, blocks name four in compact mode. Before the reader gives
+anything it has read to code that could change the vectors, it copies the
+integers and converts the doubles, and from then on does so for each key
+as it reads it. The indices of a dictionary are in no vector, so their key
+is always a copy.
+
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole

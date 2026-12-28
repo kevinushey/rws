@@ -479,8 +479,8 @@ void rws_forget_keys(rws_key_history* history);
 rws_keys* rws_oldest_key(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
-void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 size_t* rws_oldest_column_rows(rws_columns* columns);
+unsigned rws_column_lender(const rws_columns* columns, unsigned j, const void** data);
 void rws_free_columns(rws_columns* columns);
 
 /* Derived columns and row maps share the same bounded history of exact
@@ -558,18 +558,18 @@ typedef struct rws_column_dictionary {
    only a callback can change or release a vector.
 
    A reader leaves payloads and keys in the vectors it has made. It
-   converts prediction keys and double context keys once they are used.
-   It holds each vector in 'lenders' while a history points into it. Some
-   would otherwise be collected early. Nothing else can change such a
-   vector before the reader gives something it has read to other code: see
-   before_handover() in rws-read.c. */
+   converts prediction keys and double column and context keys once they
+   are used. It holds each vector in 'lenders' while a history points into
+   it. Some would otherwise be collected early. Nothing else can change
+   such a vector before the reader gives something it has read to other
+   code: see before_handover() in rws-read.c. */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
-  size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys */
+  size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys, and a reader's column keys */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
@@ -613,6 +613,16 @@ void rws_remember_keys(
 );
 void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count);
 void rws_snapshot_keys(rws_histories* histories);
+void rws_cache_column(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  size_t start,
+  size_t count,
+  unsigned width,
+  SEXP vector
+);
+void rws_snapshot_columns(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
 /* Dictionary indices advance the histories one block at a time. */
@@ -633,7 +643,7 @@ void rws_remember_literal(
   uint32_t matrix_rows,
   SEXP vector
 );
-void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
+void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size, SEXP vector);
 void rws_remember_context(
   rws_histories* histories,
   uint8_t kind,
