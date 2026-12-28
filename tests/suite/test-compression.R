@@ -1277,7 +1277,11 @@ test_that("the output lets go of its bytes as they are copied into the raw resul
     for (x in cases) {
       result <- .Call(rws:::r_rws_polled, x, NULL, mode, NA, FALSE)
       bytes <- result[[1L]]
-      expect_lt(result[[6L]], 2 * mib)
+      kept <- result[[6L]]
+      expect_lt(kept, 2 * mib)
+      # it goes by the mebibyte, where the buffer has that much
+      if (length(bytes) - borrowed_size(x, mode) >= mib)
+        expect_true(kept >= mib)
       expect_true(identical(bytes, written_bytes(x, mode)))
       expect_identical(rws_unserialize(bytes), x)
     }
