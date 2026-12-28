@@ -59,8 +59,14 @@
 
 /* ---- the history of keys ---- */
 
+/* A reader's key has its ids from the start. A writer's is the vector it
+   was made of, where that stays as it is until a callback: an integer or
+   logical vector's elements are its ids, and a double vector's are folded
+   when a column is coded with the key, or at the callback. */
 typedef struct context_key {
-  uint32_t* ids;
+  const uint32_t* ids; /* NULL while they are still to be folded from 'lent' */
+  uint32_t* copy;      /* the ids that the history owns, or NULL */
+  const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
 } context_key;
 
@@ -200,7 +206,7 @@ void rws_free_contexts(rws_contexts* h)
     return;
 
   for (unsigned j = 0; j < h->kept; j++)
-    free(h->keys[j].ids);
+    free(h->keys[j].copy);
   free(h->contexts);
   free_table(&h->lookup);
   free_table(&h->members);
@@ -231,26 +237,67 @@ static rws_contexts* contexts_of(rws_histories* histories)
   return histories->contexts;
 }
 
-/* Make the newest key, of 'rows' ids still to be filled in. */
-static uint32_t* push_key(rws_histories* histories, size_t rows)
+/* Make room for a key of 'rows' ids, and make it the newest. What it
+   counts is the same whoever holds the ids, as a reader has to push out
+   the same keys. */
+static context_key* push_key(rws_histories* histories, size_t rows)
 {
   rws_contexts* h = contexts_of(histories);
   size_t bytes = rows * sizeof(uint32_t);
   while (h->kept == RWS_CONTEXT_KEYS || (h->kept && h->used + bytes > RWS_CONTEXT_BUDGET)) {
     context_key* oldest = &h->keys[--h->kept];
     h->used -= oldest->rows * sizeof(uint32_t);
-    free(oldest->ids);
+    free(oldest->copy);
   }
 
-  uint32_t* ids = malloc(bytes);
-  if (ids == NULL)
-    rws_no_memory("rws: cannot allocate a context key");
-
   memmove(h->keys + 1, h->keys, h->kept * sizeof(context_key));
-  h->keys[0] = (context_key) { ids, rows };
+  h->keys[0] = (context_key) { .rows = rows };
   h->kept++;
   h->used += bytes;
-  return ids;
+  return &h->keys[0];
+}
+
+/* The ids of a key for the history to own, still to be filled in. */
+static uint32_t* own_ids(context_key* key)
+{
+  key->copy = malloc(key->rows * sizeof(uint32_t));
+  if (key->copy == NULL)
+    rws_no_memory("rws: cannot allocate a context key");
+
+  key->ids = key->copy;
+  return key->copy;
+}
+
+static inline uint32_t fold(const void* doubles, size_t i)
+{
+  uint64_t bits;
+  memcpy(&bits, (const uint8_t*) doubles + 8 * i, 8);
+  return (uint32_t) bits ^ (uint32_t) (bits >> 32);
+}
+
+/* Have the history own the ids of a key that is a vector's elements. */
+static void keep_ids(rws_histories* histories, context_key* key)
+{
+  const void* lent = key->lent;
+  bool folds = key->ids == NULL;
+  uint32_t* ids = own_ids(key);
+  if (folds) {
+    for (size_t i = 0; i < key->rows; i++)
+      ids[i] = fold(lent, i);
+  } else {
+    memcpy(ids, lent, key->rows * sizeof(uint32_t));
+  }
+  key->lent = NULL;
+  if (histories->borrow)
+    histories->copied += key->rows * sizeof(uint32_t);
+}
+
+/* The ids of a key, made now if they were still to be folded. */
+static const uint32_t* key_ids(rws_histories* histories, context_key* key)
+{
+  if (key->ids == NULL)
+    keep_ids(histories, key);
+  return key->ids;
 }
 
 static bool key_rows(size_t n)
@@ -264,23 +311,36 @@ static bool key_rows(size_t n)
  * id is the element itself, and for a double the two halves of its bits
  * one over the other: equal ids make one context, and a context need only
  * be the same on both sides.
+ *
+ * 'stays' says that 'data' is as it is until a writer's next callback, as
+ * what rws_remember_literal() borrows is: the key is then those elements
+ * until rws_snapshot_contexts().
  */
-void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n)
+void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n, bool stays)
 {
   if (!histories->context_keys || !key_rows(n) || (kind != RWS_LGL && kind != RWS_INT && kind != RWS_REAL))
     return;
 
-  uint32_t* ids = push_key(histories, n);
-  if (kind != RWS_REAL) {
-    memcpy(ids, data, n * sizeof(uint32_t));
-    return;
-  }
+  context_key* key = push_key(histories, n);
+  key->lent = data;
+  if (kind != RWS_REAL)
+    key->ids = data;
+  if (!stays || !histories->borrow)
+    keep_ids(histories, key);
+}
 
-  const uint8_t* bytes = data;
-  for (size_t i = 0; i < n; i++) {
-    uint64_t bits;
-    memcpy(&bits, bytes + 8 * i, 8);
-    ids[i] = (uint32_t) bits ^ (uint32_t) (bits >> 32);
+/* Before a writer's callback, which can change the vectors that its keys
+   are still made of, or drop them. */
+void rws_snapshot_contexts(rws_histories* histories)
+{
+  rws_contexts* h = histories->contexts;
+  if (h == NULL)
+    return;
+
+  for (unsigned j = 0; j < h->kept; j++) {
+    context_key* key = &h->keys[j];
+    if (key->lent != NULL)
+      keep_ids(histories, key);
   }
 }
 
@@ -291,7 +351,7 @@ void rws_remember_context_indices(rws_histories* histories, const void* indices,
   if (!histories->context_keys || !key_rows(n))
     return;
 
-  uint32_t* ids = start == 0 ? push_key(histories, n) : histories->contexts->keys[0].ids;
+  uint32_t* ids = start == 0 ? own_ids(push_key(histories, n)) : histories->contexts->keys[0].copy;
   memcpy(ids + start, indices, count * sizeof(uint32_t));
 }
 
@@ -1069,10 +1129,17 @@ static void take_sample(rws_contexts* h, sample* s, size_t n, size_t m, size_t d
   s->alphabet = next;
 
   for (unsigned j = 0; j < n_keys; j++) {
-    const uint32_t* ids = h->keys[keys[j] - 1].ids;
+    /* a key that no column is coded with never has its ids made */
+    const context_key* key = &h->keys[keys[j] - 1];
+    const uint32_t* ids = key->ids;
     uint32_t* out = symbols + (1 + (size_t) j) * m;
-    for (size_t i = 0; i < m; i++)
-      out[i] = ids[rows[i]];
+    if (ids != NULL) {
+      for (size_t i = 0; i < m; i++)
+        out[i] = ids[rows[i]];
+    } else {
+      for (size_t i = 0; i < m; i++)
+        out[i] = fold(key->lent, rows[i]);
+    }
   }
 }
 
@@ -1566,7 +1633,7 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   rws_contexts* h = w->histories.contexts;
   coding k = coding_of(p, p->model);
   for (unsigned j = 0; j < p->levels; j++)
-    k.ids[j] = p->picks[j] ? h->keys[p->picks[j] - 1].ids : NULL;
+    k.ids[j] = p->picks[j] ? key_ids(&w->histories, &h->keys[p->picks[j] - 1]) : NULL;
   encode(h, &k, h->symbols, n);
   p->coded = h->out_size;
 
