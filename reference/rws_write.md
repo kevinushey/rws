@@ -186,8 +186,10 @@ does not match. A raw vector is checked before anything in it is
 decoded. A file is hashed as it is read and checked at the end, before
 [`rws_load()`](https://kevinushey.github.io/rws/reference/rws_save.md)
 assigns any bindings, so a damaged file can fail to decode first. It is
-checked earlier if it holds compiled code or anything else that R's own
-serialization wrote, since R's reader can crash on damaged input. The
+checked earlier, by reading the rest of it twice, before other code gets
+to work on what it holds: before an `unwrap` method runs, before a
+package is loaded or attached, and before R's own reader is given
+compiled code or anything else that R's serialization wrote. The
 checksum detects accidental damage, such as an interrupted copy, not
 deliberate changes.
 
