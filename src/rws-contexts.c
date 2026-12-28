@@ -206,7 +206,7 @@ void rws_free_contexts(rws_contexts* h)
     return;
 
   for (unsigned j = 0; j < h->kept; j++)
-    free(h->keys[j].copy);
+    rws_drop_copy(h->keys[j].copy);
   free(h->contexts);
   free_table(&h->lookup);
   free_table(&h->members);
@@ -248,7 +248,7 @@ static context_key* push_key(rws_histories* histories, size_t rows)
     context_key* oldest = &h->keys[--h->kept];
     h->used -= oldest->rows * sizeof(uint32_t);
     rws_release_lender(histories, &oldest->lender);
-    free(oldest->copy);
+    rws_drop_copy(oldest->copy);
   }
 
   memmove(h->keys + 1, h->keys, h->kept * sizeof(context_key));
@@ -261,10 +261,7 @@ static context_key* push_key(rws_histories* histories, size_t rows)
 /* The ids of a key for the history to own, still to be filled in. */
 static uint32_t* own_ids(context_key* key)
 {
-  key->copy = malloc(key->rows * sizeof(uint32_t));
-  if (key->copy == NULL)
-    rws_no_memory("rws: cannot allocate a context key");
-
+  key->copy = rws_own_copy(key->rows * sizeof(uint32_t));
   key->ids = key->copy;
   return key->copy;
 }
@@ -280,17 +277,17 @@ static inline uint32_t fold(const void* doubles, size_t i)
 static void keep_ids(rws_histories* histories, context_key* key)
 {
   const void* lent = key->lent;
-  bool folds = key->ids == NULL;
-  uint32_t* ids = own_ids(key);
-  if (folds) {
+  if (key->ids == NULL) {
+    uint32_t* ids = own_ids(key);
     for (size_t i = 0; i < key->rows; i++)
       ids[i] = fold(lent, i);
+    histories->copied += key->rows * sizeof(uint32_t);
   } else {
-    memcpy(ids, lent, key->rows * sizeof(uint32_t));
+    key->copy = rws_copy_lent(histories, lent, key->rows * sizeof(uint32_t));
+    key->ids = key->copy;
   }
   key->lent = NULL;
   rws_release_lender(histories, &key->lender);
-  histories->copied += key->rows * sizeof(uint32_t);
 }
 
 /* The ids of a key, made now if they were still to be folded. */

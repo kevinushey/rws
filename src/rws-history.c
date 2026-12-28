@@ -2,20 +2,81 @@
 
 #include "rws-internal.h"
 
+/* ---- copies ---- */
+
+/* Ahead of a copy. Its size leaves the copy aligned as malloc() aligns. */
+typedef union copy_header {
+  size_t holders; /* the histories that have yet to drop the copy */
+  uint64_t aligned[2];
+} copy_header;
+
+void* rws_own_copy(size_t bytes)
+{
+  copy_header* header = bytes > SIZE_MAX - sizeof(copy_header) ? NULL : malloc(sizeof(copy_header) + bytes);
+  if (header == NULL)
+    rws_no_memory("rws: cannot allocate the copy of a vector that later ones are compared with");
+
+  header->holders = 1;
+  return header + 1;
+}
+
+void rws_drop_copy(void* copy)
+{
+  if (copy == NULL)
+    return;
+
+  copy_header* header = (copy_header*) copy - 1;
+  if (--header->holders == 0)
+    free(header);
+}
+
+void rws_share_copies(rws_histories* histories)
+{
+  if (histories->shared == NULL) {
+    histories->shared = malloc(RWS_SHARED_COPIES * sizeof(rws_shared_copy));
+    if (histories->shared == NULL)
+      rws_no_memory("rws: cannot allocate the list of shared copies");
+  }
+
+  histories->n_shared = 0;
+  histories->sharing = true;
+}
+
+/* From here on a vector can change, and another can take its place. */
+void rws_copies_made(rws_histories* histories)
+{
+  histories->n_shared = 0;
+  histories->sharing = false;
+}
+
+void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes)
+{
+  for (unsigned i = 0; i < histories->n_shared; i++) {
+    rws_shared_copy* shared = &histories->shared[i];
+    if (shared->lent == lent && shared->bytes >= bytes) {
+      ((copy_header*) shared->copy - 1)->holders++;
+      return shared->copy;
+    }
+  }
+
+  void* copy = rws_own_copy(bytes);
+  memcpy(copy, lent, bytes);
+  histories->copied += bytes;
+  if (histories->sharing && histories->n_shared < RWS_SHARED_COPIES)
+    histories->shared[histories->n_shared++] = (rws_shared_copy) { lent, bytes, copy };
+  return copy;
+}
+
+/* ---- payloads ---- */
+
 /* A skipped literal has a size but no bytes to copy. */
 static void snapshot_payload(rws_histories* histories, rws_payload* entry)
 {
   if (entry->data == NULL || entry->data == entry->snapshot)
     return;
 
-  uint8_t* bytes = realloc(entry->snapshot, entry->size);
-  if (bytes == NULL)
-    rws_no_memory("rws: cannot allocate payload cache");
-
-  entry->snapshot = bytes;
-  memcpy(bytes, entry->data, entry->size);
-  entry->data = bytes;
-  histories->copied += entry->size;
+  entry->snapshot = rws_copy_lent(histories, entry->data, entry->size);
+  entry->data = entry->snapshot;
   rws_release_lender(histories, &entry->lender);
 }
 
@@ -44,7 +105,7 @@ static void remember_payload(
     rws_payload* entry = &cache->slots[oldest];
     cache->used -= entry->size;
     rws_release_lender(histories, &entry->lender);
-    free(entry->snapshot);
+    rws_drop_copy(entry->snapshot);
     *entry = (rws_payload) { 0 };
     cache->count--;
   }
@@ -194,9 +255,10 @@ void rws_free_histories(rws_histories* histories)
   rws_payloads* cache = &histories->payloads;
   if (cache->slots != NULL) {
     for (unsigned i = 0; i < RWS_PAYLOAD_SLOTS; i++)
-      free(cache->slots[i].snapshot);
+      rws_drop_copy(cache->slots[i].snapshot);
     free(cache->slots);
   }
+  free(histories->shared);
   rws_forget_keys(&histories->lookup);
   for (unsigned i = 0; i < RWS_DICTIONARY_SLOTS; i++)
     free(histories->dictionaries[i].values);

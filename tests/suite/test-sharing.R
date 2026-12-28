@@ -1632,13 +1632,75 @@ test_that("the writer copies the vectors it compares later ones with only before
   expect_identical(history_copies(list(d, calls_back(), train), "compact"), 2 * 8 * nrow(d))
   expect_identical(history_copies(list(d, train, calls_back()), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
-  # With every search on, each history that holds a vector copies it:
-  # the payloads, and in balanced and compact modes the keys. Compact
-  # mode also has a context key, of four bytes for each double.
+  # With every search on, several histories hold a vector: the payloads,
+  # and in balanced and compact modes the keys. They share one copy of
+  # it. Compact mode also has a context key, which for a double is not
+  # its bytes: four that its two halves are folded into.
   Sys.unsetenv(compression_switches)
   expect_identical(history_copies(list(x, calls_back()), "fast"), size)
-  expect_identical(history_copies(list(x, calls_back()), "balanced"), 2 * size)
-  expect_identical(history_copies(list(x, calls_back()), "compact"), 2 * size + size / 2)
+  expect_identical(history_copies(list(x, calls_back()), "balanced"), size)
+  expect_identical(history_copies(list(x, calls_back()), "compact"), size + size / 2)
+
+  # An integer's context key is its elements, and shares the copy too.
+  i <- sample.int(1000000000L, 65536L, replace = TRUE)
+  for (mode in c("fast", "balanced", "compact")) {
+    expect_identical(history_copies(list(i, calls_back()), mode), 4 * 65536)
+    # once, however many callbacks follow
+    expect_identical(history_copies(list(i, calls_back(), calls_back()), mode), 4 * 65536)
+    expect_identical(history_copies(list(i, calls_back(), y, calls_back()), mode), 4 * 65536 + history_copies(list(y, calls_back()), mode))
+  }
+})
+
+test_that("histories that share a copy of a vector each keep it for as long as they hold it", {
+  scope_envvars(compression_switches)
+  Sys.unsetenv(compression_switches)
+  set.seed(748)
+  n <- 16384L
+  key <- sample.int(1000L, n, replace = TRUE)
+  follows <- data.frame(unit = key %/% 10L, twice = 2L * key)
+
+  # 300 raw vectors push the key out of the 256 payloads, and leave it
+  # among the keys. 40 vectors of integers push it out of the keys, and
+  # leave it among the payloads. Whichever history lets go of the copy
+  # first, the other still has what went out.
+  fillers <- list(
+    payloads = replicate(300L, as.raw(sample.int(256L, n, replace = TRUE) - 1L), simplify = FALSE),
+    keys = replicate(40L, sample.int(1000000000L, n, replace = TRUE), simplify = FALSE)
+  )
+  for (mode in c("balanced", "compact")) {
+    for (filler in fillers) {
+      x <- c(list(data.frame(key), calls_back()), filler, list(calls_back(), follows, key[]))
+      expect_identical(rws_unserialize(rws_serialize(x, mode)), x)
+    }
+  }
+})
+
+test_that("a vector that R code changes during a write is in every history as it was written", {
+  scope_envvars(compression_switches)
+  Sys.unsetenv(compression_switches)
+  set.seed(748)
+  n <- 8192L
+  test <- sample.int(23L, n, replace = TRUE) - 1L
+  follows <- data.frame(unit = ifelse(runif(n) < 0.1, 4L, test %% 5L), visit = (seq_len(n) - 1L) %/% 40L %% 9L)
+  for (mode in c("balanced", "compact")) {
+    for (key in list(test + 0L, as.double(test))) {
+      # R's serialization of the vector in between changes the key where
+      # it is. The payloads, the derived keys and the context keys had
+      # it, and share one copy of what went out: an equal vector, twice
+      # the key and the unit that follows from it are written after that.
+      written <- key[]
+      object <- list(data.frame(key), changing_when_written(key), written[], 2 * written, follows)
+      bytes <- rws_serialize(object, mode)
+      expect_identical(key[100L], as.vector(-1, typeof(key)))
+      expect_true(has_feature(bytes, "payloads"))
+
+      out <- rws_unserialize(bytes)
+      expect_identical(out[[1L]]$key, written)
+      expect_identical(out[[3L]], written)
+      expect_identical(out[[4L]], 2 * written)
+      expect_identical(out[[5L]], follows)
+    }
+  }
 })
 
 test_that("what R's serialization writes is a callback only where it can run R code", {

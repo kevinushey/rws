@@ -562,14 +562,33 @@ typedef struct rws_column_dictionary {
    are used. It holds each vector in 'lenders' while a history points into
    it. Some would otherwise be collected early. Nothing else can change
    such a vector before the reader gives something it has read to other
-   code: see before_handover() in rws-read.c. */
+   code: see before_handover() in rws-read.c.
+
+   The payloads, the keys of derived columns and of row maps, and the
+   context keys of integers and logicals are the bytes of a vector as they
+   are, so those of them that have the same vector share the copy that is
+   made of it then: see rws_copy_lent(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
                      RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
+
+/* A copy that histories can share, and the bytes it was made of. */
+typedef struct rws_shared_copy {
+  const void* lent;
+  size_t bytes;
+  void* copy;
+} rws_shared_copy;
+
+/* The most copies that one pass over the histories makes with
+   rws_copy_lent(). */
+#define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + RWS_STRING_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys, and a reader's column keys */
+  rws_shared_copy* shared; /* the copies made since rws_share_copies() */
+  unsigned n_shared;
+  bool sharing; /* between rws_share_copies() and rws_copies_made() */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
@@ -603,6 +622,23 @@ void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t row
 void rws_snapshot_derived(rws_histories* histories);
 void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector);
 void rws_release_lender(rws_histories* histories, unsigned* lender);
+
+/*
+ * A history's copy of bytes that it has left in a vector so far. It is the
+ * history's until rws_drop_copy(), and nothing writes to it.
+ *
+ * Between rws_share_copies() and rws_copies_made() the vectors stay as
+ * they are: a writer is about to run a callback, and a reader to hand
+ * over what it has read. Histories that ask for the same bytes in between,
+ * or for the first of them, get one copy, which is freed when the last of
+ * them drops it.
+ */
+void rws_share_copies(rws_histories* histories);
+void rws_copies_made(rws_histories* histories);
+void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
+/* Room for 'bytes' that a history fills in itself, to drop the same way. */
+void* rws_own_copy(size_t bytes);
+void rws_drop_copy(void* copy);
 
 void rws_remember_keys(
   rws_histories* histories,
