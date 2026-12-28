@@ -218,7 +218,7 @@ test_that("a column of a row map and a key of over 24 MiB have logarithms", {
   # they cover are still predicted: 95 of them, and not the one that the
   # last row of the 24 MiB would be the earlier term of.
   y <- diff(log(x))
-  x <- list(x, base::sum, y)
+  x <- list(x, calls_back(), y)
   bytes <- rws_serialize(x, "balanced")
   expect_false(has_feature(bytes, "long_keys"))
   expect_length(derived_at(bytes), 95L)

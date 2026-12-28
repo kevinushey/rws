@@ -5934,11 +5934,78 @@ static bool known_altrep(SEXP x, SEXP* wrapped);
 /* How many objects reads_package_altrep() looks at before it gives up. */
 #define RWS_NATIVE_WALK 65536
 
-static bool reads_package_altrep(SEXP x, int* budget);
+/* What reads_package_altrep() has left to look at, and has found. */
+typedef struct native_walk {
+  int budget;
+  bool leaves_closures; /* the writer's, see leaves_closures() */
+
+  /* whether R's serialization can run R code other than a method of a
+     package's ALTREP class: see runs_code() */
+  bool runs_code;
+} native_walk;
+
+static bool reads_package_altrep(SEXP x, native_walk* walk);
 
 static SEXP attribute_reads_altrep(SEXP name, SEXP value, void* data)
 {
   return reads_package_altrep(value, data) ? value : NULL;
+}
+
+/* Whether looking a variable up in 'env' can run the code of a package,
+   as it does in a user-defined database. An R without HASHTAB does not
+   tell one from another environment. */
+static bool lookup_runs_code(SEXP env)
+{
+  return rws_r.hashtab == NULL || rws_env_is_database(env);
+}
+
+/* Whether this R lets a promise be looked into, which a look at a
+   variable that is bound to one needs. */
+static bool reads_promises(void)
+{
+  return rws_r.prcode != NULL && rws_r.prenv != NULL && rws_r.prvalue != NULL;
+}
+
+/*
+ * Whether R's serialization runs R code when it comes to 'env'. It asks
+ * native_persistent_name() about an environment unless R_IsNamespaceEnv()
+ * or R_IsPackageEnv() says that it has a name, and then writes the name:
+ *
+ * - the first looks up '.__NAMESPACE__.' and the 'spec' of that, which
+ *   calls the function of an active binding and the code of a
+ *   user-defined database, and R reads the elements of what it found;
+ * - the second reads the elements of the 'name' attribute;
+ * - R warns that a package may not be available when loading, and a
+ *   calling handler runs at the warning.
+ *
+ * The elements matter where the vector is ALTREP, whose class can be of a
+ * package. Nothing is looked up here before it is known to run no code.
+ */
+static bool env_runs_code(SEXP env)
+{
+  if (env == R_GlobalEnv || env == R_BaseEnv || env == R_EmptyEnv || env == R_BaseNamespace)
+    return false;
+  /* what a look at a binding needs of R */
+  if (!reads_promises() || !rws_has_binding_cells() || rws_r.levels == NULL)
+    return true;
+  if (lookup_runs_code(env) || is_active(R_NamespaceEnvSymbol, env))
+    return true;
+
+  SEXP info = bound_value(R_NamespaceEnvSymbol, env);
+  if (info != NULL && TYPEOF(info) == ENVSXP) {
+    if (lookup_runs_code(info) || is_active(R_SpecSymbol, info))
+      return true;
+
+    SEXP spec = bound_value(R_SpecSymbol, info);
+    if (spec != NULL && ALTREP(spec))
+      return true;
+  }
+
+  SEXP name = rws_has_attributes(env) ? rws_map_attributes(env, find_attribute, Rf_install("name")) : NULL;
+  if (name != NULL && ALTREP(name))
+    return true;
+
+  return R_IsPackageEnv(env);
 }
 
 /*
@@ -5946,25 +6013,31 @@ static SEXP attribute_reads_altrep(SEXP name, SEXP value, void* data)
  * may call the Unserialize method of an ALTREP class that is not one of
  * R's own, which gets what the reader made for native_persistent_name()
  * if the state of the vector leads there. R's serialization stops at what
- * it asks that hook about. Says yes once it has looked at '*budget'
+ * it asks that hook about. Says yes once it has looked at 'walk->budget'
  * objects, counting one again for each way to it.
+ *
+ * Such a class has its methods called by R's serialization too. What else
+ * of 'x' has that run R code is noted in 'walk->runs_code' on the way,
+ * which is complete only where the answer is no.
  */
-static bool reads_package_altrep(SEXP x, int* budget)
+static bool reads_package_altrep(SEXP x, native_walk* walk)
 {
   R_CheckStack();
 
   /* a loop for the cells of a list, of which there can be many */
   for (;;) {
-    if (--*budget < 0)
+    if (--walk->budget < 0)
       return true;
 
     switch (TYPEOF(x)) {
+    case ENVSXP:
+      walk->runs_code = walk->runs_code || env_runs_code(x);
+      return false;
     case NILSXP:
     case SYMSXP:
     case CHARSXP:
     case SPECIALSXP:
     case BUILTINSXP:
-    case ENVSXP:
     case EXTPTRSXP:
     case WEAKREFSXP:
       return false;
@@ -5978,10 +6051,10 @@ static bool reads_package_altrep(SEXP x, int* budget)
        of a package's class. */
     if (ALTREP(x)) {
       SEXP wrapped;
-      if (!known_altrep(x, &wrapped) || reads_package_altrep(R_altrep_data1(x), budget))
+      if (!known_altrep(x, &wrapped) || reads_package_altrep(R_altrep_data1(x), walk))
         return true;
     }
-    if (rws_has_attributes(x) && rws_map_attributes(x, attribute_reads_altrep, budget) != NULL)
+    if (rws_has_attributes(x) && rws_map_attributes(x, attribute_reads_altrep, walk) != NULL)
       return true;
 
     switch (TYPEOF(x)) {
@@ -5989,9 +6062,9 @@ static bool reads_package_altrep(SEXP x, int* budget)
     case LANGSXP:
     case DOTSXP:
       /* R writes a tag that is no symbol as it does any object */
-      if (TAG(x) != R_NilValue && TYPEOF(TAG(x)) != SYMSXP && reads_package_altrep(TAG(x), budget))
+      if (TAG(x) != R_NilValue && TYPEOF(TAG(x)) != SYMSXP && reads_package_altrep(TAG(x), walk))
         return true;
-      if (reads_package_altrep(CAR(x), budget))
+      if (reads_package_altrep(CAR(x), walk))
         return true;
       x = CDR(x);
       break;
@@ -5999,14 +6072,23 @@ static bool reads_package_altrep(SEXP x, int* budget)
       x = rws_bytecode_constants(x);
       break;
     case CLOSXP:
-      if (reads_package_altrep(rws_closure_formals(x), budget))
+      if (!walk->leaves_closures && TYPEOF(rws_closure_body(x)) != BCODESXP)
+        walk->runs_code = true;
+      if (reads_package_altrep(rws_closure_env(x), walk) || reads_package_altrep(rws_closure_formals(x), walk))
         return true;
       x = rws_closure_body(x);
       break;
     case PROMSXP: {
+      /* an R that does not let a promise be looked into: R's
+         serialization writes one all the same, so this is to give up */
+      if (!reads_promises())
+        return true;
+
       rws_binding promise;
       rws_promise_binding(x, &promise);
-      if (promise.type == RWS_BINDING_FORCED && reads_package_altrep(promise.value, budget))
+      if (reads_package_altrep(promise.env, walk))
+        return true;
+      if (promise.type == RWS_BINDING_FORCED && reads_package_altrep(promise.value, walk))
         return true;
       x = promise.code;
       break;
@@ -6015,7 +6097,7 @@ static bool reads_package_altrep(SEXP x, int* budget)
     case EXPRSXP:
       /* not ALTREP: known_altrep() knows no list */
       for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
-        if (reads_package_altrep(VECTOR_ELT(x, i), budget))
+        if (reads_package_altrep(VECTOR_ELT(x, i), walk))
           return true;
       }
       return false;
@@ -6026,13 +6108,97 @@ static bool reads_package_altrep(SEXP x, int* budget)
 }
 
 /*
+ * Whether R's serialization leaves a closure that is not compiled as it
+ * is. It compiles one, and so runs the compiler, while a package that asks
+ * for that is being built: compiler::compilePKGS() turns that on, and
+ * nothing tells whether it is on but the call that sets it, which returns
+ * what it was. That call is R code, and so is the one that puts it back:
+ * an interrupt between the two would leave it off.
+ */
+static SEXP eval_in_base(void* data)
+{
+  return Rf_eval(data, R_BaseEnv);
+}
+
+static SEXP no_answer(SEXP condition, void* data)
+{
+  return R_NilValue;
+}
+
+static bool leaves_closures(void)
+{
+  /* Whether R has the function, which is asked with the first call of a
+     process: catching an error that never comes took four times as long
+     as writing a small object. */
+  static enum { UNKNOWN, ABSENT, PRESENT } function = UNKNOWN;
+  if (function == ABSENT)
+    return false;
+
+  SEXP off = PROTECT(Rf_lang2(Rf_install("compilePKGS"), Rf_ScalarLogical(FALSE)));
+  SEXP call = PROTECT(Rf_lang2(Rf_install(".Internal"), off));
+
+  SEXP was;
+  if (function == UNKNOWN) {
+    SEXP errors = PROTECT(Rf_mkString("error"));
+    was = R_tryCatch(eval_in_base, call, errors, no_answer, NULL, NULL, NULL);
+    UNPROTECT(1);
+    function = TYPEOF(was) == LGLSXP && XLENGTH(was) == 1 ? PRESENT : ABSENT;
+  } else {
+    was = Rf_eval(call, R_BaseEnv);
+  }
+
+  /* an R without the function is not known to leave them */
+  bool left = function == PRESENT && LOGICAL(was)[0] == FALSE;
+  if (function == PRESENT && !left) {
+    SETCAR(CDR(off), Rf_ScalarLogical(TRUE));
+    Rf_eval(call, R_BaseEnv);
+  }
+
+  UNPROTECT(2);
+  return left;
+}
+
+/*
+ * Whether R's serialization of 'x' can run R code, which makes it a
+ * callback: see rws_writer_before_callback(). It runs none for most of what
+ * it is given, compiled code above all, and a writer that announced a
+ * callback for each would copy its histories at every function of a
+ * workspace (#726). What does run R code:
+ *
+ * - the methods of an ALTREP class of a package, and anything at all once
+ *   the walk has given up;
+ * - what env_runs_code() tells of an environment;
+ * - the compiler, on a closure that is not compiled, unless
+ *   leaves_closures() found that R leaves those as they are;
+ * - a look for an interrupt, which R's serialization takes every so many
+ *   objects, unless the writer holds interrupts: R then returns from the
+ *   look at once, so the hold has to stay for as long as R writes.
+ *
+ * R warns of nothing else as it writes, and what it cannot write is an
+ * error, which ends the write. Says in '*reads_altrep' what
+ * reads_package_altrep() found.
+ */
+static bool runs_code(rws_writer* w, SEXP x, bool* reads_altrep)
+{
+  native_walk walk = { RWS_NATIVE_WALK, w->leaves_closures, false };
+  *reads_altrep = reads_package_altrep(x, &walk);
+  return *reads_altrep || walk.runs_code || !w->hold.active;
+}
+
+/*
  * Bytecode, builtins and ALTREP objects other than wrappers are written
  * with R's own serialization. Only vectors passed through the hook, such
  * as attributes and deferred numbers, are shared with the rest of the file.
  */
 static void write_native(rws_writer* w, SEXP x)
 {
-  rws_writer_before_callback(w);
+  /* Asked of 'x' and not of what R is given to write, which is made only
+     afterwards: a twin's class is asked for its length while it is made. */
+  bool reads_altrep;
+  bool callback = runs_code(w, x, &reads_altrep);
+  if (callback)
+    rws_writer_before_callback(w);
+
   native_output out = { 0 };
   PROTECT_WITH_INDEX(out.bytes = Rf_allocVector(RAWSXP, 256), &out.bytes_index);
   PROTECT_WITH_INDEX(out.hooks = Rf_allocVector(VECSXP, 4), &out.hooks_index);
@@ -6045,12 +6211,13 @@ static void write_native(rws_writer* w, SEXP x)
      looks their factors up, asks, and before any such code runs here,
      which can change what 'x' leads to: R's serialization runs it, and so
      does writing what that found. */
-  bool reads_altrep = false;
-  if ((w->policy.try_fit || w->policy.try_glm || w->policy.try_qr_lookups) && !w->handed_over) {
+  if (!(w->policy.try_fit || w->policy.try_glm || w->policy.try_qr_lookups) || w->handed_over) {
+    reads_altrep = false;
+  } else if (subject != x) {
     /* what R is given to write: a stand-in is in place of what the
        writer writes itself, which is asked about when it is written */
-    int budget = RWS_NATIVE_WALK;
-    reads_altrep = reads_package_altrep(subject, &budget);
+    native_walk walk = { RWS_NATIVE_WALK, w->leaves_closures, false };
+    reads_altrep = reads_package_altrep(subject, &walk);
   }
 
   struct R_outpstream_st stream;
@@ -6064,7 +6231,8 @@ static void write_native(rws_writer* w, SEXP x)
     native_persistent_name,
     handle
   );
-  rws_release_interrupts(&w->hold);
+  if (callback)
+    rws_release_interrupts(&w->hold);
   R_Serialize(subject, &stream);
   rws_hold_interrupts(&w->hold);
   if (out.twin != NULL)
@@ -6910,6 +7078,10 @@ void rws_write_header(rws_writer* w, uint8_t content)
 
   /* from here on there is something to borrow, and to hold */
   rws_hold_interrupts(&w->hold);
+
+  /* R code, so before there is anything for it to change, and with
+     interrupts held, so that none comes between its two calls */
+  w->leaves_closures = leaves_closures();
 }
 
 void rws_write_object(rws_writer* w, SEXP object)

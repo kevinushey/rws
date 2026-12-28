@@ -103,7 +103,7 @@ test_that("masked columns enter prediction history at their original length", {
   missing[seq.int(1L, n, by = 1024L)] <- FALSE
   source <- replace(sample.int(20L, n, TRUE), missing, NA_integer_)
   y <- replace(sample.int(50000L, n, TRUE), missing, NA_integer_)
-  x <- list(source, base::sum, y, y %% 100L)
+  x <- list(source, calls_back(), y, y %% 100L)
   bytes <- rws_serialize(x)
   expect_true(uses_mask(bytes))
   expect_true(has_feature(bytes, "derived"))

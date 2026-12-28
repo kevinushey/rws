@@ -1227,6 +1227,11 @@ typedef struct rws_writer {
      it reads what is written next: see fit_unchanged(). */
   bool handed_over;
 
+  /* Whether R's serialization leaves a closure that is not compiled as it
+     is. Only R code changes that, so it is asked as the write begins and
+     not known from the first callback on: see runs_code(). */
+  bool leaves_closures;
+
   /* Each vector that a fit can be replayed from, by where it is in
      'fit_sources', and the XXH64 of what it went out with for the first
      'fit_hashed' of them: see note_fit_source(). */
