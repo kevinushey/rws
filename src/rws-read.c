@@ -1028,7 +1028,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
   uint8_t kind = tag & RWS_KIND_MASK;
   atomic_shape shape;
   length = read_atomic_shape(r, length, kind, width, &shape);
-  R_xlen_t n = rws_check_count(r, length, width);
+  R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
+                                                    rws_check_count(r, length, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1676,7 +1677,8 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
   rws_context_plan coded = { 0 };
   if (dictionary && length == RWS_CONTEXT_MARKER)
     length = rws_context_shape(r, &coded, RWS_STR_DICT);
-  R_xlen_t n = rws_check_count(r, length, dictionary && !r->chunks && !coded.rows ? sizeof(uint32_t) : 1);
+  R_xlen_t n = coded.rows ? rws_check_count(r, length, 1) :
+                            rws_claim_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1749,7 +1751,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     order.places = RAW(places);
     keep(r, places);
   }
-  R_xlen_t n = rws_check_count(r, length, 1);
+  R_xlen_t n = rws_claim_count(r, length, 1);
   SEXP x = Rf_allocVector(type, n);
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
@@ -2368,7 +2370,8 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   R_xlen_t shadowed = 0;
   if (r->shadowed && n > 0 && rws_peek_u8(r) == RWS_BINDING_DUPLICATES) {
     rws_get_u8(r);
-    shadowed = rws_get_count(r, 2);
+    /* these are among the 'n' that were claimed */
+    shadowed = rws_check_count(r, rws_get_varint(r), 2);
     if (shadowed == 0 || shadowed >= n || n > INT_MAX ||
         (layout != NULL && layout->chains > (uint64_t) (n - shadowed)))
       rws_corrupt("invalid shadowed binding count");
@@ -2784,8 +2787,10 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   uint64_t remaining = r->hash_table_used < limit ? limit - r->hash_table_used : 0;
   uint64_t needed = (uint64_t) n + 1;
   if (layout.size > remaining) {
-    /* Even if a compressed count claims many bindings, do not allocate
-       their table until the bindings themselves have been read. */
+    /* A chain for each binding that was claimed keeps all such tables
+       within the input together. However many one environment claims, do
+       not start its table past the allowance: R makes it larger as the
+       bindings are read. */
     uint64_t fitted = needed < limit ? needed : limit;
     if (fitted < layout.size) {
       layout.size = fitted;
