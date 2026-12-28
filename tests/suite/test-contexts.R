@@ -239,6 +239,20 @@ test_that("a writer's key is the vector it was made of until a callback", {
   expect_identical(key_copies(list(numbers["whole"], follows)), 4 * 4096)
   expect_identical(key_copies(list(numbers["test"], follows)), 0)
 
+  # Doubles that a sample is taken of, and nothing is coded with, are
+  # never folded.
+  set.seed(729)
+  unrelated <- data.frame(test = x$test, noise = rnorm(4096L))
+  expect_identical(coded_columns(list(unrelated, follows)), 1)
+  expect_identical(key_copies(list(unrelated, follows)), 0)
+
+  # A vector written as a reference to an earlier one may be gone once it
+  # is: see write_integers(). Its key is a copy from the start.
+  again <- x$test + 0L
+  alone <- length(rws_serialize(list(x$test), "compact"))
+  expect_lt(length(rws_serialize(list(x$test, again), "compact")), alone + 32)
+  expect_identical(key_copies(list(x$test, again)), 4 * 4096)
+
   # Each key is copied once, however many callbacks follow.
   expect_identical(key_copies(list(numbers, base::sum)), 3 * 4 * 4096)
   expect_identical(key_copies(list(numbers, base::sum, follows, base::length)), 5 * 4 * 4096)
