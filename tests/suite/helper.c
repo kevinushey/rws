@@ -17,6 +17,7 @@
 #include <fenv.h>
 #include <locale.h>
 #include <stdint.h>
+#include <string.h>
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
@@ -120,11 +121,21 @@ static SEXP fresh_state(SEXP x)
  * Its Unserialize method sets element 100 of the doubles in the variable
  * 'value' to -1, or that of strings to the first of them: what a package's
  * method could do to a vector that a load has made and hands to it. The
- * class is registered a second time under the package 'base', which is that
- * of R's own classes, and which R lets any library name.
+ * class is also registered under the package 'base', which is that of R's
+ * own classes, and which R lets any library name, and under the name of one
+ * of those.
  */
-static R_altrep_class_t changing_state_class;
-static R_altrep_class_t changing_state_base_class;
+static struct {
+  const char* name;
+  const char* package;
+  R_altrep_class_t class;
+} changing_state_classes[] = {
+  { .name = "changing_state", .package = CLASS_PACKAGE },
+  { .name = "changing_state", .package = "base" },
+  { .name = "deferred_string", .package = CLASS_PACKAGE },
+};
+
+#define CHANGING_STATE_CLASSES (sizeof(changing_state_classes) / sizeof(changing_state_classes[0]))
 
 static SEXP changing_state_serialized_state(SEXP x)
 {
@@ -157,31 +168,32 @@ static void* changing_state_dataptr(SEXP x, Rboolean writeable)
   return &none;
 }
 
-static R_altrep_class_t make_changing_state_class(const char* package, DllInfo* dll)
+static void init_changing_state_classes(DllInfo* dll)
 {
-  R_altrep_class_t class = R_make_altinteger_class("changing_state", package, dll);
+  for (size_t i = 0; i < CHANGING_STATE_CLASSES; i++) {
+    R_altrep_class_t class =
+      R_make_altinteger_class(changing_state_classes[i].name, changing_state_classes[i].package, dll);
 
-  R_set_altrep_Serialized_state_method(class, changing_state_serialized_state);
-  R_set_altrep_Unserialize_method(class, changing_state_unserialize);
-  R_set_altrep_Length_method(class, changing_state_length);
-  R_set_altvec_Dataptr_method(class, changing_state_dataptr);
-
-  return class;
+    R_set_altrep_Serialized_state_method(class, changing_state_serialized_state);
+    R_set_altrep_Unserialize_method(class, changing_state_unserialize);
+    R_set_altrep_Length_method(class, changing_state_length);
+    R_set_altvec_Dataptr_method(class, changing_state_dataptr);
+    changing_state_classes[i].class = class;
+  }
 }
 
-static void init_changing_state_class(DllInfo* dll)
-{
-  changing_state_class = make_changing_state_class(CLASS_PACKAGE, dll);
-  changing_state_base_class = make_changing_state_class("base", dll);
-}
-
-static SEXP changing_state(SEXP env, SEXP base)
+static SEXP changing_state(SEXP env, SEXP name, SEXP package)
 {
   if (TYPEOF(env) != ENVSXP)
     Rf_error("'env' must be an environment");
 
-  R_altrep_class_t class = Rf_asLogical(base) == TRUE ? changing_state_base_class : changing_state_class;
-  return R_new_altrep(class, env, R_NilValue);
+  for (size_t i = 0; i < CHANGING_STATE_CLASSES; i++) {
+    if (strcmp(changing_state_classes[i].name, CHAR(Rf_asChar(name))) == 0 &&
+        strcmp(changing_state_classes[i].package, CHAR(Rf_asChar(package))) == 0)
+      return R_new_altrep(changing_state_classes[i].class, env, R_NilValue);
+  }
+
+  Rf_error("no such class");
 }
 
 /*
@@ -593,7 +605,7 @@ static SEXP round_down(SEXP on)
 
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
-  { "changing_state", (DL_FUNC) &changing_state, 2 },
+  { "changing_state", (DL_FUNC) &changing_state, 3 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
   { "counting_list", (DL_FUNC) &counting_list, 2 },
@@ -627,7 +639,7 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   R_useDynamicSymbols(dll, FALSE);
 
   init_fresh_state_class(dll);
-  init_changing_state_class(dll);
+  init_changing_state_classes(dll);
   init_changing_when_written_class(dll);
   init_replacing_when_written_class(dll);
   init_formatted_state_class(dll);

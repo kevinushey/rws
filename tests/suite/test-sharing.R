@@ -1852,12 +1852,12 @@ test_that("a method of a package's ALTREP class can change what the reader has m
   before <- state$value[]
 
   # The first vector is changed, and is what the last one is read from.
-  # The class comes with the name of its package, or in compiled code that
-  # has the name as a symbol of its own, with a reference to that. It can
-  # also say that it is of the package that R's own are of.
-  changing <- changing_state(state)
+  # The class can have the name of one of R's own, or the package of those.
+  # It comes with the name of its package, or in compiled code that has the
+  # name as a symbol of its own, with a reference to that.
+  changing <- changing_state(state, name = "deferred_string")
   named <- compiler::cmpfun(holds_constant(list(as.name("rws tests"), changing)))
-  for (value in list(changing, named, changing_state(state, base = TRUE))) {
+  for (value in list(changing_state(state), changing, named, changing_state(state, package = "base"))) {
     bytes <- rws_serialize(list(state, value, before), "fast")
     expect_true(has_feature(bytes, "payloads"))
     expect_lt(length(bytes), 1.5 * 8 * 2048)
@@ -1871,7 +1871,9 @@ test_that("the reader finds a package's ALTREP class in each format of R's seria
   value <- seq_len(2048L) * 0.5
   state <- new.env(parent = emptyenv())
   state$value <- value
-  changing <- changing_state(state)
+
+  # Only its package tells this class from one of R's own.
+  changing <- changing_state(state, name = "deferred_string")
 
   # What R writes of a vector, with the first object that it asks the
   # writer about by the name the writer gives it.
@@ -1941,8 +1943,8 @@ test_that("the reader finds a package's ALTREP class in each format of R's seria
   # before the package, or in an attribute of the string that names the
   # class, which R reads and drops. R itself writes neither.
   written <- embedded(changing, xdr = FALSE)
-  at <- grepRaw("changing_state", written, fixed = TRUE)
-  end <- at + nchar("changing_state")
+  at <- grepRaw("deferred_string", written, fixed = TRUE)
+  end <- at + nchar("deferred_string")
   tagged <- append(written, item(as.name("base")), end + 3L)
   tagged[end + 1L] <- as.raw(0x04)
   annotated <- append(written, item(pairlist(as.name("base"))), end - 1L)
