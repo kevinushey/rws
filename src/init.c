@@ -534,6 +534,7 @@ typedef struct borrowed_call {
   double copied;
   double tables[4];
   double work[6];
+  double contexts[2];
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -555,6 +556,10 @@ static SEXP borrowed_body(void* data)
   call->work[3] = (double) w->scratch_capacity;
   call->work[4] = (double) w->scratch_aside_capacity;
   call->work[5] = (double) w->plan_capacity;
+  size_t released, held;
+  rws_context_space(w->histories.contexts, &released, &held);
+  call->contexts[0] = (double) released;
+  call->contexts[1] = (double) held;
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -598,7 +603,7 @@ static SEXP replay_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 6));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 7));
   size_t slots = w->table.capacity;
   w->table_at_result = SIZE_MAX;
   SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
@@ -607,6 +612,7 @@ static SEXP replay_body(void* data)
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal((double) slots));
   SET_VECTOR_ELT(result, 4, Rf_ScalarReal((double) w->table_at_result));
   SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->wide.replayed));
+  SET_VECTOR_ELT(result, 6, Rf_ScalarReal((double) w->wide.most));
   UNPROTECT(1);
   return result;
 }
@@ -620,8 +626,9 @@ static void replay_cleanup(void* data, Rboolean jump)
 /* What rws_serialize() makes of an object, how many bytes of its vectors
    it wrote as the blocks that measuring them had made, and how many bytes
    it counted as written. Also the slots in the object table after writing
-   the object and when allocating the result, and how many bytes of wide
-   matrices it wrote as the blocks that measuring their rows had made. It
+   the object and when allocating the result, how many bytes of wide
+   matrices it wrote as the blocks that measuring their rows had made, and
+   the most bytes of such blocks that it kept at a time. It
    keeps at most 'limit' bytes of blocks for a vector, or as many as
    rws_serialize() does if that is 0. A header takes more than one byte,
    so with a limit of 1 it makes every block again. */
@@ -678,6 +685,22 @@ static SEXP r_rws_work_space(SEXP object, SEXP compress)
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   SEXP sizes = Rf_allocVector(REALSXP, 6);
   memcpy(REAL(sizes), call.work, sizeof(call.work));
+  return sizes;
+}
+
+/* How many bytes the trials of the context model gave back while the
+   object was written, and then how many they hold at the end; see
+   rws_trim_contexts(). */
+static SEXP r_rws_context_space(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  SEXP sizes = Rf_allocVector(REALSXP, 2);
+  memcpy(REAL(sizes), call.contexts, sizeof(call.contexts));
   return sizes;
 }
 
@@ -1222,6 +1245,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
   { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
   { "r_rws_work_space", (DL_FUNC) &r_rws_work_space, 2 },
+  { "r_rws_context_space", (DL_FUNC) &r_rws_context_space, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

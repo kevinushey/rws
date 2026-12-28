@@ -434,6 +434,92 @@ test_that("the reader converts a key when a block is predicted from it or other 
   expect_identical(holds(c(list(trigger, key), unrelated[1:3], list(values))), 0)
 })
 
+test_that("the writer converts a key when a lookup is coded with it or R code could change it", {
+  scope_compression_test()
+  set.seed(753)
+  n <- 8192L
+  key <- sample.int(10L, n, TRUE)
+  values <- runif(10)[key]
+  a <- sample.int(5000L, n, TRUE)
+  b <- sample.int(5000L, n, TRUE)
+  near <- a - b + sample(0:1, n, TRUE)
+  unrelated <- lapply(1:6, function(i) sample.int(1000L, n, TRUE))
+
+  # How many rows the writer converts to keys, with the full history of
+  # compact mode.
+  key_rows <- function(x, method) {
+    Sys.setenv(RWS_PREDICT = 1)
+    on.exit(Sys.unsetenv("RWS_PREDICT"))
+    bytes <- rws_serialize(x, TRUE)
+    blocks <- written_blocks(bytes)
+    at <- blocks$payload[blocks$filter == "predict"]
+    expect_identical(sort(unique(as.integer(bytes[at]))), method)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    .Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]]
+  }
+
+  # A search samples the vectors that the keys are still in.
+  expect_identical(key_rows(unrelated, integer()), 0)
+
+  # The values are looked up by the key, which is converted for them.
+  expect_identical(key_rows(c(unrelated, list(key, values)), 3L), as.double(n))
+  expect_identical(key_rows(c(list(key), unrelated[1:3], list(values)), 3L), as.double(n))
+
+  # A difference takes the codes of its block from the two vectors.
+  expect_identical(key_rows(list(a, b, near), 2L), 0)
+  expect_identical(key_rows(list(a + 0, b + 0, near), 2L), 0)
+
+  # Numbers that the writer makes of strings are literals like any other:
+  # it holds them until it is done, and their key stays in them until R
+  # code runs.
+  Sys.setenv(RWS_DIGITS = 1)
+  ids <- sprintf("id%08d", a)
+  expect_true(has_feature(rws_serialize(ids, "compact"), "digits"))
+  expect_identical(key_rows(list(ids), integer()), 0)
+  expect_identical(key_rows(list(ids, calls_back()), integer()), as.double(n))
+  Sys.unsetenv("RWS_DIGITS")
+
+  # R code could change a vector that was written before it runs, or
+  # drop it: each key still in one is converted first, and none after it.
+  expect_identical(key_rows(list(a, b, calls_back()), integer()), 2 * n)
+  expect_identical(key_rows(list(a, calls_back(), b, near), 2L), as.double(n))
+  expect_identical(key_rows(list(calls_back(), a, b, near), 2L), 0)
+})
+
+test_that("R code that runs during a write cannot change a key that a later block is predicted from", {
+  scope_compression_test("RWS_PREDICT")
+  set.seed(753)
+  n <- 8192L
+  group <- sample.int(10L, n, TRUE)
+  a <- sample.int(5000L, n, TRUE)
+  b <- sample.int(5000L, n, TRUE)
+  cases <- list(
+    list(key = group, values = runif(10L)[group], method = 3L),
+    list(key = a, values = a - b + sample(0:1, n, TRUE), method = 2L)
+  )
+
+  # R's serialization of the vector in between changes a key, which has
+  # gone out, where it is: what follows from it is coded with what went
+  # out, by lookup or as a difference. Balanced mode samples the last
+  # four keys, and compact mode searches the last twenty.
+  for (mode in c("balanced", "compact")) {
+    for (case in cases) {
+      for (key in list(case$key + 0L, case$key + 0)) {
+        written <- key[]
+        x <- list(key, b, changing_when_written(key), case$values)
+        bytes <- rws_serialize(x, mode)
+        expect_identical(key[100L], as.vector(-1, typeof(key)))
+        blocks <- written_blocks(bytes)
+        expect_true(case$method %in% as.integer(bytes[blocks$payload[blocks$filter == "predict"]]))
+
+        out <- rws_unserialize(bytes)
+        expect_identical(out[[1L]], written)
+        expect_identical(out[[4L]], case$values)
+      }
+    }
+  }
+})
+
 test_that("prediction history stays synchronized on long tails", {
   scope_compression_test()
   set.seed(534)

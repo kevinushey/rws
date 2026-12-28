@@ -9,10 +9,11 @@
 
 #define SAMPLE 512
 
-/* A reader's integer key can be the elements of the vector it was read
-   into. One of doubles is converted once a block reads it, or the vector
-   could change. A writer's keys, and those of dictionary indices, are
-   copies from the start. */
+/* An integer key can be the elements of the vector it was written from
+   or read into. One of doubles is converted once a block is coded with it
+   or reads it, or the vector could change: until then a writer converts
+   the few elements that it samples. The keys of dictionary indices, and
+   of what a writer has only for the moment, are copies from the start. */
 typedef struct column {
   const int32_t* data; /* NULL while the key is still to be converted from 'lent' */
   int32_t* copy;       /* owned: reused by the key that pushes this one out, or NULL */
@@ -69,18 +70,34 @@ static column* push_key(rws_histories* histories, unsigned width)
   return keys;
 }
 
-static void reserve_key(column* key, size_t limit)
+static void reserve_key(rws_histories* histories, column* key, size_t limit)
 {
   int32_t* values = realloc(key->copy, limit * sizeof(int32_t));
   if (values == NULL)
     rws_no_memory("rws: cannot allocate column keys");
   key->copy = values;
+  if (histories->stats)
+    histories->stats->values[RWS_STAT_column_key_rows] += limit;
 }
 
 /* A separate cache from rws-predict.c preserves that format's 16-bit
    hashes. Here doubles contribute a signed fixed-point approximation.
    Scaling by a power of two and truncating is reproducible. Even a poor
    approximation only affects the size of the residuals. */
+static inline int32_t fixed_point(const void* data, size_t i)
+{
+  const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
+  double x;
+  memcpy(&x, (const uint8_t*) data + i * 8, 8);
+  return x >= -bound && x < bound ? (int32_t) (x * RWS_COLUMN_SCALE) : 0;
+}
+
+/* One number of a key, which can still be the doubles of a vector. */
+static inline int32_t key_value(const column* key, size_t i)
+{
+  return key->data != NULL ? key->data[i] : fixed_point(key->lent, i);
+}
+
 static void convert(int32_t* out, const void* data, size_t count, bool integer)
 {
   if (integer) {
@@ -88,12 +105,8 @@ static void convert(int32_t* out, const void* data, size_t count, bool integer)
     return;
   }
 
-  const double bound = -(double) INT32_MIN / RWS_COLUMN_SCALE;
-  for (size_t i = 0; i < count; i++) {
-    double x;
-    memcpy(&x, (const uint8_t*) data + i * 8, 8);
-    out[i] = x >= -bound && x < bound ? (int32_t) (x * RWS_COLUMN_SCALE) : 0;
-  }
+  for (size_t i = 0; i < count; i++)
+    out[i] = fixed_point(data, i);
 }
 
 /* Give a key numbers of its own, and let go of its vector. */
@@ -103,7 +116,7 @@ static void own(rws_histories* histories, column* key)
     return;
 
   size_t limit = kept_rows(key->rows);
-  reserve_key(key, limit);
+  reserve_key(histories, key, limit);
   convert(key->copy, key->lent, limit, key->integer);
   key->data = key->copy;
   key->lent = NULL;
@@ -111,26 +124,38 @@ static void own(rws_histories* histories, column* key)
   rws_release_lender(histories, &key->lender);
 }
 
-/* The next key, from a whole vector that a reader has made. */
-static void lend_column(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
-{
+/* The next key, from a whole vector: one that a reader has made and
+   holds, or one that 'stays' as it is until a writer's next callback. */
+static void lend_column(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  unsigned width,
+  bool stays,
+  SEXP vector
+) {
   column* key = push_key(histories, width);
   key->lent = data;
   key->rows = rows;
   if (key->integer)
     key->data = data;
 
-  if (histories->lenders) {
-    free(key->copy);
-    key->copy = NULL;
-    rws_hold_lender(histories, &key->lender, vector);
-  } else {
+  if (!histories->lenders && !stays) {
     own(histories, key);
+    return;
   }
+
+  free(key->copy);
+  key->copy = NULL;
+  if (histories->lenders)
+    rws_hold_lender(histories, &key->lender, vector);
 }
 
 /* 'vector' is what a reader has all of 'data' in, and NULL for a writer
-   and for the indices of a dictionary. */
+   and for the indices of a dictionary. 'stays' says that a writer's 'data'
+   is as it is until its next callback, as what rws_remember_literal()
+   borrows is: the key is then those elements until
+   rws_snapshot_columns(). */
 void rws_cache_column(
   rws_histories* histories,
   const void* data,
@@ -138,19 +163,21 @@ void rws_cache_column(
   size_t start,
   size_t count,
   unsigned width,
+  bool stays,
   SEXP vector
 ) {
   if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
     return;
-  if (vector != NULL) {
-    lend_column(histories, data, rows, width, vector);
+  stays = stays && histories->borrow;
+  if (vector != NULL || stays) {
+    lend_column(histories, data, rows, width, stays, vector);
     return;
   }
 
   size_t limit = kept_rows(rows);
   column* key = start == 0 ? push_key(histories, width) : histories->columns->keys;
   if (start == 0) {
-    reserve_key(key, limit);
+    reserve_key(histories, key, limit);
     key->data = key->copy;
   }
 
@@ -162,8 +189,8 @@ void rws_cache_column(
     key->rows = rows;
 }
 
-/* Before other code can change the vectors that a reader's keys are
-   still in. */
+/* Before other code can change the vectors that keys are still in, or
+   drop them. */
 void rws_snapshot_columns(rws_histories* histories)
 {
   if (histories->columns == NULL)
@@ -336,17 +363,20 @@ static double fit_linear(const int32_t* x, const int32_t* y, size_t n, bool inte
 /* A change of offset between runs can hide a slope within each run.
    Look for a majority among adjacent pairs with distinct keys. Compute
    differences before scaling, in wide enough arithmetic for both signs. */
-static linear_fit local_fit(const int32_t* x, const int32_t* y, size_t count, bool integer_key)
+static linear_fit local_fit(const column* key, size_t start, const int32_t* y, size_t count)
 {
+  bool integer_key = key->integer;
   int32_t slopes[SAMPLE];
   unsigned used = 0, balance = 0;
   int32_t candidate = 0;
   for (size_t j = 0; j < SAMPLE; j++) {
     size_t i = j * (count - 1) / SAMPLE;
-    if (x[i] == x[i + 1] || y[i] == INT32_MIN || y[i + 1] == INT32_MIN ||
-        (integer_key && (x[i] == INT32_MIN || x[i + 1] == INT32_MIN)))
+    int32_t x0 = key_value(key, start + i);
+    int32_t x1 = key_value(key, start + i + 1);
+    if (x0 == x1 || y[i] == INT32_MIN || y[i + 1] == INT32_MIN ||
+        (integer_key && (x0 == INT32_MIN || x1 == INT32_MIN)))
       continue;
-    double dx = (double) x[i + 1] - x[i];
+    double dx = (double) x1 - x0;
     double scaled = ((double) y[i + 1] - y[i]) * RWS_SLOPE_SCALE / dx;
     int32_t slope = 0;
     if (scaled >= INT32_MIN && scaled <= INT32_MAX)
@@ -380,15 +410,14 @@ static choices choose(rws_writer* w, const uint8_t* ids, unsigned matches, size_
 
   for (unsigned j = 0; j < matches; j++) {
     const column* col = &w->histories.columns->keys[ids[j] - 1];
-    const int32_t* key = col->data + w->prediction.start;
-    linear_fit local = local_fit(key, values, count, col->integer);
+    linear_fit local = local_fit(col, w->prediction.start, values, count);
     if (local.score > choice.local.score) {
       local.id = ids[j];
       choice.local = local;
     }
 
     for (size_t i = 0; i < n; i++)
-      x[i] = key[i * count / n];
+      x[i] = key_value(col, w->prediction.start + i * count / n);
     int32_t slope = 0;
     double score = fit_linear(x, y, n, col->integer, &slope);
     if (score <= 0.1)
@@ -434,6 +463,14 @@ static void compress_trial(trial* t, const transform* p, size_t bytes)
   memcpy(dest + 12, &p->exceptions, 4);
   memcpy(dest + HEADER, t->scratch, size);
   t->best = size + HEADER;
+}
+
+/* A writer's key of doubles is converted once a block is coded with it. */
+static void need_key(rws_histories* histories, unsigned id)
+{
+  column* key = &histories->columns->keys[id - 1];
+  if (key->data == NULL)
+    own(histories, key);
 }
 
 /* The column indices have already been chosen by the writer. */
@@ -582,6 +619,7 @@ size_t rws_encode_columns(
       p.first = c.linear[j].id;
       p.second = 0;
       p.slope = c.linear[j].slope;
+      need_key(&w->histories, p.first);
       if (encode(&t, p, data, count, width) != TRIAL_COLLISION)
         break;
     }
@@ -590,6 +628,7 @@ size_t rws_encode_columns(
       p.first = c.local.id;
       p.second = 0;
       p.slope = c.local.slope;
+      need_key(&w->histories, p.first);
       encode(&t, p, data, count, width);
     }
   }

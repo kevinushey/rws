@@ -457,6 +457,35 @@ Measured with `tools/compare-builds.R` (fastest of five runs) against
 and the other 28 kept their compact save times to within 5% either way,
 6,920 to 6,922 ms in total in balanced mode.
 
+Rows that lose mostly lose by a little. A matrix that has nothing to
+tell its rows apart takes by rows what it takes by columns, and a few
+bytes more, so its trial ends at the last row with as many bytes of
+blocks kept for the rows as for the literal, and only the literal's are
+written (#754). The trial therefore compares the rows as it goes with
+their share of what they have to beat: the literal's bytes, times the
+part of the matrix that is measured. Rows that have taken more than
+that keep at most 4 MiB of blocks, which is what a writer keeps between
+vectors. Past it, the blocks kept start over with the next block of a
+row. If the rows win after all, those ahead of the blocks kept are
+compressed again, and the rest are written as they were measured. Rows
+that are never behind keep every block, as before.
+Against `968fc47` on arm64 macOS, each save in an R process of its own
+and the median of five, the peak resident memory of a compact save of
+`matrix(rnorm(4500000), 50)` rose by 39.9 MiB instead of 66.5, and that
+of 400 by 20,000 doubles, a made-up expression matrix with its samples
+in rows, by 58.0 MiB instead of 103.1, both in the time they took
+before. Three matrices of 2,000 by 4,000 whose rows win with 6, 12 and
+32 MB of blocks kept their memory and their time. Two whose rows win
+after a bad start had the start compressed again: one with 300 rows of
+noise ahead of 1,700 nearly constant ones saved in 542 ms instead of
+514, and four series of two million doubles each, the first of them
+noise, in 416 ms instead of 396, each with about 8 MiB less at the
+peak. Only
+single_cell and email_network have a matrix that reaches the trial,
+and the rows of neither fall behind: all 29 workspaces kept their bytes
+in both modes, and their save times to within the noise of the
+comparison.
+
 Two variants were measured and left out:
 
 - Blocks that run across rows. Each row is written as its own run of

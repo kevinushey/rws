@@ -118,7 +118,7 @@ numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
   55 other numeric vectors are written between them, and the second
   matrix is written in full, in 201,921 bytes.
 - A source over 64 MiB, or one over 24 MiB with a callback between it
-  and its selection, such as R's serializer for a compiled function.
+  and its selection, such as a wrapper method.
   In the digits workspace `x_train` and `x_test` are rows of `x`, which
   is 62.7 MB, and nothing between them calls out: as selections of it
   (#457), they took the compact file from 13,302,239 to 9,431,426 bytes,

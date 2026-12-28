@@ -480,7 +480,11 @@ typedef enum wide_pass {
 } wide_pass;
 
 /* Gather the same bounded batches for both passes. Measurement can
-   stop as soon as the layout cannot win. */
+   stop as soon as the layout cannot win. Rows that have taken more than
+   their share of 'limit' mostly end past it, as those of a matrix that
+   has nothing to tell its rows apart do by a little: see
+   rws_doubt_wide_rows(). What is written are the rows ahead of the blocks
+   that measuring kept, and then those blocks. */
 static size_t wide_blocks(
   rws_writer* w,
   const uint8_t* data,
@@ -491,19 +495,27 @@ static size_t wide_blocks(
   wide_pass pass,
   size_t limit
 ) {
-  size_t size = 0;
+  size_t size = 0, done = 0;
   for (size_t i = 0; i < rows; i++) {
     for (size_t j = 0; j < columns;) {
       size_t count = columns - j;
       if (count > RWS_BLOCK_SIZE / width)
         count = RWS_BLOCK_SIZE / width;
+      if (pass == EMIT_ROWS && rws_replay_wide_rows(w, data, rows * columns * width, rows, done * width))
+        return size;
+
       copy_strided(block, width, data + (i + j * rows) * width, rows * width, count, width);
+      done += count;
       if (pass == MEASURE_ROWS) {
         size += rws_wide_row_cost(w, block, count * width, width);
         if (size >= limit) {
           rws_forget_wide_rows(w);
           return size;
         }
+
+        /* both products are of a size and a count within RWS_MATRIX_MAX_BYTES */
+        if ((uint64_t) size * (rows * columns) > (uint64_t) limit * done)
+          rws_doubt_wide_rows(w, done * width);
       } else {
         rws_matrix_blocks(w, block, count * width, width);
       }
@@ -652,8 +664,7 @@ void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width
   rws_put_varint(w, columns);
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
-  if (!rws_replay_wide_rows(w, data, n * width, rows))
-    wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
+  wide_blocks(w, data, rows, columns, width, block, EMIT_ROWS, 0);
   rws_forget_wide_rows(w);
   w->prediction = saved;
 }

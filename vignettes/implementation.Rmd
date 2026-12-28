@@ -979,9 +979,9 @@ and column keys one block at a time.
 
 On a match, the writer records the slot number in one byte.
 The reader holds the earlier vector in a list while the history
-refers to it. Before an unwrap method or R's unserializer can change
-it, the reader copies the history, once for each vector as the writer
-does, and starts copying each new entry.
+refers to it. Before an unwrap method or a method of a package's ALTREP
+class can change it, the reader copies the history, once for each vector
+as the writer does, and starts copying each new entry.
 It always copies the referenced bytes into a new vector and reads its
 own attributes. The two vectors still occupy separate memory after loading.
 A reference to the same object, as in `list(x, x)`, still uses an object
