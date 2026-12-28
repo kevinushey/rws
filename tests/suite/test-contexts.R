@@ -84,12 +84,21 @@ test_that("a column keeps its first uses when its values outgrow the small table
   first <- sample.int(32767L)
   rows <- c(first, sample(first, 16384L, TRUE), 32768:49152, first[1L])
   doubles <- runif(49152L)
-  doubles[c(1:4, 32768:32771)] <- c(0, fixture_negative_zero, NA_real_, NaN, fixture_nan, Inf, -Inf, 1.125)
+  # A different low byte from fixture_nan, even when NaN has its bits.
+  other_nan <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
+  doubles[c(1:4, 32768:32771)] <- c(0, fixture_negative_zero, NA_real_, other_nan, fixture_nan, Inf, -Inf, 1.125)
   for (values in list(doubles, sample.int(10000000L, 49152L))) {
     x <- data.frame(key = rows, value = values[rows])
     bytes <- rws_serialize(x, "compact")
     expect_true(has_contexts(bytes))
     expect_true(identical(written_bytes(x, "compact"), bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+
+    # One more distinct value in the same 65,537 rows exceeds the limit.
+    x$key[length(rows)] <- 49153L
+    x$value[length(rows)] <- -1L
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_contexts(bytes))
     expect_true(same_bits(rws_unserialize(bytes), x))
   }
 })
