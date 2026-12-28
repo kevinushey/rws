@@ -8,7 +8,7 @@
  * the package registered would have its Unserialize method run on what any
  * R with the package installed reads. The classes here are registered under
  * a name that no package can have, so that only a process that has loaded
- * this library finds them.
+ * this library finds them, and one under the name of R's own as well.
  */
 
 /* Rinternals.h otherwise makes cons() below another name for Rf_cons(). */
@@ -17,6 +17,7 @@
 #include <fenv.h>
 #include <locale.h>
 #include <stdint.h>
+#include <string.h>
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
@@ -119,9 +120,22 @@ static SEXP fresh_state(SEXP x)
  * An ALTREP integer vector of no elements whose state is an environment.
  * Its Unserialize method sets element 100 of the doubles in the variable
  * 'value' to -1, or that of strings to the first of them: what a package's
- * method could do to a vector that a load has made and hands to it.
+ * method could do to a vector that a load has made and hands to it. The
+ * class is also registered under the package 'base', which is that of R's
+ * own classes, and which R lets any library name, and under the name of one
+ * of those.
  */
-static R_altrep_class_t changing_state_class;
+static struct {
+  const char* name;
+  const char* package;
+  R_altrep_class_t class;
+} changing_state_classes[] = {
+  { .name = "changing_state", .package = CLASS_PACKAGE },
+  { .name = "changing_state", .package = "base" },
+  { .name = "deferred_string", .package = CLASS_PACKAGE },
+};
+
+#define CHANGING_STATE_CLASSES (sizeof(changing_state_classes) / sizeof(changing_state_classes[0]))
 
 static SEXP changing_state_serialized_state(SEXP x)
 {
@@ -139,7 +153,8 @@ static SEXP changing_state_unserialize(SEXP class, SEXP state)
   else
     REAL(value)[99] = -1;
 
-  return R_new_altrep(changing_state_class, state, R_NilValue);
+  R_altrep_class_t same = R_SUBTYPE_INIT(class);
+  return R_new_altrep(same, state, R_NilValue);
 }
 
 static R_xlen_t changing_state_length(SEXP x)
@@ -153,22 +168,32 @@ static void* changing_state_dataptr(SEXP x, Rboolean writeable)
   return &none;
 }
 
-static void init_changing_state_class(DllInfo* dll)
+static void init_changing_state_classes(DllInfo* dll)
 {
-  changing_state_class = R_make_altinteger_class("changing_state", CLASS_PACKAGE, dll);
+  for (size_t i = 0; i < CHANGING_STATE_CLASSES; i++) {
+    R_altrep_class_t class =
+      R_make_altinteger_class(changing_state_classes[i].name, changing_state_classes[i].package, dll);
 
-  R_set_altrep_Serialized_state_method(changing_state_class, changing_state_serialized_state);
-  R_set_altrep_Unserialize_method(changing_state_class, changing_state_unserialize);
-  R_set_altrep_Length_method(changing_state_class, changing_state_length);
-  R_set_altvec_Dataptr_method(changing_state_class, changing_state_dataptr);
+    R_set_altrep_Serialized_state_method(class, changing_state_serialized_state);
+    R_set_altrep_Unserialize_method(class, changing_state_unserialize);
+    R_set_altrep_Length_method(class, changing_state_length);
+    R_set_altvec_Dataptr_method(class, changing_state_dataptr);
+    changing_state_classes[i].class = class;
+  }
 }
 
-static SEXP changing_state(SEXP env)
+static SEXP changing_state(SEXP env, SEXP name, SEXP package)
 {
   if (TYPEOF(env) != ENVSXP)
     Rf_error("'env' must be an environment");
 
-  return R_new_altrep(changing_state_class, env, R_NilValue);
+  for (size_t i = 0; i < CHANGING_STATE_CLASSES; i++) {
+    if (strcmp(changing_state_classes[i].name, CHAR(Rf_asChar(name))) == 0 &&
+        strcmp(changing_state_classes[i].package, CHAR(Rf_asChar(package))) == 0)
+      return R_new_altrep(changing_state_classes[i].class, env, R_NilValue);
+  }
+
+  Rf_error("no such class");
 }
 
 /*
@@ -580,7 +605,7 @@ static SEXP round_down(SEXP on)
 
 static const R_CallMethodDef call_methods[] = {
   { "fresh_state", (DL_FUNC) &fresh_state, 1 },
-  { "changing_state", (DL_FUNC) &changing_state, 1 },
+  { "changing_state", (DL_FUNC) &changing_state, 3 },
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
   { "counting_list", (DL_FUNC) &counting_list, 2 },
@@ -614,7 +639,7 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   R_useDynamicSymbols(dll, FALSE);
 
   init_fresh_state_class(dll);
-  init_changing_state_class(dll);
+  init_changing_state_classes(dll);
   init_changing_when_written_class(dll);
   init_replacing_when_written_class(dll);
   init_formatted_state_class(dll);
