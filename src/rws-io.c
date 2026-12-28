@@ -41,6 +41,36 @@ static int process_id(void)
 #endif
 }
 
+/* The flag that keeps a file from the programs that a wrapper starts. On
+   Windows, one that still ran would also keep it from being moved. */
+#ifdef _WIN32
+# define NOT_INHERITED _O_NOINHERIT
+#else
+# define NOT_INHERITED O_CLOEXEC
+#endif
+
+/* The stream of 'fd', which is closed if it cannot have one. Returns NULL
+   with errno set. */
+static FILE* open_stream(int fd, const char* mode)
+{
+#ifdef _WIN32
+  FILE* file = _fdopen(fd, mode);
+#else
+  FILE* file = fdopen(fd, mode);
+#endif
+  if (file == NULL) {
+    int error = errno;
+#ifdef _WIN32
+    _close(fd);
+#else
+    close(fd);
+#endif
+    errno = error;
+  }
+
+  return file;
+}
+
 static bool replace_file(const rws_writer* w)
 {
 #ifdef _WIN32
@@ -272,9 +302,9 @@ static int create_temporary_file(
     }
 
 #ifdef _WIN32
-    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, mode);
+    int fd = _open(temp, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | NOT_INHERITED, mode);
 #else
-    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL, mode < 0 ? 0666 : 0600);
+    int fd = openat(w->directory, temp, O_WRONLY | O_CREAT | O_EXCL | NOT_INHERITED, mode < 0 ? 0666 : 0600);
 #endif
     if (fd >= 0 || errno != EEXIST)
       return fd;
@@ -314,20 +344,9 @@ static void open_temporary_file(rws_writer* w)
   }
 
   w->temp_path = temp;
-#ifdef _WIN32
-  w->file = _fdopen(fd, "wb");
-#else
-  w->file = fdopen(fd, "wb");
-#endif
-  if (w->file == NULL) {
-    int error = errno;
-#ifdef _WIN32
-    _close(fd);
-#else
-    close(fd);
-#endif
-    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(error));
-  }
+  w->file = open_stream(fd, "wb");
+  if (w->file == NULL)
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 }
 
 static void set_destination(rws_writer* w, const char* path)
@@ -1154,7 +1173,13 @@ static size_t read_hashed(rws_reader* r, uint8_t* data, size_t n)
 
 void rws_reader_open_file(rws_reader* r, const char* path)
 {
-  r->file = fopen(path, "rb");
+  /* not fopen(), which C libraries differ on how to ask this of */
+#ifdef _WIN32
+  int fd = _open(path, _O_RDONLY | _O_BINARY | NOT_INHERITED);
+#else
+  int fd = open(path, O_RDONLY | NOT_INHERITED);
+#endif
+  r->file = fd < 0 ? NULL : open_stream(fd, "rb");
   if (r->file == NULL)
     rws_io_error("rws: cannot open '%s' for reading: %s", path, strerror(errno));
 

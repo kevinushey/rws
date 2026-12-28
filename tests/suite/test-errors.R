@@ -260,6 +260,39 @@ test_that("a failed replacement leaves the destination intact and removes the te
   }
 })
 
+test_that("a program that a wrapper starts does not get the files that are open", {
+  windows <- .Platform$OS.type == "windows"
+  skip_if_not(windows || dir.exists("/dev/fd"), "the system does not list what a program has open")
+  file <- tempfile()
+  on.exit(unlink(file))
+
+  # Windows does not move a file that another program has open
+  start <- function() {
+    if (windows)
+      system("ping -n 3 127.0.0.1", wait = FALSE, show.output.on.console = FALSE)
+    else
+      counts <<- c(counts, length(system("ls /dev/fd", intern = TRUE)))
+  }
+  counts <- integer()
+  start()
+  wrap <- function(x) {
+    start()
+    unclass(x)
+  }
+  unwrap <- function(x) {
+    start()
+    x
+  }
+  set_wrapper("starts_program", wrap, unwrap)
+
+  for (compress in c(FALSE, TRUE)) {
+    rws_write(structure(42, class = "starts_program"), file, compress)
+    expect_identical(rws_read(file), 42)
+  }
+  if (!windows)
+    expect_identical(counts, rep(counts[1L], 5L))
+})
+
 test_that("a directory that cannot be synced leaves the previous file intact", {
   skip_if(.Platform$OS.type == "windows")
   dir <- tempfile()
