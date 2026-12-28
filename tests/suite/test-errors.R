@@ -1323,6 +1323,22 @@ test_that("what a vector takes of the input is not left for a list to claim (#71
     bytes <- with_digest(c(header, as.raw(c(0x11, 2)), vector, as.raw(0x11), count, as.raw(0x1f)))
     expect_error(rws_unserialize(bytes), "length exceeds input size")
   }
+
+  # The strings of a dictionary take four bytes each, for their indices.
+  # Only a stream with blocks can hold one, and there a byte stands for up
+  # to RWS_MAX_EXPANSION. This dictionary has no entries, and is in a list
+  # of 1000 elements. It takes all that the list left, and then one more.
+  header <- set_features(file_header(rws_serialize(NULL, "fast")), "dictionaries")
+  start <- c(as.raw(0x11), count, as.raw(0x1d))
+  size <- length(header) + 2 + length(start) + 4 + digest_size
+  most <- (65536 * size - 1000) / 4
+  errors <- c("invalid string dictionary size", "length exceeds input size")
+  for (i in 1:2) {
+    data <- c(start, varints(most + i - 1), as.raw(0x00))
+    bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
+    expect_length(bytes, size)
+    expect_error(rws_unserialize(bytes), errors[[i]])
+  }
 })
 
 test_that("a stream can hold as much as its counts claim (#716)", {
@@ -1346,8 +1362,10 @@ test_that("a stream can hold as much as its counts claim (#716)", {
 
   # A vector that is a reference to an earlier one claims nothing, so that
   # these can come to more than the input can hold.
+  scope_compression_test("RWS_DEDUP_PAYLOADS")
   x <- lapply(1:100, function(i) rep(1, 2^15))
   bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "payloads"))
   expect_gt(8 * length(unlist(x)), 65536 * length(bytes))
   expect_identical(rws_unserialize(bytes), x)
 })
