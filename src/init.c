@@ -1,5 +1,6 @@
 /* Glue between the rws library and the R package; not part of the library. */
 
+#include <limits.h>
 #include <stdlib.h>
 
 #include <Rinternals.h>
@@ -159,11 +160,11 @@ static SEXP as_environment(SEXP value, const char* name)
   return value;
 }
 
-/* An NA or negative count would wrap to a size_t far past any allocation. */
+/* A negative count would wrap to a size_t far past any allocation. */
 static size_t as_count(SEXP value, const char* name)
 {
-  int count = Rf_asInteger(value);
-  if (count == NA_INTEGER || count < 0)
+  double count = Rf_asReal(value);
+  if (!(count >= 0 && count <= INT_MAX)) /* an NA compares as neither */
     Rf_error("'%s' must be a count", name);
 
   return (size_t) count;

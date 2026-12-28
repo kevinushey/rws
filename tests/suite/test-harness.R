@@ -100,12 +100,12 @@ test_that("the package's routines for tests check what they are given", {
     expect_error(.Call(rws:::r_rws_hide_internals, value), "'names' must be a character vector")
     expect_error(.Call(rws:::r_rws_restore_internals, value), "'names' must be a character vector")
   }
-  for (value in list(-1, NA, NULL)) {
+  for (value in list(-1, -0.5, NA, NULL)) {
     expect_error(.Call(rws:::r_rws_replayed, 1, TRUE, value), "'limit' must be a count")
     expect_error(.Call(rws:::r_rws_match_after, block, value), "'count' must be a count")
   }
   for (value in c(0L, 5L, NA))
     expect_error(.Call(rws:::r_rws_logarithms, 1, value), "'function' must be from 1 to 4")
   # which would not have ended
-  expect_error(suppressWarnings(.Call(rws:::r_rws_match_after, block, Inf)), "'count' must be a count")
+  expect_error(.Call(rws:::r_rws_match_after, block, Inf), "'count' must be a count")
 })
