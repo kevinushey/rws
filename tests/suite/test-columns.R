@@ -505,9 +505,13 @@ test_that("the writer leaves column keys in its vectors until a block is coded w
   # Both vectors are keys. The elements of the integers are the key's.
   expect_identical(key_rows(list(key, -key)), 0)
 
-  # Doubles that no block is coded with are sampled where they are.
+  # Doubles that no block is coded with are sampled where they are: the
+  # integers after these are tried against them, and follow from none.
+  unrelated <- sample.int(50000L, 8192L, TRUE)
   expect_identical(key_rows(c(others, others), linear = FALSE), 0)
   expect_identical(key_rows(list(half, runif(8192L)), linear = FALSE), 0)
+  expect_identical(key_rows(list(half, unrelated), linear = FALSE), 0)
+  expect_identical(key_rows(list(half, half / 3, unrelated, 2L * unrelated)), 0)
 
   # Those that a block is coded with are converted, once.
   expect_identical(key_rows(c(list(half), others[1:3], list(-key, 2L * key))), 8192)

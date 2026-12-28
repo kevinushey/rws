@@ -485,7 +485,7 @@ test_that("the writer converts a key when a lookup is coded with it or R code co
 })
 
 test_that("R code that runs during a write cannot change a key that a later block is predicted from", {
-  scope_compression_test()
+  scope_compression_test("RWS_PREDICT")
   set.seed(753)
   n <- 8192L
   group <- sample.int(10L, n, TRUE)
@@ -498,15 +498,14 @@ test_that("R code that runs during a write cannot change a key that a later bloc
 
   # R's serialization of the vector in between changes a key, which has
   # gone out, where it is: what follows from it is coded with what went
-  # out, by lookup or as a difference.
+  # out, by lookup or as a difference. Balanced mode samples the last
+  # four keys, and compact mode searches the last twenty.
   for (mode in c("balanced", "compact")) {
     for (case in cases) {
       for (key in list(case$key + 0L, case$key + 0)) {
         written <- key[]
         x <- list(key, b, changing_when_written(key), case$values)
-        Sys.setenv(RWS_PREDICT = 1)
         bytes <- rws_serialize(x, mode)
-        Sys.unsetenv("RWS_PREDICT")
         expect_identical(key[100L], as.vector(-1, typeof(key)))
         blocks <- written_blocks(bytes)
         expect_true(case$method %in% as.integer(bytes[blocks$payload[blocks$filter == "predict"]]))
