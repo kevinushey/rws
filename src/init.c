@@ -178,9 +178,10 @@ static SEXP r_rws_maybe_shared(SEXP x)
 static SEXP r_rws_same_promise(SEXP name, SEXP x, SEXP y)
 {
   SEXP sym = Rf_installTrChar(as_string(name, "name"));
+  SEXP other = as_environment(y, "y");
   SEXP promise = rws_binding_promise(sym, as_environment(x, "x"));
 
-  return Rf_ScalarLogical(promise != NULL && promise == rws_binding_promise(sym, as_environment(y, "y")));
+  return Rf_ScalarLogical(promise != NULL && promise == rws_binding_promise(sym, other));
 }
 
 /* The compatibility suite compares these bits with the union of the
@@ -294,6 +295,8 @@ static SEXP r_rws_logarithms(SEXP x, SEXP function)
 {
   if (TYPEOF(x) != REALSXP || TYPEOF(function) != INTSXP || XLENGTH(function) != 1)
     Rf_error("'x' must be a double vector and 'function' an integer");
+  if (INTEGER(function)[0] < RWS_LOG_NATURAL || INTEGER(function)[0] > RWS_LOG_10)
+    Rf_error("'function' must be from %d to %d", RWS_LOG_NATURAL, RWS_LOG_10);
 
   SEXP out = PROTECT(Rf_allocVector(REALSXP, XLENGTH(x)));
   rws_logarithms((unsigned) INTEGER(function)[0], REAL(x), REAL(out), (size_t) XLENGTH(x));

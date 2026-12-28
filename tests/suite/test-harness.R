@@ -86,6 +86,7 @@ test_that("the package's routines for tests check what they are given", {
   for (value in list(1, NULL, character(), "env", list(env))) {
     expect_error(.Call(rws:::r_rws_same_promise, "promise", value, env), "'x' must be an environment")
     expect_error(.Call(rws:::r_rws_same_promise, "promise", env, value), "'y' must be an environment")
+    expect_error(.Call(rws:::r_rws_same_promise, "none", env, value), "'y' must be an environment")
     expect_error(.Call(rws:::r_rws_unbind_cell, value, "promise"), "'env' must be an environment")
   }
   for (value in list(1, NULL, character(), NA_character_, c("promise", "promise"))) {
@@ -103,6 +104,8 @@ test_that("the package's routines for tests check what they are given", {
     expect_error(.Call(rws:::r_rws_replayed, 1, TRUE, value), "'limit' must be a count")
     expect_error(.Call(rws:::r_rws_match_after, block, value), "'count' must be a count")
   }
+  for (value in c(0L, 5L, NA))
+    expect_error(.Call(rws:::r_rws_logarithms, 1, value), "'function' must be from 1 to 4")
   # which would not have ended
   expect_error(suppressWarnings(.Call(rws:::r_rws_match_after, block, Inf)), "'count' must be a count")
 })
