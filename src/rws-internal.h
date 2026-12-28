@@ -633,7 +633,8 @@ void rws_remember_literal(
   SEXP vector
 );
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
-void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n);
+void rws_remember_context(rws_histories* histories, uint8_t kind, const void* data, size_t n, bool stays);
+void rws_snapshot_contexts(rws_histories* histories);
 void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);

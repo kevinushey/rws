@@ -814,6 +814,7 @@ void rws_writer_before_callback(rws_writer* w)
     rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories);
     rws_snapshot_derived(&w->histories);
+    rws_snapshot_contexts(&w->histories);
   }
   rws_snapshot_repeats(w);
 

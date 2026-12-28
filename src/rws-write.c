@@ -432,7 +432,8 @@ static bool payload_reference(
     return false;
 
   rws_remember_reference(&w->histories, kind, data, size);
-  rws_remember_context(&w->histories, kind, data, size / payload_width(kind));
+  /* a caller keeps only the storage of a literal: see write_integers() */
+  rws_remember_context(&w->histories, kind, data, size / payload_width(kind), false);
 
   write_payload_reference(w, (unsigned) slot, size, transposed);
   return true;
@@ -1072,7 +1073,7 @@ static bool write_atomic(
       rws_cache_mapped(&w->histories, data, (size_t) n, width, NULL);
       w->histories.derived->mapped[0].name = name;
     }
-    rws_remember_context(&w->histories, kind, data, (size_t) n);
+    rws_remember_context(&w->histories, kind, data, (size_t) n, true);
     finish_literal(w);
   }
 
@@ -2643,7 +2644,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
       rws_pin_rows(w, v.data, v.n, width);
     write_planned(w, &v, layout, &plan, R_NilValue);
     rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, NULL);
-    rws_remember_context(&w->histories, kind, v.data, v.n);
+    rws_remember_context(&w->histories, kind, v.data, v.n, true);
     finish_literal(w);
   }
   UNPROTECT(1);
