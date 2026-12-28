@@ -87,14 +87,20 @@ test_that("a write can end wherever it looks for an interrupt", {
   times <- as.POSIXct("2024-01-01", tz = "UTC") + cumsum(sample.int(5000L, n, TRUE))
   grid <- matrix(rnorm(9000L, 280, 15), 1000L)
   factor <- matrix(rnorm(18L), 9L)
+  # rows that are each mostly one value, measured one after another
+  wide <- matrix(as.integer(rnorm(12L, 10000, 3000)), 12L, 8192L)
+  other <- sample.int(length(wide), length(wide) / 10L)
+  wide[other] <- wide[other] + sample.int(1000L, length(other), TRUE)
   objects <- list(
     list(table, table[sort(sample.int(n, 3000L)), ]),
     list(sample(rep(sprintf("%s-%d", sample(letters, 1500L, TRUE), 1:1500), 11L)), format(times, "%Y-%m-%d %H:%M:%S")),
     list(grid, sweep(grid, 2, rnorm(9L)), grid %*% factor, factor),
     fixture_qr()$weighted,
     fixture_fit()$plain,
-    list(random_raw(200000L), matrix(rep(c(1L, 100L), 20000L), 2L), list2env(list(a = 1, b = letters), parent = globalenv()))
+    list(random_raw(200000L), matrix(rep(c(1L, 100L), 20000L), 2L), list2env(list(a = 1, b = letters), parent = globalenv())),
+    wide
   )
+  expect_true(has_feature(rws_serialize(wide, "compact"), "wide"))
 
   for (mode in modes) {
     for (x in objects) {

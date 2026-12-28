@@ -1196,6 +1196,9 @@ void rws_writer_close(rws_writer* w)
   free_workspace(&w->workspace);
   free(w->measured.bytes);
   free(w->measured.spans);
+  free(w->wide.bytes);
+  free(w->wide.row.bytes);
+  free(w->wide.row.spans);
   free(w->records);
   free(w->repeats);
   free(w->scratch);
