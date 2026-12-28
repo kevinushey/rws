@@ -971,11 +971,14 @@ does. Before inspecting ALTREP metadata such as a class or namespace
 spec, calling a class wrapper or invoking R’s serializer where that can
 run R code, the writer copies any candidates it still borrows. It can
 then compare against their original bytes even if the callback changes a
-vector. It also copies the keys of derived columns and of row maps at
-that point, having left them in their vectors until then. For a
-character vector that is a copy of its pointers, as both sides hold
-every string of a stream to its end. All modes finish copying any blocks
-still waiting on the original data.
+vector. It also copies the keys of derived columns, of row maps and of
+context coding at that point, having left them in their vectors until
+then. A double vector is a context key by the two halves of each element
+folded into one: the writer folds them at that point too, or earlier,
+once a column is coded with the key. For a character vector that is a
+copy of its pointers, as both sides hold every string of a stream to its
+end. All modes finish copying any blocks still waiting on the original
+data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible

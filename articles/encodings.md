@@ -483,8 +483,12 @@ before it calls anything that could change them, such as R’s serializer
 for a compiled function. The reader copies them, and each later one as
 it reads it, once it gives something it has read to other code: an
 unwrap method, or R’s unserializer for an object that refers to others.
-Column contexts keep a copy of their own of the last 24 columns, at four
-bytes a row, within 48 MiB.
+Column contexts keep the last 24 columns, at four bytes a row, within 48
+MiB. The reader has a copy of each. The writer leaves a column it wrote
+in full where it is, until the same calls, and copies the others as it
+writes them: one written as a reference to an earlier vector, and the
+numbers that stand for the strings of a dictionary. It also copies a
+double column once a later column is coded from it.
 
 ### Strings and text
 
