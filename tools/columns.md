@@ -164,6 +164,19 @@ integers and converts the doubles, and from then on does so for each key
 as it reads it. The indices of a dictionary are in no vector, so their key
 is always a copy.
 
+The writer leaves a key in the vector it wrote it from in the same way
+([#753](https://github.com/kevinushey/rws/issues/753)). Linear prediction
+finds the keys to try from 512 sampled rows of a block and their
+neighbours, which it converts where they are, and converts all of a key of
+doubles once it codes a block with it. Mixed radix reads integer keys
+only, which are never converted. Before a callback, which could change a
+vector or drop it, it copies the integers and converts the doubles that
+are still in one. The key of a vector written as a payload reference is a
+copy from the start, as that of a dictionary is: the writer need not have
+that vector for longer. The numbers it makes of digit strings, dates and
+timestamps and writes as a literal are in vectors that it holds until it
+is done, and their keys stay in those like any other's.
+
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole
@@ -180,12 +193,15 @@ copied before it, no further than their first 24 MiB: the writer refers to
 no more of them after that. The reader's stay in the vectors it has read,
 each of which it holds, whole, for as long as a key points into it. No other
 code can reach those vectors until the reader gives something it has read to
-an unwrap method, or to R's unserialization as an object that what it reads
-refers to. Before the first time it does, the reader copies its keys, and
-from then on it copies each key as it reads it: what the code was given can
-stay within its reach, and R code runs at more points of a load than a
-reader could copy at, down to the event handlers of each look for an
-interrupt.
+an unwrap method, or to a method of a package's ALTREP class, which R's
+unserialization calls. Before the first time it does, the reader copies its
+keys, and from then on it copies each key as it reads it: what the code was
+given can stay within its reach, and R code runs at more points of a load
+than a reader could copy at, down to the event handlers of each look for an
+interrupt. The file does not say where such a vector is. The reader sees one
+coming in what R reads (`watch_for_altrep()`), and copies for nothing where
+it cannot tell the class from one of R's own, as with the second sequence
+among the constants of one function (#741).
 
 In balanced and compact modes a table that selects rows of an earlier one
 usually takes a [row map](row-maps.md). Its columns go into a second
