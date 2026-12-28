@@ -610,10 +610,11 @@ static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
 
 /*
  * Fill a table with 'n' made-up keys, which it never looks into, and say
- * whether each is then found with the id it was given, and nothing else
- * is in the table. The hashes of 'clustered' keys are next to each other
- * at the top of their range, so the keys fill the last slots of a table
- * and go on in its first ones, however often it grows.
+ * how often it asked for the end of an old block to be taken back as it
+ * grew, or NA unless each key is then found with the id it was given, and
+ * nothing else is in the table. The hashes of 'clustered' keys are next
+ * to each other at the top of their range, so the keys fill the last
+ * slots of a table and go on in its first ones, however often it grows.
  */
 static SEXP r_rws_table_keeps(SEXP n, SEXP clustered)
 {
@@ -627,6 +628,7 @@ static SEXP r_rws_table_keeps(SEXP n, SEXP clustered)
     inverse *= 2 - multiplier * inverse;
 
   rws_table table = { 0 };
+  size_t cuts = rws_table_cuts;
   bool kept = true;
   uint64_t state = 1;
   for (int pass = 0; pass < 2; pass++) {
@@ -662,7 +664,7 @@ static SEXP r_rws_table_keeps(SEXP n, SEXP clustered)
   kept = kept && filled == table.count && filled <= count && filled + 1 >= count;
 
   rws_table_free(&table);
-  return Rf_ScalarLogical(kept);
+  return Rf_ScalarReal(kept ? (double) (rws_table_cuts - cuts) : NA_REAL);
 }
 
 /* How many of 'keys' are in the vector they were read into. Each has a

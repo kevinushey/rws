@@ -199,6 +199,10 @@ static inline size_t rws_table_find(const rws_table* table, SEXP key)
   }
 }
 
+/* How often a growing table has asked for the end of a block to be taken
+   back, for a test to see that a large one does. */
+RWS_HIDDEN extern size_t rws_table_cuts;
+
 void rws_table_free(rws_table* table);
 void rws_table_reset(rws_table* table, int bits);
 void rws_table_grow(rws_table* table);

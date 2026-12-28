@@ -7,10 +7,13 @@
 /* The parts that a table of RWS_TABLE_LARGE slots or more is moved in. */
 #define RWS_TABLE_PARTS 16
 
+size_t rws_table_cuts = 0;
+
 /* Give back all but the first 'n' bytes of a block. realloc() can move
    the block, and is free not to make it smaller. */
 static void* cut_block(void* block, size_t n)
 {
+  rws_table_cuts++;
   void* cut = realloc(block, n);
   return cut == NULL ? block : cut;
 }
