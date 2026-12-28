@@ -21,10 +21,9 @@
  * Readers require exactly one stream per file or memory span, ending
  * with a checksum of its bytes. Memory is checked before it is decoded,
  * and a file at the end, before rws_load() installs any binding, or
- * earlier, before code outside of the library runs because of what the
- * file holds: a wrapper's unwrap method, the loading of a package, or R's
- * own reader, which can crash on damaged input. The rest of such a file
- * is read twice.
+ * earlier, before a wrapper's unwrap method runs, a package is loaded, or
+ * R's own reader, which can crash on damaged input, is given part of the
+ * file. The rest of such a file is read twice.
  *
  * External pointers come back as null pointers unless a wrapper rebuilds
  * them. The writer checks the object's classes in order. For each class

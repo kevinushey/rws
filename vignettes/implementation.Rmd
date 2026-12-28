@@ -70,9 +70,8 @@ covers the bytes after the bitmap first and the header through the end
 of the bitmap last, because a file writer rewrites the bitmap after
 everything else. A reader checks a raw vector before decoding it. It
 hashes a file as it reads it, and checks the digest after the end
-marker. Before it runs code outside of rws because of what the file
-holds, the reader hashes the rest of the file and checks the digest.
-Such code is an unwrap method, R's own `R_Unserialize()`, and the
+marker. It checks the digest earlier, by hashing the rest of the file,
+before it calls an unwrap method, R's own `R_Unserialize()`, or the
 functions of R that find a namespace or an attached package, which can
 load the package.
 

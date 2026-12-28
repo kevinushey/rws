@@ -124,14 +124,15 @@ compiled function and the data, in one order or the other.
 
 A wrapped object or a namespace in the place of the function costs the
 same: 1.66 → 2.88 ms and 1.73 → 2.85 ms ahead of the uncompressed draws,
-and 5.16 → 6.25 ms and 5.26 → 6.36 ms ahead of the balanced ones. The
-read ahead takes a buffer of 256 KiB and no other memory: a file of
-800 MB that starts with a wrapped object took 170 ms rather than 90 to
-read, with the same peak of 832 MB. A namespace that is loaded already is
-only looked up, and could be left out. It is not, as that would seldom
-matter: a file with a function of a package has compiled code, and is
-checked early for that. Of 16 workspaces of `tools/workspaces.R` that
-could be built without a download, 6 were, and namespaces add 1.
+and 5.16 → 6.25 ms and 5.26 → 6.36 ms ahead of the balanced ones, with
+`d58ce73` as the base build. The read ahead takes a buffer of 256 KiB and
+no other memory: a file of 800 MB that starts with a wrapped object took
+170 ms rather than 90 to read, with the same peak of 832 MB. A namespace
+that is loaded already is only looked up, and could be left out. It is
+not, as that would seldom matter: a file with a function of a package has
+compiled code, and is checked early for that. Of 16 workspaces of
+`tools/workspaces.R` that could be built without a download, 6 were, and
+namespaces add 1.
 
 That is 0.06 to 0.1 ms per MB of file after the function, about half
 of it for hashing those bytes a second time. A reader that stopped
@@ -153,7 +154,10 @@ as one that does not replay every QR decomposition, reports that as an
 `rws_unsupported_error` when it finds them, damaged or not. The errors
 of R code that runs while a file is read, such as the loading of a
 package or an unwrap method, keep their classes too, but that code runs
-only for a file that has matched its digest.
+only for a file that has matched its digest. A warning that strings
+cannot be translated from the encoding that the header names can come
+before that: a calling handler runs for it, and `options(warn = 2)` makes
+an error of it.
 
 ## Cost
 
