@@ -71,13 +71,27 @@ static FILE* open_stream(int fd, const char* mode)
   return file;
 }
 
-static bool replace_file(const rws_writer* w)
+/* Returns NULL, or why the file was not moved, which 'text' may hold. */
+static const char* replace_file(const rws_writer* w, char* text, size_t size)
 {
 #ifdef _WIN32
   /* rename() on Windows fails when the destination exists */
-  return MoveFileExA(w->temp_path, w->path, MOVEFILE_REPLACE_EXISTING) != 0;
+  if (MoveFileExA(w->temp_path, w->path, MOVEFILE_REPLACE_EXISTING))
+    return NULL;
+
+  /* It does not set errno, and its own messages end in a line break. */
+  DWORD error = GetLastError();
+  DWORD flags = FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;
+  DWORD n = FormatMessageA(flags, NULL, error, 0, text, (DWORD) size, NULL);
+  if (n == 0)
+    snprintf(text, size, "error %lu", (unsigned long) error);
+  while (n > 0 && (text[n - 1] == '\r' || text[n - 1] == '\n'))
+    text[--n] = '\0';
+  return text;
 #else
-  return renameat(w->directory, w->temp_path, w->directory, w->path) == 0;
+  (void) text;
+  (void) size;
+  return renameat(w->directory, w->temp_path, w->directory, w->path) == 0 ? NULL : strerror(errno);
 #endif
 }
 
@@ -226,6 +240,8 @@ static int destination_mode(rws_writer* w, bool resolve)
   bool exists = resolve && fstatat(w->directory, w->path, &original, 0) == 0;
   if (resolve && !exists && errno != ENOENT)
     rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
+  if (exists && S_ISDIR(original.st_mode))
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EISDIR));
 
   for (int links = 0;; links++) {
     if (resolve)
@@ -267,7 +283,7 @@ static int destination_mode(rws_writer* w, bool resolve)
   if (resolve && (!exists || original.st_dev != st.st_dev || original.st_ino != st.st_ino))
     rws_io_error("rws: cannot open '%s' for writing: destination changed", w->requested_path);
   if (S_ISDIR(st.st_mode))
-    return -1; /* let the rename fail as before */
+    return -1; /* made by a wrapper: let the rename fail */
   if (!S_ISREG(st.st_mode))
     rws_io_error("rws: cannot open '%s' for writing: not a regular file", w->requested_path);
   if (!(st.st_mode & 0222) || faccessat(w->directory, w->path, W_OK, 0) != 0)
@@ -320,6 +336,9 @@ static void open_temporary_file(rws_writer* w)
 {
 #ifdef _WIN32
   int mode = _S_IREAD | _S_IWRITE;
+  DWORD attributes = GetFileAttributesA(w->path);
+  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+    rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(EISDIR));
 #else
   int mode = destination_mode(w, true);
 #endif
@@ -356,6 +375,10 @@ static void set_destination(rws_writer* w, const char* path)
   if (w->requested_path == NULL)
     rws_no_memory("rws: cannot allocate memory");
   memcpy(w->requested_path, path, size);
+
+  /* It would be the current directory on Windows, and a new file elsewhere. */
+  if (path[0] == '\0')
+    rws_io_error("rws: cannot open '%s' for writing: %s", path, strerror(ENOENT));
 
 #ifdef _WIN32
   /* Includes paths relative to the current directory on another drive. */
@@ -989,15 +1012,14 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
     rws_io_error("rws: cannot sync directory of '%s': %s", w->requested_path, strerror(errno));
 #endif
 
+  char text[256];
+  const char* failure = replace_file(w, text, sizeof(text));
+  if (failure != NULL) {
 #ifndef _WIN32
-  if (!replace_file(w)) {
     close(directory);
-    rws_io_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
-  }
-#else
-  if (!replace_file(w))
-    rws_io_error("rws: cannot move '%s' to '%s'", w->temp_path, w->requested_path);
 #endif
+    rws_io_error("rws: cannot move '%s' to '%s': %s", w->temp_path, w->requested_path, failure);
+  }
 
   /* A directory sync warning can become an error after replacement. */
   if (committed != NULL)

@@ -249,15 +249,60 @@ test_that("a failed replacement leaves the destination intact and removes the te
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
   target <- file.path(dir, "existing")
-  dir.create(target)
   file <- file.path(target, "object.rws")
-  rws_write("before", file)
+
+  # a directory that is there before the wrapper is refused before it runs
+  wrap <- function(x) {
+    dir.create(target)
+    rws_write("before", file)
+    unclass(x)
+  }
+  set_wrapper("makes_directory", wrap, identity)
 
   for (compress in c(FALSE, TRUE)) {
-    expect_error(rws_write(42, target, compress), "cannot move")
+    x <- structure(42, class = "makes_directory")
+    expect_error(rws_write(x, target, compress), "cannot move '.*' to '.*': .")
     expect_identical(list.files(dir), "existing")
     expect_identical(rws_read(file), "before")
+    unlink(target, recursive = TRUE)
   }
+})
+
+test_that("an empty path and a directory are refused before anything is written", {
+  old <- getwd()
+  dir <- tempfile()
+  dir.create(dir)
+  on.exit({
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+  setwd(dir)
+  dir.create("existing")
+
+  wrapped <- FALSE
+  wrap <- function(x) {
+    wrapped <<- TRUE
+    unclass(x)
+  }
+  set_wrapper("notes_writing", wrap, identity)
+  x <- structure(42, class = "notes_writing")
+  env <- list2env(list(x = x), parent = emptyenv())
+
+  paths <- c("", ".", "existing", "existing/", file.path(dir, "existing"))
+  if (.Platform$OS.type != "windows" && file.symlink("existing", "link"))
+    paths <- c(paths, "link", "link/")
+  files <- list.files(all.files = TRUE)
+  for (path in paths) {
+    for (compress in c(FALSE, TRUE)) {
+      error <- tryCatch(rws_write(x, path, compress), error = identity)
+      expect_true(inherits(error, "rws_io_error"))
+      expect_true(startsWith(conditionMessage(error), sprintf("rws: cannot open '%s' for writing: ", path)))
+      expect_error(rws_save(path, env, compress), "cannot open '.*' for writing: .")
+    }
+  }
+  expect_false(wrapped)
+  expect_identical(list.files(all.files = TRUE), files)
+  expect_identical(list.files("existing"), character())
 })
 
 test_that("a program that a wrapper starts does not get the files that are open", {
@@ -373,8 +418,12 @@ test_that("a file with the longest name there can be is written and replaced", {
   unlink(c(file, temp))
 
   # a replacement that fails removes the temporary file of either name
-  dir.create(file)
-  expect_error(rws_write(42, file), "cannot move")
+  wrap <- function(x) {
+    dir.create(file)
+    unclass(x)
+  }
+  set_wrapper("makes_directory", wrap, identity)
+  expect_error(rws_write(structure(42, class = "makes_directory"), file), "cannot move")
   expect_identical(list.files(dir), name)
 })
 
