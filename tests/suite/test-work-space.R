@@ -172,17 +172,38 @@ test_that("the arrays of a trial of steps are given back after a column that tri
   }
 })
 
-test_that("the coded bytes and the counts of a column of many values are given back", {
+test_that("what a trial keeps of the values while it tries the steps is given back", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_CONTEXT_STEPS"))
+  set.seed(750)
+  n <- 2^21
+  key <- sample.int(64L, n, TRUE)
+  x <- data.frame(key = key, walk = 1000L + cumsum(sample(c(-1L, 1L), n, TRUE)), flag = key > 32L)
+
+  # The values of the walk have a plan, unlike those of the columns above.
+  # Its first rows and its coded bytes are kept while the steps are tried:
+  # 8 MiB and room for 2 MiB, beside 8 MiB each for the numbers, the first
+  # rows and the steps.
+  expect_identical(context_space(x)[["released"]], 34 * 2^20)
+  expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+})
+
+test_that("the coded bytes, counts and samples of a column of many values are given back", {
   scope_compression_test("RWS_CONTEXTS")
   set.seed(750)
   distinct <- 2^18
-  x <- data.frame(value = sample(rep(runif(distinct), 5L)), flag = TRUE)
+  n <- 5 * distinct
+  keys <- lapply(1:6, function(i) sample.int(4L + i, n, TRUE))
+  names(keys) <- paste0("key", 1:6)
+  # runif() alone repeats a few of that many values
+  x <- data.frame(keys, value = sample(rep(seq_len(distinct) + runif(distinct) / 2, 5L)))
   bytes <- rws_serialize(x, compress = "compact")
   expect_true(has_feature(bytes, "contexts"))
 
-  # Beside the 16 MiB that number 1,310,720 rows: two arrays of a count
-  # for each value, and the coded column, with room for 2 MiB each.
-  expect_identical(context_space(x)[["released"]], 22 * 2^20)
+  # Beside the 16 MiB that number 1,310,720 rows: the coded column, with
+  # room for 4 MiB, and with room for 2 MiB each, two arrays of a count for
+  # every value and two samples that renumber the values. The smaller
+  # sample is taken where a column has six keys to choose from.
+  expect_identical(context_space(x), c(released = 28 * 2^20, held = 0))
   expect_identical(rws_unserialize(bytes), x)
 })
 
