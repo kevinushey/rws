@@ -1231,6 +1231,24 @@ test_that("balanced leaves prediction keys unmade past a look for an interrupt",
   expect_identical(.Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]], 0)
 })
 
+test_that("the raw result keeps references and borrowed spans after a large string table", {
+  scope_envvars(compression_switches)
+  set.seed(742)
+  labels <- sprintf("id-%08d", sample.int(65536L))
+  payload <- random_raw(2^19)
+  x <- list(labels, payload, labels[c(65536L, 1L)], labels, payload)
+
+  for (mode in c("none", "fast")) {
+    expect_true(borrowed_size(x, mode) >= length(payload))
+    bytes <- rws_serialize(x, mode)
+    expect_true(identical(written_bytes(x, mode), bytes))
+    out <- rws_unserialize(bytes)
+    expect_identical(out, x)
+    expect_true(same_object(out[[1L]], out[[4L]]))
+    expect_true(same_object(out[[2L]], out[[5L]]))
+  }
+})
+
 test_that("serializing to memory with compression gives the bytes that writing to a file does", {
   block <- 2^18
   large <- random_doubles(1e5)
