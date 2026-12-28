@@ -110,7 +110,7 @@ void rws_remember_dictionary_indices(
     if (histories->predict)
       rws_remember_indices(histories, data, rows, start, take);
     if (histories->transform)
-      rws_cache_column(histories, data, rows, start, take, sizeof(uint32_t), NULL);
+      rws_cache_column(histories, data, rows, start, take, sizeof(uint32_t), false, NULL);
     rws_remember_context_indices(histories, data, rows, start, take);
     data += take * sizeof(uint32_t);
     start += take;
@@ -150,7 +150,7 @@ void rws_remember_literal(
   if (histories->predict)
     rws_remember_keys(histories, data, rows, width, vector);
   if (histories->transform)
-    rws_cache_column(histories, data, rows, 0, rows, width, vector);
+    rws_cache_column(histories, data, rows, 0, rows, width, true, vector);
   if (histories->derive || histories->row_maps)
     rws_cache_derived(histories, data, rows, width, vector);
 }
@@ -176,7 +176,7 @@ void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* 
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
   if (rows >= RWS_KEY_MIN_ROWS)
-    rws_cache_column(histories, data, rows, 0, rows, width, vector);
+    rws_cache_column(histories, data, rows, 0, rows, width, false, vector);
 }
 
 void rws_snapshot_payloads(rws_histories* histories)

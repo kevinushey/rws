@@ -91,11 +91,15 @@ key numbers. For doubles the writer only retains keys if at least 32
 of 64 samples are whole numbers or a 256-row sample finds two repeat
 hits. NA and other NaNs do not count as repeats.
 
-The writer samples eligible numeric columns directly. It builds the
-16-bit keys when a lookup or difference passes its sample, or before
-a callback can change the original bytes. Eviction can therefore
-discard an unused column without converting it. The writer copies
-dictionary indices from the reusable block buffer immediately.
+The writer samples eligible numeric columns directly, in the vectors
+they were written from, with either search
+([#753](https://github.com/kevinushey/rws/issues/753)). It builds the
+16-bit keys of a column when a lookup is coded with it, or before a
+callback can change the original bytes. A difference converts the rows
+of its block from the two vectors, 256 at a time, and keeps none of
+them. Eviction can therefore discard an unused column without
+converting it. The writer copies dictionary indices from the reusable
+block buffer immediately.
 
 The reader leaves an eligible numeric column in the vector it read it
 into, which it holds meanwhile. It builds the 16-bit keys when a block
