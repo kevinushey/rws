@@ -5986,7 +5986,10 @@ static bool env_runs_code(SEXP env)
 {
   if (env == R_GlobalEnv || env == R_BaseEnv || env == R_EmptyEnv || env == R_BaseNamespace)
     return false;
-  if (!reads_promises() || lookup_runs_code(env) || is_active(R_NamespaceEnvSymbol, env))
+  /* what a look at a binding needs of R */
+  if (!reads_promises() || !rws_has_binding_cells() || rws_r.levels == NULL)
+    return true;
+  if (lookup_runs_code(env) || is_active(R_NamespaceEnvSymbol, env))
     return true;
 
   SEXP info = bound_value(R_NamespaceEnvSymbol, env);
