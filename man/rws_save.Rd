@@ -427,11 +427,16 @@ an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
-before it. For that it keeps recent vectors, up to another 48 MiB.
-Both saving and loading copy them as above. Both also copy the numbers
-that stand for the strings of a column and make a key from a double
-vector once a later column is coded from it. A save also copies the
-key of a vector stored as a repeat of an earlier one.
+before it. The history of these columns has a budget of 48 MiB for
+context IDs, counting four bytes per row. A load can keep up to
+96 MiB of double vectors alive because each double takes eight bytes.
+These can include temporary vectors used to reconstruct strings of
+digits.
+
+Both saving and loading copy these columns as above. Both also copy
+the numbers that stand for the strings of a column and make a key
+from a double vector once a later column is coded from it. A save
+also copies the key of a vector stored as a repeat of an earlier one.
 
 Readers detect compression automatically. Using \code{"none"} avoids
 features such as packed ratios and matrix row dictionaries. Repeated
