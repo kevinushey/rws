@@ -3664,10 +3664,10 @@ void rws_literals_cost(rws_writer* w, const rws_literal* literals, unsigned coun
       rws_remember_dictionary_indices(&w->histories, l->data, l->n, 0, l->n);
     } else if (repeats) {
       rws_remember_reference(&w->histories, l->kind, l->data, bytes);
-      rws_remember_context(&w->histories, l->kind, l->data, l->n);
+      rws_remember_context(&w->histories, l->kind, l->data, l->n, false);
     } else {
       rws_remember_literal(&w->histories, l->kind, l->data, bytes, hash, 0, NULL);
-      rws_remember_context(&w->histories, l->kind, l->data, l->n);
+      rws_remember_context(&w->histories, l->kind, l->data, l->n, false);
     }
   }
   w->prediction = saved;
