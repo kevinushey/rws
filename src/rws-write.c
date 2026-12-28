@@ -1259,7 +1259,7 @@ static void trial_flush(text_trial* trial)
   rws_prefix* window = trial->window;
   if (window != NULL) {
     if (window->size >= RWS_PREFIX_MIN_SIZE && n >= RWS_PREFIX_MIN_SIZE) {
-      const uint8_t* before = rws_prefix_suffix(window, window->size, (uint8_t*) space->codes);
+      const uint8_t* before = rws_prefix_suffix(window, window->size);
       size_t matched = rws_zstd_prefix(space->encoder, space->work, n, before, window->size, compressed, n);
       if (matched != 0 && matched + sizeof(uint32_t) < found)
         found = matched + sizeof(uint32_t);
@@ -1591,9 +1591,8 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
 
 static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
 
-/* 'window', whose bytes have room for RWS_PREFIX_SIZE, gets what the
-   writer would match its next block against: the text it has kept, and
-   what it has yet to write as a block. */
+/* 'window' gets what the writer would match its next block against: the
+   text it has kept, and what it has yet to write as a block. */
 static void start_window(rws_writer* w, rws_prefix* window)
 {
   window->size = 0;
@@ -1621,7 +1620,7 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
 {
   const rws_table* table = &w->dictionary;
   bool prefix = w->policy.try_prefix;
-  uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + (prefix ? RWS_PREFIX_SIZE : 0));
+  uint8_t* room = rws_writer_scratch(w, count * sizeof(uint32_t) + (prefix ? RWS_TEXT_HISTORY_SIZE : 0));
   uint32_t* references = (uint32_t*) room;
   rws_prefix window = { room + count * sizeof(uint32_t), 0, 0 };
   uint32_t next = w->n_strings;
@@ -2186,7 +2185,7 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
   /* Dates in the order of an earlier column match its text. */
   rws_prefix window = { NULL, 0, 0 };
   if (w->policy.try_prefix) {
-    window.bytes = rws_writer_scratch(w, RWS_PREFIX_SIZE);
+    window.bytes = rws_writer_scratch(w, RWS_TEXT_HISTORY_SIZE);
     start_window(w, &window);
     plain.window = &window;
   }
@@ -2487,7 +2486,7 @@ static repeat_costs repeats(rws_writer* w, const digits_column* c)
     before = RWS_PREFIX_SIZE / 4;
 
   size_t room = c->distinct * sizeof(uint32_t);
-  uint32_t* references = rws_writer_scratch(w, room + (w->policy.try_prefix ? RWS_PREFIX_SIZE : 0));
+  uint32_t* references = rws_writer_scratch(w, room + (w->policy.try_prefix ? RWS_TEXT_HISTORY_SIZE : 0));
   rws_prefix window = { (uint8_t*) references + room, 0, 0 };
   text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   for (uint32_t j = 0; j < c->distinct; j++) {

@@ -96,36 +96,36 @@ static bool seek_to(FILE* file, uint64_t offset)
 void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n)
 {
   if (prefix->bytes == NULL) {
-    prefix->bytes = malloc(RWS_PREFIX_SIZE);
+    prefix->bytes = malloc(RWS_TEXT_HISTORY_SIZE);
     if (prefix->bytes == NULL)
       rws_no_memory("rws: cannot allocate text prefix");
   }
   size_t at = prefix->size ? prefix->next : 0;
-  size_t first = RWS_PREFIX_SIZE - at;
+  size_t first = RWS_TEXT_HISTORY_SIZE - at;
   if (first > n)
     first = n;
   memcpy(prefix->bytes + at, data, first);
   if (first < n)
     memcpy(prefix->bytes, data + first, n - first);
-  prefix->next = (at + n) % RWS_PREFIX_SIZE;
+  prefix->next = (at + n) % RWS_TEXT_HISTORY_SIZE;
   prefix->size += n;
   if (prefix->size > RWS_PREFIX_SIZE)
     prefix->size = RWS_PREFIX_SIZE;
 }
 
 /* A reader may retain a long raw vector without ever needing a prefix.
-   Rotate a full buffer only when the requested suffix actually wraps.
-   An unfiltered block leaves one block of scratch space free. */
-const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n, uint8_t* scratch)
+   Move what is kept only when the requested suffix actually wraps. It
+   then starts the ring, which has room for as much again before the next
+   wrap: small blocks that each use all of it do not each have it moved. */
+const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n)
 {
-  while (prefix->next != 0 && prefix->next < n) {
-    size_t step = prefix->next < RWS_BLOCK_SIZE ? prefix->next : RWS_BLOCK_SIZE;
-    memcpy(scratch, prefix->bytes, step);
-    memmove(prefix->bytes, prefix->bytes + step, RWS_PREFIX_SIZE - step);
-    memcpy(prefix->bytes + RWS_PREFIX_SIZE - step, scratch, step);
-    prefix->next -= step;
+  if (prefix->next != 0 && prefix->next < n) {
+    size_t first = prefix->size - prefix->next;
+    memmove(prefix->bytes + first, prefix->bytes, prefix->next);
+    memcpy(prefix->bytes, prefix->bytes + RWS_TEXT_HISTORY_SIZE - first, first);
+    prefix->next = prefix->size;
   }
-  size_t end = prefix->next ? prefix->next : RWS_PREFIX_SIZE;
+  size_t end = prefix->next ? prefix->next : RWS_TEXT_HISTORY_SIZE;
   return prefix->bytes + (end - n);
 }
 
