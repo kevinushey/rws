@@ -992,15 +992,13 @@ test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts
   expect_identical(rws_unserialize(bytes), x)
 
   # A reader that copies each key as it reads it, as it does once it has
-  # given a vector to other code, copies all of a long key in a file
-  # that sets the bit: the key, the doubles that follow from it, and
-  # the integers of the deferred string, which are a key too.
-  deferred <- as.character(sample(2048L))
-  expect_true(is_altrep(deferred))
-  x <- list(deferred, key, derived)
+  # given an unwrap method what it read, copies all of a long key in a file
+  # that sets the bit: the key and the doubles that follow from it.
+  set_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+  x <- list(structure(1L, class = "rws_read_handover"), key, derived)
   bytes <- rws_serialize(x, "compact")
   expect_true(has_feature(bytes, "long_keys"))
-  expect_identical(read_copies(bytes), 2 * 8 * length(key) + 4 * 2048)
+  expect_identical(read_copies(bytes), 2 * 8 * length(key))
   expect_identical(rws_unserialize(bytes), x)
 })
 

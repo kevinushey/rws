@@ -583,6 +583,32 @@ test_that("R code that runs during a write cannot change a column key that a lat
   }
 })
 
+test_that("a method of a package's ALTREP class cannot change a column key that a later block reads", {
+  scope_compression_test("RWS_LINEAR")
+  set.seed(743)
+  whole <- sample.int(50000L, 8192L, TRUE)
+  size <- 4 * 8192
+
+  # The method changes the doubles that the last vector is predicted from.
+  state <- new.env(parent = emptyenv())
+  state$value <- whole / 2
+  bytes <- rws_serialize(list(state, changing_state(state), 2L * whole), "compact")
+  expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1L]]$value[100L], -1)
+  expect_identical(out[[3L]], 2L * whole)
+
+  # A key of integers is copied before such a method as well, and stays in
+  # its vector where R reads a class of its own.
+  between <- function(value) {
+    bytes <- rws_serialize(list(whole, value, -whole), "compact")
+    expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+    c(read_holds(bytes), read_copies(bytes))
+  }
+  expect_identical(between(fresh_state(1:3)), c(0, 2 * size))
+  expect_identical(between(as.character(seq_len(1000L) + 0.5)), c(2, 0))
+})
+
 test_that("a linear trial that loses to one-bit packing leaves the version unchanged", {
   scope_compression_test()
   set.seed(130)

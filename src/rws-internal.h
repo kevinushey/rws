@@ -1937,6 +1937,7 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
    wrappers, which has the attributes that 'x' was given, and NULL
    otherwise. */
 SEXP rws_plain_data(SEXP x);
+bool rws_own_altrep_name(const char* name, size_t size);
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 bool rws_string_may_change(SEXP string);
