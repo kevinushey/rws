@@ -162,8 +162,12 @@ test_that("the arrays of a trial of steps are given back after a column that tri
   label <- sample(c("north", "south", "east", "west", "centre"), n, TRUE)
   strings <- data.frame(key = key, day = day, label = label, later = later, stringsAsFactors = FALSE)
 
-  tables <- list(together, apart, strings)
-  released <- c(12 * n, 16 * n, 16 * n)
+  # nor one of doubles that are not whole, which turns back before any
+  noise <- runif(n)
+  fractions <- data.frame(key = key, day = day, noise = noise, later = later)
+
+  tables <- list(together, apart, strings, fractions)
+  released <- c(12 * n, 16 * n, 16 * n, 16 * n)
   for (i in seq_along(tables)) {
     space <- context_space(tables[[i]])
     expect_identical(space[["released"]], released[[i]])
