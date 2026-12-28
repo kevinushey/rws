@@ -492,6 +492,7 @@ typedef struct borrowed_call {
   double size;
   double copied;
   double tables[3];
+  double work[2];
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -507,6 +508,8 @@ static SEXP borrowed_body(void* data)
   call->tables[0] = (double) w->table.count;
   call->tables[1] = (double) w->table.capacity;
   call->tables[2] = (double) w->pinned_strings.pins.capacity;
+  call->work[0] = (double) w->work_released;
+  call->work[1] = (double) (w->scratch_capacity + w->scratch_aside_capacity + w->plan_capacity);
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -605,6 +608,22 @@ static SEXP r_rws_table_sizes(SEXP object, SEXP compress)
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   SEXP sizes = Rf_allocVector(REALSXP, 3);
   memcpy(REAL(sizes), call.tables, sizeof(call.tables));
+  return sizes;
+}
+
+/* How many bytes of working space and plans the writer of an object gave
+   back between two of its vectors, and how many it holds at the end; see
+   rws_writer_trim_work(). */
+static SEXP r_rws_work_space(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  SEXP sizes = Rf_allocVector(REALSXP, 2);
+  memcpy(REAL(sizes), call.work, sizeof(call.work));
   return sizes;
 }
 
@@ -1159,6 +1178,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_replayed", (DL_FUNC) &r_rws_replayed, 3 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
   { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
+  { "r_rws_work_space", (DL_FUNC) &r_rws_work_space, 2 },
   { "r_rws_read_copies", (DL_FUNC) &r_rws_read_copies, 1 },
   { "r_rws_shuffle", (DL_FUNC) &r_rws_shuffle, 5 },
   { "r_rws_pack", (DL_FUNC) &r_rws_pack, 2 },

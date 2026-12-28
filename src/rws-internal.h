@@ -1205,6 +1205,7 @@ typedef struct rws_writer {
   /* What a trial keeps for its write; see rws_writer_plan(). */
   void* plan;
   size_t plan_capacity;
+  size_t work_released; /* for tests: the bytes that rws_writer_trim_work() freed */
 
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */
@@ -1384,8 +1385,10 @@ static inline void rws_writer_progress(rws_writer* w, size_t n)
  * 'n' bytes of working space, aligned as malloc() aligns and holding
  * nothing in particular, for a trial that is done with them before it
  * returns. Every trial of a write takes the same buffer, which grows to
- * the largest of them and is freed when the writer closes: the next call
- * can move it, so a caller must not hold it across another trial.
+ * the largest of them and is freed when the writer closes, or once an
+ * object is written if it has grown large: see rws_writer_trim_work(). The
+ * next call can move it, so a caller must not hold it across another
+ * trial, nor across the write of another object.
  *
  * This is not an R vector because a trial leaves one behind as garbage
  * for R's next collection, which a save need not reach: its trials then
@@ -1405,6 +1408,27 @@ void rws_writer_swap_scratch(rws_writer* w);
  * first returns the same bytes.
  */
 void* rws_writer_plan(rws_writer* w, size_t n);
+
+/* What the working space and the plan each keep between two objects: see
+   rws_writer_trim_work(). */
+#define RWS_WORK_KEEP ((size_t) 1 << 20)
+
+void rws_writer_release_work(rws_writer* w);
+
+/*
+ * Free the working space and the plan where either is past RWS_WORK_KEEP
+ * bytes. For write_held() once an object is written: its trials are done
+ * with, and no trial of an object around it holds either across the
+ * write of another. The space of the largest trial would otherwise be
+ * held until the writer closes, beside whatever a later vector takes
+ * (#727).
+ */
+static inline void rws_writer_trim_work(rws_writer* w)
+{
+  if (w->scratch_capacity > RWS_WORK_KEEP || w->scratch_aside_capacity > RWS_WORK_KEEP ||
+      w->plan_capacity > RWS_WORK_KEEP)
+    rws_writer_release_work(w);
+}
 
 void rws_writer_commit_file(rws_writer* w, int* committed);
 SEXP rws_writer_commit_memory(rws_writer* w);
