@@ -479,8 +479,8 @@ void rws_forget_keys(rws_key_history* history);
 rws_keys* rws_oldest_key(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
-void rws_cache_column(rws_columns** columns, const void* data, size_t rows, size_t start, size_t count, unsigned width);
 size_t* rws_oldest_column_rows(rws_columns* columns);
+unsigned rws_column_lender(const rws_columns* columns, unsigned j, const void** data);
 void rws_free_columns(rws_columns* columns);
 
 /* Derived columns and row maps share the same bounded history of exact
@@ -558,18 +558,18 @@ typedef struct rws_column_dictionary {
    only a callback can change or release a vector.
 
    A reader leaves payloads and keys in the vectors it has made. It
-   converts prediction keys and double context keys once they are used.
-   It holds each vector in 'lenders' while a history points into it. Some
-   would otherwise be collected early. Nothing else can change such a
-   vector before the reader gives something it has read to other code: see
-   before_handover() in rws-read.c. */
+   converts prediction keys and double column and context keys once they
+   are used. It holds each vector in 'lenders' while a history points into
+   it. Some would otherwise be collected early. Nothing else can change
+   such a vector before the reader gives something it has read to other
+   code: see before_handover() in rws-read.c. */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
-  size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys */
+  size_t copied; /* bytes copied for payloads, shorter repeats, derived and context keys, and a reader's column keys */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
@@ -613,6 +613,16 @@ void rws_remember_keys(
 );
 void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count);
 void rws_snapshot_keys(rws_histories* histories);
+void rws_cache_column(
+  rws_histories* histories,
+  const void* data,
+  size_t rows,
+  size_t start,
+  size_t count,
+  unsigned width,
+  SEXP vector
+);
+void rws_snapshot_columns(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 
 /* Dictionary indices advance the histories one block at a time. */
@@ -633,7 +643,7 @@ void rws_remember_literal(
   uint32_t matrix_rows,
   SEXP vector
 );
-void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size);
+void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size, SEXP vector);
 void rws_remember_context(
   rws_histories* histories,
   uint8_t kind,
@@ -976,6 +986,23 @@ typedef struct rws_measured {
   size_t limit;    /* for tests: how many bytes to keep, or 0 for as many as ever */
 } rws_measured;
 
+/* The blocks of the rows of a wide matrix as rws_plan_wide() last measured
+   them all, for rws_write_wide() to write rather than make again. A row is
+   gathered into a buffer that the next one takes, so its blocks are kept
+   whole: none of their bytes stay in the matrix. */
+typedef struct rws_wide_rows {
+  rws_measured row;      /* the blocks of the row being measured */
+  const void* data;      /* the matrix, or NULL if its blocks are not all here */
+  size_t n;
+  size_t rows;
+  bool unfiltered;
+  rws_features versions;
+  uint8_t* bytes;
+  size_t size;
+  size_t capacity;
+  size_t replayed; /* for tests: the bytes of matrices written this way */
+} rws_wide_rows;
+
 /* An object that the writer is in the middle of, or has read and is about
    to write; see hold_in_progress(). */
 typedef struct rws_in_progress {
@@ -1146,6 +1173,7 @@ typedef struct rws_writer {
   rws_compression_policy index_policy;
   rws_block_workspace workspace;
   rws_measured measured;
+  rws_wide_rows wide;
   rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
@@ -1219,6 +1247,7 @@ typedef struct rws_writer {
      space, of the one put aside and of the plan */
   size_t work_released[3];
   size_t table_at_result; /* for tests: slots still held when allocating the raw result */
+  size_t kept_at_result;  /* for tests: the most that the output held past what was left to copy */
 
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */
@@ -1354,6 +1383,16 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind);
 void rws_compress_buffer(rws_writer* w, unsigned width);
 void rws_measure_literal(rws_writer* w, const void* data, size_t n);
 void rws_forget_measured(rws_writer* w);
+
+/* Measure the 'n' bytes at 'data', a row of the matrix 'wide' was started
+   for, as rws_payload_cost() does, and keep its blocks behind those of the
+   rows before it. */
+void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
+size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+/* Write the blocks that were kept, if they are those of every row of this
+   matrix: 'n' is its size in bytes. Returns false if they are not. */
+bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
+void rws_forget_wide_rows(rws_writer* w);
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */

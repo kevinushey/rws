@@ -1071,7 +1071,7 @@ work_space <- function(x, compress = TRUE) {
 # How many bytes of the vectors it makes rws_unserialize() copies to decode
 # later vectors with, rather than leave them where they are: the payloads
 # that an equal vector refers to, and the keys of derived columns, row
-# maps and contexts once it copies those.
+# maps, contexts and column blocks once it copies those.
 read_copies <- function(bytes) {
   .Call(rws:::r_rws_read_copies, bytes)[[1L]]
 }

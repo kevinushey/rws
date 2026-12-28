@@ -1255,6 +1255,39 @@ test_that("the raw result keeps references and borrowed spans after a large stri
   }
 })
 
+test_that("the output lets go of its bytes as they are copied into the raw result", {
+  scope_envvars(compression_switches)
+  set.seed(742)
+  strings <- sprintf("%08x", random_integers(5e5))
+  numbers <- sample.int(2^24, 2^21, TRUE)
+  payload <- random_raw(2^20)
+
+  # Without compression it is strings that go through the buffer, and with
+  # it all but the bytes that no block makes smaller. The rest is borrowed,
+  # ahead of, between and behind what the buffer has.
+  cases <- list(
+    strings,
+    numbers,
+    list(payload, strings, payload[-1L], numbers, random_raw(5000), payload[-2L]),
+    lapply(1:2000, function(i) list(random_raw(4096), strings[i], numbers[1:1500 + i]))
+  )
+
+  mib <- 2^20
+  for (mode in c("none", "fast", "balanced")) {
+    for (x in cases) {
+      result <- .Call(rws:::r_rws_polled, x, NULL, mode, NA, FALSE)
+      bytes <- result[[1L]]
+      kept <- result[[6L]]
+      expect_lt(kept, 2 * mib)
+      # it goes by the mebibyte, where the buffer has that much
+      if (length(bytes) - borrowed_size(x, mode) >= mib)
+        expect_true(kept >= mib)
+      expect_true(identical(bytes, written_bytes(x, mode)))
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  }
+})
+
 test_that("serializing to memory with compression gives the bytes that writing to a file does", {
   block <- 2^18
   large <- random_doubles(1e5)
@@ -2028,6 +2061,15 @@ test_that("diagnostics account for exactly the compressed stream", {
     expect_identical(packed$exponent, 1)
     expect_identical(diagnose(constant)[["decimal_plans"]], as.numeric(sum(packed$exponent > 0)))
   }
+
+  # The rows of a wide matrix are counted as they are written, not as they
+  # are measured: see rws_start_wide_rows().
+  scope_envvars(RWS_MATRIX_ROWS = "1")
+  wide <- matrix(sample.int(30000L, 48L), 48L, 8192L)
+  other <- sample.int(length(wide), length(wide) / 10L)
+  wide[other] <- wide[other] + sample.int(1000L, length(other), TRUE)
+  expect_true(has_feature(rws_serialize(wide, TRUE), "wide"))
+  diagnose(wide)
 })
 
 test_that("Numeric palettes preserve distinct bit patterns", {

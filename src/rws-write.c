@@ -431,7 +431,7 @@ static bool payload_reference(
   if (slot < 0)
     return false;
 
-  rws_remember_reference(&w->histories, kind, data, size);
+  rws_remember_reference(&w->histories, kind, data, size, NULL);
   /* a caller keeps only the storage of a literal: see write_integers() */
   rws_remember_context(&w->histories, kind, data, size / payload_width(kind), false, NULL);
 
