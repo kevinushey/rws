@@ -153,22 +153,37 @@ test_that("the arrays of a trial of steps are given back after a column that tri
   # The steps of a column take four bytes a row, beside the eight of its
   # numbers and first rows. Two such columns in a row share them.
   together <- data.frame(key = key, day = day, later = later, flag = flag)
-  expect_identical(context_space(together)[["released"]], 12 * n)
 
   # A logical column has no steps: by the next column that has, the steps
   # of the one before are given back, and it takes its own.
   apart <- data.frame(key = key, day = day, flag = flag, later = later)
-  expect_identical(context_space(apart)[["released"]], 16 * n)
 
   # nor has a column of strings, which numbers the places in its dictionary
   label <- sample(c("north", "south", "east", "west", "centre"), n, TRUE)
   strings <- data.frame(key = key, day = day, label = label, later = later, stringsAsFactors = FALSE)
-  expect_identical(context_space(strings)[["released"]], 16 * n)
 
-  for (x in list(together, apart, strings)) {
-    expect_lt(context_space(x)[["held"]], 4 * n)
-    expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+  tables <- list(together, apart, strings)
+  released <- c(12 * n, 16 * n, 16 * n)
+  for (i in seq_along(tables)) {
+    space <- context_space(tables[[i]])
+    expect_identical(space[["released"]], released[[i]])
+    expect_lt(space[["held"]], 4 * n)
+    expect_identical(rws_unserialize(rws_serialize(tables[[i]], compress = "compact")), tables[[i]])
   }
+})
+
+test_that("the coded bytes and the counts of a column of many values are given back", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(750)
+  distinct <- 2^18
+  x <- data.frame(value = sample(rep(runif(distinct), 5L)), flag = TRUE)
+  bytes <- rws_serialize(x, compress = "compact")
+  expect_true(has_feature(bytes, "contexts"))
+
+  # Beside the 16 MiB that number 1,310,720 rows: two arrays of a count
+  # for each value, and the coded column, with room for 2 MiB each.
+  expect_identical(context_space(x)[["released"]], 22 * 2^20)
+  expect_identical(rws_unserialize(bytes), x)
 })
 
 test_that("the sample of a table of many columns is given back once the table is written", {
