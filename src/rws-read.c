@@ -2713,8 +2713,8 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
   if (layout.size > remaining) {
     /* A chain for each binding that was claimed keeps all such tables
        within the input together. However many one environment claims, do
-       not start its table past the allowance; R makes it larger once the
-       bindings have been read. */
+       not start its table past the allowance: R makes it larger as the
+       bindings are read. */
     uint64_t fitted = needed < limit ? needed : limit;
     if (fitted < layout.size) {
       layout.size = fitted;

@@ -1307,6 +1307,21 @@ test_that("containers inside one another share what the input can hold (#716)", 
   }
 })
 
+test_that("what a vector takes of the input is not left for a list to claim (#716)", {
+  header <- file_header(rws_serialize(NULL, "none"))
+  count <- varints(1000)
+
+  # raw bytes, or strings that are all NA, and then a list with no elements
+  for (kind in list(as.raw(0x0f), as.raw(0x10))) {
+    vector <- c(kind, count, raw(1000))
+    whole <- c(header, vector, as.raw(0x1f))
+    expect_length(rws_unserialize(with_digest(whole)), 1000L)
+
+    bytes <- with_digest(c(header, as.raw(c(0x11, 2)), vector, as.raw(0x11), count, as.raw(0x1f)))
+    expect_error(rws_unserialize(bytes), "length exceeds input size")
+  }
+})
+
 test_that("a stream can hold as much as its counts claim (#716)", {
   # without compression, all but the header and the lengths are claimed
   x <- lapply(1:100, function(i) vector("list", 100))
