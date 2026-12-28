@@ -3074,7 +3074,8 @@ typedef struct native_input {
  */
 #define RWS_NATIVE_ITEM 0x7ff
 
-/* The bit that marks a string as ASCII, which R reads as it is. */
+/* The bit that marks a string as ASCII, which R reads as it is, and not in
+   the encoding that the stream names. */
 #define RWS_NATIVE_ASCII (1u << 18)
 
 /*
@@ -3087,14 +3088,14 @@ typedef struct native_input {
  * before it acts on them. Any four that may say ALTREP, in either byte
  * order, are taken to. The class follows: a list of two symbols, its name
  * and its package, and a number. The classes of R's own are those of the
- * package 'base', and their methods run no other code. That name has to be
- * spelled out: R writes a symbol for the second time as a number, and only
- * a parser of all of R's format could tell which symbol that is. Nor may an
- * item of the class have attributes or a tag, which R never writes there:
- * it would read them in between, and they could hold the name in place of
- * the package. A name that is not marked as ASCII could be converted to
- * another. In every other case the histories are copied, at worst for
- * nothing.
+ * package 'base' that rws_own_altrep_name() knows, and their methods run no
+ * other code. Both names have to be spelled out: R writes a symbol for the
+ * second time as a number, and only a parser of all of R's format could
+ * tell which symbol that is. Nor may an item of the class have attributes
+ * or a tag, which R never writes there: it would read them in between, and
+ * they could hold the name in place of the package. A name that is not
+ * marked as ASCII could be converted to another. In every other case the
+ * histories are copied, at worst for nothing.
  */
 static void watch_for_altrep(native_input* in, const void* data, int n)
 {
@@ -3120,16 +3121,14 @@ static void watch_for_altrep(native_input* in, const void* data, int n)
     own = own && item == SYMSXP;
     break;
   case 3:
-    own = own && item == CHARSXP;
+  case 8:
+    own = own && item == CHARSXP && (word & RWS_NATIVE_ASCII) != 0;
     break;
   case 4:
     in->name_size = (int) word;
     break;
   case 5:
-    own = !altrep && n == in->name_size;
-    break;
-  case 8:
-    own = own && item == CHARSXP && (word & RWS_NATIVE_ASCII) != 0;
+    own = n == in->name_size && rws_own_altrep_name(data, (size_t) n);
     break;
   case 9:
     own = own && word == strlen("base");

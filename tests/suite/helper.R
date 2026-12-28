@@ -240,9 +240,10 @@ fresh_state <- function(x) {
 # An ALTREP vector whose state is 'env', which R's serialization writes as
 # an object that the vector refers to. When R reads the vector back, its
 # class sets element 100 of the doubles in 'env$value' to -1, or that of
-# strings to the first of them.
-changing_state <- function(env) {
-  .Call(native_routines()$changing_state, env)
+# strings to the first of them. With 'base' the class says that it is of
+# the package that R's own classes are of.
+changing_state <- function(env, base = FALSE) {
+  .Call(native_routines()$changing_state, env, base)
 }
 
 # An ALTREP vector that holds the doubles or strings 'value', and sets

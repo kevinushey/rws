@@ -1853,10 +1853,11 @@ test_that("a method of a package's ALTREP class can change what the reader has m
 
   # The first vector is changed, and is what the last one is read from.
   # The class comes with the name of its package, or in compiled code that
-  # has the name as a symbol of its own, with a reference to that.
+  # has the name as a symbol of its own, with a reference to that. It can
+  # also say that it is of the package that R's own are of.
   changing <- changing_state(state)
   named <- compiler::cmpfun(holds_constant(list(as.name("rws tests"), changing)))
-  for (value in list(changing, named)) {
+  for (value in list(changing, named, changing_state(state, base = TRUE))) {
     bytes <- rws_serialize(list(state, value, before), "fast")
     expect_true(has_feature(bytes, "payloads"))
     expect_lt(length(bytes), 1.5 * 8 * 2048)
@@ -1899,8 +1900,9 @@ test_that("the reader finds a package's ALTREP class in each format of R's seria
     expect_identical(read_copies(bytes), size)
   }
 
-  # What R writes for a class of its own names it. A name that is not one
-  # of R's, or none, is taken for that of a package's class.
+  # What R writes for a class of its own names it and the package 'base'.
+  # A name that is not one of R's, or none, is taken for that of a package's
+  # class.
   numbers <- as.character(1:3 + 0L)
   expect_true(is_altrep(numbers))
   written <- embedded(numbers, xdr = FALSE)
@@ -1916,12 +1918,28 @@ test_that("the reader finds a package's ALTREP class in each format of R's seria
   unmarked <- written
   unmarked[at - 6L] <- as.raw(0x00)
   expect_identical(read_copies(holding(unmarked)), size)
+  unmarked <- written
+  unmarked[grepRaw("deferred_string", written, fixed = TRUE) - 6L] <- as.raw(0x00)
+  expect_identical(read_copies(holding(unmarked)), size)
+
+  # The names that the writer takes for those of R's own classes. R makes an
+  # empty vector of a class that it does not find.
+  item <- function(x) serialize(x, NULL, version = 2L, xdr = FALSE)[-seq_len(14L)]
+  named <- function(class) {
+    from <- item(as.name("deferred_string"))
+    at <- grepRaw(from, written, fixed = TRUE)
+    to <- c(written[seq_len(at - 1L)], item(as.name(class)), written[-seq_len(at + length(from) - 1L)])
+    suppressWarnings(read_copies(holding(to)))
+  }
+  for (class in c("deferred_string", "compact_new", "compact_", "wrap_new", "wrap_"))
+    expect_identical(named(class), 0)
+  for (class in c("mmap_new", "deferred_strings", "deferred_strin", "deferred_strinf", "compact", "wrap", "w", "a_wrap_"))
+    expect_identical(named(class), size)
 
   # A file can have R read the name 'base' where it is not the package of
   # the class: as the tag of the cell that has the package, which R reads
   # before the package, or in an attribute of the string that names the
   # class, which R reads and drops. R itself writes neither.
-  item <- function(x) serialize(x, NULL, version = 2L, xdr = FALSE)[-seq_len(14L)]
   written <- embedded(changing, xdr = FALSE)
   at <- grepRaw("changing_state", written, fixed = TRUE)
   end <- at + nchar("changing_state")
