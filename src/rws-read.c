@@ -259,49 +259,23 @@ static void note_reach(rws_reader* r, R_xlen_t id)
   reach->pending[reach->n_pending++] = id;
 }
 
-static size_t node_slot(const rws_reach* reach, R_xlen_t id)
-{
-  return (size_t) (((uint64_t) id * UINT64_C(0x9e3779b97f4a7c15)) >> 32) & (reach->node_capacity - 1);
-}
-
 /* For an id with RWS_NODE_BIT set. */
 static rws_reach_node* find_node(const rws_reach* reach, R_xlen_t id)
 {
-  size_t i = node_slot(reach, id);
-  while (reach->nodes[i].id != id)
-    i = (i + 1) & (reach->node_capacity - 1);
-  return &reach->nodes[i];
+  return &reach->nodes[reach->places[id]];
 }
 
-static void insert_node(rws_reach* reach, rws_reach_node node)
+/* An array by id finds a node, and not a hash table: a file chooses the
+   ids, and could pick ones that all start at one slot (#725). */
+static void add_node(rws_reach* reach, R_xlen_t id, rws_reach_node node)
 {
-  if (4 * (reach->n_nodes + 1) > 3 * reach->node_capacity) {
-    rws_reach_node* old = reach->nodes;
-    size_t old_capacity = reach->node_capacity;
-    size_t capacity = old_capacity == 0 ? 64 : 2 * old_capacity;
-    if (capacity > SIZE_MAX / sizeof(*old))
-      rws_no_memory("rws: cannot allocate memory");
-    rws_reach_node* nodes = malloc(capacity * sizeof(*nodes));
-    if (nodes == NULL)
-      rws_no_memory("rws: cannot allocate memory");
-    for (size_t i = 0; i < capacity; i++)
-      nodes[i].id = -1;
+  while ((size_t) id >= reach->places_capacity)
+    reach->places = grow_array(reach->places, &reach->places_capacity, sizeof(*reach->places));
+  if (reach->n_nodes == reach->node_capacity)
+    reach->nodes = grow_array(reach->nodes, &reach->node_capacity, sizeof(*reach->nodes));
 
-    reach->nodes = nodes;
-    reach->node_capacity = capacity;
-    reach->n_nodes = 0;
-    for (size_t i = 0; i < old_capacity; i++) {
-      if (old[i].id >= 0)
-        insert_node(reach, old[i]);
-    }
-    free(old);
-  }
-
-  size_t i = node_slot(reach, node.id);
-  while (reach->nodes[i].id >= 0)
-    i = (i + 1) & (reach->node_capacity - 1);
-  reach->nodes[i] = node;
-  reach->n_nodes++;
+  reach->places[id] = reach->n_nodes;
+  reach->nodes[reach->n_nodes++] = node;
 }
 
 /* Whether 'highest' still names an open object; see reached(). */
@@ -384,7 +358,7 @@ static inline R_xlen_t reached(rws_reader* r, R_xlen_t id)
 static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
 {
   rws_reach* reach = &r->reach;
-  rws_reach_node node = { id, -1, reach->n_entries, 0 };
+  rws_reach_node node = { -1, reach->n_entries, 0 };
 
   for (size_t i = mark; i < reach->n_pending; i++) {
     R_xlen_t entry = reach->pending[i];
@@ -407,7 +381,7 @@ static RWS_NOINLINE void make_node(rws_reader* r, R_xlen_t id, size_t mark)
   if (node.count == 0)
     return;
 
-  insert_node(reach, node);
+  add_node(reach, id, node);
   set_object_bit(r, id, RWS_NODE_BIT);
   note_reach(r, id);
 }
