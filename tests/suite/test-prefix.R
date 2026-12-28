@@ -50,11 +50,11 @@ test_that("compact can reuse the preceding text block and still decode independe
     bad[at + 4L] <- as.raw(0L)
     expect_error(rws_unserialize(redigest(bad)), "invalid compressed block")
 
-    # a frame that the decoder skips, after the one with the text
+    # a frame that adds nothing, after the one with the text
     end <- start + blocks$written[matches[1]]
     expect_identical(rws_unserialize(grown_block(bytes, matches[1], end, raw())), x)
-    bad <- grown_block(bytes, matches[1], end, skippable_frame(as.raw(1:4)))
-    expect_error(rws_unserialize(bad), "invalid compressed block")
+    for (empty in empty_frames())
+      expect_error(rws_unserialize(grown_block(bytes, matches[1], end, empty)), "invalid compressed block")
 
     # A dependent first block has no source for the prefix.
     bad <- bytes
