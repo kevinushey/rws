@@ -894,6 +894,20 @@ static SEXP r_rws_clustered_context_ids(SEXP count)
 }
 
 /*
+ * How many steps from slot to slot a reader takes in all to look up
+ * 'numbers', the integers or doubles of a column of strings of digits that
+ * repeat, with the seed as it is.
+ */
+static SEXP r_rws_digits_steps(SEXP numbers)
+{
+  bool real = TYPEOF(numbers) == REALSXP;
+  if (!real && TYPEOF(numbers) != INTSXP)
+    Rf_error("'numbers' must be an integer or double vector");
+  const uint8_t* data = real ? (const uint8_t*) REAL(numbers) : (const uint8_t*) INTEGER(numbers);
+  return Rf_ScalarReal(rws_digits_steps(data, (size_t) XLENGTH(numbers), real));
+}
+
+/*
  * The seed of the tables of values, as eight bytes, set to 'seed' unless
  * that is NULL. Between calls only: a table keeps its entries where the
  * seed put them.
@@ -1153,6 +1167,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_context_bytes", (DL_FUNC) &r_rws_context_bytes, 4 },
   { "r_rws_context_bits", (DL_FUNC) &r_rws_context_bits, 5 },
   { "r_rws_clustered_context_ids", (DL_FUNC) &r_rws_clustered_context_ids, 1 },
+  { "r_rws_digits_steps", (DL_FUNC) &r_rws_digits_steps, 1 },
   { "r_rws_hash_seed", (DL_FUNC) &r_rws_hash_seed, 1 },
   { "r_rws_native_encoding", (DL_FUNC) &r_rws_native_encoding, 1 },
   { "r_rws_match_after", (DL_FUNC) &r_rws_match_after, 2 },

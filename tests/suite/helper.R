@@ -859,6 +859,14 @@ random_doubles <- function(n) {
   readBin(random_raw(8L * n), "double", n)
 }
 
+# Sets the seed of the tables of values to the eight bytes 'seed' until
+# 'frame' ends, and returns what it was.
+scope_hash_seed <- function(seed, frame = parent.frame()) {
+  old <- .Call(rws:::r_rws_hash_seed, seed)
+  do.call(on.exit, list(call(".Call", rws:::r_rws_hash_seed, old), TRUE, FALSE), envir = frame)
+  invisible(old)
+}
+
 # 'count' words h that the multiplier C of the dictionaries' hashes and
 # of rws_value_slot() takes to consecutive numbers, so that the top bits
 # of h * C, which pick a slot, are the same for all of them:
@@ -876,6 +884,17 @@ hash_multiples <- function(count) {
     carry <- sum %/% 65536
   }
   h
+}
+
+# Some 16,000 whole numbers that a table slotted by the top bits of their
+# products with C, and no seed, has start in 1/256 of its slots. One more
+# is one more in the bits of an integer, and 8 in those of a double from
+# 2^49. The double nearest to C / 2^64 is close enough to tell them apart.
+clustered_numbers <- function(real = FALSE) {
+  apart <- ((if (real) 8 else 1) * (0x9e3779b97f4a7c15 / 2^64)) %% 1
+  steps <- seq_len(2^22)
+  steps <- steps[(steps * apart) %% 1 < 2^-8]
+  if (real) 2^49 + steps else steps
 }
 
 limbs_as_doubles <- function(limbs) {
