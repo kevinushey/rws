@@ -375,6 +375,71 @@ test_that("a key that R code changes during a write is still what the reader has
   }
 })
 
+test_that("a vector that R code changes during a write is in every history as it was written", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts(8192L)
+  follows <- x[c("unit", "visit")]
+  for (mode in c("balanced", "compact")) {
+    for (key in list(x$test + 0L, as.double(x$test))) {
+      # The payloads, the derived keys and the context keys have the key,
+      # and share one copy of what went out before R's serialization of
+      # the vector in between changes it where it is. An equal vector,
+      # twice the key and the unit that follows from it come after that.
+      written <- key[]
+      object <- list(data.frame(key), changing_when_written(key), written[], 2 * written, follows)
+      bytes <- rws_serialize(object, mode)
+      expect_identical(key[100L], as.vector(-1, typeof(key)))
+      expect_true(has_feature(bytes, "payloads"))
+      expect_identical(has_contexts(bytes), mode == "compact")
+
+      out <- rws_unserialize(bytes)
+      expect_true(same_bits(out[[1L]]$key, written))
+      expect_true(same_bits(out[[3L]], written))
+      expect_true(same_bits(out[[4L]], 2 * written))
+      expect_true(same_bits(out[[5L]], follows))
+    }
+  }
+})
+
+test_that("a copy that histories share is there for as long as one of them has the vector", {
+  scope_compression_test(c("RWS_DEDUP_PAYLOADS", "RWS_DERIVED", "RWS_CONTEXTS"))
+  n <- 16384L
+  x <- fixture_contexts(n)
+  key <- x$test + 0L
+  follows <- x[c("unit", "visit")]
+  first <- list(data.frame(key), calls_back())
+  for (mode in c("balanced", "compact"))
+    expect_identical(history_copies(first, mode), 4 * n)
+
+  written <- function(object, mode) {
+    bytes <- rws_serialize(object, mode)
+    expect_identical(rws_unserialize(bytes), object)
+    bytes
+  }
+
+  # 300 raw vectors push the key out of the 256 payloads, which let go of
+  # the copy. The key is still a derived key, which an equal vector
+  # follows from, and a context key for the unit.
+  set.seed(748)
+  raws <- replicate(300L, as.raw(sample.int(256L, n, replace = TRUE) - 1L), simplify = FALSE)
+  for (mode in c("balanced", "compact")) {
+    bytes <- written(c(first, raws, list(calls_back(), key[])), mode)
+    expect_false(has_feature(bytes, "payloads"))
+    expect_true(has_feature(bytes, "derived"))
+  }
+  expect_true(has_contexts(written(c(first, raws, list(calls_back(), follows)), "compact")))
+
+  # 40 vectors of integers push it out of the keys of both kinds, and an
+  # equal vector still refers to the payload.
+  ints <- replicate(40L, sample.int(1000000000L, n, replace = TRUE), simplify = FALSE)
+  for (mode in c("balanced", "compact")) {
+    bytes <- written(c(first, ints, list(calls_back(), key[])), mode)
+    expect_true(has_feature(bytes, "payloads"))
+    expect_false(has_feature(bytes, "derived"))
+  }
+  expect_false(has_contexts(written(c(first, ints, list(calls_back(), follows)), "compact")))
+})
+
 test_that("a vector written as a reference to an earlier one is a key again", {
   scope_envvars(compression_switches)
   # The 24 vectors after the key push it out of the keys, but not out of
