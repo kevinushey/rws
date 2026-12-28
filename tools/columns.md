@@ -180,12 +180,15 @@ copied before it, no further than their first 24 MiB: the writer refers to
 no more of them after that. The reader's stay in the vectors it has read,
 each of which it holds, whole, for as long as a key points into it. No other
 code can reach those vectors until the reader gives something it has read to
-an unwrap method, or to R's unserialization as an object that what it reads
-refers to. Before the first time it does, the reader copies its keys, and
-from then on it copies each key as it reads it: what the code was given can
-stay within its reach, and R code runs at more points of a load than a
-reader could copy at, down to the event handlers of each look for an
-interrupt.
+an unwrap method, or to a method of a package's ALTREP class, which R's
+unserialization calls. Before the first time it does, the reader copies its
+keys, and from then on it copies each key as it reads it: what the code was
+given can stay within its reach, and R code runs at more points of a load
+than a reader could copy at, down to the event handlers of each look for an
+interrupt. The file does not say where such a vector is. The reader sees one
+coming in what R reads (`watch_for_altrep()`), and copies for nothing where
+it cannot tell the class from one of R's own, as with the second sequence
+among the constants of one function (#741).
 
 In balanced and compact modes a table that selects rows of an earlier one
 usually takes a [row map](row-maps.md). Its columns go into a second
