@@ -79,10 +79,11 @@ test_that("only columns of a table of enough rows are coded", {
 test_that("a column keeps its first uses when its values outgrow the small table", {
   scope_compression_test("RWS_CONTEXTS")
   set.seed(742)
-  # Let 16,384 repeats come before the 32,768th distinct value. At the
-  # end three quarters of the rows have different values.
+  # The repeats put the 32,768th distinct value in row 49,151.
+  # At the limit, look up both a value added after the switch and
+  # one carried over from the small table.
   first <- sample.int(32767L)
-  rows <- c(first, sample(first, 16384L, TRUE), 32768:49152, first[1L])
+  rows <- c(first, sample(first, 16383L, TRUE), 32768:49152, 32768L, first[1L])
   doubles <- runif(49152L)
   # A different low byte from fixture_nan, even when NaN has its bits.
   other_nan <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
