@@ -96,8 +96,9 @@ With [prediction](prediction.md) enabled, `predict_blocks` and
 contribute to `adjacent` and to both prediction totals.
 `predict_key_rows` counts the rows converted to 16-bit keys,
 including dictionary indices and keys saved before callbacks. It
-excludes rows inspected only by a sample. Byte-aligned blocks use
-the existing repacked counters.
+excludes rows inspected only by a sample, and those that a difference
+converts for one block. Byte-aligned blocks use the existing repacked
+counters.
 
 Blocks of [float32 values](float32.md) count toward `float32_blocks`
 and `float32_bytes`.
@@ -106,3 +107,7 @@ The [column methods](columns.md) report `column_blocks` and
 `column_bytes` in total. The counts `linear`, `radix` and
 `derived` identify which methods won. The first two include dictionary
 index blocks. The linear count includes slopes from adjacent differences.
+`column_key_rows` counts the rows that the writer converts or copies
+for keys of its own: those of dictionary indices and payload
+references, of doubles that a block is coded with, and of the keys
+saved before callbacks. It excludes rows inspected only by a sample.

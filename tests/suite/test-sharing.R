@@ -1634,11 +1634,12 @@ test_that("the writer copies the vectors it compares later ones with only before
 
   # With every search on, each history that holds a vector copies it:
   # the payloads, and in balanced and compact modes the keys. Compact
-  # mode also has a context key, of four bytes for each double.
+  # mode also has a column key and a context key, each of four bytes
+  # for each double.
   Sys.unsetenv(compression_switches)
   expect_identical(history_copies(list(x, calls_back()), "fast"), size)
   expect_identical(history_copies(list(x, calls_back()), "balanced"), 2 * size)
-  expect_identical(history_copies(list(x, calls_back()), "compact"), 2 * size + size / 2)
+  expect_identical(history_copies(list(x, calls_back()), "compact"), 3 * size)
 })
 
 test_that("what R's serialization writes is a callback only where it can run R code", {

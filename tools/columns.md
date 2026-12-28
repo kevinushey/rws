@@ -164,6 +164,19 @@ integers and converts the doubles, and from then on does so for each key
 as it reads it. The indices of a dictionary are in no vector, so their key
 is always a copy.
 
+The writer leaves a key in the vector it wrote it from in the same way
+([#753](https://github.com/kevinushey/rws/issues/753)). Linear prediction
+finds the keys to try from 512 sampled rows of a block and their
+neighbours, which it converts where they are, and converts all of a key of
+doubles once it codes a block with it. Mixed radix reads integer keys
+only, which are never converted. Before a callback, which could change a
+vector or drop it, it copies the integers and converts the doubles that
+are still in one. The key of a vector written as a payload reference is a
+copy from the start, as that of a dictionary is: the writer need not have
+that vector for longer. The numbers it makes of digit strings, dates and
+timestamps and writes as a literal are in vectors that it holds until it
+is done, and their keys stay in those like any other's.
+
 Derived columns have a separate 24 MiB budget for up to 16 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole

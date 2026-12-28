@@ -486,6 +486,103 @@ test_that("an unwrap method cannot change a column key that a later block reads"
   }
 })
 
+test_that("the writer leaves column keys in its vectors until a block is coded with one of doubles", {
+  scope_compression_test(RWS_LINEAR = "1")
+  set.seed(753)
+  key <- sample.int(50000L, 8192L, TRUE)
+  half <- key / 2
+  others <- lapply(1:12, function(i) runif(4096L + i))
+
+  # How many rows the writer converts or copies for keys of its own.
+  key_rows <- function(x, linear = TRUE) {
+    bytes <- rws_serialize(x, "compact")
+    if (!is.na(linear))
+      expect_identical(length(column_headers(bytes)) > 0L, linear)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    .Call(rws:::r_rws_diagnostics, x)[["column_key_rows"]]
+  }
+
+  # Both vectors are keys. The elements of the integers are the key's.
+  expect_identical(key_rows(list(key, -key)), 0)
+
+  # Doubles that no block is coded with are sampled where they are: the
+  # integers after these are tried against them, and follow from none.
+  unrelated <- sample.int(50000L, 8192L, TRUE)
+  expect_identical(key_rows(c(others, others), linear = FALSE), 0)
+  expect_identical(key_rows(list(half, runif(8192L)), linear = FALSE), 0)
+  expect_identical(key_rows(list(half, unrelated), linear = FALSE), 0)
+  expect_identical(key_rows(list(half, half / 3, unrelated, 2L * unrelated)), 0)
+
+  # Those that a block is coded with are converted, once.
+  expect_identical(key_rows(c(list(half), others[1:3], list(-key, 2L * key))), 8192)
+  expect_identical(key_rows(list(half, -key, -half)), 8192)
+
+  # A long key counts its first 524,288 rows.
+  long <- sample.int(50000L, 524288L + 8192L, TRUE)
+  expect_identical(key_rows(list(long / 2, -long)), 524288)
+
+  # The indices of a dictionary are in no vector: their key is a copy.
+  labels <- sprintf("code%03d", sample.int(512L, 8192L, TRUE))
+  expect_identical(key_rows(list(labels, match(labels, unique(labels)) * -3L)), 8192)
+
+  # So is that of a payload reference, which the writer may have only
+  # for the moment.
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+  expect_identical(key_rows(c(list(key), others[1:10], list(key[], -key))), 8192)
+  Sys.unsetenv("RWS_DEDUP_PAYLOADS")
+
+  # Numbers that the writer makes of strings are literals like any other:
+  # it holds them until it is done, and their keys stay in them until R
+  # code runs. A date is a year and a day.
+  Sys.setenv(RWS_DIGITS = 1, RWS_DATES = 1, RWS_TIMESTAMPS = 1)
+  made <- list(
+    digits = sprintf("id%08d", key),
+    dates = format(as.Date("1990-01-01") + sample.int(20000L, 8192L)),
+    timestamps = format(.POSIXct(1.5e9 + sample.int(5e7L, 8192L), tz = "UTC"))
+  )
+  for (feature in names(made)) {
+    expect_true(has_feature(rws_serialize(made[[feature]], "compact"), feature))
+    expect_identical(key_rows(list(made[[feature]], -key), linear = NA), 0)
+    expect_identical(
+      key_rows(list(made[[feature]], calls_back(), -key), linear = NA),
+      8192 * (1 + (feature == "dates"))
+    )
+  }
+  expect_identical(key_rows(list(made$digits, -key)), 0)
+  Sys.unsetenv(c("RWS_DIGITS", "RWS_DATES", "RWS_TIMESTAMPS"))
+
+  # R code could change a vector that was written before it runs, or
+  # drop it: each key still in one is copied first, and none after it.
+  expect_identical(key_rows(list(key, runif(8192L), calls_back()), linear = FALSE), 2 * 8192)
+  expect_identical(key_rows(list(key, calls_back(), half, -key)), 2 * 8192)
+  expect_identical(key_rows(list(calls_back(), key, -key)), 0)
+})
+
+test_that("R code that runs during a write cannot change a column key that a later block is coded with", {
+  scope_compression_test("RWS_LINEAR")
+  set.seed(753)
+  whole <- sample.int(50000L, 8192L, TRUE)
+  # Follows from the key, and is a worse key itself for what comes later.
+  noisy <- -whole + sample(0:3, 8192L, TRUE)
+  for (key in list(whole + 0L, whole / 2)) {
+    # The first block that is coded with the key comes after R's
+    # serialization of the vector that changes it, or before it, and then
+    # another does after it.
+    for (before in list(NULL, list(noisy))) {
+      written <- key[]
+      x <- c(list(key), before, list(changing_when_written(key), 2L * whole))
+      bytes <- rws_serialize(x, "compact")
+      expect_identical(key[100L], as.vector(-1, typeof(key)))
+      expect_identical(bytes[column_headers(bytes) + 1L], as.raw(seq_len(1L + length(before))))
+
+      out <- rws_unserialize(bytes)
+      expect_identical(out[[1L]], written)
+      expect_identical(out[-c(1L, length(out) - 1L)], x[-c(1L, length(x) - 1L)])
+      key[100L] <- written[100L]
+    }
+  }
+})
+
 test_that("a method of a package's ALTREP class cannot change a column key that a later block reads", {
   scope_compression_test("RWS_LINEAR")
   set.seed(743)
