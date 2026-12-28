@@ -126,13 +126,13 @@ A wrapped object or a namespace in the place of the function costs the
 same: 1.66 → 2.88 ms and 1.73 → 2.85 ms ahead of the uncompressed draws,
 and 5.16 → 6.25 ms and 5.26 → 6.36 ms ahead of the balanced ones, with
 `d58ce73` as the base build. The read ahead takes a buffer of 256 KiB and
-no other memory: a file of 800 MB that starts with a wrapped object took
-170 ms rather than 90 to read, with the same peak of 832 MB. A namespace
-that is loaded already is only looked up, and could be left out. It is
-not, as that would seldom matter: a file with a function of a package has
-compiled code, and is checked early for that. Of 16 workspaces of
-`tools/workspaces.R` that could be built without a download, 6 were, and
-namespaces add 1.
+the state of a second hash, whatever the size of the file: one of 800 MB
+that starts with a wrapped object took 170 ms rather than 90 to read, with
+the same peak of 832 MB. A namespace that is loaded already is only looked
+up, and could be left out. It is not, as that would seldom matter: a file
+with a function of a package has compiled code, and is checked early for
+that. Of 16 workspaces of `tools/workspaces.R` that could be built without
+a download, 6 were, and namespaces add 1.
 
 That is 0.06 to 0.1 ms per MB of file after the function, about half
 of it for hashing those bytes a second time. A reader that stopped
