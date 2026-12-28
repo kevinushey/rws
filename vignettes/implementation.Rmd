@@ -906,6 +906,12 @@ cannot have changed. For a proposed split of one block, the writer
 keeps the original candidate and stops once the smaller blocks would
 cost at least as much. It can still borrow unchanged parts of the input.
 
+The trials take their working space from a buffer that the writer keeps
+from one to the next, and that grows to what the largest of them asks
+for. Once an object is written, the writer frees the buffer if it has
+grown past 1 MiB: a later vector would otherwise take its own memory
+beside the space of a trial that is long over.
+
 The reader gets the chosen method from each block header. It can
 decode a whole block that fits in the requested span into the final
 vector, using reusable scratch space to undo any filter. This keeps
