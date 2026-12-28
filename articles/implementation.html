@@ -670,9 +670,25 @@ it closes itself first, which deletes the temporary file, and then has R
 handle the interrupt. The handler finds no write to resume, and gets an
 error if it tries. An uncompressed write checks only before it runs
 other code. The writer lets go of interrupts while it runs a wrapper
-method or R’s serializer. R handles one that comes then, as in any R
-code, and a handler can resume it: the writer is ready for a callback
-there.</p>
+method, or R’s serializer where that can run R code. R handles one that
+comes then, as in any R code, and a handler can resume it: the writer is
+ready for a callback there.</p>
+<p>R’s serializer writes compiled code, and a workspace can hold
+hundreds of functions. It runs no R code for most of them, so the writer
+keeps its hold, with which R’s own look for an interrupt returns at
+once, and has nothing to copy. <code>runs_code()</code> in
+<code>src/rws-write.c</code> first looks through what R is about to
+write for what does run R code: an ALTREP vector of a package’s class,
+whose methods R calls; an environment that R writes by name, where it
+warns of a package’s and can call the function of an active binding to
+tell a namespace; and a function that is not compiled, which R compiles
+while a package that asks for that is being built. It gives up after
+65,536 objects. Any of these is a callback.</p>
+<p>Nothing tells whether R compiles such functions but
+<code><a href="https://rdrr.io/r/compiler/compile.html" class="external-link">compiler::compilePKGS()</a></code>, which sets that and returns what
+it was. The writer calls it as a write begins, puts back what it found,
+and trusts the answer until the first callback, as only R code can
+change it.</p>
 <p>A check only reads the flags in which R records an interrupt, whereas
 <code>R_CheckUserInterrupt()</code> runs R’s event handlers first.
 Ctrl-C in a terminal sets those flags, and so do RStudio and Positron,
@@ -1025,13 +1041,13 @@ one goes without. The reader finds the bytes either way.</p>
 <p>Other code can change a vector by reference, as
 <code>data.table::set()</code> does. Before inspecting ALTREP metadata
 such as a class or namespace spec, calling a class wrapper or invoking
-R’s serializer, the writer copies any candidates it still borrows. It
-can then compare against their original bytes even if the callback
-changes a vector. It also copies the keys of derived columns and of row
-maps at that point, having left them in their vectors until then. For a
-character vector that is a copy of its pointers, as both sides hold
-every string of a stream to its end. All modes finish copying any blocks
-still waiting on the original data.</p>
+R’s serializer where that can run R code, the writer copies any
+candidates it still borrows. It can then compare against their original
+bytes even if the callback changes a vector. It also copies the keys of
+derived columns and of row maps at that point, having left them in their
+vectors until then. For a character vector that is a copy of its
+pointers, as both sides hold every string of a stream to its end. All
+modes finish copying any blocks still waiting on the original data.</p>
 <p>The reader and writer use the same rules in
 <code>src/rws-history.c</code> to remember a literal before its
 attributes. A matrix enters each eligible history once, in its original

@@ -449,10 +449,10 @@ or 128 MiB when loading such a file. rws copies this extra history only
 when other code could change the vectors it refers to. A save copies it
 only for columns written before it runs other code, such as a
 [wrapper](https://kevinushey.github.io/rws/reference/rws_wrappers.md) or
-R's own serialization of a compiled function. A load copies it only from
-where it first gives something it has read to other code, such as an
-`unwrap` method or R's own unserialization of an object that refers to
-others, as a compiled function can.
+a method of a package's ALTREP class. A load copies it only from where
+it first gives something it has read to other code, such as an `unwrap`
+method or R's own unserialization of an object that refers to others, as
+a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
 before it. For that it copies recent vectors as it writes them, up to
