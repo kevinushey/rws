@@ -2266,6 +2266,7 @@ void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
   kept->data = w->stats == NULL ? data : NULL;
   kept->n = n;
   kept->rows = rows;
+  kept->start = 0;
   kept->unfiltered = false;
   kept->versions = 0;
   kept->size = 0;
@@ -2289,6 +2290,8 @@ static bool keep_wide_bytes(rws_wide_rows* kept, const void* data, size_t n, siz
   }
   memcpy(kept->bytes + kept->size, data, n);
   kept->size += n;
+  if (kept->size > kept->most)
+    kept->most = kept->size;
   return true;
 }
 
@@ -2338,14 +2341,33 @@ size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   return cost;
 }
 
-bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
+/* The blocks of the rows only save time, and only if the rows win. The
+   blocks of the literal that the rows have to beat are kept as well, so
+   rows that end near the literal would have the matrix take twice its
+   size in blocks, half of them for nothing. Rows that are behind keep no
+   more than a writer keeps between vectors: the blocks kept start over
+   after them, and the rows before those are made again if the rows win
+   after all. */
+void rws_doubt_wide_rows(rws_writer* w, size_t done)
 {
   rws_wide_rows* kept = &w->wide;
-  if (kept->data == NULL || kept->data != data || kept->n != n || kept->rows != rows)
+  if (kept->data == NULL || kept->size <= KEEP_MEASURED)
+    return;
+
+  kept->start = done;
+  kept->unfiltered = false;
+  kept->versions = 0;
+  kept->size = 0;
+}
+
+bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows, size_t done)
+{
+  rws_wide_rows* kept = &w->wide;
+  if (kept->data == NULL || kept->data != data || kept->n != n || kept->rows != rows || kept->start != done)
     return false;
 
-  rws_writer_progress(w, n);
-  kept->replayed += n;
+  rws_writer_progress(w, n - done);
+  kept->replayed += n - done;
   w->versions |= kept->versions;
   pass_prefix_run(w, kept->unfiltered);
   rws_writer_write(w, kept->bytes, kept->size);
