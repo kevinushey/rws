@@ -485,8 +485,9 @@ package’s ALTREP class. The reader copies them, and each later one as it
 reads it, once it gives something it has read to an unwrap method or to
 a method of a package’s ALTREP class. The reader does the same with the
 keys for linear prediction and mixed radix, except that it converts a
-column of doubles once a block is predicted from it. The writer copies
-those as it goes.
+column of doubles once a block is predicted from it. The writer leaves
+those where they are as well, until it calls such code or predicts a
+block from a column of doubles.
 
 Column contexts keep up to 24 recent columns. Each row counts as four
 bytes against a 48 MiB budget for context IDs. Until the reader folds
