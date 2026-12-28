@@ -2774,9 +2774,11 @@ static RWS_NOINLINE SEXP read_namespace(rws_reader* r)
 
   /* What R's unserialize() calls, and not R_FindNamespace(): this one
      gives the global environment for a namespace that cannot be loaded,
-     with a warning if it knows which variable was being read. */
+     with a warning if it knows which variable was being read. It loads
+     one that is not loaded yet. */
   SEXP variable = PROTECT(Rf_mkString(r->variable != NULL ? r->variable : "<unknown>"));
   SEXP call = PROTECT(Rf_lang3(Rf_install("..getNamespace"), spec, variable));
+  rws_reader_check_ahead(r);
   SEXP x = PROTECT(Rf_eval(call, R_BaseEnv));
   if (TYPEOF(x) != ENVSXP)
     rws_error("rws: cannot find a namespace");
@@ -2790,8 +2792,10 @@ static RWS_NOINLINE SEXP read_package_env(rws_reader* r)
 {
   SEXP name = PROTECT(Rf_ScalarString(read_string(r)));
 
-  /* what R's own unserialization calls to find an attached package */
+  /* what R's own unserialization calls to find an attached package, which
+     attaches one that is not */
   SEXP call = PROTECT(Rf_lang2(Rf_install("findPackageEnv"), name));
+  rws_reader_check_ahead(r);
   SEXP x = PROTECT(Rf_eval(call, R_BaseEnv));
   if (TYPEOF(x) != ENVSXP)
     rws_error("rws: cannot find a package environment");
@@ -3149,8 +3153,12 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid wrapper name");
 
   /* Lookup can load a package. Skip it entirely when reading packed
-     values. Otherwise resolve the method before reading its data. */
+     values. Otherwise resolve the method before reading its data. The
+     digest is compared outside of try_unwrap(), which would take damage
+     for a failure of the wrapper and go on. */
   unwrap_call call = { name, package, R_NilValue, R_NilValue, NULL };
+  if (!r->no_unwrap)
+    rws_reader_check_ahead(r);
   SEXP method = r->no_unwrap ? NULL : try_unwrap(r, find_unwrap, &call);
   call.method = method != NULL ? method : R_NilValue;
   keep(r, call.method);

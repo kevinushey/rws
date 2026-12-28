@@ -1221,11 +1221,13 @@ void rws_reader_check_memory(rws_reader* r)
 
 /*
  * Compare a file with its digest before the reader has read all of it:
- * when what comes next goes to code that does not survive damaged input,
- * and before an error that damage is the likelier cause of. The rest of
- * the file goes into a hash that starts as that of what has been read,
- * and the file is put back where the reader left it. Memory was checked
- * before anything in it was decoded.
+ * before code outside of rws runs because of what the file holds, whether
+ * that is R's own unserialization, which can crash on damaged input, the
+ * loading of a package or an unwrap method, and before an error that
+ * damage is the likelier cause of. The rest of the file goes into a hash
+ * that starts as that of what has been read, and the file is put back
+ * where the reader left it. Memory was checked before anything in it was
+ * decoded.
  */
 void rws_reader_check_ahead(rws_reader* r)
 {
