@@ -239,10 +239,10 @@ bytes and about 28 ms either way.
 
 The history costs a reader at most 4 MiB, twice what it keeps, so that
 blocks that each use all of it do not each have it moved. The writer has
-as much for it, a Zstandard context of its own and the marks. Median peak resident sizes in
-MiB of three fresh R processes that write a file in compact mode, including
-the R session and the object, before and after the writer kept its tables
-and made them larger:
+as much for it, a Zstandard context of its own and the marks. Median peak
+resident sizes in MiB of three fresh R processes that write a file in
+compact mode, including the R session and the object, before and after the
+writer kept its tables and made them larger:
 
 | Object | No write | Before | After |
 | --- | ---: | ---: | ---: |
