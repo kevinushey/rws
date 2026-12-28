@@ -559,11 +559,10 @@ typedef struct rws_column_dictionary {
 
    A reader leaves payloads and keys in the vectors it has made. It
    converts prediction keys and double column and context keys once they
-   are used.
-   It holds each vector in 'lenders' while a history points into it. Some
-   would otherwise be collected early. Nothing else can change such a
-   vector before the reader gives something it has read to other code: see
-   before_handover() in rws-read.c. */
+   are used. It holds each vector in 'lenders' while a history points into
+   it. Some would otherwise be collected early. Nothing else can change
+   such a vector before the reader gives something it has read to other
+   code: see before_handover() in rws-read.c. */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
                      RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
