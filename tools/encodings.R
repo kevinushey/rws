@@ -466,11 +466,6 @@ set.seed(531)
 inputs$minutes <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), n, replace = TRUE))
 inputs$stocks <- datasets::EuStockMarkets
 
-# Numbers that crowd part of their range, and a reading whose steps do.
-set.seed(2502)
-inputs$heights <- as.integer(round(rnorm(n, 1700, 90)))
-inputs$drift <- cumsum(sample(-3:3, n, replace = TRUE, prob = c(1, 2, 6, 20, 6, 2, 1)))
-
 # Cases ---------------------------------------------------------------------
 
 case <- function(
@@ -564,8 +559,6 @@ cases <- list(
   case("patches", "compact", "counts", "RWS_PATCHES"),
   case("dominant values", "compact", "dominant", "RWS_DOMINANT"),
   case("numeric runs", "compact", "runs", "RWS_RLE"),
-  case("bins", "compact", "heights", "RWS_BINS"),
-  case("bins", "compact", "drift", "RWS_BINS"),
   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
   case("linear prediction", "compact", "linear", "RWS_LINEAR"),

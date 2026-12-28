@@ -166,7 +166,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   # the first bit without a use yet, in the shortest bitmap that has it
-  free <- min(setdiff(0:63, feature_bits))
+  free <- min(setdiff(0:62, feature_bits))
   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
   reject(with_bitmap(saved, bits), "unsupported extensions", "rws_unsupported_error")
   for (n in 10:14)

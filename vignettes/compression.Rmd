@@ -132,9 +132,7 @@ identical(rws_unserialize(bytes), reading)
 Balanced mode also samples numeric blocks to decide whether to set
 aside outliers, split a block into smaller ranges or align packed
 values to whole bytes. Compact mode tries more encodings on each
-block, even when the sample suggests little benefit. It can also give
-numbers that crowd part of their range, such as measurements around an
-average, fewer bits than the widest of them takes.
+block, even when the sample suggests little benefit.
 
 ## Fitted models
 

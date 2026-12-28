@@ -1,13 +1,32 @@
-# Bins have to save a quarter of a bit per element
+# Bins of packed codes, coded with tANS
 
-Compact mode can write the codes of a packed block in bins, as
+**Keep the current compact format.** Bins save 5% to 35% of a single
+vector of numbers that crowd part of their range. On 24 workspaces
+they saved 0.52%, more than half of it in three of them, for 0.7% more
+time to save. Tables already predict most such columns from their
+neighbours or code them from their contexts. The cost came to 151 ms
+per MiB saved in one run and 345 in another, either side of the
+scorecard's limit of 250. That does not warrant a codec that every
+later reader has to keep, or the last feature bit but one.
+[The earlier trial](../entropy/README.md) of rANS on the high bits of
+each code ended the same way. What neither tried in a way that tables
+gain from is the residuals of column predictions.
+
+## What was tried
+
+A writer for compact mode, switched by `RWS_BINS`, and its reader, as a
+new block codec on the two packing filters. Nothing of it is in the
+library: this directory keeps the codec, its tests and the patch that
+puts them into `40fd191`.
+
+Compact mode could write the codes of a packed block in bins, as
 [Pcodec](https://arxiv.org/abs/2502.06112) does: each code as one of up
 to 256 ranges, which a tabled asymmetric numeral system codes in four
 interleaved lanes, and its distance from the lowest code of that range
 in whole bits. The codes are the ones that packing plans, so decimals,
 grids, missing integers and up to three special doubles keep their
 meaning, and the block header keeps its packing. The bins can also be
-of the differences between successive codes. `src/rws-bins.c` has the
+of the differences between successive codes. `rws-bins.c` has the
 layout.
 
 The writer looks at 512 codes of every block of at least 4 KiB that has
@@ -27,7 +46,7 @@ about 2 kB less, and about 3 ms.
 
 ## Single vectors
 
-These are the inputs of [the earlier trial](entropy/README.md) of an
+These are the inputs of [the earlier trial](../entropy/README.md) of an
 entropy coder, which coded the high bits of each code with rANS and
 kept the low bits as they were. Bytes are of the whole serialized
 object in compact mode, with `RWS_BINS=0` and with the default. Times
@@ -61,7 +80,7 @@ quicker to read.
 
 ## Workspaces
 
-`tools/compare-builds.R` alternated this writer with that of `40fd191`
+`tools/compare-builds.R` alternated the patched writer with that of `40fd191`
 in one process, five runs per workspace, in compact mode. Of the 29
 workspaces of `tools/workspaces.R`, 24 could be built where this was
 measured: `air_temperature`, `single_cell`, `health_records` and
@@ -77,7 +96,7 @@ reach.
 Bins save 481,677 bytes, 0.52% of the total, for 0.7% more time to save.
 Loads take about as long: bins read more slowly than the blocks they
 replace and faster than the coded columns they replace. Against the
-limits of the [scorecard](codec-scorecard.md) for compact mode, on
+limits of the [scorecard](../codec-scorecard.md) for compact mode, on
 these workspaces and this machine:
 
 | Test | Limit | Bins |
@@ -124,7 +143,8 @@ that was installed.
   A sample of 1,024 came to between 0.4% less and 2.6% more.
 - **Bins in the index of a row dictionary.** No size in
   `tools/encodings.R` or the examples here changed with them, and the
-  index keeps the searches that `tools/matrix-rows.md` settled on.
+  index keeps the searches that [matrix-rows.md](../matrix-rows.md)
+  settled on.
 - **Residuals of the predictors.** Only blocks with a packing plan are
   tried, and differences of their codes. The earlier trial also coded
   the residuals of column predictions, which stay in Zstandard frames.
@@ -137,28 +157,57 @@ that was installed.
 Reading a full block of 65,536 integers in bins took 133 µs in a
 harness, against about 240 µs to write it and 3 to 5 µs to decline it.
 
-## What a reader needs
+## What a reader would need
 
-Feature bit 62, of the 64 that the bitmap holds in 8 bytes: one is
-left. A reader builds a table of at most 4,096 entries of 8 bytes on
-its stack and reads the bins from the work area that every block uses,
-so it keeps no more memory than before. The writer keeps 659 KiB more
-from its first trial on. `tests/suite/test-bins.R` has the rejection
-tests, `tests/fixtures/v1/bins.rws` the format fixture, and the fuzzer's
-mutator rewrites the bytes of a block in bins where they are.
+Feature bit 62, of the 64 that the bitmap holds in 8 bytes: one would
+be left. Codec 7 and that bit are placeholders here, with no promise
+that a later format gives them the same meaning. A reader builds a
+table of at most 4,096 entries of 8 bytes on its stack and reads the
+bins from the work area that every block uses, so it keeps no more
+memory than before. The writer keeps 659 KiB more from its first trial
+on.
+
+With the patch, the R test suite passed under gcc and under clang with
+AddressSanitizer and UndefinedBehaviorSanitizer, apart from tests of
+other packages that failed without it as well, and so did the tests of
+the CMake build. Five tests of other encodings and one case of `test-modes.R` set
+`RWS_BINS=0` in the patch, since bins take less than the encoding
+they are about. A harness
+that corrupted the bins of 6,000 blocks 360,000 times under both
+sanitizers found nothing.
 
 ## Reproduce
 
 Measured with R 4.3.3 on an Intel Xeon virtual machine with Ubuntu
-24.04, gcc 13 and `-O2`, not on the machine of the other notes. Install
-the writer and its base in two libraries, as
-[Compare two builds](../vignettes/development.Rmd) has it, and run
+24.04, gcc 13 and `-O2`, not on the machine of the other notes. Run
+from the repository root. The patch holds a format fixture, which
+`git apply` takes and `patch` does not. Only apply it to the temporary
+copy of the pinned revision. The package build excludes this directory.
 
 ```sh
-Rscript tools/compare-builds.R --modes=compact --runs=5 ../lib-base ../lib-change
+set -eu
+root=$PWD/tools/bins
+scratch=$(mktemp -d)
+mkdir "$scratch/src" "$scratch/lib" "$scratch/lib-base"
+git archive 40fd1918f3fc84d95b0d67e8dd69ca9f87fd22d1 | tar -xf - -C "$scratch/src"
+R CMD INSTALL -l "$scratch/lib-base" "$scratch/src"
+(cd "$scratch/src" && git apply "$root/hooks.patch")
+cp "$root/rws-bins.c" "$scratch/src/src/"
+cp "$root/test-bins.R" "$scratch/src/tests/suite/"
+R CMD INSTALL -l "$scratch/lib" "$scratch/src"
+(cd "$scratch/src/tests" && R_LIBS="$scratch/lib" RWS_TESTS='bins|format-compatibility' Rscript run.R)
+R_LIBS="$scratch/lib" Rscript --vanilla "$root/bench.R"
 ```
 
-The rows of `vignettes/encodings.csv` and the benchmark article were
-not measured again: `tools/encodings.R` has two cases for bins, heights
-around their average and a reading that drifts by small steps, which
-came to 9.2% and 22.8% less here.
+`bench.R` prints the first table, with times if `TIMED` is set, and
+needs `nycflights13`. For the workspaces, from the patched copy:
+
+```sh
+cd "$scratch/src"
+Rscript tools/compare-builds.R --modes=compact --runs=5 "$scratch/lib-base" "$scratch/lib"
+```
+
+`tools/encodings.R` has two cases for bins in the patch, heights around
+their average and a reading that drifts by small steps, which came to
+9.2% and 22.8% less. Neither `vignettes/encodings.csv` nor the
+benchmark article was measured with them.

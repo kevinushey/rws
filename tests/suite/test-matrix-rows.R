@@ -116,8 +116,7 @@ test_that("a matrix no layout writes takes a dictionary of one column as its val
 })
 
 test_that("after a losing layout, values that blocks pack as tightly as an index skip one column", {
-  # 10,001 values in 14 bits: bins take less than the dictionary
-  scope_envvars(compression_switches, RWS_BINS = "0")
+  scope_envvars(compression_switches)
   # About 10,000 distinct values, which blocks pack as decimals into 14
   # bits each. As a vector they take a dictionary, which saves 1% to 4%.
   set.seed(414)

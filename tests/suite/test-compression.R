@@ -1776,7 +1776,7 @@ test_that("a block cannot claim to be larger than a block", {
   empty <- with_digest(c(header, as.raw(c(0x00, 0x00))))
   expect_error(rws_unserialize(empty), "invalid block size")
 
-  for (codec in 8:15) {
+  for (codec in 7:15) {
     unknown <- with_digest(c(header, as.raw(c(0x01, codec, 0x00))))
     expect_error(rws_unserialize(unknown), "unknown compression method")
   }

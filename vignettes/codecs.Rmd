@@ -146,39 +146,6 @@ and the second a base of 9,000. With those two bases we need only
 one bit per value. The split pays off when it saves more than the
 extra headers cost.
 
-### Spend fewer bits where the numbers crowd
-
-**Bins** (`RWS_BINS`) use `value = lowest of its bin + offset`. Packing
-gives every offset as many bits as the widest one takes. Heights in
-millimeters run from about 1,400 to 2,000, which takes ten bits each.
-Most of them lie within a few centimeters of the average, though.
-Divide the range into bins that each hold about as many people.
-
-```
-Bin            Heights        Share   Bits for the offset
-Short          1400 to 1655     25%   8
-Below average  1656 to 1719     25%   6
-Above average  1720 to 1783     25%   6
-Tall           1784 to 2039     25%   8
-```
-
-Naming one of four equally likely bins takes two bits. Half the
-heights then take 2 + 6 bits and half 2 + 8, for an average of nine.
-Narrower bins near the average save more, and a height that turns up
-very often can have a bin of its own with no offset at all. A bin that
-holds more of the values gets a shorter name, down to a fraction of a
-bit. rws names bins with a technique called *asymmetric numeral
-systems*, which like range coding spends `-log2(p)` bits on an outcome
-with probability `p`.
-
-The writer chooses the bins from a sample of the block and stores
-their limits ahead of the names and offsets. It can also put the steps
-between successive values in bins, rather than the values. A slowly
-drifting meter reading takes small steps far more often than large
-ones. The idea comes from
-[Pcodec](https://arxiv.org/abs/2502.06112) (Loncaric, Jeppesen and
-Zinberg 2025).
-
 ### Find the units the data came in
 
 **A grid of products and ratios** (`RWS_GRID`) uses

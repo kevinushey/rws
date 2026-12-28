@@ -800,17 +800,6 @@ a linear predictor can reduce the second column to a run of zeros. The
 writer also checks for slopes shared by nearby rows, even when the
 offset changes between groups.
 
-Packing gives every value of a block the bits that the widest takes.
-Where the values crowd part of their range, as measurements around an
-average do, compact mode can cut the range into bins that each hold
-about as many values. It stores each value as its bin and its distance
-from the lowest value of that bin, and an entropy coder spends fewer
-bits on the bins that hold more. The writer chooses the bins from a
-sample, for the values or for the differences between successive ones.
-Bins take longer to read than packed bits, so the writer keeps them
-only if they save a quarter of a bit per value over every other
-encoding of the block. Feature bit 62 announces them.
-
 When rows with the same key have matching values, compact mode can
 predict a number or string dictionary index from its last occurrence
 under that key. For example, a plane's registration may predict its

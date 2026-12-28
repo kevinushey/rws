@@ -1,0 +1,1699 @@
+diff --git a/cmake/sources.txt b/cmake/sources.txt
+index 4dd9deb..4d559d8 100644
+--- a/cmake/sources.txt
++++ b/cmake/sources.txt
+@@ -1,4 +1,5 @@
+ src/rws-api.c
++src/rws-bins.c
+ src/rws-columns.c
+ src/rws-compat.c
+ src/rws-compress.c
+diff --git a/inst/codecs.csv b/inst/codecs.csv
+index afe9596..0f7921b 100644
+--- a/inst/codecs.csv
++++ b/inst/codecs.csv
+@@ -12,6 +12,7 @@ RWS_PALETTE,Palette,FALSE,FALSE,TRUE
+ RWS_PATCHES,Patches,FALSE,FALSE,TRUE
+ RWS_DOMINANT,Dominant values,FALSE,FALSE,TRUE
+ RWS_RLE,Numeric runs,FALSE,FALSE,TRUE
++RWS_BINS,Bins,FALSE,FALSE,TRUE
+ RWS_LINEAR,Linear prediction,FALSE,FALSE,TRUE
+ RWS_RADIX,Mixed radix,FALSE,FALSE,TRUE
+ RWS_DERIVED,Derived columns,FALSE,TRUE,TRUE
+diff --git a/src/init.c b/src/init.c
+index 218ab42..f69cad1 100644
+--- a/src/init.c
++++ b/src/init.c
+@@ -778,6 +778,9 @@ static SEXP r_rws_compact_trials(SEXP object)
+     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
+     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
+     { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
++    { "bins_bytes", stats.values[RWS_STAT_bins_bytes] },
++    { "bins_blocks", stats.values[RWS_STAT_bins_blocks] },
++    { "bins_skipped", stats.values[RWS_STAT_bins_skipped] },
+     { "fit_effects", stats.values[RWS_STAT_fit_effects] },
+     { "fit_residuals", stats.values[RWS_STAT_fit_residuals] },
+     { "fit_corrections", stats.values[RWS_STAT_fit_corrections] },
+diff --git a/src/rws-compress.c b/src/rws-compress.c
+index d422789..b144f5d 100644
+--- a/src/rws-compress.c
++++ b/src/rws-compress.c
+@@ -36,6 +36,7 @@ typedef struct block_search {
+   rws_packing alternative;
+   bool have_alternative;
+   bool grid_patches;
++  const rws_packing* bins_plan; /* whose codes try_bins() is to take, or NULL */
+ } block_search;
+ 
+ static size_t best_size(const block_search* search)
+@@ -1817,6 +1818,72 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
+   return runs;
+ }
+ 
++/* What bins have to save over the best of a block, in elements to a byte:
++   a quarter of a bit for each element. A reader takes about as long over
++   an element in bins whatever they save. */
++#define BINS_MIN_GAIN 32
++
++/* Whether the block is one that bins are tried on: try_bins() then comes
++   last, and has to be left the codes of a plan. */
++static bool bins_wanted(const block_search* search)
++{
++  return search->writer->policy.try_bins && rws_is_element_width(search->width) && search->n >= RWS_FILTER_MIN_SIZE;
++}
++
++/* Keep 'plan' for try_bins(). The codes of doubles need what the plan left
++   of each in 'wholes', which later trials write over, so they are taken
++   now. Those of integers are made when they are needed. */
++static void plan_bins(block_search* search, const rws_packing* plan, const int64_t* wholes)
++{
++  if (!bins_wanted(search) || plan->bits == 0)
++    return;
++
++  search->bins_plan = plan;
++  if (search->width == 8) {
++    uint32_t* codes = rws_bins_codes(&search->writer->workspace);
++    rws_plan_codes(search->data, search->n, 8, plan, wholes, codes);
++  }
++}
++
++/*
++ * Code the codes of a packing plan in bins rather than pack them: see
++ * rws-bins.c. The bins have to come to less than the packed bits, which is
++ * what the block's header says they stand in for. Returns whether they are
++ * now the block's best.
++ */
++static bool try_bins(block_search* search)
++{
++  rws_writer* w = search->writer;
++  rws_block_workspace* space = &w->workspace;
++  const rws_packing* plan = search->bins_plan;
++  size_t n = search->n;
++  unsigned width = search->width;
++  size_t count = n / width;
++  size_t gain = count / BINS_MIN_GAIN;
++  if (plan == NULL || best_size(search) <= gain)
++    return false;
++
++  size_t packed = rws_packed_size(count, plan->bits);
++  size_t budget = best_size(search) - gain < packed ? best_size(search) - gain : packed;
++  uint32_t highest = plan->bits >= 32 ? UINT32_MAX : (UINT32_C(1) << plan->bits) - 1;
++  if (width == 4)
++    rws_plan_codes(search->data, n, 4, plan, NULL, rws_bins_codes(space));
++  uint8_t* dest = spare_block(space, &search->best);
++  size_t size = rws_encode_bins(space, count, highest, budget, dest);
++  rws_encoding candidate = { dest, size, RWS_CODEC_BINS, width == 4 ? RWS_FILTER_PACK4 : RWS_FILTER_PACK8 };
++  if (size == 0 || block_size(n, &candidate, plan) + gain > best_size(search)) {
++    if (search->stats != NULL)
++      search->stats->values[RWS_STAT_bins_skipped]++;
++    return false;
++  }
++
++  choose_block(search, candidate, plan);
++  search->plan = plan;
++  if (search->trial != NULL)
++    *search->trial = (block_trial) { 0 };
++  return true;
++}
++
+ static void try_alternative_packing(block_search* search)
+ {
+   rws_writer* w = search->writer;
+@@ -1885,6 +1952,11 @@ static void try_alternative_packing(block_search* search)
+     if (trial != NULL)
+       *trial = (block_trial) { 0 };
+   }
++
++  /* The bins of the original plan have room for its outliers. A block
++     that has no plan but this one gets bins of it. */
++  if (search->bins_plan == NULL)
++    plan_bins(search, alternative, space->wholes);
+ }
+ 
+ static void try_local_filters(block_search* search)
+@@ -2352,6 +2424,10 @@ static size_t process_block(
+     .plan = plan
+   };
+   bool runs = try_ordinary_block(&search, eligible, text);
++
++  /* The plan's whole numbers are still where it left them. */
++  if (plan != NULL)
++    plan_bins(&search, plan, space->wholes);
+   if (width == 8)
+     try_alternative_packing(&search);
+ 
+@@ -2380,6 +2456,12 @@ static size_t process_block(
+       consider_filter(&search, dest, size, filter, NULL);
+   }
+ 
++  /* Bins are held against the best of everything above, which a reader
++     decodes faster. A context sample is screened against the blocks
++     without them, as without the trials before them. */
++  size_t before_bins = best_size(&search);
++  try_bins(&search);
++
+   /* Recycled tables come last. What they are tried against is then what
+      the block takes without them, the trials above choose and remember
+      the same with tables or without, and a block takes no more with
+@@ -2448,7 +2530,7 @@ static size_t process_block(
+     rws_sample_savings* savings = w->prediction.sample_savings;
+     if (savings && best_size(&search) == ordinary) {
+       savings->bytes += before_sample - ordinary;
+-      if (ordinary < before_group)
++      if (before_bins < before_group)
+         savings->group_lookup = true;
+     }
+     if (recording)
+diff --git a/src/rws-decompress.c b/src/rws-decompress.c
+index ff2fc5b..707c681 100644
+--- a/src/rws-decompress.c
++++ b/src/rws-decompress.c
+@@ -221,6 +221,13 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
+           for (size_t i = j; i < b->size; i += stride)
+             dest[i] = r->work[at++];
+       }
++    } else if (b->codec == RWS_CODEC_BINS) {
++      /* The codes are read from the work area, which has the slack that
++         reading them takes, and are turned into elements below. */
++      memcpy(r->work, r->raw_cur, b->stored_size);
++      memset(r->work + b->stored_size, 0, RWS_PACK_SLACK);
++      rws_decode_bins(r->work, b->stored_size, b->size / rws_filter_width(b->filter), r->codes);
++      ok = true;
+     } else if (b->codec == RWS_CODEC_PREFIX) {
+       uint32_t length;
+       if (b->stored_size <= sizeof(length))
+@@ -314,6 +321,10 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
+     break;
+   case RWS_FILTER_PACK4:
+   case RWS_FILTER_PACK8:
++    if (b->codec == RWS_CODEC_BINS) {
++      rws_restore_codes(r->codes, b->size, rws_filter_width(b->filter), &b->packing, dest);
++      break;
++    }
+     memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+     rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
+     break;
+diff --git a/src/rws-filter.c b/src/rws-filter.c
+index ba10ff9..51ec6eb 100644
+--- a/src/rws-filter.c
++++ b/src/rws-filter.c
+@@ -1673,22 +1673,32 @@ bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* pack
+   return plan_doubles(data, n / 8, packing, wholes);
+ }
+ 
+-void rws_pack(
++void rws_plan_codes(
+   const void* data,
+   size_t n,
+   unsigned width,
+   const rws_packing* packing,
+   const int64_t* wholes,
+-  uint32_t* codes,
+-  uint8_t* dest
++  uint32_t* codes
+ ) {
+   size_t count = n / width;
+   if (width == 4)
+     integer_codes(data, count, packing, codes);
+   else
+     double_codes(data, count, packing, wholes, codes);
++}
+ 
+-  pack_codes(codes, count, packing->bits, dest);
++void rws_pack(
++  const void* data,
++  size_t n,
++  unsigned width,
++  const rws_packing* packing,
++  const int64_t* wholes,
++  uint32_t* codes,
++  uint8_t* dest
++) {
++  rws_plan_codes(data, n, width, packing, wholes, codes);
++  pack_codes(codes, n / width, packing->bits, dest);
+ }
+ 
+ /*
+@@ -1728,7 +1738,17 @@ void rws_unpack(
+   }
+ 
+   unpack_codes(source, count, bits, codes);
++  rws_restore_codes(codes, n, width, packing, dest);
++}
+ 
++void rws_restore_codes(
++  const uint32_t* restrict codes,
++  size_t n,
++  unsigned width,
++  const rws_packing* packing,
++  uint8_t* restrict dest
++) {
++  size_t count = n / width;
+   if (width == 4)
+     integers_from_codes(codes, count, packing, dest);
+   else
+diff --git a/src/rws-format.c b/src/rws-format.c
+index 8790d7d..ac8bfef 100644
+--- a/src/rws-format.c
++++ b/src/rws-format.c
+@@ -187,6 +187,8 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
+       count = (counters) COUNTERS(shuffled);
+     else if (chosen->codec != RWS_CODEC_STORED)
+       count = (counters) COUNTERS(plain);
++  } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_BINS) {
++    count = (counters) COUNTERS(bins);
+   } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_ZSTD) {
+     count = (counters) COUNTERS(repacked);
+   } else if (info->version == RWS_VERSION_COLUMNS) {
+@@ -227,6 +229,8 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
+     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
+   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
+     version |= RWS_VERSION_FLOAT32_STRIDES;
++  if (best->codec == RWS_CODEC_BINS)
++    version |= RWS_VERSION_BINS;
+   if (best->codec == RWS_CODEC_PREFIX)
+     version = RWS_VERSION_PREFIX;
+   if (best->codec == RWS_CODEC_HEX)
+@@ -382,6 +386,9 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
+   if (info->width == 0)
+     rws_corrupt("unknown block filter");
+ 
++  if (b->codec == RWS_CODEC_BINS && (!(r->block_versions & RWS_VERSION_BINS) || info->layout != PACKED))
++    rws_corrupt("invalid bins block");
++
+   rws_features version = info->version;
+   if (version == RWS_VERSION_COLUMNS)
+     version |= RWS_VERSION_DERIVED;
+@@ -395,6 +402,8 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
+   if (info->layout == PACKED) {
+     read_packing(r, b);
+     b->filtered_size = rws_packed_size(b->size / info->width, b->packing.bits);
++    if (b->codec == RWS_CODEC_BINS && b->packing.bits == 0)
++      rws_corrupt("invalid bins block");
+   }
+ 
+   if (info->layout == SIZED) {
+@@ -417,6 +426,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
+   case RWS_CODEC_HEX:
+   case RWS_CODEC_STRING_PLANES:
+   case RWS_CODEC_PREFIX:
++  case RWS_CODEC_BINS:
+   case RWS_CODEC_ZSTD: {
+     uint64_t stored_size = raw_varint(r);
+     if (stored_size == 0 || stored_size >= b->filtered_size)
+diff --git a/src/rws-format.h b/src/rws-format.h
+index a1d8d2e..167dc3d 100644
+--- a/src/rws-format.h
++++ b/src/rws-format.h
+@@ -81,6 +81,11 @@
+  * command frame as two uint32_t values, then 16 bytes per key. Commands
+  * 0..3 give dashes in bit 0 and uppercase in bit 1. A larger command
+  * copies that value minus three literal bytes from the frame.
++ * RWS_CODEC_BINS stores the codes of a packing filter, in place of the
++ * bits they pack into: each as one of a few ranges of codes, which is
++ * entropy coded, and its place in that range. See rws-bins.c. The stored
++ * size is smaller than that of the packed bits, and an element has at
++ * least one bit.
+  * RWS_CODEC_PREFIX stores a four-byte little-endian prefix length and
+  * a frame using that many bytes from the end of the preceding unfiltered
+  * blocks. These blocks each have at least RWS_PREFIX_MIN_SIZE decoded
+@@ -281,6 +286,8 @@ typedef struct rws_header {
+ #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
+ /* Double columns replayed from earlier columns and named coefficients. */
+ #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
++/* Packed codes in entropy-coded bins. */
++#define RWS_VERSION_BINS RWS_FEATURE(62)
+ 
+ #define RWS_BLOCK_VERSIONS ( \
+   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
+@@ -299,7 +306,8 @@ typedef struct rws_header {
+   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
+   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
+   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
+-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS \
++  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
++  RWS_VERSION_BINS \
+ )
+ 
+ #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
+@@ -320,8 +328,9 @@ typedef struct rws_header {
+  * Block methods
+  * -------------
+  * The low nibble selects a codec. Only STORED and ZSTD can be combined
+- * with ordinary filters. EXTENSION uses the high nibble to number the
+- * filters past the first sixteen.
++ * with ordinary filters, and BINS with the two packing filters alone.
++ * EXTENSION uses the high nibble to number the filters past the first
++ * sixteen.
+  */
+ #define RWS_CODEC_STORED 0
+ #define RWS_CODEC_ZSTD 1
+@@ -330,6 +339,7 @@ typedef struct rws_header {
+ #define RWS_CODEC_RECORDS 4
+ #define RWS_CODEC_STRING_PLANES 5
+ #define RWS_CODEC_HEX 6
++#define RWS_CODEC_BINS 7
+ #define RWS_CODEC_MASK 0x0f
+ 
+ #define RWS_FILTER_NONE 0
+diff --git a/src/rws-internal.h b/src/rws-internal.h
+index 557dd15..5f48de2 100644
+--- a/src/rws-internal.h
++++ b/src/rws-internal.h
+@@ -339,7 +339,10 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
+   X(dominant_bytes) \
+   X(dominant_blocks) \
+   X(rle_bytes) \
+-  X(rle_blocks)
++  X(rle_blocks) \
++  X(bins_bytes) \
++  X(bins_blocks) \
++  X(bins_skipped)
+ 
+ #define RWS_STAT_INDEX(name) RWS_STAT_##name,
+ enum {
+@@ -403,6 +406,24 @@ void rws_unpack(
+   uint8_t* restrict dest
+ );
+ 
++/* The two halves of packing that are not about bits: the code of each of
++   'n' bytes of elements as planned, and the elements of those codes. */
++void rws_plan_codes(
++  const void* data,
++  size_t n,
++  unsigned width,
++  const rws_packing* packing,
++  const int64_t* wholes,
++  uint32_t* codes
++);
++void rws_restore_codes(
++  const uint32_t* restrict codes,
++  size_t n,
++  unsigned width,
++  const rws_packing* packing,
++  uint8_t* restrict dest
++);
++
+ /* ---- wrappers: see rws-wrappers.c ---- */
+ 
+ /* A wrapper is a list of these. */
+@@ -777,6 +798,7 @@ typedef struct rws_compression_policy {
+   bool try_patches;
+   bool try_dominant;
+   bool try_rle;
++  bool try_bins;
+   bool try_grid;
+   bool try_hex;
+   bool try_string_planes;
+@@ -847,6 +869,7 @@ typedef struct rws_block_workspace {
+   int64_t* wholes;  /* for rws_pack_plan() */
+   rws_zstd_encoder* encoder;
+   uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
++  struct rws_bins* bins; /* for rws_encode_bins(), allocated on demand */
+   rws_decimals decimals;
+ } rws_block_workspace;
+ 
+@@ -2289,6 +2312,13 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
+ 
+ 
+ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
++
++/* Packed codes in entropy-coded bins: see rws-bins.c. */
++typedef struct rws_bins rws_bins;
++uint32_t* rws_bins_codes(rws_block_workspace* space);
++size_t rws_encode_bins(rws_block_workspace* space, size_t count, uint32_t highest, size_t budget, uint8_t* dest);
++void rws_decode_bins(const uint8_t* data, size_t bytes, size_t count, uint32_t* codes);
++void rws_free_bins(rws_bins* bins);
+ void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
+ size_t rws_encode_float32(
+   rws_block_workspace* w,
+diff --git a/src/rws-io.c b/src/rws-io.c
+index b5bd810..fcf3d37 100644
+--- a/src/rws-io.c
++++ b/src/rws-io.c
+@@ -830,6 +830,7 @@ static void init_workspace(rws_block_workspace* space)
+ static void free_workspace(rws_block_workspace* space)
+ {
+   free(space->split);
++  rws_free_bins(space->bins);
+   free(space->work);
+   free(space->codes);
+   free(space->wholes);
+diff --git a/src/rws-policy.c b/src/rws-policy.c
+index 474e225..ca3e9b3 100644
+--- a/src/rws-policy.c
++++ b/src/rws-policy.c
+@@ -43,6 +43,8 @@ void rws_set_policy(rws_writer* w, rws_compression mode)
+     w->index_policy.try_patches = w->policy.try_patches;
+     w->index_policy.try_dominant = w->policy.try_dominant;
+     w->index_policy.try_delta = w->policy.try_delta;
++    /* not with the switch at 1 either, which is for balanced mode */
++    w->index_policy.try_bins = false;
+     w->index_policy.plain_frames = RWS_SAMPLE;
+   }
+ }
+@@ -105,6 +107,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
+   policy.try_patches = try_method(mode, "RWS_PATCHES");
+   policy.try_dominant = mode == RWS_COMPACT && enabled("RWS_DOMINANT");
+   policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");
++  policy.try_bins = try_method(mode, "RWS_BINS");
+   policy.try_grid = RWS_EXACT_DIVISION && search_method(mode, "RWS_GRID", RWS_FULL) == RWS_FULL;
+   policy.try_records = search_method(mode, "RWS_RECORDS", RWS_SAMPLE);
+   policy.try_adjacent = mode == RWS_COMPACT && policy.try_records && enabled("RWS_ADJACENT");
+diff --git a/tests/fixtures/v1/bins.rws b/tests/fixtures/v1/bins.rws
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b59e329477e699576c0d2caea73714d4cad4a01
+GIT binary patch
+literal 34840
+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%0DG0}RboQQKsx9bAhSXdF
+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
+z{7}`h8VL`<-{&pGT#9%0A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
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/fixtures/v1/manifest.tsv b/tests/fixtures/v1/manifest.tsv
+index 1d33444..da9ea68 100644
+--- a/tests/fixtures/v1/manifest.tsv
++++ b/tests/fixtures/v1/manifest.tsv
+@@ -59,3 +59,4 @@ string-rows.rws	c0bc9ac	compact	67e8818cd618b9a188a8f0cee48661e7	Character colum
+ qr-lookups.rws	bd3062e	compact	2e331a9d8badf0321e6f8e419b6ab272	Model matrix columns looked up in strings, a factor and logicals, with treatment and other contrasts, a level in the first rows only, and lists with their elements in any order
+ logarithms.rws	c7e4757	compact	b07e222f67ad4a6b4b90deb4915f620c	Logarithms of doubles and integers, and differences of them with every row, a row and seven rows left out, with rows that have none and corrections
+ predictions.rws	d260bd4	compact	10472ec08c2176c13166a16b26380bf7	Linear predictions from earlier integer, double, string and factor columns on selected rows
++bins.rws	092eea8	compact	4d4407b40315a1c89f6df13a42d88973	Codes in bins and differences of codes in bins, of integers with missing ones and of decimals with three special doubles, in blocks that leave one, two and three lanes short
+diff --git a/tests/fixtures/values.R b/tests/fixtures/values.R
+index e0adfd0..e8dfac2 100644
+--- a/tests/fixtures/values.R
++++ b/tests/fixtures/values.R
+@@ -815,6 +815,24 @@ fixture_dominant <- function() {
+   list(integers, doubles)
+ }
+ 
++# Numbers that crowd part of their range, which compact mode codes in bins:
++# integers around a mean with missing ones among them, hundredths around
++# another with three special doubles, and walks of integers and of
++# hundredths that take small steps but for one in ten, whose differences
++# are coded. None is a whole number of fours long.
++fixture_bins <- function() {
++  n <- 8195L
++  keys <- fixture_keys(2L * n)
++  first <- keys[seq_len(n)]
++  second <- keys[n + seq_len(n)]
++  crowd <- function(a, b, c) a %% 1024L + b %% 1024L + c %% 1024L
++  integers <- replace(crowd(first, second, rev(first)), seq(11L, n, 997L), NA_integer_)
++  doubles <- crowd(rev(second), first %/% 97L, second %/% 89L) / 100
++  doubles[c(5L, 600L, 7000L)] <- c(fixture_negative_zero, NA_real_, fixture_nan)
++  step <- function(k) ifelse(k %% 10L == 0L, k %/% 3L - 17000L, k %% 17L - 8L)
++  list(integers, doubles, cumsum(step(first))[-1L], cumsum(step(second))[-(1:2)] / 100)
++}
++
+ fixture_runs <- function() {
+   keys <- fixture_keys(128L)
+   values <- c(0, fixture_negative_zero, fixture_nan, NA_real_, keys * pi)
+diff --git a/tests/fuzz/mutator-test.c b/tests/fuzz/mutator-test.c
+index b2f3b54..d2635c8 100644
+--- a/tests/fuzz/mutator-test.c
++++ b/tests/fuzz/mutator-test.c
+@@ -104,7 +104,8 @@ enum { OUTSIDE = -1, LEAF = -1, SHORTEST = 0 };
+  * own. What the block itself would decode to is 'decoded', which nothing
+  * here decodes it to. Packed elements and a delta filter's bytes end with
+  * no frames, so a frame at the end of those is not one to rewrite; packed
+- * elements are stored without a byte count, in 'head' bytes in all.
++ * elements are stored without a byte count, in 'head' bytes in all, and
++ * their codes in bins with one.
+  */
+ typedef struct spec {
+   uint8_t method;
+@@ -180,6 +181,9 @@ static const spec specs[] = {
+      and what a delta filter stored, which does too. */
+   { METHOD(RWS_FILTER_PACK4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 4096 / 4 * PACKED_BITS / 8, 1, 4096 },
+   { METHOD(RWS_FILTER_DELTA4, RWS_CODEC_STORED), 512, OUTSIDE, LEAF, 0, 40, 1, 4096 },
++  /* The codes of as many elements in bins, in fewer bytes than they pack
++     into, which end like a frame as well. */
++  { METHOD(RWS_FILTER_PACK4, RWS_CODEC_BINS), 512, OUTSIDE, LEAF, 0, 300, 1, 4096 },
+ };
+ 
+ enum { BLOCKS = sizeof(specs) / sizeof(specs[0]) };
+@@ -213,6 +217,11 @@ static bool is_packed(int b)
+   return specs[b].method >> 4 == RWS_FILTER_PACK4;
+ }
+ 
++static bool is_binned(int b)
++{
++  return is_packed(b) && (specs[b].method & RWS_CODEC_MASK) == RWS_CODEC_BINS;
++}
++
+ /* Whether the block's bytes are all mutated where they are. */
+ static bool has_no_frames(int b)
+ {
+@@ -289,9 +298,9 @@ static size_t write_leaf(uint8_t* out, int b)
+     if (is_packed(b)) {
+       out[n++] = PACKED_BITS;
+       n += put_varint(out + n, 0);
+-    } else {
+-      n += put_varint(out + n, m);
+     }
++    if (!is_packed(b) || is_binned(b))
++      n += put_varint(out + n, m);
+     memcpy(out + n, encoded, m);
+     return n + m;
+   }
+@@ -441,8 +450,11 @@ static size_t decode_block(
+     if (size != s->decoded || *method != s->method || out[pos] != PACKED_BITS || out[pos + 1] != 0)
+       return 0;
+ 
+-    *own = out + pos + 2;
+-    return pos + 2 + s->head;
++    pos += 2;
++    if (is_binned(b) && get_varint(out, &pos) != s->head)
++      return 0;
++    *own = out + pos;
++    return pos + s->head;
+   }
+ 
+   if (s->head != 0) {
+diff --git a/tests/fuzz/mutator.c b/tests/fuzz/mutator.c
+index 0f6a946..f473b4a 100644
+--- a/tests/fuzz/mutator.c
++++ b/tests/fuzz/mutator.c
+@@ -220,6 +220,10 @@ static bool parse_block(const uint8_t* data, size_t size, size_t pos, block* b)
+     if (b->layout == ZSTD_ONLY)
+       return false;
+     break;
++  case RWS_CODEC_BINS:
++    if (b->layout != PACKED)
++      return false;
++    /* fall through */
+   case RWS_CODEC_ZSTD:
+   case RWS_CODEC_RECORDS:
+   case RWS_CODEC_HEX:
+@@ -292,7 +296,9 @@ static bool holds_blocks(const uint8_t* data, const block* b, size_t* first)
+ 
+ /* Whether rewrite_block() has a way to rewrite the block, which is not
+    one that holds others. No reader takes a compressed block of a sized
+-   filter, and elements packed in no bits store nothing to mutate. */
++   filter, and elements packed in no bits store nothing to mutate. Bins
++   are bytes of their own, as rws_decode_bins() in src/rws-bins.c reads
++   them. */
+ static bool can_rewrite(const block* b)
+ {
+   switch (b->codec) {
+@@ -303,6 +309,7 @@ static bool can_rewrite(const block* b)
+   case RWS_CODEC_HEX:
+   case RWS_CODEC_STRING_PLANES:
+   case RWS_CODEC_PREFIX:
++  case RWS_CODEC_BINS:
+     return true;
+   default:
+     return false;
+@@ -580,8 +587,8 @@ static size_t rewrite_whole(const uint8_t* data, const block* b, uint64_t* rando
+ }
+ 
+ /*
+- * What a filter stored, or a hex or string-planes codec: if it ends with
+- * frames, mutate what they decode to and put one frame in their place.
++ * What a filter stored, or a hex, string-planes or bins codec: if it ends
++ * with frames, mutate what they decode to and put one frame in their place.
+  * One time in four, and whenever there are no frames, mutate the bytes
+  * that are not compressed instead. Neither changes a length that the
+  * block's own header gives.
+@@ -594,7 +601,8 @@ static size_t rewrite_stored(const uint8_t* data, const block* b, uint64_t* rand
+   size_t n = 0;
+   bool framed = stores_frames(b) && find_frames(stored, length, &at, &n);
+ 
+-  size_t plain = framed ? at : b->codec == RWS_CODEC_STORED ? length : 0;
++  bool whole = b->codec == RWS_CODEC_STORED || b->codec == RWS_CODEC_BINS;
++  size_t plain = framed ? at : whole ? length : 0;
+   if (plain != 0 && (!framed || next_random(random) % 4 == 0)) {
+     size_t h = b->data - b->start;
+     memcpy(rewritten, data + b->start, h + length);
+diff --git a/tests/suite/helper.R b/tests/suite/helper.R
+index 9ce0c8a..21400a2 100644
+--- a/tests/suite/helper.R
++++ b/tests/suite/helper.R
+@@ -464,7 +464,7 @@ feature_bits <- c(
+   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
+   column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, products = 53L, digits = 54L, dates = 55L,
+   missing_terms = 56L, fit_corrections = 57L, string_rows = 58L, qr_lookups = 59L, logarithms = 60L,
+-  predictions = 61L
++  predictions = 61L, bins = 62L
+ )
+ 
+ # The bitmap follows the magic, content, version and bitmap length.
+diff --git a/tests/suite/test-compression.R b/tests/suite/test-compression.R
+index de021ac..21748b3 100644
+--- a/tests/suite/test-compression.R
++++ b/tests/suite/test-compression.R
+@@ -1776,7 +1776,7 @@ test_that("a block cannot claim to be larger than a block", {
+   empty <- with_digest(c(header, as.raw(c(0x00, 0x00))))
+   expect_error(rws_unserialize(empty), "invalid block size")
+ 
+-  for (codec in 7:15) {
++  for (codec in 8:15) {
+     unknown <- with_digest(c(header, as.raw(c(0x01, codec, 0x00))))
+     expect_error(rws_unserialize(unknown), "unknown compression method")
+   }
+diff --git a/tests/suite/test-contexts.R b/tests/suite/test-contexts.R
+index 91ff8e0..2f09ee0 100644
+--- a/tests/suite/test-contexts.R
++++ b/tests/suite/test-contexts.R
+@@ -77,7 +77,8 @@ test_that("only columns of a table of enough rows are coded", {
+ })
+ 
+ test_that("a long numeric column is coded with up to three quarters as many values as rows", {
+-  scope_envvars(compression_switches)
++  # bins take less than the coded integers
++  scope_envvars(compression_switches, RWS_BINS = "0")
+   set.seed(651)
+   rows <- 16384L
+   stop <- sample.int(2000L, rows, TRUE)
+diff --git a/tests/suite/test-decimal-prediction.R b/tests/suite/test-decimal-prediction.R
+index cd8a47b..b60fef0 100644
+--- a/tests/suite/test-decimal-prediction.R
++++ b/tests/suite/test-decimal-prediction.R
+@@ -1,5 +1,6 @@
+ test_that("adjacent prices use their differences in cents", {
+-  scope_envvars(compression_switches)
++  # Without the differences, bins of them take less in compact mode.
++  scope_envvars(compression_switches, RWS_BINS = "0")
+   if (!packs_decimals())
+     return()
+   set.seed(549)
+diff --git a/tests/suite/test-dominant.R b/tests/suite/test-dominant.R
+index a014f28..67146c7 100644
+--- a/tests/suite/test-dominant.R
++++ b/tests/suite/test-dominant.R
+@@ -1,5 +1,6 @@
+ test_that("compact separates scattered exceptions beyond the patch limit", {
+-  scope_envvars(compression_switches)
++  # Without a dominant value, bins take less than the integers do with one.
++  scope_envvars(compression_switches, RWS_BINS = "0")
+   set.seed(503)
+   x <- rep(pi, 32768L)
+   x[sample.int(length(x), 1800L)] <- rnorm(1800L)
+diff --git a/tests/suite/test-format-compatibility.R b/tests/suite/test-format-compatibility.R
+index 85d1dce..e637c1f 100644
+--- a/tests/suite/test-format-compatibility.R
++++ b/tests/suite/test-format-compatibility.R
+@@ -45,7 +45,7 @@ test_that("version 1 fixtures match their manifest and cover all features", {
+ # method. The header alone cannot tell us which of a family's methods we
+ # decoded.
+ test_that("version 1 fixtures cover every block codec, filter and payload method", {
+-  methods <- predictions <- columns <- float32 <- integer()
++  methods <- predictions <- columns <- float32 <- bins <- integer()
+   for (file in list.files(fixture_dir, pattern = "[.]rws$", full.names = TRUE)) {
+     bytes <- readBin(file, "raw", file.size(file))
+     if (!has_feature(bytes, "blocks"))
+@@ -57,8 +57,10 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
+     predictions <- c(predictions, payload_methods("predict"))
+     columns <- c(columns, payload_methods("column"))
+     float32 <- c(float32, payload_methods("float32"))
++    binned <- blocks$filter == "pack" & blocks$method %% 16L == 7L
++    bins <- c(bins, as.integer(bytes[blocks$payload[binned]]))
+   }
+-  expect_setequal(methods %% 16L, 0:6)  # Codecs, including the extended filter escape
++  expect_setequal(methods %% 16L, 0:7)  # Codecs, including the extended filter escape
+   expect_setequal(methods %/% 16L, 0:15)
+   expect_setequal(methods[methods %% 16L == 2L], c(0x02L, 0x12L, 0x22L, 0x32L, 0x42L))
+   expect_setequal(predictions, 0:6) # Predictors, ordered differences and decimal prediction
+@@ -66,6 +68,15 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
+   expect_setequal(columns %% 16L, 0:13)  # Column transforms 0..3 and derived columns 4..13
+   expect_setequal(columns %/% 16L, 0:3)
+   expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
++  expect_setequal(bins, 0:1)        # Codes and their differences
++  expect_true(all(c(0x37L, 0x47L) %in% methods)) # Bins of integers and of doubles
++})
++
++test_that("bins retain every bit at both widths", {
++  expect_true(has_feature(fixture_header(fixture_path("bins")), "bins"))
++  expected <- lapply(fixture_bins(), writeBin, raw())
++  for (out in read_fixture("bins"))
++    expect_identical(lapply(out, writeBin, raw()), expected)
+ })
+ 
+ test_that("numeric runs retain every bit at both widths", {
+diff --git a/tests/suite/test-header.R b/tests/suite/test-header.R
+index 66f2d70..e68e6b3 100644
+--- a/tests/suite/test-header.R
++++ b/tests/suite/test-header.R
+@@ -166,7 +166,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
+     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
+   }
+   # the first bit without a use yet, in the shortest bitmap that has it
+-  free <- min(setdiff(0:62, feature_bits))
++  free <- min(setdiff(0:63, feature_bits))
+   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
+   reject(with_bitmap(saved, bits), "unsupported extensions", "rws_unsupported_error")
+   for (n in 10:14)
+diff --git a/tests/suite/test-info.R b/tests/suite/test-info.R
+index 938a05a..551e2b2 100644
+--- a/tests/suite/test-info.R
++++ b/tests/suite/test-info.R
+@@ -84,7 +84,7 @@ test_that("rws_info() describes a file that this build cannot read like any othe
+   }
+ 
+   # the first bit without a use yet, in the shortest bitmap that has it
+-  free <- min(setdiff(0:62, feature_bits))
++  free <- min(setdiff(0:63, feature_bits))
+   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
+   writeBin(with_bitmap(saved, bits), file)
+   expect_identical(rws_info(file), expected)
+diff --git a/tests/suite/test-matrix-rows.R b/tests/suite/test-matrix-rows.R
+index 7aa8b23..dc27350 100644
+--- a/tests/suite/test-matrix-rows.R
++++ b/tests/suite/test-matrix-rows.R
+@@ -116,7 +116,8 @@ test_that("a matrix no layout writes takes a dictionary of one column as its val
+ })
+ 
+ test_that("after a losing layout, values that blocks pack as tightly as an index skip one column", {
+-  scope_envvars(compression_switches)
++  # 10,001 values in 14 bits: bins take less than the dictionary
++  scope_envvars(compression_switches, RWS_BINS = "0")
+   # About 10,000 distinct values, which blocks pack as decimals into 14
+   # bits each. As a vector they take a dictionary, which saves 1% to 4%.
+   set.seed(414)
+diff --git a/tests/suite/test-measured-literals.R b/tests/suite/test-measured-literals.R
+index c5700bf..5f25cff 100644
+--- a/tests/suite/test-measured-literals.R
++++ b/tests/suite/test-measured-literals.R
+@@ -139,7 +139,8 @@ test_that("measured blocks do to the text around them what blocks made again do"
+ })
+ 
+ test_that("measured blocks keep their predictors, constants and features", {
+-  scope_envvars(compression_switches)
++  # In bins the first two columns take little enough to be measured in full.
++  scope_envvars(compression_switches, RWS_BINS = "0")
+   set.seed(2)
+   n <- 100000L
+   a <- round(rnorm(n), 2)
+diff --git a/tests/suite/test-modes.R b/tests/suite/test-modes.R
+index cc809c9..1a8bbaf 100644
+--- a/tests/suite/test-modes.R
++++ b/tests/suite/test-modes.R
+@@ -410,7 +410,8 @@ test_that("compact enables every size optimization by default", {
+     RWS_CONTEXT_STEPS = data.frame(start = 1.7e9 + cumsum(60 * (key %% 7L)), end = 1.7e9 + cumsum(60 * (key %% 7L)) + key %% 300L),
+     RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
+     RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
+-    RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
++    RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2),
++    RWS_BINS = as.integer(round(rnorm(65536L, 1000, 150)))
+   )
+   expect_setequal(names(cases), compression_switches)
+   if (!packs_decimals())
+@@ -430,6 +431,9 @@ test_that("compact enables every size optimization by default", {
+   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
+   # and these strings are written as the numbers in them
+   digits <- c("RWS_LARGE_DICTIONARIES", "RWS_STRING_DELTAS", "RWS_STRING_PLANES")
++  # Bins take less than these minutes do unaligned, and too little less
++  # than they do aligned to be taken in place of that.
++  binned <- "RWS_ALIGN"
+   for (option in names(cases)) {
+     if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
+       next
+@@ -437,11 +441,13 @@ test_that("compact enables every size optimization by default", {
+       Sys.setenv(RWS_MATRIX_ROWS = 0)
+     if (option %in% digits)
+       Sys.setenv(RWS_DIGITS = 0)
++    if (option %in% binned)
++      Sys.setenv(RWS_BINS = 0)
+     x <- cases[[option]]
+     bytes <- rws_serialize(x, "compact")
+     set_compression_switches("0", option)
+     without <- rws_serialize(x, "compact")
+-    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS"))
++    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS", "RWS_BINS"))
+     expect_lt(length(bytes), length(without))
+     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+   }
+diff --git a/tools/diagnostics.md b/tools/diagnostics.md
+index 2ffd1b1..f9ee98c 100644
+--- a/tools/diagnostics.md
++++ b/tools/diagnostics.md
+@@ -20,8 +20,9 @@ Balanced mode tries [derived columns](columns.md),
+ [row maps](row-maps.md) and [matrix selections](matrix-selections.md).
+ Set `RWS_DERIVED=0`, `RWS_ROW_MAPS=0` and `RWS_MATRIX_SELECTIONS=0` to
+ exclude them, and `RWS_PRODUCTS=1` to try
+-[matrix products](matrix-products.md) or `RWS_PREDICTIONS=1` to try
+-[replayed predictions](prediction-replay.md) as compact mode does. Set
++[matrix products](matrix-products.md), `RWS_PREDICTIONS=1` to try
++[replayed predictions](prediction-replay.md) or `RWS_BINS=1` to try
++[bins](bins.md) as compact mode does. Set
+ `RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_FIT=0`, `RWS_GLM=0`,
+ `RWS_TIMESTAMPS=0` and `RWS_DIGITS=0` to exclude
+ [float32 values](float32.md), [QR replay](qr-replay.md) with its
+diff --git a/tools/encoding-snapshot.R b/tools/encoding-snapshot.R
+index ea61a71..1810265 100644
+--- a/tools/encoding-snapshot.R
++++ b/tools/encoding-snapshot.R
+@@ -38,6 +38,8 @@ labels <- c(
+   counts = "0 to 15 with 400 large outliers",
+   dominant = "95% zeros with scattered random doubles",
+   runs = "10,000 measurements repeated 5 to 20 times each",
++  heights = "heights in millimeters around their average",
++  drift = "a reading that drifts by small steps",
+   masked = "10 double vectors sharing NAs",
+   masked_logical = "10 logical vectors sharing NAs",
+   linear = "width close to length",
+diff --git a/tools/encodings.R b/tools/encodings.R
+index 0edfe47..f1b1413 100644
+--- a/tools/encodings.R
++++ b/tools/encodings.R
+@@ -466,6 +466,11 @@ set.seed(531)
+ inputs$minutes <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), n, replace = TRUE))
+ inputs$stocks <- datasets::EuStockMarkets
+ 
++# Numbers that crowd part of their range, and a reading whose steps do.
++set.seed(2502)
++inputs$heights <- as.integer(round(rnorm(n, 1700, 90)))
++inputs$drift <- cumsum(sample(-3:3, n, replace = TRUE, prob = c(1, 2, 6, 20, 6, 2, 1)))
++
+ # Cases ---------------------------------------------------------------------
+ 
+ case <- function(
+@@ -559,6 +564,8 @@ cases <- list(
+   case("patches", "compact", "counts", "RWS_PATCHES"),
+   case("dominant values", "compact", "dominant", "RWS_DOMINANT"),
+   case("numeric runs", "compact", "runs", "RWS_RLE"),
++  case("bins", "compact", "heights", "RWS_BINS"),
++  case("bins", "compact", "drift", "RWS_BINS"),
+   case("missing masks", "compact", "masked", "RWS_MISSING_MASKS"),
+   case("missing masks", "compact", "masked_logical", "RWS_MISSING_MASKS"),
+   case("linear prediction", "compact", "linear", "RWS_LINEAR"),
+diff --git a/tools/write-format-fixtures.R b/tools/write-format-fixtures.R
+index b198983..70649f4 100644
+--- a/tools/write-format-fixtures.R
++++ b/tools/write-format-fixtures.R
+@@ -99,6 +99,7 @@ rws_write(fixture_records(), path("records"), "balanced")
+ rws_write(fixture_adjacent(), path("adjacent"), "compact")
+ rws_write(fixture_dominant(), path("dominant"), "compact")
+ rws_write(fixture_runs(), path("runs"), "compact")
++rws_write(fixture_bins(), path("bins"), "compact")
+ rws_write(fixture_changes(), path("changes"), "balanced")
+ rws_write(fixture_row_maps(), path("row-maps"), "compact")
+ rws_write(fixture_row_pins(), path("row-pins"), "compact")
+diff --git a/vignettes/codecs.Rmd b/vignettes/codecs.Rmd
+index 80fa448..12c3cee 100644
+--- a/vignettes/codecs.Rmd
++++ b/vignettes/codecs.Rmd
+@@ -146,6 +146,39 @@ and the second a base of 9,000. With those two bases we need only
+ one bit per value. The split pays off when it saves more than the
+ extra headers cost.
+ 
++### Spend fewer bits where the numbers crowd
++
++**Bins** (`RWS_BINS`) use `value = lowest of its bin + offset`. Packing
++gives every offset as many bits as the widest one takes. Heights in
++millimeters run from about 1,400 to 2,000, which takes ten bits each.
++Most of them lie within a few centimeters of the average, though.
++Divide the range into bins that each hold about as many people.
++
++```
++Bin            Heights        Share   Bits for the offset
++Short          1400 to 1655     25%   8
++Below average  1656 to 1719     25%   6
++Above average  1720 to 1783     25%   6
++Tall           1784 to 2039     25%   8
++```
++
++Naming one of four equally likely bins takes two bits. Half the
++heights then take 2 + 6 bits and half 2 + 8, for an average of nine.
++Narrower bins near the average save more, and a height that turns up
++very often can have a bin of its own with no offset at all. A bin that
++holds more of the values gets a shorter name, down to a fraction of a
++bit. rws names bins with a technique called *asymmetric numeral
++systems*, which like range coding spends `-log2(p)` bits on an outcome
++with probability `p`.
++
++The writer chooses the bins from a sample of the block and stores
++their limits ahead of the names and offsets. It can also put the steps
++between successive values in bins, rather than the values. A slowly
++drifting meter reading takes small steps far more often than large
++ones. The idea comes from
++[Pcodec](https://arxiv.org/abs/2502.06112) (Loncaric, Jeppesen and
++Zinberg 2025).
++
+ ### Find the units the data came in
+ 
+ **A grid of products and ratios** (`RWS_GRID`) uses
+diff --git a/vignettes/compression.Rmd b/vignettes/compression.Rmd
+index bec63a5..4ce12df 100644
+--- a/vignettes/compression.Rmd
++++ b/vignettes/compression.Rmd
+@@ -132,7 +132,9 @@ identical(rws_unserialize(bytes), reading)
+ Balanced mode also samples numeric blocks to decide whether to set
+ aside outliers, split a block into smaller ranges or align packed
+ values to whole bytes. Compact mode tries more encodings on each
+-block, even when the sample suggests little benefit.
++block, even when the sample suggests little benefit. It can also give
++numbers that crowd part of their range, such as measurements around an
++average, fewer bits than the widest of them takes.
+ 
+ ## Fitted models
+ 
+diff --git a/vignettes/encodings.Rmd b/vignettes/encodings.Rmd
+index 7376bd1..f6aa129 100644
+--- a/vignettes/encodings.Rmd
++++ b/vignettes/encodings.Rmd
+@@ -80,6 +80,7 @@ never switches to full hashes. The last column gives the header bits set by each
+ | Patches | — | opt-in | yes | `RWS_PATCHES` | 16 |
+ | Dominant values | — | — | sampled | `RWS_DOMINANT` | 46 |
+ | Numeric runs | — | — | sampled | `RWS_RLE` | 48 |
++| Bins | — | opt-in | sampled | `RWS_BINS` | 62 |
+ | **Columns** | | | | | |
+ | Linear prediction | — | opt-in | yes | `RWS_LINEAR` | 24 |
+ | Mixed radix | — | opt-in | yes | `RWS_RADIX` | 24 |
+@@ -367,6 +368,29 @@ Runs start over at each block boundary. Both streams and their headers
+ have to beat the other encodings, including unshuffled Zstandard.
+ Set `RWS_RLE=0` to skip the trial.
+ 
++**Bins** code the numbers that a block packs, or the differences
++between successive ones, where they crowd part of their range.
++Compact mode samples 512 of them in every block that can be packed.
++If the sample suggests a saving, the writer sorts 4,096 of them,
++divides them into up to 127 ranges of about as many each, and joins
++neighbouring ranges wherever one bin costs fewer bits than two. A
++block has at most 256 bins. Each number is stored as its bin, coded
++with a tabled asymmetric numeral system in four interleaved streams,
++and its distance from the lowest number of the bin in whole bits.
++Differences are sampled only if adjacent numbers are closer to each
++other than numbers half a block apart.
++
++Bins come last, and have to save a quarter of a bit per element over
++the best of the other encodings. A reader spends about as long on an
++element in bins whatever they save, and a block that Zstandard reads
++as one long run decodes far faster. Counts below 256 seldom qualify,
++since Zstandard codes the one byte that holds them about as well.
++Measurements, prices and counts with a long tail often do, and so do
++values over a range that is no power of two
++([bins.md](https://github.com/kevinushey/rws/blob/main/tools/bins.md)).
++Set `RWS_BINS=0` to skip the trial, or `RWS_BINS=1` to try it in
++balanced mode.
++
+ ### Columns
+ 
+ The column encodings use earlier vectors with the same number of rows,
+@@ -749,6 +773,7 @@ which we haven't found a paper to cite.
+ | Per-element scales | Pseudodecimal encoding in BtrBlocks (Kuschewski et al. 2023) |
+ | Dominant values | Frequency encoding in BtrBlocks (Kuschewski et al. 2023) |
+ | Numeric runs | Cascaded run-length encoding in BtrBlocks (Kuschewski et al. 2023) |
++| Bins | Binning and the delta encodings of Pcodec (Loncaric et al. 2025); tabled asymmetric numeral systems (Duda 2013), with the state table of Zstandard's FSE (Collet and Kucherawy 2021) |
+ | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
+ | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
+ | Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |
+@@ -840,6 +865,9 @@ encodings themselves:
+ - Dongarra, J. J., Moler, C. B., Bunch, J. R. and Stewart, G. W. (1979).
+   *LINPACK users' guide*. Society for Industrial and Applied Mathematics.
+   <https://doi.org/10.1137/1.9781611971811>
++- Duda, J. (2013). Asymmetric numeral systems: Entropy coding combining
++  speed of Huffman coding with compression rate of arithmetic coding.
++  <https://arxiv.org/abs/1311.2540>
+ - Fenwick, P. M. (1994). A new data structure for cumulative frequency
+   tables. *Software: Practice and Experience* 24(3), 327–336.
+   <https://doi.org/10.1002/spe.4380240306>
+diff --git a/vignettes/implementation.Rmd b/vignettes/implementation.Rmd
+index 845596b..28d77d5 100644
+--- a/vignettes/implementation.Rmd
++++ b/vignettes/implementation.Rmd
+@@ -800,6 +800,17 @@ a linear predictor can reduce the second column to a run of zeros. The
+ writer also checks for slopes shared by nearby rows, even when the
+ offset changes between groups.
+ 
++Packing gives every value of a block the bits that the widest takes.
++Where the values crowd part of their range, as measurements around an
++average do, compact mode can cut the range into bins that each hold
++about as many values. It stores each value as its bin and its distance
++from the lowest value of that bin, and an entropy coder spends fewer
++bits on the bins that hold more. The writer chooses the bins from a
++sample, for the values or for the differences between successive ones.
++Bins take longer to read than packed bits, so the writer keeps them
++only if they save a quarter of a bit per value over every other
++encoding of the block. Feature bit 62 announces them.
++
+ When rows with the same key have matching values, compact mode can
+ predict a number or string dictionary index from its last occurrence
+ under that key. For example, a plane's registration may predict its

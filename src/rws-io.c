@@ -830,7 +830,6 @@ static void init_workspace(rws_block_workspace* space)
 static void free_workspace(rws_block_workspace* space)
 {
   free(space->split);
-  rws_free_bins(space->bins);
   free(space->work);
   free(space->codes);
   free(space->wholes);

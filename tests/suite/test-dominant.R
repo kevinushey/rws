@@ -1,6 +1,5 @@
 test_that("compact separates scattered exceptions beyond the patch limit", {
-  # Without a dominant value, bins take less than the integers do with one.
-  scope_envvars(compression_switches, RWS_BINS = "0")
+  scope_envvars(compression_switches)
   set.seed(503)
   x <- rep(pi, 32768L)
   x[sample.int(length(x), 1800L)] <- rnorm(1800L)

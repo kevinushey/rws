@@ -464,7 +464,7 @@ feature_bits <- c(
   contexts = 43L, large_contexts = 44L, context_steps = 45L, dominant = 46L, changes = 47L, rle = 48L,
   column_order = 49L, timestamps = 50L, fit = 51L, glm = 52L, products = 53L, digits = 54L, dates = 55L,
   missing_terms = 56L, fit_corrections = 57L, string_rows = 58L, qr_lookups = 59L, logarithms = 60L,
-  predictions = 61L, bins = 62L
+  predictions = 61L
 )
 
 # The bitmap follows the magic, content, version and bitmap length.

@@ -410,8 +410,7 @@ test_that("compact enables every size optimization by default", {
     RWS_CONTEXT_STEPS = data.frame(start = 1.7e9 + cumsum(60 * (key %% 7L)), end = 1.7e9 + cumsum(60 * (key %% 7L)) + key %% 300L),
     RWS_RECORDS = lapply(1:2000, function(i) list(i, sample.int(100L, 5))),
     RWS_STRING_PLANES = sprintf("id-%07d", 1:20000),
-    RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2),
-    RWS_BINS = as.integer(round(rnorm(65536L, 1000, 150)))
+    RWS_TEXT_PREFIX = strrep(paste(sample(letters, 2^18, TRUE), collapse = ""), 2)
   )
   expect_setequal(names(cases), compression_switches)
   if (!packs_decimals())
@@ -431,9 +430,6 @@ test_that("compact enables every size optimization by default", {
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
   # and these strings are written as the numbers in them
   digits <- c("RWS_LARGE_DICTIONARIES", "RWS_STRING_DELTAS", "RWS_STRING_PLANES")
-  # Bins take less than these minutes do unaligned, and too little less
-  # than they do aligned to be taken in place of that.
-  binned <- "RWS_ALIGN"
   for (option in names(cases)) {
     if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
       next
@@ -441,13 +437,11 @@ test_that("compact enables every size optimization by default", {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
     if (option %in% digits)
       Sys.setenv(RWS_DIGITS = 0)
-    if (option %in% binned)
-      Sys.setenv(RWS_BINS = 0)
     x <- cases[[option]]
     bytes <- rws_serialize(x, "compact")
     set_compression_switches("0", option)
     without <- rws_serialize(x, "compact")
-    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS", "RWS_BINS"))
+    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS"))
     expect_lt(length(bytes), length(without))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   }

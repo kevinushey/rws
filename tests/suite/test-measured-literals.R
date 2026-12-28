@@ -139,8 +139,7 @@ test_that("measured blocks do to the text around them what blocks made again do"
 })
 
 test_that("measured blocks keep their predictors, constants and features", {
-  # In bins the first two columns take little enough to be measured in full.
-  scope_envvars(compression_switches, RWS_BINS = "0")
+  scope_envvars(compression_switches)
   set.seed(2)
   n <- 100000L
   a <- round(rnorm(n), 2)

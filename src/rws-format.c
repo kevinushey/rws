@@ -187,8 +187,6 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
       count = (counters) COUNTERS(shuffled);
     else if (chosen->codec != RWS_CODEC_STORED)
       count = (counters) COUNTERS(plain);
-  } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_BINS) {
-    count = (counters) COUNTERS(bins);
   } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_ZSTD) {
     count = (counters) COUNTERS(repacked);
   } else if (info->version == RWS_VERSION_COLUMNS) {
@@ -229,8 +227,6 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
     version |= RWS_VERSION_FLOAT32_STRIDES;
-  if (best->codec == RWS_CODEC_BINS)
-    version |= RWS_VERSION_BINS;
   if (best->codec == RWS_CODEC_PREFIX)
     version = RWS_VERSION_PREFIX;
   if (best->codec == RWS_CODEC_HEX)
@@ -386,9 +382,6 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (info->width == 0)
     rws_corrupt("unknown block filter");
 
-  if (b->codec == RWS_CODEC_BINS && (!(r->block_versions & RWS_VERSION_BINS) || info->layout != PACKED))
-    rws_corrupt("invalid bins block");
-
   rws_features version = info->version;
   if (version == RWS_VERSION_COLUMNS)
     version |= RWS_VERSION_DERIVED;
@@ -402,8 +395,6 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   if (info->layout == PACKED) {
     read_packing(r, b);
     b->filtered_size = rws_packed_size(b->size / info->width, b->packing.bits);
-    if (b->codec == RWS_CODEC_BINS && b->packing.bits == 0)
-      rws_corrupt("invalid bins block");
   }
 
   if (info->layout == SIZED) {
@@ -426,7 +417,6 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   case RWS_CODEC_HEX:
   case RWS_CODEC_STRING_PLANES:
   case RWS_CODEC_PREFIX:
-  case RWS_CODEC_BINS:
   case RWS_CODEC_ZSTD: {
     uint64_t stored_size = raw_varint(r);
     if (stored_size == 0 || stored_size >= b->filtered_size)

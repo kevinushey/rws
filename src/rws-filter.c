@@ -1673,21 +1673,6 @@ bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* pack
   return plan_doubles(data, n / 8, packing, wholes);
 }
 
-void rws_plan_codes(
-  const void* data,
-  size_t n,
-  unsigned width,
-  const rws_packing* packing,
-  const int64_t* wholes,
-  uint32_t* codes
-) {
-  size_t count = n / width;
-  if (width == 4)
-    integer_codes(data, count, packing, codes);
-  else
-    double_codes(data, count, packing, wholes, codes);
-}
-
 void rws_pack(
   const void* data,
   size_t n,
@@ -1697,8 +1682,13 @@ void rws_pack(
   uint32_t* codes,
   uint8_t* dest
 ) {
-  rws_plan_codes(data, n, width, packing, wholes, codes);
-  pack_codes(codes, n / width, packing->bits, dest);
+  size_t count = n / width;
+  if (width == 4)
+    integer_codes(data, count, packing, codes);
+  else
+    double_codes(data, count, packing, wholes, codes);
+
+  pack_codes(codes, count, packing->bits, dest);
 }
 
 /*
@@ -1738,17 +1728,7 @@ void rws_unpack(
   }
 
   unpack_codes(source, count, bits, codes);
-  rws_restore_codes(codes, n, width, packing, dest);
-}
 
-void rws_restore_codes(
-  const uint32_t* restrict codes,
-  size_t n,
-  unsigned width,
-  const rws_packing* packing,
-  uint8_t* restrict dest
-) {
-  size_t count = n / width;
   if (width == 4)
     integers_from_codes(codes, count, packing, dest);
   else
