@@ -209,7 +209,10 @@ example, appending to a pairlist can leave its original dimensions in
 place. A slot named <code>tsp</code> can survive <code><a href="https://rdrr.io/r/base/isS4.html" class="external-link">asS3()</a></code>
 even when it holds a factor. In both cases the stored values and their
 sharing survive a round trip. As with base R, successful loading does
-not guarantee that every operation on the object will work.</p>
+not guarantee that every operation on the object will work. An operation
+that trusts a <code>dim</code> or <code>names</code> that the object
+cannot hold can crash R, whether the object came from a file or from
+<code><a href="https://rdrr.io/r/base/isS4.html" class="external-link">asS3()</a></code>.</p>
 <p>Format 1 preserves attribute order even when <code>dimnames</code>
 precedes <code>dim</code> or a name occurs more than once. The reader
 rejects bits <code>20</code> and <code>40</code> on a symbol or

@@ -133,7 +133,10 @@ place. A slot named `tsp` can survive
 [`asS3()`](https://rdrr.io/r/base/isS4.html) even when it holds a
 factor. In both cases the stored values and their sharing survive a
 round trip. As with base R, successful loading does not guarantee that
-every operation on the object will work.
+every operation on the object will work. An operation that trusts a
+`dim` or `names` that the object cannot hold can crash R, whether the
+object came from a file or from
+[`asS3()`](https://rdrr.io/r/base/isS4.html).
 
 Format 1 preserves attribute order even when `dimnames` precedes `dim`
 or a name occurs more than once. The reader rejects bits `20` and `40`
