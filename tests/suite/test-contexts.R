@@ -1081,14 +1081,6 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
   )
 })
 
-# Sets the seed of the tables of values to the eight bytes 'seed' until
-# 'frame' ends, and returns what it was.
-scope_hash_seed <- function(seed, frame = parent.frame()) {
-  old <- .Call(rws:::r_rws_hash_seed, seed)
-  do.call(on.exit, list(call(".Call", rws:::r_rws_hash_seed, old), TRUE, FALSE), envir = frame)
-  invisible(old)
-}
-
 test_that("numbering doubles that a fixed hash puts in one slot takes as long as numbering others", {
   scope_envvars(compression_switches)
   set.seed(555)
