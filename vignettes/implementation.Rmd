@@ -901,7 +901,9 @@ blocks, which were compressed in full to measure them. The writer keeps
 those blocks, up to 64 MiB for one vector, and writes them instead of
 compressing the vector again. Blocks that are stored unchanged stay in
 the vector until then. No callback comes between the two, so the vector
-cannot have changed. For a proposed split of one block, the writer
+cannot have changed. The rows of a wide matrix are kept the same way when
+they win, within the same limit, with every block copied: a row is
+gathered into a buffer that the next row reuses. For a proposed split of one block, the writer
 keeps the original candidate and stops once the smaller blocks would
 cost at least as much. It can still borrow unchanged parts of the input.
 

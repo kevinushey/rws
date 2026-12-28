@@ -967,6 +967,23 @@ typedef struct rws_measured {
   size_t limit;    /* for tests: how many bytes to keep, or 0 for as many as ever */
 } rws_measured;
 
+/* The blocks of the rows of a wide matrix as rws_plan_wide() last measured
+   them all, for rws_write_wide() to write rather than make again. A row is
+   gathered into a buffer that the next one takes, so its blocks are kept
+   whole: none of their bytes stay in the matrix. */
+typedef struct rws_wide_rows {
+  rws_measured row;      /* the blocks of the row being measured */
+  const void* data;      /* the matrix, or NULL if its blocks are not all here */
+  size_t n;
+  size_t rows;
+  bool unfiltered;
+  rws_features versions;
+  uint8_t* bytes;
+  size_t size;
+  size_t capacity;
+  size_t replayed; /* for tests: the bytes of matrices written this way */
+} rws_wide_rows;
+
 /* An object that the writer is in the middle of, or has read and is about
    to write; see hold_in_progress(). */
 typedef struct rws_in_progress {
@@ -1137,6 +1154,7 @@ typedef struct rws_writer {
   rws_compression_policy index_policy;
   rws_block_workspace workspace;
   rws_measured measured;
+  rws_wide_rows wide;
   rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
@@ -1341,6 +1359,16 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind);
 void rws_compress_buffer(rws_writer* w, unsigned width);
 void rws_measure_literal(rws_writer* w, const void* data, size_t n);
 void rws_forget_measured(rws_writer* w);
+
+/* Measure the 'n' bytes at 'data', a row of the matrix 'wide' was started
+   for, as rws_payload_cost() does, and keep its blocks behind those of the
+   rows before it. */
+void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
+size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+/* Write the blocks that were kept, if they are those of every row of this
+   matrix: 'n' is its size in bytes. Returns false if they are not. */
+bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
+void rws_forget_wide_rows(rws_writer* w);
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */

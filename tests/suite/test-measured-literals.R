@@ -19,6 +19,18 @@ replayed_size <- function(x, compress, limit = 0) {
   replayed[[2L]]
 }
 
+# The same for the rows of wide matrices: see rws_wide_rows.
+replayed_rows_size <- function(x, compress, limit = 0) {
+  replayed <- .Call(rws:::r_rws_replayed, x, compress, limit)
+  again <- .Call(rws:::r_rws_replayed, x, compress, 1)
+  expect_identical(again[[4L]], 0)
+  expect_true(identical(replayed[[1L]], again[[1L]]))
+  expect_identical(replayed[[3L]], again[[3L]])
+  expect_true(identical(replayed[[1L]], rws_serialize(x, compress = compress)))
+  expect_identical(rws_unserialize(replayed[[1L]]), x)
+  replayed[[4L]]
+}
+
 test_that("columns that lose a context trial are written as their measured blocks", {
   scope_envvars(compression_switches)
   set.seed(1)
@@ -200,4 +212,52 @@ test_that("copies of a column written as its measured blocks can share a block",
   size <- length(rws_serialize(repeated, "compact"))
   scope_envvars(RWS_DEDUP_PAYLOADS = "0")
   expect_lt(size, length(rws_serialize(repeated, "compact")) / 2)
+})
+
+test_that("a wide matrix is written as the blocks that measuring its rows made", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  rows <- 48L
+  columns <- 8192L
+
+  # Most of a row is one value, and the columns interleave the rows: the
+  # rows win, and are measured to the last to find that out.
+  wide <- function() {
+    x <- matrix(round(rnorm(rows, 100, 30), 2), rows, columns)
+    other <- sample.int(length(x), length(x) / 10L)
+    x[other] <- x[other] + round(rexp(length(other)), 3)
+    x
+  }
+  whole <- function(x) matrix(as.integer(100 * x), rows, columns)
+  x <- wide()
+  y <- wide()
+  cases <- list(list(x = x, y = y, width = 8), list(x = whole(x), y = whole(y), width = 4))
+  for (case in cases) {
+    expect_true(has_feature(rws_serialize(case$x, "compact"), "wide"))
+    expect_identical(replayed_rows_size(case$x, "compact"), case$width * length(case$x))
+    # only compact mode tries the layout
+    expect_identical(replayed_rows_size(case$x, "balanced"), 0)
+    expect_identical(replayed_rows_size(case$x, "fast"), 0)
+    # blocks that take more than is kept are made again
+    expect_identical(replayed_rows_size(case$x, "compact", limit = 1e4), 0)
+    # among other vectors, and one matrix after another
+    expect_identical(
+      replayed_rows_size(list(1:10, case$x, runif(1e4), case$y), "compact"),
+      2 * case$width * length(case$x)
+    )
+  }
+
+  # Rows that nothing makes smaller are stored as they are, and have their
+  # bytes in the buffer the row was gathered into, which the next row takes.
+  random <- sample(c(-1L, 1L), 4L * columns, TRUE) * sample.int(.Machine$integer.max, 4L * columns, TRUE)
+  z <- rbind(whole(x)[1:24, ], matrix(random, 4L, columns), whole(x)[25:48, ])
+  expect_true(has_feature(rws_serialize(z, "compact"), "wide"))
+  expect_gt(length(rws_serialize(z, "compact")), 4 * length(random))
+  expect_identical(replayed_rows_size(z, "compact"), 4 * length(z))
+
+  # A layout that loses keeps nothing: the literal is written as its own
+  # measured blocks, or made again.
+  z <- matrix(runif(rows * columns), rows, columns)
+  expect_false(has_feature(rws_serialize(z, "compact"), "wide"))
+  expect_identical(replayed_rows_size(z, "compact"), 0)
 })
