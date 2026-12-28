@@ -465,13 +465,16 @@ test_that("an unwrap method cannot change a column key that a later block reads"
   }
   set_wrapper("rws_edit_column_key", function(value) list(first), unwrap)
 
+  # Follows from the key, and is a worse key itself for what comes later.
+  noisy <- -whole + sample(0:3, 8192L, TRUE)
   for (key in list(whole + 0L, whole / 2)) {
-    # The key is first read before the method runs, after it, or both.
+    # The first block that reads the key comes after the method, or before
+    # it, and then another does after it.
     first <- data.frame(key)
-    for (before in list(NULL, list(-whole))) {
+    for (before in list(NULL, list(noisy))) {
       x <- c(list(first), before, list(trigger, 2L * whole))
       bytes <- rws_serialize(x, "compact")
-      expect_true(length(column_headers(bytes)) > length(before))
+      expect_identical(bytes[column_headers(bytes) + 1L], as.raw(seq_len(1L + length(before))))
       out <- rws_unserialize(bytes)
       expect_identical(out[[1L]]$key[100L], as.vector(-1, typeof(key)))
       expect_identical(out[-c(1L, length(out) - 1L)], x[-c(1L, length(x) - 1L)])
