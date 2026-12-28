@@ -447,7 +447,10 @@ literal whose other layouts lose (`rws_measured` in
 reuses, so a block that is stored unchanged is copied too, where a
 literal's would stay in its vector. The blocks kept for one matrix are
 limited to 64 MiB, as a literal's are, and past that the rows are
-compressed again. A trial that stops early or loses keeps nothing.
+compressed again. The limit is of the rows alone: the blocks of the
+matrix's literal, measured before them, are kept under a limit of their
+own until one of the two is written, so the two together can take twice
+that. A trial that stops early or loses keeps nothing.
 Measured with `tools/compare-builds.R` (fastest of five runs) against
 `de43a0c` on x86-64 Linux, single_cell saves in 1,178 ms instead of
 1,576 in compact mode. No workspace changed its bytes in either mode,
