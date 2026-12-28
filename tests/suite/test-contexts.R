@@ -217,6 +217,55 @@ test_that("indices are measured piece by piece, as they are written", {
   expect_identical(rws_unserialize(bytes$with), x)
 })
 
+test_that("a writer's key is the vector it was made of until a callback", {
+  scope_envvars(compression_switches)
+  # What a save copies with contexts, less what it copies without them.
+  key_copies <- function(x) {
+    Sys.setenv(RWS_CONTEXTS = 0)
+    without <- history_copies(x, "compact")
+    Sys.unsetenv("RWS_CONTEXTS")
+    history_copies(x, "compact") - without
+  }
+
+  x <- fixture_contexts(4096L)
+  whole <- as.double(x$test)
+  numbers <- data.frame(test = x$test, flag = x$flag, whole)
+  follows <- x[c("unit", "visit")]
+
+  # Three keys, and none of them copied. The unit that follows from the
+  # doubles is coded with their ids, which are made for it.
+  expect_identical(key_copies(list(numbers)), 0)
+  expect_identical(coded_columns(list(numbers["whole"], follows)), 1)
+  expect_identical(key_copies(list(numbers["whole"], follows)), 4 * 4096)
+  expect_identical(key_copies(list(numbers["test"], follows)), 0)
+
+  # Each key is copied once, however many callbacks follow.
+  expect_identical(key_copies(list(numbers, base::sum)), 3 * 4 * 4096)
+  expect_identical(key_copies(list(numbers, base::sum, follows, base::length)), 5 * 4 * 4096)
+
+  # The indices of a dictionary are in the writer's own buffers.
+  expect_identical(key_copies(list(x["label"])), 0)
+})
+
+test_that("a key that R code changes during a write is still what the reader has", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts(4096L)
+  for (key in list(x$test + 0L, as.double(x$test))) {
+    # R's serialization of the vector in between changes the key, which
+    # has gone out, where it is: the unit that follows from it is coded
+    # with what went out.
+    written <- key[]
+    object <- list(data.frame(key), changing_when_written(key), x[c("unit", "visit")])
+    bytes <- rws_serialize(object, "compact")
+    expect_identical(key[100L], as.vector(-1, typeof(key)))
+    expect_true(has_contexts(bytes))
+
+    out <- rws_unserialize(bytes)
+    expect_true(same_bits(out[[1L]]$key, written))
+    expect_true(same_bits(out[[3L]], object[[3L]]))
+  }
+})
+
 test_that("a vector written as a reference to an earlier one is a key again", {
   scope_envvars(compression_switches)
   # The 24 vectors after the key push it out of the keys, but not out of

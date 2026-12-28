@@ -1053,7 +1053,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
 
   if (n)
     read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
-  rws_remember_context(&r->histories, kind, data, (size_t) n);
+  rws_remember_context(&r->histories, kind, data, (size_t) n, false);
 
   r->recycled = (rws_recycled) { 0 };
   UNPROTECT(protected);

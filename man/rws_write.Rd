@@ -256,8 +256,10 @@ an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
-before it. For that it copies recent vectors as it writes them, up to
-another 48 MiB. Reading a file that uses this takes as much.
+before it. For that it keeps recent vectors, up to another 48 MiB.
+A save copies them as it does the history above. It also copies the
+numbers that stand for the strings of a column, and those of a double
+vector once a later column is coded from it. A load copies them all.
 
 Readers detect compression automatically. Using \code{"none"} avoids
 features such as packed ratios and matrix row dictionaries. Repeated

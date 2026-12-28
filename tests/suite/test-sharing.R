@@ -1632,11 +1632,12 @@ test_that("the writer copies the vectors it compares later ones with only before
   expect_identical(history_copies(list(d, train, base::sum), "compact"), 2 * 8 * (nrow(d) + nrow(train)))
 
   # With every search on, each history that holds a vector copies it:
-  # the payloads, and in balanced and compact modes the keys.
+  # the payloads, and in balanced and compact modes the keys. Compact
+  # mode also has a context key, of four bytes for each double.
   Sys.unsetenv(compression_switches)
   expect_identical(history_copies(list(x, base::sum), "fast"), size)
   expect_identical(history_copies(list(x, base::sum), "balanced"), 2 * size)
-  expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size)
+  expect_identical(history_copies(list(x, base::sum), "compact"), 2 * size + size / 2)
 })
 
 test_that("the reader copies the keys of later vectors only once it gives what it read to other code", {
