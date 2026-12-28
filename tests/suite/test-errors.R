@@ -1311,9 +1311,12 @@ test_that("what a vector takes of the input is not left for a list to claim (#71
   header <- file_header(rws_serialize(NULL, "none"))
   count <- varints(1000)
 
-  # raw bytes, or strings that are all NA, and then a list with no elements
-  for (kind in list(as.raw(0x0f), as.raw(0x10))) {
-    vector <- c(kind, count, raw(1000))
+  # Raw bytes, strings that are all NA, integers and doubles, by the bytes
+  # that an element takes. After each comes a list with no elements. It has
+  # room enough if a number claims no more than a byte.
+  widths <- c("0f" = 1, "10" = 1, "0c" = 4, "0d" = 8)
+  for (kind in names(widths)) {
+    vector <- c(as.raw(strtoi(kind, 16L)), count, raw(1000 * widths[[kind]]))
     whole <- c(header, vector, as.raw(0x1f))
     expect_length(rws_unserialize(with_digest(whole)), 1000L)
 
@@ -1332,6 +1335,14 @@ test_that("a stream can hold as much as its counts claim (#716)", {
   expect_lt(claimed, length(bytes))
   expect_gt(claimed, 0.79 * length(bytes))
   expect_identical(rws_unserialize(bytes), x)
+
+  # A shadowed binding is one of those that were counted already. These have
+  # no value, and take three bytes each where a binding claims two.
+  e <- attached_copy(rep(alist(x = ), 1000))
+  bytes <- rws_serialize(e, compress = FALSE)
+  expect_true(has_feature(bytes, "shadowed"))
+  expect_lt(length(bytes), 2 * 1000 + 2 * 999)
+  expect_serialized_alike(rws_unserialize(bytes), e)
 
   # A vector that is a reference to an earlier one claims nothing, so that
   # these can come to more than the input can hold.
