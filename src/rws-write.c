@@ -6999,6 +6999,8 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     break;
   }
 
+  /* the trials of 'x' are done with */
+  rws_writer_trim_work(w);
   w->pending = pending.previous;
 
   /* Only after a vector: its attributes can have made a callback here

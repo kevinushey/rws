@@ -560,6 +560,24 @@ void rws_writer_swap_scratch(rws_writer* w)
   w->scratch_aside_capacity = capacity;
 }
 
+static void release_past(void** space, size_t* capacity, size_t* released)
+{
+  if (*capacity <= RWS_WORK_KEEP)
+    return;
+
+  free(*space);
+  *space = NULL;
+  *released += *capacity;
+  *capacity = 0;
+}
+
+void rws_writer_release_work(rws_writer* w)
+{
+  release_past(&w->scratch, &w->scratch_capacity, &w->work_released[0]);
+  release_past(&w->scratch_aside, &w->scratch_aside_capacity, &w->work_released[1]);
+  release_past(&w->plan, &w->plan_capacity, &w->work_released[2]);
+}
+
 void* rws_writer_plan(rws_writer* w, size_t n)
 {
   if (n <= w->plan_capacity)
@@ -1282,11 +1300,13 @@ void rws_reader_check_memory(rws_reader* r)
 
 /*
  * Compare a file with its digest before the reader has read all of it:
- * when what comes next goes to code that does not survive damaged input,
- * and before an error that damage is the likelier cause of. The rest of
- * the file goes into a hash that starts as that of what has been read,
- * and the file is put back where the reader left it. Memory was checked
- * before anything in it was decoded.
+ * before code outside of rws runs because of what the file holds, whether
+ * that is R's own unserialization, which can crash on damaged input, the
+ * loading of a package or an unwrap method, and before an error that
+ * damage is the likelier cause of. The rest of the file goes into a hash
+ * that starts as that of what has been read, and the file is put back
+ * where the reader left it. Memory was checked before anything in it was
+ * decoded.
  */
 void rws_reader_check_ahead(rws_reader* r)
 {

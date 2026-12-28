@@ -72,13 +72,14 @@ as it comes in. It stops reading the stream where the digest starts,
 going by the size of the file when it was opened. After the end marker,
 it reads the digest and compares. A damaged file can therefore still
 fail in the decoder first. Either way `rws_load()` has assigned nothing
-yet, since it reads the end of the stream before assigning, but R code
-run while reading, such as an unwrap callback, has already run.
+yet, since it reads the end of the stream before assigning, and no
+package has been loaded and no unwrap method has run for it: the reader
+checks a file early where it would do that, as the next section says.
 
-Hashing a file before decoding it was considered and not taken. It
-detects damage before any R code runs while reading, but reads the file twice.
-For the uncompressed draws below, reading the file again and hashing it
-took 128% of the time of a load without a digest.
+Hashing every file before decoding it was considered and not taken, as
+it reads the file twice. For the uncompressed draws below, reading the
+file again and hashing it took 128% of the time of a load without a
+digest.
 
 ## What a file is checked ahead of
 
@@ -92,6 +93,19 @@ first such item of a file, the reader hashes the rest of the file,
 compares the digest and seeks back to where it was. It still hashes
 what it goes on to read, and compares again at the end: what it returns
 is what it hashed.
+
+The reader does the same before other code that a file can make it run
+([#718](https://github.com/kevinushey/rws/issues/718)), unless it has
+done so already:
+
+- before it looks up the unwrap method of a wrapped object, which can
+  load a package, and calls it with what it read;
+- before `..getNamespace()`, which loads a namespace that is not loaded;
+- before `findPackageEnv()`, which attaches a package that is not
+  attached.
+
+One changed bit could otherwise run an unwrap method on a value that was
+never written, or load a package that the file did not name.
 
 Only a file with such an item pays for this, and only for the bytes
 after the first one. These are minimums of 40 runs in milliseconds on
@@ -107,6 +121,18 @@ compiled function and the data, in one order or the other.
 | Flights | none | 32.0 | 7.60 → 7.47 (-2%) | 8.49 → 11.55 (+36%) |
 | Flights | fast | 5.1 | 11.90 → 11.65 (-2%) | 12.53 → 12.81 (+2%) |
 | Flights | balanced | 3.4 | 13.69 → 13.71 (+0%) | 13.18 → 13.46 (+2%) |
+
+A wrapped object or a namespace in the place of the function costs the
+same: 1.66 → 2.88 ms and 1.73 → 2.85 ms ahead of the uncompressed draws,
+and 5.16 → 6.25 ms and 5.26 → 6.36 ms ahead of the balanced ones, with
+`d58ce73` as the base build. The read ahead takes a buffer of 256 KiB and
+the state of a second hash, whatever the size of the file: one of 800 MB
+that starts with a wrapped object took 170 ms rather than 90 to read, with
+the same peak of 832 MB. A namespace that is loaded already is only looked
+up, and could be left out. It is not, as that would seldom matter: a file
+with a function of a package has compiled code, and is checked early for
+that. Of 16 workspaces of `tools/workspaces.R` that could be built without
+a download, 6 were, and namespaces add 1.
 
 That is 0.06 to 0.1 ms per MB of file after the function, about half
 of it for hashing those bytes a second time. A reader that stopped
@@ -125,10 +151,13 @@ compared. A changed version byte or feature bitmap can read as a newer
 format, an `rws_unsupported_error`, as in a raw vector, whose header is
 validated first. A build that cannot restore some numbers exactly, such
 as one that does not replay every QR decomposition, reports that as an
-`rws_unsupported_error` when it finds them, damaged or not. And R code
-that runs while the file is read, such as the loading of a package or
-an unwrap method, is given what the file decodes to, and its errors
-keep their classes.
+`rws_unsupported_error` when it finds them, damaged or not. The errors
+of R code that runs while a file is read, such as the loading of a
+package or an unwrap method, keep their classes too, but that code runs
+only for a file that has matched its digest. A warning that strings
+cannot be translated from the encoding that the header names can come
+before that: a calling handler runs for it, and `options(warn = 2)` makes
+an error of it.
 
 ## Cost
 
