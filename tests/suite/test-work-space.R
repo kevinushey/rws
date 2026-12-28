@@ -79,3 +79,18 @@ test_that("a write without trials takes no working space", {
   for (compress in c("none", "fast"))
     expect_identical(work_space(x, compress), work())
 })
+
+test_that("a trial with many different numbers uses four bytes a slot", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(742)
+  n <- 2^20
+  x <- data.frame(value = runif(n), flag = TRUE)
+  # The column has too many values to code. The table is given back
+  # even though the trial failed.
+  expect_identical(work_space(x, "compact"), work(released = c(4 * n, 0, 0)))
+
+  # For fewer values keep the model's table. Only the distinct values
+  # themselves take working space.
+  x$value <- sample(rep_len(seq_len(33000L), n))
+  expect_identical(work_space(x, "compact"), work(held = c(4 * 33000, 0, 0)))
+})

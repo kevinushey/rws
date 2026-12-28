@@ -76,6 +76,34 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("a column keeps its first uses when its values outgrow the small table", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(742)
+  # The repeats put the 32,768th distinct value in row 49,151.
+  # At the limit, look up both a value added after the switch and
+  # one carried over from the small table.
+  first <- sample.int(32767L)
+  rows <- c(first, sample(first, 16383L, TRUE), 32768:49152, 32768L, first[1L])
+  doubles <- runif(49152L)
+  # A different low byte from fixture_nan, even when NaN has its bits.
+  other_nan <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
+  doubles[c(1:4, 32768:32771)] <- c(0, fixture_negative_zero, NA_real_, other_nan, fixture_nan, Inf, -Inf, 1.125)
+  for (values in list(doubles, sample.int(10000000L, 49152L))) {
+    x <- data.frame(key = rows, value = values[rows])
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_contexts(bytes))
+    expect_true(identical(written_bytes(x, "compact"), bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+
+    # One more distinct value in the same 65,537 rows exceeds the limit.
+    x$key[length(rows)] <- 49153L
+    x$value[length(rows)] <- -1L
+    bytes <- rws_serialize(x, "compact")
+    expect_false(has_contexts(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+  }
+})
+
 test_that("a long numeric column is coded with up to three quarters as many values as rows", {
   scope_envvars(compression_switches)
   set.seed(651)
