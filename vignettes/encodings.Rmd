@@ -466,8 +466,7 @@ vectors leave the data where they are, on both sides. The writer copies
 those in its history only before it calls anything that could change
 them, such as R's serializer for a compiled function. The reader copies
 them, and each later one as it reads it, once it gives something it has
-read to an unwrap method or to R's unserializer for an object that
-refers to others.
+read to an unwrap method or to a method of a package's ALTREP class.
 
 Column contexts keep up to 24 recent columns. Each row counts as four
 bytes against a 48 MiB budget for context IDs. Until the reader folds

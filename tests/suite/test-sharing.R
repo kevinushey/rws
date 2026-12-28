@@ -1818,10 +1818,91 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   expect_identical(copies(c(model, list(trigger))), keys)
   expect_identical(copies(c(list(trigger), model)), keys)
 
+  # R's unserialization puts what it is handed in what it makes, and runs
+  # no code on it: an environment among the constants of compiled code,
+  # beside a sequence that the compiler made, and the numbers of strings
+  # that R has yet to format, or their attributes.
+  between <- function(value) read_copies(rws_serialize(list(x, value, y), "compact"))
+  constant <- function(value) compiler::cmpfun(holds_constant(value))
+  held <- new.env(parent = asNamespace("stats"))
+  expect_identical(between(constant(held)), 0)
+  body <- bquote(list(.(held), 1:3))
+  expect_identical(between(compiler::cmpfun(as.function(list(body), envir = baseenv()))), 0)
+  strings <- as.character(seq_len(1000L) + 0.5)
+  expect_identical(between(strings), 0)
+  attr(strings, "note") <- letters
+  expect_identical(between(strings), 0)
+  expect_true(is_altrep(strings))
+
   # R's unserialization gives the environment that this vector's state is
   # in to the method of the vector's ALTREP class.
-  state <- list(x, fresh_state(1:3), y)
-  expect_identical(read_copies(rws_serialize(state, "compact")), 2 * size)
+  expect_identical(between(fresh_state(1:3)), 2 * size)
+
+  # The same where compiled code holds the vector, alone or after one of a
+  # class of R's own.
+  expect_identical(between(constant(fresh_state(1:3))), 2 * size)
+  expect_identical(between(constant(list(1:3, fresh_state(1:3)))), 2 * size)
+})
+
+test_that("a method of a package's ALTREP class can change what the reader has made", {
+  scope_compression_test("RWS_DEDUP_PAYLOADS")
+  set.seed(741)
+  state <- new.env(parent = emptyenv())
+  state$value <- runif(2048L)
+  before <- state$value[]
+
+  # The first vector is changed, and is what the last one is read from.
+  bytes <- rws_serialize(list(state, changing_state(state), before), "fast")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_lt(length(bytes), 1.5 * 8 * 2048)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1L]]$value[100L], -1)
+  expect_identical(out[[3L]], before)
+})
+
+test_that("the reader finds a package's ALTREP class in each format of R's serialization", {
+  value <- seq_len(2048L) * 0.5
+  state <- new.env(parent = emptyenv())
+  state$value <- value
+  changing <- changing_state(state)
+
+  # What R writes of a vector, with the first object that it asks the
+  # writer about by the name the writer gives it.
+  embedded <- function(x, ...) serialize(x, NULL, version = 3L, refhook = function(object) "0", ...)
+
+  # The stream with 'to' as what R wrote, in blocks that are stored, which
+  # a history of payloads needs.
+  stream <- rws_serialize(list(state, changing), "none")
+  holding <- function(to) {
+    from <- embedded(changing, xdr = FALSE)
+    at <- grepRaw(from, stream, fixed = TRUE)
+    header <- file_header(stream)
+    body <- c(
+      stream[seq_len(at - length(varints(length(from))) - 1L)],
+      varints(length(to)),
+      to,
+      without_digest(stream)[-seq_len(at + length(from) - 1L)]
+    )[-seq_along(header)]
+    with_digest(c(set_features(header, "blocks", "payloads"), varints(length(body)), as.raw(0L), body))
+  }
+
+  size <- 8 * 2048
+  for (to in list(embedded(changing, xdr = FALSE), embedded(changing), embedded(changing, ascii = TRUE))) {
+    bytes <- holding(to)
+    expect_identical(rws_unserialize(bytes)[[1L]]$value[100L], -1)
+    expect_identical(read_copies(bytes), size)
+  }
+
+  # What R writes for a class of its own names it. A name that is not one
+  # of R's, or none, is taken for that of a package's class.
+  numbers <- as.character(1:3 + 0L)
+  expect_true(is_altrep(numbers))
+  written <- embedded(numbers, xdr = FALSE)
+  expect_identical(read_copies(holding(written)), 0)
+  expect_identical(rws_unserialize(holding(written))[[2L]], as.character(1:3))
+  at <- grepRaw("base", written, fixed = TRUE)
+  written[at + 3L] <- charToRaw("f")
+  expect_identical(suppressWarnings(read_copies(holding(written))), size)
 })
 
 test_that("the reader holds a vector for as long as a key points into it", {
