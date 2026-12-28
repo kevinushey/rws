@@ -255,9 +255,11 @@ static void* kept_array(void* data, size_t* room, size_t size, size_t* released)
   return NULL;
 }
 
-/* Only the trial of a column's steps or differences takes these, and few
-   columns get that far. A column whose trial took none gives them back,
-   rather than hold them beside what the columns after it take. */
+/* 'transformed' and 'kept_firsts' are only for the trial of a column's
+   steps or differences, and few columns get that far; 'kept_out' is also
+   where try_key_alone() sets coded bytes aside. A column whose trial tried
+   no steps is written from none of them, and gives them back rather than
+   hold them beside what the columns after it take. */
 static void trim_steps(rws_contexts* h)
 {
   h->transformed = kept_array(h->transformed, &h->transformed_room, 1, &h->released);

@@ -160,10 +160,30 @@ test_that("the arrays of a trial of steps are given back after a column that tri
   apart <- data.frame(key = key, day = day, flag = flag, later = later)
   expect_identical(context_space(apart)[["released"]], 16 * n)
 
-  for (x in list(together, apart)) {
+  # nor has a column of strings, which numbers the places in its dictionary
+  label <- sample(c("north", "south", "east", "west", "centre"), n, TRUE)
+  strings <- data.frame(key = key, day = day, label = label, later = later, stringsAsFactors = FALSE)
+  expect_identical(context_space(strings)[["released"]], 16 * n)
+
+  for (x in list(together, apart, strings)) {
     expect_lt(context_space(x)[["held"]], 4 * n)
     expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
   }
+})
+
+test_that("the sample of a table of many columns is given back once the table is written", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(750)
+  n <- 16384L
+  x <- as.data.frame(lapply(seq_len(15L), function(i) sample.int(8L + i, n, TRUE)))
+  names(x) <- paste0("column", seq_along(x))
+
+  # A sample holds its rows, their numbers and their ids under each column
+  # before, of four bytes a row: sixteen arrays for the fifteenth column,
+  # which with the renumbering is past a mebibyte, and room for twice that.
+  expect_identical(context_space(x)[["released"]], 2^21)
+  expect_identical(context_space(x[1:14])[["released"]], 0)
+  expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
 })
 
 test_that("a write that tries no contexts takes none of their arrays", {
