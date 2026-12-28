@@ -1,5 +1,10 @@
+/* Both have to come before any header. No other source opens a file, so
+   they are here, where every build of the library gets them. */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 # define _GNU_SOURCE /* O_PATH */
+#endif
+#ifndef _FILE_OFFSET_BITS
+# define _FILE_OFFSET_BITS 64 /* files of 2 GiB and more on 32-bit Linux */
 #endif
 
 #include <errno.h>
@@ -102,6 +107,10 @@ static int open_destination_directory(const rws_writer* w)
 {
   return openat(w->directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
+#endif
+
+#ifndef _WIN32
+typedef char rws_offsets_have_64_bits[sizeof(off_t) >= 8 ? 1 : -1];
 #endif
 
 static bool file_size(FILE* file, uint64_t* size)
