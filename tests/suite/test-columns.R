@@ -404,6 +404,85 @@ test_that("column history is bounded and only emitted trials change the format",
   expect_true(identical(rws_serialize(noise, TRUE), plain))
 })
 
+test_that("the reader leaves column keys in its vectors until a block reads one of doubles", {
+  scope_compression_test("RWS_LINEAR")
+  set.seed(743)
+  key <- sample.int(50000L, 8192L, TRUE)
+  half <- key / 2
+  others <- lapply(1:12, function(i) runif(4096L + i))
+
+  linear <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_true(length(column_headers(bytes)) > 0L)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    bytes
+  }
+
+  # Both vectors are keys. The elements of the integers are the key's.
+  bytes <- linear(list(key, -key))
+  expect_identical(read_holds(bytes), 2)
+  expect_identical(read_copies(bytes), 0)
+
+  # Of the doubles only those that a block reads are converted, once.
+  bytes <- linear(c(list(half), others[1:3], list(-key, 2L * key)))
+  expect_identical(read_holds(bytes), 5)
+  expect_identical(read_copies(bytes), 4 * 8192)
+
+  # A key that leaves the history of ten lets go of its vector.
+  expect_identical(read_holds(linear(c(list(key, -key), others))), 10)
+  expect_identical(read_holds(linear(c(others, list(key, -key)))), 10)
+
+  # The indices of a dictionary are in no vector: their key is a copy.
+  labels <- sprintf("code%03d", sample.int(512L, 8192L, TRUE))
+  bytes <- linear(list(labels, match(labels, unique(labels)) * -3L))
+  expect_identical(read_holds(bytes), 1)
+
+  # A long key counts its first 524,288 rows, and is held whole.
+  long <- sample.int(50000L, 524288L + 8192L, TRUE)
+  bytes <- linear(list(long / 2, -long))
+  expect_identical(read_holds(bytes), 1)
+  expect_identical(read_copies(bytes), 4 * 524288)
+
+  # A payload reference is a key of its own. The payloads hold the other
+  # twelve vectors as well, and the column history the last ten.
+  Sys.setenv(RWS_DEDUP_PAYLOADS = 1)
+  bytes <- linear(c(list(key), others[1:10], list(key[], -key)))
+  expect_true(has_feature(bytes, "payloads"))
+  expect_identical(bytes[column_headers(bytes) + 1L], as.raw(1))
+  expect_identical(read_holds(bytes), 12 + 10)
+  expect_identical(read_copies(bytes), 0)
+})
+
+test_that("an unwrap method cannot change a column key that a later block reads", {
+  scope_compression_test("RWS_LINEAR")
+  set.seed(743)
+  whole <- sample.int(50000L, 8192L, TRUE)
+  trigger <- structure(1L, class = "rws_edit_column_key")
+  unwrap <- function(value) {
+    gc()
+    serialize(changing_when_written(value[[1L]]$key), NULL)
+    NULL
+  }
+  set_wrapper("rws_edit_column_key", function(value) list(first), unwrap)
+
+  for (key in list(whole + 0L, whole / 2)) {
+    # The key is first read before the method runs, after it, or both.
+    first <- data.frame(key)
+    for (before in list(NULL, list(-whole))) {
+      x <- c(list(first), before, list(trigger, 2L * whole))
+      bytes <- rws_serialize(x, "compact")
+      expect_true(length(column_headers(bytes)) > length(before))
+      out <- rws_unserialize(bytes)
+      expect_identical(out[[1L]]$key[100L], as.vector(-1, typeof(key)))
+      expect_identical(out[-c(1L, length(out) - 1L)], x[-c(1L, length(x) - 1L)])
+
+      # Each key is copied once, one read after the method at once.
+      expect_identical(read_holds(bytes), 0)
+      expect_identical(read_copies(bytes), 4 * 8192 * (2 + length(before)))
+    }
+  }
+})
+
 test_that("a linear trial that loses to one-bit packing leaves the version unchanged", {
   scope_compression_test()
   set.seed(130)

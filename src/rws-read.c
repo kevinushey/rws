@@ -939,7 +939,7 @@ static void read_atomic_data(
       rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
     else
       memcpy(data, shape->as.source->data, size);
-    rws_remember_reference(&r->histories, kind, data, size);
+    rws_remember_reference(&r->histories, kind, data, size, x);
     r->unpolled += size;
     rws_reader_poll(r);
     return;
@@ -3050,6 +3050,7 @@ static void before_handover(rws_reader* r)
   rws_snapshot_payloads(&r->histories);
   rws_snapshot_derived(&r->histories);
   rws_snapshot_keys(&r->histories);
+  rws_snapshot_columns(&r->histories);
   rws_snapshot_contexts(&r->histories);
   r->histories.lenders = NULL;
 }
@@ -3464,7 +3465,8 @@ uint8_t rws_read_header(rws_reader* r)
 
   /* A place for each payload or key, even if several share a vector. */
   if (r->histories.payloads.enabled || r->histories.derive || r->histories.row_maps ||
-      r->histories.string_rows || r->histories.predict || r->histories.context_keys) {
+      r->histories.string_rows || r->histories.predict || r->histories.transform ||
+      r->histories.context_keys) {
     r->histories.lenders = Rf_allocVector(VECSXP, RWS_LENDERS);
     SET_VECTOR_ELT(r->tables, 4, r->histories.lenders);
   }
