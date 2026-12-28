@@ -94,3 +94,81 @@ test_that("a trial with many different numbers uses four bytes a slot", {
   x$value <- sample(rep_len(seq_len(33000L), n))
   expect_identical(work_space(x, "compact"), work(held = c(4 * 33000, 0, 0)))
 })
+
+# The trials of the context model number the rows of a column in arrays of
+# their own, which are apart from the writer's working space: see
+# rws_trim_contexts().
+
+# A table whose one double column has too many values to code. Its trial
+# numbers them all the same, which takes a number and a first row, of four
+# bytes each, for every row.
+numbered <- function(n, seed = 750) {
+  set.seed(seed)
+  data.frame(value = runif(n), flag = TRUE)
+}
+
+test_that("the arrays of a long table's context trials are given back once the table is written", {
+  scope_compression_test("RWS_CONTEXTS")
+  n <- 2^20
+  long <- numbered(n)
+  expect_identical(context_space(long), c(released = 8 * n, held = 0))
+
+  # between the two tables, and not only at the end: what the second takes
+  # is still held
+  short <- numbered(2^17, seed = 751)
+  x <- list(long, short)
+  expect_identical(context_space(x), c(released = 8 * n, held = 8 * 2^17))
+  expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+
+  # whatever holds the table, here a list that comes before a vector
+  x <- list(list(fit = list(model = long)), runif(1000))
+  expect_identical(context_space(x), c(released = 8 * n, held = 0))
+})
+
+test_that("the arrays of a short table's context trials are kept for the next table", {
+  scope_compression_test("RWS_CONTEXTS")
+  n <- 2^17
+  x <- list(numbered(n), numbered(n, seed = 751))
+  expect_identical(context_space(x), c(released = 0, held = 8 * n))
+})
+
+test_that("the columns of a table share the arrays of their context trials", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(750)
+  n <- 2^20
+  x <- data.frame(first = runif(n), second = runif(n), third = runif(n), flag = TRUE)
+  # given back once, after the table, and not after each column
+  expect_identical(context_space(x), c(released = 8 * n, held = 0))
+})
+
+test_that("the arrays of a trial of steps are given back after a column that tries none", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_CONTEXT_STEPS"))
+  set.seed(750)
+  n <- 2^19
+  key <- sample.int(64L, n, TRUE)
+  day <- cumsum(sample.int(3L, n, TRUE))
+  later <- cumsum(sample.int(3L, n, TRUE))
+  flag <- key > 32L
+
+  # The steps of a column take four bytes a row, beside the eight of its
+  # numbers and first rows. Two such columns in a row share them.
+  together <- data.frame(key = key, day = day, later = later, flag = flag)
+  expect_identical(context_space(together)[["released"]], 12 * n)
+
+  # A logical column has no steps: by the next column that has, the steps
+  # of the one before are given back, and it takes its own.
+  apart <- data.frame(key = key, day = day, flag = flag, later = later)
+  expect_identical(context_space(apart)[["released"]], 16 * n)
+
+  for (x in list(together, apart)) {
+    expect_lt(context_space(x)[["held"]], 4 * n)
+    expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
+  }
+})
+
+test_that("a write that tries no contexts takes none of their arrays", {
+  scope_envvars(compression_switches)
+  x <- numbered(2^20)
+  for (compress in c("none", "fast", "balanced"))
+    expect_identical(context_space(x, compress), c(released = 0, held = 0))
+})

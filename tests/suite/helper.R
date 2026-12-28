@@ -1068,6 +1068,14 @@ work_space <- function(x, compress = TRUE) {
   matrix(out, 2L, byrow = TRUE, dimnames = list(c("released", "held"), c("scratch", "aside", "plan")))
 }
 
+# The same for the arrays that the trials of the context model take, which
+# are apart from that space: the bytes given back while 'x' was written, and
+# those still held once it is.
+context_space <- function(x, compress = "compact") {
+  out <- .Call(rws:::r_rws_context_space, x, compress)
+  c(released = out[[1L]], held = out[[2L]])
+}
+
 # How many bytes of the vectors it makes rws_unserialize() copies to decode
 # later vectors with, rather than leave them where they are: the payloads
 # that an equal vector refers to, and the keys of derived columns, row

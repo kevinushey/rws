@@ -177,6 +177,7 @@ struct rws_contexts {
   size_t kept_firsts_room;
 
   struct tally* tally; /* writer only: see tally_bits() */
+  size_t released;     /* for tests: the bytes of the arrays that kept_array() freed */
 };
 
 static void* grow(void* data, size_t* room, size_t needed, size_t size)
@@ -225,6 +226,58 @@ void rws_free_contexts(rws_contexts* h)
   free(h->kept_firsts);
   free(h->tally);
   free(h);
+}
+
+/* What the trials hold of the arrays that rws_trim_contexts() frees. */
+static size_t work_bytes(const rws_contexts* h)
+{
+  return h->out_room + h->transformed_room + h->kept_out_room +
+         (h->symbols_room + h->firsts_room + h->kept_firsts_room + h->plain_room + h->plain_tree_room +
+          h->sample.room + h->screen.room) * sizeof(uint32_t);
+}
+
+void rws_context_space(const rws_contexts* h, size_t* released, size_t* held)
+{
+  *released = h != NULL ? h->released : 0;
+  *held = h != NULL ? work_bytes(h) : 0;
+}
+
+/* An array of the trials, or NULL once it is freed for being past what
+   the writer keeps between two objects. */
+static void* kept_array(void* data, size_t* room, size_t size, size_t* released)
+{
+  if (*room * size <= RWS_WORK_KEEP)
+    return data;
+
+  free(data);
+  *released += *room * size;
+  *room = 0;
+  return NULL;
+}
+
+/* Only the trial of a column's steps or differences takes these, and few
+   columns get that far. A column whose trial took none gives them back,
+   rather than hold them beside what the columns after it take. */
+static void trim_steps(rws_contexts* h)
+{
+  h->transformed = kept_array(h->transformed, &h->transformed_room, 1, &h->released);
+  h->kept_out = kept_array(h->kept_out, &h->kept_out_room, 1, &h->released);
+  h->kept_firsts = kept_array(h->kept_firsts, &h->kept_firsts_room, sizeof(uint32_t), &h->released);
+}
+
+void rws_trim_contexts(rws_contexts* h)
+{
+  if (h == NULL)
+    return;
+
+  trim_steps(h);
+  h->out = kept_array(h->out, &h->out_room, 1, &h->released);
+  h->symbols = kept_array(h->symbols, &h->symbols_room, sizeof(uint32_t), &h->released);
+  h->firsts = kept_array(h->firsts, &h->firsts_room, sizeof(uint32_t), &h->released);
+  h->plain = kept_array(h->plain, &h->plain_room, sizeof(uint32_t), &h->released);
+  h->plain_tree = kept_array(h->plain_tree, &h->plain_tree_room, sizeof(uint32_t), &h->released);
+  h->sample.data = kept_array(h->sample.data, &h->sample.room, sizeof(uint32_t), &h->released);
+  h->screen.data = kept_array(h->screen.data, &h->screen.room, sizeof(uint32_t), &h->released);
 }
 
 static rws_contexts* contexts_of(rws_histories* histories)
@@ -2340,10 +2393,11 @@ static void swap_kept(rws_contexts* h)
  * its values or SIZE_MAX. Only the one that a sample codes in the fewest
  * bits with no context is tried in full, and only if those bits put the
  * column under what the values take. Returns the smaller size, with its
- * plan in h->chosen.
+ * plan in h->chosen, and sets '*stepped' if that trial was made: it takes
+ * the arrays of trim_steps(), and its plan is written from them.
  */
 static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, uint8_t kind,
-                             size_t* literal, size_t best)
+                             size_t* literal, size_t best, bool* stepped)
 {
   unsigned width = kind == RWS_INT ? 4 : 8;
   if (kind == RWS_REAL && !whole((const double*) data, NULL, n))
@@ -2385,6 +2439,7 @@ static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data
   if (c->bits / 8 * (double) n / (double) m >= (double) (best != SIZE_MAX ? best : *literal))
     return best;
 
+  *stepped = true;
   plan kept = h->chosen;
   if (best != SIZE_MAX)
     swap_kept(h);
@@ -2419,10 +2474,13 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
   size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
+  bool stepped = false;
   if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
-    size = plan_transform(w, h, data, n, kind, literal, size);
+    size = plan_transform(w, h, data, n, kind, literal, size, &stepped);
   w->prediction.sample_savings = NULL;
   release_model(h);
+  if (!stepped)
+    trim_steps(h);
   return size;
 }
 
@@ -2485,6 +2543,8 @@ static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const r
   *p = (plan) { 0 };
   p->rows = n;
   p->distinct = distinct;
+  /* strings have no steps */
+  trim_steps(h);
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
   for (size_t i = 0; i < n; i++)
     h->symbols[i] = table->ids[rws_table_find(table, strings[i])];

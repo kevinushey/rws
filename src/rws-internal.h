@@ -542,6 +542,21 @@ void rws_free_masks(rws_masks* masks);
 typedef struct rws_contexts rws_contexts;
 void rws_free_contexts(rws_contexts* contexts);
 
+/*
+ * Free the arrays of a writer's trials that are past RWS_WORK_KEEP bytes,
+ * as rws_writer_trim_work() does the working space. For write_list() once
+ * the columns of a table are written: every column's trial numbers its
+ * rows in the same arrays, so they stay from one column to the next, and
+ * no trial of a table holds them across the write of another. The arrays
+ * of the longest table would otherwise be held until the writer closes,
+ * beside whatever the fits and matrices after it take (#750).
+ */
+void rws_trim_contexts(rws_contexts* contexts);
+
+/* For tests: the bytes that rws_trim_contexts() and the trials themselves
+   gave back of those arrays, and what the trials still hold of them. */
+void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held);
+
 typedef struct rws_column_dictionary {
   uint8_t* values;
   size_t count;
