@@ -275,6 +275,7 @@ test_that("a wide matrix is written as the blocks that measuring its rows made",
   # A row that is split has smaller blocks of both kinds, one among the
   # other: those that are stored are in the buffer too.
   z <- constant_rows(rows, 32768L)
+  z[23:26, 1:16384] <- sample.int(20000L, 4L * 16384L, TRUE)
   z[23:26, 16385:32768] <- random_doubles(4L * 16384L)
   bytes <- rws_serialize(z, "compact")
   expect_true(has_feature(bytes, "wide"))
