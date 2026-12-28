@@ -2292,6 +2292,13 @@ static bool keep_wide_bytes(rws_wide_rows* kept, const void* data, size_t n, siz
   return true;
 }
 
+static void swap_measured(rws_measured* a, rws_measured* b)
+{
+  rws_measured other = *a;
+  *a = *b;
+  *b = other;
+}
+
 size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
   rws_wide_rows* kept = &w->wide;
@@ -2299,20 +2306,20 @@ size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     return rws_payload_cost(w, data, n, width, SIZE_MAX);
 
   /* The row is measured as the literal of its own that it is written as,
-     and the blocks of the matrix's own literal stay as they are. */
-  rws_measured literal = w->measured;
-  w->measured = kept->row;
-  w->measured.limit = literal.limit;
+     and the blocks of the matrix's own literal stay as they are. The two
+     records change places, so that the writer owns each of them once
+     wherever measuring ends the write: see rws_writer_poll(). */
+  swap_measured(&w->measured, &kept->row);
+  w->measured.limit = kept->row.limit;
   w->measured.complete = false;
   w->measured.data = data;
   w->measured.n = n;
   size_t cost = rws_payload_cost(w, data, n, width, SIZE_MAX);
-  kept->row = w->measured;
-  w->measured = literal;
+  swap_measured(&w->measured, &kept->row);
 
   /* a block left as it is has its bytes in the row, which goes */
   const rws_measured* m = &kept->row;
-  size_t limit = literal.limit ? literal.limit : MAX_MEASURED;
+  size_t limit = w->measured.limit ? w->measured.limit : MAX_MEASURED;
   bool whole = m->complete;
   size_t start = 0;
   for (size_t i = 0; whole && i < m->n_spans; i++) {
