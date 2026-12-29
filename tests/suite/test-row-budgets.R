@@ -40,6 +40,13 @@ test_that("a large literal takes a slot between a smaller source and its selecti
   expect_true(has_row_map(bytes))
   expect_true(has_feature(bytes, "string_rows"))
   expect_identical(rws_unserialize(bytes), input)
+
+  # One before the first table is in the reader's history alone, behind
+  # the source. Neither side counts back that far for the slot.
+  input <- list(rep("other", 524289L), d, sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_identical(rws_unserialize(bytes), input)
 })
 
 test_that("a character slot cannot silently select another column across builds", {
@@ -255,8 +262,11 @@ test_that("a prediction key gives up the rest of a shared copy once the whole co
   expect_identical(key_copies(list(d, trigger), "balanced"), n * 8)
   # A vector of 232 MiB leaves the column no room among 256 MiB of
   # whole columns. The derived history counts 24 MiB of each and so
-  # still has both keys.
-  expect_identical(key_copies(list(d, trigger, numeric(232L * 131072L)), "balanced"), 24 * 2^20)
+  # still has both keys. An R whose interrupt flags rws cannot find
+  # has the long vector's key copied once it is written, so a second
+  # callback has it copied everywhere.
+  again <- changing_when_written(runif(100L), -1)
+  expect_identical(key_copies(list(d, trigger, numeric(232L * 131072L), again), "balanced"), 48 * 2^20)
 })
 
 test_that("a literal larger than the entire budget leaves no earlier source", {
