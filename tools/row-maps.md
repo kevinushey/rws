@@ -48,6 +48,13 @@ remain. This finds an ordered subset with just the output index. A
 shuffle, repeated row or edited column can make this search fail, in
 which case the writer can still compress each column on its own.
 
+If either search fails and both tables have the same number of rows,
+check for two unchanged numeric columns and try the rows in place.
+In the `flight_tables` workspace the join with weather leaves the
+flights in order but changes four date columns. Keeping more columns
+in the history brings all four into the search, so neither set of
+alternate columns matches.
+
 The first column using a map must cover its entire cost. Measure the
 compressed cost of a selection bitmap, or, for reordered rows or
 subsets so sparse that raw row numbers are smaller than the bitmap,

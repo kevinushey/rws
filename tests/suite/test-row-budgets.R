@@ -77,6 +77,19 @@ test_that("a larger unrelated table with more matching names leaves a usable sou
   expect_identical(rws_unserialize(bytes), input)
 })
 
+test_that("a join can change columns in both sets of keys and keep the row order", {
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  d <- data.frame(year = rep(2013L, 65536L), month = rep(1:8, 8192L),
+                  id = sample.int(65536L), value = rnorm(65536L))
+  joined <- d[seq_len(nrow(d)), ]
+  joined[1, c("year", "month")] <- NA_integer_
+  input <- list(d, joined)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
 test_that("the reader bounds an index even when its source has enough rows", {
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "row_maps")
   stored <- function(data) c(varints(length(data)), as.raw(0), data)

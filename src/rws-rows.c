@@ -224,6 +224,28 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const pair* pairs, uns
   return 0;
 }
 
+/* A join can leave the rows in place but change several columns, so
+   neither alternating set matches. Two unchanged columns suffice to
+   try the identity after the usual search fails. */
+static unsigned unchanged_rows(rws_row_map* map, const pair* pairs, unsigned count)
+{
+  if (map->rows != map->source_rows)
+    return 0;
+  unsigned unchanged = 0;
+  for (unsigned j = 0; j < count; j++) {
+    const rws_source* key = pairs[j].key;
+    if (memcmp(key->data, pairs[j].to, map->rows * key->width))
+      continue;
+    if (++unchanged < 2)
+      continue;
+    allocate_index(map, map->rows);
+    for (size_t i = 0; i < map->rows; i++)
+      map->index[i] = (uint32_t) i;
+    return BITMAP;
+  }
+  return 0;
+}
+
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
 {
   rws_derived* h = w->histories.derived;
@@ -280,6 +302,8 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     }
 
     map->mode = plan_map(w, map, selected, count);
+    if (!map->mode)
+      map->mode = unchanged_rows(map, selected, count);
     if (map->mode) {
       map->cost = 0;
       map->later = UNKNOWN;
