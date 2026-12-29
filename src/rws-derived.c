@@ -150,13 +150,33 @@ static rws_derived* derived_of(rws_histories* histories)
   return histories->derived;
 }
 
+/* Let go of the bytes of a key that leaves its history. A predictor key
+   can share the copy of a whole column, and refers to less of it: once
+   the column leaves, it keeps no more than that. */
+static void release(rws_histories* histories, source* key)
+{
+  rws_derived* h = histories->derived;
+  source* sharer = NULL;
+  for (unsigned j = 0; key->copy != NULL && j < h->kept; j++) {
+    if (h->keys[j].copy == key->copy && &h->keys[j] != key)
+      sharer = &h->keys[j];
+  }
+
+  rws_drop_copy(key->copy);
+  rws_release_lender(histories, &key->lender);
+
+  if (sharer != NULL) {
+    sharer->copy = rws_shrink_copy(sharer->copy, sharer->bytes);
+    sharer->data = sharer->copy;
+  }
+}
+
 /* Drop the oldest key of a history that evicts in that order alone. */
 static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
 {
   source* oldest = &keys[--*kept];
   *used -= oldest->charge;
-  rws_drop_copy(oldest->copy);
-  rws_release_lender(histories, &oldest->lender);
+  release(histories, oldest);
 }
 
 /* Old files pin predictor keys, new ones pin row sources. */
@@ -168,8 +188,7 @@ static void drop_unpinned(rws_histories* histories, source* keys, unsigned* kept
   if (keys[j].pinned)
     j = *kept - 1;
   *used -= keys[j].charge;
-  rws_drop_copy(keys[j].copy);
-  rws_release_lender(histories, &keys[j].lender);
+  release(histories, &keys[j]);
   memmove(keys + j, keys + j + 1, (--*kept - j) * sizeof(source));
 }
 

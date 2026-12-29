@@ -1061,6 +1061,12 @@ history_copies <- function(x, compress = TRUE) {
   .Call(rws:::r_rws_history_copies, x, compress)
 }
 
+# How many bytes the copies take that the keys of derived columns hold once
+# 'x' is written, whichever other history shares them.
+key_copies <- function(x, compress = TRUE) {
+  .Call(rws:::r_rws_key_copies, x, compress)
+}
+
 # How many bytes of working space rws_serialize() gave back between two
 # objects of 'x', and how many it still holds once 'x' is written: of the
 # space of its trials, of the one that a trial puts aside for another, and

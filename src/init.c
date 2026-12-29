@@ -532,6 +532,7 @@ typedef struct borrowed_call {
   SEXP object;
   double size;
   double copied;
+  double key_copies;
   double tables[4];
   double work[6];
   double contexts[2];
@@ -547,6 +548,9 @@ static SEXP borrowed_body(void* data)
   rws_write_object(w, call->object);
   call->size = (double) w->borrowed_size;
   call->copied = (double) w->histories.copied;
+  const rws_derived* h = w->histories.derived;
+  for (unsigned j = 0; h != NULL && j < h->kept; j++)
+    call->key_copies += (double) rws_copy_bytes(h->keys[j].copy);
   call->tables[0] = (double) w->table.count;
   call->tables[1] = (double) w->table.capacity;
   call->tables[2] = (double) w->pinned_strings.pins.capacity;
@@ -654,6 +658,20 @@ static SEXP r_rws_history_copies(SEXP object, SEXP compress)
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
   return Rf_ScalarReal(call.copied);
+}
+
+/* How many bytes the copies take that the keys of derived columns hold
+   once an object is written. A key can share the copy of a whole column
+   that a row map selects from, and refers to less of it. */
+static SEXP r_rws_key_copies(SEXP object, SEXP compress)
+{
+  borrowed_call call;
+  memset(&call, 0, sizeof(call));
+  call.object = object;
+  rws_set_policy(&call.writer, as_compression(compress));
+
+  R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
+  return Rf_ScalarReal(call.key_copies);
 }
 
 /* How many objects and strings have ids once an object is written, the
@@ -1244,6 +1262,7 @@ static const R_CallMethodDef call_methods[] = {
   { "r_rws_borrowed_size", (DL_FUNC) &r_rws_borrowed_size, 2 },
   { "r_rws_replayed", (DL_FUNC) &r_rws_replayed, 3 },
   { "r_rws_history_copies", (DL_FUNC) &r_rws_history_copies, 2 },
+  { "r_rws_key_copies", (DL_FUNC) &r_rws_key_copies, 2 },
   { "r_rws_table_sizes", (DL_FUNC) &r_rws_table_sizes, 2 },
   { "r_rws_work_space", (DL_FUNC) &r_rws_work_space, 2 },
   { "r_rws_context_space", (DL_FUNC) &r_rws_context_space, 2 },

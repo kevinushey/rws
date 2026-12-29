@@ -149,3 +149,69 @@ test_that("a whole column and a shorter prediction key share a callback copy", {
   expect_identical(out[[1L]]$id, expected)
   expect_identical(out[[3L]], sub)
 })
+
+test_that("a prediction key gives up the rest of a shared copy once the whole column leaves", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  # The derived history keeps 24 MiB of the 25 MiB column. At the
+  # callback its key shares the copy of all of it.
+  n <- 25L * 131072L
+  d <- data.frame(id = seq_len(n) + 0, flag = rep(TRUE, n))
+  trigger <- changing_when_written(runif(100L), -1)
+  expect_identical(key_copies(list(d, trigger), "balanced"), n * 8)
+  # A vector of 232 MiB leaves the column no room among 256 MiB of
+  # whole columns. The derived history counts 24 MiB of each and so
+  # still has both keys.
+  expect_identical(key_copies(list(d, trigger, numeric(232L * 131072L)), "balanced"), 24 * 2^20)
+})
+
+test_that("a literal larger than the entire budget leaves no earlier source", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  table <- function() data.frame(a = sample.int(4096L), b = rnorm(4096L))
+  selection <- function(d) {
+    sub <- d[-7L, ]
+    row.names(sub) <- NULL
+    sub
+  }
+  d <- table()
+  # four bytes more than 256 MiB
+  large <- integer(2^26 + 1)
+  expect_false(has_row_map(rws_serialize(list(d, large, selection(d)), "balanced")))
+  # A table after it is a source as usual.
+  other <- table()
+  input <- list(d, large, selection(d), other, selection(other))
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_identical(rws_unserialize(bytes), input)
+
+  # A source of 1,025 integers, then 1,024 constant blocks of 65,536
+  # zeros and one last integer. A reader that skipped the large vector
+  # would find the source in slot 0.
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "row_maps")
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  first <- stored(c(as.raw(c(17, 3, 12)), varints(1025), writeBin(1:1025, raw()), as.raw(12), varints(2^26 + 1)))
+  zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+  marker <- as.raw(c(12, 250, rep(255, 8), 1))
+  last <- stored(c(raw(4), marker, as.raw(c(0, 1)), varints(1024), as.raw(c(rep(255, 128), 0, 31))))
+  expect_error(rws_unserialize(with_digest(c(header, first, rep(zeros, 1024L), last))), "invalid row map source")
+})
+
+test_that("a selection with more rows than the index holds keeps its ordinary columns", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  # The row numbers of 8,388,608 rows take 32 MiB.
+  n <- 8388610L
+  id <- sample.int(n)
+  d <- data.frame(id = id, group = id %% 7L)
+  for (dropped in 1:2) {
+    sub <- d[-seq_len(dropped), ]
+    row.names(sub) <- NULL
+    input <- list(d, sub)
+    bytes <- rws_serialize(input, "balanced")
+    expect_identical(has_row_map(bytes), dropped == 2L)
+    expect_identical(rws_unserialize(bytes), input)
+  }
+})

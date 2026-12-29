@@ -427,6 +427,20 @@ test_that("a mapped string predictor takes precedence over a shorter table's col
   expect_true(has_feature(bytes, "predictions"))
 })
 
+test_that("a string predictor keeps its slot behind a long character vector", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  x <- fixture_predictions()
+  # An earlier build gave a vector of this length no slot, so a term
+  # that counts it flags its slot: directly, and through a row map.
+  gap <- rep("gap", 524289L)
+  bytes <- prediction_bytes(list(x$fit, x$held["unit"], gap, x$held))
+  expect_true(has_feature(bytes, "predictions"))
+  bytes <- prediction_bytes(list(x$fit, x$data, gap, x$held))
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_true(has_feature(bytes, "predictions"))
+})
+
 test_that("a prediction can only select strings through a map already written", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches, RWS_COLUMN_ORDER = "0")
@@ -928,4 +942,32 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(selected(1032), "invalid prediction string row")
   header <- set_features(header, "predictions", value = FALSE)
   expect_error(stream(), "invalid linear prediction")
+})
+
+test_that("a prediction term cannot name another character vector across builds", {
+  skip_if_not(replays_qr())
+  # An earlier writer skipped the long vector, so its slot 0 is the
+  # strings, which this reader has in slot 1.
+  strings <- sprintf("s%04d", seq_len(1024L))
+  plain <- rws_serialize(list(strings, rep("gap", 524289L)), "none")
+  data <- without_digest(plain)[-seq_along(file_header(plain))]
+  data <- data[-length(data)]
+  data[2] <- as.raw(3L)
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "predictions", "string_rows")
+  stored <- function(x) c(varints(length(x)), as.raw(0), x)
+  blocks <- lapply(seq(1L, length(data), by = 2^18), function(i) {
+    stored(data[i:min(i + 2^18 - 1L, length(data))])
+  })
+  prefix <- c(header, do.call(c, blocks))
+  result <- 2 * (strings == strings[1024L])
+  read <- function(slot) {
+    last <- c(
+      as.raw(c(13, 235, rep(255, 8), 1)), varints(1024L), as.raw(c(0, 1, 5, slot)), varints(1023L),
+      writeBin(2, raw()), .Call(rws:::r_rws_qr_hash, result), as.raw(31)
+    )
+    rws_unserialize(with_digest(c(prefix, stored(last))))
+  }
+  expect_error(read(0), "invalid prediction string source")
+  expect_error(read(1), "invalid prediction string source")
+  expect_identical(read(128 + 1)[[3L]], result)
 })

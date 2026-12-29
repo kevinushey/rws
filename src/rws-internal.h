@@ -665,6 +665,12 @@ void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 void* rws_own_copy(size_t bytes);
 void rws_drop_copy(void* copy);
+/* The copy with only its first 'bytes', which may be elsewhere, once the
+   history that asks is the last to hold it. A history that shared a longer
+   copy than it refers to gives up the rest this way. */
+void* rws_shrink_copy(void* copy, size_t bytes);
+/* The bytes that a copy takes, and zero for none. */
+size_t rws_copy_bytes(const void* copy);
 
 void rws_remember_keys(
   rws_histories* histories,

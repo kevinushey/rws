@@ -716,6 +716,17 @@ test_that("a list pins existing keys at most once, until it ends", {
     read(pair, pair, vector(x), vector(y, pin(1)), vector(x, pin(1))),
     list(list(x, y), x)
   )
+
+  # A mask without bit 32 pins the predictor keys of an earlier build.
+  # A map names those even after the list with the pin has ended, and
+  # the numeric sources have gone by then.
+  map <- function(slot) {
+    c(as.raw(c(12, 250, rep(255, 8), 1, slot, 1)), varints(1024), as.raw(c(rep(255, 128), 0)))
+  }
+  for (mask in c(1, 2^32 + 1)) {
+    expect_identical(read(pair, pair, vector(x), vector(y, pin(mask)), map(0)), list(list(x, y), y[1:1024]))
+    expect_identical(read(pair, pair, vector(x), vector(y, pin(mask)), map(1)), list(list(x, y), x[1:1024]))
+  }
 })
 
 test_that("a selection pays for its bitmap at its compressed size", {

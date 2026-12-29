@@ -6,7 +6,10 @@
 
 /* Ahead of a copy. Its size leaves the copy aligned as malloc() aligns. */
 typedef union copy_header {
-  size_t holders; /* the histories that have yet to drop the copy */
+  struct {
+    size_t holders; /* the histories that have yet to drop the copy */
+    size_t bytes;
+  } copy;
   uint64_t aligned[2];
 } copy_header;
 
@@ -16,8 +19,32 @@ void* rws_own_copy(size_t bytes)
   if (header == NULL)
     rws_no_memory("rws: cannot allocate the copy of a vector that later ones are compared with");
 
-  header->holders = 1;
+  header->copy.holders = 1;
+  header->copy.bytes = bytes;
   return header + 1;
+}
+
+size_t rws_copy_bytes(const void* copy)
+{
+  return copy != NULL ? ((const copy_header*) copy - 1)->copy.bytes : 0;
+}
+
+void* rws_shrink_copy(void* copy, size_t bytes)
+{
+  if (copy == NULL)
+    return NULL;
+
+  copy_header* header = (copy_header*) copy - 1;
+  if (header->copy.holders != 1 || header->copy.bytes <= bytes)
+    return copy;
+
+  /* the copy stays as it is where the allocator cannot shorten it */
+  copy_header* shorter = realloc(header, sizeof(copy_header) + bytes);
+  if (shorter == NULL)
+    return copy;
+
+  shorter->copy.bytes = bytes;
+  return shorter + 1;
 }
 
 void rws_drop_copy(void* copy)
@@ -26,7 +53,7 @@ void rws_drop_copy(void* copy)
     return;
 
   copy_header* header = (copy_header*) copy - 1;
-  if (--header->holders == 0)
+  if (--header->copy.holders == 0)
     free(header);
 }
 
@@ -54,7 +81,7 @@ void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes)
   for (unsigned i = 0; i < histories->n_shared; i++) {
     rws_shared_copy* shared = &histories->shared[i];
     if (shared->lent == lent && shared->bytes >= bytes) {
-      ((copy_header*) shared->copy - 1)->holders++;
+      ((copy_header*) shared->copy - 1)->copy.holders++;
       return shared->copy;
     }
   }
