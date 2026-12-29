@@ -106,6 +106,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("coded steps require coded columns");
   if ((extensions & RWS_VERSION_ADJACENT) && !(extensions & RWS_VERSION_RECORDS))
     rws_corrupt("adjacent columns require record blocks");
+  if ((extensions & RWS_VERSION_LONG_ROWS) && !(extensions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_STRING_ROWS)))
+    rws_corrupt("long row maps require row maps");
   if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
       (extensions & (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS)) != (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS))
     rws_corrupt("mapped derived keys require derived columns and row maps");

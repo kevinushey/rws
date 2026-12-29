@@ -528,6 +528,13 @@ typedef struct rws_derived {
   rws_source strings[RWS_STRING_KEYS]; /* character vectors, as pointers to their strings */
   size_t strings_used;
   unsigned strings_kept;
+  /* the sources of more than RWS_ROW_MAX_ROWS rows: see RWS_LONG_ROW_KEYS */
+  rws_source long_sources[RWS_LONG_ROW_KEYS];
+  size_t long_sources_used;
+  unsigned long_sources_kept;
+  rws_source long_strings[RWS_LONG_STRING_KEYS];
+  size_t long_strings_used;
+  unsigned long_strings_kept;
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
 } rws_derived;
@@ -585,7 +592,8 @@ typedef struct rws_column_dictionary {
    are, so those of them that have the same vector share the copy that is
    made of it then: see rws_copy_lent(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_LONG_ROW_KEYS + RWS_LONG_STRING_KEYS + \
+                     RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 /* A copy that histories can share, and the bytes it was made of. */
 typedef struct rws_shared_copy {
@@ -620,6 +628,8 @@ typedef struct rws_histories {
   bool derive;
   bool row_maps;
   bool string_rows; /* keep the character vectors that row maps select from */
+  bool long_rows; /* keep the sources of more than RWS_ROW_MAX_ROWS rows: RWS_VERSION_LONG_ROWS */
+  bool named_sources; /* writer only: such a source of numbers has its vector once it has a name */
   bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;
 
@@ -636,6 +646,9 @@ const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, 
 void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector);
+/* The name of the column that a writer stored last, by which a table
+   finds the sources of its columns: 'rows' numbers at 'data'. */
+void rws_name_derived(rws_histories* histories, const void* data, size_t rows, uintptr_t name);
 void rws_snapshot_derived(rws_histories* histories);
 void rws_hold_lender(rws_histories* histories, unsigned* lender, SEXP vector);
 void rws_release_lender(rws_histories* histories, unsigned* lender);
@@ -876,6 +889,7 @@ typedef struct rws_compression_policy {
   bool try_logarithms;
   bool try_row_maps;
   bool try_string_rows;
+  bool try_long_rows;
   bool try_selections;
   bool try_products;
   bool try_predictions;

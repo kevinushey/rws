@@ -500,6 +500,11 @@ for text. If the table also has each flight's airline, the numeric
 columns have already found rows `3, 1, 4`, and the airlines of the second
 table are those of the same rows in the first.
 
+**Long row maps** (`RWS_LONG_ROW_MAPS`) do both for a first table of
+more than 524,288 rows, up to 4,194,304. Such a table takes more memory
+to compare with, so its columns are kept apart from those of shorter
+tables.
+
 ## What patterns do strings and records contain?
 
 ### Give repeated labels short names

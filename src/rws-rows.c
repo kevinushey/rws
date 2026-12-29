@@ -10,6 +10,10 @@
    which have a history and slots of their own (#688). */
 enum { REUSE = RWS_MAP_REUSE, BITMAP, INDEX };
 
+/* With the mode: the source has more than RWS_ROW_MAX_ROWS rows, and its
+   slot is one in the history of those (#762). */
+#define LONG_SOURCE 8u
+
 /* What rws_map_is_paid() found of the number columns still to come. */
 enum { UNKNOWN, LOSES, PAYS };
 
@@ -134,9 +138,25 @@ static unsigned newest_of(const rws_source* keys, unsigned kept, uintptr_t name,
   return kept;
 }
 
-static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
+static bool is_long(size_t source_rows)
 {
-  return newest_of(h->keys, h->kept, name, rows, width);
+  return source_rows > RWS_ROW_MAX_ROWS;
+}
+
+/* The history that numeric sources are in, long ones or the others, and
+   how many it holds. A vector of more than RWS_ROW_MAX_ROWS rows is in
+   both, and a source only where the long ones are. */
+static const rws_source* sources_of(const rws_derived* h, bool long_ones, unsigned* kept)
+{
+  *kept = long_ones ? h->long_sources_kept : h->kept;
+  return long_ones ? h->long_sources : h->keys;
+}
+
+/* The same for character vectors, each of which is in one. */
+static const rws_source* string_sources_of(const rws_derived* h, bool long_ones, unsigned* kept)
+{
+  *kept = long_ones ? h->long_strings_kept : h->strings_kept;
+  return long_ones ? h->long_strings : h->strings;
 }
 
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
@@ -148,13 +168,16 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
 
   /* Match names by interned string address. Reused addresses can
      cause extra trials, never a match without verifying the bytes. */
-  pair pairs[RWS_ROW_KEYS];
+  pair pairs[RWS_ROW_KEYS + RWS_LONG_ROW_KEYS];
   unsigned found = 0;
   size_t source_rows = 0, rows = 0;
   unsigned best = 0;
-  for (unsigned k = 0; k < h->kept; k++) {
-    const rws_source* key = &h->keys[k];
-    if (!key->name || key->rows > RWS_ROW_MAX_ROWS || newest_key(h, key->name, key->rows, key->width) != k)
+  for (unsigned k = 0; k < h->kept + h->long_sources_kept; k++) {
+    unsigned kept;
+    const rws_source* keys = sources_of(h, k >= h->kept, &kept);
+    const rws_source* key = &keys[k >= h->kept ? k - h->kept : k];
+    if (!key->name || is_long(key->rows) != (k >= h->kept) ||
+        newest_of(keys, kept, key->name, key->rows, key->width) != (unsigned) (key - keys))
       continue;
     for (size_t i = 0; i < n; i++) {
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
@@ -215,7 +238,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   else {
     map->items = items;
     for (unsigned j = 0; j < count; j++) {
-      rws_source* key = &h->keys[pairs[j].key - h->keys];
+      rws_source* key = (rws_source*) pairs[j].key;
       key->planned = true;
       key->column = pairs[j].index;
     }
@@ -233,6 +256,10 @@ void rws_unplan_rows(rws_derived* h, size_t column)
     if (h->keys[j].planned && h->keys[j].column == column)
       h->keys[j].planned = false;
   }
+  for (unsigned j = 0; j < h->long_sources_kept; j++) {
+    if (h->long_sources[j].planned && h->long_sources[j].column == column)
+      h->long_sources[j].planned = false;
+  }
 }
 
 void rws_end_plan(rws_derived* h)
@@ -242,6 +269,8 @@ void rws_end_plan(rws_derived* h)
   h->map.rows = 0;
   for (unsigned j = 0; j < h->kept; j++)
     h->keys[j].planned = false;
+  for (unsigned j = 0; j < h->long_sources_kept; j++)
+    h->long_sources[j].planned = false;
 }
 
 /* Whether the column planned for 'key' still needs its source: it holds
@@ -360,7 +389,7 @@ static void put_map(rws_writer* w, unsigned slot)
   rws_prediction saved = rws_suspend_prediction(w);
   rws_put_varint(w, RWS_ROW_MAP_MARKER);
   rws_put_u8(w, (uint8_t) slot);
-  rws_put_u8(w, (uint8_t) map->mode);
+  rws_put_u8(w, (uint8_t) (map->mode | (is_long(map->source_rows) ? LONG_SOURCE : 0)));
   if (map->mode != REUSE) {
     rws_put_varint(w, map->rows);
     rws_category(w, RWS_STAT_numeric);
@@ -384,10 +413,12 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
     return false;
 
   rws_row_map* map = &h->map;
-  unsigned slot = newest_key(h, name, map->source_rows, width);
-  if (slot == h->kept)
+  unsigned kept;
+  const rws_source* keys = sources_of(h, is_long(map->source_rows), &kept);
+  unsigned slot = newest_of(keys, kept, name, map->source_rows, width);
+  if (slot == kept)
     return false;
-  if (!selects(map, h->keys[slot].data, data, width))
+  if (!selects(map, keys[slot].data, data, width))
     return false;
 
   /* Four full blocks cost at least sixteen header bytes, more than
@@ -398,6 +429,8 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
     return false;
 
   w->versions |= RWS_VERSION_ROW_MAPS;
+  if (is_long(map->source_rows))
+    w->versions |= RWS_VERSION_LONG_ROWS;
   put_map(w, slot);
   rws_writer_progress(w, n * width);
   return true;
@@ -412,9 +445,10 @@ bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strin
   if (!h || !n || n != h->map.rows)
     return false;
 
-  unsigned width = sizeof(SEXP);
-  *slot = newest_of(h->strings, h->strings_kept, name, h->map.source_rows, width);
-  return *slot < h->strings_kept && selects(&h->map, h->strings[*slot].data, (const uint8_t*) strings, width);
+  unsigned width = sizeof(SEXP), kept;
+  const rws_source* keys = string_sources_of(h, is_long(h->map.source_rows), &kept);
+  *slot = newest_of(keys, kept, name, h->map.source_rows, width);
+  return *slot < kept && selects(&h->map, keys[*slot].data, (const uint8_t*) strings, width);
 }
 
 /* Whether a character column can have the current map at the price of a
@@ -435,8 +469,10 @@ bool rws_map_is_paid(rws_writer* w)
   rws_prediction saved = w->prediction;
   rws_predict_literal(w, map->rows);
   map->later = LOSES;
-  for (unsigned j = 0; j < h->kept && map->later == LOSES; j++) {
-    const rws_source* key = &h->keys[j];
+  unsigned kept;
+  const rws_source* keys = sources_of(h, is_long(map->source_rows), &kept);
+  for (unsigned j = 0; j < kept && map->later == LOSES; j++) {
+    const rws_source* key = &keys[j];
     if (!key->planned || !needs_source(w, key, NULL, 0, 0))
       continue;
 
@@ -454,6 +490,8 @@ bool rws_map_is_paid(rws_writer* w)
 void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n)
 {
   w->versions |= RWS_VERSION_STRING_ROWS;
+  if (is_long(w->histories.derived->map.source_rows))
+    w->versions |= RWS_VERSION_LONG_ROWS;
   put_map(w, slot);
   rws_writer_progress(w, n * sizeof(SEXP));
 }
@@ -505,11 +543,15 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
   unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > RWS_ROW_MAX_ROWS)
+  bool long_ones = (mode & LONG_SOURCE) != 0;
+  unsigned kept = 0;
+  /* a reader has no long ones unless the file sets RWS_VERSION_LONG_ROWS */
+  const rws_source* keys = h ? sources_of(h, long_ones, &kept) : NULL;
+  if (slot >= kept || keys[slot].width != width || is_long(keys[slot].rows) != long_ones)
     rws_corrupt("invalid row map source");
 
-  *source = h->keys[slot].data;
-  return read_map(r, &h->keys[slot], mode);
+  *source = keys[slot].data;
+  return read_map(r, &keys[slot], mode & ~LONG_SOURCE);
 }
 
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
@@ -517,11 +559,13 @@ size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
   unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->strings_kept)
+  unsigned kept = 0;
+  const rws_source* keys = h ? string_sources_of(h, (mode & LONG_SOURCE) != 0, &kept) : NULL;
+  if (slot >= kept)
     rws_corrupt("invalid row map source");
 
-  *source = (const SEXP*) h->strings[slot].data;
-  return read_map(r, &h->strings[slot], mode);
+  *source = (const SEXP*) keys[slot].data;
+  return read_map(r, &keys[slot], mode & ~LONG_SOURCE);
 }
 
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width)

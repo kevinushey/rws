@@ -366,6 +366,7 @@ test_that("compact enables every size optimization by default", {
   noise <- runif(32768L)
   frame <- data.frame(id = key, value = noise)
   named <- cbind(frame, name = state.name[key %% 50L + 1L], stringsAsFactors = FALSE)
+  long <- data.frame(id = sample.int(524289L), value = rep_len(key, 524289L))
   source("fixtures/values.R", local = TRUE)
   cases <- list(
     RWS_COLUMN_ORDER = fixture_column_order(),
@@ -396,6 +397,7 @@ test_that("compact enables every size optimization by default", {
     RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
     RWS_ROW_MAPS = list(frame, frame[-1L, ]),
     RWS_STRING_ROW_MAPS = list(named, named[-1L, ]),
+    RWS_LONG_ROW_MAPS = list(long, long[-1L, ]),
     RWS_HEX = hex_keys(5000L),
     RWS_TEXT_ZSTD = paste(sample(c(letters, state.name), 40000, TRUE), collapse = " "),
     RWS_STRING_DELTAS = list(sprintf("key-%d", 1:20000), sprintf("key-%d", 20000:1)),

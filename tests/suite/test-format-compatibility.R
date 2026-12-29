@@ -288,6 +288,19 @@ test_that("restores character columns by the rows of their table", {
   }
 })
 
+test_that("restores the rows of a table of more than 524,288 rows", {
+  header <- fixture_header(fixture_path("long-rows"))
+  expect_true(has_feature(header, "long_rows"))
+  expect_true(has_feature(header, "row_maps"))
+  expect_true(has_feature(header, "string_rows"))
+  expected <- fixture_long_rows()
+  for (out in read_fixture("long-rows")) {
+    expect_identical(out, expected)
+    expect_true(same_object(out[[2]]$region, out[[5]]))
+    expect_true(same_object(out[[3]]$id, out[[6]]))
+  }
+})
+
 test_that("pins the sources of a selection in a full history", {
   header <- fixture_header(fixture_path("row-pins"))
   expect_true(has_feature(header, "row_maps"))

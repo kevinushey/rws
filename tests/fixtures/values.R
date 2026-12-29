@@ -195,6 +195,22 @@ fixture_string_rows <- function() {
   list(d, filtered, leading, reversed, filtered$code, reversed$region)
 }
 
+# A table of one row more than the history of row maps takes a source
+# of, and three selections of its rows: all but a few, all in another
+# order and with other columns first, and one row in 257.
+fixture_long_rows <- function() {
+  n <- 524289L
+  i <- seq_len(n)
+  id <- i * 3L + (i %% 5L == 0L)
+  few <- c("north", "south", NA, "", "east")
+  d <- data.frame(id = id, value = (id %% 193L) * 2^-10, region = few[id %% 5L + 1L], stringsAsFactors = FALSE)
+  filtered <- d[-(300:310), ]
+  reversed <- d[n:1, c("region", "value", "id")]
+  some <- d[seq(7L, n, by = 257L), ]
+  row.names(filtered) <- row.names(reversed) <- row.names(some) <- NULL
+  list(d, filtered, reversed, some, filtered$region, reversed$id)
+}
+
 # Thirty vectors and the table's two columns fill the 32 keys of the
 # row-map history. The selection's first column is new, and storing it
 # would evict the table's first column before the selection uses it.

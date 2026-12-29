@@ -765,6 +765,8 @@ static SEXP read_copies_body(void* data)
     call->held += count_lent(h->keys, h->kept, lenders, taken);
     call->held += count_lent(h->mapped, h->mapped_kept, lenders, taken);
     call->held += count_lent(h->strings, h->strings_kept, lenders, taken);
+    call->held += count_lent(h->long_sources, h->long_sources_kept, lenders, taken);
+    call->held += count_lent(h->long_strings, h->long_strings_kept, lenders, taken);
   }
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
     const rws_keys* key = &r->histories.lookup.keys[i];

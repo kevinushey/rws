@@ -926,6 +926,8 @@ void rws_writer_start_blocks(rws_writer* w)
   bool keys = rws_writer_guards_columns(w) || w->policy.try_selections;
   w->histories.borrow = w->histories.payloads.enabled || keys;
   w->histories.long_keys = keys;
+  w->histories.long_rows = w->policy.try_long_rows;
+  w->histories.named_sources = true;
 
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_metadata] += w->size;

@@ -74,6 +74,7 @@ labels <- c(
   glm = "vectors, QR matrix and response of a logistic model of them",
   selection = "table and a sorted copy",
   customers = "table with two character columns and 80% of its rows",
+  orders = "table of a million rows and 80% of them",
   split = "matrix, training rows and test rows",
   scores = "decimals and their first 10 principal components",
   predictions = "a linear fit and predictions on new rows",

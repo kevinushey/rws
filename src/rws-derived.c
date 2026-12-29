@@ -26,6 +26,10 @@ void rws_free_derived(rws_derived* cache)
     rws_drop_copy(cache->mapped[j].copy);
   for (unsigned j = 0; j < cache->strings_kept; j++)
     rws_drop_copy(cache->strings[j].copy);
+  for (unsigned j = 0; j < cache->long_sources_kept; j++)
+    rws_drop_copy(cache->long_sources[j].copy);
+  for (unsigned j = 0; j < cache->long_strings_kept; j++)
+    rws_drop_copy(cache->long_strings[j].copy);
   free(cache->map.index);
   free(cache);
 }
@@ -78,6 +82,11 @@ void rws_snapshot_derived(rws_histories* histories)
   if (!h)
     return;
 
+  /* First, as each is all of its vector: the key below that has the same
+     one copies at most RWS_DERIVED_BUDGET of it, and shares this copy
+     instead: see rws_copy_lent(). */
+  for (unsigned j = 0; j < h->long_sources_kept; j++)
+    own(histories, &h->long_sources[j]);
   for (unsigned j = 0; j < h->kept; j++)
     own(histories, &h->keys[j]);
   for (unsigned j = 0; j < h->mapped_kept; j++)
@@ -86,6 +95,8 @@ void rws_snapshot_derived(rws_histories* histories)
      the pointers is enough */
   for (unsigned j = 0; j < h->strings_kept; j++)
     own(histories, &h->strings[j]);
+  for (unsigned j = 0; j < h->long_strings_kept; j++)
+    own(histories, &h->long_strings[j]);
 }
 
 static size_t key_charge(size_t rows, unsigned width)
@@ -141,6 +152,37 @@ static rws_derived* derived_of(rws_histories* histories)
   return histories->derived;
 }
 
+/* Drop the oldest key of a history that evicts in that order alone. */
+static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
+{
+  source* oldest = &keys[--*kept];
+  *used -= oldest->charge;
+  rws_drop_copy(oldest->copy);
+  rws_release_lender(histories, &oldest->lender);
+}
+
+static bool is_long_source(const rws_histories* histories, size_t rows)
+{
+  return histories->long_rows && rows > RWS_ROW_MAX_ROWS && rows <= RWS_LONG_ROW_MAX_ROWS;
+}
+
+/* A source of more than RWS_ROW_MAX_ROWS rows also has a place among
+   those alone. A writer finds a source by the name of its column, and
+   leaves any other vector where it is: that still takes the place it has
+   for a reader, but is neither held nor copied at a callback, as the
+   matrices and the plain vectors of that length are not. */
+static void cache_long(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector)
+{
+  rws_derived* h = histories->derived;
+  size_t bytes = rows * width;
+  while (h->long_sources_kept == RWS_LONG_ROW_KEYS || h->long_sources_used + bytes > RWS_LONG_ROW_BUDGET)
+    drop_oldest(histories, h->long_sources, &h->long_sources_kept, &h->long_sources_used);
+
+  if (histories->named_sources)
+    data = NULL;
+  push(histories, h->long_sources, &h->long_sources_kept, &h->long_sources_used, data, rows, bytes, bytes, width, vector);
+}
+
 /* Give a long vector the space that several shorter vectors could use.
    Evict the oldest key without a pin, or the oldest key if every key has
    one. A key larger than the entire budget counts as all of it. */
@@ -175,15 +217,23 @@ void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, 
       break;
     h->count++;
   }
+
+  if (is_long_source(histories, rows))
+    cache_long(histories, data, rows, width, vector);
 }
 
-/* Drop the oldest key of a history that evicts in that order alone. */
-static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
+void rws_name_derived(rws_histories* histories, const void* data, size_t rows, uintptr_t name)
 {
-  source* oldest = &keys[--*kept];
-  *used -= oldest->charge;
-  rws_drop_copy(oldest->copy);
-  rws_release_lender(histories, &oldest->lender);
+  rws_derived* h = histories->derived;
+  h->keys[0].name = name;
+  if (!is_long_source(histories, rows))
+    return;
+
+  source* key = &h->long_sources[0];
+  key->name = name;
+  key->data = data;
+  if (!histories->borrow)
+    own(histories, key);
 }
 
 /* A row map needs the history above, so it already exists. */
@@ -201,16 +251,24 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
    still takes a slot, as it does for the reader. */
 void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector)
 {
-  if (!histories->string_rows || rows < RWS_KEY_MIN_ROWS || rows > RWS_ROW_MAX_ROWS)
+  bool is_long = rows > RWS_ROW_MAX_ROWS;
+  if (!histories->string_rows || rows < RWS_KEY_MIN_ROWS)
+    return;
+  if (is_long && (!histories->long_rows || rows > RWS_LONG_ROW_MAX_ROWS))
     return;
 
   rws_derived* h = derived_of(histories);
-  size_t bytes = rows * sizeof(SEXP), budget = RWS_STRING_KEY_ROWS * sizeof(SEXP);
-  while (h->strings_kept == RWS_STRING_KEYS || h->strings_used + bytes > budget)
-    drop_oldest(histories, h->strings, &h->strings_kept, &h->strings_used);
+  source* keys = is_long ? h->long_strings : h->strings;
+  unsigned* kept = is_long ? &h->long_strings_kept : &h->strings_kept;
+  size_t* used = is_long ? &h->long_strings_used : &h->strings_used;
+  unsigned limit = is_long ? RWS_LONG_STRING_KEYS : RWS_STRING_KEYS;
+  size_t bytes = rows * sizeof(SEXP);
+  size_t budget = (is_long ? RWS_LONG_STRING_KEY_ROWS : RWS_STRING_KEY_ROWS) * sizeof(SEXP);
+  while (*kept == limit || *used + bytes > budget)
+    drop_oldest(histories, keys, kept, used);
 
-  push(histories, h->strings, &h->strings_kept, &h->strings_used, strings, rows, bytes, bytes, sizeof(SEXP), vector);
-  h->strings[0].name = name;
+  push(histories, keys, kept, used, strings, rows, bytes, bytes, sizeof(SEXP), vector);
+  keys[0].name = name;
 }
 
 /* Header: method, one-based key, u16 divisor, segment count or second

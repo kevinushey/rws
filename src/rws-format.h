@@ -282,6 +282,9 @@ typedef struct rws_header {
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 /* Double columns replayed from earlier columns and named coefficients. */
 #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
+/* Row maps of a source of more than RWS_ROW_MAX_ROWS rows, which have a
+   history of their own. */
+#define RWS_VERSION_LONG_ROWS RWS_FEATURE(62)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -300,7 +303,8 @@ typedef struct rws_header {
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
+  RWS_VERSION_LONG_ROWS \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -460,6 +464,10 @@ enum {
  * character vector instead. Its slot is one in the history of those, and
  * the map is the one that numeric columns use. The strings all have ids,
  * and take no others.
+ *
+ * A ROW_MAP of either kind whose mode has the bit of value 8 names a
+ * slot among the sources of more than RWS_ROW_MAX_ROWS rows, which have
+ * histories of their own in a file that sets RWS_VERSION_LONG_ROWS.
  *
  * CONTEXT replaces a logical, integer or double vector's length or the
  * row count of RWS_STR_DICT. The rows, distinct count, model, contexts,
@@ -827,10 +835,26 @@ enum {
 #define RWS_DERIVED_SEGMENTS 16
 
 /* Row maps extend the same history. Earlier derived blocks can only
-   refer to the prefix that fits the original limits. */
+   refer to the prefix that fits the original limits. A row map takes from
+   it only a source of at most RWS_ROW_MAX_ROWS rows. */
 #define RWS_ROW_KEYS 32
 #define RWS_ROW_BUDGET (48u * 1024 * 1024)
 #define RWS_ROW_MAX_ROWS 524288
+
+/* The sources of more rows than that, in a file that sets
+   RWS_VERSION_LONG_ROWS: every numeric literal of up to
+   RWS_LONG_ROW_MAX_ROWS rows, whole, in a history of its own beside its
+   place in the one above, which is therefore the same with and without
+   the feature. A table of a million rows fills the budget above with
+   six columns of doubles, so this one has more, and leaves that one to
+   the vectors that derived blocks and shorter tables use. The oldest
+   leave first, and nothing pins them: where a table has more columns
+   than fit, a subset of more than RWS_ROW_MAX_ROWS rows finds none of
+   them, since each column that misses its source evicts that of the
+   next. */
+#define RWS_LONG_ROW_MAX_ROWS 4194304
+#define RWS_LONG_ROW_KEYS 64
+#define RWS_LONG_ROW_BUDGET (256u * 1024 * 1024)
 
 /* The most rows, or columns, of a matrix that a selection takes its
    lines from. */
@@ -850,6 +874,12 @@ enum {
    lose every one: each that misses its source evicts that of the next. */
 #define RWS_STRING_KEYS 128
 #define RWS_STRING_KEY_ROWS (6u * 1024 * 1024)
+
+/* Those of more elements, up to RWS_LONG_ROW_MAX_ROWS, in a file that
+   sets RWS_VERSION_LONG_ROWS as well: a history of their own again, by
+   the same rules. */
+#define RWS_LONG_STRING_KEYS 32
+#define RWS_LONG_STRING_KEY_ROWS (16u * 1024 * 1024)
 
 /* Both sides derive the mask slots from ordinary literals in stream order.
    The row limits are inclusive. */

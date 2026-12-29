@@ -91,6 +91,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
 | Character row maps | — | yes | yes | `RWS_STRING_ROW_MAPS` | 58 |
+| Long row maps | — | yes | yes | `RWS_LONG_ROW_MAPS` | 62 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
 | Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
 | Column order | — | — | sampled | `RWS_COLUMN_ORDER` | 49 |
@@ -134,8 +135,9 @@ A few switches depend on others.
   the row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
   blocks of under two bits per element, which balanced mode otherwise
   skips.
-- `RWS_ROW_MAPS=0` disables both character row maps and replayed
-  predictions. Both rely on the histories that row maps keep.
+- `RWS_ROW_MAPS=0` disables character row maps, long row maps and
+  replayed predictions. All three rely on the histories that row maps
+  keep.
   With `RWS_STRING_ROW_MAPS=0`, predictions cannot use strings. With
   `RWS_DERIVED=0`, they cannot use numbers selected by a row map.
 - `RWS_SHARED_DICTIONARIES=0` disables just sharing. Setting it to `1`
@@ -413,6 +415,11 @@ file from 6.9 MB to 4.5 MB and the save from 1.20 to 0.70 seconds
 ([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md)).
 **Character row maps** let character columns use the rows that the
 numeric columns of the same table found, at a few bytes for each column.
+**Long row maps** take the rows from a table of more than 524,288 rows,
+up to 4,194,304. Flights stacked to a million rows and 74% of those rows
+took 40% fewer bytes in balanced mode and 38% fewer in compact mode, and
+saved and loaded faster
+([row-maps.md](https://github.com/kevinushey/rws/blob/main/tools/row-maps.md#longer-tables)).
 
 **Column contexts** code a column of a data frame from what the columns
 before it, and the row before, make likely: a unit that usually follows
@@ -459,7 +466,10 @@ it. A file that uses more than a column's first 24 MiB sets bit 31.
 Derived columns can also use another 24 MiB of columns written through
 row maps. Character row maps have a history of their own, of up to 128
 character vectors of 1,024 to 524,288 elements, and of 6 million (6 Mi)
-elements together.
+elements together. Long row maps have two more, which only a file that
+sets bit 62 has: up to 256 MiB of integer and double vectors of 524,289
+to 4,194,304 elements, and up to 16 million (16 Mi) elements of character
+vectors of that length.
 
 The histories of derived columns, row maps and repeated or transposed
 vectors leave the data where they are, on both sides. The writer copies

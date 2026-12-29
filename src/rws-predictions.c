@@ -343,7 +343,8 @@ static bool string_term(
   /* A mapped column has no key of its own. Verify its source before
      trying a name match, even when the map changes the row count. */
   bool mapped = false;
-  if (!source && h->map.mode == RWS_MAP_REUSE && h->map.rows == n) {
+  /* a term names a slot of h->strings, where no source of more rows is */
+  if (!source && h->map.mode == RWS_MAP_REUSE && h->map.rows == n && h->map.source_rows <= RWS_ROW_MAX_ROWS) {
     int* cached = &s->mapped[column];
     if (*cached == 0) {
       unsigned slot;

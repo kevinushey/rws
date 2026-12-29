@@ -1065,7 +1065,7 @@ static bool write_atomic(
       write_literal(w, &vector, column, selects, tables);
       rws_remember_literal(&w->histories, tag, data, size, hash, rows, NULL);
       if (name && n >= RWS_KEY_MIN_ROWS)
-        w->histories.derived->keys[0].name = name;
+        rws_name_derived(&w->histories, data, (size_t) n, name);
       if (sources)
         w->histories.derived->keys[0].matrix_rows = rows;
       UNPROTECT(1);

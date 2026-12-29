@@ -4,16 +4,18 @@ Balanced and compact modes look for a common selection in earlier integer
 and double columns. Set `RWS_ROW_MAPS=0` to skip this trial. Fast and
 uncompressed writes skip it. Readers
 need no switch. A file uses feature bit 35 only when it contains a row
-map, and bit 36 only when it pins the sources of one (see below), so
-older readers reject such a file before restoring any bindings.
+map, bit 36 only when it pins the sources of one, and bit 62 only when a
+map takes its rows from a table of more than 524,288 rows (see below for
+both), so older readers reject such a file before restoring any bindings.
 
 ## Finding a selection
 
 For a data frame with 2 to 256 columns, match vectors without dimensions to
 full-precision numeric snapshots by name and type. Try the pair of
 source and target lengths with the most matches, at least two.
-The source must have 1,024 to 524,288 rows. A target may have the
-same number of rows or fewer, down to 1,024.
+The source must have 1,024 to 524,288 rows, or up to 4,194,304 as a
+[longer table](#longer-tables). A target may have the same number of
+rows or fewer, down to 1,024.
 A column that is one of R's wrappers counts as the vector inside it,
 on either side, when the wrapper records nothing about that vector
 (neither sortedness nor the absence of missing values) and the vector
@@ -115,6 +117,85 @@ runs of [compare-builds.R](compare-builds.R) on Apple silicon with R 4.6.1:
 The slower load of flights in balanced mode is R's garbage collector: with
 a collection before each load, it took 52 ms before and 50 ms after.
 
+## Longer tables
+
+A table of 524,289 to 4,194,304 rows can be a source as well
+([#762](https://github.com/kevinushey/rws/issues/762)), which sets feature
+bit 62. Set `RWS_LONG_ROW_MAPS=0` to skip this; `RWS_ROW_MAPS=0` skips it
+too. A file sets the bit only when a column takes its rows from such a
+table, and any other file has the bytes it had before: the 29 workspaces
+of [workspaces.R](workspaces.R) kept theirs.
+
+The row limit is not all that kept these tables out. The history
+[below](#history-and-memory) holds 48 MiB, which six columns of a million
+doubles fill, so with the limit alone raised a subset finds only the last
+columns of its table. Flights resampled to a million rows in their
+original order, and the 74% of them that arrived and flew over 500 miles,
+then took 26% fewer bytes in balanced mode and 17% fewer in compact mode,
+and two million rows took 2% fewer. With the history described here both
+took 38% to 41% fewer.
+
+So these sources have a history of their own. Every integer or double
+literal of 524,289 to 4,194,304 elements enters it whole, beside its place
+in the other history, which is the same with and without bit 62. It keeps
+the newest 64, of at most 256 MiB together, and evicts the oldest first.
+Character vectors of that length have another, of at most 16 Mi elements
+together. The mode byte of a map has the bit of value 8 when its slot is
+one of these, for a numeric and for a character column alike. A reader
+keeps both histories only for a file that sets bit 62.
+
+Neither history has pins. A table that takes more than 256 MiB has lost
+its first columns by the time it ends, and where a subset of it has more
+than 524,288 rows itself, each column that misses its source is a literal
+that evicts the source of another. Flights stacked to 3.5 million rows
+take 294 MiB of numbers and still saved 19%; four million rows saved 8%.
+A [replayed prediction](prediction-replay.md) still covers tables of up to
+524,288 rows, and names no long source.
+
+The writer finds a source by the name of its column, so it keeps the
+vector of a long source only once that has a name. A matrix or a plain
+vector of that length takes its slot, as it does for the reader, and
+nothing else. The writer borrows the columns as it does shorter ones, and
+before other code can run copies them: at most 256 MiB of numbers, of
+which the keys of the other history share what they would have copied
+themselves, and 128 MiB of pointers to strings. With a function that R
+compiles between the table and its subset, a save of the three million
+rows below copied 343 MiB at that point in balanced mode and 357 MiB in
+compact mode, where it copied 57 and 77 MiB with the switch off, and one
+of the million rows 114 and 151 MiB against 42 and 89. The bytes were
+those of the table below. The reader copies none until it gives something
+it has read to other code. The search takes up to 96 MiB of scratch space
+for a source of 4,194,304 rows, and both sides 16 MiB for the row numbers
+and 512 KiB for a bitmap.
+
+Flights again and again, each time a year later, and the same 74% of the
+rows, as the fastest of three runs on Apple silicon with R 4.6.1. At one
+and at three million rows, the peak memory of a save was between 2 MiB
+lower and 14 MiB higher, and that of a load between 11 MiB lower and
+7 MiB higher.
+
+| Rows | Mode | Bytes off | Bytes on | Save off / on (s) | Load off / on (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 600,000 | balanced | 11,455,423 | 7,062,548 | 0.10 / 0.07 | 0.04 / 0.03 |
+| 600,000 | compact | 4,983,394 | 3,027,608 | 0.86 / 0.54 | 0.29 / 0.18 |
+| 1,000,000 | balanced | 21,311,215 | 12,737,152 | 0.15 / 0.11 | 0.06 / 0.04 |
+| 1,000,000 | compact | 9,986,113 | 6,162,895 | 1.27 / 0.80 | 0.40 / 0.24 |
+| 2,000,000 | balanced | 45,509,248 | 26,872,284 | 0.28 / 0.21 | 0.11 / 0.08 |
+| 2,000,000 | compact | 16,295,338 | 9,609,843 | 2.60 / 1.64 | 1.19 / 0.70 |
+| 3,000,000 | balanced | 69,745,419 | 41,066,136 | 0.41 / 0.31 | 0.16 / 0.12 |
+| 3,000,000 | compact | 62,999,966 | 37,144,354 | 2.19 / 1.42 | 0.18 / 0.13 |
+| 3,500,000 | balanced | 81,803,655 | 66,692,222 | 0.46 / 0.40 | 0.18 / 0.16 |
+| 3,500,000 | compact | 74,084,191 | 59,910,465 | 2.50 / 2.04 | 0.19 / 0.18 |
+| 4,000,000 | balanced | 93,886,768 | 86,514,379 | 0.53 / 0.52 | 0.21 / 0.21 |
+| 4,000,000 | compact | 85,229,698 | 77,628,570 | 2.84 / 2.74 | 0.23 / 0.23 |
+
+A search that finds nothing costs what it costs for a shorter table, in
+proportion. A second table with every row of the first in another order
+but one, which is new, took a save in balanced mode from 0.16 to 0.21 s
+at a million rows and from 0.60 to 0.69 s at four million, and one in
+compact mode 3% longer, for the same bytes. The peak of the save at four
+million rows rose by 87 MiB.
+
 ## Order of a workspace
 
 A table written before its source never finds it. `rws_save()` writes
@@ -154,7 +235,8 @@ them from then on: see [columns.md](columns.md).
 
 The writer uses up to 12 MiB of scratch space for fingerprints and the
 lookup table. Both sides need at most 2 MiB for the current row numbers
-and 64 KiB for a bitmap. While a frame uses the one available map,
+and 64 KiB for a bitmap, and more for a [longer table](#longer-tables).
+While a frame uses the one available map,
 nested frames keep their ordinary layout. The next selection replaces
 the previous map. Unrelated tables can cost extra time and memory
 even when the output is identical.
