@@ -306,6 +306,17 @@ test_that("character sources take no more than 16 Mi elements", {
   # Eight of them fill it.
   expect_true(mapped(7L))
   expect_false(mapped(8L))
+
+  # One vector with all of them takes every slot's room, and one with more
+  # than that takes no slot and leaves the others theirs.
+  past <- function(n) {
+    input <- list(d, rep("a", n), sub)
+    bytes <- rws_serialize(input, "balanced")
+    expect_identical(rws_unserialize(bytes), input)
+    has_feature(bytes, "string_rows")
+  }
+  expect_false(past(2^24))
+  expect_true(past(2^24 + 1))
 })
 
 test_that("a source is what went out, whatever a callback makes of it", {
