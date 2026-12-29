@@ -417,3 +417,27 @@ test_that("a search for a row map looks for an interrupt", {
   sub$id[nrow(sub)] <- 0L
   expect_gt(extra(list(d, sub)), 32)
 })
+
+test_that("a second table is looked at only once the first lacks the rows", {
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  # The larger table has fewer of the names, and comes second. Written
+  # after the selection it is no source of it, and takes as many looks.
+  other <- data.frame(a = -sample.int(524289L), b = rnorm(524289L))
+  d <- data.frame(a = sample.int(4096L), b = rnorm(4096L), c = rnorm(4096L))
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  looks <- function(sub) {
+    between <- polled(list(d, other, sub), "balanced")
+    after <- polled(list(d, sub, other), "balanced")
+    expect_true(has_row_map(between$bytes))
+    expect_true(has_row_map(after$bytes))
+    between$polls - after$polls
+  }
+  expect_identical(looks(sub), 0)
+
+  # An edit spoils the columns of the first table together, and its
+  # alternate columns come after all those of the second.
+  sub$c[5L] <- 0
+  expect_gt(looks(sub), 9)
+})

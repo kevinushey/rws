@@ -276,12 +276,83 @@ static unsigned unchanged_rows(rws_row_map* map, const pair* pairs, unsigned cou
   return 0;
 }
 
+/* Take from 'pairs' those of the pair of lengths that the most of them
+   have, breaking ties as before, and leave the others. An unrelated
+   table can match more names than the actual source, so a caller can
+   ask again. Each pass takes at least two of the pairs. */
+static bool next_candidate(rws_writer* w, pair* pairs, unsigned* found, candidate* c)
+{
+  while (*found >= 2) {
+    unsigned best = 1;
+    for (unsigned i = 0; i < *found; i++) {
+      unsigned matches = 1;
+      for (unsigned j = 0; j < i; j++)
+        if (pairs[j].key->rows == pairs[i].key->rows && pairs[j].rows == pairs[i].rows)
+          matches++;
+      if (matches > best) {
+        best = matches;
+        c->source_rows = pairs[i].key->rows;
+        c->rows = pairs[i].rows;
+      }
+    }
+    if (best < 2)
+      return false;
+
+    unsigned other = 0;
+    c->count = 0;
+    for (unsigned j = 0; j < *found; j++) {
+      if (pairs[j].key->rows == c->source_rows && pairs[j].rows == c->rows)
+        c->pairs[c->count++] = pairs[j];
+      else
+        pairs[other++] = pairs[j];
+    }
+    *found = other;
+
+    /* A scan in order goes by all the columns at once. A search can
+       also go by alternate ones, and a small one costs less than this. */
+    size_t space = search_space(c);
+    if (space > ROW_SEARCH_BUDGET)
+      c->absent = !first_row(w, c->pairs, c->count, 0, 1);
+    else
+      c->absent = space > 8 * RWS_BLOCK_SIZE &&
+        !first_row(w, c->pairs, c->count, 0, 2) && !first_row(w, c->pairs, c->count, 1, 2);
+
+    /* A table without the first row can still have left its rows where
+       they were. One of another length has no map to give, and leaves
+       its place to the next. */
+    if (!c->absent || c->source_rows == c->rows)
+      return true;
+  }
+  return false;
+}
+
+/* Whether 'c' gives the map of the table whose columns are 'items'. */
+static bool map_from(rws_writer* w, const candidate* c, const SEXP* items, bool partial)
+{
+  rws_derived* h = w->histories.derived;
+  rws_row_map* map = &h->map;
+  map->mode = plan_map(w, map, c, partial);
+  if (!map->mode && partial)
+    map->mode = unchanged_rows(map, c->pairs, c->count);
+  if (!map->mode)
+    return false;
+
+  map->cost = 0;
+  map->later = UNKNOWN;
+  map->items = items;
+  for (unsigned j = 0; j < c->count; j++) {
+    rws_source* key = &h->sources[c->pairs[j].key - h->sources];
+    key->planned = true;
+    key->column = c->pairs[j].index;
+  }
+  return true;
+}
+
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
 {
   rws_derived* h = w->histories.derived;
   if (!h)
     return;
-  rws_row_map* map = &h->map;
 
   /* Match names by interned string address. Reused addresses can
      cause extra trials, never a match without verifying the bytes. */
@@ -305,77 +376,22 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     }
   }
 
-  /* An unrelated table can match more names than the actual source.
-     Take the two strongest pairs of lengths, breaking ties as before.
-     Each pass takes at least two of the pairs. */
-  candidate candidates[2];
-  unsigned tried = 0;
-  while (tried < 2 && found >= 2) {
-    candidate* c = &candidates[tried];
-    unsigned best = 1;
-    for (unsigned i = 0; i < found; i++) {
-      unsigned matches = 1;
-      for (unsigned j = 0; j < i; j++)
-        if (pairs[j].key->rows == pairs[i].key->rows && pairs[j].rows == pairs[i].rows)
-          matches++;
-      if (matches > best) {
-        best = matches;
-        c->source_rows = pairs[i].key->rows;
-        c->rows = pairs[i].rows;
-      }
-    }
-    if (best < 2)
-      break;
-    unsigned other = 0;
-    c->count = 0;
-    for (unsigned j = 0; j < found; j++) {
-      if (pairs[j].key->rows == c->source_rows && pairs[j].rows == c->rows)
-        c->pairs[c->count++] = pairs[j];
-      else
-        pairs[other++] = pairs[j];
-    }
-    found = other;
-
-    /* A scan in order goes by all the columns at once. A search can
-       also go by alternate ones, and a small one costs less than this. */
-    size_t space = search_space(c);
-    if (space > ROW_SEARCH_BUDGET)
-      c->absent = !first_row(w, c->pairs, c->count, 0, 1);
-    else
-      c->absent = space > 8 * RWS_BLOCK_SIZE &&
-        !first_row(w, c->pairs, c->count, 0, 2) && !first_row(w, c->pairs, c->count, 1, 2);
-
-    /* A table without the first row can still have left its rows where
-       they were. One of another length has no map to give, and leaves
-       its place to the next. */
-    if (!c->absent || c->source_rows == c->rows)
-      tried++;
-  }
-
   /* One column that an unrelated table shares can give a map which no
      column then uses: a constant, or a vector written already. So all
-     the columns of either table come before some columns of the first. */
-  for (unsigned partial = 0; partial < 2; partial++) {
-    for (unsigned i = 0; i < tried; i++) {
-      const candidate* c = &candidates[i];
-      map->mode = plan_map(w, map, c, partial);
-      if (!map->mode && partial)
-        map->mode = unchanged_rows(map, c->pairs, c->count);
-      if (!map->mode)
-        continue;
-
-      map->cost = 0;
-      map->later = UNKNOWN;
-      map->items = items;
-      for (unsigned j = 0; j < c->count; j++) {
-        rws_source* key = &h->sources[c->pairs[j].key - h->sources];
-        key->planned = true;
-        key->column = c->pairs[j].index;
-      }
+     the columns of either of two tables come before some columns of the
+     first. The second is not looked at where the first has the rows. */
+  candidate candidates[2];
+  unsigned tried = 0;
+  while (tried < 2 && next_candidate(w, pairs, &found, &candidates[tried])) {
+    if (map_from(w, &candidates[tried], items, false))
       return;
-    }
+    tried++;
   }
-  map->rows = 0;
+  for (unsigned i = 0; i < tried; i++) {
+    if (map_from(w, &candidates[i], items, true))
+      return;
+  }
+  h->map.rows = 0;
 }
 
 /* Whatever it is written as, the column at 'column' no longer needs a

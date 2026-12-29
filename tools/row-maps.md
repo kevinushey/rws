@@ -48,6 +48,8 @@ columns in case a field has changed. All the columns of the second
 pair come before some columns of the first: a larger unrelated table
 can share one column, such as a constant, and a map found by that
 column alone would keep the actual source from being tried.
+The second pair is not looked at, not even for the first row, where
+all the columns of the first give the map.
 Duplicate keys can hide a match. A candidate always
 needs byte-for-byte verification of each column at the point where
 that column is written. This also catches changes made by callbacks.
