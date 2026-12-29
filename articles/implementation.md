@@ -986,14 +986,16 @@ vector. It also copies the keys of derived columns, of row maps and of
 context coding at that point, having left them in their vectors until
 then. A vector of 16 KiB or more that is a candidate and a key, or a key
 of several kinds, is copied once: the histories share the copy, and it
-is freed when the last of them lets go of it. A shorter candidate is
-copied into room that the writer set aside for those, whether or not it
-is a key. A double vector is a context key by the two halves of each
-element folded into one, which is a copy of its own: the writer folds
-them at that point too, or earlier, once a column is coded with the key.
-For a character vector that is a copy of its pointers, as both sides
-hold every string of a stream to its end. All modes finish copying any
-blocks still waiting on the original data.
+is freed when the last of them lets go of it. So does the key that
+linear prediction and mixed radix have of an integer vector of up to
+524,288 elements, which is all of them. A shorter candidate is copied
+into room that the writer set aside for those, whether or not it is a
+key. A double vector is a context key by the two halves of each element
+folded into one, which is a copy of its own: the writer folds them at
+that point too, or earlier, once a column is coded with the key. For a
+character vector that is a copy of its pointers, as both sides hold
+every string of a stream to its end. All modes finish copying any blocks
+still waiting on the original data.
 
 The reader and writer use the same rules in `src/rws-history.c` to
 remember a literal before its attributes. A matrix enters each eligible
