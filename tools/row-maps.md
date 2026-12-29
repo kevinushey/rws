@@ -33,6 +33,10 @@ ALTREP columns to their usual serialization path.
 Before spending over 2 MiB on a search, check whether the first target
 row occurs in either set of alternate columns. This can rule out
 two unrelated tables of the same shape without allocating a lookup table.
+A table ruled out this way does not count as one of the two pairs of
+lengths, unless it has as many rows as the target and so might be the
+target with its rows in place: several newer tables with the same
+column names would otherwise keep an older source from being tried.
 Combine the columns into one fingerprint per row and try to match
 the target fingerprints in order. If this fails, use a hash table to
 find a permutation, allowing repeated rows. If neither works for

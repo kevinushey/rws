@@ -101,6 +101,21 @@ test_that("a column shared with a larger unrelated table leaves the source its m
   check(d, other, sub$b, sub)
 })
 
+test_that("tables without the first row of a selection leave the source its turn", {
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  signed <- function(n, sign) data.frame(a = sign * sample.int(n), b = sign * abs(rnorm(n)))
+  d <- signed(200000L, 1)
+  sub <- d[-(1:50000), ]
+  row.names(sub) <- NULL
+  # Two newer tables have the same names and as many of them. Each is
+  # large enough for the first row to be looked for before a search.
+  input <- list(d, signed(200001L, -1), signed(200002L, -1), sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
 test_that("a join can change columns in both sets of keys and keep the row order", {
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(762)
@@ -178,6 +193,35 @@ test_that("a whole column and a shorter prediction key share a callback copy", {
   out <- rws_unserialize(bytes)
   expect_identical(out[[1L]]$id, expected)
   expect_identical(out[[4L]], sub)
+})
+
+test_that("a reader copies a whole column once for its map and its prediction key", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  set.seed(762)
+  # The derived history keeps at most 24 MiB of the 25 MiB column.
+  n <- 25L * 131072L
+  id <- sample.int(n)
+  d <- data.frame(id = id + 0, group = id %% 7L)
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  x <- rnorm(8192L)
+  set_wrapper("rws_row_budget_handover", function(value) list(1L), function(value) "unwrapped")
+  trigger <- structure(1L, class = "rws_row_budget_handover")
+  # The method runs before the reader has the table, so that each column
+  # is copied as it is read, or after, so that all of them are at once.
+  for (input in list(list(trigger, d, sub, x, 2.5 * x + 1), list(d, trigger, sub, x, 2.5 * x + 1))) {
+    bytes <- rws_serialize(input, "balanced")
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, "derived"))
+    expect_false(has_feature(bytes, "long_keys"))
+    at <- which(vapply(input, inherits, NA, "rws_row_budget_handover"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[[at]], "unwrapped")
+    expect_identical(out[-at], input[-at])
+    expect_identical(read_holds(bytes), 0)
+    expect_identical(read_copies(bytes), n * 12 + 2 * 8192 * 8)
+  }
 })
 
 test_that("a prediction key gives up the rest of a shared copy once the whole column leaves", {

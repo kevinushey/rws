@@ -305,10 +305,11 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   }
 
   /* An unrelated table can match more names than the actual source.
-     Take the two strongest pairs of lengths, breaking ties as before. */
+     Take the two strongest pairs of lengths, breaking ties as before.
+     Each pass takes at least two of the pairs. */
   candidate candidates[2];
   unsigned tried = 0;
-  for (unsigned attempt = 0; attempt < 2 && found >= 2; attempt++) {
+  while (tried < 2 && found >= 2) {
     candidate* c = &candidates[tried];
     unsigned best = 1;
     for (unsigned i = 0; i < found; i++) {
@@ -337,7 +338,12 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     size_t space = search_space(c);
     c->absent = space > 8 * RWS_BLOCK_SIZE && space <= ROW_SEARCH_BUDGET &&
       !first_row(w, c->pairs, c->count, 0) && !first_row(w, c->pairs, c->count, 1);
-    tried++;
+
+    /* A table without the first row can still have left its rows where
+       they were. One of another length has no map to give, and leaves
+       its place to the next. */
+    if (!c->absent || c->source_rows == c->rows)
+      tried++;
   }
 
   /* One column that an unrelated table shares can give a map which no
