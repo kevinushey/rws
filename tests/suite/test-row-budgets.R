@@ -125,9 +125,10 @@ test_that("a table too large for a lookup table can lack the first row and lose 
   row.names(sub) <- NULL
   # The smaller of the two newer tables is searched without a look at
   # its first row, and so is one of the two that are. The larger would
-  # need 64 MiB for its lookup table, and is scanned in order instead.
+  # need 64 MiB for its lookup table, and is scanned in order instead,
+  # by both columns at once: having one of them is not enough.
   other <- data.frame(a = -sample.int(8192L), b = -sample.int(8192L))
-  large <- data.frame(a = -sample.int(4194305L), b = -sample.int(4194305L))
+  large <- data.frame(a = -sample.int(4194305L), b = rep_len(d$b, 4194305L))
   input <- list(d, other, large, sub)
   bytes <- rws_serialize(input, "balanced")
   expect_true(has_row_map(bytes))

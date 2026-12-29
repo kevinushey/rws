@@ -154,14 +154,14 @@ static size_t table_capacity(size_t lines)
 /* Check a single row before building fingerprints for every row, or
    scanning for the rows in order. If neither set of alternate columns
    can supply the first row, neither can the full set. Equality here
-   only invites a search. */
-static bool first_row(rws_writer* w, const pair* pairs, unsigned count, unsigned start)
+   only invites a search. The columns are every 'step'-th from 'start'. */
+static bool first_row(rws_writer* w, const pair* pairs, unsigned count, unsigned start, unsigned step)
 {
   for (size_t i = 0; i < pairs[0].key->rows; i++) {
     if (i % 65536 == 0)
       rws_writer_poll(w);
     unsigned k = start;
-    for (; k < count; k += 2) {
+    for (; k < count; k += step) {
       const rws_source* key = pairs[k].key;
       if (key->width == 8 ? memcmp(key->data + i * 8, pairs[k].to, 8) :
                             memcmp(key->data + i * 4, pairs[k].to, 4))
@@ -204,7 +204,7 @@ typedef struct candidate {
   unsigned count;
   size_t source_rows;
   size_t rows;
-  bool absent; /* first_row() found the first row in neither set of columns */
+  bool absent; /* first_row() found the first row in no set of columns to go by */
 } candidate;
 
 /* The fingerprints and the lookup table of a search. */
@@ -336,8 +336,14 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     }
     found = other;
 
-    c->absent = search_space(c) > 8 * RWS_BLOCK_SIZE &&
-      !first_row(w, c->pairs, c->count, 0) && !first_row(w, c->pairs, c->count, 1);
+    /* A scan in order goes by all the columns at once. A search can
+       also go by alternate ones, and a small one costs less than this. */
+    size_t space = search_space(c);
+    if (space > ROW_SEARCH_BUDGET)
+      c->absent = !first_row(w, c->pairs, c->count, 0, 1);
+    else
+      c->absent = space > 8 * RWS_BLOCK_SIZE &&
+        !first_row(w, c->pairs, c->count, 0, 2) && !first_row(w, c->pairs, c->count, 1, 2);
 
     /* A table without the first row can still have left its rows where
        they were. One of another length has no map to give, and leaves

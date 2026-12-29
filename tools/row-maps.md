@@ -34,6 +34,8 @@ Before spending over 2 MiB on a search, check whether the first target
 row occurs in either set of alternate columns. This can rule out
 two unrelated tables of the same shape without allocating a lookup table,
 and a table too large for one without scanning it for the rows in order.
+Such a table is only ever scanned by all its columns together, so it is
+ruled out unless one of its rows has all of them.
 A table ruled out this way does not count as one of the two pairs of
 lengths, unless it has as many rows as the target and so might be the
 target with its rows in place: several newer tables with the same
