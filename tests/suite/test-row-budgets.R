@@ -116,6 +116,24 @@ test_that("tables without the first row of a selection leave the source its turn
   expect_identical(rws_unserialize(bytes), input)
 })
 
+test_that("a table too large for a lookup table can lack the first row and lose its turn", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  d <- data.frame(a = sample.int(4096L), b = sample.int(4096L))
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  # The smaller of the two newer tables is searched without a look at
+  # its first row, and so is one of the two that are. The larger would
+  # need 64 MiB for its lookup table, and is scanned in order instead.
+  other <- data.frame(a = -sample.int(8192L), b = -sample.int(8192L))
+  large <- data.frame(a = -sample.int(4194305L), b = -sample.int(4194305L))
+  input <- list(d, other, large, sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
 test_that("a join can change columns in both sets of keys and keep the row order", {
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(762)
@@ -197,6 +215,7 @@ test_that("a whole column and a shorter prediction key share a callback copy", {
 
 test_that("a reader copies a whole column once for its map and its prediction key", {
   skip_if(under_valgrind(), "too slow")
+  skip_if_not(packs_decimals())
   scope_envvars(compression_switches)
   set.seed(762)
   # The derived history keeps at most 24 MiB of the 25 MiB column.

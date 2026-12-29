@@ -151,9 +151,10 @@ static size_t table_capacity(size_t lines)
   return capacity;
 }
 
-/* Check a single row before building fingerprints for every row. If
-   neither set of alternate columns can supply the first row, neither
-   can the full set. Equality here only invites a search. */
+/* Check a single row before building fingerprints for every row, or
+   scanning for the rows in order. If neither set of alternate columns
+   can supply the first row, neither can the full set. Equality here
+   only invites a search. */
 static bool first_row(rws_writer* w, const pair* pairs, unsigned count, unsigned start)
 {
   for (size_t i = 0; i < pairs[0].key->rows; i++) {
@@ -335,8 +336,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     }
     found = other;
 
-    size_t space = search_space(c);
-    c->absent = space > 8 * RWS_BLOCK_SIZE && space <= ROW_SEARCH_BUDGET &&
+    c->absent = search_space(c) > 8 * RWS_BLOCK_SIZE &&
       !first_row(w, c->pairs, c->count, 0) && !first_row(w, c->pairs, c->count, 1);
 
     /* A table without the first row can still have left its rows where
