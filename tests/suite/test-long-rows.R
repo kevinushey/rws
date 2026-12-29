@@ -273,7 +273,7 @@ test_that("a long source and the key of the same vector share the copy a callbac
   # and where it copies what it borrows at each of those looks
   flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
   .Call(rws:::r_rws_hide_internals, flags)
-  on.exit(.Call(rws:::r_rws_restore_internals, flags))
+  on.exit(.Call(rws:::r_rws_restore_internals, flags), add = TRUE)
   expect_lte(history_copies(input[1:2], "balanced"), 2 * n * 8 + 800)
 })
 
@@ -332,13 +332,14 @@ test_that("a reader keeps long numbers only for a file with maps of numbers", {
   # A derived column, so that the reader keeps numbers at all, and 32
   # vectors that push the table's out of the history of those.
   key <- sample.int(1000L, 5000L, TRUE)
+  remainder <- key %% 10L
   others <- lapply(1:32, function(i) rnorm(1024L))
   set_wrapper("long_rows_reader", function(x) unclass(x)$value, function(state) {
     structure(list(value = state), class = "long_rows_reader")
   })
   on.exit(set_wrapper("long_rows_reader"), add = TRUE)
   wrapped <- structure(list(value = 1), class = "long_rows_reader")
-  input <- c(list(key, key * 2L, d), others, list(wrapped, sub$a, sub$b, sub))
+  input <- c(list(key, remainder, d), others, list(wrapped, sub$a, sub$b, sub))
   bytes <- rws_serialize(input, "balanced")
   expect_true(has_feature(bytes, "derived"))
   expect_true(has_feature(bytes, "long_rows"))

@@ -462,14 +462,15 @@ sides: up to 20 MiB of keys for linear prediction and mixed radix,
 24 MiB for derived columns and 48 MiB for row maps, which matrix
 selections share. A column counts no more than 24 MiB against either of
 the last two, but keeps up to 64 MiB of itself for what follows from
-it. A file that uses more than a column's first 24 MiB sets bit 31.
+it. A file that uses more than a column's first 24 MiB from this
+history sets bit 31.
 Derived columns can also use another 24 MiB of columns written through
 row maps. Character row maps have a history of their own, of up to 128
 character vectors of 1,024 to 524,288 elements, and of 6 million (6 Mi)
 elements together. Long row maps have two more, which only a file that
 sets bit 62 has: up to 256 MiB of integer and double vectors of 524,289
-to 4,194,304 elements, and up to 16 million (16 Mi) elements of character
-vectors of that length.
+to 4,194,304 elements, each of them whole, and up to 16 million (16 Mi)
+elements of character vectors of that length.
 
 The histories of derived columns, row maps and repeated or transposed
 vectors leave the data where they are, on both sides. The writer copies
