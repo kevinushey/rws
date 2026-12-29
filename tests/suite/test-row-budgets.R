@@ -75,6 +75,9 @@ test_that("a larger unrelated table with more matching names leaves a usable sou
   bytes <- rws_serialize(input, "balanced")
   expect_true(has_row_map(bytes))
   expect_identical(rws_unserialize(bytes), input)
+  # The first row of the selection is nowhere in the larger table, which
+  # so needs neither its 4 MiB of fingerprints nor a lookup table of 8 MiB.
+  expect_lt(sum(work_space(input, "balanced")[, "scratch"]), 4 * 2^20)
 })
 
 test_that("a join can change columns in both sets of keys and keep the row order", {

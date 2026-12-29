@@ -173,10 +173,12 @@ static bool first_row(const pair* pairs, unsigned count, unsigned start)
 /* A filter preserves order. When a permutation search would take too
    much space, compare the columns directly and keep just the index.
    A failed search leaves the ordinary column encodings available. */
-static unsigned ordered_rows(rws_row_map* map, const pair* pairs, unsigned count)
+static unsigned ordered_rows(rws_writer* w, rws_row_map* map, const pair* pairs, unsigned count)
 {
   size_t j = 0;
   for (size_t i = 0; j < map->rows && map->source_rows - i >= map->rows - j; i++) {
+    if (i % 65536 == 0)
+      rws_writer_poll(w);
     unsigned k = 0;
     for (; k < count; k++) {
       unsigned width = pairs[k].key->width;
@@ -200,7 +202,7 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const pair* pairs, uns
   size_t scratch = bytes + capacity * sizeof(uint32_t);
   if (scratch > ROW_SEARCH_BUDGET) {
     allocate_index(map, rows);
-    return ordered_rows(map, pairs, count);
+    return ordered_rows(w, map, pairs, count);
   }
   if (scratch > 8 * RWS_BLOCK_SIZE && !first_row(pairs, count, 0) && !first_row(pairs, count, 1))
     return 0;
@@ -214,9 +216,11 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const pair* pairs, uns
   for (unsigned pass = 0; pass < 3; pass++) {
     memset(from, 0, bytes);
     for (unsigned i = pass == 2; i < count; i += pass ? 2 : 1) {
+      rws_writer_poll(w);
       combine(from, pairs[i].key->data, source_rows, pairs[i].key->width);
       combine(to, pairs[i].to, rows, pairs[i].key->width);
     }
+    rws_writer_poll(w);
     unsigned mode = find_rows(map, from, to, table, capacity);
     if (mode)
       return mode;

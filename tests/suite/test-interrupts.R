@@ -376,3 +376,39 @@ test_that("what a write counts as written does not depend on how it is written",
     expect_lt(abs(diff(computed)), n / 8)
   }
 })
+
+test_that("a search for a row map looks for an interrupt", {
+  skip_if(under_valgrind(), "too slow")
+  # What looks a search takes that finds no map, and so leaves the bytes
+  # as they are without it.
+  extra <- function(x) {
+    scope_compression_test(RWS_ROW_MAPS = 1)
+    with <- polled(x, "balanced")
+    Sys.setenv(RWS_ROW_MAPS = "0")
+    without <- polled(x, "balanced")
+    expect_identical(with$bytes, without$bytes)
+    with$polls - without$polls
+  }
+  set.seed(762)
+  frame <- function(n) {
+    id <- sample.int(n)
+    data.frame(id = id, group = id %% 7L)
+  }
+
+  # A shuffle with a row edited in each column fails every pass over
+  # the fingerprints.
+  d <- frame(262144L)
+  sub <- d[sample.int(nrow(d)), ]
+  row.names(sub) <- NULL
+  sub$id[2L] <- 0L
+  sub$group[3L] <- 99L
+  expect_gt(extra(list(d, sub)), 0)
+
+  # A table too large for a lookup table is gone through in order, here
+  # to its last row.
+  d <- frame(4194306L)
+  sub <- d[seq(1L, nrow(d), 2L), ]
+  row.names(sub) <- NULL
+  sub$id[nrow(sub)] <- 0L
+  expect_gt(extra(list(d, sub)), 32)
+})
