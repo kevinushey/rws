@@ -266,7 +266,15 @@ test_that("a long source and the key of the same vector share the copy a callbac
   d <- data.frame(id = id + 0, x = id %% 7)
   input <- list(d, changing_when_written(runif(100L), -1), d[-7L, ])
   expect_true(has_feature(rws_serialize(input, "balanced"), "long_rows"))
-  expect_lte(history_copies(input, "balanced"), 2 * n * 8 + 800)
+  # without the selection, whose columns a writer that has to look for
+  # an interrupt itself copies as it goes
+  expect_lte(history_copies(input[1:2], "balanced"), 2 * n * 8 + 800)
+
+  # and where it copies what it borrows at each of those looks
+  flags <- c("R_interrupts_pending", "R_interrupts_suspended", "UserBreak")
+  .Call(rws:::r_rws_hide_internals, flags)
+  on.exit(.Call(rws:::r_rws_restore_internals, flags))
+  expect_lte(history_copies(input[1:2], "balanced"), 2 * n * 8 + 800)
 })
 
 test_that("a long character vector without a name is not copied for a callback", {
@@ -311,6 +319,51 @@ test_that("a reader copies the long sources of its maps before it runs other cod
     expect_identical(out[[1L]]$x[100L], -1)
     expect_identical(out[[1L]]$state[100L], "changed")
     expect_identical(out[[3L]], sub)
+  }
+})
+
+test_that("a reader keeps long numbers only for a file with maps of numbers", {
+  scope_envvars(compression_switches)
+  set.seed(762)
+  n <- 524289L
+  d <- data.frame(a = sample.int(n), b = rnorm(n), word = sprintf("w%d", sample.int(n)), stringsAsFactors = FALSE)
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  # A derived column, so that the reader keeps numbers at all, and 32
+  # vectors that push the table's out of the history of those.
+  key <- sample.int(1000L, 5000L, TRUE)
+  others <- lapply(1:32, function(i) rnorm(1024L))
+  set_wrapper("long_rows_reader", function(x) unclass(x)$value, function(state) {
+    structure(list(value = state), class = "long_rows_reader")
+  })
+  on.exit(set_wrapper("long_rows_reader"), add = TRUE)
+  wrapped <- structure(list(value = 1), class = "long_rows_reader")
+  input <- c(list(key, key * 2L, d), others, list(wrapped, sub$a, sub$b, sub))
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_feature(bytes, "derived"))
+  expect_true(has_feature(bytes, "long_rows"))
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_false(has_feature(bytes, "row_maps"))
+  expect_identical(rws_unserialize(bytes), input)
+  # the pointers of the strings, and the numbers of the selection that it
+  # reads after the unwrap method: not the 12 bytes a row of the table's
+  expect_lt(read_copies(bytes), n * (8 + 12 + 12))
+})
+
+test_that("a leading character column takes a long map that a number column pays for", {
+  scope_envvars(compression_switches)
+  set.seed(762)
+  d <- long_table()[c("state", "id", "x")]
+  # in an order whose row numbers take more than strings of fifty kinds
+  sub <- d[order(d$id), ]
+  row.names(sub) <- NULL
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(list(d, sub), mode)
+    expect_true(has_feature(bytes, "long_rows"))
+    expect_true(has_feature(bytes, "string_rows"))
+    expect_identical(rws_unserialize(bytes), list(d, sub))
+    numbers <- rws_serialize(list(d, sub[c("id", "x")]), mode)
+    expect_lt(length(bytes) - length(numbers), 100)
   }
 })
 

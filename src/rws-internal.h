@@ -628,7 +628,11 @@ typedef struct rws_histories {
   bool derive;
   bool row_maps;
   bool string_rows; /* keep the character vectors that row maps select from */
-  bool long_rows; /* keep the sources of more than RWS_ROW_MAX_ROWS rows: RWS_VERSION_LONG_ROWS */
+  /* keep the sources of more than RWS_ROW_MAX_ROWS rows, of numbers and
+     of strings: RWS_VERSION_LONG_ROWS, and for a reader the feature of
+     the maps that take them */
+  bool long_rows;
+  bool long_string_rows;
   bool named_sources; /* writer only: such a source of numbers has its vector once it has a name */
   bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;

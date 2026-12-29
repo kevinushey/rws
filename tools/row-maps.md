@@ -147,13 +147,17 @@ the newest 64, of at most 256 MiB together, and evicts the oldest first.
 Character vectors of that length have another, of at most 16 Mi elements
 together. The mode byte of a map has the bit of value 8 when its slot is
 one of these, for a numeric and for a character column alike. A reader
-keeps both histories only for a file that sets bit 62.
+keeps these histories only for a file that sets bit 62: the numbers where
+it also sets bit 35, and the strings where it sets bit 58.
 
 Neither history has pins. A table that takes more than 256 MiB has lost
 its first columns by the time it ends, and where a subset of it has more
 than 524,288 rows itself, each column that misses its source is a literal
-that evicts the source of another. Flights stacked to 3.5 million rows
-take 294 MiB of numbers and still saved 19%; four million rows saved 8%.
+that takes room here, and evicts the sources of later columns once it
+needs theirs. A subset of fewer rows than its table gives back more than
+it takes, so later columns still find their sources: flights stacked to
+3.5 million rows take 294 MiB of numbers and still saved 19%, and four
+million rows 8%.
 A [replayed prediction](prediction-replay.md) still covers tables of up to
 524,288 rows, and names no long source.
 

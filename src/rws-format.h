@@ -849,9 +849,12 @@ enum {
    six columns of doubles, so this one has more, and leaves that one to
    the vectors that derived blocks and shorter tables use. The oldest
    leave first, and nothing pins them: where a table has more columns
-   than fit, a subset of more than RWS_ROW_MAX_ROWS rows finds none of
-   them, since each column that misses its source evicts that of the
-   next. */
+   than fit, the first of them are gone when it ends, and a column of a
+   subset of more than RWS_ROW_MAX_ROWS rows that misses its source is
+   a literal here, which takes room that the sources of later columns
+   had. A reader keeps the numbers only where the file has
+   RWS_VERSION_ROW_MAPS too, and the strings only with
+   RWS_VERSION_STRING_ROWS. */
 #define RWS_LONG_ROW_MAX_ROWS 4194304
 #define RWS_LONG_ROW_KEYS 64
 #define RWS_LONG_ROW_BUDGET (256u * 1024 * 1024)

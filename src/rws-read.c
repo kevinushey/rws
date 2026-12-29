@@ -3543,7 +3543,9 @@ uint8_t rws_read_header(rws_reader* r)
                                                 RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS |
                                                 RWS_VERSION_PREDICTIONS)) != 0;
   r->histories.string_rows = (r->block_versions & RWS_VERSION_STRING_ROWS) != 0;
-  r->histories.long_rows = (r->block_versions & RWS_VERSION_LONG_ROWS) != 0;
+  bool long_rows = (r->block_versions & RWS_VERSION_LONG_ROWS) != 0;
+  r->histories.long_rows = long_rows && (r->block_versions & RWS_VERSION_ROW_MAPS) != 0;
+  r->histories.long_string_rows = long_rows && r->histories.string_rows;
   r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
   r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;

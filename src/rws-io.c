@@ -927,6 +927,7 @@ void rws_writer_start_blocks(rws_writer* w)
   w->histories.borrow = w->histories.payloads.enabled || keys;
   w->histories.long_keys = keys;
   w->histories.long_rows = w->policy.try_long_rows;
+  w->histories.long_string_rows = w->policy.try_long_rows;
   w->histories.named_sources = true;
 
   if (w->stats != NULL)
