@@ -3541,7 +3541,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
   r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS)) != 0;
   r->histories.extended_keys = (r->block_versions & (RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS |
-                                                    RWS_VERSION_PREDICTIONS)) != 0;
+                                                    RWS_VERSION_PREDICTIONS | RWS_VERSION_ROW_PINS)) != 0;
   r->histories.string_rows = (r->block_versions & RWS_VERSION_STRING_ROWS) != 0;
   r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
   r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;

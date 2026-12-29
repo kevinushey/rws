@@ -42,6 +42,29 @@ test_that("a large literal takes a slot between a smaller source and its selecti
   expect_identical(rws_unserialize(bytes), input)
 })
 
+test_that("a character slot cannot silently select another column across builds", {
+  # An older writer skipped the long vector. Its slot 1 means the
+  # first vector below, while an unguarded reader would take the second.
+  input <- list(rep("first", 1024L), rep("second", 1024L), rep("gap", 524289L))
+  plain <- rws_serialize(input, "none")
+  data <- without_digest(plain)[-seq_along(file_header(plain))]
+  data <- data[-length(data)]
+  data[2] <- as.raw(4L)
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "string_rows")
+  stored <- function(x) c(varints(length(x)), as.raw(0), x)
+  blocks <- lapply(seq(1L, length(data), by = 2^18), function(i) {
+    stored(data[i:min(i + 2^18 - 1L, length(data))])
+  })
+  prefix <- c(header, do.call(c, blocks))
+  read <- function(slot) {
+    marker <- as.raw(c(250, rep(255, 8), 1))
+    last <- c(data[3], marker, as.raw(c(slot, 1)), varints(1024), as.raw(c(rep(255, 128), 31)))
+    rws_unserialize(with_digest(c(prefix, stored(last))))
+  }
+  expect_error(read(1), "invalid row map source")
+  expect_identical(read(128 + 2)[[4]], input[[1]])
+})
+
 test_that("a larger unrelated table with more matching names leaves a usable source", {
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(762)

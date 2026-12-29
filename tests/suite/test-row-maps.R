@@ -693,6 +693,9 @@ test_that("a list pins existing keys at most once, until it ends", {
   y <- rev(x)
 
   expect_identical(read(pair, vector(x), vector(y, pin(1))), list(x, y))
+  expect_identical(read(pair, vector(x), vector(y, pin(2^32 + 1))), list(x, y))
+  expect_error(read(pair, vector(x), vector(y, pin(2^32))), "invalid row pin")
+  expect_error(read(pair, vector(x), vector(y, pin(2^32 + 2))), "invalid row pin")
   pins_only <- set_features(header, "row_maps", value = FALSE)
   expect_identical(read(pair, vector(x), vector(y, pin(1)), start = pins_only), list(x, y))
   expect_error(read(pair, vector(x), vector(y, pin(0))), "invalid row pin")

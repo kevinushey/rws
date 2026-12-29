@@ -533,6 +533,7 @@ typedef struct rws_derived {
   unsigned strings_kept;
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
+  bool legacy_pins; /* a reader saw pins in the predictor history */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
 void rws_end_pins(rws_derived* h, const void* scope);
@@ -2449,6 +2450,7 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
 void rws_read_pins(rws_reader* r);
+unsigned rws_string_slot(const rws_derived* h, unsigned slot);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and

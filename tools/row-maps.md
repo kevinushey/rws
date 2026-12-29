@@ -5,10 +5,9 @@ and double columns. Set `RWS_ROW_MAPS=0` to skip this trial. Fast and
 uncompressed writes skip it. Readers need no switch. A file uses feature
 bit 35 for numeric maps, bit 36 for pins and bit 58 for character sources.
 
-This changes the meaning of slots in the pre-release format. For
-example, a character vector of 524,289 elements between a table and
-its selection now takes a slot. The slot of an earlier column then
-differs by one. Use the same build to write and read development files.
+This changes the meaning of some slots in the pre-release format.
+The character slots and pins described below distinguish those cases.
+Use the same build to write and read development files.
 
 ## Finding a selection
 
@@ -90,6 +89,13 @@ still needs: it has no pins. A table whose character columns do not all fit
 therefore loses all of them, as each that misses its source is written in
 full and evicts the source of the next.
 
+An earlier build skipped character vectors longer than 524,288 elements.
+If a slot counts one of those vectors, including the source itself,
+set the high bit of the slot byte. This applies to predictions too.
+An earlier reader rejects the slot as out of range. This reader checks
+that the bit agrees with the vectors it counted. Otherwise a long
+vector between two tables could silently change which column is read.
+
 Both sides borrow the vectors as they do numeric ones, and before other
 code can run copy their pointers, at most 128 MiB on a 64-bit build.
 The strings need no copy, since both sides hold every string to the end. A
@@ -152,14 +158,16 @@ name sorts after its own is written right behind that matrix.
 
 The numeric history holds up to 32 whole integer or double literals
 within 256 MiB. A literal takes a slot if it has at least 1,024 elements
-and fits by itself. This includes matrices and unnamed vectors. The
-writer only needs the bytes of named columns. It starts keeping slots
+and fits by itself. A larger one clears the history. This includes
+matrices and unnamed vectors. The writer only needs the bytes of
+named columns. It starts keeping slots
 at the first eligible data frame. A reader starts at the beginning of
 a file that sets bit 35 or 36. Slots count from the newest, so any
 extra older keys on read leave the slot of a referenced column alone.
 
 The [derived column history](columns.md) keeps its own 16 keys within
-24 MiB, extended to 32 within 48 MiB for matrices and predictions.
+24 MiB, extended to 32 within 48 MiB for matrices, predictions and
+files with pins.
 Columns written through a map take up to another 24 MiB on write when
 derived columns are enabled and on read when bit 30 is set. A writer
 copies borrowed sources before a callback. A reader copies them when
@@ -173,6 +181,12 @@ the previous map. Unrelated tables can cost extra time and memory
 even when the output is identical.
 
 ## Pinned sources
+
+Bit 32 of the pin mask marks pins on whole numeric sources. An earlier
+reader rejects the mask, since there are only 32 slots. A mask without
+this bit pins the extended predictor keys as in earlier files. From
+that pin on, numeric row maps in the file refer to those keys. Eviction
+around a pin can affect slot numbers even after the pin expires.
 
 A full history evicts its oldest key, and the oldest keys are often the
 first columns of the table that a selection uses first. When the

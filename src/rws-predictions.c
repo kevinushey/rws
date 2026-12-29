@@ -109,7 +109,9 @@ static void read_term(rws_reader* r, term* t, size_t n)
     rws_corrupt("invalid prediction term");
 
   if (t->kind == STRING || t->kind == SELECTED_STRING) {
-    if (t->slot >= h->strings_kept)
+    unsigned encoded = t->slot;
+    t->slot &= ~RWS_STRING_SLOT_FLAG;
+    if (t->slot >= h->strings_kept || encoded != rws_string_slot(h, t->slot))
       rws_corrupt("invalid prediction string source");
     t->key = h->strings + t->slot;
     if (t->kind == STRING ? t->key->rows != n : (h->map.rows != n || h->map.source_rows != t->key->rows))
@@ -638,11 +640,15 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n)
     const term* t = p->terms + j;
     if (t->kind == MAPPED_NUMBER || t->kind == MAPPED_LEVEL || t->kind == MAPPED_CONTRAST)
       w->versions |= RWS_VERSION_MAPPED_KEYS | RWS_VERSION_DERIVED;
-    if (t->kind == STRING || t->kind == SELECTED_STRING)
-      w->versions |= RWS_VERSION_STRING_ROWS;
     rws_put_u8(w, (uint8_t) t->kind);
-    if (t->kind != INTERCEPT)
-      rws_put_u8(w, (uint8_t) t->slot);
+    if (t->kind != INTERCEPT) {
+      unsigned slot = t->slot;
+      if (t->kind == STRING || t->kind == SELECTED_STRING) {
+        w->versions |= RWS_VERSION_STRING_ROWS;
+        slot = rws_string_slot(w->histories.derived, slot);
+      }
+      rws_put_u8(w, (uint8_t) slot);
+    }
     if (t->kind >= LEVEL)
       rws_put_varint(w, t->value);
     if (t->kind >= CONTRAST) {

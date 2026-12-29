@@ -840,6 +840,10 @@ enum {
 #define RWS_ROW_BUDGET (256u * 1024 * 1024)
 #define RWS_ROW_INDEX_BUDGET (32u * 1024 * 1024)
 
+/* The old writer pinned predictor keys. An old reader rejects a mask
+   with a bit beyond the 32 possible slots. */
+#define RWS_SOURCE_PINS (UINT64_C(1) << 32)
+
 /* The most rows, or columns, of a matrix that a selection takes its
    lines from. */
 #define RWS_SELECTION_MAX_LINES 524288
@@ -858,6 +862,11 @@ enum {
    lose every one: each that misses its source evicts that of the next. */
 #define RWS_STRING_KEYS 128
 #define RWS_STRING_KEY_ROWS (16u * 1024 * 1024)
+
+/* A character slot that includes a literal skipped by the previous
+   format in its count must be out of range for that reader. */
+#define RWS_STRING_SLOT_FLAG 128u
+#define RWS_OLD_STRING_ROWS 524288
 
 /* Both sides derive the mask slots from ordinary literals in stream order.
    The row limits are inclusive. */

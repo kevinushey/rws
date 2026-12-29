@@ -159,6 +159,20 @@ static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, 
   rws_release_lender(histories, &oldest->lender);
 }
 
+/* Old files pin predictor keys, new ones pin row sources. */
+static void drop_unpinned(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
+{
+  unsigned j = *kept - 1;
+  while (j > 0 && keys[j].pinned)
+    j--;
+  if (keys[j].pinned)
+    j = *kept - 1;
+  *used -= keys[j].charge;
+  rws_drop_copy(keys[j].copy);
+  rws_release_lender(histories, &keys[j].lender);
+  memmove(keys + j, keys + j + 1, (--*kept - j) * sizeof(source));
+}
+
 /* Reserve a slot for every eligible literal on both sides. A writer
    needs the bytes only of named columns. Pinned columns leave last. */
 static void cache_source(
@@ -167,17 +181,8 @@ static void cache_source(
 {
   rws_derived* h = histories->derived;
   size_t bytes = rows * width;
-  while (full(h->sources_kept, h->sources_used, bytes)) {
-    unsigned j = h->sources_kept - 1;
-    while (j > 0 && h->sources[j].pinned)
-      j--;
-    if (h->sources[j].pinned)
-      j = h->sources_kept - 1;
-    h->sources_used -= h->sources[j].charge;
-    rws_drop_copy(h->sources[j].copy);
-    rws_release_lender(histories, &h->sources[j].lender);
-    memmove(h->sources + j, h->sources + j + 1, (--h->sources_kept - j) * sizeof(source));
-  }
+  while (full(h->sources_kept, h->sources_used, bytes))
+    drop_unpinned(histories, h->sources, &h->sources_kept, &h->sources_used);
   push(histories, h->sources, &h->sources_kept, &h->sources_used,
        vector || name ? data : NULL, rows, bytes, bytes, width, vector);
   h->sources[0].name = name;
@@ -190,7 +195,14 @@ void rws_cache_derived(
   if (rows < RWS_KEY_MIN_ROWS)
     return;
   rws_derived* h = derived_of(histories);
-  bool source_fits = histories->row_maps && fits_source(rows, width);
+  bool source_fits = histories->row_maps && !h->legacy_pins && fits_source(rows, width);
+  /* A literal larger than the entire budget leaves no older slots.
+     Skipping it would shift them by one against an earlier build
+     which counted its prefix. Old pins use only the keys below. */
+  if (!source_fits) {
+    while (h->sources_kept)
+      drop_oldest(histories, h->sources, &h->sources_kept, &h->sources_used);
+  }
   bool keep_key = histories->derive || histories->extended_keys;
   /* After a handover a reader takes copies even of new literals.
      The row source and the predictor still share one copy. */
@@ -206,7 +218,7 @@ void rws_cache_derived(
   size_t budget = histories->extended_keys ? RWS_EXTENDED_BUDGET : RWS_DERIVED_BUDGET;
   unsigned limit = histories->extended_keys ? RWS_EXTENDED_KEYS : RWS_DERIVED_KEYS;
   while (h->kept == limit || h->used + charge > budget)
-    drop_oldest(histories, h->keys, &h->kept, &h->used);
+    drop_unpinned(histories, h->keys, &h->kept, &h->used);
 
   size_t bytes = key_bytes(histories, rows, width);
   push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, charge, width, vector);

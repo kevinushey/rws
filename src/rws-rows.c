@@ -365,17 +365,26 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width)
   h->pin_scope = w->filling;
   w->versions |= RWS_VERSION_ROW_PINS;
   rws_put_varint(w, RWS_ROW_PIN_MARKER);
-  rws_put_varint(w, mask);
+  rws_put_varint(w, mask | RWS_SOURCE_PINS);
 }
 
 void rws_read_pins(rws_reader* r)
 {
   rws_derived* h = r->histories.derived;
   uint64_t mask = rws_get_varint(r);
-  if (!h || h->pin_scope || !r->filling || mask == 0 || mask >> h->sources_kept)
+  if (!h || h->pin_scope || !r->filling)
     rws_corrupt("invalid row pin");
-  for (unsigned j = 0; j < h->sources_kept; j++)
-    h->sources[j].pinned = (mask >> j) & 1;
+  /* Until the first pin, both histories evict oldest first and agree
+     on every slot they have in common. A pin can break that agreement
+     even after it expires. Keep using the history that it pinned. */
+  h->legacy_pins = !(mask & RWS_SOURCE_PINS);
+  mask &= ~RWS_SOURCE_PINS;
+  unsigned kept = h->legacy_pins ? h->kept : h->sources_kept;
+  rws_source* keys = h->legacy_pins ? h->keys : h->sources;
+  if (mask == 0 || mask >> kept)
+    rws_corrupt("invalid row pin");
+  for (unsigned j = 0; j < kept; j++)
+    keys[j].pinned = (mask >> j) & 1;
   h->pin_scope = r->filling;
 }
 
@@ -383,8 +392,10 @@ void rws_end_pins(rws_derived* h, const void* scope)
 {
   if (!h || h->pin_scope != scope)
     return;
-  for (unsigned j = 0; j < h->sources_kept; j++)
-    h->sources[j].pinned = false;
+  unsigned kept = h->legacy_pins ? h->kept : h->sources_kept;
+  rws_source* keys = h->legacy_pins ? h->keys : h->sources;
+  for (unsigned j = 0; j < kept; j++)
+    keys[j].pinned = false;
   h->pin_scope = NULL;
 }
 
@@ -525,10 +536,21 @@ bool rws_map_is_paid(rws_writer* w)
   return map->later == PAYS;
 }
 
+/* A prior build skipped long character literals. Flag a slot only if
+   counting back to it encounters one, including the source itself.
+   Both sides see the same prefix even if the reader has older keys. */
+unsigned rws_string_slot(const rws_derived* h, unsigned slot)
+{
+  for (unsigned j = 0; j <= slot; j++)
+    if (h->strings[j].rows > RWS_OLD_STRING_ROWS)
+      return slot | RWS_STRING_SLOT_FLAG;
+  return slot;
+}
+
 void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n)
 {
   w->versions |= RWS_VERSION_STRING_ROWS;
-  put_map(w, slot);
+  put_map(w, rws_string_slot(w->histories.derived, slot));
   rws_writer_progress(w, n * sizeof(SEXP));
 }
 
@@ -579,19 +601,23 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
   unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->sources_kept || h->sources[slot].width != width)
+  if (!h || slot >= (h->legacy_pins ? h->kept : h->sources_kept))
+    rws_corrupt("invalid row map source");
+  const rws_source* key = (h->legacy_pins ? h->keys : h->sources) + slot;
+  if (key->width != width || key->rows > key->bytes / width)
     rws_corrupt("invalid row map source");
 
-  *source = h->sources[slot].data;
-  return read_map(r, &h->sources[slot], mode);
+  *source = key->data;
+  return read_map(r, key, mode);
 }
 
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
 {
   const rws_derived* h = r->histories.derived;
-  unsigned slot = rws_get_u8(r);
+  unsigned encoded = rws_get_u8(r);
+  unsigned slot = encoded & ~RWS_STRING_SLOT_FLAG;
   unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->strings_kept)
+  if (!h || slot >= h->strings_kept || encoded != rws_string_slot(h, slot))
     rws_corrupt("invalid row map source");
 
   *source = (const SEXP*) h->strings[slot].data;
