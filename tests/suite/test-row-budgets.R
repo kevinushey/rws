@@ -125,6 +125,7 @@ test_that("a filter too large for the permutation table needs only the output in
     bytes <- rws_serialize(input, "balanced")
     expect_identical(has_row_map(bytes), mapped)
     expect_identical(rws_unserialize(bytes), input)
+    expect_lt(sum(work_space(input, "balanced")[, "scratch"]), 2^20)
   }
   check(sub, TRUE)
   sub$id[1:2] <- rev(sub$id[1:2])
@@ -144,13 +145,15 @@ test_that("a whole column and a shorter prediction key share a callback copy", {
   trigger <- changing_when_written(runif(100L), -1)
   expect_lte(history_copies(list(d, trigger), "balanced"), n * 12 + 800)
   expected <- d$id + 0
-  input <- list(d, changing_when_written(d$id, -1), sub)
+  # The other column of the subset is written first, so that only the
+  # one that the callback changes is left to pay for a map.
+  input <- list(d, changing_when_written(d$id, -1), sub$group, sub)
   bytes <- rws_serialize(input, "balanced")
   expect_true(has_row_map(bytes))
   expect_identical(d$id[100L], -1)
   out <- rws_unserialize(bytes)
   expect_identical(out[[1L]]$id, expected)
-  expect_identical(out[[3L]], sub)
+  expect_identical(out[[4L]], sub)
 })
 
 test_that("a prediction key gives up the rest of a shared copy once the whole column leaves", {
