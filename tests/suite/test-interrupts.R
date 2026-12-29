@@ -401,8 +401,8 @@ test_that("a search for a row map looks for an interrupt", {
   expect_gt(extra(list(other, data.frame(a = sample.int(4096L), b = rnorm(4096L)))), 9)
 
   # A shuffle with a row edited in each column fails every pass over
-  # the fingerprints.
-  d <- frame(262144L)
+  # the fingerprints, which are too few for a look at the first row.
+  d <- frame(65536L)
   sub <- d[sample.int(nrow(d)), ]
   row.names(sub) <- NULL
   sub$id[2L] <- 0L

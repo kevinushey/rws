@@ -196,26 +196,49 @@ static unsigned ordered_rows(rws_writer* w, rws_row_map* map, const pair* pairs,
 /* A writer policy. A reader has no search table. */
 #define ROW_SEARCH_BUDGET (96u * 1024 * 1024)
 
-static unsigned plan_map(rws_writer* w, rws_row_map* map, const pair* pairs, unsigned count)
+/* The columns of a table that have the names of the columns of an
+   earlier one, for one pair of lengths. */
+typedef struct candidate {
+  pair pairs[RWS_ROW_KEYS];
+  unsigned count;
+  size_t source_rows;
+  size_t rows;
+  bool absent; /* first_row() found the first row in neither set of columns */
+} candidate;
+
+/* The fingerprints and the lookup table of a search. */
+static size_t search_space(const candidate* c)
 {
-  size_t source_rows = map->source_rows, rows = map->rows;
+  return (c->source_rows + c->rows) * sizeof(uint64_t) + table_capacity(c->source_rows) * sizeof(uint32_t);
+}
+
+/* Look for the rows by all the columns together. An edited field can
+   spoil that key, so a 'partial' search then tries alternating columns
+   separately: one edit still leaves a usable key. */
+static unsigned plan_map(rws_writer* w, rws_row_map* map, const candidate* c, bool partial)
+{
+  const pair* pairs = c->pairs;
+  unsigned count = c->count;
+  size_t source_rows = c->source_rows, rows = c->rows;
   size_t capacity = table_capacity(source_rows);
   size_t bytes = (source_rows + rows) * sizeof(uint64_t);
-  size_t scratch = bytes + capacity * sizeof(uint32_t);
+  size_t scratch = search_space(c);
+  map->source_rows = source_rows;
+  map->rows = rows;
+  if (c->absent)
+    return 0;
   if (scratch > ROW_SEARCH_BUDGET) {
+    if (partial)
+      return 0;
     allocate_index(map, rows);
     return ordered_rows(w, map, pairs, count);
   }
-  if (scratch > 8 * RWS_BLOCK_SIZE && !first_row(w, pairs, count, 0) && !first_row(w, pairs, count, 1))
-    return 0;
 
   allocate_index(map, rows);
   uint64_t* from = rws_writer_scratch(w, scratch);
   uint64_t* to = from + source_rows;
   uint32_t* table = (uint32_t*) (to + rows);
-  /* An edited field can spoil the combined key. Try alternating
-     columns separately so one edit still leaves a usable key. */
-  for (unsigned pass = 0; pass < 3; pass++) {
+  for (unsigned pass = partial; pass < (partial ? 3u : 1u); pass++) {
     memset(from, 0, bytes);
     for (unsigned i = pass == 2; i < count; i += pass ? 2 : 1) {
       rws_writer_poll(w);
@@ -282,8 +305,11 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
   }
 
   /* An unrelated table can match more names than the actual source.
-     Try the two strongest pairs of lengths, breaking ties as before. */
+     Take the two strongest pairs of lengths, breaking ties as before. */
+  candidate candidates[2];
+  unsigned tried = 0;
   for (unsigned attempt = 0; attempt < 2 && found >= 2; attempt++) {
+    candidate* c = &candidates[tried];
     unsigned best = 1;
     for (unsigned i = 0; i < found; i++) {
       unsigned matches = 1;
@@ -292,38 +318,52 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
           matches++;
       if (matches > best) {
         best = matches;
-        map->source_rows = pairs[i].key->rows;
-        map->rows = pairs[i].rows;
+        c->source_rows = pairs[i].key->rows;
+        c->rows = pairs[i].rows;
       }
     }
     if (best < 2)
-      return;
-    pair selected[RWS_ROW_KEYS];
-    unsigned count = 0, other = 0;
+      break;
+    unsigned other = 0;
+    c->count = 0;
     for (unsigned j = 0; j < found; j++) {
-      if (pairs[j].key->rows == map->source_rows && pairs[j].rows == map->rows)
-        selected[count++] = pairs[j];
+      if (pairs[j].key->rows == c->source_rows && pairs[j].rows == c->rows)
+        c->pairs[c->count++] = pairs[j];
       else
         pairs[other++] = pairs[j];
     }
+    found = other;
 
-    map->mode = plan_map(w, map, selected, count);
-    if (!map->mode)
-      map->mode = unchanged_rows(map, selected, count);
-    if (map->mode) {
+    size_t space = search_space(c);
+    c->absent = space > 8 * RWS_BLOCK_SIZE && space <= ROW_SEARCH_BUDGET &&
+      !first_row(w, c->pairs, c->count, 0) && !first_row(w, c->pairs, c->count, 1);
+    tried++;
+  }
+
+  /* One column that an unrelated table shares can give a map which no
+     column then uses: a constant, or a vector written already. So all
+     the columns of either table come before some columns of the first. */
+  for (unsigned partial = 0; partial < 2; partial++) {
+    for (unsigned i = 0; i < tried; i++) {
+      const candidate* c = &candidates[i];
+      map->mode = plan_map(w, map, c, partial);
+      if (!map->mode && partial)
+        map->mode = unchanged_rows(map, c->pairs, c->count);
+      if (!map->mode)
+        continue;
+
       map->cost = 0;
       map->later = UNKNOWN;
       map->items = items;
-      for (unsigned j = 0; j < count; j++) {
-        rws_source* key = &h->sources[selected[j].key - h->sources];
+      for (unsigned j = 0; j < c->count; j++) {
+        rws_source* key = &h->sources[c->pairs[j].key - h->sources];
         key->planned = true;
-        key->column = selected[j].index;
+        key->column = c->pairs[j].index;
       }
       return;
     }
-    map->rows = 0;
-    found = other;
   }
+  map->rows = 0;
 }
 
 /* Whatever it is written as, the column at 'column' no longer needs a

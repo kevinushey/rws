@@ -35,9 +35,13 @@ row occurs in either set of alternate columns. This can rule out
 two unrelated tables of the same shape without allocating a lookup table.
 Combine the columns into one fingerprint per row and try to match
 the target fingerprints in order. If this fails, use a hash table to
-find a permutation, allowing repeated rows. If neither works, try
-two smaller sets of keys, taking alternate columns in case a field
-has changed. Duplicate keys can hide a match. A candidate always
+find a permutation, allowing repeated rows. If neither works for
+either pair of lengths, try two smaller sets of keys, taking alternate
+columns in case a field has changed. All the columns of the second
+pair come before some columns of the first: a larger unrelated table
+can share one column, such as a constant, and a map found by that
+column alone would keep the actual source from being tried.
+Duplicate keys can hide a match. A candidate always
 needs byte-for-byte verification of each column at the point where
 that column is written. This also catches changes made by callbacks.
 

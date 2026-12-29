@@ -80,17 +80,41 @@ test_that("a larger unrelated table with more matching names leaves a usable sou
   expect_lt(sum(work_space(input, "balanced")[, "scratch"]), 4 * 2^20)
 })
 
+test_that("a column shared with a larger unrelated table leaves the source its map", {
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  n <- 524289L
+  d <- data.frame(a = sample.int(4096L), b = rnorm(4096L))
+  check <- function(...) {
+    input <- list(...)
+    bytes <- rws_serialize(input, "balanced")
+    expect_true(has_row_map(bytes))
+    expect_identical(rws_unserialize(bytes), input)
+  }
+  # The larger table matches three names, and its middle column alone
+  # has every row of the selection. A constant costs less than a map.
+  other <- data.frame(a = -sample.int(n), c = numeric(n), b = rnorm(n))
+  check(d, other, cbind(d[-7L, ], c = 0))
+  # A column written already is a reference, and needs no map either.
+  other <- data.frame(a = -sample.int(n), b = c(d$b, rnorm(n - 4096L)), c = rnorm(n))
+  sub <- cbind(d[-7L, ], c = rnorm(4095L))
+  check(d, other, sub$b, sub)
+})
+
 test_that("a join can change columns in both sets of keys and keep the row order", {
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(762)
-  d <- data.frame(year = rep(2013L, 65536L), month = rep(1:8, 8192L),
-                  id = sample.int(65536L), value = rnorm(65536L))
-  joined <- d[seq_len(nrow(d)), ]
-  joined[1, c("year", "month")] <- NA_integer_
-  input <- list(d, joined)
-  bytes <- rws_serialize(input, "balanced")
-  expect_true(has_row_map(bytes))
-  expect_identical(rws_unserialize(bytes), input)
+  # The larger table is first looked through for the first row, which
+  # is in neither set of keys.
+  for (n in c(65536L, 131072L)) {
+    d <- data.frame(year = rep(2013L, n), month = rep(1:8, n / 8L), id = sample.int(n), value = rnorm(n))
+    joined <- d[seq_len(nrow(d)), ]
+    joined[1, c("year", "month")] <- NA_integer_
+    input <- list(d, joined)
+    bytes <- rws_serialize(input, "balanced")
+    expect_true(has_row_map(bytes))
+    expect_identical(rws_unserialize(bytes), input)
+  }
 })
 
 test_that("the reader bounds an index even when its source has enough rows", {
