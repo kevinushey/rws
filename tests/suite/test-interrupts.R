@@ -395,6 +395,11 @@ test_that("a search for a row map looks for an interrupt", {
     data.frame(id = id, group = id %% 7L)
   }
 
+  # The first row of an unrelated table is looked for in each set of
+  # alternate columns, in every row of the source.
+  other <- data.frame(a = -sample.int(524289L), b = rnorm(524289L))
+  expect_gt(extra(list(other, data.frame(a = sample.int(4096L), b = rnorm(4096L)))), 9)
+
   # A shuffle with a row edited in each column fails every pass over
   # the fingerprints.
   d <- frame(262144L)

@@ -154,9 +154,11 @@ static size_t table_capacity(size_t lines)
 /* Check a single row before building fingerprints for every row. If
    neither set of alternate columns can supply the first row, neither
    can the full set. Equality here only invites a search. */
-static bool first_row(const pair* pairs, unsigned count, unsigned start)
+static bool first_row(rws_writer* w, const pair* pairs, unsigned count, unsigned start)
 {
   for (size_t i = 0; i < pairs[0].key->rows; i++) {
+    if (i % 65536 == 0)
+      rws_writer_poll(w);
     unsigned k = start;
     for (; k < count; k += 2) {
       const rws_source* key = pairs[k].key;
@@ -204,7 +206,7 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const pair* pairs, uns
     allocate_index(map, rows);
     return ordered_rows(w, map, pairs, count);
   }
-  if (scratch > 8 * RWS_BLOCK_SIZE && !first_row(pairs, count, 0) && !first_row(pairs, count, 1))
+  if (scratch > 8 * RWS_BLOCK_SIZE && !first_row(w, pairs, count, 0) && !first_row(w, pairs, count, 1))
     return 0;
 
   allocate_index(map, rows);
