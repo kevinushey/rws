@@ -427,6 +427,29 @@ test_that("a mapped string predictor takes precedence over a shorter table's col
   expect_true(has_feature(bytes, "predictions"))
 })
 
+test_that("a prediction takes its strings from a column of the name, not from a long source", {
+  skip_if_not(qr_roundings()[["twice"]])
+  scope_envvars(compression_switches)
+  set.seed(762)
+  n <- 524289L
+  long <- data.frame(a = rnorm(n), b = rnorm(n), unit = sample(letters[1:3], n, TRUE), stringsAsFactors = FALSE)
+  held <- long[seq(5L, n, by = 100L), ]
+  row.names(held) <- NULL
+  held$value <- 2.8 * (held$unit == "b")
+  fit <- list(coefficients = c(unitb = 2.8))
+  bytes <- prediction_bytes(list(fit, long, held))
+  expect_true(has_feature(bytes, "long_rows"))
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_false(has_feature(bytes, "predictions"))
+
+  # equal strings in a vector of their own, which a term can name
+  earlier <- data.frame(unit = paste0(held$unit), other = rnorm(nrow(held)), stringsAsFactors = FALSE)
+  bytes <- prediction_bytes(list(fit, earlier, long, held))
+  expect_true(has_feature(bytes, "long_rows"))
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_true(has_feature(bytes, "predictions"))
+})
+
 test_that("a prediction can only select strings through a map already written", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches, RWS_COLUMN_ORDER = "0")

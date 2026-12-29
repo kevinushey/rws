@@ -123,8 +123,13 @@ A table of 524,289 to 4,194,304 rows can be a source as well
 ([#762](https://github.com/kevinushey/rws/issues/762)), which sets feature
 bit 62. Set `RWS_LONG_ROW_MAPS=0` to skip this; `RWS_ROW_MAPS=0` skips it
 too. A file sets the bit only when a column takes its rows from such a
-table, and any other file has the bytes it had before: the 29 workspaces
-of [workspaces.R](workspaces.R) kept theirs.
+table. A file without a table of that length has the bytes it had before,
+as the 29 workspaces of [workspaces.R](workspaces.R) have, and so does one
+whose longer tables give no plan. A plan that no column then uses, since
+each is a reference or cheaper as it is, has what such a plan from a
+shorter table has always had: while its table is written, a data frame
+inside it plans no rows of its own, and compact mode tries no other
+[column order](contexts.md#choosing-a-column-order).
 
 The row limit is not all that kept these tables out. The history
 [below](#history-and-memory) holds 48 MiB, which six columns of a million
@@ -196,7 +201,9 @@ proportion. A second table with every row of the first in another order
 but one, which is new, took a save in balanced mode from 0.16 to 0.21 s
 at a million rows and from 0.60 to 0.69 s at four million, and one in
 compact mode 3% longer, for the same bytes. The peak of the save at four
-million rows rose by 87 MiB.
+million rows rose by 87 MiB. With a second table that has none of the
+rows, the save in balanced mode went from 0.08 to 0.10 s and from 0.32 to
+0.33 s, and the one in compact mode took 1 to 2% longer.
 
 ## Order of a workspace
 
