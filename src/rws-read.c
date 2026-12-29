@@ -878,7 +878,7 @@ static uint64_t read_atomic_shape(
     if (!(r->block_versions & RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
       rws_corrupt("invalid linear prediction");
     length = rws_get_varint(r);
-    if (length < RWS_KEY_MIN_ROWS || length > RWS_ROW_MAX_ROWS)
+    if (length < RWS_KEY_MIN_ROWS || length > RWS_PREDICTION_MAX_ROWS)
       rws_corrupt("invalid linear prediction length");
     shape->layout = RWS_LAYOUT_PREDICTION;
     return length;
@@ -980,7 +980,7 @@ static void read_atomic_data(
       rws_remember_mask(r, data, n, kind);
     break;
   }
-  rws_remember_literal(&r->histories, tag, data, size, 0, 0, x);
+  rws_remember_literal(&r->histories, tag, data, size, 0, 0, 0, x);
 }
 
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
@@ -3539,9 +3539,9 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
   r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
   r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
-  r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS |
-                                                RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS |
-                                                RWS_VERSION_PREDICTIONS)) != 0;
+  r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS)) != 0;
+  r->histories.extended_keys = (r->block_versions & (RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS |
+                                                    RWS_VERSION_PREDICTIONS)) != 0;
   r->histories.string_rows = (r->block_versions & RWS_VERSION_STRING_ROWS) != 0;
   r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
   r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;
@@ -3550,7 +3550,7 @@ uint8_t rws_read_header(rws_reader* r)
   r->histories.payloads.transposes_only = !plain;
 
   /* A place for each payload or key, even if several share a vector. */
-  if (r->histories.payloads.enabled || r->histories.derive || r->histories.row_maps ||
+  if (r->histories.payloads.enabled || r->histories.derive || r->histories.extended_keys || r->histories.row_maps ||
       r->histories.string_rows || r->histories.predict || r->histories.transform ||
       r->histories.context_keys) {
     r->histories.lenders = Rf_allocVector(VECSXP, RWS_LENDERS);

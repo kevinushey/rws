@@ -763,6 +763,7 @@ static SEXP read_copies_body(void* data)
   const rws_derived* h = r->histories.derived;
   if (h != NULL) {
     call->held += count_lent(h->keys, h->kept, lenders, taken);
+    call->held += count_lent(h->sources, h->sources_kept, lenders, taken);
     call->held += count_lent(h->mapped, h->mapped_kept, lenders, taken);
     call->held += count_lent(h->strings, h->strings_kept, lenders, taken);
   }

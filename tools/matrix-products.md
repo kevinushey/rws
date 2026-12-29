@@ -58,7 +58,7 @@ The matrix is a double vector with two dimensions, at least 1,024 rows
 and from two to 4,096 columns. The writer looks for three things.
 
 - **The source** is an earlier integer or double matrix with as many
-  rows, in the [history of row maps](row-maps.md#history-and-memory) and
+  rows, in the [extended key history](#history-and-memory) and
   kept whole. The newest four that have a factor are tried.
 - **The factor** has a row for each column of the source and the columns
   of the result. It is one of the three newest double literals of that
@@ -143,7 +143,7 @@ place of the length of a double vector. It is followed by
 - the rows and the columns of the result, as varints;
 - a flags byte: 1 if the steps are fused, 2 for a center, 4 for a scale,
   8 if the factor is a key;
-- the slot of the source in the history of row maps;
+- the slot of the source in the extended key history;
 - the factor: its slot in that history, or its doubles, column by
   column;
 - the center, if any, and then the scale: a double for each column of

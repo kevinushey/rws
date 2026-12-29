@@ -5,7 +5,7 @@
 /*
  * An additive linear prediction is a matrix product with one column
  * of coefficients. Its design matrix need never have been saved: build
- * a few rows at a time from the same histories that supply row maps.
+ * a few rows at a time from numeric keys and the character history.
  * Names are hints for the writer alone. A reader needs neither a fit
  * nor the code that made one, and never calls a prediction method.
  *
@@ -253,7 +253,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
   w->coefficients[w->n_coefficients++] = beta;
   UNPROTECT(4);
 
-  w->histories.row_maps = true;
+  w->histories.extended_keys = true;
   w->histories.string_rows = w->policy.try_string_rows;
 }
 
@@ -560,7 +560,7 @@ static bool matches(rws_writer* w, const linear* p, const double* data, size_t n
 bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
 {
   const rws_derived* h = w->histories.derived;
-  if (!h || !w->filling || n < RWS_KEY_MIN_ROWS || n > RWS_ROW_MAX_ROWS)
+  if (!h || !w->filling || n < RWS_KEY_MIN_ROWS || n > RWS_PREDICTION_MAX_ROWS)
     return false;
   SEXP frame = w->filling->list;
   if (TYPEOF(frame) != VECSXP || ALTREP(frame) || XLENGTH(frame) > MAX_COLUMNS)

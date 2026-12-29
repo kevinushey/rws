@@ -452,9 +452,9 @@ enum {
  * ROW_PIN precedes a numeric literal's length with a varint mask of
  * keys to keep until the enclosing list ends. ROW_MAP selects elements
  * of an earlier column. SELECTION selects rows or columns of an earlier
- * matrix. All three require the row map history from the start of the
- * stream (rws-rows.c), and so does PRODUCT, which multiplies an earlier
- * matrix by another (rws-product.c).
+ * matrix. ROW_PIN and numeric ROW_MAP require the history of numeric
+ * sources from the start of the stream (rws-rows.c). SELECTION and
+ * PRODUCT use the extended history of derived keys instead.
  *
  * ROW_MAP in place of an RWS_STR length selects elements of an earlier
  * character vector instead. Its slot is one in the history of those, and
@@ -575,7 +575,7 @@ enum {
 /* In place of the length of a double vector: a matrix that is an earlier
    matrix times another, as prcomp() computes its scores. The rows and
    columns of the result as varints, a byte of RWS_PRODUCT_*, and the slot
-   of the source in the history of row maps, whose length over the rows
+   of the source in the extended key history, whose length over the rows
    gives its columns. Then the factor, with a row for each column of the
    source: its slot in that history with RWS_PRODUCT_FACTOR_KEY, and
    otherwise its doubles. Then a center and a scale for each column of the
@@ -826,11 +826,19 @@ enum {
 #define RWS_DERIVED_KEY_MAX (64u << 20)
 #define RWS_DERIVED_SEGMENTS 16
 
-/* Row maps extend the same history. Earlier derived blocks can only
-   refer to the prefix that fits the original limits. */
+/* Matrix selections, products and linear predictions extend the history
+   above. Derived blocks can refer only to its original prefix. */
+#define RWS_EXTENDED_KEYS 32
+#define RWS_EXTENDED_BUDGET (48u * 1024 * 1024)
+#define RWS_PREDICTION_MAX_ROWS 524288
+
+/* Row maps refer to whole columns. A numeric literal enters if it has
+   at least RWS_KEY_MIN_ROWS elements and fits by itself. Evict oldest
+   unpinned first until both limits hold. A row number fits in uint32_t
+   even for a history full of a single integer vector. */
 #define RWS_ROW_KEYS 32
-#define RWS_ROW_BUDGET (48u * 1024 * 1024)
-#define RWS_ROW_MAX_ROWS 524288
+#define RWS_ROW_BUDGET (256u * 1024 * 1024)
+#define RWS_ROW_INDEX_BUDGET (32u * 1024 * 1024)
 
 /* The most rows, or columns, of a matrix that a selection takes its
    lines from. */
@@ -842,14 +850,14 @@ enum {
 #define RWS_MAPPED_BUDGET (24u * 1024 * 1024)
 
 /* The character vectors that a row map can select from: every one of
-   RWS_KEY_MIN_ROWS to RWS_ROW_MAX_ROWS elements that is not a reference
+   RWS_KEY_MIN_ROWS to RWS_STRING_KEY_ROWS elements that is not a reference
    and not written through a row map itself. Each enters once its elements
    are complete and before its attributes, and the oldest leave first, until
    no more than this many are left with no more than this many elements.
    Nothing pins them, so a table with more character columns than keys would
    lose every one: each that misses its source evicts that of the next. */
 #define RWS_STRING_KEYS 128
-#define RWS_STRING_KEY_ROWS (6u * 1024 * 1024)
+#define RWS_STRING_KEY_ROWS (16u * 1024 * 1024)
 
 /* Both sides derive the mask slots from ordinary literals in stream order.
    The row limits are inclusive. */

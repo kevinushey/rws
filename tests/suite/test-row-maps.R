@@ -81,7 +81,7 @@ test_that("unrelated tables, reverse subsets and disabled modes keep the ordinar
   }
 })
 
-test_that("a row map shares the exact history without changing older predictor slots", {
+test_that("a row map leaves older predictor slots alone", {
   scope_compression_test()
   set.seed(227)
   x <- sample.int(1000000L, 8192L, TRUE)
@@ -112,8 +112,8 @@ test_that("a row map shares the exact history without changing older predictor s
   at <- blocks$payload[blocks$filter == "column"]
   expect_identical(both[at + 1L], as.raw(1L))
 
-  # The combined cache holds x across the gap, but an older reader
-  # would evict it. A newer key still supports a derived block.
+  # A row source can survive the gap after the predictor has evicted
+  # the same column. A newer key still supports a derived block.
   y <- sample.int(1000000L, 8192L, TRUE)
   for (padding in list(gap, list(numeric(3 * 2^20)))) {
     legacy <- c(list(d, x), padding, list(x %% 10L, y, y %% 10L))
@@ -161,11 +161,11 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   expect_error(rws_unserialize(with_digest(c(header, stored(item)))), "invalid row map source")
 
   # Eight constant-packed blocks of 65,536 zeros and one more integer
-  # make a literal just above the source limit.
+  # are a valid source, but there is no previous map to reuse.
   prefix <- stored(c(as.raw(c(17, 2, 12)), varints(524289)))
   zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
   large <- with_digest(c(header, prefix, rep(zeros, 8L), stored(c(raw(4), item))))
-  expect_error(rws_unserialize(large), "invalid row map source")
+  expect_error(rws_unserialize(large), "invalid row map reuse")
 
   mask <- as.raw(c(rep(255, 128), 0))
   stream <- function(slot = 0L, mode = 1L, n = 1024L, body = mask, tag = 12L) {
@@ -652,6 +652,7 @@ test_that("a source that fills every key gives up its oldest column to a new one
 })
 
 test_that("a new column that overflows the bytes of the history pins a source behind other keys", {
+  skip_if(under_valgrind(), "too slow")
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(3772)
   n <- 65536L
@@ -661,11 +662,11 @@ test_that("a new column that overflows the bytes of the history pins a source be
   row.names(selection) <- NULL
   # The first table only turns on the history of row maps, and holds
   # its oldest keys. The constant vectors fill all but 4 KiB of its
-  # 48 MiB, so the new column evicts several keys.
+  # 256 MiB, so the new column evicts several keys.
   for (first in c(1024L, 32768L)) {
     starter <- data.frame(s1 = rep(1L, first), s2 = rep(2L, first))
-    fill <- (48 * 2^20 - 2 * first * 4 - 2 * n * 8 - 4096) / 8
-    lengths <- c(rep(307968L, 19L), fill - 19 * 307968)
+    fill <- (256 * 2^20 - 2 * first * 4 - 2 * n * 8 - 4096) / 8
+    lengths <- c(rep(4 * 2^20, 7L), fill - 7 * 4 * 2^20)
     others <- lapply(seq_along(lengths), function(i) rep(i + 0.5, lengths[i]))
     input <- c(list(starter, source), others, list(selection))
     bytes <- rws_serialize(input, "compact")

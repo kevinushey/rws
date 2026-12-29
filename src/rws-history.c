@@ -190,6 +190,7 @@ void rws_remember_literal(
   size_t size,
   uint64_t hash,
   uint32_t matrix_rows,
+  uintptr_t name,
   SEXP vector
 ) {
   uint8_t kind = tag & RWS_KIND_MASK;
@@ -212,8 +213,8 @@ void rws_remember_literal(
     rws_remember_keys(histories, data, rows, width, vector);
   if (histories->transform)
     rws_cache_column(histories, data, rows, 0, rows, width, true, vector);
-  if (histories->derive || histories->row_maps)
-    rws_cache_derived(histories, data, rows, width, vector);
+  if (histories->derive || histories->extended_keys || histories->row_maps)
+    rws_cache_derived(histories, data, rows, width, name, vector);
 }
 
 /*

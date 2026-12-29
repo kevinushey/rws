@@ -1,0 +1,115 @@
+# The same row maps and slots on both sides of the former size limit.
+test_that("a filter and a permutation use the existing numeric and character maps", {
+  scope_envvars(compression_switches)
+  set.seed(762)
+  n <- 524289L
+  id <- sample.int(n)
+  d <- data.frame(word = state.name[id %% 50L + 1L], id = id, x = rnorm(n), stringsAsFactors = FALSE)
+  for (rows in list(which(id %% 7L != 0L), order(id))) {
+    sub <- d[rows, ]
+    row.names(sub) <- NULL
+    input <- list(d, sub, sub$word, d$x)
+    for (mode in c("balanced", "compact")) {
+      Sys.setenv(RWS_ROW_MAPS = "0")
+      ordinary <- rws_serialize(input, mode)
+      Sys.unsetenv("RWS_ROW_MAPS")
+      bytes <- rws_serialize(input, mode)
+      expect_true(has_row_map(bytes))
+      expect_true(has_feature(bytes, "string_rows"))
+      expect_lt(length(bytes), length(ordinary))
+      expect_identical(written_bytes(input, mode), bytes)
+      out <- rws_unserialize(bytes)
+      expect_true(identical(out, input, attrib.as.set = FALSE))
+      expect_true(same_object(out[[2]]$word, out[[3]]))
+      expect_true(same_object(out[[1]]$x, out[[4]]))
+      expect_identical(read_copies(bytes), 0)
+    }
+  }
+  expect_false(has_row_map(rws_serialize(input, "fast")))
+})
+
+test_that("a large literal takes a slot between a smaller source and its selection", {
+  scope_compression_test(RWS_ROW_MAPS = 1, RWS_STRING_ROW_MAPS = 1)
+  set.seed(762)
+  d <- data.frame(a = sample.int(4096L), b = rnorm(4096L), word = sample(letters, 4096L, TRUE),
+                  stringsAsFactors = FALSE)
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  input <- list(d, rep(1:2, length.out = 4194305L), rep("other", 524289L), sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("a larger unrelated table with more matching names leaves a usable source", {
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  d <- data.frame(a = sample.int(4096L), b = rnorm(4096L))
+  other <- data.frame(a = -sample.int(524289L), b = rnorm(524289L), c = rnorm(524289L))
+  sub <- cbind(d[-7L, ], c = rnorm(4095L))
+  input <- list(d, other, sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("the reader bounds an index even when its source has enough rows", {
+  header <- set_features(file_header(rws_serialize(1L, TRUE)), "row_maps")
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  # 128 constant blocks of 65,536 zeros and one last integer. The
+  # proposed index would take 32 MiB plus four bytes. No body follows.
+  n <- 2^23 + 1
+  prefix <- stored(c(as.raw(c(17, 2, 12)), varints(n)))
+  zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
+  marker <- as.raw(c(12, 250, rep(255, 8), 1))
+  for (mode in 1:2) {
+    tail <- stored(c(raw(4), marker, as.raw(c(0, mode)), varints(n), as.raw(31)))
+    bytes <- with_digest(c(header, prefix, rep(zeros, 128L), tail))
+    expect_error(rws_unserialize(bytes), "invalid row map dimensions")
+  }
+})
+
+test_that("a filter too large for the permutation table needs only the output index", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  n <- 4194306L
+  id <- sample.int(n)
+  d <- data.frame(id = id, group = id %% 7L)
+  # Both source and target exceed 2^22. The lookup alone would take
+  # 64 MiB and the two fingerprints together more than another 64 MiB.
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  check <- function(x, mapped) {
+    input <- list(d, x)
+    bytes <- rws_serialize(input, "balanced")
+    expect_identical(has_row_map(bytes), mapped)
+    expect_identical(rws_unserialize(bytes), input)
+  }
+  check(sub, TRUE)
+  sub$id[1:2] <- rev(sub$id[1:2])
+  check(sub, FALSE)
+})
+
+test_that("a whole column and a shorter prediction key share a callback copy", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  set.seed(762)
+  # The derived history keeps at most 24 MiB of the 25 MiB column.
+  n <- 25L * 131072L
+  id <- sample.int(n)
+  d <- data.frame(id = id + 0, group = id %% 7L)
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  trigger <- changing_when_written(runif(100L), -1)
+  expect_lte(history_copies(list(d, trigger), "balanced"), n * 12 + 800)
+  expected <- d$id + 0
+  input <- list(d, changing_when_written(d$id, -1), sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_row_map(bytes))
+  expect_identical(d$id[100L], -1)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1L]]$id, expected)
+  expect_identical(out[[3L]], sub)
+})

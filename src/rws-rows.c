@@ -3,7 +3,7 @@
 #include "rws-internal.h"
 
 /* The marker in place of a numeric length is followed by a zero-based
-   derived key and a mode. A new map carries the target length and a
+   source slot and a mode. A new map carries the target length and a
    selection bitmap or a packed column of zero-based source row numbers.
    Later vectors can use that map with any key of the same length, and
    character vectors with any earlier character vector of that length,
@@ -54,6 +54,12 @@ static void combine(uint64_t* hashes, const uint8_t* data, size_t n, unsigned wi
     combine_width(hashes, data, n, width);
 }
 
+/* A sparse subset can need fewer bytes as row numbers than as a bitmap. */
+static unsigned ordered_mode(const rws_row_map* map)
+{
+  return (map->source_rows + 7) / 8 > map->rows * sizeof(uint32_t) ? INDEX : BITMAP;
+}
+
 static unsigned find_rows(
   rws_row_map* map,
   const uint64_t* from,
@@ -67,11 +73,8 @@ static unsigned find_rows(
     if (from[i] == to[j])
       map->index[j++] = (uint32_t) i;
   }
-  if (j == n) {
-    /* An ordered subset can be so sparse that even uncompressed
-       row numbers take less space than one bit per source row. */
-    return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
-  }
+  if (j == n)
+    return ordered_mode(map);
 
   /* The first row is nowhere in the source, as for most unrelated data:
      no need for a table to find that out again. */
@@ -136,7 +139,89 @@ static unsigned newest_of(const rws_source* keys, unsigned kept, uintptr_t name,
 
 static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, unsigned width)
 {
-  return newest_of(h->keys, h->kept, name, rows, width);
+  return newest_of(h->sources, h->sources_kept, name, rows, width);
+}
+
+/* The entries of a lookup table that 'lines' fill at most half of. */
+static size_t table_capacity(size_t lines)
+{
+  size_t capacity = 1;
+  while (capacity < 2 * lines)
+    capacity *= 2;
+  return capacity;
+}
+
+/* Check a single row before building fingerprints for every row. If
+   neither set of alternate columns can supply the first row, neither
+   can the full set. Equality here only invites a search. */
+static bool first_row(const pair* pairs, unsigned count, unsigned start)
+{
+  for (size_t i = 0; i < pairs[0].key->rows; i++) {
+    unsigned k = start;
+    for (; k < count; k += 2) {
+      const rws_source* key = pairs[k].key;
+      if (key->width == 8 ? memcmp(key->data + i * 8, pairs[k].to, 8) :
+                            memcmp(key->data + i * 4, pairs[k].to, 4))
+        break;
+    }
+    if (k >= count)
+      return true;
+  }
+  return false;
+}
+
+/* A filter preserves order. When a permutation search would take too
+   much space, compare the columns directly and keep just the index.
+   A failed search leaves the ordinary column encodings available. */
+static unsigned ordered_rows(rws_row_map* map, const pair* pairs, unsigned count)
+{
+  size_t j = 0;
+  for (size_t i = 0; j < map->rows && map->source_rows - i >= map->rows - j; i++) {
+    unsigned k = 0;
+    for (; k < count; k++) {
+      unsigned width = pairs[k].key->width;
+      if (memcmp(pairs[k].key->data + i * width, pairs[k].to + j * width, width))
+        break;
+    }
+    if (k == count)
+      map->index[j++] = (uint32_t) i;
+  }
+  return j == map->rows ? ordered_mode(map) : 0;
+}
+
+/* A writer policy. A reader has no search table. */
+#define ROW_SEARCH_BUDGET (96u * 1024 * 1024)
+
+static unsigned plan_map(rws_writer* w, rws_row_map* map, const pair* pairs, unsigned count)
+{
+  size_t source_rows = map->source_rows, rows = map->rows;
+  size_t capacity = table_capacity(source_rows);
+  size_t bytes = (source_rows + rows) * sizeof(uint64_t);
+  size_t scratch = bytes + capacity * sizeof(uint32_t);
+  if (scratch > ROW_SEARCH_BUDGET) {
+    allocate_index(map, rows);
+    return ordered_rows(map, pairs, count);
+  }
+  if (scratch > 8 * RWS_BLOCK_SIZE && !first_row(pairs, count, 0) && !first_row(pairs, count, 1))
+    return 0;
+
+  allocate_index(map, rows);
+  uint64_t* from = rws_writer_scratch(w, scratch);
+  uint64_t* to = from + source_rows;
+  uint32_t* table = (uint32_t*) (to + rows);
+  /* An edited field can spoil the combined key. Try alternating
+     columns separately so one edit still leaves a usable key. */
+  for (unsigned pass = 0; pass < 3; pass++) {
+    memset(from, 0, bytes);
+    for (unsigned i = pass == 2; i < count; i += pass ? 2 : 1) {
+      combine(from, pairs[i].key->data, source_rows, pairs[i].key->width);
+      combine(to, pairs[i].to, rows, pairs[i].key->width);
+    }
+    unsigned mode = find_rows(map, from, to, table, capacity);
+    if (mode)
+      return mode;
+  }
+  return 0;
 }
 
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
@@ -150,11 +235,9 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
      cause extra trials, never a match without verifying the bytes. */
   pair pairs[RWS_ROW_KEYS];
   unsigned found = 0;
-  size_t source_rows = 0, rows = 0;
-  unsigned best = 0;
-  for (unsigned k = 0; k < h->kept; k++) {
-    const rws_source* key = &h->keys[k];
-    if (!key->name || key->rows > RWS_ROW_MAX_ROWS || newest_key(h, key->name, key->rows, key->width) != k)
+  for (unsigned k = 0; k < h->sources_kept; k++) {
+    const rws_source* key = &h->sources[k];
+    if (!key->name || newest_key(h, key->name, key->rows, key->width) != k)
       continue;
     for (size_t i = 0; i < n; i++) {
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
@@ -163,62 +246,53 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
       if (x == NULL || TYPEOF(x) != (key->width == 4 ? INTSXP : REALSXP))
         continue;
       size_t size = (size_t) XLENGTH(x);
-      if (size < RWS_KEY_MIN_ROWS || size > key->rows)
+      if (size < RWS_KEY_MIN_ROWS || size > key->rows || size > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
         continue;
-      unsigned matches = 1;
-      for (unsigned j = 0; j < found; j++)
-        if (pairs[j].key->rows == key->rows && pairs[j].rows == size)
-          matches++;
       pairs[found++] = (pair) { key, i, DATAPTR_RO(x), size };
+      break;
+    }
+  }
+
+  /* An unrelated table can match more names than the actual source.
+     Try the two strongest pairs of lengths, breaking ties as before. */
+  for (unsigned attempt = 0; attempt < 2 && found >= 2; attempt++) {
+    unsigned best = 1;
+    for (unsigned i = 0; i < found; i++) {
+      unsigned matches = 1;
+      for (unsigned j = 0; j < i; j++)
+        if (pairs[j].key->rows == pairs[i].key->rows && pairs[j].rows == pairs[i].rows)
+          matches++;
       if (matches > best) {
         best = matches;
-        rows = size;
-        source_rows = key->rows;
+        map->source_rows = pairs[i].key->rows;
+        map->rows = pairs[i].rows;
       }
-      break;
     }
-  }
-  if (best < 2)
-    return;
-  unsigned count = 0;
-  for (unsigned j = 0; j < found; j++)
-    if (pairs[j].key->rows == source_rows && pairs[j].rows == rows)
-      pairs[count++] = pairs[j];
-
-  size_t capacity = 1;
-  while (capacity < 2 * source_rows)
-    capacity *= 2;
-  size_t bytes = (source_rows + rows) * sizeof(uint64_t);
-  uint64_t* from = rws_writer_scratch(w, bytes + capacity * sizeof(uint32_t));
-  uint64_t* to = from + source_rows;
-  uint32_t* table = (uint32_t*) (to + rows);
-  allocate_index(map, rows);
-  map->rows = rows;
-  map->source_rows = source_rows;
-  map->cost = 0;
-  map->later = UNKNOWN;
-
-  /* An edited field can spoil the combined key. Try alternating
-     columns separately so one edit still leaves a usable key. */
-  for (unsigned pass = 0; pass < 3; pass++) {
-    memset(from, 0, bytes);
-    for (unsigned i = pass == 2; i < count; i += pass ? 2 : 1) {
-      combine(from, pairs[i].key->data, source_rows, pairs[i].key->width);
-      combine(to, pairs[i].to, rows, pairs[i].key->width);
+    if (best < 2)
+      return;
+    pair selected[RWS_ROW_KEYS];
+    unsigned count = 0, other = 0;
+    for (unsigned j = 0; j < found; j++) {
+      if (pairs[j].key->rows == map->source_rows && pairs[j].rows == map->rows)
+        selected[count++] = pairs[j];
+      else
+        pairs[other++] = pairs[j];
     }
-    map->mode = find_rows(map, from, to, table, capacity);
-    if (map->mode)
-      break;
-  }
-  if (!map->mode)
+
+    map->mode = plan_map(w, map, selected, count);
+    if (map->mode) {
+      map->cost = 0;
+      map->later = UNKNOWN;
+      map->items = items;
+      for (unsigned j = 0; j < count; j++) {
+        rws_source* key = &h->sources[selected[j].key - h->sources];
+        key->planned = true;
+        key->column = selected[j].index;
+      }
+      return;
+    }
     map->rows = 0;
-  else {
-    map->items = items;
-    for (unsigned j = 0; j < count; j++) {
-      rws_source* key = &h->keys[pairs[j].key - h->keys];
-      key->planned = true;
-      key->column = pairs[j].index;
-    }
+    found = other;
   }
 }
 
@@ -229,9 +303,9 @@ void rws_unplan_rows(rws_derived* h, size_t column)
 {
   if (!h)
     return;
-  for (unsigned j = 0; j < h->kept; j++) {
-    if (h->keys[j].planned && h->keys[j].column == column)
-      h->keys[j].planned = false;
+  for (unsigned j = 0; j < h->sources_kept; j++) {
+    if (h->sources[j].planned && h->sources[j].column == column)
+      h->sources[j].planned = false;
   }
 }
 
@@ -240,8 +314,8 @@ void rws_end_plan(rws_derived* h)
   if (!h)
     return;
   h->map.rows = 0;
-  for (unsigned j = 0; j < h->kept; j++)
-    h->keys[j].planned = false;
+  for (unsigned j = 0; j < h->sources_kept; j++)
+    h->sources[j].planned = false;
 }
 
 /* Whether the column planned for 'key' still needs its source: it holds
@@ -274,17 +348,17 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width)
   if (!w->filling || !rws_evicts_planned(&w->histories, n, width))
     return;
 
-  for (unsigned j = 0; j < h->kept; j++) {
-    if (h->keys[j].planned && !needs_source(w, &h->keys[j], literal, n, width))
-      h->keys[j].planned = false;
+  for (unsigned j = 0; j < h->sources_kept; j++) {
+    if (h->sources[j].planned && !needs_source(w, &h->sources[j], literal, n, width))
+      h->sources[j].planned = false;
   }
   if (!rws_evicts_planned(&w->histories, n, width))
     return;
 
   uint64_t mask = 0;
-  for (unsigned j = 0; j < h->kept; j++) {
-    if (h->keys[j].planned) {
-      h->keys[j].pinned = true;
+  for (unsigned j = 0; j < h->sources_kept; j++) {
+    if (h->sources[j].planned) {
+      h->sources[j].pinned = true;
       mask |= UINT64_C(1) << j;
     }
   }
@@ -298,10 +372,10 @@ void rws_read_pins(rws_reader* r)
 {
   rws_derived* h = r->histories.derived;
   uint64_t mask = rws_get_varint(r);
-  if (!h || h->pin_scope || !r->filling || mask == 0 || mask >> h->kept)
+  if (!h || h->pin_scope || !r->filling || mask == 0 || mask >> h->sources_kept)
     rws_corrupt("invalid row pin");
-  for (unsigned j = 0; j < h->kept; j++)
-    h->keys[j].pinned = (mask >> j) & 1;
+  for (unsigned j = 0; j < h->sources_kept; j++)
+    h->sources[j].pinned = (mask >> j) & 1;
   h->pin_scope = r->filling;
 }
 
@@ -309,8 +383,8 @@ void rws_end_pins(rws_derived* h, const void* scope)
 {
   if (!h || h->pin_scope != scope)
     return;
-  for (unsigned j = 0; j < h->kept; j++)
-    h->keys[j].pinned = false;
+  for (unsigned j = 0; j < h->sources_kept; j++)
+    h->sources[j].pinned = false;
   h->pin_scope = NULL;
 }
 
@@ -385,9 +459,9 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
 
   rws_row_map* map = &h->map;
   unsigned slot = newest_key(h, name, map->source_rows, width);
-  if (slot == h->kept)
+  if (slot == h->sources_kept)
     return false;
-  if (!selects(map, h->keys[slot].data, data, width))
+  if (!selects(map, h->sources[slot].data, data, width))
     return false;
 
   /* Four full blocks cost at least sixteen header bytes, more than
@@ -435,8 +509,8 @@ bool rws_map_is_paid(rws_writer* w)
   rws_prediction saved = w->prediction;
   rws_predict_literal(w, map->rows);
   map->later = LOSES;
-  for (unsigned j = 0; j < h->kept && map->later == LOSES; j++) {
-    const rws_source* key = &h->keys[j];
+  for (unsigned j = 0; j < h->sources_kept && map->later == LOSES; j++) {
+    const rws_source* key = &h->sources[j];
     if (!key->planned || !needs_source(w, key, NULL, 0, 0))
       continue;
 
@@ -470,7 +544,7 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
     return map->rows;
   }
   uint64_t n = rws_get_varint(r);
-  if (mode > INDEX || n < RWS_KEY_MIN_ROWS || n > rows)
+  if (mode > INDEX || n < RWS_KEY_MIN_ROWS || n > rows || n > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
     rws_corrupt("invalid row map dimensions");
   map->rows = (size_t) n;
   map->source_rows = rows;
@@ -505,11 +579,11 @@ size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
   unsigned mode = rws_get_u8(r);
-  if (!h || slot >= h->kept || h->keys[slot].width != width || h->keys[slot].rows > RWS_ROW_MAX_ROWS)
+  if (!h || slot >= h->sources_kept || h->sources[slot].width != width)
     rws_corrupt("invalid row map source");
 
-  *source = h->keys[slot].data;
-  return read_map(r, &h->keys[slot], mode);
+  *source = h->sources[slot].data;
+  return read_map(r, &h->sources[slot], mode);
 }
 
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source)
@@ -537,7 +611,7 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
  * A matrix whose rows, or whose columns, are those of an earlier matrix,
  * as a training or a test set is of the data it was split from (#460).
  * RWS_SELECTION_MARKER in place of the length is followed by the slot of
- * the source in the history of row maps, a mode, and as varints the
+ * the source in the extended key history, a mode, and as varints the
  * number of lines selected and the extent that both matrices share: the
  * columns when the lines are rows, the rows when they are columns. Then
  * comes a bitmap of the source's lines, or the zero-based number of each
@@ -633,15 +707,6 @@ static size_t lines_of(
   bool fits = by_columns ? key_rows == rows && key_columns >= columns :
                            key_columns == columns && key_rows >= rows;
   return fits && lines <= RWS_SELECTION_MAX_LINES ? lines : 0;
-}
-
-/* The entries of a lookup table that 'lines' fill at most half of. */
-static size_t table_capacity(size_t lines)
-{
-  size_t capacity = 1;
-  while (capacity < 2 * lines)
-    capacity *= 2;
-  return capacity;
 }
 
 /* Look for the lines of the matrix among those of 'key', each 'across'
