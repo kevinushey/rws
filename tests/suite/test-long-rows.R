@@ -93,13 +93,54 @@ test_that("number and character columns each take their rows without the other",
   expect_identical(rws_unserialize(bytes), list(d, sub))
 
   # and with a character column that is most of the file
-  d <- data.frame(a = rep(1:2, length.out = 524289L), b = 1, word = sprintf("w%d", sample.int(524289L)))
+  d <- data.frame(
+    a = sample.int(524289L),
+    b = rnorm(524289L),
+    word = sprintf("w%d", sample.int(524289L)),
+    stringsAsFactors = FALSE
+  )
   sub <- d[-7L, ]
   bytes <- rws_serialize(list(d, sub), "balanced")
   expect_true(has_feature(bytes, "long_rows"))
   expect_true(has_feature(bytes, "string_rows"))
   expect_lt(length(bytes), length(without_long_rows(list(d, sub), "balanced")))
   expect_identical(rws_unserialize(bytes), list(d, sub))
+
+  # The numbers of the selection are already written, so each is a
+  # reference, and the character column has the map to itself.
+  input <- list(d, sub$a, sub$b, sub)
+  bytes <- rws_serialize(input, "balanced")
+  expect_true(has_feature(bytes, "long_rows"))
+  expect_true(has_feature(bytes, "string_rows"))
+  expect_false(has_feature(bytes, "row_maps"))
+  expect_lt(length(bytes), length(without_long_rows(input, "balanced")))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("a longer table with the same names leaves a shorter one its map", {
+  scope_envvars(compression_switches)
+  set.seed(762)
+  short <- data.frame(a = sample.int(4096L), b = rnorm(4096L))
+  long <- data.frame(a = -sample.int(524289L), b = rnorm(524289L), c = rnorm(524289L))
+  # more of its names are those of the longer table, and none of its rows
+  picked <- cbind(short[-7L, ], c = rnorm(4095L))
+  row.names(picked) <- NULL
+  for (mode in c("balanced", "compact")) {
+    input <- list(short, long, picked)
+    bytes <- rws_serialize(input, mode)
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_false(has_feature(bytes, "long_rows"))
+    expect_identical(bytes, without_long_rows(input, mode))
+
+    # and the rows of the longer one where the shorter has none of them
+    picked_long <- long[seq(3L, 524289L, by = 400L), c("a", "b")]
+    row.names(picked_long) <- NULL
+    input <- list(long, short, picked_long)
+    bytes <- rws_serialize(input, mode)
+    expect_true(has_feature(bytes, "long_rows"))
+    expect_lt(length(bytes), length(without_long_rows(input, mode)))
+    expect_identical(rws_unserialize(bytes), input)
+  }
 })
 
 test_that("a source has at most 4,194,304 rows", {
@@ -226,6 +267,24 @@ test_that("a long source and the key of the same vector share the copy a callbac
   input <- list(d, changing_when_written(runif(100L), -1), d[-7L, ])
   expect_true(has_feature(rws_serialize(input, "balanced"), "long_rows"))
   expect_lte(history_copies(input, "balanced"), 2 * n * 8 + 800)
+})
+
+test_that("a long character vector without a name is not copied for a callback", {
+  scope_envvars(compression_switches)
+  set.seed(762)
+  # With the coefficients of a fit, a writer keeps the character vectors
+  # of a named list for its predictions, which take none this long.
+  words <- sprintf("w%d", sample.int(524289L))
+  input <- list(
+    fit = list(coefficients = c(x = 2)),
+    words = words,
+    after = changing_when_written(runif(100L), -1)
+  )
+  with <- history_copies(input, "compact")
+  Sys.setenv(RWS_LONG_ROW_MAPS = 0)
+  without <- history_copies(input, "compact")
+  Sys.unsetenv("RWS_LONG_ROW_MAPS")
+  expect_identical(with, without)
 })
 
 test_that("a reader copies the long sources of its maps before it runs other code", {

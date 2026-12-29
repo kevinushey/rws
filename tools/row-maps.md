@@ -152,10 +152,12 @@ take 294 MiB of numbers and still saved 19%; four million rows saved 8%.
 A [replayed prediction](prediction-replay.md) still covers tables of up to
 524,288 rows, and names no long source.
 
-The writer finds a source by the name of its column, so it keeps the
-vector of a long source only once that has a name. A matrix or a plain
-vector of that length takes its slot, as it does for the reader, and
-nothing else. The writer borrows the columns as it does shorter ones, and
+The writer plans a table from the shorter sources first, and from these
+only where those give no map, so a table of more rows with the same names
+takes no map from a file that had one. It finds a source by the name of
+its column, so it keeps the vector of a long source only once that has a
+name. A matrix or a plain vector of that length takes its slot, as it
+does for the reader, and nothing else. The writer borrows the columns as it does shorter ones, and
 before other code can run copies them: at most 256 MiB of numbers, of
 which the keys of the other history share what they would have copied
 themselves, and 128 MiB of pointers to strings. With a function that R

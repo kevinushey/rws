@@ -159,25 +159,24 @@ static const rws_source* string_sources_of(const rws_derived* h, bool long_ones,
   return long_ones ? h->long_strings : h->strings;
 }
 
-void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
+/* Plan the rows of a table from the sources of one history. */
+static bool plan_from(rws_writer* w, bool long_ones, SEXP names, const SEXP* items, size_t n)
 {
   rws_derived* h = w->histories.derived;
-  if (!h)
-    return;
   rws_row_map* map = &h->map;
+  unsigned kept;
+  const rws_source* keys = sources_of(h, long_ones, &kept);
 
   /* Match names by interned string address. Reused addresses can
      cause extra trials, never a match without verifying the bytes. */
-  pair pairs[RWS_ROW_KEYS + RWS_LONG_ROW_KEYS];
+  pair pairs[RWS_ROW_KEYS > RWS_LONG_ROW_KEYS ? RWS_ROW_KEYS : RWS_LONG_ROW_KEYS];
   unsigned found = 0;
   size_t source_rows = 0, rows = 0;
   unsigned best = 0;
-  for (unsigned k = 0; k < h->kept + h->long_sources_kept; k++) {
-    unsigned kept;
-    const rws_source* keys = sources_of(h, k >= h->kept, &kept);
-    const rws_source* key = &keys[k >= h->kept ? k - h->kept : k];
-    if (!key->name || is_long(key->rows) != (k >= h->kept) ||
-        newest_of(keys, kept, key->name, key->rows, key->width) != (unsigned) (key - keys))
+  for (unsigned k = 0; k < kept; k++) {
+    const rws_source* key = &keys[k];
+    if (!key->name || is_long(key->rows) != long_ones ||
+        newest_of(keys, kept, key->name, key->rows, key->width) != k)
       continue;
     for (size_t i = 0; i < n; i++) {
       if ((uintptr_t) STRING_ELT(names, i) != key->name)
@@ -202,7 +201,7 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     }
   }
   if (best < 2)
-    return;
+    return false;
   unsigned count = 0;
   for (unsigned j = 0; j < found; j++)
     if (pairs[j].key->rows == source_rows && pairs[j].rows == rows)
@@ -233,16 +232,30 @@ void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
     if (map->mode)
       break;
   }
-  if (!map->mode)
+  if (!map->mode) {
     map->rows = 0;
-  else {
-    map->items = items;
-    for (unsigned j = 0; j < count; j++) {
-      rws_source* key = (rws_source*) pairs[j].key;
-      key->planned = true;
-      key->column = pairs[j].index;
-    }
+    return false;
   }
+
+  map->items = items;
+  for (unsigned j = 0; j < count; j++) {
+    rws_source* key = (rws_source*) pairs[j].key;
+    key->planned = true;
+    key->column = pairs[j].index;
+  }
+  return true;
+}
+
+void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n)
+{
+  if (!w->histories.derived)
+    return;
+
+  /* The long sources only where the others give no map, so that those
+     give the map they gave before there were long ones, whatever tables
+     of more rows have the same names. */
+  if (!plan_from(w, false, names, items, n))
+    plan_from(w, true, names, items, n);
 }
 
 /* Whatever it is written as, the column at 'column' no longer needs a
