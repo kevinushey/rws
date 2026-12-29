@@ -115,6 +115,10 @@ test_that("number and character columns each take their rows without the other",
   expect_false(has_feature(bytes, "row_maps"))
   expect_lt(length(bytes), length(without_long_rows(input, "balanced")))
   expect_identical(rws_unserialize(bytes), input)
+
+  # without the bit a reader keeps no such strings either
+  unmarked <- set_features(bytes, "long_rows", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "invalid row map source")
 })
 
 test_that("a longer table with the same names leaves a shorter one its map", {
@@ -264,8 +268,23 @@ test_that("a long source and the key of the same vector share the copy a callbac
   n <- 25L * 131072L
   id <- sample.int(n)
   d <- data.frame(id = id + 0, x = id %% 7)
-  input <- list(d, changing_when_written(runif(100L), -1), d[-7L, ])
-  expect_true(has_feature(rws_serialize(input, "balanced"), "long_rows"))
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  input <- list(d, changing_when_written(runif(100L), -1), sub)
+  # The selection has every row of its source but one, the last megabyte
+  # of it too, on a writer and a reader that have each made the copy.
+  set_wrapper("long_rows_whole", function(x) unclass(x)$value, function(state) {
+    structure(list(value = state), class = "long_rows_whole")
+  })
+  on.exit(set_wrapper("long_rows_whole"), add = TRUE)
+  wrapped <- structure(list(value = 1), class = "long_rows_whole")
+  for (between in list(input[[2L]], wrapped)) {
+    bytes <- rws_serialize(list(d, between, sub), "balanced")
+    expect_true(has_feature(bytes, "long_rows"))
+    expect_false(has_feature(bytes, "long_keys"))
+    expect_identical(rws_unserialize(bytes)[[3L]], sub)
+  }
+
   # without the selection, whose columns a writer that has to look for
   # an interrupt itself copies as it goes
   expect_lte(history_copies(input[1:2], "balanced"), 2 * n * 8 + 800)
