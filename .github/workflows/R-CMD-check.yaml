@@ -35,10 +35,10 @@ jobs:
           # it gives up, and the run fails without having checked anything.
           # Pushes and pull requests are checked on Intel, which also lets a
           # pull request start from the caches that main saves. The daily
-          # run, and a run started by hand, check on arm64; no other job
-          # here runs on it.
+          # run, and a run started by hand, check on arm64 macOS.
           - {os: macos-26-intel, r: 'release', scheduled-os: macos-latest}
           - {os: windows-latest, r: 'release'}
+          - {os: ubuntu-24.04-arm, r: 'release'}
           - {os: ubuntu-latest,  r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,  r: 'release'}
           - {os: ubuntu-latest,  r: 'oldrel-1'}
