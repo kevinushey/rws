@@ -1642,15 +1642,41 @@ test_that("the writer copies the vectors it compares later ones with only before
   expect_identical(history_copies(list(x, calls_back()), "compact"), 2 * size)
 
   # An integer's context key is its elements, and shares the copy too.
-  # Its column key is a copy of its own.
+  # So does its column key, which is all of them.
   i <- sample.int(1000000000L, 65536L, replace = TRUE)
   for (mode in c("fast", "balanced", "compact")) {
-    copied <- 4 * 65536 * (1 + (mode == "compact"))
+    copied <- 4 * 65536
     expect_identical(history_copies(list(i, calls_back()), mode), copied)
     # once, however many callbacks follow
     expect_identical(history_copies(list(i, calls_back(), calls_back()), mode), copied)
     expect_identical(history_copies(list(i, calls_back(), y, calls_back()), mode), copied + history_copies(list(y, calls_back()), mode))
   }
+
+  # The copy lasts as long as its last key does: the column history has
+  # ten keys, and here the tenth vector after the callback pushes the
+  # integers out of it. The payloads still have them, and an equal vector
+  # written after that is read from theirs.
+  later <- lapply(1:12, function(j) sample.int(1000000000L, 4096L + j, replace = TRUE))
+  expect_identical(
+    history_copies(c(list(i, calls_back()), later, list(calls_back())), "compact"),
+    4 * 65536 + 4 * sum(lengths(later))
+  )
+  pushed <- c(list(i, calls_back()), later)
+  bytes <- rws_serialize(c(pushed, list(i[])), "compact")
+  expect_true(has_feature(bytes, "payloads"))
+  expect_lt(length(bytes), length(rws_serialize(pushed, "compact")) + 64)
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[length(out)]], i)
+  expect_false(same_object(out[[1L]], out[[length(out)]]))
+
+  # A column key is the first 524,288 elements of a longer vector, and
+  # would keep all of the copy for them once the other histories have let
+  # go of it: such a key is a copy of its own.
+  long <- sample.int(1000000000L, 524288L + 65536L, replace = TRUE)
+  expect_identical(history_copies(list(long, calls_back()), "fast"), 4 * length(long))
+  expect_identical(history_copies(list(long, calls_back()), "compact"), 4 * length(long) + 4 * 524288)
+  whole <- long[1:524288]
+  expect_identical(history_copies(list(whole, calls_back()), "compact"), 4 * 524288)
 })
 
 test_that("what R's serialization writes is a callback only where it can run R code", {
@@ -1865,6 +1891,33 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   # class of R's own.
   expect_identical(between(constant(fresh_state(1:3))), 2 * size)
   expect_identical(between(constant(list(1:3, fresh_state(1:3)))), 2 * size)
+})
+
+test_that("the reader's column key of a whole integer vector shares the copy of its payload", {
+  scope_compression_test(c("RWS_LINEAR", "RWS_DEDUP_PAYLOADS"))
+  set.seed(760)
+  trigger <- structure(1L, class = "rws_read_handover")
+  set_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+
+  copies <- function(value) {
+    bytes <- rws_serialize(value, "compact")
+    expect_true(has_feature(bytes, "payloads"))
+    expect_true("column" %in% written_blocks(bytes)$filter)
+    expect_identical(rws_unserialize(bytes), value)
+    read_copies(bytes)
+  }
+
+  # Two vectors are each a payload and a column key: the second is coded
+  # with the first. The third is read from the first's payload into a
+  # vector of its own, which is a column key and no payload.
+  key <- sample.int(50000L, 65536L, replace = TRUE)
+  expect_identical(copies(list(key, -key, key[])), 0)
+  expect_identical(copies(list(key, -key, key[], trigger)), 3 * 4 * 65536)
+
+  # A key that is the first 524,288 elements of a longer vector is a copy
+  # of its own, which is all that it keeps once the payload is gone.
+  long <- sample.int(50000L, 524288L + 65536L, replace = TRUE)
+  expect_identical(copies(list(long, -long, long[], trigger)), 2 * 4 * length(long) + 3 * 4 * 524288)
 })
 
 test_that("a method of a package's ALTREP class can change what the reader has made", {
