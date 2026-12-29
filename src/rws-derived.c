@@ -256,6 +256,9 @@ void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t row
     return;
   if (is_long && (!histories->long_rows || rows > RWS_LONG_ROW_MAX_ROWS))
     return;
+  /* a writer's long source is found by its name alone: see cache_long() */
+  if (is_long && histories->named_sources && !name)
+    strings = NULL;
 
   rws_derived* h = derived_of(histories);
   source* keys = is_long ? h->long_strings : h->strings;
