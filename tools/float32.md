@@ -238,3 +238,221 @@ blocks won every block, it came to the sizes above within 0.01 bits.
   differences chose the Lorenzo predictor on NCEP yxt, where the
   stride was 3% smaller. Bits approximate what Zstandard makes of four
   byte planes only roughly.
+
+## Floats nearest to decimals
+
+Many float32 files hold measurements that were kept to a decimal place
+before they were stored: NCEP's temperatures are tenths of a kelvin. A
+tenth is not a float, so the file has the float nearest each, and the
+keys of neighbouring values differ by amounts that look like noise.
+283.1 and 283.2 are 3,277 floats apart, 283.2 and 283.3 are 3,276. A
+float32 block can store the whole numbers instead (method 3, #776):
+element i is the float nearest `(k[i] - offset) / 10^places`, for a
+whole number `k[i]` and an offset that holds over a run of elements.
+Streams with such a block set bit 62, which requires bit 19. Set
+`RWS_FLOAT32_LATTICE=0` to disable the trial, which balanced and compact
+modes run on every block that is float32.
+
+### Layout
+
+After the method byte and the special double come
+
+- the places, one byte, from 1 to 9;
+- the number of strides, one byte, from 0 to 3, and four bytes for each.
+  They ascend, from 1 to one less than the number of elements, and a
+  single stride is not 1;
+- the number of runs, one byte, at least 1, and for each run four bytes
+  for its length, at least 1, and eight for its offset, a double that is
+  zero or from 2^-32 to 1 in size. The lengths add up to the block;
+- the frames of the four byte planes of the codes.
+
+A code is the zigzag difference of `k` from its prediction, modulo
+2^32. The prediction is the Lorenzo predictor over the strides: the sum
+of `k` a stride back, less `k` at each sum of two strides, plus `k` at
+the sum of all three. An element takes as many of the strides, from the
+first, as have a sum no more than its index, and with none it takes the
+`k` before it, which is zero ahead of the first element. So no strides
+give the differences from the element before, one stride gives those
+from a stride back, and 1 with the distances between neighbours along
+the dimensions of an array predicts an element from the other corners
+of the cell that it closes. The reserved code stands for the special
+double, and repeats the `k` before it.
+
+The reader subtracts the offset from `k` as doubles, divides by the
+power of ten and converts the quotient to float: three IEEE operations,
+with nothing from libm, so every reader that divides exactly
+([grid.md](grid.md)) computes the same floats, and others refuse the
+block. The limits on the places and the offset keep each result zero or
+a normal float, which flushing subnormals to zero does not change.
+`tools/test-fast-math.sh` reads such a block in a build with
+reciprocal math, which fails to load before it could give other bits.
+With 1 first among the strides, an element is the one before plus a
+step, and the step depends only on steps a stride or more back. The
+reader finds the steps first and adds them up after, which leaves one
+addition between an element and the next.
+
+### What the writer does
+
+The trial reads the block and, for the strides, the `dim` of the array
+it is in. It keeps nothing between blocks, so a block that is not
+written this way leaves nothing behind.
+
+1. Thirty-two elements are tried at each number of places, from 1, and
+   the first at which all are within 1/16 of whole numbers is taken.
+   The lattice must be coarser than the floats: at an element where
+   fewer than four floats lie between two whole numbers, the trial
+   ends. That holds tenths to floats below 262,144 and hundredths to
+   those below 32,768, keeps every `k` under 2^22 in size, and leaves
+   out infinities and NaN.
+2. One pass rounds each element to its `k` and works out which offsets
+   would leave its float the nearest one: an interval around the
+   difference of `k` from the scaled element. A run goes on while the
+   intervals of its elements meet. Its offset is zero if that is among
+   them, and otherwise the one with the fewest binary places, up to 32.
+   A block has at most 255 runs.
+3. Every element is then computed as a reader would, and compared. If
+   the pass or the comparison fails, the next number of places that the
+   sample allows is tried, once: tenths with the odd hundredth among
+   them are hundredths.
+4. The strides are chosen as [above](#differences-along-a-later-dimension),
+   by the bits of the codes at every 16th element, among each distance
+   alone, 1 with each distance, and 1 with each pair of the first three
+   distances.
+5. The lattice is encoded first, and the differences and strides of the
+   other methods after it, each frame stopping once it passes the best
+   size so far. A block is never larger than without the trial.
+
+Negative zero, infinities, NaN other than the special double and
+subnormals have no `k`, and a block with one is written as before. So
+is a block with more runs than 255 and one whose elements are not
+floats. A float32 block has at least 512 elements, as before, so
+shorter vectors do not change either.
+
+### The three steps of #776
+
+The issue asked which of three steps is worth its machinery. Bytes of
+NCEP yxt, the first 400 steps, in balanced mode, which compact mode
+matches, from builds of this change with parts turned off:
+
+| Step | Bytes | Saved |
+| --- | ---: | ---: |
+| main | 4,970,303 | |
+| (a) whole numbers, differences from the element before | 4,769,438 | 4.0% |
+| (a) with one stride | 4,648,207 | 6.5% |
+| (a) with the Lorenzo predictor | 4,582,522 | 7.8% |
+| (b) offsets over runs, differences from the element before | 3,743,256 | 24.7% |
+| (b) with one stride | 3,009,956 | 39.4% |
+| (c) offsets and the Lorenzo predictor | 2,611,719 | 47.5% |
+
+Without offsets, 22 of the 129 blocks qualify. A time step holds either
+the floats nearest tenths or the floats nearest numbers 2^-12 of a
+tenth short of them, 957 and 503 of the year's 1,460 steps, and the
+first 400 steps make 174 runs of the two. Step (a)
+adds a byte to the header and the pass that rounds and checks. Step (b)
+adds the runs, twelve bytes each, and the intervals that find them.
+Step (c) adds up to three strides to the header and seven loads to a
+prediction. The Lorenzo predictor did little on the keys of the floats
+([above](#not-kept)): on whole numbers it has no noise from the floats
+to add up.
+
+### Measurements
+
+Bits per value of the NCEP file, written to memory by main at 16b6668
+and by 0d84325 on an Apple M4 Pro with R 4.6.1. Times are the fastest
+of 9 runs of `tools/compare-builds.R`, with both builds in one process.
+The last column is the extra time to save and load once, per MiB saved.
+Every array came back bit for bit. The arrays are the first 400 steps
+[as above](#measurements), `vector` is xyt without its `dim`, and
+`year` is all 1,460 steps.
+
+| Data | Mode | Before | After | Saved | Save ms | Load ms | ms/MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NCEP xyt | balanced | 9.09 | 4.91 | 46% | 108 → 116 | 13.5 → 9.0 | 4 |
+| NCEP xyt | compact | 9.09 | 4.91 | 46% | 261 → 263 | 13.5 → 8.8 | 0 |
+| NCEP yxt | balanced | 9.46 | 4.97 | 47% | 113 → 120 | 10.4 → 8.6 | 3 |
+| NCEP yxt | compact | 9.46 | 4.97 | 47% | 191 → 190 | 10.5 → 8.3 | < 0 |
+| NCEP txy | balanced | 8.75 | 8.75 | 0% | 101 → 103 | 9.9 → 10.0 | |
+| NCEP txy | compact | 8.75 | 8.75 | 0% | 190 → 196 | 10.1 → 10.3 | |
+| NCEP points | balanced | 9.53 | 5.32 | 44% | 3.0 → 3.4 | 0.4 → 0.2 | 6 |
+| NCEP points | compact | 9.53 | 5.32 | 44% | 7.2 → 7.4 | 0.4 → 0.2 | 3 |
+| NCEP vector | balanced | 9.09 | 5.60 | 38% | 110 → 115 | 14.0 → 8.6 | 3 |
+| NCEP vector | compact | 9.09 | 5.60 | 38% | 267 → 267 | 14.0 → 8.6 | < 0 |
+| NCEP year | balanced | 9.06 | 4.94 | 45% | 401 → 432 | 51 → 33 | 4 |
+| NCEP year | compact | 9.06 | 4.94 | 45% | 962 → 973 | 49 → 33 | 1 |
+
+With time first nothing is written this way. Every element passes at
+one place, but the offset then changes between neighbours, and a block
+has thousands of runs. Its trial ends at the 255th, twice, which is the
+2% to 3% that txy takes longer to write. A period of offsets, one for
+each place along the first dimension, would cover it; the year has 601
+runs along time, so that needs more than a byte of them and was not
+built.
+
+On the Windows machine (R 4.6.1, gcc 14.2 of Rtools45, x86-64) the same
+build wrote the same bytes for NCEP yxt, in 148 → 161 ms balanced and
+248 → 247 ms compact, and read them in 16.2 → 17.4 ms, where the Mac
+reads them faster than before. That is 6 ms for each MiB saved in
+balanced mode. Why reading costs more there was not looked into.
+
+The scorecard of `tools/codec-scorecard.md`, for this switch alone over
+the 29 workspaces of `tools/workspaces.R`, five runs:
+
+| Mode | Smaller | Larger | Saved | ms/MiB | Save p95 | Load | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| balanced | 1 | 0 | 1.43% | −0.5 | 0.62% | −0.09% | pass |
+| compact | 1 | 0 | 1.79% | 1.7 | 2.60% | −0.07% | pass |
+
+The one workspace is air_temperature, 5,079,985 → 2,721,401 bytes in
+both modes (46.4%), saved in 158 → 166 ms balanced and 306 → 305 ms
+compact and loaded in 18.4 → 16.7 ms. The other 28 came out byte for
+byte as main writes them. The controls, the defaults against
+themselves, had a save p95 of 1.8% and 1.5%.
+
+Other float32 data on this Mac:
+
+- terra's `elev_vinschgau.tif`, `sent2_L2A_2024-08-24.tif` and
+  `test.grd` are floats and not decimals, and came out byte for byte
+  the same. So did NCEP in degrees Celsius, whose doubles are no longer
+  floats.
+- Of the 807 data sets of the 339 packages installed here, three have
+  columns of at least 512 floats nearest decimals:
+  `micsr::cigmales` (53,952 → 43,990 bytes balanced, 37,949 → 33,945
+  compact), `mlogit::RiskyTransport` (40,139 → 34,427 balanced) and
+  `mlogit::JapaneseFDI` (99,335 → 97,113 balanced). As columns, prices
+  to three places came out 23% to 24% smaller, and ratings in fifths
+  41% to 49%. A `float` variable of a Stata file arrives in R as such
+  a column; where these three came from was not looked up. No data set
+  came out larger: 69,560,636 → 69,542,740 bytes in all, balanced, and
+  59,489,233 → 59,485,220 compact.
+
+A block that passes the sample and is not on a lattice costs the pass
+that finds that out, up to twice. On four million synthetic floats,
+those nearest tenths with 1% replaced by uniform draws took 90 → 95 ms
+to write in balanced mode and 175 → 179 ms in compact mode, and tenths
+whose offset changes every 50 elements took 121 → 125 and 174 → 179 ms.
+Thirds and normal draws fail the sample, in the same time as before.
+Tenths with no pattern to them at all, uniform over 0 to 99.9, came out
+34% smaller in balanced mode and 8% in compact mode.
+
+In a fuzz of 400 arrays of one to four dimensions, with one to five
+places, offsets, missing and other special values, elements off the
+lattice and floats too coarse for one, 367 of the 800 writes in both
+modes came out smaller, none larger, and all came back bit for bit.
+With the switch off, all 800 were the bytes that main writes.
+
+What is still one file's worth of evidence is the offsets. To measure
+next: CPC's `tmax.2023.nc` and `precip.2023.nc` and NCEP's
+`uwnd.sig995.2023.nc`, which the tables above used and which are no
+longer on this Mac; a NOAA OISST or GPCP file; a Daymet or PRISM tile;
+and Stata files with `float` variables, such as `nhanes2.dta` and
+`nlsw88.dta` of Stata's manuals.
+
+### Not built
+
+- An adaptive coder for the codes, and a predictor fitted to the block,
+  which #776 left out.
+- Offsets that repeat with a period, for arrays with time first (above).
+- More than two passes. A third would find thousandths that a sample of
+  tenths and one of hundredths both missed.
+- Scales other than powers of ten. Floats nearest multiples of 1/3 or
+  of 0.25 are either not a lattice here or already short patterns.

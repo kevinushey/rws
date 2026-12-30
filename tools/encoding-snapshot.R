@@ -30,6 +30,7 @@ labels <- c(
   timestamps = "sorted fractional timestamps",
   float32 = "float32 temperatures in hundredths",
   float32_grid = "float32 grid with time first",
+  float32_tenths = "float32 grid of tenths with time last",
   thirds = "integers up to 10,000 divided by 3",
   wide_thirds = "integers up to a million divided by 3",
   significant = "three significant digits",

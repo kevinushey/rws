@@ -678,7 +678,7 @@ also removes group lookup in compact mode. Disabling
 derived columns removes missing terms, logarithms, scattered changes and context differences,
 disabling contexts removes steps, differences and column order,
 disabling records removes adjacent columns, and disabling float32
-removes its strides. Savings for overlapping trials cannot be added.
+removes its strides and decimals. Savings for overlapping trials cannot be added.
 Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
 The report marks opt-in encodings as off. The outlier plan and subdivision
 have no switch. The

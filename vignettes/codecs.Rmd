@@ -195,6 +195,14 @@ With a stride of two, each morning is compared with the previous
 morning. All four steps after Monday are zero. The dimensions of
 an array tell rws which strides might be useful.
 
+**Float32 decimals** (`RWS_FLOAT32_LATTICE`) are for measurements that
+were kept to a decimal place before they went into a file of 32-bit
+numbers, such as 283.1 and 283.2 degrees. Neither is exact in 32 bits,
+and the keys of the two nearest floats are 3,277 apart, where the next
+pair of tenths may be 3,276 apart. rws stores 2831 and 2832 instead,
+which are always one apart, and checks that dividing each by ten and
+rounding to 32 bits gives back the value it had.
+
 **Decimal prediction** (`RWS_DECIMAL_PREDICTION`) takes prices such
 as 12.50, 12.52 and 12.51 and uses their values in cents. The writer
 can then store the first price and steps of 2 and −1. It checks that

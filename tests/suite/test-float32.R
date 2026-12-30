@@ -788,9 +788,10 @@ test_that("blocks that are not on a lattice are written as before", {
   y[c(10, 20, 39000, 39001)] <- c(NA, 0.1, NA, 0.1)
   expect_true(lattice_unused(y))
 
-  # A block too short for any trial, and an array of which only one
-  # block is off the lattice.
+  # A vector too short for a float32 block, and an array of which only
+  # one block is off the lattice.
   expect_true(lattice_unused(x[1:500]))
+  expect_false(lattice_unused(x[1:512]))
   y <- x
   y[100] <- -0
   bytes <- rws_serialize(y, "balanced")
