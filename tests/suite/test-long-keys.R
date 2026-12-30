@@ -85,7 +85,18 @@ test_that("blocks past the first 524,288 rows are predicted from keys", {
   # block is constant, before any key is.
   key_rows <- function(x) .Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]]
   expect_identical(key_rows(list(key, values)), as.double(n))
-  expect_identical(key_rows(list(key, replace(values, 524289:n, 0))), 524288)
+  partly <- list(key, replace(values, 524289:n, 0))
+  expect_identical(key_rows(partly), 524288)
+
+  # R code can change the rest of the vector, so the key has its codes
+  # before a callback, as the key that the values are has all of its own.
+  # A reader has them before it unwraps a value.
+  expect_identical(key_rows(c(partly, calls_back())), 2 * n)
+  expect_identical(read_holds(rws_serialize(partly, "balanced")), 2)
+  set_wrapper("rws_long_key", unclass, function(value) structure(value, class = "rws_long_key"))
+  wrapped <- structure(1L, class = "rws_long_key")
+  expect_identical(read_holds(rws_serialize(c(partly, list(wrapped)), "balanced")), 0)
+  set_wrapper("rws_long_key")
 
   # The difference of the two vectors before it, which a search of every
   # block finds in each.

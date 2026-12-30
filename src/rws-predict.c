@@ -161,7 +161,7 @@ static inline uint16_t double_key(const uint8_t* data, size_t i)
 
 static inline uint16_t sample_key(const rws_keys* key, size_t i)
 {
-  if (!key->source)
+  if (!key->source || i < key->made)
     return key->values[i];
   return key->width == 4 ? integer_key(key->source, i) : double_key(key->source, i);
 }
@@ -627,7 +627,7 @@ static inline uint32_t difference_codes(const uint32_t* restrict values, const u
    a vector's elements. */
 static inline const uint16_t* key_codes(const rws_keys* key, size_t start, size_t n, uint16_t* made)
 {
-  if (!key->source)
+  if (!key->source || start + n <= key->made)
     return key->values + start;
   if (key->width == 4) {
     for (size_t i = 0; i < n; i++)
