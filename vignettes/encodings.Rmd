@@ -74,6 +74,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
+| Float32 decimals | — | yes | yes | `RWS_FLOAT32_LATTICE` | 19, 62 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 15 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 21 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
@@ -143,6 +144,10 @@ A few switches depend on others.
   keeps the one-column eligibility checks and the sample of 32 distinct
   values used to estimate overlap.
 - `RWS_RECORDS=0` turns off both records and adjacent columns.
+- `RWS_FLOAT32=0` turns off float32 strides and decimals too. Float32
+  decimals take the distances between neighbours in an array from
+  float32 strides, so with `RWS_FLOAT32_STRIDES=0` they predict each
+  number from the one before it.
 - Computed vectors of glm fits take the linear predictors and the
   weights from a replayed QR matrix, so `RWS_QR=0` leaves those two as
   they are. The fitted values and the residuals need the list of the
@@ -162,7 +167,7 @@ A few switches depend on others.
   keeps the sample and the balanced mode size estimate.
 
 A build without exact IEEE 754 double division skips decimal
-prediction, the grid, per-element scales, replayed QR matrices,
+prediction, the grid, per-element scales, float32 decimals, replayed QR matrices,
 replayed fit vectors, computed vectors of glm fits, matrix products
 and replayed predictions.
 
@@ -327,6 +332,19 @@ one stride back, along a later dimension, take fewer bits, and store
 those if so. With time or latitude first, NCEP's temperatures came out
 another 13% to 15% smaller and CPC's 3%. With longitude first, sizes
 stayed within 0.03%.
+**Float32 decimals** are float32 blocks whose values are the floats
+nearest decimals, such as temperatures kept to a tenth of a degree. The
+block stores the whole numbers, 2831 for 283.1, whose neighbours differ
+by far less than the patterns of the floats do. In an array, a number is
+predicted from the corners of the cell that it closes, along up to three
+dimensions. Some files hold the floats nearest numbers that are a
+little off their decimals, by the same amount over a whole time step,
+so a block stores an offset for each run of elements. The reader
+subtracts the offset, divides by the power of ten and rounds to a
+float, and the writer checks that this restores every element. NCEP's
+temperatures came out 45% to 47% smaller with time last. With time
+first, where the offset changes from one element to the next, they
+stayed as they were.
 
 The **grid** expresses doubles as integers multiplied by the reciprocal
 of a power of ten or divided by an integer from 3 to 64. **Per-element
@@ -786,6 +804,7 @@ which we haven't found a paper to cite.
 | Grid | The FloatMult mode of Pcodec (Loncaric et al. 2025) |
 | Float32 values | The FloatQuant mode of Pcodec (Loncaric et al. 2025); differences between floats mapped to integers (Lindstrom and Isenburg 2006) |
 | Float32 strides | Predicting a float in an array from the neighbours before it, with the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |
+| Float32 decimals | Decimals as integers in ALP (Afroozeh et al. 2023); floats as multiples of a base in the FloatMult mode of Pcodec (Loncaric et al. 2025); the Lorenzo predictor of fpzip (Lindstrom and Isenburg 2006) |
 | Integer differences, string deltas | Differential coding (Lemire and Boytsov 2015) |
 | Decimal prediction | Decimals as integers in ALP (Afroozeh et al. 2023), then differential coding (Lemire and Boytsov 2015) |
 | Prediction from adjacent values or a stride | Delta-of-delta coding of timestamps (Pelkonen et al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025) |

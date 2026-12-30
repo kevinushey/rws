@@ -381,6 +381,7 @@ test_that("compact enables every size optimization by default", {
     # Rows that jump and columns that change little, as in a grid with
     # time first.
     RWS_FLOAT32_STRIDES = matrix(as_float32(as.vector(28000L + outer(key[1:64], 3L * 1:512, "+") + key %% 5L) / 100), 64L),
+    RWS_FLOAT32_LATTICE = as_float32((2800L + cumsum(key %% 21L - 10L)) / 10),
     RWS_DELTA = cumsum(sample.int(8L, 65536L, TRUE)),
     RWS_PATCHES = counts,
     RWS_DOMINANT = replace(numeric(length(noise)), noise > 0.95, noise[noise > 0.95]),
@@ -422,7 +423,7 @@ test_that("compact enables every size optimization by default", {
   )
   expect_setequal(names(cases), compression_switches)
   if (!packs_decimals())
-    cases$RWS_SCALES <- NULL
+    cases[c("RWS_SCALES", "RWS_FLOAT32_LATTICE")] <- NULL
   if (!replays_qr() || !own_blas())
     cases$RWS_QR <- NULL
   if (!replays_qr())

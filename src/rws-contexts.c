@@ -1986,6 +1986,27 @@ static size_t margin_for(size_t literal, size_t n)
   return literal / MARGIN + n / ROW_MARGIN;
 }
 
+/* The margin over blocks of 'literal' bytes that were measured for this
+   column. A float32 lattice makes them smaller than they were, and a
+   column that saved the margin on what they were would then be written
+   as blocks that take more than its coding: so the margin stays that of
+   the blocks without their lattices, and the coding still has to be the
+   smaller of the two. */
+static size_t margin_over(const rws_writer* w, size_t literal, size_t n)
+{
+  size_t margin = margin_for(literal, n);
+  const rws_sample_savings* savings = w->prediction.sample_savings;
+  if (savings == NULL || savings->lattice == 0)
+    return margin;
+
+  size_t plain = literal + savings->lattice;
+  size_t least = margin_for(plain, n);
+  if (least >= plain)
+    return margin;
+  size_t bar = plain - least;
+  return bar < literal ? literal - bar : 0;
+}
+
 /* The least that blocks can take for 'coded' bytes in their place to save
    the margin, or a little more. */
 static size_t literal_for(size_t coded, size_t n)
@@ -2056,7 +2077,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
         made = true;
         looked_up = lookup_won(w);
         coded = code_chosen(w, n, width);
-        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + margin_for(m.size, n);
+        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + margin_over(w, m.size, n);
         if (size < m.size && size < ceiling) {
           *literal = m.size;
           return size;
@@ -2068,7 +2089,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   }
   if (ceiling > *literal)
     ceiling = *literal;
-  if (dictionary + margin_for(*literal, n) >= ceiling)
+  size_t margin = margin_over(w, *literal, n);
+  if (dictionary + margin >= ceiling)
     return SIZE_MAX;
 
   if (estimated < 0)
@@ -2081,7 +2103,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
-  size_t size = coded + dictionary + margin_for(*literal, n);
+  size_t size = coded + dictionary + margin;
   return size < ceiling ? size : SIZE_MAX;
 }
 

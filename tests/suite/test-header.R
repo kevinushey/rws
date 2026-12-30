@@ -61,6 +61,7 @@ test_that("invalid header requirements fail before restoring bindings", {
   require_features("chunked dictionaries require dictionaries", "blocks", "chunks")
   require_features("string dictionaries require compression", "dictionaries")
   require_features("float32 strides require float32 blocks", "blocks", "float32_strides")
+  require_features("float32 lattices require float32 blocks", "blocks", "float32_lattice")
   require_features("one-column row dictionaries require row dictionaries", "blocks", "matrix_column")
   require_features("shared dictionaries require one-column row dictionaries", "blocks", "matrix_rows", "shared_dictionaries")
   require_features("wide matrices of many rows require wide matrices", "blocks", "wide_rows")
@@ -160,14 +161,13 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_identical(class(tryCatch(rws_unserialize(bytes), error = identity))[1:2], c(class, "rws_error"))
   }
 
-  # Bit 63 is unassigned. Check longer bitmaps too.
-  for (n in c(8L, 9L, 255L)) {
+  # Every bit of the first eight bytes has a use, and none of a later byte.
+  for (n in c(9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    message <- if (n == 8L) "format version 2 with unsupported extensions 0x8000000000000000" else "unsupported"
+    message <- sprintf("format version 2 with unsupported features in bitmap byte %d", n)
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
-  # the first bit without a use yet, in the shortest bitmap that has it,
-  # which is a ninth byte once the eight of the feature word are in use
+  # the first bit without a use yet, in the shortest bitmap that has it
   free <- min(setdiff(0:127, feature_bits))
   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
   reject(with_bitmap(saved, bits), "unsupported", "rws_unsupported_error")

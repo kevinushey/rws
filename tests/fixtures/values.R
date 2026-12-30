@@ -272,6 +272,23 @@ fixture_float32_strides <- function() {
   x
 }
 
+# A float32 grid of tenths that the corners of a cell predict: each is
+# the sum of a table over each pair of its three dimensions. The slices of
+# the later half are 2^-12 short of their tenths, as steps of #776 were,
+# one element is a hundredth, and two are missing.
+fixture_float32_lattice <- function() {
+  a <- fixture_keys(2048L)
+  rows <- matrix(a[1:384] %% 61L, 16L)[rep(1:16, 288L) + 16L * rep(0:23, each = 16L, times = 12L)]
+  columns <- rep(matrix(a[385:672] %% 61L, 24L), each = 16L)
+  steps <- matrix(a[673:864] %% 61L, 16L)[rep(1:16, 288L) + 16L * rep(0:11, each = 384L)]
+  tenths <- 2800L + rows + columns + steps
+  values <- (tenths - rep(c(0, 2^-12), each = 2304L)) / 10
+  values[100] <- 281.07
+  x <- array(readBin(writeBin(values, raw(), size = 4L), "double", length(values), size = 4L), c(16L, 24L, 12L))
+  x[c(3, 2000)] <- NA_real_
+  x
+}
+
 fixture_records <- function() {
   a <- fixture_keys()
   k <- a %% 23L
