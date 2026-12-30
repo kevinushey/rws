@@ -42,7 +42,7 @@ a set of bindings. A single object (`o`) contains one item, which can
 itself contain other items. An end marker follows the content, and a
 checksum of all the bytes before it ends the stream.
 
-Format 1 starts with eight magic bytes, the content byte, the version
+Format 2 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
 Bit zero is the low bit of the first byte. The writer reserves the bytes
 that hold every feature it has, eight at present, and sets bits only for
@@ -55,7 +55,7 @@ them, and skips any bytes after the six, so a later release can record
 more without a new format version. The native encoding name, when
 present, comes next.
 
-The reader accepts only version 1. It treats omitted high bytes of the
+The reader accepts only version 2. It treats omitted high bytes of the
 bitmap as zero and rejects any unknown set bit before restoring
 bindings.
 
@@ -86,7 +86,7 @@ the left column are hexadecimal.
 tail(shared, 11)
 ```
 
-    ##  [1] 01 01 1f 7f d5 d3 16 5d 8c f6 fa
+    ##  [1] 01 01 1f 52 04 36 08 ad 5d b4 6d
 
 The first byte of an item is its *tag*. The low five bits identify the
 kind of item. The other three indicate attributes, an S4 object and an
@@ -140,7 +140,7 @@ every operation on the object will work. An operation that trusts a
 object came from a file or from
 [`asS3()`](https://rdrr.io/r/base/isS4.html).
 
-Format 1 preserves attribute order even when `dimnames` precedes `dim`
+The format preserves attribute order even when `dimnames` precedes `dim`
 or a name occurs more than once. The reader rejects bits `20` and `40`
 on a symbol or reference naming an attribute. Both bits keep their
 meanings on the NULL tag that ends the list.
@@ -151,8 +151,7 @@ unevaluated promise without an environment: `Rf_allocSExp()` leaves
 [`unserialize()`](https://rdrr.io/r/base/serialize.html) reads it as the
 base environment, or from R 4.5.0 as the empty environment when it is
 the parent of an environment. rws writes the environment that the
-running R would read. rws 0.3.0 wrote `NULL` and then refused to read
-it, so the reader takes a `NULL` in these places the same way.
+running R would read, and the reader refuses a `NULL` in these places.
 
 Lengths and IDs use a variable number of bytes. Each byte contributes
 seven bits, least significant group first, and its high bit says whether
@@ -1012,12 +1011,10 @@ next key of the column history, from which linear and mixed-radix blocks
 take their keys. A referenced logical, integer or double vector of 1,024
 to 67,108,864 elements, transposed or not, becomes the next key of the
 context history, from which columns coded from their contexts take their
-keys: of the one for vectors of up to 2,097,152 elements, of the one for
-those of more than 524,288, or of both. The writer adds the key whenever
-it tries context coding, and the reader for every file that sets bit 43.
-Ordinary string dictionary indices supply lookup, column and context
-keys one block at a time. The context history copies them, and the other
-two share its copy.
+keys. The writer adds the key whenever it tries context coding, and the
+reader for every file that sets bit 43. Ordinary string dictionary
+indices supply lookup, column and context keys one block at a time. The
+context history copies them, and the other two share its copy.
 
 On a match, the writer records the slot number in one byte. The reader
 holds the earlier vector in a list while the history refers to it.

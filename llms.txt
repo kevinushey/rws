@@ -183,7 +183,7 @@ rws_save("workspace.rws")
 str(rws_info("workspace.rws"))
 #> List of 6
 #>  $ content    : chr "workspace"
-#>  $ format     : int 1
+#>  $ format     : int 2
 #>  $ compressed : logi TRUE
 #>  $ rws_version:Classes 'package_version', 'numeric_version'  hidden list of 1
 #>   ..$ : int [1:3] 0 3 0

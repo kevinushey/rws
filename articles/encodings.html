@@ -254,7 +254,7 @@ exceptions</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
 <td align="left"><code>RWS_FLOAT32_LATTICE</code></td>
-<td align="right">19, 62</td>
+<td align="right">19, 63</td>
 </tr>
 <tr class="even">
 <td align="left">Grid of products and ratios</td>
@@ -1458,11 +1458,12 @@ In an array, both modes also sample whether differences from the key one
 stride back, along a later dimension, take fewer bits, and store those
 if so. With time or latitude first, NCEP’s temperatures came out another
 13% to 15% smaller and CPC’s 3%. With longitude first, sizes stayed
-within 0.03%. <strong>Float32 decimals</strong> are float32 blocks whose
-values are the floats nearest decimals, such as temperatures kept to a
-tenth of a degree. The block stores the whole numbers, 2831 for 283.1,
-whose neighbours differ by far less than the patterns of the floats do.
-In an array, a number is predicted from the corners of the cell that it
+within 0.03%.</p>
+<p><strong>Float32 decimals</strong> are float32 blocks whose values are
+the floats nearest decimals, such as temperatures kept to a tenth of a
+degree. The block stores the whole numbers, 2831 for 283.1, whose
+neighbours differ by far less than the patterns of the floats do. In an
+array, a number is predicted from the corners of the cell that it
 closes, along up to three dimensions. Some files hold the floats nearest
 numbers that are a little off their decimals, by the same amount over a
 whole time step, so a block stores an offset for each run of elements.
@@ -1592,11 +1593,10 @@ the fit in its own order.</p>
 <p>These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix, 24
 MiB for derived columns, extended to 48 MiB for matrix selections,
-products, predictions and files with pins. A derived key counts no more
-than 24 MiB but keeps up to 64 MiB of itself for what follows from it. A
-file that uses more than a derived key’s first 24 MiB sets bit 31.
-Derived columns can also use another 24 MiB of columns written through
-row maps.</p>
+products and predictions. A derived key counts no more than 24 MiB but
+keeps up to 64 MiB of itself for what follows from it. A file that uses
+more than a derived key’s first 24 MiB sets bit 31. Derived columns can
+also use another 24 MiB of columns written through row maps.</p>
 <p>Row maps keep up to 32 whole numeric columns within 256 MiB and up to
 128 character vectors with 16,777,216 elements in all. The row numbers
 take four bytes each, up to 32 MiB. When a lookup table and the row
@@ -1614,13 +1614,10 @@ column of doubles once a block is predicted from it. The writer leaves
 those where they are as well, until it calls such code or predicts a
 block from a column of doubles.</p>
 <p>Column contexts keep up to 24 recent columns. Each row counts as four
-bytes against a 48 MiB budget for context IDs. Until the reader folds
+bytes against a 256 MiB budget for context IDs. Until the reader folds
 doubles into IDs, they take eight bytes per row, so this history can
-keep up to 96 MiB of double vectors alive. These include temporary
-vectors used to reconstruct strings of digits. Columns of more than
-524,288 rows are kept in a second history of 24 columns and 256 MiB,
-which can keep up to 512 MiB of double vectors alive. A column of up to
-2,097,152 rows is in both histories, and is held once.</p>
+keep up to 512 MiB of double vectors alive. These include temporary
+vectors used to reconstruct strings of digits.</p>
 <p>Both sides leave these columns in place until the same calls. Both
 keep their own copy of the numbers that stand for the strings of a
 dictionary and fold a double column into keys once a later column is

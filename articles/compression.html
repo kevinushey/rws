@@ -374,12 +374,13 @@ makes the file smaller than <code><a href="https://rdrr.io/r/base/save.html" cla
 </h2>
 <p>Upgrade readers before writers. A newer writer can use an encoding
 that an older reader lacks.</p>
-<p>This build reads and writes only format 1, even with
-<code>compress = FALSE</code>. Files and raw vectors from earlier
-development builds are not supported, even if they report version 1. The
-reader checks the format version and required features before reading
-any values. Other errors can occur later, but <code><a href="../reference/rws_save.html">rws_load()</a></code>
-assigns nothing until it has read the whole file.</p>
+<p>This build reads and writes only format 2, even with
+<code>compress = FALSE</code>. Files and raw vectors in format 1, which
+development builds wrote, are not supported: load them with the build
+that wrote them. The reader checks the format version and required
+features before reading any values. Other errors can occur later, but
+<code><a href="../reference/rws_save.html">rws_load()</a></code> assigns nothing until it has read the whole
+file.</p>
 <p>There is no guarantee yet that later releases of rws can read files
 and raw vectors written by this one. A writer may also choose a
 different encoding for the same object.</p>

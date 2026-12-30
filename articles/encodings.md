@@ -64,7 +64,7 @@ by each encoding.
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
-| Float32 decimals | — | yes | yes | `RWS_FLOAT32_LATTICE` | 19, 62 |
+| Float32 decimals | — | yes | yes | `RWS_FLOAT32_LATTICE` | 19, 63 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 15 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 21 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
@@ -344,19 +344,20 @@ In an array, both modes also sample whether differences from the key one
 stride back, along a later dimension, take fewer bits, and store those
 if so. With time or latitude first, NCEP’s temperatures came out another
 13% to 15% smaller and CPC’s 3%. With longitude first, sizes stayed
-within 0.03%. **Float32 decimals** are float32 blocks whose values are
-the floats nearest decimals, such as temperatures kept to a tenth of a
-degree. The block stores the whole numbers, 2831 for 283.1, whose
-neighbours differ by far less than the patterns of the floats do. In an
-array, a number is predicted from the corners of the cell that it
-closes, along up to three dimensions. Some files hold the floats nearest
-numbers that are a little off their decimals, by the same amount over a
-whole time step, so a block stores an offset for each run of elements.
-The reader subtracts the offset, divides by the power of ten and rounds
-to a float, and the writer checks that this restores every element.
-NCEP’s temperatures came out 45% to 47% smaller with time last. With
-time first, where the offset changes from one element to the next, they
-stayed as they were.
+within 0.03%.
+
+**Float32 decimals** are float32 blocks whose values are the floats
+nearest decimals, such as temperatures kept to a tenth of a degree. The
+block stores the whole numbers, 2831 for 283.1, whose neighbours differ
+by far less than the patterns of the floats do. In an array, a number is
+predicted from the corners of the cell that it closes, along up to three
+dimensions. Some files hold the floats nearest numbers that are a little
+off their decimals, by the same amount over a whole time step, so a
+block stores an offset for each run of elements. The reader subtracts
+the offset, divides by the power of ten and rounds to a float, and the
+writer checks that this restores every element. NCEP’s temperatures came
+out 45% to 47% smaller with time last. With time first, where the offset
+changes from one element to the next, they stayed as they were.
 
 The **grid** expresses doubles as integers multiplied by the reciprocal
 of a power of ten or divided by an integer from 3 to 64. **Per-element
@@ -489,11 +490,11 @@ together keep the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both sides:
 up to 20 MiB of keys for linear prediction and mixed radix, 24 MiB for
-derived columns, extended to 48 MiB for matrix selections, products,
-predictions and files with pins. A derived key counts no more than 24
-MiB but keeps up to 64 MiB of itself for what follows from it. A file
-that uses more than a derived key’s first 24 MiB sets bit 31. Derived
-columns can also use another 24 MiB of columns written through row maps.
+derived columns, extended to 48 MiB for matrix selections, products and
+predictions. A derived key counts no more than 24 MiB but keeps up to 64
+MiB of itself for what follows from it. A file that uses more than a
+derived key’s first 24 MiB sets bit 31. Derived columns can also use
+another 24 MiB of columns written through row maps.
 
 Row maps keep up to 32 whole numeric columns within 256 MiB and up to
 128 character vectors with 16,777,216 elements in all. The row numbers
@@ -514,13 +515,10 @@ those where they are as well, until it calls such code or predicts a
 block from a column of doubles.
 
 Column contexts keep up to 24 recent columns. Each row counts as four
-bytes against a 48 MiB budget for context IDs. Until the reader folds
+bytes against a 256 MiB budget for context IDs. Until the reader folds
 doubles into IDs, they take eight bytes per row, so this history can
-keep up to 96 MiB of double vectors alive. These include temporary
-vectors used to reconstruct strings of digits. Columns of more than
-524,288 rows are kept in a second history of 24 columns and 256 MiB,
-which can keep up to 512 MiB of double vectors alive. A column of up to
-2,097,152 rows is in both histories, and is held once.
+keep up to 512 MiB of double vectors alive. These include temporary
+vectors used to reconstruct strings of digits.
 
 Both sides leave these columns in place until the same calls. Both keep
 their own copy of the numbers that stand for the strings of a dictionary
