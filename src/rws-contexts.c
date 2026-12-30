@@ -1286,11 +1286,9 @@ static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data,
 static size_t value_slot(const uint32_t* slots, size_t capacity, unsigned shift,
                          const uint8_t* data, unsigned width, size_t row)
 {
-  const uint8_t* value = data + row * width;
-  uint64_t bits = 0;
-  memcpy(&bits, value, width);
+  uint64_t bits = element_bits(data, width, row);
   size_t at = rws_value_slot(bits, shift);
-  while (slots[at] && memcmp(data + (slots[at] - 1) * width, value, width) != 0)
+  while (slots[at] && element_bits(data, width, slots[at] - 1) != bits)
     at = (at + 1) & (capacity - 1);
   return at;
 }
