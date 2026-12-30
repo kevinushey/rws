@@ -282,9 +282,9 @@ It keeps the smaller result.
 Upgrade readers before writers. A newer writer can use an encoding
 that an older reader lacks.
 
-This build reads and writes only format 1, even with `compress = FALSE`.
-Files and raw vectors from earlier development builds are not supported,
-even if they report version 1. The reader checks the format version
+This build reads and writes only format 2, even with `compress = FALSE`.
+Files and raw vectors in format 1, which development builds wrote, are not
+supported: load them with the build that wrote them. The reader checks the format version
 and required features before reading any values. Other errors can occur
 later, but `rws_load()` assigns nothing until it has read the whole file.
 

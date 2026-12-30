@@ -107,10 +107,10 @@
  * write_postorder_marker()).
  *
  * The parent of an RWS_ENV, the environment of an RWS_CLOSURE and that of
- * an RWS_PROMISE or a binding yet to be evaluated are environments. For
- * one that C code had left as R_NilValue, rws 0.3.0 wrote RWS_NULL, which
- * a reader takes for the environment that R's unserialize() would put
- * there. See read_environment().
+ * an RWS_PROMISE or a binding yet to be evaluated are environments, and
+ * never RWS_NULL. For one that C code had left as R_NilValue, a writer
+ * puts the environment that R's unserialize() would put there. See
+ * write_environment().
  *
  * RWS_CUSTOM stores the class and package of a wrapper (an empty package
  * for the session option, "rws" for a built-in) and one item for the
@@ -870,10 +870,6 @@ enum {
 #define RWS_ROW_BUDGET (256u * 1024 * 1024)
 #define RWS_ROW_INDEX_BUDGET (32u * 1024 * 1024)
 
-/* The old writer pinned predictor keys. An old reader rejects a mask
-   with a bit beyond the 32 possible slots. */
-#define RWS_SOURCE_PINS (UINT64_C(1) << 32)
-
 /* The most rows, or columns, of a matrix that a selection takes its
    lines from. */
 #define RWS_SELECTION_MAX_LINES 524288
@@ -892,11 +888,6 @@ enum {
    lose every one: each that misses its source evicts that of the next. */
 #define RWS_STRING_KEYS 128
 #define RWS_STRING_KEY_ROWS (16u * 1024 * 1024)
-
-/* A character slot that includes a literal skipped by the previous
-   format in its count must be out of range for that reader. */
-#define RWS_STRING_SLOT_FLAG 128u
-#define RWS_OLD_STRING_ROWS 524288
 
 /* Both sides derive the mask slots from ordinary literals in stream order.
    The row limits are inclusive. */
@@ -934,8 +925,8 @@ enum {
 
 /* Context keys: the newest RWS_CONTEXT_KEYS logical, integer and double
    vectors and dictionary indices of RWS_CONTEXT_MIN_ROWS to
-   RWS_CONTEXT_MAX_ROWS elements, four bytes each, evicted oldest first
-   until both limits hold. A payload reference, transposed or not, is
+   RWS_CONTEXT_MAX_ROWS elements, within RWS_CONTEXT_BUDGET at four bytes
+   an element, evicted oldest first until both limits hold. A payload reference, transposed or not, is
    one of them. A coded vector has as many rows, and no more than
    RWS_CONTEXT_LEVELS contexts. Its model has at most RWS_CONTEXT_MAX_CONTEXTS contexts:
    one more is one that has not been seen. A vector whose model makes
@@ -947,26 +938,12 @@ enum {
    has seen beyond its first cost coded bits. Changing any of these
    changes what a file means. */
 #define RWS_CONTEXT_KEYS 24
-#define RWS_CONTEXT_BUDGET (48u << 20)
+#define RWS_CONTEXT_BUDGET (256u << 20)
 #define RWS_CONTEXT_MIN_ROWS 1024
-#define RWS_CONTEXT_MAX_ROWS (1u << 21)
+#define RWS_CONTEXT_MAX_ROWS (RWS_CONTEXT_BUDGET / 4)
 #define RWS_CONTEXT_LEVELS 3
 #define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
 #define RWS_CONTEXTS_PER_BYTE 256
-
-/* That history has room for RWS_CONTEXT_KEYS keys only while they have
-   no more than RWS_CONTEXT_FULL_ROWS elements. The vectors of more, up
-   to RWS_CONTEXT_LONG_ROWS, are the keys of a second history: as many,
-   within RWS_CONTEXT_LONG_BUDGET, evicted the same way. One of up to
-   RWS_CONTEXT_MAX_ROWS elements is in both until either drops it, and a
-   coded vector names a key that the first has by its number there. It
-   names a key of the second alone by its number there plus
-   RWS_CONTEXT_KEYS. A reader from before the second history has no key
-   of that number, and takes no coded vector of more than
-   RWS_CONTEXT_MAX_ROWS rows: it rejects both. */
-#define RWS_CONTEXT_FULL_ROWS (RWS_CONTEXT_BUDGET / RWS_CONTEXT_KEYS / 4)
-#define RWS_CONTEXT_LONG_BUDGET (256u << 20)
-#define RWS_CONTEXT_LONG_ROWS (RWS_CONTEXT_LONG_BUDGET / 4)
 
 /* Room for everything a block has ahead of its data. */
 #define RWS_BLOCK_HEADER_MAX 64

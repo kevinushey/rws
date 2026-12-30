@@ -68,7 +68,7 @@ cp "$SRC/rws/tests/fuzz/unserialize.dict" "$OUT/"
 # seed first, so a false finding among them fails the run at once.
 rm -f "$OUT/unserialize_seed_corpus.zip"
 zip -q -j "$OUT/unserialize_seed_corpus.zip" \
-    "$SRC/rws/tests/fixtures/v1/"*.rws \
+    "$SRC/rws/tests/fixtures/v2/"*.rws \
     "$SRC/rws/tests/fixtures/fuzz/"*.rws \
     "$SRC/rws/tests/fixtures/fuzz/accepted/"*.rws \
     "$SRC/rws/.clusterfuzzlite/r-patches/"*.rws

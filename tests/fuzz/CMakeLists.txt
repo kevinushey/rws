@@ -16,7 +16,7 @@ if(NOT BUILD_SHARED_LIBS)
   # longer than the fuzzer's longest input, and no block in a format
   # fixture that the mutator cannot rewrite. A file added since this was
   # configured is found when it is configured again.
-  file(GLOB _rws_fuzz_fixtures CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/fixtures/v1/*.rws")
+  file(GLOB _rws_fuzz_fixtures CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/fixtures/v2/*.rws")
   file(
     GLOB _rws_fuzz_seeds
     CONFIGURE_DEPENDS

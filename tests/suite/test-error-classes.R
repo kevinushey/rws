@@ -65,7 +65,7 @@ test_that("an error that damage can cause is an rws_corrupt_error for a file tha
   # A decomposition is replayed from its matrix, and compared with a hash
   # of what was saved. A build that cannot replay one says so first.
   if (replays_qr()) {
-    qr <- readBin("fixtures/v1/qr.rws", "raw", file.size("fixtures/v1/qr.rws"))
+    qr <- readBin("fixtures/v2/qr.rws", "raw", file.size("fixtures/v2/qr.rws"))
     at <- length(qr) - digest_size - 100L
     qr[at] <- xor(qr[at], as.raw(1))
     check(qr, "QR matrix was not restored")
@@ -117,7 +117,7 @@ test_that("input from a version that this one cannot read is an rws_unsupported_
     expect_identical(error_classes(rws_read(file)), unsupported)
   }
 
-  check(10, 2, "format version 2, but rws reads only version 1")
+  check(10, 1, "format version 1, but rws reads only version 2")
 
   # bit 63 is unassigned
   check(flags_byte + 7L, 0x80, "unsupported extensions")

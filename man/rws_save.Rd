@@ -324,12 +324,10 @@ and raw vectors written by this one. Objects that rely on R's own
 serialization, packages or wrappers also require compatible versions
 of those dependencies.
 
-A build older than 0.3.0 wrote a format that this one may not read:
-files and raw vectors from those builds are not supported, even if
-their version is 1.
-
-This build reads and writes only format 1, even with compression off,
-and rejects other format versions. The reader checks the header before
+This build reads and writes only format 2, even with compression off,
+and rejects other format versions. Development builds wrote format 1,
+earlier builds of rws 0.3.0 among them: load those files with the build
+that wrote them. The reader checks the header before
 restoring any workspace bindings. An older reader can reject a newer
 format or an unknown required feature. Writers may change compression
 choices and produce different bytes for the same object.
@@ -433,14 +431,11 @@ an \code{unwrap} method or R's own unserialization of an object that refers
 to others, as a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
-before it. The history of these columns has a budget of 48 MiB for
+before it. The history of these columns has a budget of 256 MiB for
 context IDs, counting four bytes per row. A load can keep up to
-96 MiB of double vectors alive because each double takes eight bytes.
+512 MiB of double vectors alive because each double takes eight bytes.
 These can include temporary vectors used to reconstruct strings of
-digits. Columns of more than 524,288 rows have a second history of
-256 MiB, counted the same way, which can keep up to 512 MiB of double
-vectors alive: 608 MiB with the first, as a column of up to 2,097,152
-rows that is in both is held once.
+digits.
 
 Both saving and loading copy these columns as above. Both also copy
 the numbers that stand for the strings of a column and make a key

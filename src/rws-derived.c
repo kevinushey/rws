@@ -3,8 +3,8 @@
  * point into the vectors written until a callback, and are copies from
  * then on. A reader's point into the vectors read until it gives one to
  * other code, and are copies from then on: see rws_histories. This
- * history is independent of the fixed-point keys in rws-columns.c, whose
- * precision, slot numbering and row limit are part of the earlier format.
+ * history is independent of the fixed-point keys in rws-columns.c, which
+ * have a precision, slot numbering and row limit of their own.
  */
 
 #include <math.h>
@@ -218,7 +218,7 @@ static void drop_oldest(rws_histories* histories, source* keys, unsigned* kept, 
   release(histories, oldest);
 }
 
-/* Old files pin predictor keys, new ones pin row sources. */
+/* Only a row source is ever pinned. */
 static void drop_unpinned(rws_histories* histories, source* keys, unsigned* kept, size_t* used)
 {
   unsigned j = *kept - 1;
@@ -253,14 +253,7 @@ void rws_cache_derived(
   if (rows < RWS_KEY_MIN_ROWS)
     return;
   rws_derived* h = derived_of(histories);
-  bool source_fits = histories->row_maps && !h->legacy_pins && fits_source(rows, width);
-  /* A literal larger than the entire budget leaves no older slots.
-     Skipping it would shift them by one against an earlier build
-     which counted its prefix. Old pins use only the keys below. */
-  if (!source_fits) {
-    while (h->sources_kept)
-      drop_oldest(histories, h->sources, &h->sources_kept, &h->sources_used);
-  }
+  bool source_fits = histories->row_maps && fits_source(rows, width);
   bool keep_key = histories->derive || histories->extended_keys;
   /* After a handover a reader takes copies even of new literals.
      The row source and the predictor still share one copy. */
@@ -276,7 +269,7 @@ void rws_cache_derived(
   size_t budget = histories->extended_keys ? RWS_EXTENDED_BUDGET : RWS_DERIVED_BUDGET;
   unsigned limit = histories->extended_keys ? RWS_EXTENDED_KEYS : RWS_DERIVED_KEYS;
   while (h->kept == limit || h->used + charge > budget)
-    drop_unpinned(histories, h->keys, &h->kept, &h->used);
+    drop_oldest(histories, h->keys, &h->kept, &h->used);
 
   size_t bytes = key_bytes(histories, rows, width);
   push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, charge, width, vector);
@@ -284,8 +277,8 @@ void rws_cache_derived(
   if (share)
     rws_copies_made(histories);
 
-  /* Even when a table needs a longer history, derived blocks must
-     refer only to keys retained by readers of the original format. */
+  /* Even in a file that needs the longer history, derived blocks refer
+     only to the keys that the shorter one would have. */
   size_t total = 0;
   h->count = 0;
   while (h->count < h->kept && h->count < RWS_DERIVED_KEYS) {

@@ -431,8 +431,7 @@ test_that("a string predictor keeps its slot behind a long character vector", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)
   x <- fixture_predictions()
-  # An earlier build gave a vector of this length no slot, so a term
-  # that counts it flags its slot: directly, and through a row map.
+  # A term counts it, directly and through a row map.
   gap <- rep("gap", 524289L)
   bytes <- prediction_bytes(list(x$fit, x$held["unit"], gap, x$held))
   expect_true(has_feature(bytes, "predictions"))
@@ -944,10 +943,8 @@ test_that("a prediction validates its shape, sources and final bytes", {
   expect_error(stream(), "invalid linear prediction")
 })
 
-test_that("a prediction term cannot name another character vector across builds", {
+test_that("a prediction term counts a long character vector", {
   skip_if_not(replays_qr())
-  # An earlier writer skipped the long vector, so its slot 0 is the
-  # strings, which this reader has in slot 1.
   strings <- sprintf("s%04d", seq_len(1024L))
   plain <- rws_serialize(list(strings, rep("gap", 524289L)), "none")
   data <- without_digest(plain)[-seq_along(file_header(plain))]
@@ -967,7 +964,8 @@ test_that("a prediction term cannot name another character vector across builds"
     )
     rws_unserialize(with_digest(c(prefix, stored(last))))
   }
-  expect_error(read(0), "invalid prediction string source")
-  expect_error(read(1), "invalid prediction string source")
-  expect_identical(read(128 + 1)[[3L]], result)
+  expect_error(read(0), "invalid prediction string length")
+  expect_identical(read(1)[[3L]], result)
+  for (slot in c(2, 128 + 1))
+    expect_error(read(slot), "invalid prediction string source")
 })

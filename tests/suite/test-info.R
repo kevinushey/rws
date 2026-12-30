@@ -6,7 +6,7 @@ test_that("rws_info() describes a workspace and an object in every mode", {
   for (mode in c("none", "fast", "balanced", "compact")) {
     expected <- list(
       content = "workspace",
-      format = 1L,
+      format = 2L,
       compressed = mode != "none",
       rws_version = packageVersion("rws"),
       r_version = getRversion(),
@@ -54,15 +54,15 @@ test_that("rws_info() reports what a header says, whatever this build wrote", {
   expect_identical(info(unnamed)$encoding, NA_character_)
   expect_identical(rws_unserialize(redigest(unnamed)), 42L)
 
-  # the frozen files, which rws 0.3.0 wrote
-  fixtures <- list.files(file.path("fixtures", "v1"), pattern = "[.]rws$", full.names = TRUE)
+  # the frozen files, whose blocks rws 0.3.0 wrote
+  fixtures <- list.files(file.path("fixtures", "v2"), pattern = "[.]rws$", full.names = TRUE)
   expect_gt(length(fixtures), 0L)
   contents <- c(w = "workspace", o = "object")
   for (fixture in fixtures) {
     header <- readBin(fixture, "raw", 64L)
     described <- rws_info(fixture)
     expect_identical(described$content, contents[[rawToChar(header[9])]])
-    expect_identical(described$format, 1L)
+    expect_identical(described$format, 2L)
     expect_identical(described$rws_version, package_version("0.3.0"))
     expect_identical(described$compressed, has_feature(header, "blocks"))
   }
@@ -147,7 +147,7 @@ test_that("rws_info() stops for a file that is not one of this format", {
     writeBin(bytes, file)
     fails(message, class)
   }
-  stops(10, 2, "format version 2, but rws reads only version 1", "rws_unsupported_error")
+  stops(10, 1, "format version 1, but rws reads only version 2", "rws_unsupported_error")
   stops(9, charToRaw("W"), "unknown content type")
   stops(bitmap_end(bytes) + 1L, 5, "invalid writer version")
   stops(writer_end(bytes) + 1L, 0, "invalid encoding name")

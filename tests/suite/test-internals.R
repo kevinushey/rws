@@ -160,7 +160,7 @@ test_that("attributes are attached as they were written without SET_ATTRIB and S
 
   # dimnames ahead of dim, a comment that is not text, and an object bit
   # at odds with the class either way, which needs one of the two one way
-  file <- file.path("fixtures", "v1", "attributes.rws")
+  file <- file.path("fixtures", "v2", "attributes.rws")
   restore_internals(internals)
   expected <- rws_read(file)
   for (internal in internals) {

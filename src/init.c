@@ -186,7 +186,7 @@ static SEXP r_rws_same_promise(SEXP name, SEXP x, SEXP y)
 }
 
 /* The compatibility suite compares these bits with the union of the
-   required features in the frozen version 1 files. */
+   required features in the frozen version 2 files. */
 static SEXP r_rws_format_features(void)
 {
   rws_features features = RWS_KNOWN_FEATURES;
@@ -794,7 +794,7 @@ static SEXP read_copies_body(void* data)
     unsigned lender = rws_column_lender(r->histories.columns, i, &lent);
     call->held += count_lender(lender, lent, lenders, taken);
   }
-  for (unsigned i = 0; i < 2 * RWS_CONTEXT_KEYS; i++) {
+  for (unsigned i = 0; i < RWS_CONTEXT_KEYS; i++) {
     const void* lent = NULL;
     unsigned lender = rws_context_lender(r->histories.contexts, i, &lent);
     call->held += count_lender(lender, lent, lenders, taken);

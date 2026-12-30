@@ -43,8 +43,9 @@ test_that("invalid header requirements fail before restoring bindings", {
   check(c(9, flags_byte + 7L), c(0, 0x80), "unknown content type")
   # Reject the content byte before reading the zero-length encoding name.
   check(c(9, flags_byte, writer_end(saved) + 1L), c(0, 2, 0), "unknown content type")
-  check(10, 2, "format version 2, but rws reads only version 1")
-  check(10, 99, "format version 99, but rws reads only version 1")
+  check(10, 1, "format version 1, but rws reads only version 2")
+  check(10, 3, "format version 3, but rws reads only version 2")
+  check(10, 99, "format version 99, but rws reads only version 2")
 
   require_features <- function(message, ...) {
     header <- set_features(saved, ...)
@@ -88,7 +89,7 @@ test_that("the header separates the version from a variable-length feature bitma
   on.exit(unlink(file))
   for (mode in c("none", "fast", "balanced", "compact")) {
     bytes <- rws_serialize(42L, mode)
-    expect_identical(bytes[9:10], c(charToRaw("o"), as.raw(1)))
+    expect_identical(bytes[9:10], c(charToRaw("o"), as.raw(2)))
     expect_identical(as.integer(bytes[11]), max(feature_bits) %/% 8L + 1L)
     expect_identical(bytes[13:bitmap_end(bytes)], raw(bitmap_end(bytes) - 12L))
     expect_identical(has_feature(bytes, "blocks"), mode != "none")
@@ -147,7 +148,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
   on.exit(unlink(file))
   rws_save(file, list2env(list(a = 1, b = 2)), compress = FALSE)
   saved <- readBin(file, "raw", file.size(file))
-  expect_identical(saved[9:10], c(charToRaw("w"), as.raw(1)))
+  expect_identical(saved[9:10], c(charToRaw("w"), as.raw(2)))
 
   reject <- function(bytes, message, class) {
     writeBin(bytes, file)
@@ -162,7 +163,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
   # Bit 63 is unassigned. Check longer bitmaps too.
   for (n in c(8L, 9L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    message <- if (n == 8L) "format version 1 with unsupported extensions 0x8000000000000000" else "unsupported"
+    message <- if (n == 8L) "format version 2 with unsupported extensions 0x8000000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   # the first bit without a use yet, in the shortest bitmap that has it,
