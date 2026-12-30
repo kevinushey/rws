@@ -242,8 +242,17 @@ test_that("a list of row numbers requires its feature and the group of each row"
   header <- set_features(file_header(rws_serialize(1L, "compact")), "partitions")
   marker <- as.raw(c(234, rep(255, 8), 1))
   item <- function(groups, tag = 12) c(as.raw(tag), varints(length(groups)), writeBin(groups, raw(), endian = "little"))
-  object <- function(groups = c(1L, 2L, 1L), length = 2, flags = 0, tag = 12, list_tag = 17, before = raw(), after = raw()) {
-    data <- c(before, as.raw(c(list_tag)), marker, as.raw(flags), varints(length), item(groups, tag), after, as.raw(31))
+  object <- function(
+    groups = c(1L, 2L, 1L),
+    length = 2,
+    flags = 0,
+    tag = 12,
+    list_tag = 17,
+    before = raw(),
+    after = raw()
+  ) {
+    list <- c(as.raw(list_tag), marker, as.raw(flags), varints(length), item(groups, tag))
+    data <- c(before, list, after, as.raw(31))
     with_digest(c(header, varints(length(data)), as.raw(0), data))
   }
   bytes <- object()
@@ -273,7 +282,8 @@ test_that("a list of row numbers requires its feature and the group of each row"
   expect_identical(out, list(list(c(1L, 3L), 2L), list(c(1L, 3L), 2L), c(1L, 3L)))
   expect_true(same_object(out[[1L]], out[[2L]]))
   expect_true(same_object(out[[1L]][[1L]], out[[3L]]))
-  expect_error(rws_unserialize(object(before = as.raw(c(17, 2)), after = as.raw(c(1, 0)))), "reference to an unknown object")
+  without_ids <- object(before = as.raw(c(17, 2)), after = as.raw(c(1, 0)))
+  expect_error(rws_unserialize(without_ids), "reference to an unknown object")
 
   # The attributes follow the item.
   name <- c(as.raw(c(0x89, 0x22)), charToRaw("note"))
