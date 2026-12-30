@@ -72,12 +72,14 @@ arguments if \code{envir} is the environment of a call. Promises in nested
 environments, function closures and \code{...} are saved unevaluated.
 \code{\link[=rws_write]{rws_write()}} and \code{\link[=rws_serialize]{rws_serialize()}} never evaluate promises.
 
-Evaluation happens before writing starts. A promise can run any code,
+Before writing, \code{rws_save()} visits each name once and evaluates only
+the visible binding if it is a promise. A promise can run any code,
 so the file holds \code{envir} as the promises leave it, and a promise that
 they add under a new name is saved unevaluated. If a promise fails,
-\code{rws_save()} saves it unevaluated and warns with its name once the file
-is in place, whereas \code{\link[=save]{save()}} stops. An interrupt ends the save and
-leaves an existing file untouched.
+\code{rws_save()} continues and warns with its name once the file is in
+place, whereas \code{\link[=save]{save()}} stops. A promise that remains unevaluated is
+saved that way. An interrupt ends the save and leaves an existing
+file untouched.
 
 With \code{force = FALSE}, promises are saved unevaluated. Those that refer
 to \code{envir} are evaluated in the environment they are loaded into.

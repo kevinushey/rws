@@ -27,12 +27,14 @@
 #' environments, function closures and `...` are saved unevaluated.
 #' [rws_write()] and [rws_serialize()] never evaluate promises.
 #'
-#' Evaluation happens before writing starts. A promise can run any code,
+#' Before writing, `rws_save()` visits each name once and evaluates only
+#' the visible binding if it is a promise. A promise can run any code,
 #' so the file holds `envir` as the promises leave it, and a promise that
 #' they add under a new name is saved unevaluated. If a promise fails,
-#' `rws_save()` saves it unevaluated and warns with its name once the file
-#' is in place, whereas [save()] stops. An interrupt ends the save and
-#' leaves an existing file untouched.
+#' `rws_save()` continues and warns with its name once the file is in
+#' place, whereas [save()] stops. A promise that remains unevaluated is
+#' saved that way. An interrupt ends the save and leaves an existing
+#' file untouched.
 #'
 #' With `force = FALSE`, promises are saved unevaluated. Those that refer
 #' to `envir` are evaluated in the environment they are loaded into.

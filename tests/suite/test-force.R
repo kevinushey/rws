@@ -138,8 +138,8 @@ test_that("a promise that fails is saved unevaluated, with a warning", {
   expect_identical(
     result$warnings,
     c(
-      "rws: cannot evaluate 'bad', so it was saved unevaluated: bad",
-      "rws: cannot evaluate 'worse', so it was saved unevaluated: worse"
+      "rws: cannot evaluate 'bad': bad",
+      "rws: cannot evaluate 'worse': worse"
     )
   )
 
@@ -149,6 +149,40 @@ test_that("a promise that fails is saved unevaluated, with a warning", {
   target$ready <- TRUE
   expect_warning(value <- target$bad, "restarting interrupted promise evaluation")
   expect_identical(value, 42)
+})
+
+test_that("a shadowed name does not retry a failed default", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  f <- as.function(alist(
+    x = { attempts <- attempts + 1L; if (attempts == 1L) stop("first"); 42L },
+    x = 10L,
+    environment()
+  ), envir = globalenv())
+  frame <- f()
+  frame$attempts <- 0L
+  result <- with_warnings(rws_save(file, frame))
+  expect_identical(frame$attempts, 1L)
+  expect_length(result$warnings, 1L)
+
+  target <- new.env(hash = FALSE, parent = baseenv())
+  expect_identical(rws_load(file, target), c("attempts", "x", "x"))
+  expect_identical(target$attempts, 1L)
+  expect_warning(value <- target$x, "restarting interrupted promise evaluation")
+  expect_identical(value, 42L)
+  expect_identical(target$attempts, 2L)
+  rm(x, envir = target)
+  expect_identical(target$x, 10L)
+})
+
+test_that("the warning for a promise that removed itself reports only the failure", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  workspace <- new.env(parent = baseenv())
+  delayedAssign("x", { rm(x); stop("removed") }, workspace, workspace)
+  result <- with_warnings(rws_save(file, workspace))
+  expect_identical(result$warnings, "rws: cannot evaluate 'x': removed")
+  expect_identical(rws_load(file, new.env()), character())
 })
 
 test_that("the warning for a promise comes once the file is in place", {
@@ -197,7 +231,7 @@ test_that("an error without a usable message does not end the save", {
     eval(bquote(delayedAssign("bad", signalCondition(.(cnd)), assign.env = workspace)))
     expect_warning(
       rws_save(file, workspace),
-      "cannot evaluate 'bad', so it was saved unevaluated: the error has no message$"
+      "cannot evaluate 'bad': the error has no message$"
     )
     target <- new.env()
     expect_identical(rws_load(file, target), c("bad", "x"))

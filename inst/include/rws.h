@@ -212,14 +212,14 @@ typedef struct rws_write_options {
   int compress;
 
   /*
-   * In rws_save(), a nonzero value evaluates each promise bound in 'env'
-   * before saving it, as R's save() does. Single-object writes ignore
+   * In rws_save(), a nonzero value visits each name in 'env' once and
+   * evaluates the visible promises before saving. Single-object writes ignore
    * this field. Promises that nested environments, closures and '...'
    * hold are left alone. A promise can run any R code, which can change
-   * 'env'; what it leaves there is saved, without evaluating promises
-   * that it adds under new names. A promise that fails is saved
-   * unevaluated, with an R warning that names it once the file is in
-   * place. R's rws_save() does this by default.
+   * 'env'. What it leaves there is saved, without evaluating promises
+   * that it adds under new names. If a promise fails, the save continues
+   * and an R warning names it once the file is in place. R's rws_save()
+   * does this by default.
    */
   int force;
 

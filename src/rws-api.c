@@ -157,6 +157,7 @@ static void force_promises(SEXP env, SEXP failures)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
   R_xlen_t n = XLENGTH(names);
+  SEXP first = R_NilValue;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP sym = Rf_installTrChar(STRING_ELT(names, i));
     if (!rws_has_binding(sym, env))
@@ -165,6 +166,16 @@ static void force_promises(SEXP env, SEXP failures)
     rws_binding binding;
     rws_get_binding(sym, env, &binding);
     if (binding.type != RWS_BINDING_DELAYED)
+      continue;
+
+    /* A call frame can list a name more than once. Looking it up again
+       would retry a failed promise or force its replacement. */
+    if (first == R_NilValue) {
+      if (n > INT_MAX)
+        rws_error("rws: too many bindings");
+      first = PROTECT(Rf_match(names, names, 0));
+    }
+    if (INTEGER(first)[i] != i + 1)
       continue;
 
     force_call call = { sym, env };
@@ -178,7 +189,7 @@ static void force_promises(SEXP env, SEXP failures)
     UNPROTECT(1);
   }
 
-  UNPROTECT(1);
+  UNPROTECT(first == R_NilValue ? 1 : 2);
 }
 
 static SEXP write_body(void* data)
@@ -266,11 +277,11 @@ static const char* message_text(SEXP message)
   return usable ? Rf_translateChar(message) : "the error has no message";
 }
 
-static void warn_unevaluated(SEXP sym, SEXP message)
+static void warn_force_failure(SEXP sym, SEXP message)
 {
   bool any = TYPEOF(message) == STRSXP && XLENGTH(message) > 0;
   Rf_warning(
-    "rws: cannot evaluate '%s', so it was saved unevaluated: %s",
+    "rws: cannot evaluate '%s': %s",
     CHAR(PRINTNAME(sym)),
     message_text(any ? STRING_ELT(message, 0) : NA_STRING)
   );
@@ -324,7 +335,7 @@ void rws_save_to(
   /* only now that the file is in place, since options(warn = 2) makes
      errors of warnings */
   for (SEXP cell = CDR(failures); cell != R_NilValue; cell = CDR(cell))
-    warn_unevaluated(TAG(cell), CAR(cell));
+    warn_force_failure(TAG(cell), CAR(cell));
   warn_failures(wrapper_failures, true);
   UNPROTECT(2);
 }
