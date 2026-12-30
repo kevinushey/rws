@@ -313,6 +313,32 @@ test_that("mixed radix is left to values that have hours", {
   expect_false(has_feature(rws_serialize(minutes %% 60L, "compact"), "columns"))
 })
 
+test_that("one value decides whether a column can be clock times, wherever it is", {
+  scope_compression_test(RWS_RADIX = 1)
+  set.seed(1)
+  # The values are looked at in groups of 256, and these end in part of one.
+  n <- 32768L + 77L
+  minutes <- cumsum(sample(0:1, n, TRUE)) %% 60L
+  tried <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    has_feature(bytes, "columns")
+  }
+  expect_false(tried(minutes))
+  expect_false(tried(replace(minutes, 5L, NA)))
+
+  for (at in c(1L, 256L, 257L, 32768L, 32769L, n)) {
+    hour <- replace(minutes, at, 100L)
+    expect_true(tried(hour))
+    for (other in setdiff(c(2L, 300L, n - 1L), at)) {
+      expect_true(tried(replace(hour, other, NA)))
+      expect_true(tried(replace(hour, other, 59L)))
+      for (bad in c(60L, 99L, 160L, -1L, -100L))
+        expect_false(tried(replace(hour, other, bad)))
+    }
+  }
+})
+
 test_that("the difference of two clock times has to come near 24 of 128 sampled values", {
   scope_compression_test(RWS_RADIX = 1)
   set.seed(1)

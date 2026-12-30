@@ -290,25 +290,61 @@ static inline uint32_t predict(int32_t key, int32_t slope)
   return (uint32_t) (((int64_t) key * slope) / RWS_SLOPE_SCALE);
 }
 
-/* Preserve integer NA and treat it as zero in a difference. */
+/* Preserve integer NA and treat it as zero in a difference. Without
+   branches, for clock_codes(). */
 static inline bool clock_code(int32_t x)
 {
-  return x == INT32_MIN || (x >= 0 && x % 100 < 60);
+  return (x == INT32_MIN) | ((x >= 0) & ((uint32_t) x % 100 < 60));
+}
+
+/* Whether 'count' values can all be clock times. 'hours' becomes true if
+   some are past the first hours. */
+static inline bool clock_codes(const int32_t* data, size_t count, bool* hours)
+{
+  /* GCC makes no vector code for flags that are bool, nor clang for one
+     that is cleared with &= */
+  unsigned others = 0;
+  unsigned late = 0;
+  for (size_t i = 0; i < count; i++) {
+    others |= !clock_code(data[i]);
+    late |= data[i] >= 100;
+  }
+
+  *hours |= late != 0;
+  return !others;
+}
+
+/* The compiler turns a loop of this many values into vector code at -O2,
+   as it does for CODE_GROUP in rws-predict.c. */
+#define CLOCK_GROUP 256
+
+/* Whether a group is numbers below 60, which are clock times in the first
+   hour. It takes less time to see than clock_codes() does. */
+static inline bool small_group(const int32_t* data)
+{
+  unsigned others = 0;
+  for (size_t i = 0; i < CLOCK_GROUP; i++)
+    others |= (uint32_t) data[i] >= 60;
+  return !others;
 }
 
 /* Whether the values can be clock times, some of them past the first
    hours. Small counts, codes and flags are all below 100, where a value is
    its own number of minutes, and rws-predict.c tries the differences of two
-   such columns. That of one and a column with hours is not tried. */
+   such columns. That of one and a column with hours is not tried.
+
+   Each later column of a table asks this again of every key, and a key of
+   small numbers is read to its end each time, so groups of them are passed
+   over first. */
 static bool clock_column(const int32_t* data, size_t count)
 {
   bool hours = false;
-  for (size_t i = 0; i < count; i++) {
-    if (!clock_code(data[i]))
+  size_t i = 0;
+  for (; i + CLOCK_GROUP <= count; i += CLOCK_GROUP) {
+    if (!small_group(data + i) && !clock_codes(data + i, CLOCK_GROUP, &hours))
       return false;
-    hours |= data[i] >= 100;
   }
-  return hours;
+  return clock_codes(data + i, count - i, &hours) && hours;
 }
 
 static inline uint32_t minutes(int32_t x)
