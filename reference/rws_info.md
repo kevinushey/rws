@@ -16,7 +16,9 @@ rws_info(file = "workspace.rws")
 
 - file:
 
-  The path of the file to describe.
+  The path of the file to describe. On Windows, non-ASCII paths require
+  R's native encoding to match the code page used by the Windows file
+  APIs.
 
 ## Value
 

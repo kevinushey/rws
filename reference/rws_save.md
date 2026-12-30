@@ -22,7 +22,9 @@ rws_load(file = "workspace.rws", envir = globalenv(), unwrap = TRUE)
 
 - file:
 
-  The path of the file to write or read.
+  The path of the file to write or read. On Windows, non-ASCII paths
+  require R's native encoding to match the code page used by the Windows
+  file APIs.
 
 - envir:
 

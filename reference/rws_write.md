@@ -25,7 +25,9 @@ rws_unserialize(bytes, unwrap = TRUE)
 
 - file:
 
-  The path of the file to write or read.
+  The path of the file to write or read. On Windows, non-ASCII paths
+  require R's native encoding to match the code page used by the Windows
+  file APIs.
 
 - compress:
 
