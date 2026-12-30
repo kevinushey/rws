@@ -1014,8 +1014,9 @@ context history, from which columns coded from their contexts take their
 keys: of the one for vectors of up to 2,097,152 elements, of the one for
 those of more than 524,288, or of both. The writer adds the key whenever
 it tries context coding, and the reader for every file that sets bit 43.
-Ordinary string dictionary indices supply lookup and column keys one
-block at a time.
+Ordinary string dictionary indices supply lookup, column and context
+keys one block at a time. The context history copies them, and the other
+two share its copy.
 
 On a match, the writer records the slot number in one byte. The reader
 holds the earlier vector in a list while the history refers to it.
