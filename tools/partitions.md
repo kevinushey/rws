@@ -137,22 +137,33 @@ sorted by its groups.
 
 ### Time and memory
 
-The fastest of nine runs of each build, alternating, for the grouped
-`flights` tables:
+The fastest of nine runs of each build, with the builds loaded in both
+orders and the better of the two taken, base → writer `0ce280d`:
 
 | Table | Mode | Save (ms) | Load (ms) |
 |:--|:--|--:|--:|
-| By carrier | Balanced | 37.2 → 37.6 | 13.0 → 13.8 |
-| | Compact | 332.3 → 347.9 | 105.9 → 107.8 |
-| By month, day | Balanced | 36.8 → 36.4 | 13.0 → 13.6 |
-| | Compact | 330.6 → 345.1 | 107.1 → 107.3 |
-| By origin, dest | Balanced | 39.7 → 40.9 | 12.9 → 14.1 |
-| | Compact | 349.8 → 369.6 | 115.4 → 111.7 |
-| By tailnum | Balanced | 39.3 → 40.3 | 13.9 → 13.4 |
-| | Compact | 350.8 → 371.1 | 113.2 → 115.2 |
+| `flights` by carrier | Balanced | 37.0 → 38.0 | 13.3 → 13.2 |
+| | Compact | 331.9 → 346.6 | 105.6 → 106.3 |
+| `flights` by month, day | Balanced | 37.0 → 36.7 | 12.8 → 12.5 |
+| | Compact | 327.1 → 341.2 | 105.7 → 105.2 |
+| `flights` by origin, dest | Balanced | 38.6 → 39.8 | 12.5 → 13.6 |
+| | Compact | 333.1 → 348.3 | 106.2 → 106.2 |
+| `flights` by tailnum | Balanced | 36.9 → 38.7 | 13.2 → 13.0 |
+| | Compact | 328.4 → 350.5 | 106.1 → 107.5 |
+| `diamonds` by cut, color | Balanced | 4.27 → 4.24 | 0.86 → 0.93 |
+| | Compact | 46.3 → 48.8 | 10.5 → 10.5 |
+| `storms` by name, year | Balanced | 1.95 → 2.02 | 0.49 → 0.49 |
+| | Compact | 30.4 → 33.6 | 3.27 → 3.28 |
+| `aus_livestock` | Balanced | 2.06 → 2.11 | 0.21 → 0.20 |
+| | Compact | 6.90 → 8.00 | 1.81 → 1.77 |
+| `flights`, not grouped | Balanced | 35.8 → 35.9 | 12.2 → 12.0 |
+| | Compact | 328.8 → 330.5 | 107.3 → 107.4 |
 
 Other work was running. The compact save pays for coding the groups
-from their contexts: 17 to 82 ms for each MiB saved.
+from their contexts: 16 to 81 ms for each MiB saved on the `flights`
+tables. The reader counts and places the rows a run at a time where
+the groups come in long runs, and row by row otherwise; either way it
+is under a millisecond for the 336,776 rows of `flights`.
 
 The writer holds the vector of groups, four bytes per row, until it
 closes, because the numeric histories may refer to it. It holds no more
@@ -167,3 +178,22 @@ allocation outside R's heap.
 
 ## Scorecard
 
+The [codec scorecard](codec-scorecard.md) ran five rounds in balanced
+and compact mode across all 29 workspaces, with the switches under test
+restricted to `RWS_PARTITIONS` and writer `0ce280d`. All round trips
+passed. Only `livestock`, a keyed tsibble, has such a list: it changed
+from 161,089 to 89,265 bytes in balanced mode and from 132,839 to
+60,894 in compact, as the scorecard writes it.
+
+| Mode | Trial | Total saved | Best workspace | ms/MiB | Save p95 | Load | Result |
+|:--|:--|--:|--:|--:|--:|--:|:--|
+| Balanced | `RWS_PARTITIONS` | 0.044% | 44.59%, 71,824 bytes | -74 | 0.68% | -0.02% | Pass |
+| | Defaults against themselves | | | | 1.30% | 1.33% | |
+| Compact | `RWS_PARTITIONS` | 0.055% | 54.16%, 71,945 bytes | 20 | 1.29% | 0.00% | Pass |
+| | Defaults against themselves | | | | 1.45% | 0.30% | |
+
+The total is under the 0.1% of the first size rule because 28 of the 29
+workspaces hold no grouped or keyed table; the encoding passes on the
+second, one workspace with 2% and 32 KiB. An earlier three-round run
+on a busier machine failed the balanced save limit at 3.69%, with the
+defaults against themselves at 3.14%, over the 3% limit as well.
