@@ -76,6 +76,12 @@ spell them out again on read. For the census block identifiers of the
 `commutes` benchmark workspace, that took 20.54% off the whole file in
 balanced mode. Set `RWS_DIGITS=0` to skip this trial.
 
+A grouped table, such as one from `dplyr::group_by()`, keeps a list of
+the rows of each group. Balanced and compact modes can save the group of
+each row instead and make the list again on read. For the keyed table of
+the `livestock` benchmark workspace, that took 45.3% off the whole file
+in balanced mode. Set `RWS_PARTITIONS=0` to skip this trial.
+
 Short integer columns can represent successive days of a running total.
 Compact mode can write the daily changes across each row, saving 10.17%
 of the whole `covid` benchmark workspace. Set `RWS_ADJACENT=0` to skip
@@ -161,7 +167,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640446    44203     4950     4881
+    ##   640446    44726     4950     4881
 
 ``` r
 
@@ -183,7 +189,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800274   347882   181069   172507
+    ##   800274   344272   178817   170749
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -207,7 +213,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800467   140460    31962    31742
+    ##   800467   140953    31964    31744
 
 ``` r
 

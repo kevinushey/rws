@@ -521,6 +521,14 @@ exceptions</td>
 <td align="right">10, 11</td>
 </tr>
 <tr class="odd">
+<td align="left">Lists of row numbers</td>
+<td align="center">—</td>
+<td align="center">yes</td>
+<td align="center">yes</td>
+<td align="left"><code>RWS_PARTITIONS</code></td>
+<td align="right">62</td>
+</tr>
+<tr class="even">
 <td align="left"><strong>Whole vectors</strong></td>
 <td align="center"></td>
 <td align="center"></td>
@@ -528,7 +536,7 @@ exceptions</td>
 <td align="left"></td>
 <td align="right"></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Equal payloads</td>
 <td align="center">sampled</td>
 <td align="center">sampled</td>
@@ -536,7 +544,7 @@ exceptions</td>
 <td align="left"><code>RWS_DEDUP_PAYLOADS</code></td>
 <td align="right">5</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Transposed matrices</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
@@ -544,7 +552,7 @@ exceptions</td>
 <td align="left"><code>RWS_TRANSPOSE</code></td>
 <td align="right">33</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Matrix selections</td>
 <td align="center">yes</td>
 <td align="center">yes</td>
@@ -552,7 +560,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_SELECTIONS</code></td>
 <td align="right">31, 41</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Matrix products</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -560,7 +568,7 @@ exceptions</td>
 <td align="left"><code>RWS_PRODUCTS</code></td>
 <td align="right">31, 53</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Replayed predictions</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -568,7 +576,7 @@ exceptions</td>
 <td align="left"><code>RWS_PREDICTIONS</code></td>
 <td align="right">25, 30, 58, 61</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Matrix row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -576,7 +584,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">One-column row dictionary</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -584,7 +592,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">37, 38</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Shared numeric dictionaries</td>
 <td align="center">—</td>
 <td align="center">sampled</td>
@@ -592,7 +600,7 @@ exceptions</td>
 <td align="left"><code>RWS_SHARED_DICTIONARIES</code></td>
 <td align="right">28, 37, 38</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Wide matrices</td>
 <td align="center">—</td>
 <td align="center">opt-in</td>
@@ -600,7 +608,7 @@ exceptions</td>
 <td align="left"><code>RWS_MATRIX_ROWS</code></td>
 <td align="right">39, 40</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Replayed QR matrices</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -608,7 +616,7 @@ exceptions</td>
 <td align="left"><code>RWS_QR</code></td>
 <td align="right">42</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Model matrix lookups</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -616,7 +624,7 @@ exceptions</td>
 <td align="left"><code>RWS_QR_LOOKUPS</code></td>
 <td align="right">59</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Replayed fit vectors</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -624,7 +632,7 @@ exceptions</td>
 <td align="left"><code>RWS_FIT</code></td>
 <td align="right">49, 51, 57</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Computed vectors of glm fits</td>
 <td align="center">—</td>
 <td align="center">yes</td>
@@ -1666,6 +1674,16 @@ the first count and the changes since the preceding column, shuffles the
 four byte planes and compresses them at level 6. It compares the full
 sizes of the original block, grouped literals and grouped
 differences.</p>
+<p><strong>Lists of row numbers</strong> hold the rows of each group of
+a table, as <code>dplyr::group_by()</code> and
+<code>split(seq_along(x), x)</code> make them: integer vectors, each
+increasing, that between them have every number from one to the number
+of rows once. The writer stores one integer vector with the group of
+each row instead, which is in the order of the table, and the reader
+puts each row number back into its group. In compact mode that vector is
+coded as a column, so the columns of the table that the groups came from
+are its contexts. The list needs 1,024 rows, and the writer compares the
+vector with an estimate of what the list takes as it is (<a href="https://github.com/kevinushey/rws/blob/main/tools/partitions.md" class="external-link">partitions.md</a>).</p>
 </div>
 <div class="section level3">
 <h3 id="whole-vectors">Whole vectors<a class="anchor" aria-label="anchor" href="#whole-vectors"></a>
