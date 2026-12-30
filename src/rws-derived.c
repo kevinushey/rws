@@ -140,6 +140,40 @@ bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned wi
   return false;
 }
 
+/*
+ * The bytes of the columns of the current map that storing a literal would
+ * cost them, where pins cannot help: every source it could take the place
+ * of is one that the map still selects from, so the oldest of those goes,
+ * and the column that selects from it is written in full. For a trial that
+ * can do without the literal.
+ */
+size_t rws_evicted_columns(const rws_histories* histories, size_t rows, unsigned width)
+{
+  const rws_derived* h = histories->derived;
+  if (!h || !fits_source(rows, width))
+    return 0;
+
+  size_t bytes = rows * width;
+  size_t used = h->sources_used;
+  unsigned kept = h->sources_kept;
+  for (unsigned j = h->sources_kept; j-- > 0 && full(kept, used, bytes);) {
+    if (h->sources[j].planned || h->sources[j].pinned)
+      continue;
+    used -= h->sources[j].charge;
+    kept--;
+  }
+
+  size_t lost = 0;
+  for (unsigned j = h->sources_kept; j-- > 0 && full(kept, used, bytes);) {
+    if (!h->sources[j].planned && !h->sources[j].pinned)
+      continue;
+    used -= h->sources[j].charge;
+    kept--;
+    lost += h->map.rows * h->sources[j].width;
+  }
+  return lost;
+}
+
 static rws_derived* derived_of(rws_histories* histories)
 {
   if (!histories->derived) {

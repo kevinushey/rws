@@ -294,6 +294,9 @@ inputs$dates <- format(as.Date("1871-01-01") + sample.int(55883L, n, TRUE) - 1L)
 set.seed(648)
 inputs$accounts <- sprintf("%.0f", 5e9 + sample.int(50000L, n, replace = TRUE))
 
+set.seed(775)
+inputs$groups <- unname(split(seq_len(n), sample.int(40L, n, replace = TRUE)))
+
 set.seed(17)
 inputs$phones <- sprintf(
   "(%03d) 555-%04d",
@@ -588,6 +591,7 @@ cases <- list(
   case("timestamp strings", "balanced", "wall_times", "RWS_TIMESTAMPS"),
   case("date strings", "compact", "dates", "RWS_DATES"),
   case("digit strings", "balanced", "accounts", "RWS_DIGITS"),
+  case("lists of row numbers", "balanced", "groups", "RWS_PARTITIONS"),
   case("string planes", "balanced", "phones", "RWS_STRING_PLANES"),
   case("hexadecimal keys", "balanced", "hex", "RWS_HEX"),
   case(
