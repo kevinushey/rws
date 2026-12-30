@@ -60,17 +60,62 @@ static bool useful_key(const uint8_t* data, size_t count)
   return false;
 }
 
-/* A skipped column still advances the history. Reuse the oldest buffer
-   without retaining its row count or a pointer into the original vector. */
-static rws_keys* next_key(rws_histories* histories)
+/* A block's header has the row it starts at in 32 bits. */
+typedef char rws_key_rows_fit[RWS_KEY_ROWS + RWS_KEY_EXTRA_BYTES / sizeof(uint16_t) <= UINT32_MAX ? 1 : -1];
+
+/* How many of its rows each key keeps, newest first: see
+   RWS_KEY_EXTRA_BYTES. A sampling writer has the newest few of a reader's
+   keys, and the rows of those depend on none of the others. A key that no
+   longer keeps all its rows gives back the codes it has for the rest, and
+   its vector if it has the codes of the others. */
+static void limit_keys(rws_histories* histories, rws_keys* keys, unsigned slots)
+{
+  size_t left = RWS_KEY_EXTRA_BYTES / sizeof(uint16_t);
+  bool whole = true;
+  for (unsigned i = 0; i < slots; i++) {
+    rws_keys* key = &keys[i];
+    size_t extra = key->length > RWS_KEY_ROWS ? key->length - RWS_KEY_ROWS : 0;
+    whole = whole && extra <= left;
+    if (whole) {
+      left -= extra;
+      continue;
+    }
+    /* nothing of a key that the writer passed over is kept */
+    if (key->kept <= RWS_KEY_ROWS)
+      continue;
+
+    key->kept = RWS_KEY_ROWS;
+    if (key->source && key->made == key->kept) {
+      key->source = NULL;
+      rws_release_lender(histories, &key->lender);
+    } else if (!key->source && key->values) {
+      uint16_t* values = realloc(key->values, RWS_KEY_ROWS * sizeof(uint16_t));
+      if (values != NULL)
+        key->values = values;
+    }
+  }
+}
+
+/* The next key, of a vector of 'length' elements. A skipped column still
+   advances the history. Reuse the oldest buffer without retaining its row
+   count or a pointer into the original vector, unless it has the codes of
+   rows past RWS_KEY_ROWS: a key that is never converted would hold those
+   outside what limit_keys() counts. */
+static rws_keys* next_key(rws_histories* histories, size_t length)
 {
   rws_key_history* history = &histories->lookup;
   unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
   rws_keys* keys = history->keys;
   rws_release_lender(histories, &keys[slots - 1].lender);
   uint16_t* values = keys[slots - 1].values;
+  if (keys[slots - 1].kept > RWS_KEY_ROWS) {
+    free(values);
+    values = NULL;
+  }
+
   memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
-  keys[0] = (rws_keys) { .values = values };
+  keys[0] = (rws_keys) { .values = values, .length = length, .kept = length };
+  limit_keys(histories, keys, slots);
   return keys;
 }
 
@@ -81,7 +126,7 @@ static void reserve_keys(rws_histories* histories, rws_keys* key, size_t limit)
     rws_no_memory("rws: cannot allocate prediction keys");
   key->values = values;
   if (histories->stats)
-    histories->stats->values[RWS_STAT_predict_key_rows] += limit;
+    histories->stats->values[RWS_STAT_predict_key_rows] += limit - key->made;
 }
 
 /* The sample and the full conversion must use the same 16-bit codes. */
@@ -116,25 +161,44 @@ static inline uint16_t double_key(const uint8_t* data, size_t i)
 
 static inline uint16_t sample_key(const rws_keys* key, size_t i)
 {
-  if (!key->source)
+  if (!key->source || i < key->made)
     return key->values[i];
   return key->width == 4 ? integer_key(key->source, i) : double_key(key->source, i);
 }
 
-static void materialize_keys(rws_histories* histories, rws_keys* key)
+/* Whether a key is a complete one of 'rows' and blocks can name those
+   before 'end'. */
+static inline bool keeps(const rws_keys* key, size_t rows, size_t end)
+{
+  return key->rows == rows && key->kept >= end;
+}
+
+/* Give a key codes of its own for the rows before 'end', and let go of
+   its vector once it has them for all the rows it keeps. A block within
+   the first RWS_KEY_ROWS rows converts no more than those: a file that
+   names no row past them takes the memory it did when no key kept more. */
+static void materialize_keys(rws_histories* histories, rws_keys* key, size_t end)
 {
   if (!key->source)
     return;
 
-  size_t limit = key->rows < RWS_KEY_ROWS ? key->rows : RWS_KEY_ROWS;
-  reserve_keys(histories, key, limit);
-  if (key->width == 4) {
-    for (size_t i = 0; i < limit; i++)
-      key->values[i] = integer_key(key->source, i);
-  } else {
-    for (size_t i = 0; i < limit; i++)
-      key->values[i] = double_key(key->source, i);
+  size_t limit = key->kept;
+  if (end <= RWS_KEY_ROWS && limit > RWS_KEY_ROWS)
+    limit = RWS_KEY_ROWS;
+  if (limit > key->made) {
+    reserve_keys(histories, key, limit);
+    if (key->width == 4) {
+      for (size_t i = key->made; i < limit; i++)
+        key->values[i] = integer_key(key->source, i);
+    } else {
+      for (size_t i = key->made; i < limit; i++)
+        key->values[i] = double_key(key->source, i);
+    }
+    key->made = limit;
   }
+  if (key->made < key->kept)
+    return;
+
   key->source = NULL;
   rws_release_lender(histories, &key->lender);
 }
@@ -146,7 +210,7 @@ void rws_snapshot_keys(rws_histories* histories)
   rws_key_history* history = &histories->lookup;
   unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
   for (unsigned i = 0; i < slots; i++)
-    materialize_keys(histories, &history->keys[i]);
+    materialize_keys(histories, &history->keys[i], history->keys[i].kept);
 }
 
 void rws_remember_keys(
@@ -160,10 +224,11 @@ void rws_remember_keys(
     return;
 
   rws_key_history* history = &histories->lookup;
-  rws_keys* key = next_key(histories);
-  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
-  if (history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, limit))))
+  rws_keys* key = next_key(histories, rows);
+  if (history->sampled && (rows < SAMPLE_ROWS || (width == 8 && !useful_key(data, key->kept)))) {
+    key->kept = 0;
     return;
+  }
   key->rows = rows;
   key->source = data;
   key->width = width;
@@ -174,21 +239,23 @@ void rws_remember_keys(
   if (histories->lenders)
     rws_hold_lender(histories, &key->lender, vector);
   else if (!histories->borrow)
-    materialize_keys(histories, key);
+    materialize_keys(histories, key, key->kept);
 }
 
 /* Dictionary ids arrive in a reusable block buffer. Copy each piece
    before the buffer changes or R converts any labels. */
 void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count)
 {
-  if (rows < RWS_KEY_MIN_ROWS || start >= RWS_KEY_ROWS)
+  if (rows < RWS_KEY_MIN_ROWS)
     return;
 
   rws_key_history* history = &histories->lookup;
-  rws_keys* key = start == 0 ? next_key(histories) : history->keys;
-  if (history->sampled && rows < SAMPLE_ROWS)
+  rws_keys* key = start == 0 ? next_key(histories, rows) : history->keys;
+  if (start == 0 && history->sampled && rows < SAMPLE_ROWS)
+    key->kept = 0;
+  size_t limit = key->kept;
+  if (start >= limit)
     return;
-  size_t limit = rows < RWS_KEY_ROWS ? rows : RWS_KEY_ROWS;
   if (start == 0)
     reserve_keys(histories, key, limit);
   if (count > limit - start)
@@ -314,7 +381,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   uint8_t choices[RWS_KEY_COLUMNS + 1] = { 0 };
   unsigned n = 0;
   for (unsigned i = 0; i < slots; i++)
-    if (w->histories.lookup.keys[i].rows == w->prediction.key_rows)
+    if (keeps(&w->histories.lookup.keys[i], w->prediction.key_rows, w->prediction.start + count))
       choices[++n] = (uint8_t) (i + 1);
 
   if (!n)
@@ -427,9 +494,6 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
 static void resolve(rws_histories* histories, const prediction* p, size_t count, const uint16_t** keys)
 {
   size_t start = p->parameter;
-  if (start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
-    rws_corrupt("invalid prediction offset");
-
   size_t rows = 0;
   for (unsigned j = 0; j < 3; j++) {
     unsigned id = p->keys[j];
@@ -440,10 +504,11 @@ static void resolve(rws_histories* histories, const prediction* p, size_t count,
     if (id > RWS_KEY_COLUMNS)
       rws_corrupt("invalid prediction key");
     rws_keys* column = &histories->lookup.keys[id - 1];
-    if (column->rows < start + count || (rows && column->rows != rows))
+    /* the indices of a dictionary are no key before the last of them */
+    if (!column->rows || !keeps(column, column->rows, start + count) || (rows && column->rows != rows))
       rws_corrupt("unavailable prediction key");
     rows = column->rows;
-    materialize_keys(histories, column);
+    materialize_keys(histories, column, start + count);
     keys[j] = column->values + start;
   }
 }
@@ -562,7 +627,7 @@ static inline uint32_t difference_codes(const uint32_t* restrict values, const u
    a vector's elements. */
 static inline const uint16_t* key_codes(const rws_keys* key, size_t start, size_t n, uint16_t* made)
 {
-  if (!key->source)
+  if (!key->source || start + n <= key->made)
     return key->values + start;
   if (key->width == 4) {
     for (size_t i = 0; i < n; i++)
@@ -701,7 +766,7 @@ size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, uns
 {
   size_t count = n / width;
   size_t start = w->prediction.start;
-  if (count < 4096 || start >= RWS_KEY_ROWS || count > RWS_KEY_ROWS - start)
+  if (count < 4096)
     return 0;
 
   unsigned best = 15; /* need at least 16 repeated keys */
@@ -709,7 +774,7 @@ size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, uns
   uint32_t* last = NULL;
   for (unsigned j = 0; j < RWS_KEY_COLUMNS; j++) {
     const rws_keys* key = &w->histories.lookup.keys[j];
-    if (key->rows != w->prediction.group_rows)
+    if (!keeps(key, w->prediction.group_rows, start + count))
       continue;
     if (!last) {
       last = w->workspace.codes;
@@ -848,6 +913,21 @@ size_t rws_encode_decimal_prediction(
   return size < n ? size : 0;
 }
 
+/* Whether the keys chosen for a vector's lookups keep the rows before
+   'end': the search took them from the first block it saw. */
+static bool lookup_keeps(const rws_writer* w, size_t end)
+{
+  if (!w->prediction.lookup[0])
+    return false;
+
+  for (unsigned j = 0; j < 3; j++) {
+    unsigned id = w->prediction.lookup[j];
+    if (id && w->histories.lookup.keys[id - 1].kept < end)
+      return false;
+  }
+  return true;
+}
+
 size_t rws_encode_prediction(
   rws_writer* w,
   const uint8_t* data,
@@ -872,28 +952,27 @@ size_t rws_encode_prediction(
   size_t start = w->prediction.start;
   size_t most = !sampled && budget < n ? budget : n;
   size_t best = most;
-  if (!w->prediction.lookup_tried && start + count <= RWS_KEY_ROWS) {
+  if (!w->prediction.lookup_tried) {
     choose_keys(w, data, count, width);
     w->prediction.lookup_tried = true;
   }
 
-  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0]) {
+  if (lookup_keeps(w, start + count)) {
     best = encode_lookup(w, data, n, width, best, w->prediction.lookup, dest);
     *tried = true;
   }
 
-  /* Select the two most recent equal-length keys before sampling. */
+  /* Select the two most recent equal-length keys that keep these rows
+     before sampling. */
   prediction diff = { DIFFERENCE, { 0 }, (uint32_t) start, 0 };
   const rws_keys* pair[2] = { NULL };
-  if (start + count <= RWS_KEY_ROWS) {
-    unsigned slots = sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
-    unsigned found = 0;
-    for (unsigned i = 0; i < slots && found < 2; i++) {
-      const rws_keys* key = &w->histories.lookup.keys[i];
-      if (key->rows == w->prediction.key_rows) {
-        pair[1 - found] = key;
-        diff.keys[1 - found++] = (uint8_t) (i + 1);
-      }
+  unsigned slots = sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
+  unsigned found = 0;
+  for (unsigned i = 0; i < slots && found < 2; i++) {
+    const rws_keys* key = &w->histories.lookup.keys[i];
+    if (keeps(key, w->prediction.key_rows, start + count)) {
+      pair[1 - found] = key;
+      diff.keys[1 - found++] = (uint8_t) (i + 1);
     }
   }
 

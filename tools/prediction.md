@@ -114,16 +114,84 @@ balanced mode took 5% less time.
 
 The full search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
-dictionary payloads with at least 1,024 rows. Payload references do not
+dictionary payloads with at least 1,024 rows, and all the rows of the
+newest of them: see [below](#columns-of-more-than-524288-rows). Payload
+references do not
 advance this history. Whole numbers in range and dictionary indices
 contribute their low 16 bits. Other doubles contribute
-a hash of their bits. Later rows can still use adjacent values and common
+a hash of their bits. Rows that a key does not keep can still use adjacent
+values and common
 strides. Object references, attributes and sharing follow the usual rules.
 
 The search uses only previously written payloads. Column order, sampling,
-history eviction and the row limit can all affect the savings. On unrelated
+history eviction and the rows that a key keeps can all affect the savings. On unrelated
 data the extra work may save nothing. Use the [compression diagnostics](diagnostics.md)
 to see which methods win on a particular dataset.
+
+### Columns of more than 524,288 rows
+
+A key was the first 524,288 rows of its column, and a block past those
+could use adjacent values and common strides alone
+([#770](https://github.com/kevinushey/rws/issues/770)). Each key still
+keeps those rows, which are the 20 MiB above, and the newest keys keep all
+of theirs. Going from the newest key, each keeps all its rows while the
+16-bit codes past the first 524,288 rows of the keys up to it fit in
+64 MiB, and each key from the first that does not fit keeps 524,288. A key
+counts all the rows of its column, whether or not a writer sampled it and
+before the last indices of a dictionary are in it, so the two sides agree
+on what every key keeps without a word in the file. The writer names no
+row that a key does not keep. The reader rejects a block that does, as a
+reader from before rejects every block that starts past row 524,288: the
+files need no feature bit, and those written before read as they did.
+
+A key that is still in its vector is converted as far as the blocks that
+name it go: its first 524,288 rows for a block within them, and all that
+it keeps for a block past them, or before a callback. A file written
+before takes the codes it did to read, with two exceptions. A callback
+between its vectors converts all that its keys keep. The indices of a
+dictionary are in no vector, so their key is all the rows it keeps from
+the start: a table of 3,000,000 coded records with four such columns
+takes 19 MiB more to read in balanced mode, and gains nothing if no number
+in it follows from a code. A long key that a block has looked up also
+stays in its vector, as one that no block names always did. For the
+numbers that the reader makes to rebuild strings, that is until twenty
+more keys have come.
+
+The flights of `nycflights13`, resampled a day at a time to 3,000,000
+rows, show what the rows past the first 524,288 were missing. Prediction
+takes 27.5% off the balanced size of the table as published, and of its
+first rows resampled it took less the more of them there were:
+
+| Rows | Balanced before | After | Off, before → after | Compact before | After |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 600,000 | 6,584,609 | 6,375,431 | 23.9% → 26.3% | 2,872,086 | 2,822,981 |
+| 1,100,000 | 13,107,501 | 11,543,794 | 16.6% → 26.5% | 7,169,580 | 6,475,514 |
+| 2,200,000 | 27,717,358 | 23,137,653 | | 25,171,041 | 20,421,616 |
+| 3,000,000 | 38,268,273 | 31,502,305 | 10.8% → 26.6% | 34,957,075 | 27,940,468 |
+
+At 3,000,000 rows a balanced save took 0.26 s before and 0.28 s after, and
+a compact one 1.20 s and 1.35 s, or 1.26 s once blocks whose predictions
+keep losing are [passed over](#passing-over-blocks). Loading took 0.14 s and 0.15 s, and
+0.14 s and 0.18 s, with resident peaks of 451 and 473 MiB, and 455 and
+486 MiB: the table is about 410 MiB itself. A callback after the table
+makes a compact writer convert every key it still has, and its peak went
+from 827 to 882 MiB. Synthea's observations, resampled a patient at a time
+to the same length, are the coded records above: the same bytes in
+balanced mode, 2.8% fewer in compact mode, and 19 MiB more to read in
+either. Of the workspaces of `tools/workspaces.R`, three of 58 files
+changed and none grew: `single_cell` took 1.4% less in balanced mode and
+2.4% less in compact mode, and `digits` 49% less in compact mode.
+
+The 64 MiB are three keys of up to 11.7 million rows. Flights resampled to
+7,000,000 rows took 19.5% less in balanced mode with them and 10.7% less
+with 32 MiB. At 5,000,000 rows it took 18.9% less with either, and nothing
+less with 16 MiB, which is one key there.
+
+The keys of [column blocks](columns.md) still keep their first 524,288
+rows. With this rule and 64 MiB of their own, which are four bytes for
+each row, flights at 3,000,000 rows took 24.2% less in compact mode in
+place of 20.1%, and observations 5.1% less in place of 2.8%, for peaks 23
+and 38 MiB higher on reading. None of the 58 files changed with them.
 
 ## Passing over blocks
 
@@ -150,6 +218,13 @@ more bytes, and one of 3,000,000 flights in 4.7% less time for the same
 bytes. The 29 workspaces of `tools/workspaces.R` came out the same in both
 modes, 1.0% sooner in compact mode and no sooner in balanced mode.
 
+Those were measured with keys of 524,288 rows. With the
+[longer keys](#columns-of-more-than-524288-rows) more blocks have a lookup
+or a difference to try: on the taxi table the four methods then took 17.8%
+of a compact save for 1.4% of the file, and passing over blocks took 11.8%
+off the save for 0.04% more bytes. The flights took 6.5% less time for the
+same bytes.
+
 ## Repeated groups in compact mode
 
 A column joined by aircraft registration can contain the same model for
@@ -171,7 +246,8 @@ writer checks key positions again for each block.
 Require at least 4 KiB saved against the best other whole block, including
 headers, before comparing with subdivisions. The trial reuses the writer's
 packing buffer. The first winning prediction anywhere in the file can
-activate up to 20 MiB of keys on read, even for earlier columns. Set
+activate up to 20 MiB of keys on read, and the 64 MiB of long columns,
+even for earlier columns. Set
 `RWS_GROUP_LOOKUP=0` to skip the extra trial or `RWS_PREDICT=0` to
 exclude all four prediction methods. To test the extra trial in balanced
 mode set both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
