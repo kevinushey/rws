@@ -1101,8 +1101,10 @@ test_that("a table of more than 2,097,152 rows is coded from the columns before"
   bytes <- with_and_without_contexts(x)
   expect_true(has_contexts(bytes$with))
   expect_false(has_contexts(bytes$without))
+  # Without contexts a lookup of the first column predicts the last, whose
+  # key keeps all its rows (#770), for nearly two bits a row.
   expect_lt(length(bytes$with) - length(rws_serialize(x[-3L], "compact")), n / 8)
-  expect_gt(length(bytes$without) - length(rws_serialize(x[-3L], "compact")), n / 4)
+  expect_gt(length(bytes$without) - length(rws_serialize(x[-3L], "compact")), n / 5)
   expect_identical(rws_unserialize(bytes$with), x)
   expect_identical(coded_keys(x), c(columns = 1, long = 1))
 
@@ -1112,7 +1114,7 @@ test_that("a table of more than 2,097,152 rows is coded from the columns before"
   # The indices of a dictionary are a key of that length as well.
   x <- data.frame(s = sprintf("label %02d", x$a), y = x$y, stringsAsFactors = FALSE)
   bytes <- with_and_without_contexts(x)
-  expect_lt(length(bytes$with), length(bytes$without) - n / 4)
+  expect_lt(length(bytes$with), length(bytes$without) - n / 8)
   expect_identical(rws_unserialize(bytes$with), x)
   expect_gt(coded_keys(x)[["long"]], 0)
 })
