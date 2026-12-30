@@ -96,21 +96,19 @@ test_that("the list keeps its attributes, its wrapper and what else holds its el
     }
   }
 
-  out <- roundtrip(cases$wrapped)
-  expect_identical(is_altrep(out), is_altrep(rws_unserialize(ordinary_bytes(cases$wrapped, TRUE))))
-  out <- roundtrip(cases$twice)
-  expect_true(same_object(out[[1L]], out[[2L]]))
-  out <- roundtrip(cases$wrapped_twice)
-  expect_true(same_object(out[[1L]], out[[2L]]))
-  expect_true(same_object(out[[1L]][[70L]], out[[3L]][[70L]]))
-  out <- roundtrip(cases$elements_again)
-  for (i in c(1L, 35L, 70L))
-    expect_true(same_object(out[[1L]][[i]], out[[2L]][[i]]))
-  expect_false(same_object(out[[1L]][[1L]], out[[1L]][[2L]]))
-  out <- roundtrip(cases$one_after)
-  expect_true(same_object(out[[1L]][[3L]], out[[2L]]))
-  out <- roundtrip(cases$one_before)
-  expect_true(same_object(out[[2L]][[3L]], out[[1L]]))
+  # What is one object in the list that was written is one in what is read.
+  for (mode in c("balanced", "compact")) {
+    out <- lapply(cases, function(x) rws_unserialize(rws_serialize(x, mode)))
+    expect_identical(is_altrep(out$wrapped), is_altrep(rws_unserialize(ordinary_bytes(cases$wrapped, mode))))
+    expect_true(same_object(out$twice[[1L]], out$twice[[2L]]))
+    expect_true(same_object(out$wrapped_twice[[1L]], out$wrapped_twice[[2L]]))
+    expect_true(same_object(out$wrapped_twice[[1L]][[70L]], out$wrapped_twice[[3L]][[70L]]))
+    for (i in c(1L, 35L, 70L))
+      expect_true(same_object(out$elements_again[[1L]][[i]], out$elements_again[[2L]][[i]]))
+    expect_false(same_object(out$elements_again[[1L]][[1L]], out$elements_again[[1L]][[2L]]))
+    expect_true(same_object(out$one_after[[1L]][[3L]], out$one_after[[2L]]))
+    expect_true(same_object(out$one_before[[2L]][[3L]], out$one_before[[1L]]))
+  }
 
   # Wrappers around one list share its elements as they do without the
   # encoding, whichever of them is written first.
@@ -305,4 +303,30 @@ test_that("the writer holds no more groups than its budget", {
   expect_true(has_feature(both, "partitions"))
   expect_gt(length(both) - length(alone), (as_groups + as_rows) / 2)
   expect_identical(rws_unserialize(both), list(first, second))
+})
+
+test_that("the groups of a list column leave a later column of its table its source", {
+  scope_compression_test(RWS_ROW_MAPS = 1, RWS_PARTITIONS = 1)
+  set.seed(377)
+  n <- 4096L
+  odd <- seq(1L, n, 2L)
+  source <- as.data.frame(replicate(4L, rnorm(n), simplify = FALSE), col.names = paste0("a", 1:4))
+  others <- as.data.frame(replicate(28L, rnorm(n), simplify = FALSE), col.names = paste0("x", 1:28))
+  # The source and 28 other columns fill the 32 keys of the row histories.
+  # The elements of the list are too short to take one, and the group of
+  # each row is not: it has to take the place of a column that the table
+  # does not select, as a new column of the table does.
+  rows <- unname(split(seq_len(64L * length(odd)), rep(seq_along(odd), each = 64L)))
+  selected <- lapply(source, function(column) column[odd])
+  lead <- structure(c(list(rows = rows), selected), class = "data.frame", row.names = c(NA, -length(odd)))
+  input <- list(source, others, lead)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(input, mode)
+    expect_true(has_feature(bytes, "partitions"))
+    expect_true(has_row_map(bytes))
+    expect_true(has_feature(bytes, "row_pins"))
+    expect_identical(sum(written_blocks(bytes)$size == length(odd) * 8L), 0L)
+    expect_lt(length(bytes), length(ordinary_bytes(input, mode)))
+    expect_identical(rws_unserialize(bytes), input)
+  }
 })

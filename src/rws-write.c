@@ -4359,12 +4359,15 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
     return false;
   cost += PARTITION_HEADER;
 
-  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (2 * RWS_BLOCK_SIZE)));
-  uint8_t* bytes = RAW(space);
-  uint8_t* numbers = bytes + RWS_BLOCK_SIZE;
-  size_t size = 0, gathered = 0, plain = 0;
   /* one payload for every 96 bytes: see encode_records() */
   bool dense = w->policy.try_records && shape->small >= shape->small_bytes / 96;
+  /* the short elements a block at a time, as the buffer would have them,
+     and their numbers alone where those can be records */
+  size_t room = shape->small_bytes < RWS_BLOCK_SIZE ? shape->small_bytes : RWS_BLOCK_SIZE;
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (dense ? 2 * room : room)));
+  uint8_t* bytes = RAW(space);
+  uint8_t* numbers = bytes + room;
+  size_t size = 0, gathered = 0, plain = 0;
 
   for (R_xlen_t i = 0; i < n && plain <= cost; i++) {
     size_t length = (size_t) XLENGTH(items[i]) * sizeof(int);
@@ -4373,7 +4376,7 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
       continue;
     }
 
-    if (size + PARTITION_ITEM_HEADER + length > RWS_BLOCK_SIZE) {
+    if (size + PARTITION_ITEM_HEADER + length > room) {
       plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain + 1);
       size = gathered = 0;
     }
@@ -4381,8 +4384,10 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
     size = (size_t) (rws_encode_varint(bytes + size, length / sizeof(int)) - bytes);
     memcpy(bytes + size, (const int*) DATAPTR_RO(items[i]), length);
     size += length;
-    memcpy(numbers + gathered, (const int*) DATAPTR_RO(items[i]), length);
-    gathered += length;
+    if (dense) {
+      memcpy(numbers + gathered, (const int*) DATAPTR_RO(items[i]), length);
+      gathered += length;
+    }
   }
   if (size != 0 && plain <= cost)
     plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain + 1);
@@ -4422,8 +4427,10 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
   rws_put_varint(w, RWS_PARTITION_MARKER);
   rws_put_u8(w, shape.flags);
   rws_put_varint(w, (uint64_t) n);
-  /* as a column, for the contexts that the columns of its table left */
-  if (write_atomic(w, groups, groups, RWS_INT, sizeof(int), sizeof(int), 0, true, false)) {
+  /* As a column, for the contexts that the columns of its table left. It
+     is no column of that table by name, but can take the place of a
+     column that the table has yet to select: see rws_pin_rows(). */
+  if (write_atomic(w, groups, groups, RWS_INT, sizeof(int), sizeof(int), 0, true, true)) {
     rws_writer_keep(w, groups);
     w->partition_bytes += shape.rows * sizeof(int);
   }
