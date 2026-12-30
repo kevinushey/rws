@@ -1227,9 +1227,8 @@ static void note_first(rws_contexts* h, size_t number, size_t row)
   h->firsts[number] = (uint32_t) row;
 }
 
-/* The bits of element 'row' of 'width' bytes, which are 4 or 8. A copy of
-   'width' bytes, a length that the compiler does not know, took two thirds
-   of the time that number_values() did (#786). */
+/* The bits of element 'row' of 'width' bytes, which are 4 or 8. For a
+   length that it does not know, the compiler calls memcpy(). */
 static ALWAYS_INLINE uint64_t element_bits(const uint8_t* data, unsigned width, size_t row)
 {
   if (width == 4) {
@@ -1256,21 +1255,28 @@ static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data,
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
 
   table64* seen = &h->lookup;
+  if (seen->capacity == 0)
+    grow_table(seen);
   empty_table(seen);
   size_t distinct = 0;
   for (size_t i = 0; i < n; i++) {
     if (i % LOOK_ROWS == 0 && i != 0 && w != NULL)
       rws_writer_poll(w);
 
-    bool inserted = false;
-    uint32_t* number = find(seen, element_bits(data, width, i), true, &inserted);
-    if (inserted) {
-      note_first(h, distinct, i);
-      if (distinct == limit)
-        return 0;
-      *number = (uint32_t) distinct++;
+    /* most values have their number, so find() is left to the new ones */
+    uint64_t bits = element_bits(data, width, i);
+    const slot* at = &seen->slots[probe(seen, bits)];
+    if (at->stamp == seen->stamp) {
+      h->symbols[i] = at->value;
+      continue;
     }
-    h->symbols[i] = *number;
+
+    note_first(h, distinct, i);
+    if (distinct == limit)
+      return 0;
+    bool inserted = false;
+    *find(seen, bits, true, &inserted) = (uint32_t) distinct;
+    h->symbols[i] = (uint32_t) distinct++;
   }
   return distinct;
 }
