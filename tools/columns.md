@@ -253,19 +253,24 @@ numeric columns than 24 MiB hold, is 0.1% smaller and takes 9% longer to
 write in balanced mode, as its blocks are tried against more keys. A whole
 column
 that one of the first keys still holds is named as that key, except by a
-block past the 64 MiB that a key keeps. The writer has the bytes only of
+block past what the key keeps of it: 64 MiB, or 24 MiB once a callback
+has made the writer copy it. Such a block takes nothing of the key, so
+it does not set bit 31. The writer has the bytes only of
 the named columns of a data frame, as for row maps, so a vector outside
 a table is a key only through the first history.
 
 Nothing more is kept or copied on write: the columns are the ones the
 row maps hold, and a callback copies them once for both uses. A reader
-keeps whole columns only in a file that sets bit 35, so a block that
-names one sets it, with bit 30, whether or not the file has a row map.
-Such a reader holds the vectors it has read and copies them only once it
-has given something to other code, up to the 256 MiB, as for a file with
-a row map. A build from before this rejects such a file at the block
+keeps whole columns in a file that sets bit 35 or 36. A block that names
+one sets bits 30 and 35, whether or not the file has a row map, and a
+reader rejects one in a file without both. Such a reader holds the
+vectors it has read and copies them only once it has given something to
+other code, up to the 256 MiB, as for a file with a row map.
+
+This adds a rule to the pre-release format without a bit of its own. A
+build from before it accepts the header and rejects the block
 (`invalid derived column key`): no slot of its own has a number that
-high.
+high. Use the same build to write and read development files.
 
 A table of `nycflights13::flights` resampled a day at a time, in bytes
 before a block could name a whole column and after:

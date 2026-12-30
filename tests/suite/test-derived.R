@@ -637,11 +637,11 @@ test_that("the writer looks at 16 vectors, and a reader takes any whole column i
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   expect_false(has_feature(rws_serialize(list(d, filler, d$x3 + d$x4), "balanced"), "derived"))
 
-  # x3 in place of x4
+  # x3 in place of x4: the sum was exact, so nothing corrects the other
   other <- bytes
   other[at + 2L] <- as.raw(65)
   out <- rws_unserialize(redigest(other))
-  expect_false(identical(out[[3L]], x[[3L]]))
+  expect_true(identical(out[[3L]], d$x5 + d$x3, num.eq = FALSE, single.NA = FALSE))
   expect_identical(out[1:2], x[1:2])
 })
 

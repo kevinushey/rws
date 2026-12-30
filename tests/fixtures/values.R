@@ -143,6 +143,17 @@ fixture_mapped_keys <- function() {
   list(d, sub, sub$id %% 100L, r, sub$y - r, sub$y + sub$id)
 }
 
+# Vectors that follow from the columns of a table once 25 MiB of zeros
+# after it have taken the 24 MiB of keys that a block names first, so that
+# each is named as a whole column: a sum of two of them, then a difference
+# whose second key alone is one.
+fixture_whole_columns <- function() {
+  id <- fixture_keys(2048L)
+  d <- data.frame(id = id, y = fixture_sqrt(id + 0.5))
+  other <- (id %% 97L) / 64 - 0.75
+  list(d, numeric(25L * 131072L), d$y + d$id, other, other - d$y)
+}
+
 # What sweep() makes of an array: a table over its first two dimensions
 # subtracted, and one over its last divided by. Then scale()'s result for
 # an integer matrix, whose two tables are its attributes. The special

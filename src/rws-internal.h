@@ -638,9 +638,10 @@ unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned*
 /* The key that a block names 'key', if it has and keeps 'rows' elements,
    or NULL. */
 const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows);
-/* What a file sets for a block to name 'key'. A reader keeps the whole
-   columns that row maps select from only in a file that sets
-   RWS_VERSION_ROW_MAPS, which then need have no row map. */
+/* What a file sets for a block to name 'key', and a reader requires of
+   one that does. A file that names a whole column says so with
+   RWS_VERSION_ROW_MAPS, which has its reader keep them, and need have no
+   row map. */
 static inline rws_features rws_derived_key_versions(unsigned key)
 {
   if (key <= RWS_DERIVED_KEYS)
