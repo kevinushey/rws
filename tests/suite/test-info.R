@@ -76,7 +76,7 @@ test_that("rws_info() describes a file that this build cannot read like any othe
   expected <- rws_info(file)
 
   # Every bit past the first eight bytes is unassigned.
-  for (n in c(9L, 255L)) {
+  for (n in c(9L, 16L, 17L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
     writeBin(with_bitmap(saved, bits), file)
     expect_identical(rws_info(file), expected)

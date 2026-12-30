@@ -1572,7 +1572,8 @@ void rws_write_recycled(rws_writer* w, SEXP tables, size_t n)
 
   /* a reader has to know the marker whether or not a block uses the tables */
   const rws_recycled* t = &w->prediction.recycled;
-  w->versions |= RWS_VERSION_DERIVED | RWS_VERSION_RECYCLED;
+  rws_add_feature(&w->versions, RWS_VERSION_DERIVED);
+  rws_add_feature(&w->versions, RWS_VERSION_RECYCLED);
   rws_put_varint(w, RWS_RECYCLED_MARKER);
   rws_put_u8(w, (uint8_t) ((t->subtract ? RWS_RECYCLED_SUBTRACT : 0) | (t->divide ? RWS_RECYCLED_DIVIDE : 0)));
   rws_put_varint(w, t->step);
