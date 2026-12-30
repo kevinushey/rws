@@ -284,16 +284,16 @@ results <- rbind(
 
 | Method | Save | Load | File size |
 |:---|---:|---:|---:|
-| [`save.image()`](https://rdrr.io/r/base/save.html) | 9.717 s | 1.301 s | 100.12 MB |
-| `rws_save(compress = "none")` | 0.052 s | 0.042 s | 172.78 MB |
-| `rws_save(compress = "fast")` | 0.145 s | 0.074 s | 65.12 MB |
-| `rws_save(compress = "balanced")` | 0.223 s | 0.048 s | 3.89 MB |
-| `rws_save(compress = "compact")` | 0.707 s | 0.144 s | 1.86 MB |
+| [`save.image()`](https://rdrr.io/r/base/save.html) | 9.439 s | 1.286 s | 100.12 MB |
+| `rws_save(compress = "none")` | 0.050 s | 0.041 s | 172.93 MB |
+| `rws_save(compress = "fast")` | 0.141 s | 0.073 s | 65.15 MB |
+| `rws_save(compress = "balanced")` | 0.199 s | 0.047 s | 3.86 MB |
+| `rws_save(compress = "compact")` | 0.531 s | 0.140 s | 1.68 MB |
 
-By default, `rws` saved this workspace 44x faster than
+By default, `rws` saved this workspace 47x faster than
 [`save.image()`](https://rdrr.io/r/base/save.html), loaded it 27x
 faster, and wrote a file 26x smaller. With `compress = "compact"`, the
-file was 54x smaller.
+file was 60x smaller.
 
 The [full
 benchmark](https://kevinushey.github.io/rws/articles/benchmark.html)
