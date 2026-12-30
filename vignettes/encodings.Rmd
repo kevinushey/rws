@@ -452,14 +452,18 @@ the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
-24 MiB for derived columns and 48 MiB for row maps, which matrix
-selections share. A column counts no more than 24 MiB against either of
-the last two, but keeps up to 64 MiB of itself for what follows from
-it. A file that uses more than a column's first 24 MiB sets bit 31.
+24 MiB for derived columns, extended to 48 MiB for matrix selections,
+products, predictions and files with pins. A derived key counts no more than 24 MiB
+but keeps up to 64 MiB of itself for what follows from it. A file
+that uses more than a derived key's first 24 MiB sets bit 31.
 Derived columns can also use another 24 MiB of columns written through
-row maps. Character row maps have a history of their own, of up to 128
-character vectors of 1,024 to 524,288 elements, and of 6 million (6 Mi)
-elements together.
+row maps.
+
+Row maps keep up to 32 whole numeric columns within 256 MiB and up to
+128 character vectors with 16,777,216 elements in all. The row numbers
+take four bytes each, up to 32 MiB. When a lookup table and the row
+fingerprints would need more than 96 MiB, the writer looks only for
+rows in their original order. A filter can still use a map in this case.
 
 The histories of derived columns, row maps and repeated or transposed
 vectors leave the data where they are, on both sides. The writer copies
@@ -588,8 +592,8 @@ whose transpose has the same bytes
 **Matrix selections** store an integer or double matrix whose rows, or
 whose columns, are taken from an earlier matrix as a bitmap or index of
 them. A training set is such a selection of the data it was split from.
-The earlier matrix has to be at most 64 MiB and still in the history of
-row maps, which holds the last 32 integer or double vectors of at least
+The earlier matrix has to be at most 64 MiB and still in the extended
+key history, which holds the last 32 integer or double vectors of at least
 1,024 elements within 48 MiB. On two of the benchmark's workspaces they
 took 31% and 35% off the file
 ([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).
@@ -603,7 +607,7 @@ time, as the BLAS that R comes with does, and gets the same bits. A
 hash of the result follows, as for a replayed QR matrix. The writer
 compares every element first, so scores that another BLAS summed in
 another order stay as they were. The data has to be a matrix written
-before the scores and still in the history of row maps, so
+before the scores and still in the extended key history, so
 `rws_save()` writes a model after a matrix that it may have been
 fitted to. On the handwritten digits of the benchmark, the scores took
 32% off the compact file, and loading them took 26 ms longer, which is

@@ -1039,8 +1039,8 @@ static bool write_atomic(
       if (kind == RWS_REAL && w->policy.try_logarithms && tables == R_NilValue)
         rws_find_logarithms(w, data, (size_t) n, vector_columns(shape, (size_t) n));
       /* A matrix can be rows or columns of an earlier one (#460), or
-         the product of one (#644), which has to be in the history of row
-         maps still: keep that history from the first matrix of up to
+         the product of one (#644), which has to be in the extended key
+         history still: keep that history from the first matrix of up to
          24 MiB that could be either of the two. A larger one counts
          24 MiB against it, and two of those would fill it with copies at
          a callback: it is either only in a history kept already, that one
@@ -1049,8 +1049,8 @@ static bool write_atomic(
       bool sources = rows && (w->policy.try_selections || w->policy.try_products) &&
         n >= RWS_KEY_MIN_ROWS && size <= RWS_DERIVED_KEY_MAX;
       if (sources && size <= RWS_DERIVED_BUDGET)
-        w->histories.row_maps = true;
-      sources = sources && (w->histories.row_maps || w->histories.derive);
+        w->histories.extended_keys = true;
+      sources = sources && (w->histories.extended_keys || w->histories.derive);
       bool selects = sources && w->policy.try_selections;
       atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false, NULL };
       rws_fit* fit = w->fit;
@@ -1063,9 +1063,7 @@ static bool write_atomic(
       if (glm != NULL && glm->writing == x && kind == RWS_REAL && glm_unchanged(w, glm))
         vector.glm = glm;
       write_literal(w, &vector, column, selects, tables);
-      rws_remember_literal(&w->histories, tag, data, size, hash, rows, NULL);
-      if (name && n >= RWS_KEY_MIN_ROWS)
-        w->histories.derived->keys[0].name = name;
+      rws_remember_literal(&w->histories, tag, data, size, hash, rows, name, NULL);
       if (sources)
         w->histories.derived->keys[0].matrix_rows = rows;
       UNPROTECT(1);
@@ -2658,7 +2656,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     if (pin)
       rws_pin_rows(w, v.data, v.n, width);
     write_planned(w, &v, layout, &plan, R_NilValue);
-    rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, NULL);
+    rws_remember_literal(&w->histories, kind, v.data, v.size, hash, 0, 0, NULL);
     rws_remember_context(&w->histories, kind, v.data, v.n, true, NULL);
     finish_literal(w);
   }
@@ -3540,7 +3538,7 @@ static size_t size_after(rws_writer* w, const double* eta, const double* weights
     .long_keys = w->aside.long_keys
   };
 
-  rws_remember_literal(&w->histories, RWS_REAL, eta, n * sizeof(double), 0, 0, NULL);
+  rws_remember_literal(&w->histories, RWS_REAL, eta, n * sizeof(double), 0, 0, 0, NULL);
   size_t size = uncomputed_size(w, weights, n);
 
   rws_free_histories(&w->histories);
@@ -4199,6 +4197,7 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     PROTECT(columns);
   SEXP names = available ? columns : NULL;
   if (names != NULL) {
+    w->histories.extended_keys = true;
     w->histories.row_maps = true;
     w->histories.string_rows = w->policy.try_string_rows;
     rws_plan_rows(w, names, items, (size_t) n);

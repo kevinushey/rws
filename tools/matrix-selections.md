@@ -18,7 +18,7 @@ one vector, so it needs neither.
 The matrix is an integer or double vector of at least 1,024 elements
 with two dimensions of at least two each. Its
 source is an earlier literal of that kind and type in the
-[history of row maps](row-maps.md#history-and-memory), kept whole: with
+[extended key history](#history-and-memory), kept whole: with
 the same number of columns and at least as many rows, or the same
 number of rows and at least as many columns, and at most 524,288 of
 the lines selected from. The writer tries the newest such literal
@@ -53,7 +53,7 @@ blocks are a few bytes, stays as it is.
 
 The marker (the largest unsigned 64-bit integer minus nine) takes the
 place of the length. It is followed by the slot of the source in the
-history of row maps, a mode byte, and two varints: the number of lines
+extended key history, a mode byte, and two varints: the number of lines
 selected, and the extent that the two matrices share, which is the
 number of columns when the lines are rows and of rows when they are
 columns. The mode is 1 for a bitmap and 2 for line numbers, plus 4 when
@@ -77,7 +77,7 @@ in the history of [missing masks](missing-masks.md).
 
 ## History and memory
 
-A source has to be in the history of row maps when its selection is
+A source has to be in the extended key history when its selection is
 written: one of the last 32 integer or double literals of at least
 1,024 elements, within 48 MiB. A literal over 24 MiB counts 24 MiB, and
 keeps up to 64 MiB of itself: one over 64 MiB is no source, and the

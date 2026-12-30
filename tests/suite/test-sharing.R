@@ -2054,17 +2054,17 @@ test_that("the reader holds a vector for as long as a key points into it", {
   expect_identical(holds(list(x, y, trigger)), 0)
   expect_identical(holds(list(x, trigger, y)), 0)
 
-  # The two histories of a file with row maps hold 32 keys each, the
-  # second one the columns read through a map.
+  # The numeric sources and mapped columns each have 32 places.
+  # The derived history holds up to 16 literals independently.
   Sys.unsetenv("RWS_ROW_MAPS")
   d <- data.frame(x = rnorm(40000L), y = round(50 * rnorm(40000L)))
   train <- d[d$x > -1, ]
   row.names(train) <- NULL
   fit <- lm.fit(cbind(1, train$x), train$y)
   model <- list(d, train, fit$residuals, fit$fitted.values)
-  expect_identical(holds(model), 6)
+  expect_identical(holds(model), 4 + 2 + 4)
   more <- replicate(20L, rnorm(65536L), simplify = FALSE)
-  expect_identical(holds(c(model, others, more)), 34)
+  expect_identical(holds(c(model, others, more)), 32 + 2 + 16)
 
   # Every place is taken once both histories are full. The columns of a
   # second subset then take the places of the first one's.
@@ -2077,7 +2077,7 @@ test_that("the reader holds a vector for as long as a key points into it", {
   fit <- lm.fit(cbind(1, second$V1), second$V32)
   bytes <- rws_serialize(list(wide, first, second, fit$residuals, fit$fitted.values), "compact")
   expect_true(has_feature(bytes, "mapped_keys"))
-  expect_identical(read_holds(bytes), 64)
+  expect_identical(read_holds(bytes), 64 + 16)
 
   # The prediction history has places of its own, for 20 keys. The values
   # are predicted from the integers before them, whose key is converted
@@ -2090,7 +2090,7 @@ test_that("the reader holds a vector for as long as a key points into it", {
   Sys.setenv(RWS_PREDICT = 0)
   expect_true(has_feature(bytes, "mapped_keys"))
   expect_true(has_feature(bytes, "predict"))
-  expect_identical(read_holds(bytes), 83)
+  expect_identical(read_holds(bytes), 83 + 16)
   expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
 
   # and so do the 128 character vectors that a map can select from
@@ -2105,7 +2105,7 @@ test_that("the reader holds a vector for as long as a key points into it", {
   bytes <- rws_serialize(columns, "compact")
   Sys.setenv(RWS_PREDICT = 0, RWS_STRING_ROW_MAPS = 0)
   expect_true(has_feature(bytes, "string_rows"))
-  expect_identical(read_holds(bytes), 83 + 128)
+  expect_identical(read_holds(bytes), 83 + 16 + 128)
   expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
 
   # At the end it lets go of them all, so that a vector is given back

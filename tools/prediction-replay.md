@@ -36,7 +36,8 @@ values themselves because the last bits can depend on the writer's BLAS.
 A coefficient with no matching term can be left out, for instance when a
 level in the training set is absent from the new rows.
 
-Every input column comes from the bounded histories used for row maps.
+Input columns come from the extended numeric keys, mapped columns and
+the character history.
 The trial starts with 16 rows. It tries the two roundings of matrix
 products, with a fused multiply-add or with a rounding before the add.
 It must reproduce every byte of the complete vector with one rounding,

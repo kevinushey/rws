@@ -2,18 +2,21 @@
 
 Balanced and compact modes look for a common selection in earlier integer
 and double columns. Set `RWS_ROW_MAPS=0` to skip this trial. Fast and
-uncompressed writes skip it. Readers
-need no switch. A file uses feature bit 35 only when it contains a row
-map, and bit 36 only when it pins the sources of one (see below), so
-older readers reject such a file before restoring any bindings.
+uncompressed writes skip it. Readers need no switch. A file uses feature
+bit 35 for numeric maps, bit 36 for pins and bit 58 for character sources.
+
+This changes the meaning of some slots in the pre-release format.
+The character slots and pins described below distinguish those cases.
+Use the same build to write and read development files.
 
 ## Finding a selection
 
 For a data frame with 2 to 256 columns, match vectors without dimensions to
-full-precision numeric snapshots by name and type. Try the pair of
-source and target lengths with the most matches, at least two.
-The source must have 1,024 to 524,288 rows. A target may have the
-same number of rows or fewer, down to 1,024.
+full-precision numeric snapshots by name and type. Try the two pairs of
+source and target lengths with the most matches, at least two per pair.
+Both tables need at least 1,024 rows. The target can have as many rows
+as its source, provided its four-byte row numbers fit in 32 MiB. The
+source columns must fit together in the [history](#history-and-memory).
 A column that is one of R's wrappers counts as the vector inside it,
 on either side, when the wrapper records nothing about that vector
 (neither sortedness nor the absence of missing values) and the vector
@@ -27,13 +30,43 @@ mode from 2,112,320 to 1,814,287 bytes, with save and load times
 unchanged; the other 27 workspaces kept their bytes. Leave other
 ALTREP columns to their usual serialization path.
 
+Before spending over 2 MiB on a search, check whether the first target
+row occurs in either set of alternate columns. This can rule out
+two unrelated tables of the same shape without allocating a lookup table,
+and a table too large for one without scanning it for the rows in order.
+Such a table is only ever scanned by all its columns together, so it is
+ruled out unless one of its rows has all of them.
+A table ruled out this way does not count as one of the two pairs of
+lengths, unless it has as many rows as the target and so might be the
+target with its rows in place: several newer tables with the same
+column names would otherwise keep an older source from being tried.
 Combine the columns into one fingerprint per row and try to match
 the target fingerprints in order. If this fails, use a hash table to
-find a permutation, allowing repeated rows. If neither works, try
-two smaller sets of keys, taking alternate columns in case a field
-has changed. Duplicate keys can hide a match. A candidate always
+find a permutation, allowing repeated rows. If neither works for
+either pair of lengths, try two smaller sets of keys, taking alternate
+columns in case a field has changed. All the columns of the second
+pair come before some columns of the first: a larger unrelated table
+can share one column, such as a constant, and a map found by that
+column alone would keep the actual source from being tried.
+The second pair is not looked at, not even for the first row, where
+all the columns of the first give the map.
+Duplicate keys can hide a match. A candidate always
 needs byte-for-byte verification of each column at the point where
 that column is written. This also catches changes made by callbacks.
+
+When the fingerprints and lookup table together would exceed 96 MiB,
+scan the source in order instead. Compare the numeric columns directly
+with the next target row and record each match. Stop when too few rows
+remain. This finds an ordered subset with just the output index. A
+shuffle, repeated row or edited column can make this search fail, in
+which case the writer can still compress each column on its own.
+
+If either search fails and both tables have the same number of rows,
+check for two unchanged numeric columns and try the rows in place.
+In the `flight_tables` workspace the join with weather leaves the
+flights in order but changes four date columns. Keeping more columns
+in the history brings all four into the search, so neither set of
+alternate columns matches.
 
 The first column using a map must cover its entire cost. Measure the
 compressed cost of a selection bitmap, or, for reordered rows or
@@ -68,17 +101,24 @@ character column writes the map if a numeric column still to come would
 have paid for it, or if its own strings take more than the map.
 
 Character vectors have a history and slots of their own. Each one of
-1,024 to 524,288 elements enters it once its elements are complete and
+1,024 to 16,777,216 elements enters it once its elements are complete and
 before its attributes, whatever encoding it took, except one that is
-itself written through a map. It keeps the newest 128, of at most 6 Mi
+itself written through a map. It keeps the newest 128, of at most 16 Mi
 elements together, and evicts the oldest first, whatever a selection
 still needs: it has no pins. A table whose character columns do not all fit
 therefore loses all of them, as each that misses its source is written in
 full and evicts the source of the next.
 
+An earlier build skipped character vectors longer than 524,288 elements.
+If a slot counts one of those vectors, including the source itself,
+set the high bit of the slot byte. This applies to predictions too.
+An earlier reader rejects the slot as out of range. This reader checks
+that the bit agrees with the vectors it counted. Otherwise a long
+vector between two tables could silently change which column is read.
+
 Both sides borrow the vectors as they do numeric ones, and before other
-code can run copy their pointers, at most 48 MiB. The strings themselves
-need no copy, since both sides hold every string of a stream to its end. A
+code can run copy their pointers, at most 128 MiB on a 64-bit build.
+The strings need no copy, since both sides hold every string to the end. A
 vector whose strings went out with a callback in between is no source: it
 only takes its slot, as does one that is not a column.
 
@@ -136,30 +176,37 @@ name sorts after its own is written right behind that matrix.
 
 ## History and memory
 
-The trial reuses the [derived column history](columns.md). From the first
-eligible data frame, or the first matrix of up to 24 MiB that could be the
-source of a [matrix selection](matrix-selections.md), the writer can keep up
-to 32 snapshots totalling 48 MiB. Derived predictors still see only the
-first 16 keys within 24 MiB. Each literal counts at most 24 MiB, though it
-can keep up to 64 MiB of itself in a file that sets bit 31. The reader keeps
-the extended history from the start of the file when bit 35, 36 or 41 is
-set. Keys are numbered newest first, so any extra older keys on read cannot
-change the slot of a referenced column. The columns written through a map
-take up to another 24 MiB outside these limits: on write whenever derived
-columns are on, and on read when a derived block or a coded difference uses
-one of them, which sets bit 30. The writer copies only the keys that a
-callback finds in either history, before the callback runs. The reader
-copies none until it gives something it has read to other code, and all of
-them from then on: see [columns.md](columns.md).
+The numeric history holds up to 32 whole integer or double literals
+within 256 MiB. A literal takes a slot if it has at least 1,024 elements
+and fits by itself. A larger one clears the history. This includes
+matrices and unnamed vectors. The writer only needs the bytes of
+named columns. It starts keeping slots
+at the first eligible data frame. A reader starts at the beginning of
+a file that sets bit 35 or 36. Slots count from the newest, so any
+extra older keys on read leave the slot of a referenced column alone.
 
-The writer uses up to 12 MiB of scratch space for fingerprints and the
-lookup table. Both sides need at most 2 MiB for the current row numbers
-and 64 KiB for a bitmap. While a frame uses the one available map,
-nested frames keep their ordinary layout. The next selection replaces
+The [derived column history](columns.md) keeps its own 16 keys within
+24 MiB, extended to 32 within 48 MiB for matrices, predictions and
+files with pins.
+Columns written through a map take up to another 24 MiB on write when
+derived columns are enabled and on read when bit 30 is set. A writer
+copies borrowed sources before a callback. A reader copies them when
+it first gives something to other code and takes copies from then on.
+When a source and a derived key need the same bytes they share the copy.
+
+Both sides need at most 32 MiB for row numbers and 8 MiB for a bitmap.
+While a frame uses the one available map, nested frames keep their
+ordinary layout. The next selection replaces
 the previous map. Unrelated tables can cost extra time and memory
 even when the output is identical.
 
 ## Pinned sources
+
+Bit 32 of the pin mask marks pins on whole numeric sources. An earlier
+reader rejects the mask, since there are only 32 slots. A mask without
+this bit pins the extended predictor keys as in earlier files. From
+that pin on, numeric row maps in the file refer to those keys. Eviction
+around a pin can affect slot numbers even after the pin expires.
 
 A full history evicts its oldest key, and the oldest keys are often the
 first columns of the table that a selection uses first. When the

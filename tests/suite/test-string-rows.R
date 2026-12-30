@@ -263,9 +263,10 @@ test_that("the newest 128 character vectors can be sources", {
   expect_true(mapped(140L, 127L))
   expect_false(mapped(140L, 128L))
 
-  # Longer and shorter vectors than a map can select from take no slot.
+  # A column above the former row limit now takes a slot too.
   long <- rep("long", 524289L)
-  expect_true(mapped(0L, 127L, long, rep("short", 1023L)))
+  expect_true(mapped(0L, 126L, long, rep("short", 1023L)))
+  expect_false(mapped(0L, 127L, long))
   expect_false(mapped(0L, 127L, long[-1L]))
   expect_false(mapped(0L, 127L, rep("short", 1024L)))
 
@@ -289,22 +290,33 @@ test_that("a table can have a hundred character columns", {
   expect_lt(length(bytes) - length(rws_serialize(list(d, sub[c("id", "x")]), "balanced")), 100 * 20)
 })
 
-test_that("sources take no more than six million elements", {
+test_that("character sources take no more than 16 Mi elements", {
   skip_if(under_valgrind(), "too slow")
   scope_envvars(compression_switches)
   set.seed(688)
   d <- string_table(2048L)[c("id", "x", "word")]
   sub <- d[-7L, ]
-  long <- rep(c("a", "b"), 262144L)
+  long <- rep(c("a", "b"), 2^20)
   mapped <- function(k) {
     input <- list(d, lapply(seq_len(k), function(i) replace(long, i, "c")), sub)
     bytes <- rws_serialize(input, "balanced")
     expect_identical(rws_unserialize(bytes), input)
     has_feature(bytes, "string_rows")
   }
-  # twelve of them fill it
-  expect_true(mapped(11L))
-  expect_false(mapped(12L))
+  # Eight of them fill it.
+  expect_true(mapped(7L))
+  expect_false(mapped(8L))
+
+  # One vector with all of them takes every slot's room, and one with more
+  # than that takes no slot and leaves the others theirs.
+  past <- function(n) {
+    input <- list(d, rep("a", n), sub)
+    bytes <- rws_serialize(input, "balanced")
+    expect_identical(rws_unserialize(bytes), input)
+    has_feature(bytes, "string_rows")
+  }
+  expect_false(past(2^24))
+  expect_true(past(2^24 + 1))
 })
 
 test_that("a source is what went out, whatever a callback makes of it", {

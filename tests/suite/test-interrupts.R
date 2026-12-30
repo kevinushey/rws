@@ -376,3 +376,68 @@ test_that("what a write counts as written does not depend on how it is written",
     expect_lt(abs(diff(computed)), n / 8)
   }
 })
+
+test_that("a search for a row map looks for an interrupt", {
+  skip_if(under_valgrind(), "too slow")
+  # What looks a search takes that finds no map, and so leaves the bytes
+  # as they are without it.
+  extra <- function(x) {
+    scope_compression_test(RWS_ROW_MAPS = 1)
+    with <- polled(x, "balanced")
+    Sys.setenv(RWS_ROW_MAPS = "0")
+    without <- polled(x, "balanced")
+    expect_identical(with$bytes, without$bytes)
+    with$polls - without$polls
+  }
+  set.seed(762)
+  frame <- function(n) {
+    id <- sample.int(n)
+    data.frame(id = id, group = id %% 7L)
+  }
+
+  # The first row of an unrelated table is looked for in each set of
+  # alternate columns, in every row of the source.
+  other <- data.frame(a = -sample.int(524289L), b = rnorm(524289L))
+  expect_gt(extra(list(other, data.frame(a = sample.int(4096L), b = rnorm(4096L)))), 9)
+
+  # A shuffle with a row edited in each column fails every pass over
+  # the fingerprints, which are too few for a look at the first row.
+  d <- frame(65536L)
+  sub <- d[sample.int(nrow(d)), ]
+  row.names(sub) <- NULL
+  sub$id[2L] <- 0L
+  sub$group[3L] <- 99L
+  expect_gt(extra(list(d, sub)), 0)
+
+  # A table too large for a lookup table is gone through in order, here
+  # to its last row.
+  d <- frame(4194306L)
+  sub <- d[seq(1L, nrow(d), 2L), ]
+  row.names(sub) <- NULL
+  sub$id[nrow(sub)] <- 0L
+  expect_gt(extra(list(d, sub)), 32)
+})
+
+test_that("a second table is looked at only once the first lacks the rows", {
+  scope_compression_test(RWS_ROW_MAPS = 1)
+  set.seed(762)
+  # The larger table has fewer of the names, and comes second. Written
+  # after the selection it is no source of it, and takes as many looks.
+  other <- data.frame(a = -sample.int(524289L), b = rnorm(524289L))
+  d <- data.frame(a = sample.int(4096L), b = rnorm(4096L), c = rnorm(4096L))
+  sub <- d[-7L, ]
+  row.names(sub) <- NULL
+  looks <- function(sub) {
+    between <- polled(list(d, other, sub), "balanced")
+    after <- polled(list(d, sub, other), "balanced")
+    expect_true(has_row_map(between$bytes))
+    expect_true(has_row_map(after$bytes))
+    between$polls - after$polls
+  }
+  expect_identical(looks(sub), 0)
+
+  # An edit spoils the columns of the first table together, and its
+  # alternate columns come after all those of the second.
+  sub$c[5L] <- 0
+  expect_gt(looks(sub), 9)
+})

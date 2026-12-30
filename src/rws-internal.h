@@ -483,8 +483,8 @@ size_t* rws_oldest_column_rows(rws_columns* columns);
 unsigned rws_column_lender(const rws_columns* columns, unsigned j, const void** data);
 void rws_free_columns(rws_columns* columns);
 
-/* Derived columns and row maps share the same bounded history of exact
-   numeric bytes. Names are writer-only hints, never object references. */
+/* A source in a bounded history. Names are writer-only hints, never
+   object references. */
 typedef struct rws_source {
   const uint8_t* data;
   uint8_t* copy; /* owned until eviction; NULL while 'data' is borrowed */
@@ -517,11 +517,14 @@ typedef struct rws_row_map {
 } rws_row_map;
 
 typedef struct rws_derived {
-  rws_source keys[RWS_ROW_KEYS];
+  rws_source keys[RWS_EXTENDED_KEYS];
   size_t used;
-  unsigned kept;    /* all keys available for row maps */
+  unsigned kept;    /* all keys for matrices and predictions */
   unsigned count;   /* prefix available to older predictors */
   rws_row_map map;
+  rws_source sources[RWS_ROW_KEYS]; /* whole numeric columns */
+  size_t sources_used;
+  unsigned sources_kept;
   rws_source mapped[RWS_MAPPED_KEYS]; /* columns written through a row map */
   size_t mapped_used;
   unsigned mapped_kept;
@@ -530,6 +533,7 @@ typedef struct rws_derived {
   unsigned strings_kept;
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
+  bool legacy_pins; /* a reader saw pins in the predictor history */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
 void rws_end_pins(rws_derived* h, const void* scope);
@@ -585,7 +589,7 @@ typedef struct rws_column_dictionary {
    integer vector are the bytes of a vector as they are, so those of them
    that have the same vector share the copy that is made of it then: see
    rws_copy_lent(). */
-#define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
+#define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
                      RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 /* A copy that histories can share, and the bytes it was made of. */
@@ -597,7 +601,7 @@ typedef struct rws_shared_copy {
 
 /* The most copies that one pass over the histories makes with
    rws_copy_lent(). */
-#define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
+#define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
                            RWS_STRING_KEYS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
@@ -620,7 +624,8 @@ typedef struct rws_histories {
   bool predict;
   bool transform;
   bool derive;
-  bool row_maps;
+  bool extended_keys; /* retain the longer prefix for matrices and predictions */
+  bool row_maps; /* whole numeric columns for row maps */
   bool string_rows; /* keep the character vectors that row maps select from */
   bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;
@@ -635,7 +640,9 @@ unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned*
 const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows);
 
 /* 'vector' is what a reader has 'data' in, and NULL for a writer. */
-void rws_cache_derived(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
+void rws_cache_derived(
+  rws_histories* histories, const void* data, size_t rows, unsigned width, uintptr_t name, SEXP vector
+);
 void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, unsigned width, SEXP vector);
 void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t rows, uintptr_t name, SEXP vector);
 void rws_snapshot_derived(rws_histories* histories);
@@ -658,6 +665,12 @@ void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 void* rws_own_copy(size_t bytes);
 void rws_drop_copy(void* copy);
+/* The copy with only its first 'bytes', which may be elsewhere, once the
+   history that asks is the last to hold it. A history that shared a longer
+   copy than it refers to gives up the rest this way. */
+void* rws_shrink_copy(void* copy, size_t bytes);
+/* The bytes that a copy takes, and zero for none. */
+size_t rws_copy_bytes(const void* copy);
 
 void rws_remember_keys(
   rws_histories* histories,
@@ -697,6 +710,7 @@ void rws_remember_literal(
   size_t size,
   uint64_t hash,
   uint32_t matrix_rows,
+  uintptr_t name,
   SEXP vector
 );
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size, SEXP vector);
@@ -1969,7 +1983,7 @@ typedef struct rws_product {
 bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* out, size_t stride, double* work);
 
 /* What rws_plan_product() found: the terms of the product, which point
-   into the history of row maps and into the list being written, and
+   into the extended key history and into the list being written, and
    where a reader finds them. */
 typedef struct rws_product_plan {
   rws_product product;
@@ -2442,6 +2456,7 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
 void rws_read_pins(rws_reader* r);
+unsigned rws_string_slot(const rws_derived* h, unsigned slot);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and

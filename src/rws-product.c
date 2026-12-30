@@ -19,7 +19,7 @@
  *
  *   the rows and columns of the result, as varints
  *   a flags byte of RWS_PRODUCT_*
- *   the slot of the source in the history of row maps: an integer or
+ *   the slot of the source in the extended key history: an integer or
  *     double key that is kept whole, with the rows of the result
  *   the factor, with a row for each column of the source and the columns
  *     of the result: with RWS_PRODUCT_FACTOR_KEY its slot in that history,
