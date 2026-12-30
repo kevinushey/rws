@@ -671,9 +671,12 @@ for 16,132,356 bytes. It loads in 2.9 s instead of 0.5.
 A table of 67,108,864 rows, the most a coded column has, with five
 columns of which three follow from the first: 227,569,844 → 207,001,112
 bytes, saved in 12.7 s instead of 5.8 and loaded in 3.0 s instead of
-0.5, with a peak of 7.5 GB instead of 6.8 for the two in one process. A
-pass over a column looks for an interrupt every 1,048,576 rows, in a
-writer and in a reader.
+0.5, with a peak of 7.5 GB instead of 6.8 for the two in one process. The
+passes that do more for a row than step through it look for an interrupt
+every 1,048,576 rows or every block: the coder, the numbering of values
+and of a dictionary's indices, the trials of strings as text, and a
+reader's gathering of the values and of a dictionary's strings. A scan,
+a copy or a running sum of a column does not, at any length.
 
 ## How fast a column decodes
 
