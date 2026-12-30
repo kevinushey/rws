@@ -119,8 +119,9 @@ test_that("input from a version that this one cannot read is an rws_unsupported_
 
   check(10, 2, "format version 2, but rws reads only version 1")
 
-  # bit 63 is unassigned
-  check(flags_byte + 7L, 0x80, "unsupported extensions")
+  # no bit of a ninth byte is assigned
+  bytes <- with_bitmap(bytes, c(bytes[flags_byte + 0:7], as.raw(0)))
+  check(flags_byte + 8L, 0x80, "unsupported features in bitmap byte 9")
 })
 
 test_that("a file that cannot be opened, read or written is an rws_io_error", {

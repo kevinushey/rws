@@ -152,6 +152,22 @@ inputs$float32_grid <- array(
   c(40L, 100L, 50L)
 )
 
+# Tenths of a degree on a grid with time last. At about half of the 40
+# steps, each float is the one nearest a number 2^-12 short of its tenth,
+# as in NCEP's air.sig995.2023.nc (#776).
+set.seed(776)
+tenths <- outer(
+  outer(3 * 1:100, 10 * 1:50, "+"),
+  2800 + round(50 * sin(2 * pi * (1:40) / 4)),
+  "+"
+)
+tenths <- as.vector(tenths) + sample(-2:2, length(tenths), replace = TRUE)
+short <- rep(sample(c(0, 2^-12), 40L, replace = TRUE), each = 5000L)
+inputs$float32_tenths <- array(
+  readBin(writeBin((tenths - short) / 10, raw(), size = 4L), "double", length(tenths), size = 4L),
+  c(100L, 50L, 40L)
+)
+
 set.seed(5)
 inputs$thirds <- sample.int(10000L, n, replace = TRUE) / 3
 
@@ -546,6 +562,7 @@ cases <- list(
     extra = no_rows
   ),
   case("float32 strides", "balanced", "float32_grid", "RWS_FLOAT32_STRIDES"),
+  case("float32 decimals", "balanced", "float32_tenths", "RWS_FLOAT32_LATTICE"),
   case("grid", "balanced", "thirds", "RWS_GRID", extra = no_rows),
   case("grid", "compact", "thirds", "RWS_GRID"),
   case("grid", "compact", "wide_thirds", "RWS_GRID"),

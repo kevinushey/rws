@@ -3,7 +3,7 @@ codec_modes <- c("fast", "balanced", "compact")
 
 unavailable_codecs <- function() {
   c(
-    if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES", "RWS_DECIMAL_PREDICTION", "RWS_GLM"),
+    if (!.Call(rws:::r_rws_exact_division)) c("RWS_GRID", "RWS_SCALES", "RWS_DECIMAL_PREDICTION", "RWS_GLM", "RWS_FLOAT32_LATTICE"),
     if (!any(.Call(rws:::r_rws_qr_exact))) c("RWS_QR", "RWS_QR_LOOKUPS", "RWS_FIT", "RWS_PRODUCTS", "RWS_PREDICTIONS"),
     if (!.Call(rws:::r_rws_logarithms_exact)) "RWS_LOG"
   )

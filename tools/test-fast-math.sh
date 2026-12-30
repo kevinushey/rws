@@ -68,6 +68,14 @@ stopifnot(
 )
 stopifnot(identical(.Call(calls$r_rws_read, "decimal.rws", TRUE), x, num.eq = FALSE))
 
+# Floats that a reader divides whole numbers by a power of ten for.
+lattice <- fixture_float32_lattice()
+saveRDS(lattice, "lattice.rds")
+.Call(calls$r_rws_write, lattice, "lattice.rws", TRUE, TRUE)
+bytes <- readBin("lattice.rws", "raw", file.size("lattice.rws"))
+stopifnot(has_feature(bytes, "float32_lattice"))
+stopifnot(identical(.Call(calls$r_rws_read, "lattice.rws", TRUE), lattice, num.eq = FALSE))
+
 # A QR matrix that R's arithmetic computed, so that every BLAS gives the
 # same one. Its last column takes four steps, which are the ones that go
 # through one loop together.
@@ -123,6 +131,8 @@ if (is.character(dll)) {
   calls <- getDLLRegisteredRoutines(dll)$.Call
   x <- .Call(calls$r_rws_read, "decimal.rws", TRUE)
   stopifnot(identical(x, readRDS("expected.rds"), num.eq = FALSE))
+  x <- .Call(calls$r_rws_read, "lattice.rws", TRUE)
+  stopifnot(identical(x, readRDS("lattice.rds"), num.eq = FALSE))
 }
 RS
 
