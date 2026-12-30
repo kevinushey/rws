@@ -924,6 +924,19 @@ enum {
 #define RWS_CONTEXT_MAX_CONTEXTS (1u << 21)
 #define RWS_CONTEXTS_PER_BYTE 256
 
+/* That history has room for RWS_CONTEXT_KEYS keys only while they have
+   no more than RWS_CONTEXT_FULL_ROWS elements. The vectors of more, up
+   to RWS_CONTEXT_LONG_ROWS, are the keys of a second history: as many,
+   within RWS_CONTEXT_LONG_BUDGET, evicted the same way. One of up to
+   RWS_CONTEXT_MAX_ROWS elements is in both, and a coded vector names it
+   by its number in the first. It names a key of the second alone by its
+   number there plus RWS_CONTEXT_KEYS. A reader from before the second
+   history has no key of that number, and takes no coded vector of more
+   than RWS_CONTEXT_MAX_ROWS rows: it rejects both. */
+#define RWS_CONTEXT_FULL_ROWS (RWS_CONTEXT_BUDGET / RWS_CONTEXT_KEYS / 4)
+#define RWS_CONTEXT_LONG_BUDGET (256u << 20)
+#define RWS_CONTEXT_LONG_ROWS (RWS_CONTEXT_LONG_BUDGET / 4)
+
 /* Room for everything a block has ahead of its data. */
 #define RWS_BLOCK_HEADER_MAX 64
 

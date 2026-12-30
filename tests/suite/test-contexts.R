@@ -966,6 +966,127 @@ test_that("a reader keeps the newest 24 vectors as keys", {
   expect_error(read_context_stream(symbols, values, picks = 25L, before = before), "invalid context key")
 })
 
+# Numbers below five that follow no simple pattern, and a key that parts
+# their rows as the row before does: the number before each row, one up,
+# and nothing before the first.
+long_numbers <- function(n) {
+  k <- seq_len(n) %% 1009L
+  (k * k) %% 5L
+}
+
+key_of_row_before <- function(symbols) {
+  c(0L, symbols[-length(symbols)] + 1L)
+}
+
+test_that("a reader keeps vectors of more than 524,288 rows as keys of a second history", {
+  skip_if(under_valgrind(), "too slow")
+  n <- 524289L
+  labels <- long_numbers(n)
+  symbols <- match(labels, unique(labels)) - 1L
+  values <- unique(labels)
+  expected <- values[symbols + 1L]
+  key <- key_of_row_before(symbols)
+  coded <- context_bytes(symbols, length(values))
+  read <- function(pick, before) {
+    read_context_stream(symbols, values, picks = pick, coded = coded, before = lapply(before, plain_item))
+  }
+
+  # Alone, the key is the newest of both histories: 1 in the first, and
+  # 25 as the first of the second.
+  for (pick in c(1L, 25L))
+    expect_identical(read(pick, list(key)), list(key, expected))
+  for (pick in c(2L, 26L, 49L))
+    expect_error(read(pick, list(key)), "invalid context key")
+
+  # 24 shorter vectors after it push it out of the first history. None
+  # of them is a key of the second.
+  short <- lapply(1:24, function(k) seq_len(1500L) + 1500L * k)
+  expect_identical(read(25L, c(list(key), short)), c(list(key), short, list(expected)))
+  for (pick in c(1L, 24L, 26L))
+    expect_error(read(pick, c(list(key), short)), "invalid context key")
+
+  # A vector of as many rows after it, and one of 524,288, which is a key
+  # of the first history alone: the key is the third there and the second
+  # of the second. The vector of as many rows is not what the column was
+  # coded with.
+  others <- list(seq_len(n), seq_len(n - 1L))
+  for (pick in c(3L, 26L))
+    expect_identical(read(pick, c(list(key), others)), c(list(key), others, list(expected)))
+  for (pick in c(2L, 25L))
+    expect_error(read(pick, c(list(key), others)), "invalid coded column")
+  for (pick in c(1L, 27L))
+    expect_error(read(pick, c(list(key), others)), "invalid context key")
+})
+
+test_that("a vector of more than 2,097,152 rows is a key of the second history alone", {
+  skip_if(under_valgrind(), "too slow")
+  n <- 2097153L
+  labels <- long_numbers(n)
+  symbols <- match(labels, unique(labels)) - 1L
+  values <- unique(labels)
+  expected <- values[symbols + 1L]
+  key <- key_of_row_before(symbols)
+  coded <- context_bytes(symbols, length(values))
+  before <- list(plain_item(key))
+  expect_identical(read_context_stream(symbols, values, picks = 25L, coded = coded, before = before), list(key, expected))
+  expect_error(read_context_stream(symbols, values, picks = 1L, coded = coded, before = before), "invalid context key")
+
+  # A file from before the second history has such a vector between a
+  # key and the column coded with it. It takes no number in the first
+  # history, so the key is still the newest there.
+  short <- long_numbers(1500L)
+  symbols <- match(short, unique(short)) - 1L
+  values <- unique(short)
+  before <- list(plain_item(key_of_row_before(symbols)), plain_item(seq_len(n)))
+  out <- read_context_stream(symbols, values, picks = 1L, before = before)
+  expect_identical(out[[3L]], values[symbols + 1L])
+  expect_error(read_context_stream(symbols, values, picks = 2L, before = before), "invalid context key")
+})
+
+# A table of 'columns' columns: a column of 64 values, columns that have
+# nothing to do with it, and one that is mostly what the first gives.
+fixture_distant_context <- function(n, columns) {
+  set.seed(769)
+  a <- sample.int(64L, n, replace = TRUE)
+  y <- ifelse(sample.int(10L, n, replace = TRUE) == 1L, sample.int(8L, n, replace = TRUE), a %% 8L)
+  between <- lapply(seq_len(columns - 2L), function(k) sample.int(64L, n, replace = TRUE))
+  x <- c(list(a = a), between, list(y = y))
+  names(x) <- c("a", paste0("x", seq_len(columns - 2L)), "y")
+  as.data.frame(x)
+}
+
+test_that("a table of more than 524,288 rows keeps 24 of its columns as keys", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The first history has room for 23 keys of this length, so that the
+  # first column would be gone when the last, which follows from it, is
+  # written. The last takes 3 bits a row by itself, and under one from
+  # the first.
+  n <- 524289L
+  x <- fixture_distant_context(n, 25L)
+  bytes <- rws_serialize(x, "compact")
+  expect_lt(length(bytes) - length(rws_serialize(x[-25L], "compact")), n / 8)
+  expect_gt(length(rws_serialize(x[c(1L, 25L)], "compact")) - length(rws_serialize(x[1L], "compact")), n / 16)
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a table of more than 2,097,152 rows is coded from the columns before", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  n <- 2097153L
+  x <- fixture_distant_context(n, 3L)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_false(has_contexts(bytes$without))
+  expect_lt(length(bytes$with) - length(rws_serialize(x[-3L], "compact")), n / 8)
+  expect_gt(length(bytes$without) - length(rws_serialize(x[-3L], "compact")), n / 4)
+  expect_identical(rws_unserialize(bytes$with), x)
+
+  # balanced mode codes no column
+  expect_false(has_contexts(rws_serialize(x, "balanced")))
+})
+
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
   # The first number is followed by 40 others in turn, then by one of
   # them, early or late, a thousand times.
@@ -1128,9 +1249,9 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, tag = 14), invalid)
   expect_error(read_context_stream(symbols, values, tag = 15), invalid)
 
-  # rows outside 1,024 to 2^21
+  # rows outside 1,024 to 2^26
   expect_error(read_context_stream(symbols, values, rows = varints(1023)), invalid)
-  expect_error(read_context_stream(symbols, values, rows = as.raw(c(0x81, 0x80, 0x80, 0x01))), invalid)
+  expect_error(read_context_stream(symbols, values, rows = as.raw(c(0x81, 0x80, 0x80, 0x20))), invalid)
 
   # no distinct values, more than the rows, more than the numbers or
   # fewer, the last of which is a number outside the dictionary

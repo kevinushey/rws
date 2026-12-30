@@ -590,7 +590,7 @@ typedef struct rws_column_dictionary {
    that have the same vector share the copy that is made of it then: see
    rws_copy_lent(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
 
 /* A copy that histories can share, and the bytes it was made of. */
 typedef struct rws_shared_copy {
@@ -602,7 +602,7 @@ typedef struct rws_shared_copy {
 /* The most copies that one pass over the histories makes with
    rws_copy_lent(). */
 #define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
+                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   rws_diagnostics* stats; /* writer only, or NULL */
