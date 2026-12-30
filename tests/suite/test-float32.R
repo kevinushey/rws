@@ -741,7 +741,8 @@ test_that("an array predicts a whole number from its neighbours along each dimen
   for (mode in c("balanced", "compact"))
     expect_identical(lattice_strides(x, mode), list(c(1L, 40L, 640L), c(1L, 40L, 640L)))
   rows <- outer(cumsum(sample(-30:30, 40L, TRUE)), cumsum(sample(-30:30, 1024L, TRUE)), "+")
-  expect_identical(lattice_strides(matrix(as_float32((2800L + as.vector(rows)) / 10), 40L)), list(c(1L, 40L), c(1L, 40L)))
+  y <- matrix(as_float32((2800L + as.vector(rows)) / 10), 40L)
+  expect_identical(lattice_strides(y), list(c(1L, 40L), c(1L, 40L)))
   expect_identical(lattice_strides(as.vector(x)), list(integer(), integer()))
 
   # The first three distances are the ones looked at, and of those the
@@ -832,6 +833,16 @@ test_that("lattice blocks decode known codes", {
     read <- read_lattice(header, places = places, runs = runs, differences = differences)
     expect_true(identical(read, expected, num.eq = FALSE, single.NA = FALSE))
   }
+
+  # The floats nearest zero that the limits on an offset allow, and zero
+  # itself, which is positive whichever side the offset is on.
+  k <- c(0, 1, -1, rep(0, 125))
+  runs <- rbind(c(1, 2^-32), c(1, 1), c(1, -1), c(62, -2^-32), c(63, 0))
+  expected <- as_float32((k - rep(runs[, 2L], runs[, 1L])) / 1e9)
+  expect_true(expected[1] < 0 && expected[4] > 0)
+  expect_identical(1 / expected[2:3], c(Inf, Inf))
+  read <- read_lattice(header, places = 9L, strides = integer(), runs = runs, differences = c(0, 1, -2, 1, rep(0, 124)))
+  expect_true(identical(read, expected, num.eq = FALSE, single.NA = FALSE))
 
   # A number past 32 bits wraps, as a difference does.
   differences <- c(2^31 - 1, 1, rep(0, 126))

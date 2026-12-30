@@ -2103,7 +2103,9 @@ typedef struct lattice_strides {
   unsigned count;
 } lattice_strides;
 
-static const double lattice_scales[LATTICE_MAX_PLACES + 1] = { 1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9 };
+static const double lattice_scales[LATTICE_MAX_PLACES + 1] = {
+  1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9
+};
 
 static inline uint32_t load32(const uint8_t* source)
 {
@@ -2112,9 +2114,14 @@ static inline uint32_t load32(const uint8_t* source)
   return value;
 }
 
+static inline float lattice_float(uint32_t k, double offset, double scale)
+{
+  return (float) (((double) (int32_t) k - offset) / scale);
+}
+
 static inline uint32_t lattice_pattern(uint32_t k, double offset, double scale)
 {
-  float value = (float) (((double) (int32_t) k - offset) / scale);
+  float value = lattice_float(k, offset, scale);
   uint32_t pattern;
   memcpy(&pattern, &value, 4);
   return pattern;
@@ -2403,11 +2410,12 @@ static size_t encode_lattice(
     places = pass < LATTICE_PASSES ? lattice_places(data, keys, count, places + 1) : 0;
     if (!places)
       return 0;
-    n_runs = lattice_runs(data, keys, count, lattice_scales[places], k, runs);
+    double scale = lattice_scales[places];
+    n_runs = lattice_runs(data, keys, count, scale, k, runs);
 
     size_t start = 0;
     for (unsigned j = 0; j < n_runs; j++) {
-      if (!lattice_matches(k + 4 * start, keys + start, runs[j].length, runs[j].offset, lattice_scales[places]))
+      if (!lattice_matches(k + 4 * start, keys + start, runs[j].length, runs[j].offset, scale))
         n_runs = 0;
       else
         start += runs[j].length;
@@ -2604,27 +2612,26 @@ static inline bool decode_float32_group(
   return !exceptional;
 }
 
-/* The doubles of a run. A group of normal floats widens together, as in
-   decode_float32_group(), and any other group is done again. */
-static void lattice_values(const uint8_t* k, size_t count, double offset, double scale, uint8_t* dest)
-{
+/* The doubles of a run. Each float is zero or normal, so the processor
+   widens it to what widen_float() gives, whether or not it flushes
+   subnormals to zero, and a group of them at once. */
+static void lattice_values(
+  const uint8_t* restrict k,
+  size_t count,
+  double offset,
+  double scale,
+  uint8_t* restrict dest
+) {
   size_t i = 0;
   for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
-    uint32_t odd = 0;
     for (size_t j = i; j < i + FLOAT32_GROUP; j++) {
-      uint32_t pattern = lattice_pattern(load32(k + 4 * j), offset, scale);
-      odd |= ((pattern >> 23) & 0xff) - 1 >= 254;
-      uint64_t bits = widen_normal(pattern);
-      RWS_STORE(dest + 8 * j, bits);
-    }
-    for (size_t j = i; odd && j < i + FLOAT32_GROUP; j++) {
-      uint64_t bits = widen_float(lattice_pattern(load32(k + 4 * j), offset, scale));
-      memcpy(dest + 8 * j, &bits, 8);
+      double value = (double) lattice_float(load32(k + 4 * j), offset, scale);
+      RWS_STORE(dest + 8 * j, value);
     }
   }
   for (; i < count; i++) {
-    uint64_t bits = widen_float(lattice_pattern(load32(k + 4 * i), offset, scale));
-    memcpy(dest + 8 * i, &bits, 8);
+    double value = (double) lattice_float(load32(k + 4 * i), offset, scale);
+    memcpy(dest + 8 * i, &value, 8);
   }
 }
 
