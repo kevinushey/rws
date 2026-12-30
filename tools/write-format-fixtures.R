@@ -200,6 +200,7 @@ Sys.unsetenv("RWS_DERIVED")
 # the lookup.
 Sys.setenv(RWS_LINEAR = 0)
 rws_write(fixture_derived(), path("derived"), "compact")
+rws_write(fixture_derived_history(), path("derived-history"), "compact")
 Sys.setenv(RWS_DERIVED = 0)
 rws_write(fixture_lookup(), path("lookup"), "compact")
 

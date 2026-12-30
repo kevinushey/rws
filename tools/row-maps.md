@@ -174,8 +174,8 @@ at the first eligible data frame. A reader starts at the beginning of
 a file that sets bit 35 or 36. Slots count from the newest, so any
 extra older keys on read leave the slot of a referenced column alone.
 
-The [derived column history](columns.md) keeps its own 16 keys within
-24 MiB, extended to 32 within 48 MiB for matrices and predictions.
+The [derived column history](columns.md) keeps its own 32 keys within
+256 MiB, extended to 64 within 512 MiB for matrices and predictions.
 Columns written through a map take up to another 24 MiB on write when
 derived columns are enabled and on read when bit 30 is set. A writer
 copies borrowed sources before a callback. A reader copies them when

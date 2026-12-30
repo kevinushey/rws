@@ -78,19 +78,19 @@ in the history of [missing masks](missing-masks.md).
 ## History and memory
 
 A source has to be in the extended key history when its selection is
-written: one of the last 32 integer or double literals of at least
-1,024 elements, within 48 MiB. A literal over 24 MiB counts 24 MiB, and
-keeps up to 64 MiB of itself: one over 64 MiB is no source, and the
+written: one of the last 64 integer or double literals of at least
+1,024 elements, within 512 MiB. A literal over 256 MiB counts 256 MiB, and
+is no source, as a key keeps no more than that of itself. The
 reader keeps more than the first 24 MiB of one only in a file that sets
-bit 31 (#457). The writer keeps that history from the first matrix of up
-to 24 MiB that could be a source, as it does from the first eligible
-data frame: two larger ones would fill it. Until then it keeps the 16
-keys and 24 MiB of [derived columns](columns.md), if they are on, which
-see the same keys either way, and of which the newest can still be the
-source of the next matrix. Fast mode has no derived columns, and with
+bit 31 (#457). The budget is twice that of [derived
+columns](columns.md#longer-tables), so that the largest source leaves room
+for another. The writer keeps that history from the first matrix that could
+be a source, as it does from the first eligible
+data frame. Until then it keeps the 32
+keys and 256 MiB of derived columns, if they are on, which
+see the same keys either way. Fast mode has no derived columns, and with
 `RWS_DERIVED=0` the other modes have none either. The writer then keeps
-nothing before that matrix, and one over 24 MiB is a source only after a
-smaller one, or in the other modes a data frame.
+nothing before that matrix.
 The reader keeps the longer history from the start of a file that sets
 bit 41.
 
@@ -98,8 +98,8 @@ Neither side copies a source to hold it. The writer's keys stay in the
 vectors being written until a callback, and the reader's in the vectors
 it has read until it gives one to other code: see
 [columns.md](columns.md#costs-and-limits). A file whose only use of the
-history is a selection can so cost a reader up to 48 MiB of copies from
-its first handover on, or up to 128 MiB if it sets bit 31. Before a
+history is a selection can so cost a reader up to 512 MiB of copies from
+its first handover on. Before a
 callback the writer copies no more than the first 24 MiB of each key,
 so a source of up to 24 MiB stays one, and a larger one is no source
 after it.
@@ -117,7 +117,7 @@ numbers, at most 2 MiB, and a bitmap of at most 64 KiB.
   a list they take 246,571 bytes instead of 442,118. In the workspace
   55 other numeric vectors are written between them, and the second
   matrix is written in full, in 201,921 bytes.
-- A source over 64 MiB, or one over 24 MiB with a callback between it
+- A source over 256 MiB, or one over 24 MiB with a callback between it
   and its selection, such as a wrapper method.
   In the digits workspace `x_train` and `x_test` are rows of `x`, which
   is 62.7 MB, and nothing between them calls out: as selections of it

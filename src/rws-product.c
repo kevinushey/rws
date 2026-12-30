@@ -494,8 +494,8 @@ void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double
   rws_prediction saved = rws_suspend_prediction(w);
 
   rws_add_feature(&w->versions, RWS_VERSION_PRODUCTS);
-  if (h->keys[plan->source].bytes > h->keys[plan->source].charge ||
-      (plan->factor >= 0 && h->keys[plan->factor].bytes > h->keys[plan->factor].charge))
+  if (h->keys[plan->source].bytes > h->keys[plan->source].plain ||
+      (plan->factor >= 0 && h->keys[plan->factor].bytes > h->keys[plan->factor].plain))
     rws_add_feature(&w->versions, RWS_VERSION_LONG_KEYS);
 
   uint8_t flags = (uint8_t) ((m->fused ? RWS_PRODUCT_FUSED : 0) | (m->center ? RWS_PRODUCT_CENTER : 0) |

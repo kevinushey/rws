@@ -209,9 +209,9 @@ its column, which it did not in the first of the two.
 
 A column that is coded as its differences from an earlier one of more
 than 24 MiB has the file set bit 31, as a [selection](row-maps.md) from
-such a column does: a derived key counts 24 MiB at most, and a reader
-keeps the rows past that many bytes only where a file says it uses
-them.
+such a column does: a reader
+keeps the rows of a derived key past that many bytes only where a file
+says it uses them.
 
 A character column of more than 2,097,152 rows has a coded dictionary of
 [more labels](#more-labels) only up to the 524,288 that one of that many

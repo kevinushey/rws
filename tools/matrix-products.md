@@ -174,11 +174,11 @@ the history of [missing masks](missing-masks.md).
 ## History and memory
 
 Sources share the history of matrix selections, with
-[its limits](matrix-selections.md#history-and-memory): the last 32
-integer or double literals of at least 1,024 elements, within 48 MiB,
-where a literal over 24 MiB counts 24 MiB and one over 64 MiB is no
-source. The writer keeps that history from the first matrix of up to
-24 MiB that could be a source, with either trial on, and the reader
+[its limits](matrix-selections.md#history-and-memory): the last 64
+integer or double literals of at least 1,024 elements, within 512 MiB,
+where a literal over 256 MiB counts 256 MiB and is no
+source. The writer keeps that history from the first matrix
+that could be a source, with either trial on, and the reader
 keeps it from the start of a file that sets bit 53. After a callback the
 writer has only the first 24 MiB of a key, so a larger source or factor
 is none from then on.
@@ -210,7 +210,7 @@ mode stayed at 462 MiB, and that of one that loads it went from 222 to
   linear predictor of a model. R computes those with `dgemv`, in the same
   order, and the kernel computes them, but a vector has no rows to find
   its source by.
-- A source that has left the history, one over 64 MiB, or one over
+- A source that has left the history, one over 256 MiB, or one over
   24 MiB with a callback between it and the product.
 - A product that another BLAS summed in another order, or one with a
   `NaN`.

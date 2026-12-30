@@ -868,18 +868,22 @@ enum {
 #define RWS_SLOPE_SCALE 65536
 
 /* Full-precision keys in rws-derived.c have a separate history. Evict
-   oldest first until both limits hold. A key counts no more than the
-   whole budget, and keeps only that much of itself unless the file sets
-   RWS_VERSION_LONG_KEYS: then it keeps up to RWS_DERIVED_KEY_MAX bytes. */
-#define RWS_DERIVED_KEYS 16
-#define RWS_DERIVED_BUDGET (24u * 1024 * 1024)
-#define RWS_DERIVED_KEY_MAX (64u << 20)
+   oldest first until both limits hold. A key counts all of itself, up to
+   the whole budget, and that is also the most it keeps. It keeps only its
+   first RWS_DERIVED_KEY_BYTES unless the file sets RWS_VERSION_LONG_KEYS.
+
+   Both limits can be raised without a change to what a file means, as
+   keys are numbered newest first, but not lowered. */
+#define RWS_DERIVED_KEYS 32
+#define RWS_DERIVED_BUDGET (256u << 20)
+#define RWS_DERIVED_KEY_BYTES (24u << 20)
 #define RWS_DERIVED_SEGMENTS 16
 
 /* Matrix selections, products and linear predictions extend the history
-   above. Derived blocks can refer only to its original prefix. */
-#define RWS_EXTENDED_KEYS 32
-#define RWS_EXTENDED_BUDGET (48u * 1024 * 1024)
+   above. Derived blocks can refer only to its original prefix. Its budget
+   is twice the other, so that one key cannot be all that it has room for. */
+#define RWS_EXTENDED_KEYS 64
+#define RWS_EXTENDED_BUDGET (512u << 20)
 #define RWS_PREDICTION_MAX_ROWS 524288
 
 /* Row maps refer to whole columns. A numeric literal enters if it has
@@ -898,6 +902,11 @@ enum {
    oldest first, so they never push a row map's source out of the other. */
 #define RWS_MAPPED_KEYS 32
 #define RWS_MAPPED_BUDGET (24u * 1024 * 1024)
+
+/* A derived block names a key of either history by one number. These
+   columns have the RWS_MAPPED_KEYS numbers from this one on. The derived
+   keys have those before it, and go on after them. */
+#define RWS_MAPPED_FIRST 17
 
 /* The character vectors that a row map can select from: every one of
    RWS_KEY_MIN_ROWS to RWS_STRING_KEY_ROWS elements that is not a reference

@@ -419,16 +419,17 @@ test_that("a source has to be whole and in the history", {
   p <- reference_product(x, rotation)
   filler <- function(count) lapply(seq_len(count), function(i) rep(i, 1024L))
 
-  # The history of row maps holds 32 literals of 1,024 elements or more.
-  for (count in c(31L, 32L)) {
-    v <- c(list(x), filler(count), list(rotation, p))
+  # The history holds 64 literals of 1,024 elements or more. The rotation
+  # is shorter, and is found among the elements of a short list.
+  for (count in c(63L, 64L)) {
+    v <- c(list(x), filler(count), list(list(rotation, p)))
     bytes <- rws_serialize(v, "compact")
-    expect_identical(has_product(bytes), count == 31L)
+    expect_identical(has_product(bytes), count == 63L)
     expect_true(same_bits(rws_unserialize(bytes), v))
   }
 
-  # A key keeps all of a literal of up to 64 MiB, and a source over the
-  # 24 MiB that it counts needs bit 31 too.
+  # A key keeps all of a literal of up to 256 MiB, and a source over 24 MiB
+  # needs bit 31 too.
   for (rows in c(2047L, 2049L)) {
     large <- matrix(0, rows, 1536L)
     large[, 1:2] <- rnorm(2L * rows)
