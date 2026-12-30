@@ -435,9 +435,12 @@ test_that("float32 stride blocks are rejected when their stride or feature is in
   # Without bit 20 the method is unknown.
   bad <- set_features(after, "float32_strides", value = FALSE)
   expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
-  bad <- after
-  bad[at] <- as.raw(3L)
-  expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  # Nor is a method past the last, with every float32 bit set.
+  for (method in c(4L, 255L)) {
+    bad <- set_features(after, "float32_lattice")
+    bad[at] <- as.raw(method)
+    expect_error(rws_unserialize(redigest(bad)), "invalid float32 block")
+  }
 })
 
 test_that("float32 stride blocks decode known codes", {
