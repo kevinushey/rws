@@ -637,6 +637,74 @@ test_that("compact tries more frames when separate planes save little", {
   expect_identical(trials(steady, rep(words[1], 25)), c(1, 0))
 })
 
+test_that("compact leaves out an unshuffled frame that a sample rules out", {
+  scope_compression_test()
+  set.seed(784)
+  check <- function(x, trials) {
+    counts <- compact_trials(x)
+    expect_identical(unname(counts[c("plain_trials", "plain_skipped")]), trials)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    blocks <- written_blocks(bytes)
+    blocks[blocks$size == length(writeBin(x, raw())), ]
+  }
+
+  # Small numbers in no order are packed, and take far more unshuffled.
+  # Trials are counted for doubles, and those left out for integers too.
+  x <- sample.int(1000L, block_length(1L), TRUE)
+  expect_identical(check(x, c(0, 1))$filter, "pack")
+  expect_identical(check(as.double(x[seq_len(block_length(1))]), c(0, 1))$filter, "pack")
+
+  # Up to 64 KiB there is no sample.
+  check(x[1:16384], c(0, 0))
+  check(x[1:16385], c(0, 1))
+  check(as.double(x[1:8192]), c(1, 0))
+  check(as.double(x[1:8193]), c(0, 1))
+
+  # Nor is there one of a block that comes to less than a 32nd of its
+  # size, as the shuffled bytes of evenly spaced numbers do.
+  check(1 + seq_len(block_length(1)) / 2^20, c(1, 0))
+})
+
+test_that("compact keeps an unshuffled frame of sequences that repeat without runs", {
+  scope_compression_test()
+  set.seed(784)
+
+  # 'count' numbers of up to 'highest' in sequences of 'length', each one
+  # of 'distinct'. A plane has just a byte of each number, and so too
+  # little of a sequence to match.
+  sequences <- function(count, length, distinct, highest = .Machine$integer.max) {
+    pool <- matrix(sample.int(highest, length * distinct, TRUE), nrow = length)
+    as.vector(pool[, sample.int(distinct, ceiling(count / length), TRUE)])[seq_len(count)]
+  }
+  check <- function(x) {
+    expect_identical(compact_trials(x)[["plain_skipped"]], 0)
+    bytes <- rws_serialize(x, "compact")
+    blocks <- written_blocks(bytes)
+    block <- blocks[blocks$size == 2^18, ]
+    expect_identical(block$filter, "none")
+    expect_true(block$compressed)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+
+  # The sample has several of each sequence.
+  n <- block_length(1L)
+  x <- sequences(n, 3L, 500L)
+  expect_false(anyNA(match(x[1:3], x[-(1:3)])))
+  check(x)
+
+  # It has about one of each, where the block has nine.
+  check(sequences(n, 7L, 1000L))
+
+  # A number can be in several sequences.
+  check(sequences(n, 7L, 1000L, 5000L))
+
+  # The same in doubles, whose sample has more than one, and in sequences
+  # of a length that divides the size of the block.
+  check(sequences(block_length(1), 7L, 500L) * pi)
+  check(sequences(block_length(1), 16L, 300L) * pi)
+})
+
 test_that("plain compression of repeated doubles is tried again when the values change", {
   set.seed(129)
   n <- block_length(1)

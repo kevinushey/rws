@@ -362,6 +362,7 @@ typedef struct rws_diagnostics {
   unsigned mask;
   size_t start;
   size_t plain_trials;
+  size_t plain_skipped; /* see sample_loses() */
   size_t whole_trials;
   size_t text_trials;
   size_t prefix_trials;

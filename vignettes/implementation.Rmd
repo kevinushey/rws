@@ -803,8 +803,19 @@ trial without shuffling, even for values that pack.
 The writer also checks whether to compress all eight shuffled planes
 together. It tries a single frame if the separate frames total
 less than 8 KiB, save at most one plane's worth of bytes, or have matching
-runs at sampled positions. These checks can miss savings between samples.
-Integers and shorter double blocks still get both trials.
+runs at sampled positions. Integers and shorter double blocks always
+get this trial.
+
+A block of integers or doubles over 64 KiB is compressed without
+shuffling only if a sample of it doesn't rule that out. The writer
+compresses 8 KiB from the middle of each quarter, and leaves the trial out
+if that comes to over a fifth more, for its size, than the best encoding
+so far. A sample can miss sequences that repeat over longer distances, so
+the writer also looks up 1,024 pairs of neighbours from all over the
+block. If over a third of those that come back have the same element
+after them, it tries the block all the same. It always tries blocks with
+runs and those that already take less than a 32nd of their size. All
+these checks can miss savings between samples.
 
 Balanced mode samples long numeric columns for patterns such as a
 common stride, small changes between neighbours or a value predictable
