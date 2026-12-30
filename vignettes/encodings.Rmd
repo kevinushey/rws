@@ -74,7 +74,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | Ordered doubles | — | opt-in | yes | `RWS_ORDERED` | 23 |
 | Float32 values | — | yes | yes | `RWS_FLOAT32` | 19 |
 | Float32 strides | — | sampled | sampled | `RWS_FLOAT32_STRIDES` | 19, 20 |
-| Float32 decimals | — | yes | yes | `RWS_FLOAT32_LATTICE` | 19, 62 |
+| Float32 decimals | — | yes | yes | `RWS_FLOAT32_LATTICE` | 19, 63 |
 | Grid of products and ratios | — | yes | yes | `RWS_GRID` | 15 |
 | Per-element scales | — | opt-in | yes | `RWS_SCALES` | 21 |
 | Palette | — | opt-in | yes | `RWS_PALETTE` | 17 |
@@ -332,6 +332,7 @@ one stride back, along a later dimension, take fewer bits, and store
 those if so. With time or latitude first, NCEP's temperatures came out
 another 13% to 15% smaller and CPC's 3%. With longitude first, sizes
 stayed within 0.03%.
+
 **Float32 decimals** are float32 blocks whose values are the floats
 nearest decimals, such as temperatures kept to a tenth of a degree. The
 block stores the whole numbers, 2831 for 283.1, whose neighbours differ
