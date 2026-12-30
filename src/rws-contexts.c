@@ -1227,6 +1227,21 @@ static void note_first(rws_contexts* h, size_t number, size_t row)
   h->firsts[number] = (uint32_t) row;
 }
 
+/* The bits of element 'row' of 'width' bytes, which are 4 or 8. A copy of
+   'width' bytes, a length that the compiler does not know, took two thirds
+   of the time that number_values() did (#786). */
+static ALWAYS_INLINE uint64_t element_bits(const uint8_t* data, unsigned width, size_t row)
+{
+  if (width == 4) {
+    uint32_t bits;
+    memcpy(&bits, data + row * 4, 4);
+    return bits;
+  }
+  uint64_t bits;
+  memcpy(&bits, data + row * 8, 8);
+  return bits;
+}
+
 /*
  * Number the 'n' elements of 'width' bytes by first use, into h->symbols,
  * with the row of each number's first use in h->firsts. Doubles are told
@@ -1247,10 +1262,8 @@ static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data,
     if (i % LOOK_ROWS == 0 && i != 0 && w != NULL)
       rws_writer_poll(w);
 
-    uint64_t bits = 0;
-    memcpy(&bits, data + i * width, width);
     bool inserted = false;
-    uint32_t* number = find(seen, bits, true, &inserted);
+    uint32_t* number = find(seen, element_bits(data, width, i), true, &inserted);
     if (inserted) {
       note_first(h, distinct, i);
       if (distinct == limit)

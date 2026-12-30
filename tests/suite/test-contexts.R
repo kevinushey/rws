@@ -76,6 +76,26 @@ test_that("only columns of a table of enough rows are coded", {
   expect_identical(coded_columns(many), 0)
 })
 
+test_that("the values of a column are told apart by all of their bits", {
+  scope_envvars(compression_switches)
+  # Each has a neighbour that differs from it in the sign, the payload of
+  # a NaN, or one half of its bits. The first has no bits set.
+  other_nan <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
+  doubles <- c(0, fixture_negative_zero, NA_real_, fixture_nan, other_nan, 5e-324, 1, 1 + 2^-52, 1 + 2^-20, -1)
+  integers <- c(0L, NA_integer_, 1L, 65537L, 65536L, 16777216L, -1L, .Machine$integer.max, 256L, 2L)
+
+  # Each value for three rows, and then runs of one row to seven. All but
+  # a fifth of the rows follow from the column before.
+  n <- 6000L
+  key <- rep(c(1:10, fixture_keys(n) %% 10L + 1L), c(rep(3L, 10L), seq_len(n) %% 7L + 1L))
+  drawn <- ifelse(seq_along(key) %% 5L == 0L, fixture_keys(length(key)) %% 10L + 1L, key)
+  for (values in list(doubles, integers)) {
+    x <- data.frame(key = key, value = values[drawn])
+    expect_identical(coded_columns(x), 1)
+    expect_true(same_bits(rws_unserialize(rws_serialize(x, "compact")), x))
+  }
+})
+
 test_that("a column keeps its first uses when its values outgrow the small table", {
   scope_compression_test("RWS_CONTEXTS")
   set.seed(742)
