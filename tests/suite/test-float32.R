@@ -656,6 +656,16 @@ test_that("floats nearest to decimals are written as whole numbers", {
   expect_identical(stats[["float32_blocks"]], 3)
   expect_identical(stats[["float32_bytes"]], as.double(sum(blocks$written[blocks$filter == "float32"])))
 
+  # A double that is not a float takes the reserved code, whatever it is,
+  # and the element after it is predicted from the one before it.
+  y <- x
+  y[c(1, 5, 40000, 40001)] <- 0.1
+  bytes <- rws_serialize(y, "balanced")
+  expect_identical(lengths(float32_lattices(bytes)), rep(4L, 3L))
+  expect_identical(rws_unserialize(bytes), y)
+  y[c(1, 5, 40000, 40001)] <- x[c(2, 6, 39999, 39999)]
+  expect_lt(length(bytes), length(rws_serialize(y, "balanced")) + 64L)
+
   # Each number of places that a float of this size can tell apart, with
   # negative values, zero and powers of two among them.
   k <- cumsum(sample(-8:8, 40000L, TRUE))
@@ -835,6 +845,22 @@ test_that("lattice blocks decode known codes", {
     expect_true(identical(read, expected, num.eq = FALSE, single.NA = FALSE))
   }
 
+  # A quotient halfway between two floats rounds to the even one, 1.5,
+  # in a group of elements and after one. The product with the rounded
+  # reciprocal of 10^5 is above halfway.
+  runs <- rbind(c(161, -100000 * 2^-24))
+  read <- read_lattice(header, places = 5L, strides = integer(), runs = runs, n = 161L, differences = c(150000, rep(0, 160)))
+  expect_identical(read, rep(1.5, 161L))
+
+  # A special double other than NA, which repeats the number before it
+  # for the element a stride on.
+  differences <- c(250, sample(-3:3, 127L, TRUE))
+  differences[c(2, 3, 60, 128)] <- NA
+  expected <- as_float32(lattice_numbers(differences, c(1L, 4L)) / 10)
+  expected[is.na(differences)] <- 0.1
+  read <- read_lattice(header, runs = rbind(c(128, 0)), differences = differences, special = 0.1)
+  expect_identical(read, expected)
+
   # The floats nearest zero that the limits on an offset allow, and zero
   # itself, which is positive whichever side the offset is on.
   k <- c(0, 1, -1, rep(0, 125))
@@ -849,6 +875,20 @@ test_that("lattice blocks decode known codes", {
   differences <- c(2^31 - 1, 1, rep(0, 126))
   read <- read_lattice(header, strides = integer(), runs = rbind(c(128, 0)), differences = differences)
   expect_identical(read, as_float32(c(2^31 - 1, rep(-2^31, 127L)) / 10))
+})
+
+test_that("a subnormal offset is rejected where subnormals are flushed to zero", {
+  skip_if_not(packs_decimals())
+  header <- file_header(rws_serialize(1L, TRUE))
+  header <- set_features(header, "float32", "float32_lattice")
+  streams <- lapply(c(2^-1074, -2^-1023, 0), function(offset) {
+    float32_stream(header, lattice_payload(c(250, rep(0, 127)), 1L, c(1L, 4L), rbind(c(128, offset))), 128L)
+  })
+
+  scope_flushed_subnormals()
+  expect_error(rws_unserialize(streams[[1]]), "invalid float32 lattice")
+  expect_error(rws_unserialize(streams[[2]]), "invalid float32 lattice")
+  expect_identical(rws_unserialize(streams[[3]]), rep(25, 128L))
 })
 
 test_that("lattice blocks are rejected when their header, runs or feature is invalid", {
@@ -872,7 +912,7 @@ test_that("lattice blocks are rejected when their header, runs or feature is inv
   expect_error(read_lattice(header, runs = rbind(c(128, 0))), NA)
   for (lengths in list(127, 129, c(100, 27), c(100, 29), c(0, 128), c(128, 0), c(2^31 - 1, 2^31 - 1)))
     expect_error(read_lattice(header, runs = cbind(lengths, 0)), "invalid float32 lattice")
-  for (offset in c(NaN, NA, Inf, -Inf, 1 + 2^-52, -2, 2^-33, -2^-33, 2^-1074))
+  for (offset in c(NaN, NA, Inf, -Inf, 1 + 2^-52, -2, 2^-33, -2^-33, 2^-1074, -2^-1023, 2^-32 - 2^-85))
     expect_error(read_lattice(header, runs = rbind(c(128, offset))), "invalid float32 lattice")
   expect_error(read_lattice(header, runs = matrix(0, 0L, 2L)), "invalid float32 lattice")
 

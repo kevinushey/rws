@@ -422,7 +422,7 @@ test_that("compact enables every size optimization by default", {
   )
   expect_setequal(names(cases), compression_switches)
   if (!packs_decimals())
-    cases$RWS_SCALES <- NULL
+    cases[c("RWS_SCALES", "RWS_FLOAT32_LATTICE")] <- NULL
   if (!replays_qr() || !own_blas())
     cases$RWS_QR <- NULL
   if (!replays_qr())

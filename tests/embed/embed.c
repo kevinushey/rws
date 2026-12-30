@@ -1661,7 +1661,7 @@ static int rounding_fails(void)
 
   const char* const switches[] = {
     "RWS_GRID", "RWS_PATCHES", "RWS_SCALES", "RWS_DELTA", "RWS_LINEAR", "RWS_DERIVED",
-    "RWS_CONTEXTS", "RWS_CONTEXT_STEPS",
+    "RWS_CONTEXTS", "RWS_CONTEXT_STEPS", "RWS_FLOAT32", "RWS_FLOAT32_LATTICE",
   };
   for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
     set_switch(switches[i], NULL);

@@ -1634,6 +1634,14 @@ static void doubles_from_codes(
   }
 }
 
+static void lattice_values(
+  const uint8_t* restrict k,
+  size_t count,
+  double offset,
+  double scale,
+  uint8_t* restrict dest
+);
+
 /* Some compilers allow multiplication by a rounded reciprocal without
    defining __FAST_MATH__. For 3 / 10 this gives the next double above
    the correct one. Call the same loop as a reader, through a volatile
@@ -1659,6 +1667,26 @@ void rws_check_decimal_decoder(void)
   decode(codes, count, &packing, (uint8_t*) bits);
   for (size_t i = 0; i < count; i++) {
     if (bits[i] != UINT64_C(0x3fd3333333333333))
+      rws_init_error("rws: decimal decoding is inexact. Rebuild rws without fast-math or reciprocal math.");
+  }
+
+  /* The loop of a float32 lattice divides too. 150000 less an offset of
+     -100000 * 2^-24, over 10^5, is halfway from 1.5 to the next float
+     and rounds to 1.5; the product with the rounded reciprocal is above
+     halfway. */
+  uint32_t numbers[count];
+  for (size_t i = 0; i < count; i++)
+    numbers[i] = 150000;
+  void (*volatile widen)(
+    const uint8_t* restrict,
+    size_t,
+    double,
+    double,
+    uint8_t* restrict
+  ) = lattice_values;
+  widen((const uint8_t*) numbers, count, -100000 * 0x1p-24, 1e5, (uint8_t*) bits);
+  for (size_t i = 0; i < count; i++) {
+    if (bits[i] != UINT64_C(0x3ff8000000000000))
       rws_init_error("rws: decimal decoding is inexact. Rebuild rws without fast-math or reciprocal math.");
   }
 }
@@ -2612,6 +2640,17 @@ static inline bool decode_float32_group(
   return !exceptional;
 }
 
+/* Whether a run's offset is zero or from 2^-32 to 1 in size. Its bits
+   say so wherever it is read: a comparison takes a subnormal for zero
+   where those are flushed. */
+static inline bool lattice_offset_allowed(const uint8_t* at)
+{
+  uint64_t bits;
+  memcpy(&bits, at, 8);
+  uint64_t size = bits & (UINT64_MAX >> 1);
+  return size == 0 || (size >= UINT64_C(0x3df0000000000000) && size <= UINT64_C(0x3ff0000000000000));
+}
+
 /* The doubles of a run. Each float is zero or normal, so the processor
    widens it to what widen_float() gives, whether or not it flushes
    subnormals to zero, and a group of them at once. */
@@ -2749,9 +2788,7 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   for (unsigned j = 0; j < n_runs; j++) {
     runs[j].length = load32(at);
     memcpy(&runs[j].offset, at + 4, 8);
-    double size = runs[j].offset < 0 ? -runs[j].offset : runs[j].offset;
-    if (runs[j].length < 1 || runs[j].length > count - covered || !(size <= 1) ||
-        (size != 0 && size < 0x1p-32))
+    if (runs[j].length < 1 || runs[j].length > count - covered || !lattice_offset_allowed(at + 4))
       rws_corrupt("invalid float32 lattice");
     covered += runs[j].length;
     at += LATTICE_RUN_BYTES;
