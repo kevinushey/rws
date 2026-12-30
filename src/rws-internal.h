@@ -901,6 +901,7 @@ typedef struct rws_compression_policy {
   bool try_timestamps;
   bool try_dates;
   bool try_digits;
+  bool try_partitions;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -1327,6 +1328,7 @@ typedef struct rws_writer {
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
+  size_t partition_bytes; /* of the items kept for lists of row numbers; see RWS_PARTITION_BUDGET */
 
   SEXP wrappers;            /* by class, for this write, or NULL if there are none */
   SEXP wrapper_user;        /* what 'wrappers' was last collected from */

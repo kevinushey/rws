@@ -1703,9 +1703,77 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
   return places;
 }
 
+/* A list of row numbers, after RWS_PARTITION_MARKER: see write_partition(). */
+static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE type)
+{
+  if (!(r->block_versions & RWS_VERSION_PARTITIONS) || type != VECSXP)
+    rws_corrupt("unexpected list of row numbers");
+  uint8_t flags = rws_get_u8(r);
+  if (flags & ~(RWS_PARTITION_IDS | RWS_PARTITION_GROWABLE))
+    rws_corrupt("invalid list of row numbers");
+  uint64_t length = rws_get_varint(r);
+  if (rws_get_u8(r) != RWS_INT)
+    rws_corrupt("invalid groups of rows");
+
+  /* The item has what its own length asks of the input, and the elements
+     together are as long: no more of them than rows, or the empty ones
+     would take memory that nothing in the input stands for. */
+  SEXP groups = PROTECT(read_atomic(r, RWS_INT, INTSXP, sizeof(int)));
+  size_t rows = (size_t) XLENGTH(groups);
+  if (rows > INT_MAX || length > rows)
+    rws_corrupt("invalid length of a list of row numbers");
+  R_xlen_t n = (R_xlen_t) length;
+  const int* group = DATAPTR_RO(groups);
+
+  SEXP counts = PROTECT(Rf_allocVector(INTSXP, n));
+  int* count = INTEGER(counts);
+  if (n != 0)
+    memset(count, 0, (size_t) n * sizeof(int));
+  for (size_t i = 0; i < rows; i++) {
+    if (group[i] < 1 || group[i] > n)
+      rws_corrupt("invalid group of a row");
+    count[group[i] - 1]++;
+  }
+
+  SEXP x = Rf_allocVector(VECSXP, n);
+  keep(r, x);
+  R_xlen_t id = begin(r, x, tag);
+
+  /* where the next row number of each group goes */
+  SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(int*)));
+  int** next = (int**) RAW(places);
+  bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP element = Rf_allocVector(INTSXP, count[i]);
+    SET_VECTOR_ELT(x, i, element);
+    if (flags & RWS_PARTITION_IDS)
+      begin(r, element, RWS_INT | RWS_FLAG_SHARED);
+    if (growable)
+      rws_set_growable(element);
+    next[i] = INTEGER(element);
+  }
+
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    for (size_t i = start; i < end; i++)
+      *next[group[i] - 1]++ = (int) (i + 1);
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+  UNPROTECT(3);
+
+  size_t reach = r->reach.n_pending;
+  finish(r, x, tag, id);
+  settle_reach(r, id, reach);
+  release(r, 1);
+  return x;
+}
+
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   uint64_t length = rws_get_varint(r);
+  if (length == RWS_PARTITION_MARKER)
+    return read_partition(r, tag, type);
   rws_column_order order = { 0 };
   SEXP places = R_NilValue;
   if (length == RWS_COLUMN_ORDER_MARKER) {
