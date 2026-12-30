@@ -1,6 +1,6 @@
 ---
 title: "rws workspace serialization benchmark"
-date: "2026-12-26"
+date: "2026-12-30"
 ---
 
 <!-- Written by tools/benchmark-article.R from tools/benchmark.Rmd. Edit that instead. -->
@@ -460,14 +460,14 @@ results |>
 
 |Method                          |File             | File size| Save (s)| Load (s)| Peak memory, save| Peak memory, load|
 |:-------------------------------|:----------------|---------:|--------:|--------:|-----------------:|-----------------:|
-|save()                          |workspace.RData  |    100 MB|     9.44|     1.36|              9 MB|            371 MB|
-|saveRDS()                       |workspace.rds    |    100 MB|     9.51|     1.30|              9 MB|            370 MB|
-|saveRDS(compress = FALSE)       |uncompressed.rds |    410 MB|     1.03|     1.09|              9 MB|            371 MB|
-|qs_save()                       |workspace.qs2    |     95 MB|     0.85|     0.52|             13 MB|            374 MB|
-|qs_save(nthreads = 4)           |threads.qs2      |     95 MB|     0.30|     0.35|            113 MB|            735 MB|
-|rws_save(compress = "fast")     |fast.rws         |     65 MB|     0.15|     0.07|             43 MB|            194 MB|
-|rws_save(compress = "balanced") |balanced.rws     |      4 MB|     0.23|     0.05|            158 MB|            199 MB|
-|rws_save(compress = "compact")  |compact.rws      |      2 MB|     0.72|     0.15|            260 MB|            259 MB|
+|save()                          |workspace.RData  |    100 MB|     9.10|     1.29|              9 MB|            371 MB|
+|saveRDS()                       |workspace.rds    |    100 MB|     9.27|     1.30|              9 MB|            371 MB|
+|saveRDS(compress = FALSE)       |uncompressed.rds |    410 MB|     1.00|     1.08|              9 MB|            371 MB|
+|qs_save()                       |workspace.qs2    |     95 MB|     0.84|     0.51|             13 MB|            374 MB|
+|qs_save(nthreads = 4)           |threads.qs2      |     95 MB|     0.28|     0.33|            113 MB|            740 MB|
+|rws_save(compress = "fast")     |fast.rws         |     65 MB|     0.14|     0.07|             17 MB|            194 MB|
+|rws_save(compress = "balanced") |balanced.rws     |      4 MB|     0.20|     0.05|             44 MB|            196 MB|
+|rws_save(compress = "compact")  |compact.rws      |      2 MB|     0.53|     0.14|             82 MB|            213 MB|
 
 ## Which references survive a round trip?
 
@@ -719,7 +719,7 @@ by_workspace("size", scales::label_bytes())
 |flight_models     |  80 MB|     80 MB|                    340 MB|     63 MB|                 63 MB|                       60 MB|                            7 MB|                           5 MB|
 |flight_tables     |  14 MB|     14 MB|                    129 MB|     14 MB|                 14 MB|                       11 MB|                            4 MB|                           2 MB|
 |diamonds          |  13 MB|     13 MB|                     64 MB|     11 MB|                 11 MB|                       11 MB|                            9 MB|                           7 MB|
-|air_temperature   |  29 MB|     29 MB|                     67 MB|     29 MB|                 29 MB|                       30 MB|                            5 MB|                           5 MB|
+|air_temperature   |  29 MB|     29 MB|                     67 MB|     29 MB|                 29 MB|                       30 MB|                            3 MB|                           3 MB|
 |shakespeare       |  10 MB|     10 MB|                     39 MB|     10 MB|                 10 MB|                        9 MB|                            9 MB|                           7 MB|
 |portfolio         |  31 MB|     31 MB|                     33 MB|     29 MB|                 29 MB|                       29 MB|                           29 MB|                          29 MB|
 |rna_seq           |  41 MB|     41 MB|                    109 MB|     37 MB|                 37 MB|                       22 MB|                           18 MB|                          17 MB|
@@ -737,13 +737,13 @@ by_workspace("size", scales::label_bytes())
 |email_network     |   3 MB|      3 MB|                     14 MB|      2 MB|                  2 MB|                        1 MB|                            1 MB|                           1 MB|
 |growth_panel      |   4 MB|      4 MB|                      9 MB|      4 MB|                  4 MB|                        3 MB|                            2 MB|                           2 MB|
 |baseball          |   9 MB|      9 MB|                     33 MB|      8 MB|                  8 MB|                        7 MB|                            3 MB|                           2 MB|
-|digits            |  15 MB|     15 MB|                    161 MB|     13 MB|                 13 MB|                       10 MB|                           10 MB|                           6 MB|
+|digits            |  15 MB|     15 MB|                    161 MB|     13 MB|                 13 MB|                       10 MB|                           10 MB|                           3 MB|
 |census_income     |  17 MB|     17 MB|                     45 MB|     16 MB|                 16 MB|                       12 MB|                            2 MB|                           2 MB|
 |github_events     |   7 MB|      7 MB|                     52 MB|      6 MB|                  6 MB|                        4 MB|                            4 MB|                           3 MB|
 |hospital_events   |   2 MB|      2 MB|                    153 MB|      1 MB|                  1 MB|                        1 MB|                          553 kB|                         191 kB|
 |exchange_rates    | 702 kB|    702 kB|                      1 MB|    562 kB|                562 kB|                      529 kB|                          307 kB|                         254 kB|
 |transit_ridership | 849 kB|    849 kB|                      4 MB|    851 kB|                851 kB|                      493 kB|                          472 kB|                         325 kB|
-|livestock         | 252 kB|    252 kB|                      2 MB|    156 kB|                156 kB|                      161 kB|                          161 kB|                         133 kB|
+|livestock         | 252 kB|    252 kB|                      2 MB|    156 kB|                156 kB|                      161 kB|                           89 kB|                          61 kB|
 
 ## Save time (s)
 
@@ -756,35 +756,35 @@ by_workspace("save", \(x) sprintf("%.2f", x))
 
 |Workspace         | save()| saveRDS()| saveRDS(compress = FALSE)| qs_save()| qs_save(nthreads = 4)| rws_save(compress = "fast")| rws_save(compress = "balanced")| rws_save(compress = "compact")|
 |:-----------------|------:|---------:|-------------------------:|---------:|---------------------:|---------------------------:|-------------------------------:|------------------------------:|
-|flights           |   9.44|      9.51|                      1.03|      0.85|                  0.30|                        0.15|                            0.23|                           0.72|
-|flight_models     |   7.25|      7.24|                      0.67|      0.74|                  0.20|                        0.22|                            0.31|                           0.88|
-|flight_tables     |   2.31|      2.30|                      0.31|      0.21|                  0.07|                        0.07|                            0.08|                           0.58|
-|diamonds          |   2.02|      2.02|                      0.05|      0.13|                  0.04|                        0.13|                            0.22|                           0.54|
-|air_temperature   |   3.09|      3.08|                      0.04|      0.21|                  0.06|                        0.13|                            0.16|                           0.32|
-|shakespeare       |   1.07|      1.05|                      0.24|      0.19|                  0.08|                        0.06|                            0.06|                           0.26|
-|portfolio         |   0.81|      0.80|                      0.03|      0.02|                  0.01|                        0.02|                            0.02|                           0.04|
-|rna_seq           |   2.69|      2.70|                      0.32|      0.32|                  0.09|                        0.11|                            0.15|                           0.31|
-|microarray        |   1.27|      1.28|                      0.05|      0.04|                  0.01|                        0.01|                            0.01|                           0.03|
-|single_cell       |   2.56|      2.56|                      0.10|      0.19|                  0.05|                        0.14|                            0.16|                           0.90|
-|health_survey     |   0.86|      0.86|                      0.03|      0.07|                  0.02|                        0.07|                            0.13|                           0.77|
-|storm_tracks      |   0.13|      0.13|                      0.05|      0.02|                  0.01|                        0.01|                            0.01|                           0.03|
-|stock_returns     |   2.31|      2.32|                      0.05|      0.15|                  0.04|                        0.04|                            0.13|                           0.33|
-|electricity       |   0.28|      0.28|                      0.01|      0.03|                  0.01|                        0.02|                            0.04|                           0.08|
-|clinical_trial    |   1.39|      1.39|                      0.88|      0.31|                  0.23|                        0.07|                            0.09|                           0.55|
-|health_records    |   0.84|      0.83|                      0.30|      0.13|                  0.07|                        0.03|                            0.04|                           0.25|
-|bike_trips        |   0.59|      0.58|                      0.10|      0.07|                  0.03|                        0.03|                            0.04|                           0.11|
-|commutes          |   0.67|      0.67|                      0.19|      0.08|                  0.04|                        0.02|                            0.03|                           0.27|
-|covid             |   0.63|      0.61|                      0.13|      0.06|                  0.03|                        0.02|                            0.05|                           0.25|
-|email_network     |   0.36|      0.34|                      0.03|      0.02|                  0.01|                        0.01|                            0.02|                           0.11|
-|growth_panel      |   0.39|      0.39|                      0.01|      0.02|                  0.01|                        0.01|                            0.03|                           0.14|
-|baseball          |   1.01|      1.01|                      0.08|      0.08|                  0.02|                        0.04|                            0.07|                           0.48|
-|digits            |   1.73|      1.73|                      0.11|      0.14|                  0.04|                        0.12|                            0.13|                           0.33|
-|census_income     |   1.13|      1.12|                      0.05|      0.06|                  0.02|                        0.04|                            0.25|                           0.37|
-|github_events     |   0.70|      0.69|                      0.26|      0.14|                  0.07|                        0.06|                            0.06|                           0.16|
-|hospital_events   |   0.75|      0.75|                      0.38|      0.13|                  0.09|                        0.03|                            0.05|                           0.29|
-|exchange_rates    |   0.05|      0.05|                      0.00|      0.00|                  0.00|                        0.00|                            0.01|                           0.02|
-|transit_ridership |   0.11|      0.11|                      0.00|      0.01|                  0.00|                        0.01|                            0.01|                           0.06|
-|livestock         |   0.04|      0.04|                      0.00|      0.00|                  0.00|                        0.00|                            0.00|                           0.01|
+|flights           |   9.10|      9.27|                      1.00|      0.84|                  0.28|                        0.14|                            0.20|                           0.53|
+|flight_models     |   6.94|      6.91|                      0.66|      0.72|                  0.20|                        0.21|                            0.28|                           0.68|
+|flight_tables     |   2.21|      2.21|                      0.28|      0.20|                  0.07|                        0.07|                            0.09|                           0.46|
+|diamonds          |   1.81|      1.81|                      0.04|      0.12|                  0.04|                        0.12|                            0.20|                           0.48|
+|air_temperature   |   2.74|      2.74|                      0.04|      0.20|                  0.06|                        0.12|                            0.16|                           0.20|
+|shakespeare       |   0.93|      0.93|                      0.22|      0.17|                  0.07|                        0.05|                            0.05|                           0.21|
+|portfolio         |   0.76|      0.75|                      0.03|      0.02|                  0.01|                        0.02|                            0.02|                           0.04|
+|rna_seq           |   2.50|      2.50|                      0.29|      0.29|                  0.09|                        0.09|                            0.13|                           0.26|
+|microarray        |   1.21|      1.21|                      0.05|      0.04|                  0.01|                        0.01|                            0.01|                           0.02|
+|single_cell       |   2.32|      2.32|                      0.10|      0.18|                  0.05|                        0.13|                            0.16|                           0.58|
+|health_survey     |   0.78|      0.78|                      0.03|      0.06|                  0.02|                        0.06|                            0.12|                           0.72|
+|storm_tracks      |   0.12|      0.12|                      0.04|      0.02|                  0.01|                        0.01|                            0.01|                           0.03|
+|stock_returns     |   2.09|      2.07|                      0.05|      0.13|                  0.04|                        0.04|                            0.12|                           0.26|
+|electricity       |   0.26|      0.26|                      0.01|      0.03|                  0.01|                        0.02|                            0.04|                           0.07|
+|clinical_trial    |   1.36|      1.36|                      0.87|      0.30|                  0.23|                        0.06|                            0.09|                           0.48|
+|health_records    |   0.79|      0.80|                      0.28|      0.12|                  0.07|                        0.03|                            0.04|                           0.23|
+|bike_trips        |   0.55|      0.55|                      0.10|      0.07|                  0.03|                        0.03|                            0.03|                           0.09|
+|commutes          |   0.62|      0.62|                      0.18|      0.08|                  0.04|                        0.02|                            0.03|                           0.22|
+|covid             |   0.58|      0.58|                      0.13|      0.06|                  0.03|                        0.02|                            0.05|                           0.21|
+|email_network     |   0.32|      0.32|                      0.03|      0.02|                  0.01|                        0.01|                            0.02|                           0.10|
+|growth_panel      |   0.36|      0.36|                      0.01|      0.02|                  0.01|                        0.01|                            0.02|                           0.12|
+|baseball          |   0.91|      0.91|                      0.07|      0.07|                  0.02|                        0.03|                            0.07|                           0.39|
+|digits            |   1.59|      1.58|                      0.10|      0.13|                  0.04|                        0.11|                            0.12|                           0.30|
+|census_income     |   1.05|      1.05|                      0.05|      0.06|                  0.02|                        0.04|                            0.23|                           0.33|
+|github_events     |   0.65|      0.65|                      0.24|      0.13|                  0.07|                        0.05|                            0.05|                           0.12|
+|hospital_events   |   0.73|      0.72|                      0.38|      0.12|                  0.09|                        0.03|                            0.04|                           0.24|
+|exchange_rates    |   0.05|      0.05|                      0.00|      0.00|                  0.00|                        0.00|                            0.01|                           0.01|
+|transit_ridership |   0.10|      0.10|                      0.00|      0.01|                  0.00|                        0.00|                            0.01|                           0.05|
+|livestock         |   0.03|      0.03|                      0.00|      0.00|                  0.00|                        0.00|                            0.00|                           0.01|
 
 ## Load time (s)
 
@@ -797,32 +797,32 @@ by_workspace("load", \(x) sprintf("%.2f", x))
 
 |Workspace         | save()| saveRDS()| saveRDS(compress = FALSE)| qs_save()| qs_save(nthreads = 4)| rws_save(compress = "fast")| rws_save(compress = "balanced")| rws_save(compress = "compact")|
 |:-----------------|------:|---------:|-------------------------:|---------:|---------------------:|---------------------------:|-------------------------------:|------------------------------:|
-|flights           |   1.36|      1.30|                      1.09|      0.52|                  0.35|                        0.07|                            0.05|                           0.15|
-|flight_models     |   0.86|      0.86|                      0.66|      0.35|                  0.20|                        0.10|                            0.07|                           0.18|
-|flight_tables     |   0.32|      0.32|                      0.30|      0.12|                  0.08|                        0.03|                            0.02|                           0.14|
-|diamonds          |   0.07|      0.07|                      0.03|      0.04|                  0.01|                        0.04|                            0.03|                           0.04|
-|air_temperature   |   0.10|      0.10|                      0.03|      0.05|                  0.02|                        0.04|                            0.02|                           0.02|
-|shakespeare       |   0.45|      0.45|                      0.36|      0.20|                  0.16|                        0.09|                            0.09|                           0.11|
-|portfolio         |   0.07|      0.07|                      0.02|      0.01|                  0.01|                        0.01|                            0.01|                           0.01|
-|rna_seq           |   0.80|      0.81|                      0.65|      0.44|                  0.31|                        0.13|                            0.14|                           0.13|
-|microarray        |   0.15|      0.15|                      0.05|      0.03|                  0.01|                        0.01|                            0.01|                           0.01|
+|flights           |   1.29|      1.30|                      1.08|      0.51|                  0.33|                        0.07|                            0.05|                           0.14|
+|flight_models     |   0.84|      0.84|                      0.66|      0.34|                  0.20|                        0.09|                            0.05|                           0.15|
+|flight_tables     |   0.31|      0.31|                      0.29|      0.12|                  0.07|                        0.03|                            0.02|                           0.13|
+|diamonds          |   0.07|      0.07|                      0.03|      0.04|                  0.01|                        0.03|                            0.03|                           0.03|
+|air_temperature   |   0.10|      0.09|                      0.03|      0.05|                  0.02|                        0.03|                            0.02|                           0.02|
+|shakespeare       |   0.34|      0.34|                      0.27|      0.14|                  0.11|                        0.06|                            0.07|                           0.08|
+|portfolio         |   0.07|      0.07|                      0.01|      0.01|                  0.01|                        0.01|                            0.01|                           0.01|
+|rna_seq           |   0.61|      0.61|                      0.48|      0.33|                  0.26|                        0.11|                            0.11|                           0.11|
+|microarray        |   0.13|      0.14|                      0.04|      0.03|                  0.01|                        0.01|                            0.01|                           0.01|
 |single_cell       |   0.14|      0.14|                      0.07|      0.06|                  0.02|                        0.05|                            0.06|                           0.04|
-|health_survey     |   0.04|      0.04|                      0.02|      0.02|                  0.01|                        0.01|                            0.01|                           0.06|
-|storm_tracks      |   0.04|      0.05|                      0.04|      0.01|                  0.01|                        0.01|                            0.00|                           0.01|
-|stock_returns     |   0.10|      0.10|                      0.04|      0.04|                  0.02|                        0.01|                            0.02|                           0.02|
+|health_survey     |   0.04|      0.04|                      0.02|      0.02|                  0.01|                        0.01|                            0.01|                           0.05|
+|storm_tracks      |   0.04|      0.04|                      0.04|      0.01|                  0.01|                        0.00|                            0.00|                           0.01|
+|stock_returns     |   0.10|      0.10|                      0.04|      0.04|                  0.01|                        0.01|                            0.02|                           0.02|
 |electricity       |   0.02|      0.02|                      0.01|      0.01|                  0.00|                        0.01|                            0.00|                           0.01|
-|clinical_trial    |   0.88|      0.88|                      0.93|      0.29|                  0.27|                        0.05|                            0.04|                           0.09|
-|health_records    |   0.33|      0.33|                      0.30|      0.13|                  0.11|                        0.02|                            0.02|                           0.08|
-|bike_trips        |   0.15|      0.16|                      0.13|      0.07|                  0.06|                        0.02|                            0.02|                           0.03|
-|commutes          |   0.20|      0.20|                      0.19|      0.10|                  0.06|                        0.01|                            0.02|                           0.07|
-|covid             |   0.13|      0.13|                      0.12|      0.05|                  0.04|                        0.01|                            0.01|                           0.04|
-|email_network     |   0.04|      0.03|                      0.03|      0.01|                  0.01|                        0.01|                            0.01|                           0.01|
+|clinical_trial    |   0.86|      0.89|                      0.92|      0.29|                  0.26|                        0.04|                            0.04|                           0.09|
+|health_records    |   0.31|      0.31|                      0.28|      0.12|                  0.10|                        0.02|                            0.02|                           0.07|
+|bike_trips        |   0.13|      0.13|                      0.11|      0.05|                  0.04|                        0.02|                            0.01|                           0.02|
+|commutes          |   0.19|      0.20|                      0.20|      0.07|                  0.06|                        0.01|                            0.01|                           0.07|
+|covid             |   0.13|      0.13|                      0.12|      0.04|                  0.04|                        0.01|                            0.01|                           0.04|
+|email_network     |   0.03|      0.03|                      0.03|      0.01|                  0.01|                        0.00|                            0.00|                           0.01|
 |growth_panel      |   0.02|      0.02|                      0.01|      0.01|                  0.00|                        0.00|                            0.00|                           0.00|
-|baseball          |   0.13|      0.13|                      0.10|      0.05|                  0.04|                        0.02|                            0.02|                           0.09|
-|digits            |   0.13|      0.12|                      0.08|      0.05|                  0.02|                        0.04|                            0.04|                           0.04|
-|census_income     |   0.08|      0.08|                      0.04|      0.03|                  0.01|                        0.01|                            0.02|                           0.02|
-|github_events     |   0.36|      0.35|                      0.31|      0.16|                  0.14|                        0.06|                            0.06|                           0.07|
-|hospital_events   |   0.37|      0.37|                      0.38|      0.11|                  0.10|                        0.03|                            0.03|                           0.05|
+|baseball          |   0.10|      0.10|                      0.07|      0.04|                  0.02|                        0.02|                            0.01|                           0.08|
+|digits            |   0.12|      0.12|                      0.07|      0.05|                  0.02|                        0.03|                            0.03|                           0.05|
+|census_income     |   0.07|      0.07|                      0.04|      0.03|                  0.01|                        0.01|                            0.01|                           0.02|
+|github_events     |   0.31|      0.32|                      0.27|      0.13|                  0.11|                        0.05|                            0.05|                           0.05|
+|hospital_events   |   0.35|      0.36|                      0.36|      0.11|                  0.09|                        0.03|                            0.03|                           0.04|
 |exchange_rates    |   0.00|      0.00|                      0.00|      0.00|                  0.00|                        0.00|                            0.00|                           0.00|
 |transit_ridership |   0.00|      0.00|                      0.00|      0.00|                  0.00|                        0.00|                            0.00|                           0.00|
 |livestock         |   0.00|      0.00|                      0.00|      0.00|                  0.00|                        0.00|                            0.00|                           0.00|
@@ -838,35 +838,35 @@ by_workspace("save_memory", scales::label_bytes())
 
 |Workspace         | save()| saveRDS()| saveRDS(compress = FALSE)| qs_save()| qs_save(nthreads = 4)| rws_save(compress = "fast")| rws_save(compress = "balanced")| rws_save(compress = "compact")|
 |:-----------------|------:|---------:|-------------------------:|---------:|---------------------:|---------------------------:|-------------------------------:|------------------------------:|
-|flights           |   9 MB|      9 MB|                      9 MB|     13 MB|                113 MB|                       43 MB|                          158 MB|                         260 MB|
-|flight_models     |   1 MB|      1 MB|                    639 kB|      4 MB|                163 MB|                      101 MB|                          206 MB|                         322 MB|
-|flight_tables     | 197 kB|    197 kB|                       0 B|      5 MB|                 58 MB|                        3 MB|                           15 MB|                         103 MB|
-|diamonds          | 115 kB|    115 kB|                       0 B|      5 MB|                 74 MB|                       12 MB|                           23 MB|                          43 MB|
-|air_temperature   | 508 kB|    492 kB|                     33 kB|      4 MB|                102 MB|                        2 MB|                            2 MB|                           7 MB|
-|shakespeare       | 508 kB|    475 kB|                     33 kB|      3 MB|                 15 MB|                       25 MB|                           24 MB|                          52 MB|
-|portfolio         | 197 kB|    180 kB|                       0 B|      4 MB|                 56 MB|                        1 MB|                            1 MB|                           6 MB|
-|rna_seq           |   4 MB|      4 MB|                      4 MB|      6 MB|                 32 MB|                       69 MB|                           96 MB|                         137 MB|
-|microarray        | 164 kB|    147 kB|                       0 B|      4 MB|                 45 MB|                        2 MB|                             0 B|                          41 MB|
-|single_cell       |    0 B|       0 B|                       0 B|      4 MB|                131 MB|                       18 MB|                           64 MB|                          88 MB|
-|health_survey     | 229 kB|    213 kB|                       0 B|      4 MB|                 53 MB|                       23 MB|                           34 MB|                          38 MB|
-|storm_tracks      | 573 kB|    573 kB|                    115 kB|      3 MB|                  5 MB|                      459 kB|                            2 MB|                          11 MB|
-|stock_returns     | 492 kB|    475 kB|                     16 kB|      6 MB|                107 MB|                        2 MB|                            8 MB|                          38 MB|
-|electricity       | 147 kB|     66 kB|                       0 B|      2 MB|                 23 MB|                       22 MB|                           39 MB|                          60 MB|
-|clinical_trial    | 344 kB|    229 kB|                       0 B|      4 MB|                 14 MB|                        9 MB|                           11 MB|                          60 MB|
-|health_records    | 213 kB|    213 kB|                       0 B|      3 MB|                 17 MB|                        5 MB|                           15 MB|                          65 MB|
-|bike_trips        | 475 kB|    492 kB|                     33 kB|      3 MB|                 11 MB|                       19 MB|                           31 MB|                          60 MB|
-|commutes          | 197 kB|    197 kB|                       0 B|      4 MB|                 25 MB|                        3 MB|                           17 MB|                         105 MB|
-|covid             | 213 kB|    147 kB|                       0 B|      4 MB|                 22 MB|                        2 MB|                           14 MB|                         119 MB|
-|email_network     | 197 kB|    197 kB|                       0 B|      4 MB|                 21 MB|                        4 MB|                           13 MB|                          47 MB|
-|growth_panel      |  82 kB|     82 kB|                       0 B|      3 MB|                 18 MB|                       11 MB|                           14 MB|                          26 MB|
-|baseball          | 213 kB|    197 kB|                       0 B|      4 MB|                 28 MB|                       32 MB|                           66 MB|                         101 MB|
-|digits            | 229 kB|    197 kB|                       0 B|      4 MB|                142 MB|                        3 MB|                            4 MB|                          28 MB|
-|census_income     |  82 kB|     98 kB|                       0 B|      1 MB|                 46 MB|                       31 MB|                           50 MB|                          67 MB|
-|github_events     | 590 kB|    541 kB|                     98 kB|      3 MB|                 10 MB|                       14 MB|                           13 MB|                          35 MB|
-|hospital_events   | 213 kB|    197 kB|                       0 B|      5 MB|                 28 MB|                        8 MB|                           11 MB|                          66 MB|
-|exchange_rates    | 492 kB|    475 kB|                     33 kB|      3 MB|                  5 MB|                        2 MB|                            4 MB|                           4 MB|
-|transit_ridership | 229 kB|    213 kB|                       0 B|      3 MB|                 10 MB|                      737 kB|                            1 MB|                           7 MB|
-|livestock         | 115 kB|    115 kB|                       0 B|      3 MB|                  5 MB|                        2 MB|                            2 MB|                           9 MB|
+|flights           |   9 MB|      9 MB|                      9 MB|     13 MB|                113 MB|                       17 MB|                           44 MB|                          82 MB|
+|flight_models     |   1 MB|      1 MB|                    672 kB|      6 MB|                148 MB|                        5 MB|                           53 MB|                         110 MB|
+|flight_tables     | 279 kB|    262 kB|                       0 B|      4 MB|                 51 MB|                        3 MB|                           15 MB|                          57 MB|
+|diamonds          | 115 kB|     98 kB|                       0 B|      4 MB|                 76 MB|                        2 MB|                           13 MB|                          18 MB|
+|air_temperature   | 524 kB|    492 kB|                     49 kB|      4 MB|                100 MB|                        1 MB|                            2 MB|                           2 MB|
+|shakespeare       | 508 kB|    492 kB|                     33 kB|      2 MB|                 13 MB|                       24 MB|                           24 MB|                          49 MB|
+|portfolio         | 229 kB|    180 kB|                       0 B|      4 MB|                 55 MB|                      590 kB|                          639 kB|                           1 MB|
+|rna_seq           |   4 MB|      4 MB|                      4 MB|      6 MB|                 29 MB|                       55 MB|                           60 MB|                          67 MB|
+|microarray        | 147 kB|    164 kB|                       0 B|      1 MB|                 33 MB|                       16 kB|                          311 kB|                          23 MB|
+|single_cell       |    0 B|       0 B|                       0 B|    786 kB|                143 MB|                         0 B|                            1 MB|                          26 MB|
+|health_survey     | 246 kB|    197 kB|                       0 B|      4 MB|                 54 MB|                      524 kB|                            4 MB|                          13 MB|
+|storm_tracks      | 573 kB|    541 kB|                     98 kB|      2 MB|                  6 MB|                      410 kB|                            2 MB|                          10 MB|
+|stock_returns     | 492 kB|    459 kB|                     16 kB|      5 MB|                106 MB|                        2 MB|                            9 MB|                           9 MB|
+|electricity       |  82 kB|     66 kB|                       0 B|      4 MB|                 25 MB|                        2 MB|                           15 MB|                          30 MB|
+|clinical_trial    | 344 kB|    344 kB|                       0 B|      3 MB|                 16 MB|                        8 MB|                           12 MB|                          51 MB|
+|health_records    | 229 kB|    197 kB|                       0 B|      3 MB|                 15 MB|                        5 MB|                           15 MB|                          47 MB|
+|bike_trips        | 508 kB|    475 kB|                     49 kB|      3 MB|                 12 MB|                       14 MB|                           16 MB|                          38 MB|
+|commutes          | 180 kB|    197 kB|                       0 B|      2 MB|                 23 MB|                        3 MB|                           17 MB|                          58 MB|
+|covid             | 164 kB|    180 kB|                       0 B|      4 MB|                 23 MB|                        2 MB|                           14 MB|                          66 MB|
+|email_network     | 213 kB|    180 kB|                       0 B|      4 MB|                 21 MB|                        4 MB|                           13 MB|                          44 MB|
+|growth_panel      |  82 kB|     82 kB|                       0 B|      4 MB|                 18 MB|                      754 kB|                            1 MB|                           9 MB|
+|baseball          | 213 kB|    197 kB|                       0 B|      4 MB|                 28 MB|                        8 MB|                           31 MB|                          60 MB|
+|digits            | 213 kB|    197 kB|                       0 B|      4 MB|                157 MB|                        3 MB|                            3 MB|                           4 MB|
+|census_income     |  82 kB|     82 kB|                       0 B|      4 MB|                 54 MB|                        1 MB|                           24 MB|                          25 MB|
+|github_events     | 590 kB|    557 kB|                     98 kB|      3 MB|                 10 MB|                       13 MB|                           14 MB|                          37 MB|
+|hospital_events   | 213 kB|    213 kB|                       0 B|      3 MB|                 25 MB|                        8 MB|                           12 MB|                          44 MB|
+|exchange_rates    | 475 kB|    475 kB|                     33 kB|      3 MB|                  5 MB|                        2 MB|                            4 MB|                           5 MB|
+|transit_ridership | 246 kB|    197 kB|                       0 B|      3 MB|                 10 MB|                      721 kB|                            1 MB|                           7 MB|
+|livestock         |  66 kB|     49 kB|                       0 B|      3 MB|                  5 MB|                        1 MB|                            3 MB|                          10 MB|
 
 ## Peak memory while loading
 
@@ -879,35 +879,35 @@ by_workspace("load_memory", scales::label_bytes())
 
 |Workspace         | save()| saveRDS()| saveRDS(compress = FALSE)| qs_save()| qs_save(nthreads = 4)| rws_save(compress = "fast")| rws_save(compress = "balanced")| rws_save(compress = "compact")|
 |:-----------------|------:|---------:|-------------------------:|---------:|---------------------:|---------------------------:|-------------------------------:|------------------------------:|
-|flights           | 371 MB|    370 MB|                    371 MB|    374 MB|                735 MB|                      194 MB|                          199 MB|                         259 MB|
-|flight_models     | 311 MB|    311 MB|                    316 MB|    315 MB|                597 MB|                      278 MB|                          404 MB|                         497 MB|
-|flight_tables     | 120 MB|    119 MB|                    116 MB|    121 MB|                231 MB|                      121 MB|                          144 MB|                         199 MB|
-|diamonds          |  36 MB|     36 MB|                     37 MB|     41 MB|                 70 MB|                       78 MB|                           71 MB|                          72 MB|
-|air_temperature   |  67 MB|     67 MB|                     67 MB|     70 MB|                107 MB|                       68 MB|                           68 MB|                          68 MB|
-|shakespeare       |  53 MB|     54 MB|                     53 MB|     56 MB|                 95 MB|                       58 MB|                           59 MB|                          64 MB|
-|portfolio         |  33 MB|     33 MB|                     33 MB|     35 MB|                 41 MB|                       33 MB|                           33 MB|                          33 MB|
-|rna_seq           | 102 MB|    114 MB|                    111 MB|    119 MB|                220 MB|                      124 MB|                          145 MB|                         171 MB|
-|microarray        |  51 MB|     52 MB|                     51 MB|     52 MB|                 73 MB|                       61 MB|                           59 MB|                          58 MB|
-|single_cell       | 124 MB|    123 MB|                    123 MB|    127 MB|                213 MB|                      124 MB|                          132 MB|                         139 MB|
-|health_survey     |  37 MB|     37 MB|                     34 MB|     40 MB|                 46 MB|                       62 MB|                           66 MB|                          64 MB|
-|storm_tracks      |   8 MB|      8 MB|                     10 MB|     10 MB|                 21 MB|                        3 MB|                            5 MB|                           7 MB|
-|stock_returns     |  82 MB|     82 MB|                     82 MB|     83 MB|                154 MB|                       97 MB|                           97 MB|                          95 MB|
-|electricity       |  14 MB|     14 MB|                     14 MB|     17 MB|                 24 MB|                       29 MB|                           41 MB|                          52 MB|
-|clinical_trial    | 138 MB|    138 MB|                    138 MB|    140 MB|                339 MB|                      158 MB|                          160 MB|                         196 MB|
-|health_records    |  35 MB|     35 MB|                     35 MB|     37 MB|                124 MB|                       43 MB|                           48 MB|                          65 MB|
-|bike_trips        |  28 MB|     28 MB|                     26 MB|     30 MB|                 58 MB|                       31 MB|                           32 MB|                          43 MB|
-|commutes          |  30 MB|     30 MB|                     30 MB|     33 MB|                 85 MB|                       31 MB|                           40 MB|                          85 MB|
-|covid             |  33 MB|     33 MB|                     33 MB|     35 MB|                 76 MB|                       34 MB|                           36 MB|                          96 MB|
-|email_network     |  12 MB|     12 MB|                     13 MB|     16 MB|                 32 MB|                       11 MB|                           12 MB|                          26 MB|
-|growth_panel      |   9 MB|      9 MB|                      9 MB|     12 MB|                 17 MB|                       21 MB|                           19 MB|                          22 MB|
-|baseball          |  34 MB|     31 MB|                     32 MB|     36 MB|                 66 MB|                       57 MB|                           56 MB|                          72 MB|
-|digits            | 160 MB|    161 MB|                    160 MB|    162 MB|                317 MB|                      161 MB|                          162 MB|                         163 MB|
-|census_income     |  34 MB|     33 MB|                     37 MB|     37 MB|                 62 MB|                       26 MB|                           55 MB|                          73 MB|
-|github_events     |  84 MB|     83 MB|                     83 MB|     85 MB|                135 MB|                       64 MB|                           66 MB|                          68 MB|
-|hospital_events   | 137 MB|    136 MB|                    136 MB|    136 MB|                285 MB|                      156 MB|                          161 MB|                         176 MB|
-|exchange_rates    | 852 kB|      1 MB|                    852 kB|      3 MB|                  3 MB|                        4 MB|                            4 MB|                           3 MB|
-|transit_ridership |   3 MB|      3 MB|                      3 MB|      5 MB|                  7 MB|                        5 MB|                            5 MB|                           7 MB|
-|livestock         |  82 kB|    770 kB|                    737 kB|      2 MB|                  3 MB|                        1 MB|                          983 kB|                           3 MB|
+|flights           | 371 MB|    371 MB|                    371 MB|    374 MB|                740 MB|                      194 MB|                          196 MB|                         213 MB|
+|flight_models     | 311 MB|    314 MB|                    311 MB|    315 MB|                607 MB|                      250 MB|                          254 MB|                         268 MB|
+|flight_tables     | 118 MB|    118 MB|                    118 MB|    121 MB|                231 MB|                      120 MB|                          123 MB|                         136 MB|
+|diamonds          |  37 MB|     37 MB|                     37 MB|     41 MB|                 68 MB|                       39 MB|                           46 MB|                          46 MB|
+|air_temperature   |  67 MB|     67 MB|                     67 MB|     70 MB|                108 MB|                       68 MB|                           68 MB|                          68 MB|
+|shakespeare       |  53 MB|     54 MB|                     54 MB|     56 MB|                 92 MB|                       61 MB|                           59 MB|                          65 MB|
+|portfolio         |  33 MB|     33 MB|                     33 MB|     36 MB|                 42 MB|                       33 MB|                           33 MB|                          33 MB|
+|rna_seq           | 113 MB|     97 MB|                    107 MB|    100 MB|                203 MB|                       89 MB|                           93 MB|                          95 MB|
+|microarray        |  51 MB|     51 MB|                     51 MB|     51 MB|                 78 MB|                       47 MB|                           43 MB|                          43 MB|
+|single_cell       | 125 MB|    123 MB|                    123 MB|    124 MB|                224 MB|                      114 MB|                          120 MB|                         115 MB|
+|health_survey     |  37 MB|     37 MB|                     37 MB|     39 MB|                 52 MB|                       34 MB|                           36 MB|                          38 MB|
+|storm_tracks      |   8 MB|      8 MB|                      8 MB|      9 MB|                 20 MB|                        3 MB|                            3 MB|                           3 MB|
+|stock_returns     |  82 MB|     82 MB|                     82 MB|     85 MB|                154 MB|                       83 MB|                           83 MB|                          83 MB|
+|electricity       |  14 MB|     14 MB|                     14 MB|     17 MB|                 25 MB|                       15 MB|                           16 MB|                          17 MB|
+|clinical_trial    | 138 MB|    138 MB|                    138 MB|    140 MB|                339 MB|                      139 MB|                          141 MB|                         150 MB|
+|health_records    |  35 MB|     35 MB|                     35 MB|     37 MB|                123 MB|                       37 MB|                           39 MB|                          51 MB|
+|bike_trips        |  28 MB|     28 MB|                     28 MB|     31 MB|                 58 MB|                       31 MB|                           32 MB|                          36 MB|
+|commutes          |  30 MB|     30 MB|                     30 MB|     33 MB|                 85 MB|                       32 MB|                           40 MB|                          65 MB|
+|covid             |  33 MB|     33 MB|                     32 MB|     36 MB|                 77 MB|                       34 MB|                           36 MB|                          61 MB|
+|email_network     |  12 MB|     12 MB|                     12 MB|     15 MB|                 32 MB|                       12 MB|                           12 MB|                          15 MB|
+|growth_panel      |   9 MB|      9 MB|                      9 MB|     12 MB|                 17 MB|                       11 MB|                           11 MB|                          12 MB|
+|baseball          |  34 MB|     34 MB|                     34 MB|     37 MB|                 67 MB|                       37 MB|                           38 MB|                          43 MB|
+|digits            | 161 MB|    161 MB|                    161 MB|    164 MB|                319 MB|                      162 MB|                          162 MB|                         162 MB|
+|census_income     |  34 MB|     47 MB|                     34 MB|     38 MB|                 65 MB|                       21 MB|                           22 MB|                          22 MB|
+|github_events     |  83 MB|     83 MB|                     83 MB|     84 MB|                135 MB|                       66 MB|                           66 MB|                          70 MB|
+|hospital_events   | 136 MB|    137 MB|                    136 MB|    139 MB|                286 MB|                      139 MB|                          141 MB|                         143 MB|
+|exchange_rates    | 868 kB|    885 kB|                    868 kB|      3 MB|                  3 MB|                        2 MB|                            2 MB|                           2 MB|
+|transit_ridership |   3 MB|      4 MB|                      3 MB|      5 MB|                  9 MB|                        3 MB|                            3 MB|                           3 MB|
+|livestock         | 410 kB|    410 kB|                    410 kB|      3 MB|                  5 MB|                        1 MB|                            1 MB|                           2 MB|
 
 # What each encoding saves
 
@@ -922,11 +922,12 @@ Some switches also turn off the encodings that depend on them, and their
 rows count what the group saves. `RWS_DEDUP_PAYLOADS=0` also turns off
 transposed matrices. `RWS_MATRIX_ROWS=0` turns off row dictionaries,
 including shared ones, and wide matrices. QR replay stays enabled.
-Disabling prediction also removes group lookup in compact mode. Disabling
+Disabling row maps removes replayed predictions. Disabling prediction
+also removes group lookup in compact mode. Disabling
 derived columns removes missing terms, logarithms, scattered changes and context differences,
 disabling contexts removes steps, differences and column order,
 disabling records removes adjacent columns, and disabling float32
-removes its strides. Savings for overlapping trials cannot be added.
+removes its strides and decimals. Savings for overlapping trials cannot be added.
 Fast mode honors `RWS_STRING_DELTAS`, `RWS_DEDUP_PAYLOADS` and `RWS_TRANSPOSE`.
 The report marks opt-in encodings as off. The outlier plan and subdivision
 have no switch. The
@@ -974,53 +975,56 @@ encoding_summary |>
 
 |Encoding                     |Switch                  |Fast                   |Balanced                 |Compact                  |
 |:----------------------------|:-----------------------|:----------------------|:------------------------|:------------------------|
-|Integer differences          |RWS_DELTA               |off                    |5 of 29, 31 kB (0.02%)   |12 of 29, 3 kB (0.00%)   |
-|Byte alignment               |RWS_ALIGN               |off                    |9 of 29, 259 kB (0.16%)  |9 of 29, 24 kB (0.02%)   |
-|Prediction                   |RWS_PREDICT             |off                    |16 of 29, 8 MB (4.43%)   |23 of 29, 4 MB (3.01%)   |
-|Decimal prediction           |RWS_DECIMAL_PREDICTION  |off                    |8 of 29, 3 MB (1.66%)    |3 of 29, 3 MB (1.86%)    |
-|Ordered doubles              |RWS_ORDERED             |off                    |off                      |17 of 29, 580 kB (0.44%) |
-|Float32 values               |RWS_FLOAT32             |off                    |2 of 29, 3 MB (1.56%)    |2 of 29, 2 MB (1.74%)    |
-|Float32 strides              |RWS_FLOAT32_STRIDES     |off                    |1 of 29, 716 kB (0.43%)  |1 of 29, 716 kB (0.54%)  |
-|Grid of products and ratios  |RWS_GRID                |off                    |5 of 29, 155 kB (0.09%)  |6 of 29, 33 kB (0.02%)   |
+|Integer differences          |RWS_DELTA               |off                    |5 of 29, 31 kB (0.02%)   |13 of 29, 3 kB (0.00%)   |
+|Byte alignment               |RWS_ALIGN               |off                    |9 of 29, 258 kB (0.16%)  |9 of 29, 24 kB (0.02%)   |
+|Prediction                   |RWS_PREDICT             |off                    |16 of 29, 8 MB (4.68%)   |24 of 29, 7 MB (5.54%)   |
+|Decimal prediction           |RWS_DECIMAL_PREDICTION  |off                    |8 of 29, 3 MB (1.69%)    |3 of 29, 3 MB (1.95%)    |
+|Ordered doubles              |RWS_ORDERED             |off                    |off                      |16 of 29, 566 kB (0.45%) |
+|Float32 values               |RWS_FLOAT32             |off                    |2 of 29, 5 MB (2.98%)    |2 of 29, 5 MB (3.60%)    |
+|Float32 strides              |RWS_FLOAT32_STRIDES     |off                    |1 of 29, 1 MB (0.69%)    |1 of 29, 1 MB (0.89%)    |
+|Float32 decimals             |RWS_FLOAT32_LATTICE     |off                    |1 of 29, 2 MB (1.44%)    |1 of 29, 2 MB (1.84%)    |
+|Grid of products and ratios  |RWS_GRID                |off                    |5 of 29, 155 kB (0.10%)  |6 of 29, 33 kB (0.03%)   |
 |Per-element scales           |RWS_SCALES              |off                    |off                      |3 of 29, 3 kB (0.00%)    |
-|Palette                      |RWS_PALETTE             |off                    |off                      |4 of 29, 982 kB (0.74%)  |
+|Palette                      |RWS_PALETTE             |off                    |off                      |3 of 29, 92 kB (0.07%)   |
 |Patches                      |RWS_PATCHES             |off                    |off                      |7 of 29, 44 kB (0.03%)   |
-|Dominant values              |RWS_DOMINANT            |off                    |off                      |18 of 29, 1 MB (0.91%)   |
-|Numeric runs                 |RWS_RLE                 |off                    |off                      |15 of 29, 32 kB (0.02%)  |
-|Linear prediction            |RWS_LINEAR              |off                    |off                      |15 of 29, 1 MB (0.80%)   |
+|Dominant values              |RWS_DOMINANT            |off                    |off                      |18 of 29, 833 kB (0.66%) |
+|Numeric runs                 |RWS_RLE                 |off                    |off                      |15 of 29, 32 kB (0.03%)  |
+|Linear prediction            |RWS_LINEAR              |off                    |off                      |15 of 29, 1 MB (0.84%)   |
 |Mixed radix                  |RWS_RADIX               |off                    |off                      |4 of 29, 180 kB (0.14%)  |
-|Derived columns              |RWS_DERIVED             |off                    |20 of 29, 41 MB (20.02%) |20 of 29, 39 MB (22.57%) |
+|Derived columns              |RWS_DERIVED             |off                    |20 of 29, 41 MB (20.24%) |20 of 29, 39 MB (23.42%) |
 |Missing terms                |RWS_MISSING_TERMS       |off                    |5 of 29, 166 kB (0.10%)  |5 of 29, 100 kB (0.08%)  |
-|Scattered changes            |RWS_CHANGES             |off                    |9 of 29, 123 kB (0.07%)  |5 of 29, 2 kB (0.00%)    |
-|Logarithms                   |RWS_LOG                 |off                    |5 of 29, 7 MB (3.98%)    |5 of 29, 7 MB (4.84%)    |
+|Scattered changes            |RWS_CHANGES             |off                    |9 of 29, 123 kB (0.08%)  |5 of 29, 2 kB (0.00%)    |
+|Logarithms                   |RWS_LOG                 |off                    |5 of 29, 7 MB (4.04%)    |5 of 29, 7 MB (5.06%)    |
 |Group lookup                 |RWS_GROUP_LOOKUP        |off                    |off                      |1 of 29, -1 kB (-0.00%)  |
-|Missing masks                |RWS_MISSING_MASKS       |off                    |off                      |3 of 29, 121 kB (0.09%)  |
-|Row maps                     |RWS_ROW_MAPS            |off                    |12 of 29, 25 MB (12.96%) |12 of 29, 12 MB (8.45%)  |
-|Character row maps           |RWS_STRING_ROW_MAPS     |off                    |8 of 29, 5 MB (2.75%)    |7 of 29, 2 MB (1.26%)    |
-|Column contexts              |RWS_CONTEXTS            |off                    |off                      |22 of 29, 8 MB (5.83%)   |
-|Column steps and differences |RWS_CONTEXT_STEPS       |off                    |off                      |11 of 29, 626 kB (0.47%) |
-|Column order                 |RWS_COLUMN_ORDER        |off                    |off                      |4 of 29, 314 kB (0.24%)  |
+|Missing masks                |RWS_MISSING_MASKS       |off                    |off                      |3 of 29, 121 kB (0.10%)  |
+|Row maps                     |RWS_ROW_MAPS            |off                    |12 of 29, 25 MB (13.19%) |12 of 29, 12 MB (8.96%)  |
+|Character row maps           |RWS_STRING_ROW_MAPS     |off                    |8 of 29, 5 MB (2.80%)    |7 of 29, 2 MB (1.43%)    |
+|Column contexts              |RWS_CONTEXTS            |off                    |off                      |22 of 29, 8 MB (6.09%)   |
+|Column steps and differences |RWS_CONTEXT_STEPS       |off                    |off                      |11 of 29, 626 kB (0.49%) |
+|Column order                 |RWS_COLUMN_ORDER        |off                    |off                      |4 of 29, 314 kB (0.25%)  |
 |Large dictionaries           |RWS_LARGE_DICTIONARIES  |off                    |off                      |5 of 29, 61 kB (0.05%)   |
-|String deltas                |RWS_STRING_DELTAS       |11 of 29, 3 MB (0.72%) |10 of 29, 2 MB (1.02%)   |10 of 29, 2 MB (1.26%)   |
-|Timestamp strings            |RWS_TIMESTAMPS          |off                    |1 of 29, 503 kB (0.30%)  |1 of 29, 475 kB (0.36%)  |
+|String deltas                |RWS_STRING_DELTAS       |12 of 29, 3 MB (0.74%) |11 of 29, 2 MB (1.04%)   |11 of 29, 2 MB (1.32%)   |
+|Timestamp strings            |RWS_TIMESTAMPS          |off                    |1 of 29, 503 kB (0.31%)  |1 of 29, 475 kB (0.38%)  |
 |Date strings                 |RWS_DATES               |off                    |off                      |1 of 29, 61 kB (0.05%)   |
-|Digit strings                |RWS_DIGITS              |off                    |5 of 29, 773 kB (0.47%)  |6 of 29, 542 kB (0.41%)  |
-|String planes                |RWS_STRING_PLANES       |off                    |6 of 29, 114 kB (0.07%)  |5 of 29, 95 kB (0.07%)   |
-|Hexadecimal keys             |RWS_HEX                 |off                    |1 of 29, 122 kB (0.07%)  |1 of 29, 205 kB (0.15%)  |
-|Zstandard level 6 for text   |RWS_TEXT_ZSTD           |off                    |off                      |20 of 29, 136 kB (0.10%) |
-|Text prefix                  |RWS_TEXT_PREFIX         |off                    |off                      |12 of 29, 1 MB (1.01%)   |
-|Records                      |RWS_RECORDS             |off                    |1 of 29, 52 kB (0.03%)   |2 of 29, 387 kB (0.29%)  |
-|Adjacent columns             |RWS_ADJACENT            |off                    |off                      |1 of 29, 336 kB (0.25%)  |
-|Equal payloads               |RWS_DEDUP_PAYLOADS      |16 of 29, 9 MB (2.35%) |18 of 29, 7 MB (3.95%)   |18 of 29, 7 MB (4.74%)   |
-|Transposed matrices          |RWS_TRANSPOSE           |1 of 29, 7 MB (1.82%)  |1 of 29, 7 MB (3.83%)    |1 of 29, 6 MB (4.64%)    |
-|Matrix row dictionaries      |RWS_MATRIX_ROWS         |off                    |18 of 29, 5 MB (3.10%)   |16 of 29, 14 MB (9.71%)  |
-|Shared numeric dictionaries  |RWS_SHARED_DICTIONARIES |off                    |5 of 29, 707 kB (0.43%)  |3 of 29, 644 kB (0.49%)  |
-|Matrix selections            |RWS_MATRIX_SELECTIONS   |3 of 29, 18 MB (4.76%) |3 of 29, 18 MB (9.71%)   |3 of 29, 16 MB (11.03%)  |
-|Replayed QR matrices         |RWS_QR                  |off                    |7 of 29, 32 MB (16.27%)  |7 of 29, 31 MB (19.08%)  |
-|Model matrix lookups         |RWS_QR_LOOKUPS          |off                    |6 of 29, 643 kB (0.39%)  |6 of 29, 584 kB (0.44%)  |
-|Replayed fit vectors         |RWS_FIT                 |off                    |5 of 29, 8 MB (4.72%)    |5 of 29, 8 MB (5.65%)    |
-|Computed vectors of glm fits |RWS_GLM                 |off                    |4 of 29, 4 MB (2.20%)    |4 of 29, 4 MB (2.62%)    |
-|Matrix products              |RWS_PRODUCTS            |off                    |off                      |1 of 29, 3 MB (2.09%)    |
+|Digit strings                |RWS_DIGITS              |off                    |6 of 29, 841 kB (0.52%)  |7 of 29, 603 kB (0.48%)  |
+|String planes                |RWS_STRING_PLANES       |off                    |6 of 29, 114 kB (0.07%)  |5 of 29, 95 kB (0.08%)   |
+|Hexadecimal keys             |RWS_HEX                 |off                    |1 of 29, 122 kB (0.08%)  |1 of 29, 205 kB (0.16%)  |
+|Zstandard level 6 for text   |RWS_TEXT_ZSTD           |off                    |off                      |20 of 29, 136 kB (0.11%) |
+|Text prefix                  |RWS_TEXT_PREFIX         |off                    |off                      |12 of 29, 1 MB (1.06%)   |
+|Records                      |RWS_RECORDS             |off                    |1 of 29, 52 kB (0.03%)   |2 of 29, 387 kB (0.31%)  |
+|Adjacent columns             |RWS_ADJACENT            |off                    |off                      |1 of 29, 336 kB (0.27%)  |
+|Equal payloads               |RWS_DEDUP_PAYLOADS      |16 of 29, 9 MB (2.35%) |18 of 29, 7 MB (4.01%)   |18 of 29, 7 MB (4.95%)   |
+|Transposed matrices          |RWS_TRANSPOSE           |1 of 29, 7 MB (1.82%)  |1 of 29, 7 MB (3.90%)    |1 of 29, 6 MB (4.85%)    |
+|Matrix row dictionaries      |RWS_MATRIX_ROWS         |off                    |18 of 29, 5 MB (3.15%)   |15 of 29, 14 MB (10.13%) |
+|Shared numeric dictionaries  |RWS_SHARED_DICTIONARIES |off                    |5 of 29, 707 kB (0.43%)  |3 of 29, 644 kB (0.51%)  |
+|Matrix selections            |RWS_MATRIX_SELECTIONS   |3 of 29, 18 MB (4.76%) |4 of 29, 18 MB (9.87%)   |4 of 29, 16 MB (11.49%)  |
+|Replayed QR matrices         |RWS_QR                  |off                    |7 of 29, 32 MB (16.42%)  |7 of 29, 31 MB (19.70%)  |
+|Model matrix lookups         |RWS_QR_LOOKUPS          |off                    |6 of 29, 643 kB (0.40%)  |6 of 29, 584 kB (0.46%)  |
+|Replayed fit vectors         |RWS_FIT                 |off                    |5 of 29, 8 MB (4.77%)    |5 of 29, 8 MB (5.88%)    |
+|Computed vectors of glm fits |RWS_GLM                 |off                    |4 of 29, 4 MB (2.24%)    |4 of 29, 4 MB (2.75%)    |
+|Matrix products              |RWS_PRODUCTS            |off                    |off                      |1 of 29, 3 MB (2.18%)    |
+|Replayed predictions         |RWS_PREDICTIONS         |off                    |off                      |1 of 29, 156 kB (0.12%)  |
+|Lists of row numbers         |RWS_PARTITIONS          |off                    |2 of 29, 72 kB (0.04%)   |1 of 29, 72 kB (0.06%)   |
 
 Each cell gives the number of workspaces whose file changed with the
 switch at 0, the bytes the switch saved in all of them together, and
@@ -1049,37 +1053,39 @@ encoding_map(corpus_encodings, encodings, names(corpus)) |>
 <table class="encoding-map">
 <tbody>
 <tr><th scope="rowgroup">fast</th><th scope="col">flights</th><th scope="col">flight_models</th><th scope="col">flight_tables</th><th scope="col">diamonds</th><th scope="col">air_temperature</th><th scope="col">shakespeare</th><th scope="col">portfolio</th><th scope="col">rna_seq</th><th scope="col">microarray</th><th scope="col">single_cell</th><th scope="col">health_survey</th><th scope="col">storm_tracks</th><th scope="col">stock_returns</th><th scope="col">electricity</th><th scope="col">clinical_trial</th><th scope="col">health_records</th><th scope="col">bike_trips</th><th scope="col">commutes</th><th scope="col">covid</th><th scope="col">email_network</th><th scope="col">growth_panel</th><th scope="col">baseball</th><th scope="col">digits</th><th scope="col">census_income</th><th scope="col">github_events</th><th scope="col">hospital_events</th><th scope="col">exchange_rates</th><th scope="col">transit_ridership</th><th scope="col">livestock</th></tr>
-<tr><th scope="row">Matrix selections</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.40">34.9</td><td></td><td></td><td></td><td style="--saved:0.34">29.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.36">31.0</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Equal payloads</th><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.01">1.3</td><td style="--saved:0.40">34.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.17">14.8</td><td style="--saved:0.08">6.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.07">5.7</td><td style="--saved:0.03">2.7</td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.02">1.9</td><td></td><td></td><td></td><td style="--saved:0.00">0.3</td><td style="--saved:0.01">0.7</td><td style="--saved:0.00">0.2</td><td></td></tr>
-<tr><th scope="row">String deltas</th><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.08">6.9</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td style="--saved:0.12">10.7</td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.23">19.7</td><td style="--saved:0.01">0.6</td><td style="--saved:0.02">2.1</td><td></td><td></td><td></td><td style="--saved:0.07">5.8</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Transposed matrices</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.40">34.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Matrix selections</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">34.9</td><td></td><td></td><td></td><td style="--saved:0.33">29.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.35">31.0</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Equal payloads</th><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.01">1.3</td><td style="--saved:0.39">34.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.17">14.8</td><td style="--saved:0.07">6.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.06">5.7</td><td style="--saved:0.03">2.7</td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.02">1.9</td><td></td><td></td><td></td><td style="--saved:0.00">0.3</td><td style="--saved:0.01">0.7</td><td style="--saved:0.00">0.2</td><td></td></tr>
+<tr><th scope="row">String deltas</th><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.08">6.9</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td style="--saved:0.12">10.7</td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.22">19.7</td><td style="--saved:0.01">0.6</td><td style="--saved:0.02">2.1</td><td></td><td></td><td></td><td style="--saved:0.06">5.8</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Transposed matrices</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">34.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 </tbody>
 <tbody>
 <tr><th scope="rowgroup">balanced</th><th scope="col">flights</th><th scope="col">flight_models</th><th scope="col">flight_tables</th><th scope="col">diamonds</th><th scope="col">air_temperature</th><th scope="col">shakespeare</th><th scope="col">portfolio</th><th scope="col">rna_seq</th><th scope="col">microarray</th><th scope="col">single_cell</th><th scope="col">health_survey</th><th scope="col">storm_tracks</th><th scope="col">stock_returns</th><th scope="col">electricity</th><th scope="col">clinical_trial</th><th scope="col">health_records</th><th scope="col">bike_trips</th><th scope="col">commutes</th><th scope="col">covid</th><th scope="col">email_network</th><th scope="col">growth_panel</th><th scope="col">baseball</th><th scope="col">digits</th><th scope="col">census_income</th><th scope="col">github_events</th><th scope="col">hospital_events</th><th scope="col">exchange_rates</th><th scope="col">transit_ridership</th><th scope="col">livestock</th></tr>
-<tr><th scope="row">Derived columns</th><td style="--saved:0.57">49.5</td><td style="--saved:0.43">36.6</td><td style="--saved:0.13">11.2</td><td style="--saved:0.04">3.2</td><td class="deep" style="--saved:0.95">81.5</td><td></td><td></td><td style="--saved:0.09">7.7</td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.05">4.3</td><td></td><td class="deep" style="--saved:0.64">54.9</td><td style="--saved:0.39">33.5</td><td style="--saved:0.25">21.7</td><td></td><td style="--saved:0.22">19.0</td><td style="--saved:0.02">1.6</td><td></td><td style="--saved:0.02">1.3</td><td style="--saved:0.03">2.5</td><td style="--saved:0.17">14.4</td><td></td><td style="--saved:0.12">10.2</td><td></td><td style="--saved:0.00">0.3</td><td style="--saved:0.39">33.8</td><td style="--saved:0.03">2.6</td><td></td></tr>
-<tr><th scope="row">Replayed QR matrices</th><td class="deep" style="--saved:0.88">76.0</td><td style="--saved:0.55">47.3</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.05">4.6</td><td></td><td></td><td class="deep" style="--saved:0.73">63.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.51">44.4</td><td></td><td class="deep" style="--saved:0.97">84.0</td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Row maps</th><td class="deep" style="--saved:0.83">71.2</td><td class="deep" style="--saved:0.66">56.8</td><td style="--saved:0.51">44.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.0</td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.52">44.9</td><td style="--saved:0.03">2.2</td><td></td><td style="--saved:0.45">39.2</td><td></td><td></td><td></td><td style="--saved:0.25">21.9</td><td style="--saved:0.18">15.1</td><td></td><td style="--saved:0.12">10.8</td><td></td><td style="--saved:0.02">2.0</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Replayed fit vectors</th><td class="deep" style="--saved:0.68">58.8</td><td style="--saved:0.18">15.3</td><td></td><td style="--saved:0.08">6.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.57">49.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.08">6.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Matrix selections</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.40">34.9</td><td></td><td></td><td></td><td class="deep" style="--saved:0.64">54.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.36">31.0</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Prediction</th><td style="--saved:0.29">25.2</td><td style="--saved:0.20">17.6</td><td style="--saved:0.25">21.6</td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.06">5.3</td><td></td><td style="--saved:0.09">7.5</td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.01">1.0</td><td></td><td style="--saved:0.03">2.6</td><td style="--saved:0.10">8.4</td><td></td><td></td><td style="--saved:0.08">6.8</td><td style="--saved:0.04">3.6</td><td></td><td style="--saved:0.00">0.3</td><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.13">10.9</td><td style="--saved:0.06">4.9</td><td></td><td></td></tr>
-<tr><th scope="row">Logarithms</th><td></td><td></td><td></td><td style="--saved:0.02">1.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.64">54.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.4</td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.39">33.8</td><td></td><td></td></tr>
-<tr><th scope="row">Matrix row dictionaries</th><td style="--saved:0.01">0.7</td><td style="--saved:0.32">27.2</td><td></td><td style="--saved:0.12">10.3</td><td></td><td></td><td></td><td style="--saved:0.02">1.3</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.08">6.6</td><td></td><td style="--saved:0.08">7.0</td><td style="--saved:0.03">2.8</td><td style="--saved:0.01">1.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.22">19.0</td><td style="--saved:0.02">2.1</td><td style="--saved:0.02">2.0</td><td></td><td style="--saved:0.08">7.2</td><td></td><td style="--saved:0.04">3.2</td><td style="--saved:0.00">0.2</td><td></td><td style="--saved:0.00">0.3</td><td style="--saved:0.02">1.4</td><td></td></tr>
-<tr><th scope="row">Character row maps</th><td style="--saved:0.37">32.2</td><td style="--saved:0.24">20.5</td><td style="--saved:0.20">17.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td style="--saved:0.02">1.8</td><td></td><td style="--saved:0.10">9.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td></td><td></td><td style="--saved:0.02">1.4</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Computed vectors of glm fits</th><td></td><td style="--saved:0.35">30.2</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.03">2.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.30">25.8</td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Decimal prediction</th><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">33.3</td><td style="--saved:0.05">4.4</td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.12">10.7</td><td style="--saved:0.02">1.4</td><td></td></tr>
-<tr><th scope="row">Float32 values</th><td></td><td></td><td></td><td></td><td style="--saved:0.37">31.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.12">10.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Equal payloads</th><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.40">34.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.06">4.9</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.02">1.8</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">-4.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td></tr>
-<tr><th scope="row">Transposed matrices</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.40">34.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Digit strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.24">20.5</td><td></td><td style="--saved:0.02">1.7</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">8.7</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Timestamp strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.32">27.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Model matrix lookups</th><td style="--saved:0.07">6.4</td><td style="--saved:0.03">2.8</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td style="--saved:0.04">3.7</td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Byte alignment</th><td></td><td></td><td style="--saved:0.03">2.9</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.01">0.8</td><td style="--saved:0.00">0.3</td><td></td><td></td><td style="--saved:0.03">2.3</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.10">8.5</td><td></td><td style="--saved:0.00">0.0</td><td></td></tr>
-<tr><th scope="row">String deltas</th><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td style="--saved:0.09">7.7</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">0.9</td><td style="--saved:0.06">4.8</td><td></td><td></td><td></td><td style="--saved:0.00">-0.1</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Shared numeric dictionaries</th><td></td><td></td><td></td><td style="--saved:0.06">4.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.06">4.9</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.5</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td></tr>
-<tr><th scope="row">Float32 strides</th><td></td><td></td><td></td><td></td><td style="--saved:0.14">12.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Derived columns</th><td style="--saved:0.54">48.2</td><td style="--saved:0.41">36.6</td><td style="--saved:0.13">11.2</td><td style="--saved:0.04">3.2</td><td class="deep" style="--saved:1.00">89.1</td><td></td><td></td><td style="--saved:0.09">7.7</td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.05">4.3</td><td></td><td class="deep" style="--saved:0.62">54.9</td><td style="--saved:0.38">33.5</td><td style="--saved:0.24">21.7</td><td></td><td style="--saved:0.21">19.0</td><td style="--saved:0.02">1.6</td><td></td><td style="--saved:0.02">1.3</td><td style="--saved:0.06">5.2</td><td style="--saved:0.16">14.4</td><td></td><td style="--saved:0.11">10.2</td><td></td><td style="--saved:0.00">0.3</td><td style="--saved:0.38">33.8</td><td style="--saved:0.03">2.6</td><td></td></tr>
+<tr><th scope="row">Replayed QR matrices</th><td class="deep" style="--saved:0.85">75.8</td><td style="--saved:0.53">47.3</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.05">4.6</td><td></td><td></td><td class="deep" style="--saved:0.71">63.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.50">44.4</td><td></td><td class="deep" style="--saved:0.94">84.0</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Row maps</th><td class="deep" style="--saved:0.80">71.3</td><td class="deep" style="--saved:0.64">56.8</td><td style="--saved:0.50">44.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.0</td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.50">44.9</td><td style="--saved:0.02">2.2</td><td></td><td style="--saved:0.44">39.2</td><td></td><td></td><td></td><td style="--saved:0.27">24.1</td><td style="--saved:0.17">15.1</td><td></td><td style="--saved:0.12">10.8</td><td></td><td style="--saved:0.02">2.0</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Replayed fit vectors</th><td class="deep" style="--saved:0.66">58.8</td><td style="--saved:0.17">15.3</td><td></td><td style="--saved:0.08">6.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.55">49.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.07">6.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Matrix selections</th><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">34.9</td><td></td><td></td><td></td><td class="deep" style="--saved:0.62">54.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.35">31.0</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Prediction</th><td style="--saved:0.28">25.3</td><td style="--saved:0.20">17.6</td><td style="--saved:0.24">21.6</td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.06">5.3</td><td></td><td style="--saved:0.10">8.8</td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.01">1.0</td><td></td><td style="--saved:0.03">2.6</td><td style="--saved:0.09">8.4</td><td></td><td></td><td style="--saved:0.08">6.8</td><td style="--saved:0.04">3.6</td><td></td><td style="--saved:0.00">0.3</td><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.12">10.9</td><td style="--saved:0.05">4.9</td><td></td><td></td></tr>
+<tr><th scope="row">Logarithms</th><td></td><td></td><td></td><td style="--saved:0.02">1.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.62">54.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.5</td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.38">33.8</td><td></td><td></td></tr>
+<tr><th scope="row">Matrix row dictionaries</th><td style="--saved:0.01">0.7</td><td style="--saved:0.31">27.2</td><td></td><td style="--saved:0.12">10.3</td><td></td><td></td><td></td><td style="--saved:0.01">1.3</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.07">6.6</td><td></td><td style="--saved:0.08">7.0</td><td style="--saved:0.03">2.8</td><td style="--saved:0.01">1.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.21">19.0</td><td style="--saved:0.02">2.1</td><td style="--saved:0.02">2.0</td><td></td><td style="--saved:0.08">7.2</td><td></td><td style="--saved:0.04">3.2</td><td style="--saved:0.00">0.2</td><td></td><td style="--saved:0.00">0.3</td><td style="--saved:0.02">1.4</td><td></td></tr>
+<tr><th scope="row">Character row maps</th><td style="--saved:0.36">32.4</td><td style="--saved:0.23">20.5</td><td style="--saved:0.20">17.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td style="--saved:0.02">1.7</td><td></td><td style="--saved:0.10">9.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td></td><td></td><td style="--saved:0.02">1.4</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Float32 values</th><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.71">63.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.12">10.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Computed vectors of glm fits</th><td></td><td style="--saved:0.34">30.2</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.03">2.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.29">25.8</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Decimal prediction</th><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.37">33.3</td><td style="--saved:0.05">4.4</td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.12">10.7</td><td style="--saved:0.02">1.4</td><td></td></tr>
+<tr><th scope="row">Float32 decimals</th><td></td><td></td><td></td><td></td><td style="--saved:0.52">46.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Lists of row numbers</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.50">44.6</td></tr>
+<tr><th scope="row">Equal payloads</th><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.39">34.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.05">4.8</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.02">1.8</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">-4.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td></tr>
+<tr><th scope="row">Digit strings</th><td style="--saved:0.02">1.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.23">20.5</td><td></td><td style="--saved:0.02">1.7</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">8.7</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Transposed matrices</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">34.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Float32 strides</th><td></td><td></td><td></td><td></td><td style="--saved:0.33">29.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Timestamp strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.31">27.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Model matrix lookups</th><td style="--saved:0.07">6.5</td><td style="--saved:0.03">2.8</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td style="--saved:0.04">3.7</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Byte alignment</th><td></td><td></td><td style="--saved:0.03">2.9</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.01">0.7</td><td style="--saved:0.00">0.3</td><td></td><td></td><td style="--saved:0.03">2.3</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.10">8.5</td><td></td><td style="--saved:0.00">0.0</td><td></td></tr>
+<tr><th scope="row">String deltas</th><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td style="--saved:0.09">7.7</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">0.9</td><td style="--saved:0.05">4.8</td><td></td><td></td><td></td><td style="--saved:0.00">-0.1</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Shared numeric dictionaries</th><td></td><td></td><td></td><td style="--saved:0.05">4.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.05">4.9</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.5</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td></tr>
 <tr><th scope="row">Records</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.09">7.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">String planes</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.07">5.7</td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td style="--saved:0.01">0.6</td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Grid of products and ratios</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">3.0</td><td></td><td style="--saved:0.02">2.0</td><td></td><td style="--saved:0.01">1.2</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">String planes</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.06">5.7</td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td style="--saved:0.01">0.6</td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Missing terms</th><td></td><td></td><td style="--saved:0.01">1.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td><td style="--saved:0.05">4.4</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Hexadecimal keys</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.04">3.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Scattered changes</th><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.03">2.4</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.4</td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.00">0.2</td><td></td></tr>
@@ -1087,51 +1093,54 @@ encoding_map(corpus_encodings, encodings, names(corpus)) |>
 </tbody>
 <tbody>
 <tr><th scope="rowgroup">compact</th><th scope="col">flights</th><th scope="col">flight_models</th><th scope="col">flight_tables</th><th scope="col">diamonds</th><th scope="col">air_temperature</th><th scope="col">shakespeare</th><th scope="col">portfolio</th><th scope="col">rna_seq</th><th scope="col">microarray</th><th scope="col">single_cell</th><th scope="col">health_survey</th><th scope="col">storm_tracks</th><th scope="col">stock_returns</th><th scope="col">electricity</th><th scope="col">clinical_trial</th><th scope="col">health_records</th><th scope="col">bike_trips</th><th scope="col">commutes</th><th scope="col">covid</th><th scope="col">email_network</th><th scope="col">growth_panel</th><th scope="col">baseball</th><th scope="col">digits</th><th scope="col">census_income</th><th scope="col">github_events</th><th scope="col">hospital_events</th><th scope="col">exchange_rates</th><th scope="col">transit_ridership</th><th scope="col">livestock</th></tr>
-<tr><th scope="row">Derived columns</th><td class="deep" style="--saved:0.71">61.6</td><td style="--saved:0.49">42.0</td><td style="--saved:0.13">11.5</td><td style="--saved:0.03">2.2</td><td class="deep" style="--saved:0.95">81.5</td><td></td><td></td><td style="--saved:0.09">7.6</td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">0.7</td><td></td><td class="deep" style="--saved:0.64">55.2</td><td style="--saved:0.43">37.1</td><td style="--saved:0.17">14.6</td><td style="--saved:0.04">3.3</td><td style="--saved:0.23">20.1</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.03">2.5</td><td style="--saved:0.19">16.1</td><td></td><td style="--saved:0.11">9.1</td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.44">37.6</td><td style="--saved:0.01">1.1</td><td></td></tr>
-<tr><th scope="row">Column contexts</th><td style="--saved:0.53">45.8</td><td style="--saved:0.31">27.1</td><td style="--saved:0.46">40.0</td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.14">12.1</td><td style="--saved:0.02">1.4</td><td></td><td style="--saved:0.16">13.7</td><td class="deep" style="--saved:0.66">57.2</td><td style="--saved:0.31">26.9</td><td style="--saved:0.22">19.3</td><td style="--saved:0.24">20.5</td><td style="--saved:0.09">7.4</td><td style="--saved:0.01">0.6</td><td style="--saved:0.00">0.2</td><td style="--saved:0.16">13.6</td><td></td><td style="--saved:0.01">1.1</td><td style="--saved:0.00">0.2</td><td class="deep" style="--saved:0.61">52.9</td><td></td><td style="--saved:0.12">10.0</td><td style="--saved:0.07">5.7</td></tr>
-<tr><th scope="row">Replayed QR matrices</th><td class="deep" style="--saved:1.00">86.2</td><td class="deep" style="--saved:0.66">56.7</td><td></td><td style="--saved:0.02">1.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.06">5.6</td><td></td><td></td><td class="deep" style="--saved:0.80">68.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.60">51.3</td><td></td><td class="deep" style="--saved:1.00">85.9</td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Row maps</th><td class="deep" style="--saved:0.86">74.2</td><td style="--saved:0.58">50.3</td><td style="--saved:0.03">2.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">1.7</td><td style="--saved:0.00">0.4</td><td></td><td style="--saved:0.57">49.0</td><td style="--saved:0.06">4.9</td><td></td><td style="--saved:0.39">33.8</td><td></td><td></td><td></td><td style="--saved:0.25">21.5</td><td style="--saved:0.19">16.5</td><td></td><td style="--saved:0.11">9.7</td><td></td><td style="--saved:0.00">-4.0</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Replayed fit vectors</th><td class="deep" style="--saved:0.86">74.5</td><td style="--saved:0.23">19.9</td><td></td><td style="--saved:0.10">8.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.65">56.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">8.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Matrix row dictionaries</th><td style="--saved:0.00">0.1</td><td style="--saved:0.41">35.1</td><td></td><td style="--saved:0.19">16.5</td><td></td><td></td><td></td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.47">40.9</td><td style="--saved:0.12">10.4</td><td></td><td style="--saved:0.09">7.8</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.12">10.3</td><td style="--saved:0.00">-0.8</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.04">3.7</td><td style="--saved:0.00">0.1</td><td style="--saved:0.04">3.6</td><td style="--saved:0.00">0.3</td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td></tr>
-<tr><th scope="row">Matrix selections</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.40">34.8</td><td></td><td></td><td></td><td class="deep" style="--saved:0.64">54.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.42">35.8</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Logarithms</th><td></td><td></td><td></td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.64">55.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.5</td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td></td><td style="--saved:0.44">37.6</td><td></td><td></td></tr>
-<tr><th scope="row">Computed vectors of glm fits</th><td></td><td style="--saved:0.44">38.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.03">2.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.34">29.0</td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Prediction</th><td style="--saved:0.02">1.4</td><td style="--saved:0.04">3.2</td><td style="--saved:0.03">2.3</td><td style="--saved:0.10">8.9</td><td></td><td style="--saved:0.01">0.8</td><td></td><td style="--saved:0.07">5.9</td><td></td><td style="--saved:0.14">12.3</td><td style="--saved:0.00">0.3</td><td style="--saved:0.00">0.0</td><td style="--saved:0.02">1.3</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">-0.3</td><td style="--saved:0.01">1.3</td><td style="--saved:0.00">0.3</td><td style="--saved:0.02">1.5</td><td style="--saved:0.00">-0.8</td><td style="--saved:0.00">-2.4</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.05">4.7</td><td></td><td style="--saved:0.02">1.3</td><td style="--saved:0.18">15.5</td><td></td><td style="--saved:0.08">6.9</td></tr>
-<tr><th scope="row">Character row maps</th><td style="--saved:0.35">29.8</td><td style="--saved:0.16">14.0</td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td style="--saved:0.04">3.8</td><td></td><td style="--saved:0.08">6.9</td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Decimal prediction</th><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.37">32.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.11">9.3</td><td></td><td></td></tr>
-<tr><th scope="row">Float32 values</th><td></td><td></td><td></td><td></td><td style="--saved:0.35">29.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">8.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Equal payloads</th><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.40">34.2</td><td style="--saved:0.00">0.0</td><td style="--saved:0.06">5.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.1</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">-2.9</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td></tr>
-<tr><th scope="row">Transposed matrices</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.40">34.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Column steps and differences</th><td style="--saved:0.08">6.5</td><td style="--saved:0.03">2.7</td><td style="--saved:0.03">3.0</td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.14">12.0</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.09">7.9</td><td></td><td></td><td style="--saved:0.00">0.0</td></tr>
-<tr><th scope="row">Timestamp strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">33.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Digit strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td style="--saved:0.16">13.9</td><td></td><td style="--saved:0.02">1.9</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.16">14.1</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Matrix products</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.37">31.5</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Linear prediction</th><td style="--saved:0.02">1.7</td><td style="--saved:0.01">0.7</td><td style="--saved:0.00">-0.4</td><td style="--saved:0.12">10.2</td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.07">6.1</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.06">4.9</td><td></td><td style="--saved:0.01">0.8</td><td></td><td style="--saved:0.07">5.6</td><td></td></tr>
-<tr><th scope="row">Text prefix</th><td style="--saved:0.02">1.5</td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td style="--saved:0.10">8.9</td><td></td><td style="--saved:0.01">0.5</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.0</td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td style="--saved:0.18">15.2</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Column order</th><td style="--saved:0.06">5.4</td><td style="--saved:0.03">2.2</td><td style="--saved:0.03">3.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.19">16.3</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Ordered doubles</th><td style="--saved:0.01">0.6</td><td style="--saved:0.03">2.3</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.1</td><td style="--saved:0.07">5.9</td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">0.9</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.01">0.5</td><td style="--saved:0.05">4.2</td><td></td><td style="--saved:0.02">2.1</td><td style="--saved:0.01">0.8</td><td style="--saved:0.00">0.1</td><td style="--saved:0.01">1.1</td><td></td><td></td><td style="--saved:0.05">4.2</td><td></td><td></td></tr>
-<tr><th scope="row">Model matrix lookups</th><td style="--saved:0.13">11.5</td><td style="--saved:0.04">3.6</td><td></td><td style="--saved:0.02">1.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td style="--saved:0.05">4.2</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Derived columns</th><td class="deep" style="--saved:0.72">64.1</td><td style="--saved:0.47">42.0</td><td style="--saved:0.13">11.5</td><td style="--saved:0.02">2.2</td><td class="deep" style="--saved:1.00">89.1</td><td></td><td></td><td style="--saved:0.09">7.6</td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">0.7</td><td></td><td class="deep" style="--saved:0.62">55.2</td><td style="--saved:0.42">37.1</td><td style="--saved:0.16">14.6</td><td style="--saved:0.04">3.3</td><td style="--saved:0.23">20.1</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.06">5.3</td><td style="--saved:0.18">16.1</td><td></td><td style="--saved:0.10">9.1</td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.42">37.6</td><td style="--saved:0.01">1.1</td><td></td></tr>
+<tr><th scope="row">Column contexts</th><td style="--saved:0.54">48.3</td><td style="--saved:0.30">27.1</td><td style="--saved:0.45">40.0</td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.14">12.1</td><td style="--saved:0.02">1.4</td><td></td><td style="--saved:0.15">13.7</td><td class="deep" style="--saved:0.64">57.2</td><td style="--saved:0.30">26.9</td><td style="--saved:0.22">19.3</td><td style="--saved:0.23">20.5</td><td style="--saved:0.08">7.4</td><td style="--saved:0.01">0.6</td><td style="--saved:0.00">0.2</td><td style="--saved:0.15">13.6</td><td></td><td style="--saved:0.01">1.1</td><td style="--saved:0.00">0.2</td><td style="--saved:0.59">52.9</td><td></td><td style="--saved:0.11">10.0</td><td style="--saved:0.13">11.6</td></tr>
+<tr><th scope="row">Replayed QR matrices</th><td class="deep" style="--saved:0.98">87.2</td><td class="deep" style="--saved:0.64">56.7</td><td></td><td style="--saved:0.01">1.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.06">5.6</td><td></td><td></td><td class="deep" style="--saved:0.77">68.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.58">51.3</td><td></td><td class="deep" style="--saved:0.96">85.9</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Row maps</th><td class="deep" style="--saved:0.86">76.6</td><td style="--saved:0.56">50.3</td><td style="--saved:0.03">2.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">1.7</td><td style="--saved:0.00">0.4</td><td></td><td style="--saved:0.55">49.0</td><td style="--saved:0.05">4.9</td><td></td><td style="--saved:0.38">33.8</td><td></td><td></td><td></td><td style="--saved:0.27">23.7</td><td style="--saved:0.18">16.5</td><td></td><td style="--saved:0.11">9.7</td><td></td><td style="--saved:0.00">-4.0</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Replayed fit vectors</th><td class="deep" style="--saved:0.86">76.3</td><td style="--saved:0.22">19.9</td><td></td><td style="--saved:0.09">8.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.63">56.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">8.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Matrix selections</th><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.39">34.8</td><td></td><td></td><td></td><td class="deep" style="--saved:0.62">54.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.58">52.1</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Matrix row dictionaries</th><td></td><td style="--saved:0.39">35.1</td><td></td><td style="--saved:0.18">16.5</td><td></td><td></td><td></td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.47">41.5</td><td style="--saved:0.12">10.4</td><td></td><td style="--saved:0.09">7.8</td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.12">10.3</td><td style="--saved:0.00">-0.8</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.04">3.7</td><td style="--saved:0.00">0.1</td><td style="--saved:0.04">3.6</td><td style="--saved:0.00">0.3</td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td></tr>
+<tr><th scope="row">Prediction</th><td style="--saved:0.02">1.5</td><td style="--saved:0.04">3.2</td><td style="--saved:0.03">2.3</td><td style="--saved:0.10">8.9</td><td></td><td style="--saved:0.01">0.8</td><td></td><td style="--saved:0.07">5.9</td><td></td><td style="--saved:0.16">14.3</td><td style="--saved:0.00">0.3</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.3</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">-0.3</td><td style="--saved:0.01">1.3</td><td style="--saved:0.00">0.3</td><td style="--saved:0.02">1.5</td><td style="--saved:0.00">-0.8</td><td style="--saved:0.00">-2.4</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.55">48.8</td><td style="--saved:0.05">4.7</td><td></td><td style="--saved:0.01">1.3</td><td style="--saved:0.17">15.5</td><td></td><td style="--saved:0.16">13.9</td></tr>
+<tr><th scope="row">Logarithms</th><td></td><td></td><td></td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.62">55.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.6</td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td></td><td style="--saved:0.42">37.6</td><td></td><td></td></tr>
+<tr><th scope="row">Float32 values</th><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.70">62.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">9.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Computed vectors of glm fits</th><td></td><td style="--saved:0.43">38.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.03">2.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.33">29.0</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Character row maps</th><td style="--saved:0.40">36.0</td><td style="--saved:0.16">14.0</td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td style="--saved:0.04">3.8</td><td></td><td style="--saved:0.08">6.9</td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Lists of row numbers</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="deep" style="--saved:0.61">54.2</td></tr>
+<tr><th scope="row">Matrix products</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.53">47.3</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Float32 decimals</th><td></td><td></td><td></td><td></td><td style="--saved:0.52">46.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Decimal prediction</th><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.36">32.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.10">9.3</td><td></td><td></td></tr>
+<tr><th scope="row">Equal payloads</th><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.38">34.2</td><td style="--saved:0.00">0.0</td><td style="--saved:0.06">5.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.1</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">-2.9</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td></tr>
+<tr><th scope="row">Digit strings</th><td style="--saved:0.04">3.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td style="--saved:0.16">13.9</td><td></td><td style="--saved:0.02">1.9</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.16">14.1</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Column steps and differences</th><td style="--saved:0.08">7.2</td><td style="--saved:0.03">2.7</td><td style="--saved:0.03">3.0</td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.13">12.0</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.09">7.9</td><td></td><td></td><td style="--saved:0.00">0.1</td></tr>
+<tr><th scope="row">Transposed matrices</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.38">34.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Timestamp strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.37">33.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Linear prediction</th><td style="--saved:0.02">1.8</td><td style="--saved:0.01">0.7</td><td style="--saved:0.00">-0.4</td><td style="--saved:0.11">10.2</td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.07">6.1</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.06">4.9</td><td></td><td style="--saved:0.01">0.8</td><td></td><td style="--saved:0.06">5.6</td><td></td></tr>
+<tr><th scope="row">Float32 strides</th><td></td><td></td><td></td><td></td><td style="--saved:0.33">29.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Text prefix</th><td style="--saved:0.02">1.6</td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td style="--saved:0.10">8.9</td><td></td><td style="--saved:0.01">0.5</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.0</td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td style="--saved:0.17">15.2</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Column order</th><td style="--saved:0.07">6.0</td><td style="--saved:0.03">2.2</td><td style="--saved:0.03">3.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.18">16.3</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Model matrix lookups</th><td style="--saved:0.14">12.6</td><td style="--saved:0.04">3.6</td><td></td><td style="--saved:0.01">1.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td></td><td style="--saved:0.05">4.2</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Ordered doubles</th><td></td><td style="--saved:0.03">2.3</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.1</td><td style="--saved:0.07">5.9</td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">0.9</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.01">0.5</td><td style="--saved:0.05">4.2</td><td></td><td style="--saved:0.02">2.0</td><td style="--saved:0.01">0.8</td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">1.1</td><td></td><td></td><td style="--saved:0.05">4.2</td><td></td><td></td></tr>
 <tr><th scope="row">Records</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.09">8.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.12">10.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Shared numeric dictionaries</th><td></td><td></td><td></td><td style="--saved:0.06">5.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.08">7.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">3.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Palette</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td style="--saved:0.02">1.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.15">12.7</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">String deltas</th><td></td><td></td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td style="--saved:0.09">7.9</td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">-0.1</td><td style="--saved:0.00">0.3</td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.00">0.1</td><td style="--saved:0.01">0.8</td><td style="--saved:0.07">5.9</td><td></td><td></td><td></td><td style="--saved:0.00">-0.3</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Float32 strides</th><td></td><td></td><td></td><td></td><td style="--saved:0.14">12.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Dominant values</th><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.06">4.9</td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">-0.3</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">-2.0</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.09">7.5</td><td style="--saved:0.00">-0.1</td><td></td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.00">0.0</td><td></td></tr>
+<tr><th scope="row">String deltas</th><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td style="--saved:0.09">7.9</td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">-0.1</td><td style="--saved:0.00">0.3</td><td></td><td></td><td style="--saved:0.00">0.2</td><td style="--saved:0.00">0.1</td><td style="--saved:0.01">0.9</td><td style="--saved:0.07">5.9</td><td></td><td></td><td></td><td style="--saved:0.00">-0.3</td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Adjacent columns</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.12">10.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Hexadecimal keys</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.11">9.6</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Patches</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.10">8.4</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">-0.5</td><td></td></tr>
-<tr><th scope="row">Missing terms</th><td></td><td></td><td style="--saved:0.03">2.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td><td style="--saved:0.07">5.7</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Patches</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.09">8.4</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.01">1.1</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">-0.5</td><td></td></tr>
+<tr><th scope="row">Replayed predictions</th><td style="--saved:0.10">8.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Missing terms</th><td></td><td></td><td style="--saved:0.02">2.2</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td><td style="--saved:0.06">5.7</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td></tr>
 <tr><th scope="row">String planes</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.08">6.9</td><td></td><td></td><td></td><td style="--saved:0.01">0.5</td><td style="--saved:0.01">0.5</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Mixed radix</th><td style="--saved:0.04">3.6</td><td style="--saved:0.02">1.5</td><td style="--saved:0.02">1.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Missing masks</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.4</td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Dominant values</th><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.06">5.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">-0.3</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">-2.0</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.04">3.9</td><td style="--saved:0.00">-0.1</td><td></td><td style="--saved:0.01">0.7</td><td></td><td style="--saved:0.00">0.0</td><td></td></tr>
+<tr><th scope="row">Mixed radix</th><td style="--saved:0.04">4.0</td><td style="--saved:0.02">1.5</td><td style="--saved:0.02">1.9</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Missing masks</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.7</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.5</td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Zstandard level 6 for text</th><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.2</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.01">0.5</td><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.3</td><td style="--saved:0.02">1.9</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.01">0.5</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Per-element scales</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.04">3.6</td></tr>
 <tr><th scope="row">Grid of products and ratios</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td style="--saved:0.00">0.3</td><td></td><td style="--saved:0.00">0.2</td><td></td><td style="--saved:0.01">1.0</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Palette</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td style="--saved:0.02">1.8</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Large dictionaries</th><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">-0.1</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">2.1</td><td></td><td></td><td style="--saved:0.00">0.4</td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Date strings</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.03">2.4</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Byte alignment</th><td></td><td style="--saved:0.00">0.1</td><td style="--saved:0.00">-0.3</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.01">0.6</td><td></td><td></td><td></td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.4</td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.01">0.8</td><td></td><td></td><td></td></tr>
-<tr><th scope="row">Per-element scales</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.02">1.7</td></tr>
-<tr><th scope="row">Numeric runs</th><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.01">1.1</td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">0.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.00">-0.7</td><td></td><td></td><td style="--saved:0.00">0.0</td></tr>
-<tr><th scope="row">Integer differences</th><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td></tr>
+<tr><th scope="row">Numeric runs</th><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.3</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.01">1.1</td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td style="--saved:0.01">0.6</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.00">-0.7</td><td></td><td></td><td style="--saved:0.00">0.2</td></tr>
+<tr><th scope="row">Integer differences</th><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.2</td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td style="--saved:0.00">0.0</td><td></td></tr>
 <tr><th scope="row">Scattered changes</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td style="--saved:0.00">0.0</td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">0.1</td><td></td><td style="--saved:0.00">0.0</td><td></td></tr>
 <tr><th scope="row">Group lookup</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td style="--saved:0.00">-0.1</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
 </tbody>
@@ -1149,8 +1158,8 @@ rare <- compact_encodings |>
   arrange(changed, share)
 ```
 
-Of the 47 switches enabled by default in compact
-mode on this build, 13 saved less than 0.1% of what the
+Of the 50 switches enabled by default in compact
+mode on this build, 15 saved less than 0.1% of what the
 workspaces take with them at 0.
 A few large workspaces can outweigh a big saving on a smaller one.
 
@@ -1174,17 +1183,19 @@ rare |>
 |:---------------------------|:----------------------|------------------:|-----------:|-----:|
 |Group lookup                |RWS_GROUP_LOOKUP       |                  1|       -1 kB| 0.00%|
 |Date strings                |RWS_DATES              |                  1|       61 kB| 0.05%|
+|Lists of row numbers        |RWS_PARTITIONS         |                  1|       72 kB| 0.06%|
 |Per-element scales          |RWS_SCALES             |                  3|        3 kB| 0.00%|
-|Missing masks               |RWS_MISSING_MASKS      |                  3|      121 kB| 0.09%|
+|Palette                     |RWS_PALETTE            |                  3|       92 kB| 0.07%|
+|Missing masks               |RWS_MISSING_MASKS      |                  3|      121 kB| 0.10%|
 |Scattered changes           |RWS_CHANGES            |                  5|        2 kB| 0.00%|
 |Large dictionaries          |RWS_LARGE_DICTIONARIES |                  5|       61 kB| 0.05%|
-|String planes               |RWS_STRING_PLANES      |                  5|       95 kB| 0.07%|
+|String planes               |RWS_STRING_PLANES      |                  5|       95 kB| 0.08%|
 |Missing terms               |RWS_MISSING_TERMS      |                  5|      100 kB| 0.08%|
-|Grid of products and ratios |RWS_GRID               |                  6|       33 kB| 0.02%|
+|Grid of products and ratios |RWS_GRID               |                  6|       33 kB| 0.03%|
 |Patches                     |RWS_PATCHES            |                  7|       44 kB| 0.03%|
 |Byte alignment              |RWS_ALIGN              |                  9|       24 kB| 0.02%|
-|Integer differences         |RWS_DELTA              |                 12|        3 kB| 0.00%|
-|Numeric runs                |RWS_RLE                |                 15|       32 kB| 0.02%|
+|Integer differences         |RWS_DELTA              |                 13|        3 kB| 0.00%|
+|Numeric runs                |RWS_RLE                |                 15|       32 kB| 0.03%|
 
 ## Where each encoding helps
 
@@ -1229,55 +1240,58 @@ corpus_encodings |>
 
 
 
-|Switch                  |Largest saving           | Over 1%|Largest increase            | Unchanged| Save time|
-|:-----------------------|:------------------------|-------:|:---------------------------|---------:|---------:|
-|RWS_ADJACENT            |covid (10.6%)            |       1|—                           |        28|     +0.0%|
-|RWS_ALIGN               |hospital_events (0.791%) |       0|flight_tables (0.265%)      |        20|     +0.0%|
-|RWS_CHANGES             |clinical_trial (0.0724%) |       0|transit_ridership (0.0484%) |        24|     +0.8%|
-|RWS_COLUMN_ORDER        |hospital_events (16.3%)  |       4|—                           |        25|     +0.2%|
-|RWS_CONTEXT_STEPS       |health_records (12%)     |       6|—                           |        18|     +1.2%|
-|RWS_CONTEXTS            |clinical_trial (57.2%)   |      16|—                           |         7|     +0.3%|
-|RWS_DATES               |baseball (2.41%)         |       1|—                           |        28|     +0.1%|
-|RWS_DECIMAL_PREDICTION  |stock_returns (32.2%)    |       2|diamonds (0.0332%)          |        26|     +0.1%|
-|RWS_DEDUP_PAYLOADS      |microarray (34.2%)       |       3|hospital_events (2.91%)     |        11|     +0.3%|
-|RWS_DELTA               |email_network (0.187%)   |       0|—                           |        17|     -0.2%|
-|RWS_DERIVED             |air_temperature (81.5%)  |      16|—                           |         9|     +1.2%|
-|RWS_DIGITS              |hospital_events (14.1%)  |       4|—                           |        23|     +0.5%|
-|RWS_DOMINANT            |digits (7.54%)           |       2|commutes (1.97%)            |        11|     +0.4%|
-|RWS_FIT                 |flights (74.5%)          |       5|—                           |        24|     +0.4%|
-|RWS_FLOAT32             |air_temperature (29.7%)  |       2|—                           |        27|     -0.1%|
-|RWS_FLOAT32_STRIDES     |air_temperature (12.3%)  |       1|—                           |        28|     +0.1%|
-|RWS_GLM                 |flight_models (38%)      |       3|—                           |        25|     -0.1%|
-|RWS_GRID                |electricity (0.975%)     |       0|—                           |        23|     +0.3%|
-|RWS_GROUP_LOOKUP        |—                        |       0|health_records (0.064%)     |        28|     +0.3%|
-|RWS_HEX                 |health_records (9.58%)   |       1|—                           |        28|     +0.2%|
-|RWS_LARGE_DICTIONARIES  |baseball (2.12%)         |       1|shakespeare (0.0512%)       |        24|     +0.1%|
-|RWS_LINEAR              |diamonds (10.2%)         |       5|flight_tables (0.449%)      |        14|     +0.7%|
-|RWS_LOG                 |stock_returns (55.2%)    |       3|—                           |        24|     +0.4%|
-|RWS_MATRIX_ROWS         |single_cell (40.9%)      |       8|covid (0.763%)              |        13|     +0.8%|
-|RWS_MATRIX_SELECTIONS   |stock_returns (54.8%)    |       3|—                           |        26|     +0.1%|
-|RWS_MISSING_MASKS       |health_survey (2.68%)    |       2|—                           |        26|     +0.1%|
-|RWS_MISSING_TERMS       |clinical_trial (5.73%)   |       2|—                           |        24|     +0.3%|
-|RWS_ORDERED             |health_survey (5.93%)    |       6|—                           |        12|     +1.4%|
-|RWS_PALETTE             |digits (12.7%)           |       2|—                           |        25|     +0.9%|
-|RWS_PATCHES             |electricity (8.42%)      |       2|transit_ridership (0.55%)   |        22|     +0.2%|
-|RWS_PREDICT             |exchange_rates (15.5%)   |      13|email_network (2.36%)       |         6|     +2.0%|
-|RWS_PRODUCTS            |digits (31.5%)           |       1|—                           |        28|     +0.3%|
-|RWS_QR                  |flights (86.2%)          |       7|—                           |        22|     -0.0%|
-|RWS_QR_LOOKUPS          |flights (11.5%)          |       4|—                           |        23|     +0.5%|
-|RWS_RADIX               |flights (3.62%)          |       3|clinical_trial (0.00621%)   |        25|     +0.7%|
-|RWS_RECORDS             |covid (10.6%)            |       2|—                           |        27|     -0.1%|
-|RWS_RLE                 |clinical_trial (1.08%)   |       1|hospital_events (0.742%)    |        14|     +0.3%|
-|RWS_ROW_MAPS            |flights (74.2%)          |      10|hospital_events (4.01%)     |        17|     +0.6%|
-|RWS_SCALES              |livestock (1.66%)        |       1|—                           |        26|     +0.8%|
-|RWS_SHARED_DICTIONARIES |health_survey (7.13%)    |       3|—                           |        26|     -0.2%|
-|RWS_STRING_DELTAS       |rna_seq (7.9%)           |       2|hospital_events (0.333%)    |        19|     +0.1%|
-|RWS_STRING_PLANES       |bike_trips (6.91%)       |       1|—                           |        24|     +0.5%|
-|RWS_STRING_ROW_MAPS     |flights (29.8%)          |       4|—                           |        22|     +0.0%|
-|RWS_TEXT_PREFIX         |github_events (15.2%)    |       4|—                           |        17|     +0.6%|
-|RWS_TEXT_ZSTD           |health_records (1.87%)   |       1|—                           |         9|     -0.1%|
-|RWS_TIMESTAMPS          |bike_trips (33.4%)       |       1|—                           |        28|     +0.0%|
-|RWS_TRANSPOSE           |microarray (34.2%)       |       1|—                           |        28|     +0.2%|
+|Switch                  |Largest saving            | Over 1%|Largest increase            | Unchanged| Save time|
+|:-----------------------|:-------------------------|-------:|:---------------------------|---------:|---------:|
+|RWS_ADJACENT            |covid (10.6%)             |       1|—                           |        28|     -0.0%|
+|RWS_ALIGN               |hospital_events (0.788%)  |       0|flight_tables (0.265%)      |        20|     +0.0%|
+|RWS_CHANGES             |hospital_events (0.0774%) |       0|transit_ridership (0.0484%) |        24|     +0.4%|
+|RWS_COLUMN_ORDER        |hospital_events (16.3%)   |       4|—                           |        25|     -0.0%|
+|RWS_CONTEXT_STEPS       |health_records (12%)      |       6|—                           |        18|     +0.8%|
+|RWS_CONTEXTS            |clinical_trial (57.2%)    |      16|—                           |         7|     +0.5%|
+|RWS_DATES               |baseball (2.41%)          |       1|—                           |        28|     +0.0%|
+|RWS_DECIMAL_PREDICTION  |stock_returns (32.2%)     |       2|diamonds (0.0332%)          |        26|     +0.2%|
+|RWS_DEDUP_PAYLOADS      |microarray (34.2%)        |       3|hospital_events (2.91%)     |        11|     +0.5%|
+|RWS_DELTA               |email_network (0.187%)    |       0|—                           |        16|     +0.1%|
+|RWS_DERIVED             |air_temperature (89.1%)   |      16|—                           |         9|     +0.7%|
+|RWS_DIGITS              |hospital_events (14.1%)   |       5|—                           |        22|     +0.2%|
+|RWS_DOMINANT            |single_cell (5.04%)       |       2|commutes (1.97%)            |        11|     +0.2%|
+|RWS_FIT                 |flights (76.3%)           |       5|—                           |        24|     -0.0%|
+|RWS_FLOAT32             |air_temperature (62.3%)   |       2|—                           |        27|     +0.1%|
+|RWS_FLOAT32_LATTICE     |air_temperature (46.4%)   |       1|—                           |        28|     +0.1%|
+|RWS_FLOAT32_STRIDES     |air_temperature (29.3%)   |       1|—                           |        28|     +0.1%|
+|RWS_GLM                 |flight_models (38%)       |       3|—                           |        25|     -0.0%|
+|RWS_GRID                |growth_panel (0.991%)     |       0|—                           |        23|     -0.0%|
+|RWS_GROUP_LOOKUP        |—                         |       0|health_records (0.064%)     |        28|     +0.1%|
+|RWS_HEX                 |health_records (9.58%)    |       1|—                           |        28|     +0.1%|
+|RWS_LARGE_DICTIONARIES  |baseball (2.12%)          |       1|shakespeare (0.0512%)       |        24|     +0.1%|
+|RWS_LINEAR              |diamonds (10.2%)          |       5|flight_tables (0.449%)      |        14|     +0.5%|
+|RWS_LOG                 |stock_returns (55.2%)     |       3|—                           |        24|     +0.1%|
+|RWS_MATRIX_ROWS         |single_cell (41.5%)       |       8|covid (0.763%)              |        14|     +0.7%|
+|RWS_MATRIX_SELECTIONS   |stock_returns (54.8%)     |       3|—                           |        25|     -0.1%|
+|RWS_MISSING_MASKS       |health_survey (2.68%)     |       2|—                           |        26|     +0.5%|
+|RWS_MISSING_TERMS       |clinical_trial (5.73%)    |       2|—                           |        24|     +0.1%|
+|RWS_ORDERED             |health_survey (5.93%)     |       6|—                           |        13|     +0.6%|
+|RWS_PALETTE             |electricity (1.81%)       |       1|—                           |        26|     +0.7%|
+|RWS_PARTITIONS          |livestock (54.2%)         |       1|—                           |        28|     +0.1%|
+|RWS_PATCHES             |electricity (8.42%)       |       2|transit_ridership (0.55%)   |        22|     +0.4%|
+|RWS_PREDICT             |digits (48.8%)            |      14|email_network (2.36%)       |         5|     +0.1%|
+|RWS_PREDICTIONS         |flights (8.49%)           |       1|—                           |        28|     +0.1%|
+|RWS_PRODUCTS            |digits (47.3%)            |       1|—                           |        28|     -0.1%|
+|RWS_QR                  |flights (87.2%)           |       7|—                           |        22|     +0.1%|
+|RWS_QR_LOOKUPS          |flights (12.6%)           |       4|—                           |        23|     -0.1%|
+|RWS_RADIX               |flights (4%)              |       3|clinical_trial (0.00621%)   |        25|     +0.2%|
+|RWS_RECORDS             |covid (10.6%)             |       2|—                           |        27|     +0.1%|
+|RWS_RLE                 |clinical_trial (1.08%)    |       1|hospital_events (0.742%)    |        14|     +0.2%|
+|RWS_ROW_MAPS            |flights (76.6%)           |      10|hospital_events (3.98%)     |        17|     +0.1%|
+|RWS_SCALES              |livestock (3.56%)         |       1|—                           |        26|     +0.1%|
+|RWS_SHARED_DICTIONARIES |health_survey (7.13%)     |       3|—                           |        26|     +0.1%|
+|RWS_STRING_DELTAS       |rna_seq (7.9%)            |       2|hospital_events (0.333%)    |        18|     +0.0%|
+|RWS_STRING_PLANES       |bike_trips (6.91%)        |       1|—                           |        24|     +0.1%|
+|RWS_STRING_ROW_MAPS     |flights (36%)             |       4|—                           |        22|     +0.1%|
+|RWS_TEXT_PREFIX         |github_events (15.2%)     |       4|—                           |        17|     +0.3%|
+|RWS_TEXT_ZSTD           |health_records (1.87%)    |       1|—                           |         9|     +0.6%|
+|RWS_TIMESTAMPS          |bike_trips (33.4%)        |       1|—                           |        28|     -0.1%|
+|RWS_TRANSPOSE           |microarray (34.2%)        |       1|—                           |        28|     +0.0%|
 
 For repeated measurements on individual inputs, run
 `Rscript tools/encodings.R`. Its examples include tables and lists with
@@ -1338,13 +1352,13 @@ for (mode in codec_modes) {
 
 
 
-|Encoding              |Saved |Example                          |ms/MiB |Save p95 |Load   |Result    |
-|:---------------------|:-----|:--------------------------------|:------|:--------|:------|:---------|
-|Defaults vs. defaults |0%    |—                                |—      |2.75%    |1.38%  |control   |
-|Matrix selections     |4.76% |microarray 34.88% (6,639,422 B)  |-6.46  |3.26%    |-2.52% |Fail save |
-|Equal payloads        |2.35% |microarray 34.64% (6,567,758 B)  |-1.40  |11.57%   |0.26%  |Fail save |
-|Transposed matrices   |1.82% |microarray 34.64% (6,567,633 B)  |-0.49  |4.96%    |-0.10% |Fail save |
-|String deltas         |0.72% |email_network 19.66% (339,730 B) |-1.90  |4.56%    |0.29%  |Fail save |
+|Encoding              |Saved  |Example                          |ms/MiB |Save p95 |Load   |Result    |
+|:---------------------|:------|:--------------------------------|:------|:--------|:------|:---------|
+|Defaults vs. defaults |0%     |—                                |—      |2.64%    |-0.70% |control   |
+|Matrix selections     |4.76%  |microarray 34.88% (6,639,422 B)  |-6.09  |3.26%    |-2.71% |Fail save |
+|Equal payloads        |2.35%  |microarray 34.64% (6,567,758 B)  |-3.07  |2.79%    |-1.03% |Fail save |
+|Transposed matrices   |1.82%  |microarray 34.64% (6,567,633 B)  |-0.07  |4.37%    |-0.20% |Fail save |
+|String deltas         |0.738% |email_network 19.66% (339,737 B) |-0.25  |1.27%    |0.31%  |Fail save |
 
 
 
@@ -1355,35 +1369,37 @@ for (mode in codec_modes) {
 
 |Encoding                     |Saved   |Example                               |ms/MiB |Save p95 |Load   |Result          |
 |:----------------------------|:-------|:-------------------------------------|:------|:--------|:------|:---------------|
-|Defaults vs. defaults        |0%      |—                                     |—      |1.18%    |-1.44% |control         |
-|Replayed QR matrices         |16.3%   |census_income 83.96% (9,860,690 B)    |11.00  |1.37%    |0.97%  |pass            |
-|Matrix selections            |9.71%   |stock_returns 54.90% (6,441,329 B)    |-8.43  |1.49%    |-2.83% |pass            |
-|Replayed fit vectors         |4.72%   |flights 58.74% (5,539,046 B)          |-5.15  |1.16%    |-1.30% |pass            |
-|Logarithms                   |3.98%   |stock_returns 54.90% (6,443,165 B)    |1.57   |1.08%    |0.36%  |pass            |
-|Equal payloads               |3.95%   |microarray 34.64% (6,567,758 B)       |-8.25  |1.35%    |-0.43% |pass            |
-|Transposed matrices          |3.83%   |microarray 34.64% (6,567,633 B)       |-3.12  |1.11%    |-0.17% |pass            |
-|Character row maps           |2.75%   |flights 32.18% (1,846,291 B)          |-7.09  |1.30%    |-0.85% |pass            |
-|Computed vectors of glm fits |2.2%    |flight_models 30.17% (2,964,534 B)    |-7.18  |1.19%    |-0.16% |pass            |
-|Float32 values               |1.56%   |air_temperature 31.82% (2,371,976 B)  |10.14  |1.67%    |-0.68% |pass            |
-|String deltas                |1.02%   |rna_seq 7.73% (1,482,674 B)           |-17.22 |1.54%    |-1.63% |pass            |
-|Digit strings                |0.467%  |commutes 20.54% (340,174 B)           |0.04   |2.87%    |0.48%  |pass            |
-|Float32 strides              |0.433%  |air_temperature 12.35% (716,246 B)    |4.58   |1.77%    |-0.31% |pass            |
-|Shared numeric dictionaries  |0.427%  |health_survey 4.88% (170,253 B)       |7.72   |2.23%    |-0.42% |pass            |
-|Model matrix lookups         |0.389%  |flights 6.43% (267,184 B)             |-293   |0.97%    |-0.88% |pass            |
-|Timestamp strings            |0.305%  |bike_trips 27.70% (503,341 B)         |10.25  |1.51%    |-0.34% |pass            |
-|Hexadecimal keys             |0.0738% |health_records 3.78% (121,630 B)      |-37.69 |1.18%    |-0.11% |pass            |
-|Records                      |0.0315% |storm_tracks 7.85% (51,863 B)         |-93.02 |1.62%    |-0.02% |pass            |
-|Derived columns              |20%     |air_temperature 81.47% (22,351,924 B) |1.71   |6.09%    |-1.66% |Fail save       |
-|Row maps                     |13%     |flights 71.14% (9,593,892 B)          |-5.52  |8.78%    |-5.40% |Fail save       |
-|Prediction                   |4.43%   |flights 25.14% (1,306,997 B)          |13.39  |3.17%    |2.22%  |Fail save       |
-|Matrix row dictionaries      |3.1%    |flight_models 27.19% (2,562,026 B)    |45.00  |48.35%   |-3.19% |Fail cost, save |
-|Decimal prediction           |1.66%   |stock_returns 33.33% (2,646,106 B)    |3.61   |3.56%    |0.89%  |Fail save       |
-|Byte alignment               |0.157%  |hospital_events 8.50% (51,376 B)      |49.77  |1.74%    |-0.31% |Fail cost       |
-|Missing terms                |0.1%    |clinical_trial 4.37% (103,941 B)      |54.95  |1.65%    |0.15%  |Fail cost       |
-|Grid of products and ratios  |0.094%  |bike_trips 3.01% (40,819 B)           |56.49  |1.54%    |-0.20% |Fail cost       |
-|Scattered changes            |0.0743% |health_survey 2.42% (82,298 B)        |100    |2.72%    |-0.71% |Fail cost       |
-|String planes                |0.0695% |bike_trips 5.73% (79,906 B)           |141    |4.60%    |-0.27% |Fail cost, save |
-|Integer differences          |0.0187% |email_network 1.85% (22,339 B)        |-419   |1.32%    |-1.52% |Fail size       |
+|Defaults vs. defaults        |0%      |—                                     |—      |1.93%    |-1.55% |control         |
+|Prediction                   |4.68%   |flights 25.30% (1,306,997 B)          |14.62  |2.51%    |1.80%  |pass            |
+|Logarithms                   |4.04%   |stock_returns 54.90% (6,443,165 B)    |2.02   |2.54%    |0.45%  |pass            |
+|Equal payloads               |4.01%   |microarray 34.64% (6,567,758 B)       |-8.44  |2.62%    |-0.99% |pass            |
+|Transposed matrices          |3.9%    |microarray 34.64% (6,567,633 B)       |-0.69  |1.08%    |-0.19% |pass            |
+|Float32 values               |2.98%   |air_temperature 63.46% (4,730,560 B)  |4.95   |1.39%    |-0.95% |pass            |
+|Computed vectors of glm fits |2.24%   |flight_models 30.17% (2,964,534 B)    |-0.53  |2.75%    |0.32%  |pass            |
+|Decimal prediction           |1.69%   |stock_returns 33.33% (2,646,106 B)    |3.47   |2.91%    |1.09%  |pass            |
+|Float32 decimals             |1.44%   |air_temperature 46.41% (2,358,584 B)  |5.67   |2.90%    |-0.24% |pass            |
+|String deltas                |1.04%   |rna_seq 7.73% (1,482,674 B)           |-17.96 |2.27%    |-1.94% |pass            |
+|Digit strings                |0.517%  |commutes 20.54% (340,174 B)           |-2.81  |1.70%    |-1.06% |pass            |
+|Model matrix lookups         |0.396%  |flights 6.48% (267,263 B)             |-254   |2.03%    |-0.92% |pass            |
+|Timestamp strings            |0.31%   |bike_trips 27.70% (503,341 B)         |5.04   |2.23%    |-0.25% |pass            |
+|Hexadecimal keys             |0.0751% |health_records 3.78% (121,630 B)      |20.36  |1.91%    |-0.09% |pass            |
+|Derived columns              |20.2%   |air_temperature 89.14% (22,351,924 B) |1.69   |5.71%    |-2.24% |Fail save       |
+|Replayed QR matrices         |16.4%   |census_income 83.96% (9,860,690 B)    |10.55  |3.04%    |1.66%  |Fail save       |
+|Row maps                     |13.2%   |flights 71.31% (9,594,739 B)          |-5.12  |7.78%    |-6.14% |Fail save       |
+|Matrix selections            |9.87%   |stock_returns 54.90% (6,441,329 B)    |-7.95  |4.03%    |-3.69% |Fail save       |
+|Replayed fit vectors         |4.77%   |flights 58.77% (5,502,249 B)          |-3.82  |4.20%    |-2.33% |Fail save       |
+|Matrix row dictionaries      |3.15%   |flight_models 27.19% (2,562,026 B)    |45.11  |51.91%   |-1.83% |Fail cost, save |
+|Character row maps           |2.8%    |flights 32.36% (1,846,291 B)          |-7.29  |3.13%    |-1.75% |Fail save       |
+|Float32 strides              |0.694%  |air_temperature 29.35% (1,131,537 B)  |9.77   |3.59%    |-0.02% |Fail save       |
+|Shared numeric dictionaries  |0.435%  |health_survey 4.88% (170,253 B)       |23.74  |3.63%    |-0.30% |Fail save       |
+|Byte alignment               |0.159%  |hospital_events 8.50% (51,376 B)      |37.44  |3.69%    |-0.89% |Fail cost, save |
+|Missing terms                |0.102%  |clinical_trial 4.37% (103,941 B)      |69.87  |2.19%    |0.13%  |Fail cost       |
+|Grid of products and ratios  |0.0956% |bike_trips 3.01% (40,819 B)           |32.64  |2.61%    |-0.26% |Fail cost       |
+|Scattered changes            |0.0756% |health_survey 2.42% (82,298 B)        |109    |1.70%    |-0.65% |Fail cost       |
+|String planes                |0.0707% |bike_trips 5.73% (79,906 B)           |157    |3.12%    |-0.04% |Fail cost, save |
+|Lists of row numbers         |0.0444% |livestock 44.59% (71,824 B)           |79.29  |2.56%    |-0.02% |Fail cost       |
+|Records                      |0.032%  |storm_tracks 7.85% (51,863 B)         |42.36  |1.47%    |-0.04% |Fail cost       |
+|Integer differences          |0.019%  |email_network 1.85% (22,339 B)        |86.59  |2.03%    |-0.16% |Fail size, cost |
 
 
 
@@ -1394,54 +1410,57 @@ for (mode in codec_modes) {
 
 |Encoding                     |Saved      |Example                               |ms/MiB |Save p95 |Load    |Result                |
 |:----------------------------|:----------|:-------------------------------------|:------|:--------|:-------|:---------------------|
-|Defaults vs. defaults        |0%         |—                                     |—      |4.82%    |0.90%   |control               |
-|Matrix selections            |11%        |stock_returns 54.85% (6,352,632 B)    |-12.81 |4.73%    |-0.49%  |pass                  |
-|Transposed matrices          |4.64%      |microarray 34.20% (6,431,464 B)       |4.16   |4.24%    |-0.11%  |pass                  |
-|Computed vectors of glm fits |2.62%      |flight_models 37.99% (2,830,405 B)    |-1.46  |4.73%    |-0.14%  |pass                  |
-|Matrix products              |2.09%      |digits 31.52% (2,813,405 B)           |32.45  |4.84%    |1.61%   |pass                  |
-|Decimal prediction           |1.86%      |stock_returns 32.22% (2,485,864 B)    |-2.14  |2.64%    |0.45%   |pass                  |
-|Float32 values               |1.74%      |air_temperature 29.75% (2,152,258 B)  |30.49  |2.18%    |0.26%   |pass                  |
-|String deltas                |1.26%      |rna_seq 7.90% (1,484,350 B)           |-1.36  |2.36%    |-1.25%  |pass                  |
-|Character row maps           |1.26%      |flights 29.79% (791,755 B)            |-248   |2.70%    |-7.11%  |pass                  |
-|Text prefix                  |1.01%      |github_events 15.15% (523,584 B)      |135    |4.29%    |2.36%   |pass                  |
-|Digit strings                |0.408%     |commutes 13.88% (136,588 B)           |-154   |2.47%    |0.74%   |pass                  |
-|Timestamp strings            |0.358%     |bike_trips 33.41% (474,797 B)         |41.50  |4.81%    |-0.17%  |pass                  |
-|Records                      |0.292%     |covid 10.55% (335,535 B)              |137    |3.92%    |-0.04%  |pass                  |
-|Adjacent columns             |0.253%     |covid 10.55% (335,535 B)              |105    |3.08%    |-0.12%  |pass                  |
-|Hexadecimal keys             |0.155%     |health_records 9.58% (204,821 B)      |215    |4.36%    |-0.09%  |pass                  |
-|Derived columns              |22.6%      |air_temperature 81.47% (22,351,924 B) |3.51   |9.22%    |-5.51%  |Fail save             |
-|Replayed QR matrices         |19.1%      |flights 86.16% (11,615,062 B)         |13.65  |6.75%    |1.35%   |Fail save             |
-|Matrix row dictionaries      |9.71%      |single_cell 40.93% (9,348,114 B)      |59.09  |17.78%   |-2.59%  |Fail save             |
-|Row maps                     |8.45%      |flights 74.17% (5,357,952 B)          |-157   |6.16%    |-20.64% |Fail save             |
-|Column contexts              |5.83%      |clinical_trial 57.24% (947,877 B)     |370    |50.36%   |82.23%  |Fail cost, save, load |
-|Replayed fit vectors         |5.65%      |flights 74.47% (5,443,435 B)          |-1.81  |6.25%    |-0.66%  |Fail save             |
-|Logarithms                   |4.84%      |stock_returns 55.20% (6,443,165 B)    |12.50  |5.45%    |0.40%   |Fail save             |
-|Equal payloads               |4.74%      |microarray 34.20% (6,431,561 B)       |-29.28 |5.42%    |-0.45%  |Fail save             |
-|Prediction                   |3.01%      |exchange_rates 15.47% (46,520 B)      |160    |13.33%   |-4.19%  |Fail save             |
-|Dominant values              |0.905%     |digits 7.54% (498,284 B)              |139    |5.57%    |-2.69%  |Fail save             |
-|Linear prediction            |0.802%     |diamonds 10.24% (742,427 B)           |115    |6.33%    |-2.06%  |Fail save             |
-|Palette                      |0.738%     |digits 12.71% (889,806 B)             |98.40  |5.27%    |-1.88%  |Fail save             |
-|Float32 strides              |0.539%     |air_temperature 12.35% (716,129 B)    |69.21  |5.10%    |-0.18%  |Fail save             |
-|Shared numeric dictionaries  |0.485%     |health_survey 7.13% (183,280 B)       |80.62  |5.44%    |0.12%   |Fail save             |
-|Column steps and differences |0.472%     |health_records 12.02% (264,146 B)     |740    |15.96%   |4.04%   |Fail cost, save       |
-|Model matrix lookups         |0.44%      |flights 11.46% (241,563 B)            |-987   |5.38%    |-0.63%  |Fail save             |
-|Ordered doubles              |0.437%     |health_survey 5.93% (150,287 B)       |405    |7.57%    |0.90%   |Fail cost, save       |
-|Column order                 |0.237%     |hospital_events 16.27% (37,119 B)     |445    |4.07%    |0.39%   |Fail cost             |
-|Mixed radix                  |0.136%     |flights 3.62% (70,054 B)              |1,088  |5.55%    |-0.83%  |Fail cost, save       |
-|Zstandard level 6 for text   |0.103%     |health_records 1.87% (36,768 B)       |1,245  |12.79%   |0.14%   |Fail cost, save       |
-|Missing masks                |0.0914%    |health_survey 2.68% (65,821 B)        |925    |3.87%    |0.08%   |Fail cost             |
-|Missing terms                |0.0757%    |clinical_trial 5.73% (43,028 B)       |788    |3.82%    |0.21%   |Fail cost             |
-|String planes                |0.0717%    |bike_trips 6.91% (70,273 B)           |491    |3.78%    |0.40%   |Fail cost             |
-|Large dictionaries           |0.0462%    |baseball 2.12% (53,032 B)             |2,148  |5.97%    |1.52%   |Fail cost, save       |
-|Date strings                 |0.0459%    |baseball 2.41% (60,585 B)             |839    |4.60%    |0.32%   |Fail cost             |
-|Patches                      |0.0334%    |electricity 8.42% (34,734 B)          |2,420  |3.88%    |0.58%   |Fail cost             |
-|Grid of products and ratios  |0.0248%    |electricity 0.98% (3,721 B)           |2,285  |5.28%    |0.26%   |Fail size, cost, save |
-|Numeric runs                 |0.0245%    |clinical_trial 1.08% (7,696 B)        |2,302  |3.15%    |-0.71%  |Fail size, cost       |
-|Byte alignment               |0.0183%    |hospital_events 0.79% (1,524 B)       |1,834  |2.71%    |-1.21%  |Fail size, cost       |
-|Per-element scales           |0.00253%   |livestock 1.66% (2,249 B)             |31,766 |6.10%    |0.36%   |Fail size, cost, save |
-|Integer differences          |0.0023%    |email_network 0.19% (1,999 B)         |8,253  |3.17%    |0.19%   |Fail size, cost       |
-|Scattered changes            |0.0012%    |clinical_trial 0.07% (513 B)          |32,373 |4.95%    |-0.77%  |Fail size, cost       |
-|Group lookup                 |-0.000937% |—                                     |—      |5.06%    |-0.08%  |Fail size, save       |
+|Defaults vs. defaults        |0%         |—                                     |—      |0.88%    |-0.16%  |control               |
+|Replayed QR matrices         |19.7%      |flights 87.15% (11,398,533 B)         |8.82   |1.96%    |0.39%   |pass                  |
+|Matrix selections            |11.5%      |stock_returns 54.85% (6,352,632 B)    |-16.36 |1.68%    |-0.78%  |pass                  |
+|Replayed fit vectors         |5.88%      |flights 76.30% (5,410,807 B)          |-7.42  |2.89%    |-0.43%  |pass                  |
+|Logarithms                   |5.06%      |stock_returns 55.20% (6,443,165 B)    |1.90   |2.09%    |0.21%   |pass                  |
+|Equal payloads               |4.95%      |microarray 34.20% (6,431,561 B)       |-29.22 |2.25%    |-0.91%  |pass                  |
+|Transposed matrices          |4.85%      |microarray 34.20% (6,431,464 B)       |-3.46  |0.73%    |-0.16%  |pass                  |
+|Float32 values               |3.6%       |air_temperature 62.35% (4,510,842 B)  |12.35  |1.07%    |0.02%   |pass                  |
+|Computed vectors of glm fits |2.75%      |flight_models 37.99% (2,830,405 B)    |-3.60  |1.50%    |0.23%   |pass                  |
+|Matrix products              |2.18%      |digits 47.33% (2,813,405 B)           |14.99  |1.06%    |1.80%   |pass                  |
+|Decimal prediction           |1.95%      |stock_returns 32.22% (2,485,864 B)    |-17.47 |0.96%    |0.40%   |pass                  |
+|Float32 decimals             |1.84%      |air_temperature 46.41% (2,358,584 B)  |1.25   |1.92%    |-0.15%  |pass                  |
+|Character row maps           |1.43%      |flights 35.99% (944,993 B)            |-209   |2.86%    |-7.99%  |pass                  |
+|String deltas                |1.32%      |rna_seq 7.90% (1,484,350 B)           |-18.87 |0.82%    |-0.77%  |pass                  |
+|Text prefix                  |1.06%      |github_events 15.15% (523,584 B)      |94.87  |2.98%    |1.20%   |pass                  |
+|Float32 strides              |0.889%     |air_temperature 29.35% (1,131,537 B)  |3.68   |1.66%    |-0.02%  |pass                  |
+|Linear prediction            |0.839%     |diamonds 10.24% (742,427 B)           |15.53  |4.41%    |-4.07%  |pass                  |
+|Dominant values              |0.656%     |single_cell 5.04% (699,525 B)         |114    |1.97%    |-3.13%  |pass                  |
+|Shared numeric dictionaries  |0.508%     |health_survey 7.13% (183,280 B)       |32.94  |1.32%    |-0.08%  |pass                  |
+|Digit strings                |0.476%     |commutes 13.88% (136,588 B)           |-131   |1.03%    |1.58%   |pass                  |
+|Model matrix lookups         |0.461%     |flights 12.57% (241,600 B)            |-849   |1.60%    |-0.01%  |pass                  |
+|Timestamp strings            |0.375%     |bike_trips 33.41% (474,797 B)         |-40.55 |1.05%    |-0.27%  |pass                  |
+|Records                      |0.306%     |covid 10.55% (335,535 B)              |53.13  |1.59%    |-0.08%  |pass                  |
+|Adjacent columns             |0.265%     |covid 10.55% (335,535 B)              |38.20  |0.87%    |-0.22%  |pass                  |
+|Column order                 |0.248%     |hospital_events 16.29% (37,158 B)     |142    |0.93%    |-0.36%  |pass                  |
+|Hexadecimal keys             |0.162%     |health_records 9.58% (204,821 B)      |-46.16 |1.20%    |-0.13%  |pass                  |
+|Mixed radix                  |0.143%     |flights 4.00% (70,054 B)              |220    |2.71%    |-1.42%  |pass                  |
+|Replayed predictions         |0.124%     |flights 8.49% (155,935 B)             |-6.63  |0.66%    |-0.06%  |pass                  |
+|Missing terms                |0.0793%    |clinical_trial 5.73% (43,028 B)       |-83.70 |3.06%    |-0.09%  |pass                  |
+|String planes                |0.0751%    |bike_trips 6.91% (70,273 B)           |6.25   |1.29%    |0.01%   |pass                  |
+|Lists of row numbers         |0.057%     |livestock 54.16% (71,945 B)           |44.51  |0.91%    |0.01%   |pass                  |
+|Date strings                 |0.048%     |baseball 2.41% (60,585 B)             |147    |1.68%    |0.08%   |pass                  |
+|Derived columns              |23.4%      |air_temperature 89.14% (22,351,924 B) |1.24   |6.77%    |-5.62%  |Fail save             |
+|Matrix row dictionaries      |10.1%      |single_cell 41.51% (9,348,114 B)      |34.98  |22.48%   |-3.62%  |Fail save             |
+|Row maps                     |8.96%      |flights 76.64% (5,514,711 B)          |-127   |6.34%    |-22.30% |Fail save             |
+|Column contexts              |6.09%      |clinical_trial 57.24% (947,877 B)     |318    |45.50%   |86.91%  |Fail cost, save, load |
+|Prediction                   |5.54%      |digits 48.76% (2,980,291 B)           |79.64  |13.19%   |-4.98%  |Fail save             |
+|Column steps and differences |0.494%     |health_records 12.02% (264,146 B)     |480    |11.06%   |3.05%   |Fail cost, save       |
+|Ordered doubles              |0.447%     |health_survey 5.93% (150,287 B)       |333    |9.80%    |0.82%   |Fail cost, save       |
+|Zstandard level 6 for text   |0.108%     |health_records 1.87% (36,768 B)       |817    |8.00%    |-0.40%  |Fail cost, save       |
+|Missing masks                |0.0957%    |health_survey 2.68% (65,821 B)        |917    |3.05%    |-0.21%  |Fail cost             |
+|Palette                      |0.0731%    |electricity 1.81% (6,964 B)           |660    |5.04%    |0.08%   |Fail size, cost, save |
+|Large dictionaries           |0.0484%    |baseball 2.12% (53,032 B)             |893    |3.29%    |0.01%   |Fail cost             |
+|Patches                      |0.035%     |electricity 8.42% (34,734 B)          |648    |1.50%    |0.11%   |Fail cost             |
+|Grid of products and ratios  |0.026%     |growth_panel 0.99% (19,163 B)         |273    |3.33%    |0.13%   |Fail size, cost       |
+|Numeric runs                 |0.0257%    |clinical_trial 1.08% (7,696 B)        |459    |2.13%    |-1.93%  |Fail size, cost       |
+|Byte alignment               |0.0192%    |hospital_events 0.79% (1,516 B)       |1,789  |2.11%    |-0.42%  |Fail size, cost       |
+|Per-element scales           |0.00265%   |livestock 3.56% (2,249 B)             |4,575  |1.60%    |-0.09%  |Fail size, cost       |
+|Integer differences          |0.0024%    |email_network 0.19% (1,999 B)         |5,807  |1.69%    |-0.32%  |Fail size, cost       |
+|Scattered changes            |0.0013%    |hospital_events 0.08% (148 B)         |19,106 |2.66%    |0.06%   |Fail size, cost       |
+|Group lookup                 |-0.000981% |—                                     |—      |3.38%    |0.00%   |Fail size             |
 
 # Versions and machine
 
@@ -1488,7 +1507,7 @@ tibble::tribble(
 |rws                        |0.3.0                        |
 |Zstandard bundled with rws |1.6.0                        |
 |qs2                        |0.5.0                        |
-|Commit of the checkout     |1257a3e2                     |
+|Commit of the checkout     |7e2239ac                     |
 |Processor                  |Apple M4 Pro                 |
 |Physical cores             |14                           |
 |Memory                     |52 GB                        |
@@ -1562,52 +1581,53 @@ sessionInfo()
 ##  [63] pwt10_10.01-0               Formula_1.2-6              
 ##  [65] progressr_1.2.0             ggridges_0.5.7             
 ##  [67] survival_3.8-6              iterators_1.0.14           
-##  [69] foreach_1.5.2               ALL_1.56.0                 
-##  [71] tools_4.6.1                 ica_1.0-3                  
-##  [73] Rcpp_1.1.2                  glue_1.8.1                 
-##  [75] gridExtra_2.3.1             SparseArray_1.14.0         
-##  [77] xfun_0.64                   ranger_0.18.0              
-##  [79] DESeq2_1.54.2               MatrixGenerics_1.26.0      
-##  [81] numDeriv_2016.8-1.1         withr_3.0.3                
-##  [83] fastmap_1.2.0               mitools_2.7                
-##  [85] boot_1.3-32                 spData_2.3.5               
-##  [87] eventdataR_0.3.1            callr_3.8.0                
-##  [89] digest_0.6.39               timechange_0.4.0           
-##  [91] R6_2.6.1                    scattermore_1.2            
-##  [93] airway_1.34.0               generics_0.1.4             
-##  [95] pls_2.9-0                   data.table_1.18.6.1        
-##  [97] class_7.3-23                httr_1.4.9                 
-##  [99] S4Arrays_1.14.3             uwot_0.2.5                 
-## [101] pkgconfig_2.0.3             gtable_0.3.6               
-## [103] S7_1.0.1                    XVector_0.54.0             
-## [105] furrr_0.4.0                 htmltools_0.5.9            
-## [107] dotCall64_1.2               nycflights13_1.0.2         
-## [109] SeuratObject_5.4.0          scales_1.4.0               
-## [111] Biobase_2.74.1              png_0.1-9                  
-## [113] reformulas_0.4.4            tsibble_1.2.0              
-## [115] knitr_1.53                  tzdb_0.5.0                 
-## [117] reshape2_1.4.5              nlme_3.1-169               
-## [119] nloptr_2.2.1                proxy_0.4-29               
-## [121] cachem_1.1.0                zoo_1.9-1                  
-## [123] rsample_1.3.2               stringr_1.6.0              
-## [125] KernSmooth_2.23-26          parallel_4.6.1             
-## [127] stringmagic_1.3.0           pillar_1.11.1              
-## [129] grid_4.6.1                  vctrs_0.7.4                
-## [131] RANN_2.6.3                  fixest_0.14.2              
-## [133] cluster_2.1.8.2             evaluate_1.0.5             
-## [135] readr_2.2.0                 cli_3.6.6                  
-## [137] locfit_1.5-9.12             compiler_4.6.1             
-## [139] rlang_1.3.0                 future.apply_1.21.0        
-## [141] labeling_0.4.3              classInt_0.4-11            
-## [143] ps_1.9.3                    plyr_1.8.9                 
-## [145] stringi_1.8.9               pharmaverseadam_1.4.0      
-## [147] viridisLite_0.4.3           BiocParallel_1.48.1        
-## [149] glmnet_5.2                  Matrix_1.7-5               
-## [151] Lahman_14.0-0               RcppHNSW_0.7.0             
-## [153] hms_1.1.4                   patchwork_1.3.2            
-## [155] future_1.83.0               tsibbledata_0.4.1          
-## [157] statmod_1.5.3               SummarizedExperiment_1.44.0
-## [159] haven_2.6.1                 rbibutils_2.4.1            
-## [161] igraph_2.3.4                RcppParallel_6.2.2         
-## [163] bslib_0.12.0
+##  [69] systemfonts_1.3.6           foreach_1.5.2              
+##  [71] ALL_1.56.0                  tools_4.6.1                
+##  [73] ragg_1.6.0                  ica_1.0-3                  
+##  [75] Rcpp_1.1.2                  glue_1.8.1                 
+##  [77] gridExtra_2.3.1             SparseArray_1.14.0         
+##  [79] xfun_0.64                   ranger_0.18.0              
+##  [81] DESeq2_1.54.2               MatrixGenerics_1.26.0      
+##  [83] numDeriv_2016.8-1.1         withr_3.0.3                
+##  [85] fastmap_1.2.0               mitools_2.7                
+##  [87] boot_1.3-32                 spData_2.3.5               
+##  [89] eventdataR_0.3.1            callr_3.8.0                
+##  [91] digest_0.6.39               timechange_0.4.0           
+##  [93] R6_2.6.1                    textshaping_1.1.0          
+##  [95] scattermore_1.2             airway_1.34.0              
+##  [97] generics_0.1.4              pls_2.9-0                  
+##  [99] data.table_1.18.6.1         class_7.3-23               
+## [101] httr_1.4.9                  S4Arrays_1.14.3            
+## [103] uwot_0.2.5                  pkgconfig_2.0.3            
+## [105] gtable_0.3.6                S7_1.0.1                   
+## [107] XVector_0.54.0              furrr_0.4.0                
+## [109] htmltools_0.5.9             dotCall64_1.2              
+## [111] nycflights13_1.0.2          SeuratObject_5.4.0         
+## [113] scales_1.4.0                Biobase_2.74.1             
+## [115] png_0.1-9                   reformulas_0.4.4           
+## [117] tsibble_1.2.0               knitr_1.53                 
+## [119] tzdb_0.5.0                  reshape2_1.4.5             
+## [121] nlme_3.1-169                nloptr_2.2.1               
+## [123] proxy_0.4-29                cachem_1.1.0               
+## [125] zoo_1.9-1                   rsample_1.3.2              
+## [127] stringr_1.6.0               KernSmooth_2.23-26         
+## [129] parallel_4.6.1              stringmagic_1.3.0          
+## [131] pillar_1.11.1               grid_4.6.1                 
+## [133] vctrs_0.7.4                 RANN_2.6.3                 
+## [135] fixest_0.14.2               cluster_2.1.8.2            
+## [137] evaluate_1.0.5              readr_2.2.0                
+## [139] cli_3.6.6                   locfit_1.5-9.12            
+## [141] compiler_4.6.1              rlang_1.3.0                
+## [143] future.apply_1.21.0         labeling_0.4.3             
+## [145] classInt_0.4-11             ps_1.9.3                   
+## [147] plyr_1.8.9                  stringi_1.8.9              
+## [149] pharmaverseadam_1.4.0       viridisLite_0.4.3          
+## [151] BiocParallel_1.48.1         glmnet_5.2                 
+## [153] Matrix_1.7-5                Lahman_14.0-0              
+## [155] RcppHNSW_0.7.0              hms_1.1.4                  
+## [157] patchwork_1.3.2             future_1.83.0              
+## [159] tsibbledata_0.4.1           statmod_1.5.3              
+## [161] SummarizedExperiment_1.44.0 haven_2.6.1                
+## [163] rbibutils_2.4.1             igraph_2.3.4               
+## [165] RcppParallel_6.2.2          bslib_0.12.0
 ```
