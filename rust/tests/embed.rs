@@ -185,7 +185,7 @@ mod unix {
         let mut info = rws_file_info::default();
         rws_info(call.path, &mut info);
         if info.size as usize != std::mem::size_of::<rws_file_info>()
-            || info.format != 1
+            || info.format != rws_format_version()
             || info.content != RWS_INFO_WORKSPACE
             || info.compressed != 1
             || info.rws_version.map(Some) != crate_version
