@@ -669,6 +669,30 @@ test_that("a reader computes the steps of a product as the stream says they were
   expect_true(same_bits(rws_unserialize(bytes)[[3L]], once))
 })
 
+test_that("steps that round twice give the same bits with AVX and without it", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  without_avx <- function(expr) {
+    scope_fused_steps("without_fma")
+    expr
+  }
+
+  # 1,024 rows go through the loops at once, and what is left of these
+  # leaves each remainder of a division by four
+  set.seed(785)
+  for (rows in 1101:1104) {
+    x <- matrix(round(rnorm(rows * 8L, 50, 10), 2), rows)
+    factor <- matrix(rnorm(40L), 8L)
+    v <- list(x, factor, reference_product(x, factor))
+    bytes <- rws_serialize(v, "compact")
+    expect_true(has_product(bytes))
+    expect_false(steps_fused(bytes))
+    expect_identical(without_avx(rws_serialize(v, "compact")), bytes)
+    expect_true(same_bits(rws_unserialize(bytes), v))
+    expect_true(same_bits(without_avx(rws_unserialize(bytes)), v))
+  }
+})
+
 test_that("a factor that costs more than the blocks is passed over for one that costs less", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
