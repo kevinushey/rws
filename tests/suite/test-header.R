@@ -166,7 +166,7 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   # the first bit without a use yet, in the shortest bitmap that has it
-  free <- min(setdiff(0:62, feature_bits))
+  free <- min(setdiff(0:63, feature_bits))
   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
   reject(with_bitmap(saved, bits), "unsupported extensions", "rws_unsupported_error")
   for (n in 10:14)
@@ -236,6 +236,54 @@ test_that("only an attributed list can carry two nonempty spans in its column or
     expect_error(rws_unserialize(object(2, 0, 1, 1, tag)), "unexpected column order")
   for (bad in list(object(2, 1, 1, 1), object(2, 0, 1, 0), object(2, 0, 1, 2), object(257, 0, 1, 1)))
     expect_error(rws_unserialize(bad), "invalid column order")
+})
+
+test_that("a list of row numbers requires its feature and the group of each row", {
+  header <- set_features(file_header(rws_serialize(1L, "compact")), "partitions")
+  marker <- as.raw(c(234, rep(255, 8), 1))
+  item <- function(groups, tag = 12) c(as.raw(tag), varints(length(groups)), writeBin(groups, raw(), endian = "little"))
+  object <- function(groups = c(1L, 2L, 1L), length = 2, flags = 0, tag = 12, list_tag = 17, before = raw(), after = raw()) {
+    data <- c(before, as.raw(c(list_tag)), marker, as.raw(flags), varints(length), item(groups, tag), after, as.raw(31))
+    with_digest(c(header, varints(length(data)), as.raw(0), data))
+  }
+  bytes <- object()
+  expect_identical(rws_unserialize(bytes), list(c(1L, 3L), 2L))
+  expect_identical(rws_unserialize(object(c(3L, 1L, 1L), 3)), list(2:3, integer(), 1L))
+  expect_identical(rws_unserialize(object(integer(), 0)), list())
+  expect_identical(rws_unserialize(object(flags = 2)), list(c(1L, 3L), 2L))
+  unmarked <- redigest(set_features(bytes, "partitions", value = FALSE))
+  expect_error(rws_unserialize(unmarked), "unexpected list of row numbers")
+  expect_error(rws_unserialize(object(list_tag = 18)), "unexpected list of row numbers")
+  for (flags in c(4, 8, 0x80, 0xff))
+    expect_error(rws_unserialize(object(flags = flags)), "invalid list of row numbers")
+  for (tag in c(11, 13, 16, 17, 0x2c, 0x4c, 0x8c))
+    expect_error(rws_unserialize(object(tag = tag)), "invalid groups of rows")
+  for (length in c(4, 2^31, 2^53))
+    expect_error(rws_unserialize(object(length = length)), "invalid length of a list of row numbers")
+  expect_error(rws_unserialize(object(integer(), 1)), "invalid length of a list of row numbers")
+  for (group in c(0L, 3L, -1L, NA_integer_, .Machine$integer.max))
+    expect_error(rws_unserialize(object(c(1L, group, 2L))), "invalid group of a row")
+  expect_error(rws_unserialize(object(1L, 0)), "invalid group of a row")
+
+  # With ids, the list and then its elements take them in order.
+  out <- rws_unserialize(object(flags = 1, before = as.raw(c(17, 2)), after = as.raw(c(1, 1))))
+  expect_identical(out, list(list(c(1L, 3L), 2L), 2L))
+  expect_true(same_object(out[[1L]][[2L]], out[[2L]]))
+  out <- rws_unserialize(object(flags = 1, list_tag = 0x91, before = as.raw(c(17, 3)), after = as.raw(c(1, 0, 1, 1))))
+  expect_identical(out, list(list(c(1L, 3L), 2L), list(c(1L, 3L), 2L), c(1L, 3L)))
+  expect_true(same_object(out[[1L]], out[[2L]]))
+  expect_true(same_object(out[[1L]][[1L]], out[[3L]]))
+  expect_error(rws_unserialize(object(before = as.raw(c(17, 2)), after = as.raw(c(1, 0)))), "reference to an unknown object")
+
+  # The attributes follow the item.
+  name <- c(as.raw(c(0x89, 0x22)), charToRaw("note"))
+  out <- rws_unserialize(object(list_tag = 0x31, after = c(name, item(7L), as.raw(0))))
+  expect_identical(out, structure(list(c(1L, 3L), 2L), note = 7L))
+
+  # The elements are as long together as the item, which is in the input.
+  stored <- function(data) c(varints(length(data)), as.raw(0), data)
+  truncated <- with_digest(c(header, stored(c(as.raw(17), marker, as.raw(0), varints(2), as.raw(12), varints(2^20)))))
+  expect_error(rws_unserialize(truncated), "corrupt or truncated")
 })
 
 test_that("a vector computed from a fit requires its feature and a double vector in a list", {

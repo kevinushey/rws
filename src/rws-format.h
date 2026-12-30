@@ -497,7 +497,8 @@ enum {
    than the list has, each from one to the length. Element g of the list
    is an integer vector without attributes: the one-based positions of g
    in that item, in increasing order. With RWS_PARTITION_IDS, each element
-   takes an object id once the item is read, in the order of the list.
+   takes an object id once the item is read, in the order of the list,
+   whether or not anything refers to it.
    With RWS_PARTITION_GROWABLE, each has the growable bit, as
    RWS_NULL_GROWABLE gives it to one that is written out. */
 #define RWS_PARTITION_MARKER (UINT64_MAX - 21)

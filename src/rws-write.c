@@ -4187,8 +4187,9 @@ static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
  *
  * A reader makes every element the same way, so nothing but its numbers
  * may tell one from another: each is an integer vector with no attributes
- * that is not ALTREP, and either all of them take an id or none does. One
- * that has an id already, or is in the list twice, would be a reference.
+ * that is not ALTREP. If something else may hold one of them, they all take
+ * an id, which costs nothing in the file. One that has an id already, or
+ * is in the list twice, would be a reference.
  */
 typedef struct partition {
   size_t rows;
@@ -4258,7 +4259,7 @@ static bool partition_shape(rws_writer* w, const SEXP* items, R_xlen_t n, bool i
 
   if (rows < RWS_PARTITION_MIN_ROWS || rows > INT_MAX || (size_t) n > rows)
     return false;
-  if ((growable != 0 && growable != (size_t) n) || (shared != 0 && shared != (size_t) n))
+  if (growable != 0 && growable != (size_t) n)
     return false;
 
   /* the cheap half of what partition_groups() checks: most lists of
@@ -4347,7 +4348,8 @@ static size_t buffered_cost(
  * is an estimate, which leaves out what they would share with other
  * vectors, so the list is left as it is unless that is more than the
  * groups take with their header. The elements are measured only until it
- * is.
+ * is: each measure may stop at its limit, which is one more than what
+ * remains.
  */
 static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP groups, const partition* shape)
 {
@@ -4367,12 +4369,12 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
   for (R_xlen_t i = 0; i < n && plain <= cost; i++) {
     size_t length = (size_t) XLENGTH(items[i]) * sizeof(int);
     if (length >= RWS_FILTER_MIN_SIZE) {
-      plain += integer_cost(w, items[i], cost - plain);
+      plain += integer_cost(w, items[i], cost - plain + 1);
       continue;
     }
 
     if (size + PARTITION_ITEM_HEADER + length > RWS_BLOCK_SIZE) {
-      plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain);
+      plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain + 1);
       size = gathered = 0;
     }
     bytes[size++] = RWS_INT;
@@ -4383,7 +4385,7 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
     gathered += length;
   }
   if (size != 0 && plain <= cost)
-    plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain);
+    plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain + 1);
 
   UNPROTECT(1);
   return plain > cost;
