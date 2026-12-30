@@ -2495,6 +2495,7 @@ size_t rws_encode_float32(
   const rws_float32_strides* strides,
   rws_search search,
   size_t limit,
+  size_t* plain,
   uint8_t* dest,
   uint8_t* scratch
 ) {
@@ -2567,10 +2568,16 @@ size_t rws_encode_float32(
      gets room past the size to beat. Without a lattice there is none,
      and the sizes are those of earlier builds. */
   size_t room = 0;
+  /* A caller that asks what the block takes without a lattice has the
+     others encoded as if there were none: 'other' is their best, and
+     what each of them has to come under. */
+  size_t other = best;
+  bool apart = false;
   if (try_lattice) {
     size_t size = encode_lattice(w, data, count, keys, special, strides, best, dest, scratch);
     if (size) {
       best = size;
+      apart = plain != NULL;
       room = n - best < FLOAT32_FRAME_ROOM ? n - best : FLOAT32_FRAME_ROOM;
     }
   }
@@ -2603,10 +2610,14 @@ size_t rws_encode_float32(
     rws_shuffle((const uint8_t*) codes, planes, 4 * count, 4);
     size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
     size_t used = header;
-    for (unsigned j = 0; j < 4 && used < best; j++) {
-      size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, best - used + room);
-      used = size ? used + size : best;
+    size_t budget = apart ? other : best;
+    size_t capacity = apart ? other : best + room;
+    for (unsigned j = 0; j < 4 && used < budget; j++) {
+      size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, capacity - used);
+      used = size ? used + size : budget;
     }
+    if (apart && used < other)
+      other = used;
     if (used < best) {
       dest[0] = (uint8_t) method;
       memcpy(dest + 1, &special, 8);
@@ -2616,6 +2627,8 @@ size_t rws_encode_float32(
       best = used;
     }
   }
+  if (plain != NULL)
+    *plain = apart && other < n && other < limit ? other : 0;
   return best < n && best < limit ? best : 0;
 }
 

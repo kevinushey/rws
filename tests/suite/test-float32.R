@@ -839,6 +839,49 @@ test_that("blocks that are not on a lattice are written as before", {
   }
 })
 
+test_that("a table's column that is smaller coded than as a lattice stays coded", {
+  skip_if_not(packs_decimals())
+  scope_envvars(compression_switches)
+  set.seed(779)
+  # Hundredths that repeat the row before them now and then. A column of
+  # a table is coded from its contexts if that saves a margin on its
+  # blocks. A lattice makes the blocks smaller, and where the coding is
+  # smaller still but not by the margin, the column stays coded, as it
+  # is without lattices.
+  n <- 6000L
+  sizes <- NULL
+  for (levels in c(40L, 100L, 300L)) {
+    for (keep in c(0, 0.3, 0.5, 0.7)) {
+      k <- sample(100L + seq_len(levels), n, TRUE)
+      same <- which(runif(n) < keep & seq_len(n) > 1L)
+      for (i in same)
+        k[i] <- k[i - 1L]
+      x <- data.frame(id = seq_len(n), value = as_float32(k / 100))
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_FLOAT32_LATTICE = 0)
+        before <- rws_serialize(x, mode)
+        Sys.unsetenv("RWS_FLOAT32_LATTICE")
+        after <- rws_serialize(x, mode)
+        expect_lte(length(after), length(before))
+        expect_identical(rws_unserialize(after), x)
+        sizes <- rbind(sizes, data.frame(
+          mode = mode,
+          coded = has_feature(before, "contexts"),
+          same = identical(before, after),
+          lattice = has_feature(after, "float32_lattice")
+        ))
+      }
+    }
+  }
+
+  # Both outcomes occur: columns that stay coded, to the byte, and coded
+  # columns that a lattice takes because it is smaller.
+  compact <- sizes[sizes$mode == "compact", ]
+  expect_true(all(compact$coded))
+  expect_true(sum(compact$same & !compact$lattice) >= 4L)
+  expect_true(sum(!compact$same & compact$lattice) >= 2L)
+})
+
 test_that("lattice blocks decode known codes", {
   skip_if_not(packs_decimals())
   header <- file_header(rws_serialize(1L, TRUE))

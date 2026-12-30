@@ -988,6 +988,9 @@ typedef struct rws_array {
 typedef struct rws_sample_savings {
   size_t bytes;
   bool group_lookup;
+  /* What float32 lattices took off the blocks that would have been
+     written without them: see margin_over() in rws-contexts.c. */
+  size_t lattice;
 } rws_sample_savings;
 
 /* Active only while encoding one payload. A dictionary can advance
@@ -2488,6 +2491,7 @@ size_t rws_encode_float32(
   const rws_float32_strides* strides,
   rws_search search,
   size_t limit,
+  size_t* plain,
   uint8_t* dest,
   uint8_t* scratch
 );

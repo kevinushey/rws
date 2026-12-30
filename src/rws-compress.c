@@ -1987,6 +1987,12 @@ static void try_prediction_filters(block_search* search)
        some where time was the fastest dimension, for under 2% overall
        and about as much time again as the differences (tools/float32.md). */
     bool try_keys = w->policy.mode == RWS_COMPACT;
+    /* A column measured against its coding is held to the margin of the
+       blocks that it would have without a lattice, so what a lattice
+       saves on them is counted. */
+    rws_sample_savings* savings = w->prediction.sample_savings;
+    size_t before = best_size(search);
+    size_t plain = 0;
     size_t size = rws_encode_float32(
       &w->workspace,
       data,
@@ -1996,10 +2002,17 @@ static void try_prediction_filters(block_search* search)
       &w->prediction.float32,
       w->policy.try_float32_strides,
       best_size(search),
+      savings ? &plain : NULL,
       buffers.block,
       buffers.frame
     );
     consider_filter(search, buffers.block, size, RWS_FILTER_FLOAT32, search->trial);
+
+    size_t after = best_size(search);
+    if (savings && after < before && buffers.block[0] == RWS_FLOAT32_LATTICE) {
+      size_t without = plain && after - size + plain < before ? after - size + plain : before;
+      savings->lattice += without - after;
+    }
   }
 }
 
