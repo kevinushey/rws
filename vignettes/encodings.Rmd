@@ -108,6 +108,7 @@ never switches to full hashes. The last column gives the header bits set by each
 | **Mixed blocks** | | | | | |
 | Records | — | sampled | yes | `RWS_RECORDS` | 11 |
 | Adjacent columns | — | — | sampled | `RWS_ADJACENT` | 10, 11 |
+| Lists of row numbers | — | yes | yes | `RWS_PARTITIONS` | 62 |
 | **Whole vectors** | | | | | |
 | Equal payloads | sampled | sampled | yes | `RWS_DEDUP_PAYLOADS` | 5 |
 | Transposed matrices | yes | yes | yes | `RWS_TRANSPOSE` | 33 |
@@ -575,6 +576,18 @@ a value to a signed byte. Within each row it stores the first count and
 the changes since the preceding column, shuffles the four byte planes
 and compresses them at level 6. It compares the full sizes of the
 original block, grouped literals and grouped differences.
+
+**Lists of row numbers** hold the rows of each group of a table, as
+`dplyr::group_by()` and `split(seq_along(x), x)` make them: integer
+vectors, each increasing, that between them have every number from one
+to the number of rows once. The writer stores one integer vector with
+the group of each row instead, which is in the order of the table, and
+the reader puts each row number back into its group. In compact mode
+that vector is coded as a column, so the columns of the table that the
+groups came from are its contexts. The list needs 1,024 rows, and the
+writer compares the vector with an estimate of what the list takes as
+it is
+([partitions.md](https://github.com/kevinushey/rws/blob/main/tools/partitions.md)).
 
 ### Whole vectors
 

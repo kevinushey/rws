@@ -23,11 +23,12 @@ exclude them, and `RWS_PRODUCTS=1` to try
 [matrix products](matrix-products.md) or `RWS_PREDICTIONS=1` to try
 [replayed predictions](prediction-replay.md) as compact mode does. Set
 `RWS_FLOAT32=0`, `RWS_QR=0`, `RWS_FIT=0`, `RWS_GLM=0`,
-`RWS_TIMESTAMPS=0` and `RWS_DIGITS=0` to exclude
+`RWS_TIMESTAMPS=0`, `RWS_DIGITS=0` and `RWS_PARTITIONS=0` to exclude
 [float32 values](float32.md), [QR replay](qr-replay.md) with its
 [lookups](qr-replay.md#columns-looked-up-in-the-model-frame),
 [fit replay](fit-replay.md), [computed glm vectors](glm-vectors.md),
-[timestamp strings](timestamps.md) and [digit strings](digits.md).
+[timestamp strings](timestamps.md), [digit strings](digits.md) and
+[lists of row numbers](partitions.md).
 Linear prediction remains off by default in balanced mode.
 
 Compact mode enables all these methods by default. Both modes honor `0`

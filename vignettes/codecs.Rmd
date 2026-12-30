@@ -630,6 +630,26 @@ The reader adds the changes along the row, then uses the map to put
 each count back in its original column. The additions wrap at 32 bits,
 so even a missing count survives the trip exactly.
 
+**Lists of row numbers** (`RWS_PARTITIONS`) are what a grouped table
+keeps beside its rows: for each group, the rows that belong to it.
+
+```
+Group         a      b      a      c      b      a
+
+Rows of a     1      3      6
+Rows of b     2      5
+Rows of c     4
+
+On disk       1      2      1      3      2      1
+```
+
+Every row is in exactly one group, so the list says no more than the
+group of each row does. That takes one small number per row in place of
+a row number, and it runs in the order of the table: where the table
+is sorted by its groups it is a few long runs, and elsewhere the
+columns the groups were made from predict it. The reader counts the
+rows of each group and deals the row numbers out again.
+
 ## Can we recover a whole vector or matrix?
 
 ### Copies and selections
