@@ -1008,7 +1008,7 @@ static int looked;
 
 static void note_look(void)
 {
-  looked = 1;
+  looked++;
 }
 
 /* R itself looks every thousand or so evaluations, and would look first
@@ -1300,9 +1300,10 @@ static int product_rounding_fails(void)
 
 /* A column of 2^21 doubles coded from their contexts takes a reader as
    far toward its next look for an interrupt as the 16 MiB of blocks it
-   would otherwise be, though its numbers are half of that. A collection
-   takes a pending interrupt, so looks are counted here, by R's event
-   handlers, which only a look runs. */
+   would otherwise be, though its numbers are half of that. Its decoder
+   looks as well, once it is 2^20 rows in, since a column can have 32
+   times as many. A collection takes a pending interrupt, so looks are
+   counted here, by R's event handlers, which only a look runs. */
 static int coded_read_poll_fails(void)
 {
   SEXP x = PROTECT(evaluate(
@@ -1326,8 +1327,8 @@ static int coded_read_poll_fails(void)
   looked = 0;
   SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   ptr_R_ProcessEvents = old_events;
-  if (!looked || !R_compute_identical(x, y, 16)) {
-    printf("FAILED: a read of a coded column of doubles did not look for an interrupt\n");
+  if (looked < 2 || !R_compute_identical(x, y, 16)) {
+    printf("FAILED: a read of a coded column of doubles did not look for an interrupt twice\n");
     failed = 1;
   }
 
@@ -1372,7 +1373,7 @@ static int native_look_fails(void)
   rws_serialize(callback, &compact);
   ptr_R_ProcessEvents = old_events;
   int looks = Rf_asLogical(evaluate("getRversion() >= '4.4.0'", R_BaseEnv));
-  if (looked != looks) {
+  if (!looked != !looks) {
     printf("FAILED: R's serialization of what is a callback did not look for an interrupt as this R does\n");
     failed = 1;
   }

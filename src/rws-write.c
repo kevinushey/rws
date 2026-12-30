@@ -1636,8 +1636,11 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   text_trial plain = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   plain.window = prefix ? &window : NULL;
   plain.deltas = ordered_references(w, strings, (R_xlen_t) n);
-  for (size_t i = 0; i < n; i++)
+  for (size_t i = 0; i < n; i++) {
+    if (i % RWS_BLOCK_SIZE == 0)
+      rws_writer_poll(w);
     trial_string(&plain, strings[i], references[table->ids[rws_table_find(table, strings[i])]]);
+  }
   trial_flush(&plain);
 
   if (prefix)

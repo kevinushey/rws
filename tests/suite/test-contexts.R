@@ -1133,6 +1133,30 @@ test_that("a column of more than 524,288 rows takes a key from either history", 
   expect_identical(coded_keys(x[-2L]), c(columns = 1, long = 0))
 })
 
+test_that("differences from a key of more than 24 MiB have a reader keep all of it", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # A column of doubles counts 24 MiB as a derived key, however long it
+  # is, and a reader keeps no more of it than a file says it uses.
+  fixture <- function(n) {
+    set.seed(769)
+    a <- cumsum(sample(c(1, 2, 5), n, replace = TRUE))
+    data.frame(a = a, b = a + sample(0:3, n, replace = TRUE))
+  }
+  x <- fixture(3145729L)
+  expect_identical(coded_transforms(x)[["differences"]], 1)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "long_keys"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  x <- fixture(3145728L)
+  expect_identical(coded_transforms(x)[["differences"]], 1)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "long_keys"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
   # The first number is followed by 40 others in turn, then by one of
   # them, early or late, a thousand times.

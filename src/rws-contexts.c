@@ -798,21 +798,21 @@ typedef struct coder {
 
   /* whose column it is, for look(), or neither for a sample */
   rws_writer* writer;
-  rws_reader* reader;
+  bool reader;
 } coder;
 
 /* A pass over a column looks for an interrupt each time it has gone
    through this many rows: one of RWS_CONTEXT_LONG_ROWS takes seconds. */
 #define LOOK_ROWS ((size_t) 1 << 20)
 
+/* A reader's rows count toward its other looks only once they are all
+   decoded: see rws_read_context_symbols(). */
 static RWS_NOINLINE void look(const coder* c)
 {
   if (c->writer != NULL)
     rws_writer_poll(c->writer);
-  if (c->reader != NULL) {
-    c->reader->unpolled += LOOK_ROWS * sizeof(uint32_t);
-    rws_reader_poll(c->reader);
-  }
+  if (c->reader)
+    R_CheckUserInterrupt();
 }
 
 static coder counter(double limit)
@@ -2588,8 +2588,15 @@ static void write_header(rws_writer* w, const plan* p)
   w->versions |= RWS_VERSION_CONTEXTS;
   if (p->transform != VALUES)
     w->versions |= RWS_VERSION_CONTEXT_STEPS;
-  if (p->transform == DIFFERENCES)
+  if (p->transform == DIFFERENCES) {
     w->versions |= RWS_VERSION_DERIVED | (p->key > RWS_DERIVED_KEYS ? RWS_VERSION_MAPPED_KEYS : 0);
+
+    /* every row of the key, which a reader keeps past what the key
+       counts only in such a file */
+    const rws_source* key = rws_derived_key(&w->histories, p->key, p->rows);
+    if (key->bytes > key->charge)
+      w->versions |= RWS_VERSION_LONG_KEYS;
+  }
 
   rws_put_varint(w, RWS_CONTEXT_MARKER);
   rws_put_varint(w, p->rows);
@@ -2649,8 +2656,11 @@ static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const r
   /* strings have no steps */
   trim_steps(h);
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
-  for (size_t i = 0; i < n; i++)
+  for (size_t i = 0; i < n; i++) {
+    if (i % LOOK_ROWS == 0 && i != 0)
+      rws_writer_poll(w);
     h->symbols[i] = table->ids[rws_table_find(table, strings[i])];
+  }
 }
 
 /* What the dictionary that number_indices() numbered takes as written
@@ -2851,7 +2861,7 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
   h->most_contexts = limited ? shape->coded * RWS_CONTEXTS_PER_BYTE : 0;
 
-  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, r };
+  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, true };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
   run(h, &k, h->symbols, shape->rows, &c, DECODE);

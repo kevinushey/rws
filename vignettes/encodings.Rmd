@@ -481,7 +481,10 @@ Column contexts keep up to 24 recent columns. Each row counts as four
 bytes against a 48 MiB budget for context IDs. Until the reader folds
 doubles into IDs, they take eight bytes per row, so this history can
 keep up to 96 MiB of double vectors alive. These include temporary
-vectors used to reconstruct strings of digits.
+vectors used to reconstruct strings of digits. Columns of more than
+524,288 rows are kept in a second history of 24 columns and 256 MiB,
+which can keep up to 512 MiB of double vectors alive. A column of up to
+2,097,152 rows is in both histories, and is held once.
 
 Both sides leave these columns in place until the same calls.
 Both keep their own copy of the numbers that stand for the strings of

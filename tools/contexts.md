@@ -221,6 +221,12 @@ history only. It rejects a key numbered past 24 as one that is not in
 the history, and a coded column of more than 2,097,152 rows as invalid.
 It reads a column of that many rows that is not coded, as it always has.
 
+A column of doubles or integers past 24 MiB that is coded as its
+differences from an earlier column has the file set bit 31, as a
+[selection](row-maps.md) from such a column does: a reader keeps the
+rows of a derived key past that many bytes only where a file says it
+uses them.
+
 What a file can make a reader keep is bounded as before by the vectors
 it has the reader make: the keys are those vectors, lent where they
 are logical or integer, and four bytes a row for a double or a string,
@@ -661,8 +667,8 @@ A table of 67,108,864 rows, the most a coded column has, with five
 columns of which three follow from the first: 227,569,844 → 207,001,112
 bytes, saved in 12.0 s instead of 5.8 and loaded in 2.9 s instead of
 0.5, with a peak of 7.5 GB instead of 6.8 for the two in one process. A
-writer's pass over a column looks for an interrupt every 1,048,576 rows,
-and a reader's every 4,194,304.
+pass over a column looks for an interrupt every 1,048,576 rows, in a
+writer and in a reader.
 
 ## How fast a column decodes
 

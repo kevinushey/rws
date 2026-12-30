@@ -251,29 +251,41 @@ test_that("the context trial of a long column looks for an interrupt", {
     Sys.setenv(RWS_CONTEXTS = "0")
     without <- polled(x, "compact")
     Sys.unsetenv("RWS_CONTEXTS")
-    list(looks = with$polls - without$polls, coded = has_feature(with$bytes, "contexts"))
+    list(looks = with$polls - without$polls, same = identical(with$bytes, without$bytes))
   }
 
-  # Columns that follow from nothing are numbered for their trials, and
-  # left as they are. A pass looks each time it has gone through 2^20
-  # rows, so the trials of one row more take looks of their own.
+  # How many more of them a table takes for one row past 'rows'. The
+  # trials of these columns lose, so that the blocks are the same.
+  past <- function(x, rows) {
+    longer <- extra(x[seq_len(rows + 1), ])
+    shorter <- extra(x[seq_len(rows), ])
+    expect_true(longer$same && shorter$same)
+    longer$looks - shorter$looks
+  }
+
+  # A pass over a column looks each time it has gone through 2^20 rows.
+  # A row past that many is also a block more for a trial to measure, as
+  # a row past 15 blocks is. Each of two integer columns is numbered by
+  # its values and by its steps, and is not coded.
   set.seed(769)
   n <- 2097153L
   a <- sample.int(64L, n, replace = TRUE)
   plain <- data.frame(a = a, b = sample.int(64L, n, replace = TRUE))
-  short <- extra(plain[seq_len(2^20), ])
-  longer <- extra(plain[seq_len(2^20 + 1), ])
-  longest <- extra(plain)
-  expect_false(short$coded || longer$coded || longest$coded)
-  expect_gt(longer$looks, short$looks)
-  expect_gt(longest$looks, longer$looks)
+  expect_identical(past(plain, 2^20) - past(plain, 15 * 2^16), 4)
+  expect_gt(extra(plain)$looks, extra(plain[seq_len(2^20 + 1), ])$looks)
 
-  # A column that mostly follows from the one before is coded as well, in
-  # fewer blocks. The write ends at whichever look finds the interrupt.
+  # The indices of each of two character columns are numbered, and coded
+  # before the blocks turn out smaller.
+  labels <- sprintf("label %02d", 1:64)
+  strings <- data.frame(a = labels[a], b = labels[plain$b], stringsAsFactors = FALSE)
+  expect_identical(past(strings, 2^20) - past(strings, 15 * 2^16), 4)
+
+  # A column that mostly follows from the one before is kept as coded.
+  # The write ends at whichever look finds the interrupt.
   x <- data.frame(a = a, y = ifelse(plain$b < 8L, plain$b, a %% 8L))
-  expect_true(extra(x)$coded)
-  last <- polled(x, "compact")$polls
-  for (at in spread(last, 12L))
+  last <- polled(x, "compact")
+  expect_true(has_feature(last$bytes, "contexts"))
+  for (at in spread(last$polls, 12L))
     expect_identical(ending(x, "compact", at), "interrupted")
 })
 
