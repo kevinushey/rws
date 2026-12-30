@@ -212,8 +212,8 @@ static void materialize_keys(rws_histories* histories, rws_keys* key)
   drop_source(histories, key);
 }
 
-/* Before other code can change the vectors that keys are still to be
-   made from, or drop them. It has no way to a copy. */
+/* Before other code can change the vectors that keys are still in, or drop
+   them. It can do neither to a copy. */
 void rws_snapshot_keys(rws_histories* histories)
 {
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {

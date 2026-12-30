@@ -1290,6 +1290,17 @@ test_that("the keys of a dictionary's indices share one copy of them", {
   long <- rep_len(labels, 600000L)
   expect_identical(unname(own(list(long, rep_len(values, 600000L)))[1:2]), c(0, 524288))
 
+  # The reader of a file with coded columns shares it as well. It holds the
+  # vectors of the two numeric columns, each for a prediction key and a
+  # context key, and none for either dictionary.
+  code <- sample.int(200L, n, TRUE)
+  sizes <- runif(200L)[code]
+  x <- list(data.frame(id = id, label = labels, stringsAsFactors = FALSE), sprintf("word%03d", code), sizes)
+  bytes <- alike(x)
+  expect_true(has_feature(bytes, "contexts"))
+  expect_true(has_feature(bytes, "predict"))
+  expect_identical(read_holds(bytes), 2 * 2)
+
   # The sampled search of balanced mode passes over a short column.
   Sys.unsetenv("RWS_PREDICT")
   expect_identical(unname(own(list(labels[1:1024], values[1:1024]))[1:2]), c(0, 0))

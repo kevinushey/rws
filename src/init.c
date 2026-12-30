@@ -790,7 +790,7 @@ static SEXP read_copies_body(void* data)
   }
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
     const rws_keys* key = &r->histories.lookup.keys[i];
-    call->held += count_lender(key->lender, key->source, lenders, taken);
+    call->held += count_lender(key->lender, key->shared ? NULL : key->source, lenders, taken);
   }
   for (unsigned i = 0; i < RWS_COLUMN_KEYS; i++) {
     const void* lent = NULL;
