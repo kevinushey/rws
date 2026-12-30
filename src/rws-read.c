@@ -830,12 +830,12 @@ static uint64_t read_atomic_shape(
     shape->layout = RWS_LAYOUT_CONTEXT;
     return rws_context_shape(r, &shape->as.coded, kind);
   case RWS_SELECTION_MARKER:
-    if (!(r->block_versions & RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_SELECTIONS) || !numeric)
       rws_corrupt("invalid matrix selection");
     shape->layout = RWS_LAYOUT_SELECTION;
     return rws_selection_shape(r, width, &shape->as.selection);
   case RWS_ROW_MAP_MARKER:
-    if (!(r->block_versions & RWS_VERSION_ROW_MAPS) || !numeric)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_MAPS) || !numeric)
       rws_corrupt("invalid row map");
     shape->layout = RWS_LAYOUT_ROW_MAP;
     return rws_row_shape(r, width, &shape->as.mapped);
@@ -843,22 +843,22 @@ static uint64_t read_atomic_shape(
     shape->layout = RWS_LAYOUT_MASK;
     return rws_mask_shape(r, kind, &shape->as.mask);
   case RWS_WIDE_MARKER:
-    if (!(r->block_versions & RWS_VERSION_WIDE) || !numeric)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_WIDE) || !numeric)
       rws_corrupt("invalid wide matrix");
     shape->layout = RWS_LAYOUT_WIDE;
     return rws_wide_shape(r, &shape->rows, width);
   case RWS_MATRIX_MARKER:
-    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || !numeric)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) || !numeric)
       rws_corrupt("invalid matrix row dictionary");
     shape->layout = RWS_LAYOUT_MATRIX;
     return rws_matrix_shape(r, &shape->rows, &shape->distinct, width);
   case RWS_QR_MARKER:
-    if (!(r->block_versions & RWS_VERSION_QR) || kind != RWS_REAL)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_QR) || kind != RWS_REAL)
       rws_corrupt("invalid QR matrix");
     shape->layout = RWS_LAYOUT_QR;
     return rws_qr_shape(r, &shape->rows);
   case RWS_FIT_MARKER:
-    if (!(r->block_versions & RWS_VERSION_FIT) || kind != RWS_REAL)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_FIT) || kind != RWS_REAL)
       rws_corrupt("invalid fit vector");
     shape->layout = RWS_LAYOUT_FIT;
     {
@@ -875,7 +875,7 @@ static uint64_t read_atomic_shape(
     shape->layout = RWS_LAYOUT_GLM;
     return rws_glm_shape(r);
   case RWS_PREDICTION_MARKER:
-    if (!(r->block_versions & RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_PREDICTIONS) || kind != RWS_REAL)
       rws_corrupt("invalid linear prediction");
     length = rws_get_varint(r);
     if (length < RWS_KEY_MIN_ROWS || length > RWS_PREDICTION_MAX_ROWS)
@@ -883,7 +883,7 @@ static uint64_t read_atomic_shape(
     shape->layout = RWS_LAYOUT_PREDICTION;
     return length;
   case RWS_PRODUCT_MARKER:
-    if (!(r->block_versions & RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_PRODUCTS) || kind != RWS_REAL)
       rws_corrupt("invalid matrix product");
     shape->layout = RWS_LAYOUT_PRODUCT;
     return rws_product_shape_of(r, &shape->as.product);
@@ -893,7 +893,7 @@ static uint64_t read_atomic_shape(
     if (!cache->enabled)
       break;
     bool transposed = length == RWS_TRANSPOSE_MARKER;
-    if (transposed && (!(r->block_versions & RWS_VERSION_TRANSPOSE) || !numeric))
+    if (transposed && (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric))
       rws_corrupt("invalid transpose reference");
     unsigned slot = rws_get_u8(r);
     if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
@@ -930,7 +930,7 @@ static void read_atomic_data(
   switch (shape->layout) {
   case RWS_LAYOUT_ROW_MAP:
     rws_read_rows(r, data, shape->as.mapped, width);
-    if (r->block_versions & RWS_VERSION_MAPPED_KEYS)
+    if (rws_has_feature(r->block_versions, RWS_VERSION_MAPPED_KEYS))
       rws_cache_mapped(&r->histories, data, n, width, x);
     return;
   case RWS_LAYOUT_REFERENCE:
@@ -976,7 +976,7 @@ static void read_atomic_data(
       rws_read_contexts(r, &shape->as.coded, data, width);
     else
       rws_get_bytes(r, data, size);
-    if (r->block_versions & RWS_VERSION_MISSING_MASKS)
+    if (rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS))
       rws_remember_mask(r, data, n, kind);
     break;
   }
@@ -987,14 +987,14 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
 {
   uint64_t length = rws_get_varint(r);
   if (length == RWS_ROW_PIN_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ROW_PINS) || (type != REALSXP && type != INTSXP))
       rws_corrupt("invalid row pin");
     rws_read_pins(r);
     length = rws_get_varint(r);
   }
   int protected = 1;
   if (length == RWS_RECYCLED_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_RECYCLED) || type != REALSXP)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_RECYCLED) || type != REALSXP)
       rws_corrupt("invalid recycled table");
     PROTECT(rws_read_recycled(r, &length));
     protected++;
@@ -1265,7 +1265,7 @@ static void read_dictionary(rws_reader* r, SEXP x, R_xlen_t n)
    then the coded indices. */
 static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan* shape)
 {
-  if (shape->distinct > RWS_DICTIONARY_MAX && !(r->block_versions & RWS_VERSION_LARGE_CONTEXTS))
+  if (shape->distinct > RWS_DICTIONARY_MAX && !rws_has_feature(r->block_versions, RWS_VERSION_LARGE_CONTEXTS))
     rws_corrupt("invalid string dictionary size");
 
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) shape->distinct));
@@ -1303,7 +1303,7 @@ static SEXP read_date_numbers(rws_reader* r)
 
 static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
 {
-  if (!(r->block_versions & RWS_VERSION_DATES))
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_DATES))
     rws_corrupt("invalid date vector");
   SEXP years = PROTECT(read_date_numbers(r));
   SEXP days = PROTECT(read_date_numbers(r));
@@ -1531,7 +1531,7 @@ static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
 /* A character vector after RWS_DIGITS_MARKER. */
 static SEXP read_digits(rws_reader* r, uint8_t tag)
 {
-  if (!(r->block_versions & RWS_VERSION_DIGITS))
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_DIGITS))
     rws_corrupt("unexpected strings of digits");
 
   uint8_t form = rws_get_u8(r);
@@ -1595,7 +1595,7 @@ static SEXP read_digits(rws_reader* r, uint8_t tag)
 /* A character vector after RWS_ROW_MAP_MARKER. */
 static SEXP read_string_rows(rws_reader* r, uint8_t tag)
 {
-  if (!(r->block_versions & RWS_VERSION_STRING_ROWS))
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_STRING_ROWS))
     rws_corrupt("invalid row map");
 
   const SEXP* source;
@@ -1625,7 +1625,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     rws_corrupt("unexpected string dictionary");
   uint64_t length = rws_get_varint(r);
   if (!dictionary && length == RWS_TIMESTAMP_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_TIMESTAMPS) || rws_get_u8(r) != RWS_INT)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_TIMESTAMPS) || rws_get_u8(r) != RWS_INT)
       rws_corrupt("invalid timestamp vector");
     SEXP seconds = PROTECT(read_atomic(r, RWS_INT, INTSXP, sizeof(int)));
     R_xlen_t n = XLENGTH(seconds);
@@ -1654,7 +1654,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     return read_string_rows(r, tag);
   bool deltas = !dictionary && length == RWS_STRING_DELTA_MARKER;
   if (deltas) {
-    if (!(r->block_versions & RWS_VERSION_STRING_DELTAS))
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_STRING_DELTAS))
       rws_corrupt("unexpected string differences");
     length = rws_get_varint(r);
   }
@@ -1784,7 +1784,7 @@ static void place_rows(const int* group, size_t start, size_t end, bool by_run, 
 /* A list of row numbers, after RWS_PARTITION_MARKER: see write_partition(). */
 static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
-  if (!(r->block_versions & RWS_VERSION_PARTITIONS) || type != VECSXP)
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_PARTITIONS) || type != VECSXP)
     rws_corrupt("unexpected list of row numbers");
   uint8_t flags = rws_get_u8(r);
   if (flags & ~(RWS_PARTITION_IDS | RWS_PARTITION_GROWABLE))
@@ -1859,7 +1859,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
   rws_column_order order = { 0 };
   SEXP places = R_NilValue;
   if (length == RWS_COLUMN_ORDER_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_COLUMN_ORDER) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_COLUMN_ORDER) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
       rws_corrupt("unexpected column order");
     length = rws_get_varint(r);
     order.first = rws_get_u8(r);
@@ -1868,7 +1868,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     if (length > 256 || order.first >= order.middle || order.middle >= order.end || order.end > length)
       rws_corrupt("invalid column order");
   } else if (length == RWS_LIST_ORDER_MARKER) {
-    if (!(r->block_versions & RWS_VERSION_QR_LOOKUPS) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_QR_LOOKUPS) || type != VECSXP || !(tag & RWS_FLAG_ATTR))
       rws_corrupt("unexpected list order");
     length = rws_get_varint(r);
     places = read_list_order(r, length);
@@ -2069,22 +2069,10 @@ static SEXP read_required(rws_reader* r, const char* role)
   return x;
 }
 
-/*
- * An environment, where an object has to have one. rws 0.3.0 wrote
- * RWS_NULL there for an object that C code had left without one, so
- * take that as R's unserialize() does and as write_environment() now
- * writes it: as 'if_null', unless that is NULL. Only RWS_NULL itself
- * will do, and not a wrapped object that was unwrapped as NULL.
- */
-static SEXP read_environment(rws_reader* r, const char* problem, SEXP if_null)
+/* An environment, where an object has to have one: see write_environment(). */
+static SEXP read_environment(rws_reader* r, const char* problem)
 {
-  if (r->cur == r->end)
-    rws_reader_fill(r, 1);
-  bool null = *r->cur == RWS_NULL;
-
   SEXP x = read_required(r, "an environment");
-  if (null && if_null != NULL)
-    return if_null;
   if (TYPEOF(x) != ENVSXP)
     rws_corrupt(problem);
 
@@ -2122,7 +2110,7 @@ static RWS_NOINLINE SEXP read_promise(rws_reader* r, uint8_t tag)
   }
   /* a forced promise without an environment does not have RWS_PROMISE_ENV */
   if (!forced || (flags & RWS_PROMISE_ENV))
-    promise.env = read_environment(r, "invalid promise environment", forced ? NULL : R_BaseEnv);
+    promise.env = read_environment(r, "invalid promise environment");
   close_objects(r, mark);
 
   rws_set_promise(x, &promise);
@@ -2171,7 +2159,7 @@ static RWS_NOINLINE SEXP read_closure(rws_reader* r, uint8_t tag)
   keep(r, formals);
   SEXP body = read_item(r);
   keep(r, body);
-  SEXP env = read_environment(r, "invalid closure environment", R_BaseEnv);
+  SEXP env = read_environment(r, "invalid closure environment");
   keep(r, env);
 
   if (!valid_formals(formals))
@@ -2636,7 +2624,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       code = read_item(r);
       keep(r, code);
       kept = 1;
-      eval_env = read_environment(r, "invalid promise environment", R_BaseEnv);
+      eval_env = read_environment(r, "invalid promise environment");
       break;
     case RWS_BINDING_FORCED:
       code = read_item(r);
@@ -2645,7 +2633,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
       keep(r, x);
       kept = 2;
       if (flags & RWS_BINDING_PROMISE_ENV)
-        eval_env = read_environment(r, "invalid promise environment", NULL);
+        eval_env = read_environment(r, "invalid promise environment");
       break;
     case RWS_BINDING_ACTIVE:
       x = read_required(r, "the function of an active binding");
@@ -2936,7 +2924,7 @@ static SEXP read_named_frame(rws_reader* r, SEXP parent, uint8_t tag, uint8_t fl
 
 static RWS_NOINLINE SEXP read_env(rws_reader* r, uint8_t tag)
 {
-  SEXP parent = read_environment(r, "invalid parent environment", rws_default_enclosure());
+  SEXP parent = read_environment(r, "invalid parent environment");
   keep(r, parent);
 
   SEXP x;
@@ -3489,7 +3477,8 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
 static SEXP read_symbol(rws_reader* r)
 {
   SEXP name = read_string(r);
-  if (name == NA_STRING || LENGTH(name) == 0)
+  /* R refuses to translate a name marked as bytes, with an error of its own */
+  if (name == NA_STRING || LENGTH(name) == 0 || Rf_getCharCE(name) == CE_BYTES)
     rws_corrupt("invalid symbol name");
 
   /* a symbol is never collected, so it needs no protection */
@@ -3681,23 +3670,25 @@ uint8_t rws_read_header(rws_reader* r)
   /* Configure the reader once, after validating the complete feature set. */
   uint8_t flags = header.flags;
   r->frame_cells = (flags & RWS_HEADER_FRAME_CELLS) != 0;
-  r->promise_state = (header.extensions & RWS_VERSION_PROMISE_STATE) != 0;
+  r->promise_state = rws_has_feature(header.extensions, RWS_VERSION_PROMISE_STATE);
   r->shadowed = (flags & RWS_HEADER_SHADOWED) != 0;
   r->dictionaries = (flags & RWS_HEADER_DICTIONARIES) != 0;
   r->chunks = (flags & RWS_HEADER_CHUNKS) != 0;
 
-  r->block_versions = header.extensions & RWS_BLOCK_VERSIONS;
-  r->histories.predict = (r->block_versions & RWS_VERSION_PREDICT) != 0;
-  r->histories.transform = (r->block_versions & RWS_VERSION_COLUMNS) != 0;
-  r->histories.derive = (r->block_versions & RWS_VERSION_DERIVED) != 0;
-  r->histories.row_maps = (r->block_versions & (RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS)) != 0;
-  r->histories.extended_keys = (r->block_versions & (RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS |
-                                                    RWS_VERSION_PREDICTIONS | RWS_VERSION_ROW_PINS)) != 0;
-  r->histories.string_rows = (r->block_versions & RWS_VERSION_STRING_ROWS) != 0;
-  r->histories.long_keys = (r->block_versions & RWS_VERSION_LONG_KEYS) != 0;
-  r->histories.context_keys = (r->block_versions & RWS_VERSION_CONTEXTS) != 0;
+  r->block_versions = header.extensions;
+  r->histories.predict = rws_has_feature(r->block_versions, RWS_VERSION_PREDICT);
+  r->histories.transform = rws_has_feature(r->block_versions, RWS_VERSION_COLUMNS);
+  r->histories.derive = rws_has_feature(r->block_versions, RWS_VERSION_DERIVED);
+  r->histories.row_maps = rws_has_feature(r->block_versions, RWS_VERSION_ROW_MAPS) ||
+                          rws_has_feature(r->block_versions, RWS_VERSION_ROW_PINS);
+  r->histories.extended_keys = rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_SELECTIONS) ||
+                               rws_has_feature(r->block_versions, RWS_VERSION_PRODUCTS) ||
+                               rws_has_feature(r->block_versions, RWS_VERSION_PREDICTIONS);
+  r->histories.string_rows = rws_has_feature(r->block_versions, RWS_VERSION_STRING_ROWS);
+  r->histories.long_keys = rws_has_feature(r->block_versions, RWS_VERSION_LONG_KEYS);
+  r->histories.context_keys = rws_has_feature(r->block_versions, RWS_VERSION_CONTEXTS);
   bool plain = (flags & RWS_HEADER_PAYLOADS) != 0;
-  r->histories.payloads.enabled = plain || (r->block_versions & RWS_VERSION_TRANSPOSE);
+  r->histories.payloads.enabled = plain || rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE);
   r->histories.payloads.transposes_only = !plain;
 
   /* A place for each payload or key, even if several share a vector. */

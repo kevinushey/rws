@@ -311,7 +311,11 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   2.5 billion triples on arm64, 1.5 billion on x86-64 Windows built by
   GCC, and 300 million each built by MSVC and clang-cl. It is about 40
   times slower: reading the matrix of a fit of a million rows and ten
-  columns took 0.43 s, against 0.011 s with the instruction.
+  columns took 0.43 s, against 0.011 s with the instruction. The loop
+  that rounds each product before it adds it has a copy for AVX on
+  x86-64, chosen at run time in the same way
+  ([issue #785](https://github.com/kevinushey/rws/issues/785)). It takes
+  four rows where the baseline's SSE2 takes two, and gives the same bits.
 - Where the scalars are not pinned, they are not always found: in a fit
   with scales, and after a column that is not known. Least squares gives
   them to within a few units in the last place, and the search that

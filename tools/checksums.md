@@ -1,4 +1,4 @@
-# Stream boundaries and checksums in format 1
+# Stream boundaries and checksums
 
 A file or raw vector contains one stream. The end marker must consume
 the last decoded byte. For compressed input the last block must also
@@ -15,7 +15,7 @@ workspace load from installing bindings.
 it, and made `rws_load()` assign nothing until it has read the end
 marker, so a digest checked there stops a damaged load before any
 assignment. The format was still provisional, so the digest went into
-format 1 itself. No feature bit announces it, and every stream has one.
+the format itself. No feature bit announces it, and every stream has one.
 
 ## What the digest covers
 
@@ -87,7 +87,7 @@ Bytecode, builtins and ALTREP vectors are stored as R's `serialize()`
 writes them, and R's `unserialize()` reads them back. It can crash on
 bytes that R did not write, and allocates whatever a length in them
 asks for. Of the 1,064 single-bit changes to the 133 such bytes of
-`tests/fixtures/v1/objects.rws`, 16 crashed R
+`tests/fixtures/v2/objects.rws`, 16 crashed R
 ([#621](https://github.com/kevinushey/rws/issues/621)). So before the
 first such item of a file, the reader hashes the rest of the file,
 compares the digest and seeks back to where it was. It still hashes

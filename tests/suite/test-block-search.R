@@ -28,6 +28,64 @@ test_that("separate shuffled frames stop once packing must win", {
   expect_identical(stats[["shuffle_stopped"]], 0)
 })
 
+test_that("a frame that wins by a byte has room to end in", {
+  scope_compression_test()
+  n <- 1024L
+
+  # Write each block in compact mode and return the bytes by which 'winner'
+  # beats the other two frames, which can be negative. The smallest of the
+  # three has to be the one written.
+  margins <- function(blocks, winner) {
+    vapply(blocks, function(x) {
+      data <- writeBin(x, raw())
+      planes <- matrix(data, ncol = n)
+      sizes <- c(
+        plain = length(zstd_frame(data)),
+        apart = sum(apply(planes, 1L, function(plane) length(zstd_frame(plane)))),
+        whole = length(zstd_frame(as.vector(t(planes))))
+      )
+      header <- length(varints(length(data))) + 1L + length(varints(min(sizes)))
+
+      bytes <- rws_serialize(x, "compact")
+      blocks <- written_blocks(bytes)
+      expect_identical(as.double(blocks$written[blocks$size == length(data)]), as.double(header + min(sizes)))
+      expect_identical(rws_unserialize(bytes), x)
+
+      min(sizes[names(sizes) != winner]) - sizes[[winner]]
+    }, 0)
+  }
+
+  # The more elements repeat an earlier one, the better the block does
+  # without shuffling.
+  set.seed(787)
+  low <- sample.int(2^30, n)
+  from <- sample.int(n / 2, n, TRUE)
+  at <- sample(seq(n / 2 + 1, n))
+  repeats <- lapply(seq(100L, 300L), function(k) {
+    low[at[seq_len(k)]] <- low[from[at[seq_len(k)]]]
+    1 + low * 2^-52
+  })
+  wins <- margins(repeats, "plain")
+  expect_true(all(c(-1, 1) %in% sign(wins)))
+  expect_true(1 %in% wins)
+  expect_gt(sum(wins %in% 1:16), 4)
+
+  # The more two planes have in common, the better one frame does.
+  set.seed(787)
+  first <- random_raw(n)
+  other <- random_raw(n)
+  third <- random_raw(n)
+  high <- as.raw(c(0, 60, 120, 180, 240))[sample.int(5L, n, TRUE)]
+  alike <- lapply(seq(600L, 900L), function(k) {
+    second <- replace(first, seq_len(k), other[seq_len(k)])
+    from_planes(list(first, second, third, high))
+  })
+  wins <- margins(alike, "whole")
+  expect_true(all(c(-1, 1) %in% sign(wins)))
+  expect_true(1 %in% wins)
+  expect_gt(sum(wins %in% 1:16), 4)
+})
+
 test_that("a full delta search stops before scanning or coding a losing block", {
   scope_compression_test()
   set.seed(495)

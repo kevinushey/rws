@@ -83,8 +83,8 @@ test_that("every fixture is read where arithmetic rounds down", {
   skip_if_not(replays_qr())
   # two are workspaces, and one needs a wrapper
   others <- c("bindings.rws", "workspace.rws", "wrapper.rws", if (!computes_logarithms()) "logarithms.rws")
-  files <- setdiff(list.files(file.path("fixtures", "v1"), pattern = "[.]rws$"), others)
-  for (file in file.path("fixtures", "v1", files)) {
+  files <- setdiff(list.files(file.path("fixtures", "v2"), pattern = "[.]rws$"), others)
+  for (file in file.path("fixtures", "v2", files)) {
     bytes <- readBin(file, "raw", file.size(file))
     expected <- rws_unserialize(bytes)
     read <- local({
@@ -126,7 +126,7 @@ test_that("a read that fails puts the setting for subnormals back", {
   # The products whose steps round twice are read once subnormals are kept.
   # The fused one is then refused, which is not a second setting to go back to.
   scope_fused_steps("never_once")
-  expect_error(rws_read(file.path("fixtures", "v1", "products.rws")), "numbers in a form that cannot be read exactly")
+  expect_error(rws_read(file.path("fixtures", "v2", "products.rws")), "numbers in a form that cannot be read exactly")
   expect_true(flushes_subnormals())
 })
 
@@ -140,7 +140,7 @@ test_that("an error of arithmetic that is not exact names the variable", {
   expect_error(load_values(file), "cannot load 'm': a QR matrix was not restored as it was saved")
 
   # the steps of one of these products were fused where they were computed
-  products <- rws_read(file.path("fixtures", "v1", "products.rws"))
+  products <- rws_read(file.path("fixtures", "v2", "products.rws"))
   save_values(list(keep = 42, products = products), file)
   scope_fused_steps("never_once")
   into <- new.env(parent = emptyenv())

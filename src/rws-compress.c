@@ -266,7 +266,7 @@ static size_t compress_planes(
 
   if (stats != NULL && planes == 8)
     stats->whole_trials++;
-  size_t whole = rws_zstd_compress(w->workspace.encoder, source, n, spare, bound);
+  size_t whole = rws_zstd_compress(w->workspace.encoder, source, n, spare, rws_trial_room(size, bound));
   if (whole == 0 || whole >= size)
     return size;
 
@@ -1938,7 +1938,7 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
   if (unshuffled) {
     if (stats != NULL && width == 8)
       stats->plain_trials++;
-    size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, n);
+    size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, rws_trial_room(best_size(search), n));
     rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0 && block_size(n, &frame, plan) < best_size(search)) {
       follow = false;
@@ -2262,11 +2262,10 @@ static rws_features needed_versions(const block_search* search)
 {
   const rws_writer* w = search->writer;
   const rws_encoding* best = &search->best;
-  rws_features version = rws_block_version(best, search->plan);
-  rws_features needed = version;
-  if ((version & RWS_VERSION_DERIVED) &&
+  rws_features needed = rws_block_version(best, search->plan);
+  if (rws_has_feature(needed, RWS_VERSION_DERIVED) &&
       rws_derived_reaches_past(&w->histories, best->data, search->n / search->width))
-    needed |= RWS_VERSION_LONG_KEYS;
+    rws_add_feature(&needed, RWS_VERSION_LONG_KEYS);
   return needed;
 }
 
@@ -2279,7 +2278,7 @@ static void emit_block(const block_search* search, bool stable, bool passes, boo
   size_t n = search->n;
   const rws_encoding* best = &search->best;
   size_t length = search->length;
-  w->versions |= needed_versions(search);
+  rws_add_features(&w->versions, needed_versions(search));
   if (passes)
     pass_prefix_run(w, best->filter == RWS_FILTER_NONE);
   if (stats != NULL) {
@@ -2343,7 +2342,7 @@ static bool start_recording(rws_writer* w, const void* data, size_t n, unsigned 
   m->recording = true;
   m->complete = false;
   m->unfiltered = false;
-  m->versions = 0;
+  m->versions = RWS_NO_FEATURES;
   m->prediction = w->prediction;
   m->size = 0;
   m->n_spans = 0;
@@ -2400,7 +2399,7 @@ static void record_block(const block_search* search)
 {
   rws_measured* m = &search->writer->measured;
   const rws_encoding* best = &search->best;
-  m->versions |= needed_versions(search);
+  rws_add_features(&m->versions, needed_versions(search));
   m->unfiltered |= best->filter == RWS_FILTER_NONE;
   record_bytes(m, search->header, search->length);
   if (best->data == search->data)
@@ -2468,7 +2467,7 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
   w->payload_size = m->size;
   for (size_t i = 0; i < m->n_spans; i++)
     w->payload_size += m->spans[i].n;
-  w->versions |= m->versions;
+  rws_add_features(&w->versions, m->versions);
   pass_prefix_run(w, m->unfiltered);
   write_spans(w, m->bytes, m->size, m->spans, m->n_spans);
   return true;
@@ -2502,7 +2501,7 @@ void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
   kept->rows = rows;
   kept->start = 0;
   kept->unfiltered = false;
-  kept->versions = 0;
+  kept->versions = RWS_NO_FEATURES;
   kept->size = 0;
 }
 
@@ -2571,7 +2570,7 @@ size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned 
     return cost;
   }
   kept->unfiltered |= m->unfiltered;
-  kept->versions |= m->versions;
+  rws_add_features(&kept->versions, m->versions);
   return cost;
 }
 
@@ -2590,7 +2589,7 @@ void rws_doubt_wide_rows(rws_writer* w, size_t done)
 
   kept->start = done;
   kept->unfiltered = false;
-  kept->versions = 0;
+  kept->versions = RWS_NO_FEATURES;
   kept->size = 0;
 }
 
@@ -2602,7 +2601,7 @@ bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows
 
   rws_writer_progress(w, n - done);
   kept->replayed += n - done;
-  w->versions |= kept->versions;
+  rws_add_features(&w->versions, kept->versions);
   pass_prefix_run(w, kept->unfiltered);
   rws_writer_write(w, kept->bytes, kept->size);
   return true;
@@ -2764,7 +2763,7 @@ static size_t process_block(
     rws_encoding gathered = { w->records->encoded, records, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
     size_t bytes = block_size(n, &gathered, NULL);
     if (bytes < best_size(&search)) {
-      w->versions |= rws_block_version(&gathered, NULL);
+      rws_add_features(&w->versions, rws_block_version(&gathered, NULL));
       if (stats != NULL) {
         /* The competing text trials ran after the record snapshot. */
         w->records->stats.text_trials = stats->text_trials;

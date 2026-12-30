@@ -2,12 +2,33 @@
 
 void rws_encode_header(uint8_t* bytes, const rws_writer* w)
 {
-  rws_features features = w->versions | w->initial_flags | w->flags;
+  rws_features features = w->versions;
+  features.words[0] |= w->initial_flags | w->flags;
   memcpy(bytes, RWS_MAGIC, RWS_MAGIC_SIZE);
   bytes[RWS_CONTENT_OFFSET] = w->content;
   bytes[RWS_VERSION_OFFSET] = RWS_FORMAT_VERSION;
   bytes[RWS_LENGTH_OFFSET] = RWS_BITMAP_BYTES;
-  memcpy(bytes + RWS_BITMAP_OFFSET, &features, RWS_BITMAP_BYTES);
+  memcpy(bytes + RWS_BITMAP_OFFSET, features.words, RWS_BITMAP_BYTES);
+}
+
+rws_features rws_known_features(void)
+{
+  rws_features known = RWS_NO_FEATURES;
+  for (int bit = 0; bit < RWS_FEATURES_END; bit++)
+    rws_add_feature(&known, (rws_feature) bit);
+  return known;
+}
+
+/* Every extension but this one describes what blocks hold. */
+static bool needs_blocks(rws_features extensions)
+{
+  rws_features others = RWS_NO_FEATURES;
+  rws_add_feature(&others, RWS_VERSION_PROMISE_STATE);
+  for (int i = 0; i < RWS_FEATURE_WORDS; i++) {
+    if (extensions.words[i] & ~others.words[i])
+      return true;
+  }
+  return false;
 }
 
 /* The length is bounded by one byte. */
@@ -15,13 +36,13 @@ static rws_features read_bitmap(rws_reader* r, unsigned* beyond)
 {
   size_t n = rws_get_u8(r);
   const uint8_t* bytes = rws_get_span(r, n);
-  rws_features features = 0;
+  rws_features features = RWS_NO_FEATURES;
   *beyond = 0;
-  for (size_t i = sizeof(features); i < n && *beyond == 0; i++) {
+  for (size_t i = sizeof(features.words); i < n && *beyond == 0; i++) {
     if (bytes[i])
       *beyond = (unsigned) i + 1;
   }
-  memcpy(&features, bytes, n < sizeof(features) ? n : sizeof(features));
+  memcpy(features.words, bytes, n < sizeof(features.words) ? n : sizeof(features.words));
   return features;
 }
 
@@ -49,8 +70,8 @@ rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond)
 }
 
 /* Validate the requirements before initializing a decoder or restoring
-   any bindings. Check every required bit, including those beyond this
-   build's feature word, before reading the encoding. */
+   any bindings. Check every required bit, including those beyond the
+   feature words of this build, before reading the encoding. */
 rws_header rws_decode_header(rws_reader* r)
 {
   uint8_t content;
@@ -64,52 +85,67 @@ rws_header rws_decode_header(rws_reader* r)
     );
   }
 
-  uint8_t flags = (uint8_t) features;
-  rws_features extensions = features & ~UINT64_C(0xff);
-  rws_features unknown = features & ~RWS_KNOWN_FEATURES;
-  if (unknown) {
+  rws_features unknown = rws_known_features();
+  for (int i = 0; i < RWS_FEATURE_WORDS; i++)
+    unknown.words[i] = features.words[i] & ~unknown.words[i];
+  if (unknown.words[1] != 0) {
+    rws_unsupported(
+      "rws: input has format version %u with unsupported extensions 0x%llx%016llx",
+      (unsigned) RWS_FORMAT_VERSION,
+      (unsigned long long) unknown.words[1],
+      (unsigned long long) unknown.words[0]
+    );
+  }
+  if (unknown.words[0] != 0) {
     rws_unsupported(
       "rws: input has format version %u with unsupported extensions 0x%08llx",
       (unsigned) RWS_FORMAT_VERSION,
-      (unsigned long long) unknown
+      (unsigned long long) unknown.words[0]
     );
   }
 
-  if ((extensions & RWS_BLOCK_VERSIONS) && !(flags & RWS_HEADER_BLOCKS))
+  uint8_t flags = rws_feature_flags(features);
+  rws_features extensions = features;
+  extensions.words[0] &= ~UINT64_C(0xff);
+
+  if (needs_blocks(extensions) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("block filters require compression");
-  if ((extensions & RWS_VERSION_MATRIX_COLUMN) && !(extensions & RWS_VERSION_MATRIX_ROWS))
+  if (rws_has_feature(extensions, RWS_VERSION_MATRIX_COLUMN) && !rws_has_feature(extensions, RWS_VERSION_MATRIX_ROWS))
     rws_corrupt("one-column row dictionaries require row dictionaries");
-  if ((extensions & RWS_VERSION_SHARED_DICTIONARIES) && !(extensions & RWS_VERSION_MATRIX_COLUMN))
+  if (rws_has_feature(extensions, RWS_VERSION_SHARED_DICTIONARIES) &&
+      !rws_has_feature(extensions, RWS_VERSION_MATRIX_COLUMN))
     rws_corrupt("shared dictionaries require one-column row dictionaries");
-  if ((extensions & RWS_VERSION_WIDE_ROWS) && !(extensions & RWS_VERSION_WIDE))
+  if (rws_has_feature(extensions, RWS_VERSION_WIDE_ROWS) && !rws_has_feature(extensions, RWS_VERSION_WIDE))
     rws_corrupt("wide matrices of many rows require wide matrices");
-  if ((extensions & RWS_VERSION_FLOAT32_STRIDES) && !(extensions & RWS_VERSION_FLOAT32))
+  if (rws_has_feature(extensions, RWS_VERSION_FLOAT32_STRIDES) && !rws_has_feature(extensions, RWS_VERSION_FLOAT32))
     rws_corrupt("float32 strides require float32 blocks");
-  if ((extensions & RWS_VERSION_FLOAT32_LATTICE) && !(extensions & RWS_VERSION_FLOAT32))
+  if (rws_has_feature(extensions, RWS_VERSION_FLOAT32_LATTICE) && !rws_has_feature(extensions, RWS_VERSION_FLOAT32))
     rws_corrupt("float32 lattices require float32 blocks");
-  if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
+  if (rws_has_feature(extensions, RWS_VERSION_SUMS) && !rws_has_feature(extensions, RWS_VERSION_DERIVED))
     rws_corrupt("column sums require derived columns");
-  if ((extensions & RWS_VERSION_RECYCLED) && !(extensions & RWS_VERSION_DERIVED))
+  if (rws_has_feature(extensions, RWS_VERSION_RECYCLED) && !rws_has_feature(extensions, RWS_VERSION_DERIVED))
     rws_corrupt("recycled tables require derived columns");
-  if ((extensions & RWS_VERSION_LONG_KEYS) &&
-      !(extensions & (RWS_VERSION_DERIVED | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_PRODUCTS)))
+  if (rws_has_feature(extensions, RWS_VERSION_LONG_KEYS) &&
+      !rws_has_feature(extensions, RWS_VERSION_DERIVED) &&
+      !rws_has_feature(extensions, RWS_VERSION_MATRIX_SELECTIONS) &&
+      !rws_has_feature(extensions, RWS_VERSION_PRODUCTS))
     rws_corrupt("long keys require derived columns, matrix selections or matrix products");
-  if ((extensions & RWS_VERSION_RATIOS) && !(extensions & RWS_VERSION_DERIVED))
+  if (rws_has_feature(extensions, RWS_VERSION_RATIOS) && !rws_has_feature(extensions, RWS_VERSION_DERIVED))
     rws_corrupt("column quotients require derived columns");
-  if ((extensions & RWS_VERSION_CHANGES) && !(extensions & RWS_VERSION_DERIVED))
+  if (rws_has_feature(extensions, RWS_VERSION_CHANGES) && !rws_has_feature(extensions, RWS_VERSION_DERIVED))
     rws_corrupt("scattered changes require derived columns");
-  if ((extensions & RWS_VERSION_MISSING_TERMS) && !(extensions & RWS_VERSION_DERIVED))
+  if (rws_has_feature(extensions, RWS_VERSION_MISSING_TERMS) && !rws_has_feature(extensions, RWS_VERSION_DERIVED))
     rws_corrupt("missing terms require derived columns");
-  if ((extensions & RWS_VERSION_LOGARITHMS) && !(extensions & RWS_VERSION_DERIVED))
+  if (rws_has_feature(extensions, RWS_VERSION_LOGARITHMS) && !rws_has_feature(extensions, RWS_VERSION_DERIVED))
     rws_corrupt("logarithms require derived columns");
-  if ((extensions & RWS_VERSION_FIT_CORRECTIONS) && !(extensions & RWS_VERSION_FIT))
+  if (rws_has_feature(extensions, RWS_VERSION_FIT_CORRECTIONS) && !rws_has_feature(extensions, RWS_VERSION_FIT))
     rws_corrupt("fit corrections require replayed fit vectors");
-  if ((extensions & RWS_VERSION_CONTEXT_STEPS) && !(extensions & RWS_VERSION_CONTEXTS))
+  if (rws_has_feature(extensions, RWS_VERSION_CONTEXT_STEPS) && !rws_has_feature(extensions, RWS_VERSION_CONTEXTS))
     rws_corrupt("coded steps require coded columns");
-  if ((extensions & RWS_VERSION_ADJACENT) && !(extensions & RWS_VERSION_RECORDS))
+  if (rws_has_feature(extensions, RWS_VERSION_ADJACENT) && !rws_has_feature(extensions, RWS_VERSION_RECORDS))
     rws_corrupt("adjacent columns require record blocks");
-  if ((extensions & RWS_VERSION_MAPPED_KEYS) &&
-      (extensions & (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS)) != (RWS_VERSION_DERIVED | RWS_VERSION_ROW_MAPS))
+  if (rws_has_feature(extensions, RWS_VERSION_MAPPED_KEYS) &&
+      !(rws_has_feature(extensions, RWS_VERSION_DERIVED) && rws_has_feature(extensions, RWS_VERSION_ROW_MAPS)))
     rws_corrupt("mapped derived keys require derived columns and row maps");
 
   if ((flags & RWS_HEADER_PAYLOADS) && !(flags & RWS_HEADER_BLOCKS))
@@ -118,8 +154,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("chunked dictionaries require dictionaries");
   if ((flags & RWS_HEADER_DICTIONARIES) && !(flags & RWS_HEADER_BLOCKS))
     rws_corrupt("string dictionaries require compression");
-  if ((extensions & RWS_VERSION_LARGE_CONTEXTS) &&
-      (!(extensions & RWS_VERSION_CONTEXTS) || !(flags & RWS_HEADER_DICTIONARIES)))
+  if (rws_has_feature(extensions, RWS_VERSION_LARGE_CONTEXTS) &&
+      (!rws_has_feature(extensions, RWS_VERSION_CONTEXTS) || !(flags & RWS_HEADER_DICTIONARIES)))
     rws_corrupt("large coded dictionaries require coded columns and dictionaries");
 
   return (rws_header) { extensions, flags, content };
@@ -139,7 +175,7 @@ typedef struct filter_info {
   unsigned width;
   unsigned layout;
   uint8_t method; /* nonzero for extensions outside the four-bit filter space */
-  rws_features version;
+  rws_feature version; /* zero, the bit of a flag, if every reader has the filter */
   counters stats;
 } filter_info;
 
@@ -207,39 +243,67 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
    The packing plan or the first bytes disambiguate shared filter tags. */
 rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan)
 {
-  rws_features version = filters[best->filter].version;
+  rws_features needed = RWS_NO_FEATURES;
+
+  /* These codecs take unfiltered blocks alone. */
+  switch (best->codec) {
+  case RWS_CODEC_PREFIX:
+    rws_add_feature(&needed, RWS_VERSION_PREFIX);
+    return needed;
+  case RWS_CODEC_HEX:
+    rws_add_feature(&needed, RWS_VERSION_HEX);
+    return needed;
+  case RWS_CODEC_STRING_PLANES:
+    rws_add_feature(&needed, RWS_VERSION_STRING_PLANES);
+    return needed;
+  case RWS_CODEC_RECORDS:
+    rws_add_feature(&needed, RWS_VERSION_RECORDS);
+    if (best->data[0] & RWS_RECORD_ADJACENT)
+      rws_add_feature(&needed, RWS_VERSION_ADJACENT);
+    return needed;
+  default:
+    break;
+  }
+
+  rws_feature version = filters[best->filter].version;
+  if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST)
+    version = RWS_VERSION_DERIVED;
+  if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
+    version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
+  if (version != 0)
+    rws_add_feature(&needed, version);
+
   if ((best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
       (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
-    version |= RWS_VERSION_GRID;
-  if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST) {
+    rws_add_feature(&needed, RWS_VERSION_GRID);
+  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
+    rws_add_feature(&needed, RWS_VERSION_FLOAT32_STRIDES);
+  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
+    rws_add_feature(&needed, RWS_VERSION_FLOAT32_LATTICE);
+
+  if (version == RWS_VERSION_DERIVED) {
     uint8_t method = best->data[0] & RWS_DERIVED_METHOD;
     bool sum = method >= RWS_SUMS_FIRST && method < RWS_RECYCLED_FIRST;
     bool recycled = method == RWS_RECYCLED_FIRST;
     bool ratio = method == RWS_RATIO_FIRST;
     uint16_t second;
     memcpy(&second, best->data + 2, 2);
-    version = RWS_VERSION_DERIVED | (sum ? RWS_VERSION_SUMS : 0) | (recycled ? RWS_VERSION_RECYCLED : 0) |
-              (ratio ? RWS_VERSION_RATIOS : 0) | (method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES : 0) |
-              (method >= RWS_LOGARITHMS_FIRST ? RWS_VERSION_LOGARITHMS : 0) |
-              (method != best->data[0] ? RWS_VERSION_MISSING_TERMS : 0);
+    if (sum)
+      rws_add_feature(&needed, RWS_VERSION_SUMS);
+    if (recycled)
+      rws_add_feature(&needed, RWS_VERSION_RECYCLED);
+    if (ratio)
+      rws_add_feature(&needed, RWS_VERSION_RATIOS);
+    if (method == RWS_CHANGES_FIRST)
+      rws_add_feature(&needed, RWS_VERSION_CHANGES);
+    if (method >= RWS_LOGARITHMS_FIRST)
+      rws_add_feature(&needed, RWS_VERSION_LOGARITHMS);
+    if (method != best->data[0])
+      rws_add_feature(&needed, RWS_VERSION_MISSING_TERMS);
     if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
-      version |= RWS_VERSION_MAPPED_KEYS;
+      rws_add_feature(&needed, RWS_VERSION_MAPPED_KEYS);
   }
-  if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
-    version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
-  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
-    version |= RWS_VERSION_FLOAT32_STRIDES;
-  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
-    version |= RWS_VERSION_FLOAT32_LATTICE;
-  if (best->codec == RWS_CODEC_PREFIX)
-    version = RWS_VERSION_PREFIX;
-  if (best->codec == RWS_CODEC_HEX)
-    version = RWS_VERSION_HEX;
-  if (best->codec == RWS_CODEC_STRING_PLANES)
-    version = RWS_VERSION_STRING_PLANES;
-  if (best->codec == RWS_CODEC_RECORDS)
-    version = RWS_VERSION_RECORDS | (best->data[0] & RWS_RECORD_ADJACENT ? RWS_VERSION_ADJACENT : 0);
-  return version;
+  return needed;
 }
 
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing)
@@ -317,7 +381,7 @@ static void read_packing(rws_reader* r, rws_block* b)
   if (b->filter == RWS_FILTER_PACK8) {
     packing->exponent = rws_raw_u8(r);
     if (packing->exponent > RWS_MAX_GRID ||
-        (packing->exponent > RWS_MAX_EXPONENT && !(r->block_versions & RWS_VERSION_GRID)))
+        (packing->exponent > RWS_MAX_EXPONENT && !rws_has_feature(r->block_versions, RWS_VERSION_GRID)))
       rws_corrupt("invalid packing");
     if (packing->exponent != 0)
       RWS_NEED_EXACT(r, rws_exact_division());
@@ -371,27 +435,30 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
   const filter_info* info = &filters[b->filter];
 
   if (b->codec == RWS_CODEC_HEX &&
-      (!(r->block_versions & RWS_VERSION_HEX) || b->filter != RWS_FILTER_NONE))
+      (!rws_has_feature(r->block_versions, RWS_VERSION_HEX) || b->filter != RWS_FILTER_NONE))
     rws_corrupt("invalid hex block");
 
   if (b->codec == RWS_CODEC_STRING_PLANES &&
-      (!(r->block_versions & RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
+      (!rws_has_feature(r->block_versions, RWS_VERSION_STRING_PLANES) || b->filter != RWS_FILTER_NONE))
     rws_corrupt("invalid string planes");
 
   if (b->codec == RWS_CODEC_PREFIX &&
-      (!(r->block_versions & RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
+      (!rws_has_feature(r->block_versions, RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
   /* An unassigned tag has no entry. */
   if (info->width == 0)
     rws_corrupt("unknown block filter");
 
-  rws_features version = info->version;
-  if (version == RWS_VERSION_COLUMNS)
-    version |= RWS_VERSION_DERIVED;
+  /* Any one of the features whose blocks have the filter will do here. The
+     decoder goes by the method, which says which of them it needs. */
+  bool allowed = info->version == 0 || rws_has_feature(r->block_versions, info->version);
+  if (info->version == RWS_VERSION_COLUMNS)
+    allowed = allowed || rws_has_feature(r->block_versions, RWS_VERSION_DERIVED);
   if (b->filter == RWS_FILTER_PREDICT8)
-    version |= RWS_VERSION_ORDERED | RWS_VERSION_DECIMAL_PREDICTION;
-  if (version != 0 && !(version & r->block_versions))
+    allowed = allowed || rws_has_feature(r->block_versions, RWS_VERSION_ORDERED) ||
+              rws_has_feature(r->block_versions, RWS_VERSION_DECIMAL_PREDICTION);
+  if (!allowed)
     rws_corrupt("unknown block filter");
   if (b->size % info->width != 0)
     rws_corrupt("invalid block");
@@ -415,7 +482,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       rws_corrupt("invalid block");
     break;
   case RWS_CODEC_RECORDS:
-    if (b->filter != RWS_FILTER_NONE || !(r->block_versions & RWS_VERSION_RECORDS))
+    if (b->filter != RWS_FILTER_NONE || !rws_has_feature(r->block_versions, RWS_VERSION_RECORDS))
       rws_corrupt("invalid record block");
     /* fall through */
   case RWS_CODEC_HEX:

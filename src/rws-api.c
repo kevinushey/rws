@@ -623,14 +623,14 @@ static SEXP info_body(void* data)
      reported is the file's, whoever asks */
   uint8_t content;
   unsigned beyond;
-  rws_features features = rws_scan_header(r, &content, &beyond);
+  uint8_t flags = rws_feature_flags(rws_scan_header(r, &content, &beyond));
   uint8_t versions[RWS_WRITER_BYTES];
-  rws_read_writer(r, (uint8_t) features, versions);
+  rws_read_writer(r, flags, versions);
 
   /* rws_scan_header() stops at any other */
   info->format = RWS_FORMAT_VERSION;
   info->content = content == RWS_CONTENT_WORKSPACE ? RWS_INFO_WORKSPACE : RWS_INFO_OBJECT;
-  info->compressed = (features & RWS_HEADER_BLOCKS) != 0;
+  info->compressed = (flags & RWS_HEADER_BLOCKS) != 0;
   for (int i = 0; i < 3; i++) {
     info->rws_version[i] = versions[i];
     info->r_version[i] = versions[3 + i];

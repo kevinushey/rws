@@ -199,16 +199,19 @@ written by earlier ones. The suite checks it all the same, against
 files written by rws 0.3.0 and later, so that the format never changes
 by accident. The format version and the package version are independent.
 
-The suite reads format 1 files in `tests/fixtures/v1/` and checks them
+The suite reads format 2 files in `tests/fixtures/v2/` and checks them
 against the object definitions in `tests/fixtures/values.R`. The
 manifest records each file's writer commit and checksum. `99b72ef`,
 the commit that set the version to 0.3.0, wrote most of them with
 R 4.6.1, `aarch64-apple-darwin23` and `en_US.UTF-8`. The manifest
-names the later commit that wrote each file added since.
+names the later commit that wrote each file added since. Those builds
+wrote format 1. Their files became format 2 by a change of the version
+byte and the checksum alone, since none of them uses a rule that
+format 2 dropped, so the blocks are still what each writer made.
 
-Never regenerate a checked-in file: it is what the writer named in the
-manifest wrote, and the tests check that later builds still read it. A
-later writer adds files beside these, as described below.
+Never regenerate a checked-in file: its blocks are what the writer named
+in the manifest wrote, and the tests check that later builds still read
+them. A later writer adds files beside these, as described below.
 
 After installing the package under test, run the compatibility and
 header tests from the repository root.
@@ -227,6 +230,9 @@ payloads enter a history and when they leave it.
 1. If decoding requires a new rule, allocate the next feature bit in
    `src/rws-format.h` and record its position in `feature_bits` in
    `tests/suite/helper.R`. Keep existing assignments and decoding rules.
+   The bitmap grows by a byte when a bit needs one, and older readers
+   accept a longer bitmap. rws itself has room for 128 bits: to go past
+   that, raise `RWS_FEATURE_WORDS`.
    Mark the feature only when the writer uses it. Validate dependencies
    in `src/rws-format.c` before restoring bindings. A change to the
    header layout itself needs a new format version and a reader for
@@ -240,13 +246,13 @@ payloads enter a history and when they leave it.
    ```
 
 3. Check that the new file requires the intended feature. Add only the
-   new example to `tests/fixtures/v1/` and record its writer commit,
+   new example to `tests/fixtures/v2/` and record its writer commit,
    compression mode, checksum and coverage in `manifest.tsv`. Leave the
    other files as they are. For another format version, start a new
    directory.
 4. Test the restored objects in `tests/suite/test-format-compatibility.R`
    and add rejection cases to `tests/suite/test-header.R`. The suite
-   compares the union of the frozen version 1 bitmaps with the features
+   compares the union of the frozen version 2 bitmaps with the features
    recognized by the reader. That check catches missing feature examples.
    One feature bit can cover several prediction or column methods.
    The suite checks their method IDs in the block payloads as well.
@@ -254,7 +260,7 @@ payloads enter a history and when they leave it.
 
 ### Adding an item kind
 
-All 32 values of the five-bit kind field are assigned. Format 1 reserves
+All 32 values of the five-bit kind field are assigned. Format 2 reserves
 the exact tag byte `0x3f` for future kinds. No current writer uses
 this tag. Compare the whole byte before masking off the flags. Only
 `0x1f` ends the stream. Where an attribute name or the end of an attribute

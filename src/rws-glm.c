@@ -237,7 +237,7 @@ static size_t differing(const glm_source* s, const double* data, size_t n, size_
 
 uint64_t rws_glm_shape(rws_reader* r)
 {
-  if (!(r->block_versions & RWS_VERSION_GLM))
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_GLM))
     rws_corrupt("invalid glm vector");
 
   /* an empty vector reads no record */
@@ -472,7 +472,7 @@ void rws_write_glm(rws_writer* w, rws_glm* fit, const double* data, size_t n)
       (source.kind >= RWS_GLM_FITTED && source.link != fit->planned_link))
     rws_error("rws: internal error: a vector of a model changed while it was written");
 
-  w->versions |= RWS_VERSION_GLM;
+  rws_add_feature(&w->versions, RWS_VERSION_GLM);
   rws_put_varint(w, RWS_GLM_MARKER);
   rws_put_varint(w, n);
   rws_put_u8(w, (uint8_t) source.kind);

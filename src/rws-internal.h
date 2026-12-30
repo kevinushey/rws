@@ -343,7 +343,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(contexts) \
   X(context_steps) \
   X(context_differences) \
-  X(context_long_keys) \
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
@@ -548,7 +547,6 @@ typedef struct rws_derived {
   unsigned strings_kept;
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
-  bool legacy_pins; /* a reader saw pins in the predictor history */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
 void rws_end_pins(rws_derived* h, const void* scope);
@@ -609,7 +607,7 @@ typedef struct rws_column_dictionary {
    The context keys copy them as they come, and the prediction and column
    keys share that copy: see rws_remember_dictionary_indices(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 /* A copy that histories can share, and the bytes it was made of. */
 typedef struct rws_shared_copy {
@@ -621,7 +619,7 @@ typedef struct rws_shared_copy {
 /* The most copies that one pass over the histories makes with
    rws_copy_lent(). */
 #define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
+                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   rws_diagnostics* stats; /* writer only, or NULL */
@@ -1761,8 +1759,11 @@ void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
 
-/* A table of more columns keeps its order, whose bounds are bytes. */
+/* A table of more columns keeps its order, whose bounds are bytes. So does
+   one of more rows: a move can count on differences from a column that the
+   derived history has lost by then (#774). */
 #define RWS_ORDER_MAX_COLUMNS 256
+#define RWS_ORDER_MAX_ROWS (1u << 21)
 
 /* The identity order has end == 0. Each span keeps its internal order.
    'places' has the position of every element instead, if it is not NULL. */
@@ -1997,7 +1998,8 @@ const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size
 /* For tests: the machine that fused steps are computed as on, this one,
    one whose processor has no FMA instructions, one whose fma() rounds
    twice, one whose loops of four steps round the other way, or one that
-   has no loop whose steps round once, and so refuses fused steps. */
+   has no loop whose steps round once, and so refuses fused steps. All but
+   this one compute the other steps as on a processor without AVX. */
 typedef enum rws_qr_machine {
   RWS_QR_THIS_MACHINE,
   RWS_QR_WITHOUT_FMA,
@@ -2008,6 +2010,9 @@ typedef enum rws_qr_machine {
 /* Sets the machine that fused steps are computed as on, and returns what
    it was. */
 rws_qr_machine rws_qr_test_machine(rws_qr_machine machine);
+/* For tests: whether steps that round twice are taken four at a time with
+   AVX here, and now. */
+bool rws_qr_takes_avx(void);
 /* fma(x[i], y[i], z[i]) as the fused steps compute it, into 'out'. */
 void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n);
 
@@ -2305,11 +2310,14 @@ typedef struct rws_reader {
 
 void rws_encode_header(uint8_t* bytes, const rws_writer* w);
 
+/* The flags and extensions that this build reads. */
+rws_features rws_known_features(void);
+
 /*
  * The content byte and the required features of a stream of a format
  * version that this build reads, whether or not it has the features.
  * 'beyond' is set to the position, from one, of the first byte of the
- * bitmap past this build's feature word that requires anything, or to
+ * bitmap past this build's feature words that requires anything, or to
  * zero.
  */
 rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond);
@@ -2519,7 +2527,6 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
 void rws_read_pins(rws_reader* r);
-unsigned rws_string_slot(const rws_derived* h, unsigned slot);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and
@@ -2582,13 +2589,18 @@ size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 /* Zstandard writes the last bytes of a frame eight at a time, and gives up
-   on one that would fit with up to 18 to spare. The room for a frame of up
-   to RWS_BLOCK_SIZE bytes that has to come under 'best' with 'header'
-   bytes ahead of it. */
+   on one that would fit with up to 18 to spare. How much of 'room' to give
+   a frame that has to come under 'best'. */
+static inline size_t rws_trial_room(size_t best, size_t room)
+{
+  return best + 32 < room ? best + 32 : room;
+}
+
+/* The same for a frame of up to RWS_BLOCK_SIZE bytes with 'header' bytes
+   ahead of it, which count towards 'best'. */
 static inline size_t rws_frame_room(size_t best, size_t header)
 {
-  size_t room = best + 32 < RWS_BLOCK_SIZE ? best + 32 : RWS_BLOCK_SIZE;
-  return room - header;
+  return rws_trial_room(best, RWS_BLOCK_SIZE) - header;
 }
 
 size_t rws_encode_columns(

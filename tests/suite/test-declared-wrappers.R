@@ -662,8 +662,7 @@ test_that("a single object can also require the original value when unwrapping i
 
 test_that("a damaged file is told from an object that could not be unwrapped", {
   # The missing argument is what the closure below has for its environment
-  # as well. NULL would not do: rws 0.3.0 wrote it for a closure that C
-  # code had made without an environment, and it is read as one.
+  # as well.
   local_namespace("rwsalpha", declare(function(x) quote(expr = ), function(value) stop("not now")))
   file <- tempfile()
   on.exit(unlink(file), add = TRUE)
@@ -685,9 +684,7 @@ test_that("a damaged file is told from an object that could not be unwrapped", {
   expect_identical(ls(target), character())
 })
 
-test_that("an environment that is unwrapped as NULL is not one that was written as NULL", {
-  # rws 0.3.0 wrote NULL for the environment of a closure that C code had
-  # made without one, and that is read as the base environment
+test_that("an environment that is unwrapped as NULL is no environment for a closure", {
   e <- structure(new.env(), class = "rws_item")
   f <- eval(quote(function() x), e)
   local_namespace("rwsalpha", declare(function(x) NULL, function(value) NULL))

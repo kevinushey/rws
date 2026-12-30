@@ -191,7 +191,9 @@ typedef struct step_loops {
 # define RWS_QR_FMA_TARGET 1
 # define FUSED_TARGET __attribute__((target("fma")))
 # define FUSED_INSTRUCTION(x, y, z) __builtin_fma(x, y, z)
+# define AVX_TARGET __attribute__((target("avx")))
 # include <cpuid.h>
+# include <immintrin.h>
 
 /* ECX of CPUID leaf 1, or 0 where there is none */
 static unsigned int cpu_features(void)
@@ -212,6 +214,7 @@ static unsigned int saved_registers(void)
 # define RWS_QR_FMA_TARGET 1
 # define FUSED_TARGET
 # define FUSED_INSTRUCTION(x, y, z) _mm_cvtsd_f64(_mm_fmadd_sd(_mm_set_sd(x), _mm_set_sd(y), _mm_set_sd(z)))
+# define AVX_TARGET
 # include <intrin.h>
 
 static unsigned int cpu_features(void)
@@ -270,16 +273,27 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
 }
 
 /* __builtin_cpu_supports() answers this from the compiler's runtime
-   library, which a Rust program on macOS is linked without. */
-static bool has_fma(void)
+   library, which a Rust program on macOS is linked without. Asked once, as
+   CPUID can take a virtual machine longer than a product of a few rows. */
+static bool has_avx(void)
 {
-  /* the instructions, AVX, and XGETBV to ask what the system saves */
-  const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
+  static int known = -1;
+  if (known >= 0)
+    return known;
+
+  /* the instructions, and XGETBV to ask what the system saves */
+  const unsigned int needed = (1u << 28) | (1u << 27);
   bool has = (cpu_features() & needed) == needed;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  return has && (saved_registers() & 0x6) == 0x6;
+  known = has && (saved_registers() & 0x6) == 0x6;
+  return known;
+}
+
+static bool has_fma(void)
+{
+  return has_avx() && (cpu_features() & (1u << 12)) != 0;
 }
 #else
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
@@ -658,6 +672,42 @@ static void axpy4_separate(double* restrict y, const double* x, size_t stride, c
   }
 }
 
+/* As above, for processors with AVX, whose registers hold four doubles. A
+   product and a sum of four round each as they would one. clang-cl before
+   version 19 and GCC before 4.9 declare the intrinsics only in a build for
+   AVX, and go without this loop. */
+#if defined(RWS_QR_FMA_TARGET) && !(defined(_MSC_VER) && defined(__clang__) && __clang_major__ < 19) && \
+    !(defined(__GNUC__) && !defined(__clang__) && __GNUC__ * 100 + __GNUC_MINOR__ < 409)
+# define RWS_QR_AVX_TARGET 1
+# if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+# endif
+AVX_TARGET
+static void axpy4_separate_avx(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
+{
+  const double* x0 = x;
+  const double* x1 = x0 + stride;
+  const double* x2 = x1 + stride;
+  const double* x3 = x2 + stride;
+  __m256d t0 = _mm256_set1_pd(t[0]), t1 = _mm256_set1_pd(t[1]);
+  __m256d t2 = _mm256_set1_pd(t[2]), t3 = _mm256_set1_pd(t[3]);
+  size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d a = _mm256_loadu_pd(y + i);
+    a = _mm256_add_pd(a, _mm256_mul_pd(t0, _mm256_loadu_pd(x0 + i)));
+    a = _mm256_add_pd(a, _mm256_mul_pd(t1, _mm256_loadu_pd(x1 + i)));
+    a = _mm256_add_pd(a, _mm256_mul_pd(t2, _mm256_loadu_pd(x2 + i)));
+    a = _mm256_add_pd(a, _mm256_mul_pd(t3, _mm256_loadu_pd(x3 + i)));
+    _mm256_storeu_pd(y + i, a);
+  }
+
+  /* SSE code is slow on some processors until this, which GCC before
+     version 14 leaves out ahead of a call within a file */
+  _mm256_zeroupper();
+  axpy4_separate(y + i, x + i, stride, t, n - i);
+}
+#endif
+
 /* The dot products of dqrdc2, added to 'sum' in order as R's own BLAS sums
    them, here with each product rounded before it is added. */
 typedef double (*dot_fn)(const double* x, const double* y, size_t n, double sum);
@@ -883,6 +933,17 @@ static bool exact_four_steps(axpy4_fn axpy4, bool fused)
   return true;
 }
 
+/* The loop that takes four steps that round twice. Only this machine's is
+   the one for AVX, so that tests reach the other on any processor. */
+static axpy4_fn four_separate(void)
+{
+#ifdef RWS_QR_AVX_TARGET
+  if (test_machine == RWS_QR_THIS_MACHINE && has_avx())
+    return axpy4_separate_avx;
+#endif
+  return axpy4_separate;
+}
+
 /* The loop that takes four of the steps of 'one', or NULL. */
 static axpy4_fn four_steps(axpy_fn one)
 {
@@ -901,7 +962,7 @@ static axpy4_fn four_steps(axpy_fn one)
   }
 
   if (one == axpy_separate)
-    return axpy4_separate;
+    return four_separate();
   return one == one_fused ? four_fused : NULL;
 }
 
@@ -926,6 +987,12 @@ bool rws_qr_exact(bool fused)
 {
   step_loops loops;
   return exact_loops(fused, &loops);
+}
+
+bool rws_qr_takes_avx(void)
+{
+  step_loops loops;
+  return exact_loops(false, &loops) && loops.four != NULL && loops.four != axpy4_separate;
 }
 
 /* ---- a matrix product in the reference BLAS's order (rws-product.c) ---- */
@@ -1107,7 +1174,8 @@ static void read_doubles(rws_reader* r, double* out, size_t n)
   uint64_t length = rws_get_varint(r);
   if (length == RWS_MATRIX_MARKER) {
     size_t rows, distinct;
-    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) ||
+        rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
       rws_corrupt("invalid QR matrix scales");
     rws_read_matrix(r, (uint8_t*) out, n, 8, rows, distinct);
     return;
@@ -1147,7 +1215,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   size_t below = rows - p;
   uint8_t flags = rws_get_u8(r);
   uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
-  if (r->block_versions & RWS_VERSION_GLM)
+  if (rws_has_feature(r->block_versions, RWS_VERSION_GLM))
     known |= RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES;
   if ((flags & ~known) || ((flags & RWS_QR_KEEPS_SCALES) && !(flags & RWS_QR_SCALED)))
     rws_corrupt("invalid QR matrix flags");
@@ -1155,7 +1223,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   uint8_t kinds[RWS_QR_MAX_COLUMNS];
   rws_get_bytes(r, kinds, p);
   size_t n_scalars = 0, n_lookups = 0, n_values = 0;
-  uint8_t last_kind = r->block_versions & RWS_VERSION_QR_LOOKUPS ? RWS_QR_LOOKED_UP : RWS_QR_REPLAYED;
+  uint8_t last_kind = rws_has_feature(r->block_versions, RWS_VERSION_QR_LOOKUPS) ? RWS_QR_LOOKED_UP : RWS_QR_REPLAYED;
   for (size_t k = 0; k < p; k++) {
     if (kinds[k] > last_kind)
       rws_corrupt("invalid QR matrix column");
@@ -3210,7 +3278,7 @@ static void put_lookups(rws_writer* w, const qr_plan* plan)
       w->stats->values[RWS_STAT_qr_lookups]++;
   }
   if (any)
-    w->versions |= RWS_VERSION_QR_LOOKUPS;
+    rws_add_feature(&w->versions, RWS_VERSION_QR_LOOKUPS);
 }
 
 /* Move the values of the columns that are looked up next to one another, and
@@ -3244,7 +3312,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   uint8_t flags = (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0) |
                              (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0));
 
-  w->versions |= RWS_VERSION_QR;
+  rws_add_feature(&w->versions, RWS_VERSION_QR);
   rws_put_varint(w, RWS_QR_MARKER);
   rws_put_varint(w, rows);
   rws_put_varint(w, columns);
@@ -3289,7 +3357,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 
   /* as a reader keeps them: see rws_read_qr() */
   if (product || keeps_scales) {
-    w->versions |= RWS_VERSION_GLM;
+    rws_add_feature(&w->versions, RWS_VERSION_GLM);
     rws_keep_qr(&w->kept_qr, rows, columns, product, keeps_scales);
     w->kept_qr.owner = qr;
     if (keeps_scales)
@@ -3538,7 +3606,7 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
 {
   uint8_t flags = rws_get_u8(r);
   uint8_t known = RWS_FIT_FUSED | RWS_FIT_RESIDUALS | RWS_FIT_WEIGHTED | RWS_FIT_OFFSET;
-  if (r->block_versions & RWS_VERSION_FIT_CORRECTIONS)
+  if (rws_has_feature(r->block_versions, RWS_VERSION_FIT_CORRECTIONS))
     known |= RWS_FIT_CORRECTED;
   if (flags & ~known)
     rws_corrupt("invalid fit flags");
@@ -4289,7 +4357,9 @@ void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const doub
     w->stats->values[RWS_STAT_fit_corrections] += (double) count;
   }
 
-  w->versions |= RWS_VERSION_FIT | (count > 0 ? RWS_VERSION_FIT_CORRECTIONS : 0);
+  rws_add_feature(&w->versions, RWS_VERSION_FIT);
+  if (count > 0)
+    rws_add_feature(&w->versions, RWS_VERSION_FIT_CORRECTIONS);
   rws_put_varint(w, RWS_FIT_MARKER);
   rws_put_varint(w, n);
   rws_put_u8(w, flags);
