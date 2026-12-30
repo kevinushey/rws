@@ -1700,7 +1700,7 @@ static int rounding_fails(void)
 
   const char* const switches[] = {
     "RWS_GRID", "RWS_PATCHES", "RWS_SCALES", "RWS_DELTA", "RWS_LINEAR", "RWS_DERIVED",
-    "RWS_CONTEXTS", "RWS_CONTEXT_STEPS",
+    "RWS_CONTEXTS", "RWS_CONTEXT_STEPS", "RWS_FLOAT32", "RWS_FLOAT32_LATTICE",
   };
   for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
     set_switch(switches[i], NULL);
@@ -1714,18 +1714,20 @@ static int rounding_fails(void)
     "list(k, (3 * k + sample(-2:2, length(k), TRUE)) / 100), "
     "local({ y <- stats::rnorm(32768L); r <- stats::rnorm(32768L); list(y, r, y + r) }), "
     "local({ m <- matrix(stats::rnorm(32768L), 4096L, 8L); list(m, scale(m)) }), "
+    "local({ k <- 2800L + cumsum(sample(-8:8, 32768L, TRUE)); "
+    "readBin(writeBin(k / 10, raw(), size = 4L), 'double', 32768L, size = 4L) }), "
     "local({ set.seed(1); k <- sample(c(-3, -1, 1, 3), 32768L, TRUE); start <- cumsum(k); "
     "data.frame(start = start, end = start + sample(c(1, 2, 3), 32768L, TRUE)) }), "
     "rep(c(-1, 0, 1), 10000)) })", R_BaseEnv
   ));
   /* Ordinary decimals, grids, patches, scales, deltas, a linear column,
      the sum of two columns, a matrix less one recycled table and over
-     another, coded steps and differences that come to zero, and whole
-     numbers that must retain positive zero. The last two need no exact
-     arithmetic. */
+     another, floats that are tenths, coded steps and differences that
+     come to zero, and whole numbers that must retain positive zero. The
+     last two need no exact arithmetic. */
   uint64_t flags[] = {
     0, 1u << 15, 1u << 16, 1u << 21, 1u << 18, 1u << 24, 1u << 26,
-    UINT64_C(1) << 32, UINT64_C(1) << 45, 0
+    UINT64_C(1) << 32, UINT64_C(1) << 63, UINT64_C(1) << 45, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {
