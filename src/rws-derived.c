@@ -844,12 +844,13 @@ typedef struct cursor {
 
 /* The next key that the writer looks at, newest first across the three
    histories, as resolve() takes it: zero after the last. A reader takes
-   any whole column that it keeps. The writer looks at as many vectors as
-   it did before a block could name one, RWS_DERIVED_KEYS besides the
-   columns of row maps: the search is as long as it was, and a table of
-   more numeric columns than that is written as it was. Looking at all of
-   them took a tenth more time to write two of the benchmark workspaces
-   for under 0.3% of their bytes. */
+   any whole column that it keeps. The writer looks at RWS_DERIVED_KEYS
+   vectors besides the columns of row maps, as it does while they are
+   within RWS_DERIVED_BUDGET: a block of a long table is tried against as
+   many keys as a block of a short one, and a table of more numeric
+   columns than that is written as it was. Looking at every whole column
+   took a tenth more time to write two of the benchmark workspaces, for
+   under 0.3% of their bytes. */
 static unsigned next_key(const rws_derived* h, cursor* c)
 {
   bool held = false;

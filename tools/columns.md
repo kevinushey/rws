@@ -240,12 +240,17 @@ already keeps every numeric column of a table whole, for [row
 maps](row-maps.md): up to 32 of them within 256 MiB. A block names those
 after the keys of the two histories above, from 49, newest first.
 
-The writer looks at as many vectors as it did. Where the first history
-has fewer than 16 keys within its 24 MiB, the newest whole columns that
-it no longer holds make up the 16, so the search takes the time it took
-and a table of more than 16 numeric columns is written as it was. Looking
-at all 32 saved 0.1% to 0.7% of four benchmark workspaces in balanced
-mode, and took 11% and 15% longer to write two of them. A whole column
+The writer looks at no more vectors than it does in a short table. Where
+the first history has fewer than 16 keys within its 24 MiB, the newest
+whole columns that it no longer holds make up the 16, so a block of a
+long table is tried against as many keys as a block of a short one, and
+a table of more than 16 numeric columns is written as it was. Looking at
+all 32 saved 0.1% to 0.7% of four benchmark workspaces in balanced mode,
+and took 11% and 15% longer to write two of them. With 16, one benchmark
+workspace changes: `flight_tables`, whose join of 336,776 rows has more
+numeric columns than 24 MiB hold, is 0.1% smaller and takes 9% longer to
+write in balanced mode, as its blocks are tried against more keys. A whole
+column
 that one of the first keys still holds is named as that key, except by a
 block past the 64 MiB that a key keeps. The writer has the bytes only of
 the named columns of a data frame, as for row maps, so a vector outside
