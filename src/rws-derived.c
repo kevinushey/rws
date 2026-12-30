@@ -140,6 +140,40 @@ bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned wi
   return false;
 }
 
+/*
+ * The bytes of the columns of the current map that storing a literal would
+ * cost them, where pins cannot help: every source it could take the place
+ * of is one that the map still selects from, so the oldest of those goes,
+ * and the column that selects from it is written in full. For a trial that
+ * can do without the literal.
+ */
+size_t rws_evicted_columns(const rws_histories* histories, size_t rows, unsigned width)
+{
+  const rws_derived* h = histories->derived;
+  if (!h || !fits_source(rows, width))
+    return 0;
+
+  size_t bytes = rows * width;
+  size_t used = h->sources_used;
+  unsigned kept = h->sources_kept;
+  for (unsigned j = h->sources_kept; j-- > 0 && full(kept, used, bytes);) {
+    if (h->sources[j].planned || h->sources[j].pinned)
+      continue;
+    used -= h->sources[j].charge;
+    kept--;
+  }
+
+  size_t lost = 0;
+  for (unsigned j = h->sources_kept; j-- > 0 && full(kept, used, bytes);) {
+    if (!h->sources[j].planned && !h->sources[j].pinned)
+      continue;
+    used -= h->sources[j].charge;
+    kept--;
+    lost += h->map.rows * h->sources[j].width;
+  }
+  return lost;
+}
+
 static rws_derived* derived_of(rws_histories* histories)
 {
   if (!histories->derived) {
@@ -957,11 +991,12 @@ static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n
   return header + bytes;
 }
 
-size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried)
 {
   const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
+  *tried = false;
   if (!h || start >= RWS_DERIVED_KEY_MAX / 4 || count < SAMPLE)
     return 0;
 
@@ -981,6 +1016,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
     /* Try just the first convincing source. Compare the complete result
        against the other filters and any proposed split in write_block(). */
     p.key = (uint8_t) found[j];
+    *tried = true;
     return encode(w, &p, data, n, width, dest);
   }
   return 0;
@@ -1010,11 +1046,12 @@ static bool agrees(double prediction, double y, unsigned width)
  * it misses by rounding. Dummy variables can agree by chance, which the
  * comparison of complete blocks in write_block() catches.
  */
-size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried)
 {
   const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
+  *tried = false;
   if (!h || count < SAMPLE || !exact_arithmetic())
     return 0;
 
@@ -1078,6 +1115,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   p.start = (uint32_t) start;
   p.second = keys[second];
   p.tables = NULL;
+  *tried = true;
   return encode(w, &p, data, n, width, dest);
 }
 

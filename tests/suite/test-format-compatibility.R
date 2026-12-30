@@ -495,6 +495,14 @@ test_that("decodes strings of digits from their numbers", {
     expect_identical(out, fixture_digits())
 })
 
+test_that("decodes lists of row numbers from the group of each row", {
+  expect_true(has_feature(fixture_header(fixture_path("partitions")), "partitions"))
+  for (out in read_fixture("partitions")) {
+    expect_identical(out, fixture_partitions())
+    expect_true(same_object(out$held[[2L]], out$second))
+  }
+})
+
 test_that("decodes columns coded from their contexts", {
   header <- fixture_header(fixture_path("contexts"))
   expect_true(has_feature(header, "contexts"))

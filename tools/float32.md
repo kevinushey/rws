@@ -249,7 +249,7 @@ keys of neighbouring values differ by amounts that look like noise.
 float32 block can store the whole numbers instead (method 3, #776):
 element i is the float nearest `(k[i] - offset) / 10^places`, for a
 whole number `k[i]` and an offset that holds over a run of elements.
-Streams with such a block set bit 62, which requires bit 19. Set
+Streams with such a block set bit 63, which requires bit 19. Set
 `RWS_FLOAT32_LATTICE=0` to disable the trial, which balanced and compact
 modes run on every block that is float32.
 

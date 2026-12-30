@@ -1688,7 +1688,7 @@ static int rounding_fails(void)
      last two need no exact arithmetic. */
   uint64_t flags[] = {
     0, 1u << 15, 1u << 16, 1u << 21, 1u << 18, 1u << 24, 1u << 26,
-    UINT64_C(1) << 32, UINT64_C(1) << 62, UINT64_C(1) << 45, 0
+    UINT64_C(1) << 32, UINT64_C(1) << 63, UINT64_C(1) << 45, 0
   };
   int compare_bits = 3; /* num.eq = FALSE, single.NA = FALSE, including on R 3.6 */
   int modes[] = {

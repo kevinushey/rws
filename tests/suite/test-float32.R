@@ -997,7 +997,7 @@ test_that("lattice blocks are rejected when their header, runs or feature is inv
   # Fewer codes than elements.
   expect_error(read_lattice(header, n = 129L, runs = rbind(c(129, 0))), "invalid float32 frame")
 
-  # Without bit 62 the method is unknown, and the bit needs that of
+  # Without bit 63 the method is unknown, and the bit needs that of
   # float32 blocks.
   bad <- set_features(header, "float32_lattice", value = FALSE)
   expect_error(read_lattice(bad), "invalid float32 block")

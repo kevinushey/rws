@@ -930,6 +930,18 @@ fixture_digits <- function() {
   list(padded = sprintf("%09d", 100000L + cumsum(keys %% 512L + 1L)), labels = labels)
 }
 
+# The rows of each group: of groups in no order, with names as split()
+# gives them; of groups one after another, one of them empty; and of two
+# groups whose rows something else holds too.
+fixture_partitions <- function() {
+  group <- fixture_keys(2048L) %% 13L + 1L
+  sizes <- c(300L, 0L, 700L, 1L, 499L)
+  sorted <- unname(split(seq_len(1500L), factor(rep(seq_along(sizes), sizes), levels = seq_along(sizes))))
+  attr(sorted, "note") <- "rows"
+  held <- unname(split(seq_len(1200L), fixture_keys(1200L) %% 2L))
+  list(scattered = split(seq_along(group), group), sorted = sorted, held = held, second = held[[2L]])
+}
+
 fixture_adjacent <- function() {
   initial <- fixture_keys(83L)
   x <- lapply(1:96, function(i) initial + (initial %% 11L - 2L) * i)

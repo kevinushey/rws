@@ -283,8 +283,10 @@ typedef struct rws_header {
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 /* Double columns replayed from earlier columns and named coefficients. */
 #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
+/* Lists of row numbers written as the group of each row. */
+#define RWS_VERSION_PARTITIONS RWS_FEATURE(62)
 /* Float32 blocks of whole numbers of a decimal place: see rws-filter.c. */
-#define RWS_VERSION_FLOAT32_LATTICE RWS_FEATURE(62)
+#define RWS_VERSION_FLOAT32_LATTICE RWS_FEATURE(63)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -304,7 +306,7 @@ typedef struct rws_header {
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
   RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
-  RWS_VERSION_FLOAT32_LATTICE \
+  RWS_VERSION_PARTITIONS | RWS_VERSION_FLOAT32_LATTICE \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -493,6 +495,24 @@ enum {
    byte for each element: its zero-based position, in the order that the
    elements are written in. */
 #define RWS_LIST_ORDER_MARKER (UINT64_MAX - 19)
+
+/* In place of the length of an RWS_LIST: a byte of RWS_PARTITION_*, the
+   length, and an unshared INT item without attributes of no fewer elements
+   than the list has, each from one to the length. Element g of the list
+   is an integer vector without attributes: the one-based positions of g
+   in that item, in increasing order. With RWS_PARTITION_IDS, each element
+   takes an object id once the item is read, in the order of the list,
+   whether or not anything refers to it.
+   With RWS_PARTITION_GROWABLE, each has the growable bit, as
+   RWS_NULL_GROWABLE gives it to one that is written out. */
+#define RWS_PARTITION_MARKER (UINT64_MAX - 21)
+#define RWS_PARTITION_IDS 0x01
+#define RWS_PARTITION_GROWABLE 0x02
+/* A writer leaves a list of fewer row numbers as it is, and holds the
+   items that it wrote for the others until it closes: no more than
+   RWS_PARTITION_BUDGET bytes of them. */
+#define RWS_PARTITION_MIN_ROWS 1024
+#define RWS_PARTITION_BUDGET (64u << 20)
 
 /* In place of a STR length, an unshared INT item without attributes.
    Seconds since 1970-01-01 00:00:00, days of exactly 86400 seconds.

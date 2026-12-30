@@ -2024,23 +2024,33 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
-/* What write_integers() takes, or 'limit' or more if that is not less. An
-   exact payload hit costs its marker and slot. */
+/* Whether write_integers() would refer to an earlier payload with the
+   same bytes. */
+static bool integer_repeats(rws_writer* w, SEXP x)
+{
+  size_t size = (size_t) XLENGTH(x) * sizeof(int);
+  const rws_payloads* cache = &w->histories.payloads;
+  uint64_t hash;
+  return rws_tracks_payload(cache, size) && cache->count &&
+         find_payload(cache, RWS_INT, (const uint8_t*) INTEGER(x), size, &hash) >= 0;
+}
+
+/* What a reference to an earlier payload takes at most: its marker and slot. */
+#define PAYLOAD_REFERENCE (RWS_VARINT_MAX + 1)
+
+/* What write_integers() takes, or 'limit' or more if that is not less. */
 static size_t integer_cost(rws_writer* w, SEXP x, size_t limit)
 {
   size_t n = (size_t) XLENGTH(x);
   size_t size = n * sizeof(int);
   const uint8_t* data = (const uint8_t*) INTEGER(x);
-  const rws_payloads* cache = &w->histories.payloads;
-  uint64_t hash;
-  bool track = rws_tracks_payload(cache, size);
-  bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+  bool hit = integer_repeats(w, x);
 
   /* Give the trial the same predictors as the eventual integer item.
      A losing trial must leave nothing active for the string writer. */
   rws_prediction saved = w->prediction;
   begin_literal(w, RWS_INT, n);
-  size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), limit);
+  size_t cost = hit ? PAYLOAD_REFERENCE : rws_payload_cost(w, data, size, sizeof(int), limit);
   w->prediction = saved;
   return cost;
 }
@@ -4169,12 +4179,399 @@ static RWS_NOINLINE bool plan_model(
 
 static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
 
+/* ---- lists of row numbers ---- */
+
+/*
+ * The rows of each group of a table, as group_by() keeps them beside it: a
+ * list of integer vectors, each increasing, that hold every number from one
+ * to the rows between them (#775). split() makes the same list of
+ * seq_along(), and so are the folds of a cross-validation. Written as it
+ * is, each vector is a literal of its own, and one below
+ * RWS_FILTER_MIN_SIZE goes into the buffer with no filter at all.
+ *
+ * The same list is one vector that has the group of each row. That is in
+ * the order of the table: runs where the table is sorted by its groups, and
+ * otherwise a column that the others of the table are contexts for. A
+ * reader counts the rows of each group and puts each row number in its
+ * place.
+ *
+ * A reader makes every element the same way, so nothing but its numbers
+ * may tell one from another: each is an integer vector with no attributes
+ * that is not ALTREP. If something else may hold one of them, they all take
+ * an id, which costs nothing in the file. One that has an id already, or
+ * is in the list twice, would be a reference.
+ */
+typedef struct partition {
+  size_t rows;
+  size_t small_bytes; /* what the elements that go into the buffer take there */
+  uint8_t flags;
+} partition;
+
+/* No more than the tag and the length ahead of an element in the buffer. */
+#define PARTITION_ITEM_HEADER 3
+
+/* A list can have millions of elements, and what looks at each of them
+   looks for an interrupt this often. */
+#define PARTITION_POLL 4096
+
+static bool row_numbers(SEXP x)
+{
+  return TYPEOF(x) == INTSXP && !ALTREP(x) && !rws_has_attributes(x) && !Rf_isObject(x) && !Rf_isS4(x);
+}
+
+/*
+ * Whether no vector is in the list twice. Only an empty one can be, where
+ * every row number is in the list once. dplyr gives all the empty groups
+ * of a table one vector, so this most often ends at the second.
+ */
+static bool distinct_empty(rws_writer* w, const SEXP* items, R_xlen_t n, size_t empty)
+{
+  if (empty < 2)
+    return true;
+
+  /* open addressing, in a table that is no more than half full */
+  unsigned bits = 2;
+  while (((size_t) 1 << bits) < 2 * empty)
+    bits++;
+  size_t slots = (size_t) 1 << bits;
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (slots * sizeof(SEXP))));
+  SEXP* seen = (SEXP*) RAW(space);
+  memset(seen, 0, slots * sizeof(SEXP));
+
+  bool distinct = true;
+  for (R_xlen_t i = 0; i < n && distinct; i++) {
+    if (i % PARTITION_POLL == PARTITION_POLL - 1)
+      rws_writer_poll(w);
+    if (XLENGTH(items[i]) != 0)
+      continue;
+
+    /* the low bits of an address are those of its alignment */
+    size_t slot = (size_t) ((((uint64_t) (uintptr_t) items[i] >> 4) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - bits));
+    while (seen[slot] != NULL && seen[slot] != items[i])
+      slot = (slot + 1) & (slots - 1);
+    distinct = seen[slot] == NULL;
+    seen[slot] = items[i];
+  }
+  UNPROTECT(1);
+  return distinct;
+}
+
+/* Whether the elements of a list can be row numbers, by all but the
+   numbers, and are 'allowance' rows at most. 'ids' is whether each takes
+   an id whatever its references. */
+static bool partition_shape(
+  rws_writer* w,
+  const SEXP* items,
+  R_xlen_t n,
+  bool ids,
+  size_t allowance,
+  partition* shape
+)
+{
+  size_t rows = 0, small_bytes = 0, growable = 0, shared = 0, empty = 0;
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP x = items[i];
+    if (!row_numbers(x))
+      return false;
+
+    size_t length = (size_t) XLENGTH(x);
+    rows += length;
+    if (rows > allowance)
+      return false;
+    if (i % PARTITION_POLL == PARTITION_POLL - 1)
+      rws_writer_poll(w);
+    empty += length == 0;
+    growable += keep_growable_bit(x);
+    shared += ids || rws_maybe_shared(x);
+    if (length * sizeof(int) < RWS_FILTER_MIN_SIZE)
+      small_bytes += PARTITION_ITEM_HEADER + length * sizeof(int);
+  }
+
+  if (rows < RWS_PARTITION_MIN_ROWS || rows > INT_MAX || (size_t) n > rows)
+    return false;
+  if (growable != 0 && growable != (size_t) n)
+    return false;
+
+  /* the cheap half of what partition_groups() checks: most lists of
+     integer vectors are not row numbers, and end here */
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t length = XLENGTH(items[i]);
+    const int* numbers = (const int*) DATAPTR_RO(items[i]);
+    if (length != 0 && (numbers[0] < 1 || (size_t) numbers[length - 1] > rows))
+      return false;
+    if (i % PARTITION_POLL == PARTITION_POLL - 1)
+      rws_writer_poll(w);
+  }
+
+  if (shared != 0) {
+    uint32_t id;
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (rws_table_get(&w->table, items[i], &id) || rws_table_get(&w->data_written, items[i], &id))
+        return false;
+      if (i % PARTITION_POLL == PARTITION_POLL - 1)
+        rws_writer_poll(w);
+    }
+    if (!distinct_empty(w, items, n, empty))
+      return false;
+  }
+
+  uint8_t flags = 0;
+  if (shared != 0)
+    flags |= RWS_PARTITION_IDS;
+  if (growable != 0)
+    flags |= RWS_PARTITION_GROWABLE;
+  *shape = (partition) { rows, small_bytes, flags };
+  return true;
+}
+
+/* The group of each row, from one, if the elements are the rows of their
+   groups; NULL if they are not. The result is protected. */
+static SEXP partition_groups(rws_writer* w, const SEXP* items, R_xlen_t n, size_t rows)
+{
+  SEXP groups = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) rows));
+  int* group = INTEGER(groups);
+  memset(group, 0, rows * sizeof(int));
+
+  size_t unpolled = 0;
+  for (R_xlen_t i = 0; i < n; i++) {
+    R_xlen_t length = XLENGTH(items[i]);
+    /* an empty element counts as well */
+    unpolled += (size_t) length * sizeof(int) + RWS_BLOCK_SIZE / PARTITION_POLL;
+    if (unpolled >= RWS_BLOCK_SIZE) {
+      unpolled = 0;
+      rws_writer_poll(w);
+    }
+
+    const int* numbers = (const int*) DATAPTR_RO(items[i]);
+    int previous = 0;
+    for (R_xlen_t j = 0; j < length; j++) {
+      int row = numbers[j];
+      /* as many numbers as rows, so each row has one if none has two */
+      if (row <= previous || (size_t) row > rows || group[row - 1] != 0) {
+        UNPROTECT(1);
+        return NULL;
+      }
+      group[row - 1] = (int) (i + 1);
+      previous = row;
+    }
+  }
+
+  return groups;
+}
+
+/* The short elements of a list as the buffer would have them, a block at
+   a time, and the streams that encode_records() would gather the block
+   into: see rws_note_record(). */
+typedef struct partition_block {
+  uint8_t* bytes;
+  size_t size;
+  uint8_t* stream[RWS_RECORD_PARTS];
+  size_t gathered[RWS_RECORD_PARTS];
+  size_t gap;      /* the bytes since the last numbers */
+  size_t payloads; /* as the writer's small_payloads */
+} partition_block;
+
+static void buffer_element(partition_block* block, SEXP x, bool gather)
+{
+  size_t length = (size_t) XLENGTH(x) * sizeof(int);
+  uint8_t* head = block->bytes + block->size;
+  head[0] = RWS_INT;
+  size_t header = (size_t) (rws_encode_varint(head + 1, length / sizeof(int)) - head);
+  memcpy(head + header, (const int*) DATAPTR_RO(x), length);
+  block->size += header + length;
+  if (!gather)
+    return;
+
+  /* An empty one is no record, and neither are the first few of a block:
+     see rws_note_record(). They are in the gap of the next record. */
+  bool record = length != 0 && ++block->payloads > 16;
+  size_t between = record ? header : header + length;
+  memcpy(block->stream[RWS_RECORD_BYTES] + block->gathered[RWS_RECORD_BYTES], head, between);
+  block->gathered[RWS_RECORD_BYTES] += between;
+  block->gap += between;
+  if (!record)
+    return;
+
+  unsigned part = length == sizeof(int) ? RWS_RECORD_ID : RWS_RECORD_INTEGER;
+  uint32_t entry = (uint32_t) ((block->gap << 12) | length | (part - RWS_RECORD_LOGICAL));
+  memcpy(block->stream[RWS_RECORD_MAP] + block->gathered[RWS_RECORD_MAP], &entry, sizeof(entry));
+  block->gathered[RWS_RECORD_MAP] += sizeof(entry);
+  memcpy(block->stream[part] + block->gathered[part], head + header, length);
+  block->gathered[part] += length;
+  block->gap = 0;
+}
+
+/* What the buffer takes for the block: as it is, or as its records. */
+static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
+{
+  size_t cost = rws_binary_cost(w, block->bytes, block->size, limit);
+  if (block->gathered[RWS_RECORD_MAP] != 0) {
+    size_t records = rws_records_cost(w, block->stream, block->gathered, block->size);
+    if (records != 0 && records < cost)
+      cost = records;
+  }
+
+  block->size = block->gap = block->payloads = 0;
+  memset(block->gathered, 0, sizeof(block->gathered));
+  return cost;
+}
+
+/* No more than the marker, the flags, the length and the tag of the item. */
+#define PARTITION_HEADER (2 * RWS_VARINT_MAX + 2)
+
+/*
+ * Whether 'groups' takes less than the elements do, with the 'lost' bytes
+ * that writing it costs the table being filled. What the elements take
+ * is an estimate, which leaves out what they would share with other
+ * vectors, so the list is left as it is unless that is more than the
+ * groups take with their header. The elements are measured only until it
+ * is: each measure may stop at its limit, which is one more than what
+ * remains.
+ */
+static bool partition_saves(
+  rws_writer* w,
+  const SEXP* items,
+  R_xlen_t n,
+  SEXP groups,
+  const partition* shape,
+  size_t lost
+)
+{
+  size_t most = shape->rows * sizeof(int);
+  size_t cost = integer_cost(w, groups, most);
+  if (cost >= most)
+    return false;
+  cost += PARTITION_HEADER + lost;
+
+  /* The short elements a block at a time. No stream of a block is longer
+     than the block: a record takes six bytes of it at least, and four of
+     its map. */
+  bool gather = w->policy.try_records != 0;
+  size_t room = shape->small_bytes < RWS_BLOCK_SIZE ? shape->small_bytes : RWS_BLOCK_SIZE;
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (gather ? 5 * room : room)));
+  /* the first block follows what the buffer has already */
+  partition_block block = { .bytes = RAW(space), .payloads = w->small_payloads };
+  if (gather) {
+    block.stream[RWS_RECORD_MAP] = block.bytes + room;
+    block.stream[RWS_RECORD_BYTES] = block.bytes + 2 * room;
+    block.stream[RWS_RECORD_INTEGER] = block.bytes + 3 * room;
+    block.stream[RWS_RECORD_ID] = block.bytes + 4 * room;
+  }
+
+  size_t plain = 0;
+  for (R_xlen_t i = 0; i < n && plain <= cost; i++) {
+    size_t length = (size_t) XLENGTH(items[i]) * sizeof(int);
+    if (length >= RWS_FILTER_MIN_SIZE) {
+      /* a reference to an earlier payload is a few bytes of the buffer */
+      if (integer_repeats(w, items[i])) {
+        plain += PAYLOAD_REFERENCE;
+        continue;
+      }
+
+      /* a literal of its own ends the block of the buffer ahead of it */
+      if (block.size != 0)
+        plain += buffered_cost(w, &block, cost - plain + 1);
+      block.payloads = 0;
+      if (plain <= cost)
+        plain += integer_cost(w, items[i], cost - plain + 1);
+      continue;
+    }
+
+    if (block.size + PARTITION_ITEM_HEADER + length > room)
+      plain += buffered_cost(w, &block, cost - plain + 1);
+    if (plain <= cost)
+      buffer_element(&block, items[i], gather);
+  }
+  if (block.size != 0 && plain <= cost)
+    plain += buffered_cost(w, &block, cost - plain + 1);
+
+  UNPROTECT(1);
+  return plain > cost;
+}
+
+/* Returns whether the list went out as the group of each row, with all
+   but its attributes. */
+static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
+{
+  /* A fit names the vectors that it is replayed from by their places in
+     lists, and takes them as they go out one by one. The columns of a
+     table have encodings of their own. */
+  if (w->fit != NULL || w->glm != NULL || w->model != NULL || is_table(table_owner(w, x, elements)))
+    return false;
+
+  /* the rows that the writer can still hold the groups of, before
+     anything looks at the elements: none has fewer elements than rows */
+  size_t allowance = (RWS_PARTITION_BUDGET - w->partition_bytes) / sizeof(int);
+  R_xlen_t n = XLENGTH(elements);
+  if (allowance < RWS_PARTITION_MIN_ROWS || (size_t) n > allowance)
+    return false;
+
+  const SEXP* items = DATAPTR_RO(elements);
+  partition shape;
+  bool ids = elements != x && elements_repeated(w, elements);
+  if (!partition_shape(w, items, n, ids, allowance, &shape))
+    return false;
+
+  SEXP groups = partition_groups(w, items, n, shape.rows);
+  if (groups == NULL)
+    return false;
+  /* The groups take a place among the sources of rows, which the short
+     elements do not. Where the table being filled still selects its
+     columns from every source that could give its place up, the groups
+     have to save more than the column that is then written in full. */
+  size_t lost = w->filling != NULL ? rws_evicted_columns(&w->histories, shape.rows, sizeof(int)) : 0;
+  if (!partition_saves(w, items, n, groups, &shape, lost)) {
+    UNPROTECT(1);
+    return false;
+  }
+
+  w->versions |= RWS_VERSION_PARTITIONS;
+  rws_put_varint(w, RWS_PARTITION_MARKER);
+  rws_put_u8(w, shape.flags);
+  rws_put_varint(w, (uint64_t) n);
+  /* As a column, for the contexts that the columns of its table left. It
+     is no column of that table by name, but can take the place of a
+     column that the table has yet to select: see rws_pin_rows(). */
+  if (write_atomic(w, groups, groups, RWS_INT, sizeof(int), sizeof(int), 0, true, true)) {
+    rws_writer_keep(w, groups);
+    w->partition_bytes += shape.rows * sizeof(int);
+  }
+  UNPROTECT(1);
+  /* A table gives up what the trials of its columns took when it ends,
+     and nothing else would for a list that is in none. */
+  if (w->filling == NULL || w->filling->names == NULL)
+    rws_trim_contexts(w->histories.contexts);
+
+  if (shape.flags & RWS_PARTITION_IDS) {
+    /* A fit that comes later can have one of them as its response, and
+       is replayed from it only if it was noted as it went out: see
+       write_atomic(). The groups just written are what a reader has it
+       from, and no R code has run since. */
+    bool noted = w->policy.try_fit || w->policy.try_qr_lookups;
+    for (R_xlen_t i = 0; i < n; i++) {
+      register_object(w, items[i]);
+      R_xlen_t length = XLENGTH(items[i]);
+      if (noted && length >= FIT_MIN_ROWS)
+        note_fit_source(w, items[i], DATAPTR_RO(items[i]), (size_t) length * sizeof(int));
+      if (i % PARTITION_POLL == PARTITION_POLL - 1)
+        rws_writer_poll(w);
+    }
+  }
+  return true;
+}
+
 /* 'elements' as for write_atomic() */
 static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
+
+  if (w->policy.try_partitions && (tag & RWS_KIND_MASK) == RWS_LIST && write_partition(w, x, elements)) {
+    if (tag & RWS_FLAG_ATTR)
+      write_attributes(w, x);
+    return;
+  }
 
   /* The elements of a list are mostly of a kind: where one was looked
      up, the ones after it probably are too. */

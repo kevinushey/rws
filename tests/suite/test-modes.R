@@ -372,6 +372,7 @@ test_that("compact enables every size optimization by default", {
     RWS_TIMESTAMPS = fixture_timestamps(),
     RWS_DATES = fixture_dates(),
     RWS_DIGITS = fixture_digits()$padded,
+    RWS_PARTITIONS = fixture_partitions()$scattered,
     RWS_ADJACENT = fixture_adjacent(),
     RWS_DECIMAL_PREDICTION = fixture_decimal_prediction(),
     RWS_PALETTE = sample(runif(1000L), 32768L, TRUE),

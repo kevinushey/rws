@@ -55,6 +55,7 @@ labels <- c(
   planes = "aircraft model by plane",
   records = "20,000 small records",
   adjacent = "daily counts in 600 short integer columns",
+  groups = "rows of 40 groups in no order",
   code = "deparsed functions",
   hex = "mixed keys and UUIDs",
   phones = "phone numbers",
