@@ -16,7 +16,9 @@ rws_save(
 rws_load(file = "workspace.rws", envir = globalenv(), unwrap = TRUE)
 }
 \arguments{
-\item{file}{The path of the file to write or read.}
+\item{file}{The path of the file to write or read.
+On Windows, non-ASCII paths require R's native encoding to match
+the code page used by the Windows file APIs.}
 
 \item{envir}{The environment to save or load into, \code{globalenv()} by
 default. Inside a function, pass \code{envir = environment()} to save or

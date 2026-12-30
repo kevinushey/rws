@@ -37,6 +37,29 @@
 
 /* ---- platform ---- */
 
+#ifdef _WIN32
+/* Changing LC_CTYPE changes the bytes R gives us, but not the code page
+   the narrow Windows file APIs use. The same bytes can name another file. */
+static void check_path_encoding(const char* path)
+{
+  while (*path && (unsigned char) *path < 128)
+    path++;
+  if (!*path)
+    return;
+
+  UINT page = AreFileApisANSI() ? GetACP() : GetOEMCP();
+  char native[RWS_ENCODING_MAX + 1];
+  rws_native_encoding(native, sizeof(native));
+  if (page == CP_UTF8 && strcmp(native, "UTF-8") == 0)
+    return;
+
+  char encoding[16];
+  snprintf(encoding, sizeof(encoding), "CP%u", page);
+  if (strcmp(native, encoding) != 0)
+    rws_io_error("rws: non-ASCII paths require R and Windows to use the same file code page");
+}
+#endif
+
 static int process_id(void)
 {
 #ifdef _WIN32
@@ -390,6 +413,7 @@ static void set_destination(rws_writer* w, const char* path)
     rws_io_error("rws: cannot open '%s' for writing: %s", path, strerror(ENOENT));
 
 #ifdef _WIN32
+  check_path_encoding(path);
   /* Includes paths relative to the current directory on another drive. */
   w->path = _fullpath(NULL, path, 0);
   if (w->path == NULL)
@@ -1270,6 +1294,7 @@ void rws_reader_open_file(rws_reader* r, const char* path)
 {
   /* not fopen(), which C libraries differ on how to ask this of */
 #ifdef _WIN32
+  check_path_encoding(path);
   int fd = _open(path, _O_RDONLY | _O_BINARY | NOT_INHERITED);
 #else
   int fd = open(path, O_RDONLY | NOT_INHERITED);

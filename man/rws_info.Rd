@@ -7,7 +7,9 @@
 rws_info(file = "workspace.rws")
 }
 \arguments{
-\item{file}{The path of the file to describe.}
+\item{file}{The path of the file to describe.
+On Windows, non-ASCII paths require R's native encoding to match
+the code page used by the Windows file APIs.}
 }
 \value{
 A list with these elements:

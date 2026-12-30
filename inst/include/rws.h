@@ -17,7 +17,8 @@
  * if they have frames that must be unwound.
  *
  * Paths must be non-NULL. They are in the native encoding and are not
- * tilde-expanded.
+ * tilde-expanded. On Windows, non-ASCII paths require R's native
+ * encoding to match the code page used by the Windows file APIs.
  * Readers require exactly one stream per file or memory span, ending
  * with a checksum of its bytes. Memory is checked before it is decoded,
  * and a file at the end, before rws_load() installs any binding, or

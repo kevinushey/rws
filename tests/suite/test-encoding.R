@@ -170,6 +170,45 @@ test_that("R is not asked for the encoding of a session that it takes to be in U
   expect_identical(large_allocations(rws_unserialize(bytes)), numeric())
 })
 
+test_that("a change of locale on Windows never selects a different file", {
+  skip_if_not(.Platform$OS.type == "windows")
+  skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
+  skip_if_not(isTRUE(l10n_info()[["system.codepage"]] == 65001))
+  initial <- Sys.getlocale("LC_CTYPE")
+  dir <- tempfile()
+  dir.create(dir)
+  old <- setwd(dir)
+  on.exit({
+    Sys.setlocale("LC_CTYPE", initial)
+    setwd(old)
+    unlink(dir, recursive = TRUE)
+  })
+
+  # c3 a9 spells the first name in UTF-8 and the second in Windows-1252.
+  first <- "\u00e9.rws"
+  second <- "\u00c3\u00a9.rws"
+  rws_write("first", first)
+  rws_write("second", second)
+  expect_identical(rws_read(second), "second")
+
+  suppressWarnings(Sys.setlocale("LC_CTYPE", "English_United States.1252"))
+  skip_if_not(isTRUE(l10n_info()[["codepage"]] == 1252))
+  native <- iconv(second, from = "UTF-8", mark = FALSE)
+  expect_identical(charToRaw(native), charToRaw(first))
+  expect_error(rws_read(second), "code page")
+  expect_s3_class(tryCatch(rws_read(second), error = identity), "rws_io_error")
+  expect_error(rws_info(native), "code page")
+  expect_error(rws_write("new", native), "code page")
+  expect_error(rws_save(second, new.env()), "code page")
+  expect_error(rws_load(second, new.env()), "code page")
+  rws_write("ascii", "ascii.rws")
+  expect_identical(rws_read("ascii.rws"), "ascii")
+
+  Sys.setlocale("LC_CTYPE", initial)
+  expect_identical(rws_read(first), "first")
+  expect_identical(rws_read(second), "second")
+})
+
 test_that("an unrepresentable path never opens its escaped spelling", {
   skip_if(.Platform$OS.type == "windows")
   skip_if_not(isTRUE(l10n_info()[["UTF-8"]]))
