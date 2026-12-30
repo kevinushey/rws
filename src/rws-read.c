@@ -1703,6 +1703,74 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
   return places;
 }
 
+/* The runs of one group among the groups of 'rows' rows, each of which is
+   checked to be a group of a list of 'n' elements. */
+static size_t group_runs(rws_reader* r, const int* group, size_t rows, R_xlen_t n)
+{
+  size_t runs = 0;
+  int previous = 0;
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    bool valid = true;
+    for (size_t i = start; i < end; i++) {
+      /* one comparison for both ends and for the missing value */
+      valid &= (uint32_t) group[i] - 1 < (uint32_t) n;
+      runs += group[i] != previous;
+      previous = group[i];
+    }
+    if (!valid)
+      rws_corrupt("invalid group of a row");
+
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+  return runs;
+}
+
+/*
+ * Counting the rows of each group, and then giving each row its place in
+ * its group, go a run at a time where the runs are long, as in a table
+ * that is sorted by its groups: row by row, each row of a run would wait
+ * for the count or the place that the row before it stored. Where they are
+ * short, a loop over each run would end unpredictably, and the rows go one
+ * by one.
+ */
+static void count_rows(const int* group, size_t start, size_t end, bool by_run, int* count)
+{
+  if (!by_run) {
+    for (size_t i = start; i < end; i++)
+      count[group[i] - 1]++;
+    return;
+  }
+
+  for (size_t i = start; i < end;) {
+    int g = group[i];
+    size_t from = i++;
+    while (i < end && group[i] == g)
+      i++;
+    count[g - 1] += (int) (i - from);
+  }
+}
+
+/* 'next' has where the next row number of each group goes. */
+static void place_rows(const int* group, size_t start, size_t end, bool by_run, int** next)
+{
+  if (!by_run) {
+    for (size_t i = start; i < end; i++)
+      *next[group[i] - 1]++ = (int) (i + 1);
+    return;
+  }
+
+  for (size_t i = start; i < end;) {
+    int g = group[i];
+    int* at = next[g - 1];
+    do
+      *at++ = (int) ++i;
+    while (i < end && group[i] == g);
+    next[g - 1] = at;
+  }
+}
+
 /* A list of row numbers, after RWS_PARTITION_MARKER: see write_partition(). */
 static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
@@ -1724,6 +1792,7 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
     rws_corrupt("invalid length of a list of row numbers");
   R_xlen_t n = (R_xlen_t) length;
   const int* group = DATAPTR_RO(groups);
+  bool by_run = group_runs(r, group, rows, n) <= rows / 8;
 
   SEXP counts = PROTECT(Rf_allocVector(INTSXP, n));
   int* count = INTEGER(counts);
@@ -1731,11 +1800,7 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
     memset(count, 0, (size_t) n * sizeof(int));
   for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
     size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    for (size_t i = start; i < end; i++) {
-      if (group[i] < 1 || group[i] > n)
-        rws_corrupt("invalid group of a row");
-      count[group[i] - 1]++;
-    }
+    count_rows(group, start, end, by_run, count);
     r->unpolled += (end - start) * sizeof(int);
     rws_reader_poll(r);
   }
@@ -1744,7 +1809,6 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
 
-  /* where the next row number of each group goes */
   SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(int*)));
   int** next = (int**) RAW(places);
   bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
@@ -1764,8 +1828,7 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
 
   for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
     size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    for (size_t i = start; i < end; i++)
-      *next[group[i] - 1]++ = (int) (i + 1);
+    place_rows(group, start, end, by_run, next);
     r->unpolled += (end - start) * sizeof(int);
     rws_reader_poll(r);
   }

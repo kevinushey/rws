@@ -203,6 +203,24 @@ test_that("a list that is not the rows of its groups stays as it is", {
   expect_identical(rws_unserialize(bytes), many)
 })
 
+test_that("a list inside a fit that is replayed stays as it is", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  set.seed(775)
+  rows <- row_groups(sample.int(5L, 2000L, TRUE))
+  fit <- fixture_fit()$plain
+  cases <- list(inside = c(fit, list(folds = rows)), beside = list(fit, rows))
+  for (name in names(cases)) {
+    x <- cases[[name]]
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_true(has_feature(bytes, "fit"))
+      expect_identical(has_feature(bytes, "partitions"), name == "beside")
+      expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    }
+  }
+})
+
 test_that("the groups are written only where they are smaller", {
   scope_envvars(compression_switches)
   set.seed(775)
