@@ -621,18 +621,19 @@ static bool try_plain_frame(const uint8_t* data, size_t n, unsigned width, size_
  * Whether a large block has sequences that repeat: of 1,024 pairs of
  * neighbours from all over it, over a third of those that come back do so
  * with the same element after them. A pair whose second element is the same
- * as the one after it says nothing about that. The steps between the pairs
- * are fractions of the block that keep clear of any period it has. Only the
- * last place of each hash is kept, so some repeats go unnoticed.
+ * as the one after it says nothing about that. The places are pseudorandom,
+ * as any regular steps can fall in with a period of the block, or miss it.
+ * Only the last place of each hash is kept, so some repeats go unnoticed.
  */
 static bool repeats_sequences(const uint8_t* data, size_t count, unsigned width)
 {
   uint32_t places[2048] = { 0 }; /* counted from one */
   unsigned repeats = 0;
   unsigned followed = 0;
-  for (uint32_t i = 0; i < 1024; i++) {
-    uint32_t fraction = i * UINT32_C(2654435769); /* of 2^32, by the golden ratio */
-    size_t at = (size_t) ((uint64_t) fraction * (count - 2) >> 32);
+  uint64_t random = 0;
+  for (size_t i = 0; i < 1024; i++) {
+    random = random * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+    size_t at = (size_t) ((random >> 32) * (count - 2) >> 32);
     const uint8_t* pair = data + at * width;
     const uint8_t* next = pair + 2 * width;
     if (same_element(next - width, next, width))
@@ -645,7 +646,7 @@ static bool repeats_sequences(const uint8_t* data, size_t count, unsigned width)
     uint32_t* slot = &places[hash >> 53];
     size_t place = *slot;
     *slot = (uint32_t) at + 1;
-    if (place == 0)
+    if (place == 0 || place == at + 1)
       continue;
 
     const uint8_t* earlier = data + (place - 1) * width;

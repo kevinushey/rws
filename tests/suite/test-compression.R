@@ -701,8 +701,13 @@ test_that("compact keeps an unshuffled frame of sequences that repeat without ru
 
   # The same in doubles, whose sample has more than one, and in sequences
   # of a length that divides the size of the block.
-  check(sequences(block_length(1), 7L, 500L) * pi)
-  check(sequences(block_length(1), 16L, 300L) * pi)
+  n <- block_length(1)
+  check(sequences(n, 7L, 500L) * pi)
+  check(sequences(n, 16L, 300L) * pi)
+
+  # One long sequence, over and over.
+  for (period in c(9000L, 11000L, 13000L))
+    check(rep_len(cumsum(sample.int(9L, period, TRUE)) / 7, n))
 })
 
 test_that("plain compression of repeated doubles is tried again when the values change", {
