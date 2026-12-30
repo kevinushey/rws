@@ -247,16 +247,16 @@ columns sorts first. <code><a href="../reference/rws_save.html">rws_load()</a></
 order. The writer uses one table of object IDs across all the bindings,
 so two data frames under different names can share a column just as in
 our list.</p>
-<p>First, though, <code><a href="../reference/rws_save.html">rws_save()</a></code> goes through the names once to
-evaluate the promises bound in the environment, such as those
-<code><a href="https://rdrr.io/r/utils/data.html" class="external-link">data()</a></code> leaves. A promise to read a dataset from a package
-would otherwise break if the package changed before the workspace was
-loaded. Evaluation can run any R code. It can add or remove bindings, so
-the names are listed again before anything is written, and promises
-under new names are saved unevaluated. It can change the working
-directory, so it comes after the temporary file is open, which settles
-where a relative path leads. If a promise fails, rws saves it
-unevaluated and warns once the file is in place. With
+<p>First, though, <code><a href="../reference/rws_save.html">rws_save()</a></code> visits each distinct name once
+to evaluate visible promises, such as those <code><a href="https://rdrr.io/r/utils/data.html" class="external-link">data()</a></code> leaves.
+A promise to read a dataset from a package would otherwise break if the
+package changed before the workspace was loaded. Evaluation can run any
+R code. It can add or remove bindings, so the names are listed again
+before anything is written, and promises under new names are saved
+unevaluated. It can change the working directory, so it comes after the
+temporary file is open, which settles where a relative path leads. If a
+promise fails, rws continues and warns once the file is in place. The
+promise itself may have removed or replaced its binding. With
 <code>force = FALSE</code>, no promise is evaluated.</p>
 <p>After that, looking up a name to get its value could still run code,
 for example by calling an active binding. Instead,

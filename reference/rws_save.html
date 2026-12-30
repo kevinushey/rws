@@ -130,12 +130,14 @@ Saving the values can make the file larger.</p>
 arguments if <code>envir</code> is the environment of a call. Promises in nested
 environments, function closures and <code>...</code> are saved unevaluated.
 <code><a href="rws_write.html">rws_write()</a></code> and <code><a href="rws_write.html">rws_serialize()</a></code> never evaluate promises.</p>
-<p>Evaluation happens before writing starts. A promise can run any code,
+<p>Before writing, <code>rws_save()</code> visits each name once and evaluates only
+the visible binding if it is a promise. A promise can run any code,
 so the file holds <code>envir</code> as the promises leave it, and a promise that
 they add under a new name is saved unevaluated. If a promise fails,
-<code>rws_save()</code> saves it unevaluated and warns with its name once the file
-is in place, whereas <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> stops. An interrupt ends the save and
-leaves an existing file untouched.</p>
+<code>rws_save()</code> continues and warns with its name once the file is in
+place, whereas <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> stops. A promise that remains unevaluated is
+saved that way. An interrupt ends the save and leaves an existing
+file untouched.</p>
 <p>With <code>force = FALSE</code>, promises are saved unevaluated. Those that refer
 to <code>envir</code> are evaluated in the environment they are loaded into.</p>
 <p>rws records the function of an active binding without calling it, with
