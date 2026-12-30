@@ -170,7 +170,8 @@ first rows resampled it took less the more of them there were:
 | 3,000,000 | 38,268,273 | 31,502,305 | 10.8% → 26.6% | 34,957,075 | 27,940,468 |
 
 At 3,000,000 rows a balanced save took 0.26 s before and 0.28 s after, and
-a compact one 1.20 s and 1.35 s. Loading took 0.14 s and 0.15 s, and
+a compact one 1.20 s and 1.35 s, or 1.26 s once blocks whose predictions
+keep losing are [passed over](#passing-over-blocks). Loading took 0.14 s and 0.15 s, and
 0.14 s and 0.18 s, with resident peaks of 451 and 473 MiB, and 455 and
 486 MiB: the table is about 410 MiB itself. A callback after the table
 makes a compact writer convert every key it still has, and its peak went
@@ -191,6 +192,38 @@ rows. With this rule and 64 MiB of their own, which are four bytes for
 each row, flights at 3,000,000 rows took 24.2% less in compact mode in
 place of 20.1%, and observations 5.1% less in place of 2.8%, for peaks 23
 and 38 MiB higher on reading. None of the 58 files changed with them.
+
+## Passing over blocks
+
+Compact mode tries adjacent values on every block of integers, and a
+lookup on every block of a vector that it chose keys for. Each is the whole
+block converted and compressed. On a table of 3,066,766 taxi trips the four
+methods took 7.5% of the time of a compact save, and 0.13% off the file.
+Balanced mode tries a method only where its sample passes, and that can
+lose as well.
+
+So the writer counts the blocks in a row whose predictions were compressed
+and lost, as it does for the [column methods](columns.md#passing-over-blocks).
+After three, it passes over the next block, then 2, 4, 8 and 16 blocks
+between the blocks it tries, until a prediction wins. A block that nothing
+is compressed for, as one that the sample of balanced mode turns down,
+leaves the count as it is. The count is of the four methods together, for
+each vector. Ordered doubles, decimal prediction and repeated groups are
+tried as before. The diagnostics count the blocks that lost as
+`predict_lost` and those passed over as `predict_waited`.
+
+With this and the same count for linear prediction and mixed radix, compact
+mode saved a table of 3,066,766 taxi trips in 5.4% less time for 0.025%
+more bytes, and one of 3,000,000 flights in 4.7% less time for the same
+bytes. The 29 workspaces of `tools/workspaces.R` came out the same in both
+modes, 1.0% sooner in compact mode and no sooner in balanced mode.
+
+Those were measured with keys of 524,288 rows. With the
+[longer keys](#columns-of-more-than-524288-rows) more blocks have a lookup
+or a difference to try: on the taxi table the four methods then took 17.8%
+of a compact save for 1.4% of the file, and passing over blocks took 11.8%
+off the save for 0.04% more bytes. The flights took 6.5% less time for the
+same bytes.
 
 ## Repeated groups in compact mode
 
