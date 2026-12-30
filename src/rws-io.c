@@ -1007,7 +1007,7 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
 
   /* Rewrite just the reserved header if anything was added since
      rws_write_header(). */
-  if (w->versions || w->flags) {
+  if (rws_any_features(w->versions) || w->flags) {
     if (fseek(w->file, 0, SEEK_SET) != 0 ||
         fwrite(bytes, 1, sizeof(bytes), w->file) != sizeof(bytes))
       rws_io_error("rws: cannot write to '%s': %s", w->requested_path, strerror(errno));

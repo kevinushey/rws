@@ -247,7 +247,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   }
 
   /* keep in step with pass_prefix_run() */
-  if (r->block_versions & RWS_VERSION_PREFIX) {
+  if (rws_has_feature(r->block_versions, RWS_VERSION_PREFIX)) {
     if (b->filter == RWS_FILTER_NONE && b->size >= RWS_PREFIX_MIN_SIZE)
       rws_keep_prefix(&r->prefix, dest, b->size);
     else if (b->filter == RWS_FILTER_NONE)
@@ -270,18 +270,17 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
   case RWS_FILTER_COLUMNS8:
     if (r->work[0] >= RWS_DERIVED_FIRST) {
       unsigned method = r->work[0] & RWS_DERIVED_METHOD;
-      rws_features needed = method >= RWS_LOGARITHMS_FIRST ? RWS_VERSION_LOGARITHMS :
-                            method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
-                            method >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
-                            method >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
-                            method >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
-      if (method != r->work[0])
-        needed |= RWS_VERSION_MISSING_TERMS;
-      if (method < RWS_DERIVED_FIRST || (r->block_versions & needed) != needed)
+      rws_feature needed = method >= RWS_LOGARITHMS_FIRST ? RWS_VERSION_LOGARITHMS :
+                           method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES :
+                           method >= RWS_RATIO_FIRST ? RWS_VERSION_RATIOS :
+                           method >= RWS_RECYCLED_FIRST ? RWS_VERSION_RECYCLED :
+                           method >= RWS_SUMS_FIRST ? RWS_VERSION_SUMS : RWS_VERSION_DERIVED;
+      if (method < RWS_DERIVED_FIRST || !rws_has_feature(r->block_versions, needed) ||
+          (method != r->work[0] && !rws_has_feature(r->block_versions, RWS_VERSION_MISSING_TERMS)))
         rws_corrupt("invalid column transform");
       rws_decode_derived(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     } else {
-      if (!(r->block_versions & RWS_VERSION_COLUMNS))
+      if (!rws_has_feature(r->block_versions, RWS_VERSION_COLUMNS))
         rws_corrupt("invalid column transform");
       rws_decode_columns(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     }
@@ -341,7 +340,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
   bool adjacent = mask & RWS_RECORD_ADJACENT;
   if (adjacent) {
     mask &= ~RWS_RECORD_ADJACENT;
-    if (!(r->block_versions & RWS_VERSION_ADJACENT) || mask != (3u | (1u << RWS_RECORD_INTEGER)))
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_ADJACENT) || mask != (3u | (1u << RWS_RECORD_INTEGER)))
       rws_corrupt("invalid record streams");
   }
   if ((mask & 3) != 3 || mask <= 3 || mask >= (1u << RWS_RECORD_PARTS))

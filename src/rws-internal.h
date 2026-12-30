@@ -2304,11 +2304,14 @@ typedef struct rws_reader {
 
 void rws_encode_header(uint8_t* bytes, const rws_writer* w);
 
+/* The flags and extensions that this build reads. */
+rws_features rws_known_features(void);
+
 /*
  * The content byte and the required features of a stream of a format
  * version that this build reads, whether or not it has the features.
  * 'beyond' is set to the position, from one, of the first byte of the
- * bitmap past this build's feature word that requires anything, or to
+ * bitmap past this build's feature words that requires anything, or to
  * zero.
  */
 rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond);

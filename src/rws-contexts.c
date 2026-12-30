@@ -2638,17 +2638,19 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
 
 static void write_header(rws_writer* w, const plan* p)
 {
-  w->versions |= RWS_VERSION_CONTEXTS;
+  rws_add_feature(&w->versions, RWS_VERSION_CONTEXTS);
   if (p->transform != VALUES)
-    w->versions |= RWS_VERSION_CONTEXT_STEPS;
+    rws_add_feature(&w->versions, RWS_VERSION_CONTEXT_STEPS);
   if (p->transform == DIFFERENCES) {
-    w->versions |= RWS_VERSION_DERIVED | (p->key > RWS_DERIVED_KEYS ? RWS_VERSION_MAPPED_KEYS : 0);
+    rws_add_feature(&w->versions, RWS_VERSION_DERIVED);
+    if (p->key > RWS_DERIVED_KEYS)
+      rws_add_feature(&w->versions, RWS_VERSION_MAPPED_KEYS);
 
     /* every row of the key, which a reader keeps past what the key
        counts only in such a file */
     const rws_source* key = rws_derived_key(&w->histories, p->key, p->rows);
     if (key->bytes > key->charge)
-      w->versions |= RWS_VERSION_LONG_KEYS;
+      rws_add_feature(&w->versions, RWS_VERSION_LONG_KEYS);
   }
 
   rws_put_varint(w, RWS_CONTEXT_MARKER);
@@ -2822,7 +2824,7 @@ void rws_write_context_header(rws_writer* w)
 {
   const plan* p = &w->histories.contexts->chosen;
   if (p->distinct > RWS_DICTIONARY_MAX)
-    w->versions |= RWS_VERSION_LARGE_CONTEXTS;
+    rws_add_feature(&w->versions, RWS_VERSION_LARGE_CONTEXTS);
   write_header(w, p);
 }
 
@@ -2851,7 +2853,7 @@ static context_key* named_key(const rws_contexts* h, uint64_t pick)
    Returns the rows. */
 size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
 {
-  if (!(r->block_versions & RWS_VERSION_CONTEXTS))
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_CONTEXTS))
     rws_corrupt("invalid coded column");
 
   uint64_t rows = rws_get_varint(r);
@@ -2863,7 +2865,8 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
       (model & ~(unsigned) (MODEL_WEIGHT | MODEL_ALL_LEVELS | MODEL_TRANSFORM)) ||
       (model & MODEL_WEIGHT) == MODEL_WEIGHT || levels > RWS_CONTEXT_LEVELS)
     rws_corrupt("invalid coded column");
-  if (transform != VALUES && (!(r->block_versions & RWS_VERSION_CONTEXT_STEPS) || transform > DIFFERENCES ||
+  if (transform != VALUES &&
+      (!rws_has_feature(r->block_versions, RWS_VERSION_CONTEXT_STEPS) || transform > DIFFERENCES ||
                               (kind != RWS_INT && kind != RWS_REAL)))
     rws_corrupt("invalid coded column");
 
@@ -2880,7 +2883,7 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
   shape->key = NULL;
   if (transform == DIFFERENCES) {
     uint64_t key = rws_get_varint(r);
-    if (r->block_versions & RWS_VERSION_DERIVED)
+    if (rws_has_feature(r->block_versions, RWS_VERSION_DERIVED))
       shape->key = rws_derived_key(&r->histories, key, (size_t) rows);
     if (shape->key == NULL || (kind == RWS_INT && shape->key->width != 4))
       rws_corrupt("invalid derived key");
