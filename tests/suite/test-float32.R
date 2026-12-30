@@ -821,6 +821,22 @@ test_that("blocks that are not on a lattice are written as before", {
   expect_true(lattice_unused(y))
   y <- as_float32((2800L + cumsum(sample(-8:8, length(short), TRUE)) - short) / 10)
   expect_identical(lengths(float32_lattices(rws_serialize(y, "balanced"))[[1]][c("lengths", "offsets")]), c(lengths = 250L, offsets = 250L))
+
+  # Near ties: steady steps of tenths are a few bytes either way, and
+  # the differences have room to end their frames in.
+  for (n in c(512L, 842L, 991L, 1840L)) {
+    for (first in c(2557L, 12000L)) {
+      y <- as_float32((first + seq_len(n) - 1L) / 10)
+      for (mode in c("balanced", "compact")) {
+        Sys.setenv(RWS_FLOAT32_LATTICE = 0)
+        before <- length(rws_serialize(y, mode))
+        Sys.unsetenv("RWS_FLOAT32_LATTICE")
+        after <- rws_serialize(y, mode)
+        expect_lte(length(after), before)
+        expect_identical(rws_unserialize(after), y)
+      }
+    }
+  }
 })
 
 test_that("lattice blocks decode known codes", {

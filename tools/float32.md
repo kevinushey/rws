@@ -438,7 +438,10 @@ In a fuzz of 400 arrays of one to four dimensions, with one to five
 places, offsets, missing and other special values, elements off the
 lattice and floats too coarse for one, 367 of the 800 writes in both
 modes came out smaller, none larger, and all came back bit for bit.
-With the switch off, all 800 were the bytes that main writes.
+With the switch off, all 800 were the bytes that main writes. Steady
+steps of tenths are near ties, a few bytes either way: of 6,000 such
+writes none came out larger, once the frames of the differences had
+room past the lattice's size to end in.
 
 What is still one file's worth of evidence is the offsets. To measure
 next: CPC's `tmax.2023.nc` and `precip.2023.nc` and NCEP's

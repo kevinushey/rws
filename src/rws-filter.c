@@ -1903,6 +1903,9 @@ enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES, FLOAT32_STRIDE = RWS_FLOAT32_STRIDE, F
 #define FLOAT32_RESERVED UINT64_C(0x7fffffffe0000000)
 #define FLOAT32_GROUP 32
 
+/* What ZSTD_compressBound() adds for a short input, at most. */
+#define FLOAT32_FRAME_ROOM 64
+
 /* No floating-point operation is involved, so that neither the rounding
    mode nor flushing subnormals to zero can change which doubles narrow. */
 static inline bool narrow_float(uint64_t bits, uint32_t* pattern)
@@ -2558,10 +2561,18 @@ size_t rws_encode_float32(
      seldom fits in what is left, and stops early. Its numbers are
      where the differences below go, and the keys stay as they are. */
   size_t best = n < limit ? n : limit;
+  /* Zstandard can fail to end a frame in a buffer that the frame just
+     fits. After a lattice, which is small where the differences are,
+     that would keep a lattice a few bytes larger than them, so a frame
+     gets room past the size to beat. Without a lattice there is none,
+     and the sizes are those of earlier builds. */
+  size_t room = 0;
   if (try_lattice) {
     size_t size = encode_lattice(w, data, count, keys, special, strides, best, dest, scratch);
-    if (size)
+    if (size) {
       best = size;
+      room = n - best < FLOAT32_FRAME_ROOM ? n - best : FLOAT32_FRAME_ROOM;
+    }
   }
 
   /* Differences and their four byte planes each take half a block. */
@@ -2593,7 +2604,7 @@ size_t rws_encode_float32(
     size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
     size_t used = header;
     for (unsigned j = 0; j < 4 && used < best; j++) {
-      size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, best - used);
+      size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, best - used + room);
       used = size ? used + size : best;
     }
     if (used < best) {
