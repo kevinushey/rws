@@ -106,9 +106,10 @@ pub struct rws_write_options {
     /// One of the `RWS_COMPRESS_` values; any other is an R error.
     /// Readers detect compression automatically.
     pub compress: c_int,
-    /// In [`rws_save`], a nonzero value evaluates each promise bound in
-    /// `env` before saving it. One that fails is saved unevaluated, with an
-    /// R warning that names it. The R function does this by default.
+    /// In [`rws_save`], a nonzero value visits each name in `env` once
+    /// and evaluates visible promises before saving. If a promise fails,
+    /// the save continues and an R warning names it once the file is in
+    /// place. The R function does this by default.
     /// Single-object writes ignore this field.
     pub force: c_int,
     /// Where [`rws_save`] and [`rws_write`] report whether the file was
