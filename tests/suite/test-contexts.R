@@ -1108,6 +1108,13 @@ test_that("a table of more than 2,097,152 rows is coded from the columns before"
 
   # balanced mode codes no column
   expect_false(has_contexts(rws_serialize(x, "balanced")))
+
+  # The indices of a dictionary are a key of that length as well.
+  x <- data.frame(s = sprintf("label %02d", x$a), y = x$y, stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_lt(length(bytes$with), length(bytes$without) - n / 4)
+  expect_identical(rws_unserialize(bytes$with), x)
+  expect_gt(coded_keys(x)[["long"]], 0)
 })
 
 test_that("a column of more than 524,288 rows takes a key from either history", {

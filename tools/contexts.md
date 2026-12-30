@@ -238,7 +238,10 @@ it has the reader make: the keys are those vectors, lent where they
 are logical or integer, and four bytes a row for a double or a string,
 whose own vector takes eight. The coded column's numbers take four
 bytes a row, and no column has more than 16,384 rows for each of its
-coded bytes.
+coded bytes. Those numbers, and the rest of what coding a column took,
+stay allocated for the next column until the save or the load ends, on
+both sides: 12 MiB of numbers after a table of 3,000,000 rows and 256
+MiB after one of 67,108,864, where 8 MiB was the most.
 
 ## What the writer tries
 
@@ -251,7 +254,7 @@ values than a quarter of its rows, or three quarters from 16,384 rows on;
 see [Many distinct values](#many-distinct-values). A character column takes the trial when
 it takes a local dictionary, which holds up to 4,096 labels and at most one
 for every two elements, and when it has more labels but no more than a
-quarter of its rows; see [More labels](#more-labels).
+quarter of its rows, or than 524,288; see [More labels](#more-labels).
 
 1. It takes a sample of 16,384 rows in eight runs spread over the
    column, so that the row before is usually the one before. A numeric
