@@ -965,7 +965,7 @@ static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size
  */
 /* Whether the data went out as a literal, whose storage later blocks can
    borrow, and not as a reference to an earlier payload. */
-static bool write_atomic(
+static RWS_NOINLINE bool write_atomic(
   rws_writer* w,
   SEXP x,
   SEXP elements,
@@ -1075,8 +1075,6 @@ static bool write_atomic(
     finish_literal(w);
   }
 
-  if (tag & RWS_FLAG_ATTR)
-    write_attributes(w, x);
   return literal;
 }
 
@@ -2735,7 +2733,7 @@ static bool write_string_rows(rws_writer* w, const SEXP* strings, R_xlen_t n, ui
 }
 
 /* 'elements' as for write_atomic() */
-static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, uintptr_t name, bool column)
+static RWS_NOINLINE void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, uintptr_t name, bool column)
 {
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
@@ -2760,9 +2758,6 @@ static void write_character(rws_writer* w, SEXP x, SEXP elements, uint8_t tag, u
     rws_cache_strings(&w->histories, name || predictor ? strings : NULL, (size_t) n, name, NULL);
   }
   rws_category(w, RWS_STAT_metadata);
-
-  if (tag & RWS_FLAG_ATTR)
-    write_attributes(w, x);
 }
 
 static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type);
@@ -4659,17 +4654,14 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
 }
 
 /* 'elements' as for write_atomic() */
-static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
+static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
 {
   rws_put_u8(w, tag);
   if (tag & RWS_FLAG_SHARED)
     register_object(w, x);
 
-  if (w->policy.try_partitions && (tag & RWS_KIND_MASK) == RWS_LIST && write_partition(w, x, elements)) {
-    if (tag & RWS_FLAG_ATTR)
-      write_attributes(w, x);
+  if (w->policy.try_partitions && (tag & RWS_KIND_MASK) == RWS_LIST && write_partition(w, x, elements))
     return;
-  }
 
   /* The elements of a list are mostly of a kind: where one was looked
      up, the ones after it probably are too. */
@@ -4790,9 +4782,6 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     rws_end_plan(w->histories.derived);
   if (columns != NULL)
     UNPROTECT(1);
-
-  if (tag & RWS_FLAG_ATTR)
-    write_attributes(w, x);
 }
 
 /* ---- pairlists ---- */
@@ -7465,6 +7454,11 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     write_native(w, x);
     break;
   }
+
+  /* The vector writers are out of line so their stack frames are gone
+     before another vector is written as an attribute of this one. */
+  if ((tag & RWS_FLAG_ATTR) && (is_wrapped_kind(kind) || kind == RWS_EXPR))
+    write_attributes(w, x);
 
   /* the trials of 'x' are done with */
   rws_writer_trim_work(w);

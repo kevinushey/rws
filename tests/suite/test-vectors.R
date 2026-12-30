@@ -19,6 +19,27 @@ test_that("empty vectors round-trip", {
   expect_roundtrip(expression())
 })
 
+test_that("writing nested attributes leaves the vector data off the stack", {
+  # Calibrate against lists nested through their elements. A build with
+  # large stack frames may not have room for this many of either (#815).
+  depth <- 8000L
+  x <- NULL
+  for (i in seq_len(depth))
+    x <- list(x)
+  bytes <- tryCatch(rws_serialize(x), error = identity)
+  if (inherits(bytes, "error")) {
+    expect_match(conditionMessage(bytes), "C stack")
+    skip("the C stack is too small for this test")
+  }
+
+  for (value in list(1L, "x", list())) {
+    x <- 42L
+    for (i in seq_len(depth))
+      x <- structure(value, child = x)
+    expect_true(is.raw(rws_serialize(x)))
+  }
+})
+
 test_that("extending a vector keeps the flags that R serializes", {
   # With R's default growth factor the first spare element is at length
   # 20. R versions before 4.6 write the growable bit even on a vector
