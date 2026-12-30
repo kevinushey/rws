@@ -301,16 +301,17 @@ static inline bool clock_code(int32_t x)
    some are past the first hours. */
 static inline bool clock_codes(const int32_t* data, size_t count, bool* hours)
 {
-  /* not bool, which GCC makes no vector code for */
-  unsigned codes = 1;
+  /* GCC makes no vector code for flags that are bool, nor clang for one
+     that is cleared with &= */
+  unsigned others = 0;
   unsigned late = 0;
   for (size_t i = 0; i < count; i++) {
-    codes &= clock_code(data[i]);
+    others |= !clock_code(data[i]);
     late |= data[i] >= 100;
   }
 
   *hours |= late != 0;
-  return codes != 0;
+  return !others;
 }
 
 /* The compiler turns a loop of this many values into vector code at -O2,
