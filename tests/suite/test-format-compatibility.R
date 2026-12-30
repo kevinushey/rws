@@ -414,6 +414,23 @@ test_that("quotients divide the older key by the newer and the newer by the olde
   expect_identical(bytes[at + 2L], as.raw(c(1, 2)))
 })
 
+test_that("whole columns are named after the keys of both derived histories", {
+  file <- fixture_path("whole-columns")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_false(has_feature(bytes, "long_keys"))
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "column"]
+  # Whole columns count from 49, newest first. The zeros are the first
+  # when the sum is written, ahead of y and id. The sum and the vector
+  # after it are ahead of those for the difference, whose first key is
+  # that vector as the newest of the first history.
+  expect_identical(bytes[at], as.raw(c(7, 8)))
+  expect_identical(bytes[at + 1L], as.raw(c(50, 1)))
+  expect_identical(bytes[at + 2L], as.raw(c(51, 52)))
+})
+
 if (packs_decimals()) {
   check_fixture("derived", fixture_derived())
   check_fixture("sums", fixture_sums())
@@ -421,6 +438,7 @@ if (packs_decimals()) {
   check_fixture("quotients", fixture_quotients())
   check_fixture("missing-terms", fixture_missing_terms())
   check_fixture("mapped-keys", fixture_mapped_keys())
+  check_fixture("whole-columns", fixture_whole_columns())
   check_fixture("recycled", fixture_recycled())
   check_fixture("long-keys", fixture_long_keys())
   check_fixture("decimals", fixture_decimals())
@@ -440,6 +458,7 @@ if (packs_decimals()) {
     expect_error(rws_read(fixture_path("quotients")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("missing-terms")), "cannot be read exactly")
     expect_error(rws_read(fixture_path("mapped-keys")), "cannot be read exactly")
+    expect_error(rws_read(fixture_path("whole-columns")), "cannot be read exactly")
   })
   test_that("recycled tables require exact arithmetic", {
     expect_error(rws_read(fixture_path("recycled")), "cannot be read exactly")

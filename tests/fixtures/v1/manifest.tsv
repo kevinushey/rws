@@ -59,3 +59,4 @@ string-rows.rws	c0bc9ac	compact	67e8818cd618b9a188a8f0cee48661e7	Character colum
 qr-lookups.rws	bd3062e	compact	2e331a9d8badf0321e6f8e419b6ab272	Model matrix columns looked up in strings, a factor and logicals, with treatment and other contrasts, a level in the first rows only, and lists with their elements in any order
 logarithms.rws	c7e4757	compact	b07e222f67ad4a6b4b90deb4915f620c	Logarithms of doubles and integers, and differences of them with every row, a row and seven rows left out, with rows that have none and corrections
 predictions.rws	d260bd4	compact	10472ec08c2176c13166a16b26380bf7	Linear predictions from earlier integer, double, string and factor columns on selected rows
+whole-columns.rws	96bec1d	compact	489e9ed3aaf4d9c96748274d21f4e247	A sum of two whole columns of a table that 25 MiB of zeros have displaced from the derived keys, and a difference whose second key alone is one, in a file with no row map
