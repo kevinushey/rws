@@ -3,8 +3,8 @@
 #
 #   R_LIBS=/path/to/library Rscript --vanilla tools/write-format-fixtures.R /path/to/output
 #
-# Tests only read the checked-in files, which rws 0.3.0 wrote and which
-# are never written again. "Check format compatibility" in
+# Tests only read the checked-in files, whose blocks rws 0.3.0 wrote and
+# which are never written again. "Check format compatibility" in
 # vignettes/development.Rmd says how a case is added beside them.
 args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, dir.exists(args[[1L]]))
@@ -212,7 +212,7 @@ rws_write(fixture_filters(), path("filters"), "compact")
 files <- list.files(args[[1L]], pattern = "[.]rws$", full.names = TRUE)
 headers <- vapply(files, function(file) {
   bytes <- readBin(file, "raw", 11L + 255L)
-  stopifnot(bytes[10] == as.raw(1))
+  stopifnot(bytes[10] == as.raw(2))
   end <- 11L + as.integer(bytes[11])
   paste(bytes[10:end], collapse = " ")
 }, character(1))

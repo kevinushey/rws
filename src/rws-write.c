@@ -2960,7 +2960,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
     if ((type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP) || rws_plain_elements(w, x) == NULL)
       return false;
     R_xlen_t rows = XLENGTH(x);
-    if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
+    if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_ORDER_MAX_ROWS || rows != XLENGTH(items[0]))
       return false;
     if (rws_has_attributes(x) && (rws_has_class_wrapper(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
@@ -4897,8 +4897,7 @@ static void write_pairlist(rws_writer* w, SEXP x, uint8_t tag)
  * a promise that is yet to be evaluated. C code can leave R_NilValue
  * there, as Rf_allocSExp() does, which R's serialization writes and
  * then reads as 'if_null'. Write that instead: R_NilValue is not an
- * environment to give back to R, and rws 0.3.0, which wrote it, refuses
- * to read it.
+ * environment to give back to R, and a reader refuses it.
  */
 static void write_environment(rws_writer* w, SEXP env, SEXP if_null)
 {

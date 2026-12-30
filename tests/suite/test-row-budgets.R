@@ -49,9 +49,7 @@ test_that("a large literal takes a slot between a smaller source and its selecti
   expect_identical(rws_unserialize(bytes), input)
 })
 
-test_that("a character slot cannot silently select another column across builds", {
-  # An older writer skipped the long vector. Its slot 1 means the
-  # first vector below, while an unguarded reader would take the second.
+test_that("a long character vector takes a slot between a source and its selection", {
   input <- list(rep("first", 1024L), rep("second", 1024L), rep("gap", 524289L))
   plain <- rws_serialize(input, "none")
   data <- without_digest(plain)[-seq_along(file_header(plain))]
@@ -68,8 +66,10 @@ test_that("a character slot cannot silently select another column across builds"
     last <- c(data[3], marker, as.raw(c(slot, 1)), varints(1024), as.raw(c(rep(255, 128), 31)))
     rws_unserialize(with_digest(c(prefix, stored(last))))
   }
-  expect_error(read(1), "invalid row map source")
-  expect_identical(read(128 + 2)[[4]], input[[1]])
+  expect_identical(read(1)[[4]], input[[2]])
+  expect_identical(read(2)[[4]], input[[1]])
+  for (slot in c(3, 128 + 2))
+    expect_error(read(slot), "invalid row map source")
 })
 
 test_that("a larger unrelated table with more matching names leaves a usable source", {
@@ -293,7 +293,7 @@ test_that("a prediction key gives up the rest of a copy once the context key tha
   expect_identical(key_copies(list(d, trigger, long, logical(24L * 1048576L), again), "compact"), 48 * 2^20)
 })
 
-test_that("a literal larger than the entire budget leaves no earlier source", {
+test_that("a literal larger than the entire budget takes no slot", {
   skip_if(under_valgrind(), "too slow")
   scope_compression_test(RWS_ROW_MAPS = 1)
   set.seed(762)
@@ -306,24 +306,21 @@ test_that("a literal larger than the entire budget leaves no earlier source", {
   d <- table()
   # four bytes more than 256 MiB
   large <- integer(2^26 + 1)
-  expect_false(has_row_map(rws_serialize(list(d, large, selection(d)), "balanced")))
-  # A table after it is a source as usual.
-  other <- table()
-  input <- list(d, large, selection(d), other, selection(other))
+  input <- list(d, large, selection(d))
   bytes <- rws_serialize(input, "balanced")
   expect_true(has_row_map(bytes))
   expect_identical(rws_unserialize(bytes), input)
 
   # A source of 1,025 integers, then 1,024 constant blocks of 65,536
-  # zeros and one last integer. A reader that skipped the large vector
-  # would find the source in slot 0.
+  # zeros and one last integer. The source is still in slot 0.
   header <- set_features(file_header(rws_serialize(1L, TRUE)), "row_maps")
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   first <- stored(c(as.raw(c(17, 3, 12)), varints(1025), writeBin(1:1025, raw()), as.raw(12), varints(2^26 + 1)))
   zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
   marker <- as.raw(c(12, 250, rep(255, 8), 1))
   last <- stored(c(raw(4), marker, as.raw(c(0, 1)), varints(1024), as.raw(c(rep(255, 128), 0, 31))))
-  expect_error(rws_unserialize(with_digest(c(header, first, rep(zeros, 1024L), last))), "invalid row map source")
+  out <- rws_unserialize(with_digest(c(header, first, rep(zeros, 1024L), last)))
+  expect_identical(out[[3L]], 1:1024)
 })
 
 test_that("a selection with more rows than the index holds keeps its ordinary columns", {

@@ -343,7 +343,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(contexts) \
   X(context_steps) \
   X(context_differences) \
-  X(context_long_keys) \
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
@@ -547,7 +546,6 @@ typedef struct rws_derived {
   unsigned strings_kept;
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
-  bool legacy_pins; /* a reader saw pins in the predictor history */
 } rws_derived;
 void rws_free_derived(rws_derived* cache);
 void rws_end_pins(rws_derived* h, const void* scope);
@@ -608,7 +606,7 @@ typedef struct rws_column_dictionary {
    The context keys copy them as they come, and the prediction and column
    keys share that copy: see rws_remember_dictionary_indices(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 /* A copy that histories can share, and the bytes it was made of. */
 typedef struct rws_shared_copy {
@@ -620,7 +618,7 @@ typedef struct rws_shared_copy {
 /* The most copies that one pass over the histories makes with
    rws_copy_lent(). */
 #define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
+                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   rws_diagnostics* stats; /* writer only, or NULL */
@@ -1760,8 +1758,11 @@ void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n
 
 #define RWS_CONTEXT_SAMPLE_ROWS 16384
 
-/* A table of more columns keeps its order, whose bounds are bytes. */
+/* A table of more columns keeps its order, whose bounds are bytes. So does
+   one of more rows: a move can count on differences from a column that the
+   derived history has lost by then (#774). */
 #define RWS_ORDER_MAX_COLUMNS 256
+#define RWS_ORDER_MAX_ROWS (1u << 21)
 
 /* The identity order has end == 0. Each span keeps its internal order.
    'places' has the position of every element instead, if it is not NULL. */
@@ -2525,7 +2526,6 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
 size_t rws_string_row_shape(rws_reader* r, const SEXP** source);
 void rws_read_pins(rws_reader* r);
-unsigned rws_string_slot(const rws_derived* h, unsigned slot);
 void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned width);
 
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and

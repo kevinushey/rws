@@ -89,7 +89,7 @@ static void setup(void* unused)
   rws_init();
   R_ParseEvalString("options(warn = -1)", R_GlobalEnv);
   R_ParseEvalString("invisible(mem.maxNSize(" CONS_LIMIT "))", R_GlobalEnv);
-  /* The format 1 fixtures use a session wrapper for v1_square. */
+  /* The format fixtures use a session wrapper for v1_square. */
   R_ParseEvalString(
     "options(rws = list(wrappers = list(v1_square = list(wrap = identity, unwrap = identity))))",
     R_GlobalEnv

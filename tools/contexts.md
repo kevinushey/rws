@@ -146,8 +146,7 @@ its length, then
 - the rows, the number of distinct values, a model byte and the number
   of contexts, as varints but for the two bytes;
 - each context's key: 0 for the row before, or 1 for the newest key in
-  the history below, 2 for the one before it, and so on to 24; from 25
-  on, the keys of the [second history](#longer-tables) the same way;
+  the history below, 2 for the one before it, and so on to 24;
 - the size of the coded bytes;
 - the distinct values, in order of first use, as a payload of the
   vector's kind;
@@ -185,10 +184,10 @@ an error in the header.
 ## The history of keys
 
 Both sides keep the newest 24 logical, integer and double vectors of
-1,024 to 2,097,152 elements, and the indices of string dictionaries of
+1,024 to 67,108,864 elements, and the indices of string dictionaries of
 that length, whether they were coded or not, as four bytes a row: the
 values, or for doubles the two halves of their bits combined. The oldest
-leave first until the 24 keys take at most 48 MiB. The writer keeps them
+leave first until the 24 keys take at most 256 MiB. The writer keeps them
 whenever it tries the layout, and the reader only for a stream with bit
 43. A vector written as a [payload reference](payloads.md) enters the
 history as well, and dictionary indices enter in the pieces that a
@@ -199,29 +198,14 @@ makes. A character column written through a
 
 ### Longer tables
 
-24 keys fit in 48 MiB only while they have at most 524,288 rows, and a
-table of more than 2,097,152 had neither keys nor coded columns (#769).
-So the vectors of more than 524,288 elements, up to 67,108,864, are also
-the keys of a second history: the newest 24 of them, within 256 MiB,
-with the oldest leaving first. That is the budget of
-[row maps](row-maps.md), and one key of the most rows fills it. A vector
-of 524,289 to 2,097,152 elements is a key of both histories, and is kept
-once.
-
-A column is coded with the keys of its length in either history. Each
-drops its oldest keys by its own count and budget, so that one can still
-have a key that the other has lost: the first loses a key of 524,289
-rows to 23 more of them, which the second keeps, and the second loses it
-to 24 vectors of more than 2,097,152 rows, which the first never has.
-The file names a key that the first history has by its number there, and a
-key of the second alone by its number there plus 24. The first history,
-and so every number up to 24, is what it was before there was a second,
-for a reader as for a writer: an earlier file reads as it did, and a
-table of at most 524,288 rows is written as it was. A reader from before
-takes a longer table as well while its columns name keys of the first
-history only. It rejects a key numbered past 24 as one that is not in
-the history, and a coded column of more than 2,097,152 rows as invalid.
-It reads a column of that many rows that is not coded, as it always has.
+The budget is that of [row maps](row-maps.md), and one key of the most
+rows fills it. Up to 2,796,202 rows it holds all 24 keys, and fewer of
+longer columns. In format 1 the history had 48 MiB, enough for 24 keys of
+524,288 rows, and none of more than 2,097,152 (#769). Longer vectors were
+the keys of a second history of 256 MiB, numbered from 25, so that readers
+from before it still took the files of shorter tables. Format 2 has the
+one history. A long vector now takes a number between a shorter key and
+its column, which it did not in the first of the two.
 
 A column that is coded as its differences from an earlier one of more
 than 24 MiB has the file set bit 31, as a [selection](row-maps.md) from
@@ -629,9 +613,9 @@ smallest:
 
 ### Tables of more than 524,288 rows
 
-Main at 16b66685 against the [second history](#longer-tables), in
-compact mode, on two tables drawn out to 3,000,000 rows and on their
-first rows: the 19 columns of `nycflights13::flights`, a day at a time,
+Main at 16b66685, whose history had 48 MiB, against format 1's
+[second history](#longer-tables) of 256 MiB, in compact mode, on two
+tables drawn out to 3,000,000 rows and on their first rows: the 19 columns of `nycflights13::flights`, a day at a time,
 and the 8 of Synthea's `observations`, a patient at a time. Every round
 trip is identical, and the balanced files are the same bytes. Times are
 in seconds, from one run of `rws_serialize()` and `rws_unserialize()`.

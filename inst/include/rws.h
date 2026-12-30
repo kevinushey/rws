@@ -112,7 +112,7 @@ extern "C" {
 
 /* On-disk format read and written by this library. There is no guarantee
    yet that later releases read the files that this one writes. */
-#define RWS_FORMAT_VERSION 1
+#define RWS_FORMAT_VERSION 2
 
 /*
  * The macros above are fixed when a program is compiled: they describe

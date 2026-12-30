@@ -693,9 +693,9 @@ test_that("a list pins existing keys at most once, until it ends", {
   y <- rev(x)
 
   expect_identical(read(pair, vector(x), vector(y, pin(1))), list(x, y))
-  expect_identical(read(pair, vector(x), vector(y, pin(2^32 + 1))), list(x, y))
   expect_error(read(pair, vector(x), vector(y, pin(2^32))), "invalid row pin")
-  expect_error(read(pair, vector(x), vector(y, pin(2^32 + 2))), "invalid row pin")
+  expect_error(read(pair, vector(x), vector(y, pin(2^32 + 1))), "invalid row pin")
+  # A writer can pin the sources of a map that no column then uses.
   pins_only <- set_features(header, "row_maps", value = FALSE)
   expect_identical(read(pair, vector(x), vector(y, pin(1)), start = pins_only), list(x, y))
   expect_error(read(pair, vector(x), vector(y, pin(0))), "invalid row pin")
@@ -717,28 +717,24 @@ test_that("a list pins existing keys at most once, until it ends", {
     list(list(x, y), x)
   )
 
-  # A mask without bit 32 pins the predictor keys of an earlier build.
-  # A map names those even after the list with the pin has ended, and
-  # the numeric sources have gone by then.
+  # A map names the sources by the same slots once the list with the pin
+  # has ended.
   map <- function(slot, n = 1024) {
     c(as.raw(c(12, 250, rep(255, 8), 1, slot, 1)), varints(n), as.raw(c(rep(255, 128), 0)))
   }
-  for (mask in c(1, 2^32 + 1)) {
-    expect_identical(read(pair, pair, vector(x), vector(y, pin(mask)), map(0)), list(list(x, y), y[1:1024]))
-    expect_identical(read(pair, pair, vector(x), vector(y, pin(mask)), map(1)), list(list(x, y), x[1:1024]))
-  }
+  expect_identical(read(pair, pair, vector(x), vector(y, pin(1)), map(0)), list(list(x, y), y[1:1024]))
+  expect_identical(read(pair, pair, vector(x), vector(y, pin(1)), map(1)), list(list(x, y), x[1:1024]))
 
-  # A predictor key keeps 24 MiB of a longer literal, here 96 constant
-  # blocks of 65,536 zeros and one more integer, so no map selects from
-  # it. As a whole column it is a source, of a map with too few rows.
+  # A literal longer than the 24 MiB that a predictor key keeps, here 96
+  # constant blocks of 65,536 zeros and one more integer, is a source, of
+  # a map with too few rows.
   zeros <- c(varints(2^18), as.raw(c(48, 0, 0)))
-  long <- function(mask) {
-    first <- stored(c(as.raw(c(17, 3)), pair, vector(x), vector(y, pin(mask)), as.raw(12), varints(6291457)))
+  long <- function() {
+    first <- stored(c(as.raw(c(17, 3)), pair, vector(x), vector(y, pin(1)), as.raw(12), varints(6291457)))
     last <- stored(c(raw(4), map(0, 1023), as.raw(31)))
     rws_unserialize(with_digest(c(header, first, rep(zeros, 96L), last)))
   }
-  expect_error(long(1), "invalid row map source")
-  expect_error(long(2^32 + 1), "invalid row map dimensions")
+  expect_error(long(), "invalid row map dimensions")
 })
 
 test_that("a selection pays for its bitmap at its compressed size", {
