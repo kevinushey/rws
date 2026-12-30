@@ -810,6 +810,17 @@ test_that("blocks that are not on a lattice are written as before", {
   bytes <- rws_serialize(y, "balanced")
   expect_identical(lengths(float32_lattices(bytes)), c(0L, 4L))
   expect_true(identical(rws_unserialize(bytes), y, num.eq = FALSE, single.NA = FALSE))
+
+  # A lattice that is larger than the differences of the floats is not
+  # kept: one number under 250 runs of two offsets is two floats in
+  # turn, and the runs are most of what the lattice would store. The
+  # same runs under numbers that change are worth their bytes.
+  short <- rep(rep(c(0, 2^-12), 125L), each = 131L)
+  y <- as_float32((2831 - short) / 10)
+  expect_identical(length(unique(y)), 2L)
+  expect_true(lattice_unused(y))
+  y <- as_float32((2800L + cumsum(sample(-8:8, length(short), TRUE)) - short) / 10)
+  expect_identical(lengths(float32_lattices(rws_serialize(y, "balanced"))[[1]][c("lengths", "offsets")]), c(lengths = 250L, offsets = 250L))
 })
 
 test_that("lattice blocks decode known codes", {
