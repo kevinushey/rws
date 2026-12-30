@@ -702,6 +702,26 @@ test_that("deeply nested lists round-trip", {
   expect_roundtrip(x)
 })
 
+test_that("character attributes nested as deep as the writer can go can be read back", {
+  # With an 8 MB C stack the reader used to run out here even when the
+  # writer had room, from keeping the string batch at every level (#814).
+  depth <- 10500L
+  x <- 42L
+  for (i in seq_len(depth))
+    x <- structure("x", child = x)
+
+  bytes <- tryCatch(rws_serialize(x), error = identity)
+  if (inherits(bytes, "error")) {
+    expect_match(conditionMessage(bytes), "C stack")
+    skip("the C stack is too small to write the input of this test")
+  }
+
+  out <- rws_unserialize(bytes)
+  for (i in seq_len(depth))
+    out <- attr(out, "child")
+  expect_identical(out, 42L)
+})
+
 test_that("a deferred conversion that has made all of its strings is written as strings", {
   scope_envvars(compression_switches)
   n <- 27020L
