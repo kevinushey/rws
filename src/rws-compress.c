@@ -266,7 +266,7 @@ static size_t compress_planes(
 
   if (stats != NULL && planes == 8)
     stats->whole_trials++;
-  size_t whole = rws_zstd_compress(w->workspace.encoder, source, n, spare, bound);
+  size_t whole = rws_zstd_compress(w->workspace.encoder, source, n, spare, rws_trial_room(size, bound));
   if (whole == 0 || whole >= size)
     return size;
 
@@ -1853,7 +1853,7 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
     if (stats != NULL && width == 8)
       stats->plain_trials++;
     uint8_t* dest = spare_block(space, &search->best);
-    size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, n);
+    size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, rws_trial_room(best_size(search), n));
     rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0 && block_size(n, &frame, plan) < best_size(search)) {
       follow = false;
