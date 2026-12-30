@@ -112,6 +112,31 @@ test_that("the list keeps its attributes, its wrapper and what else holds its el
   out <- roundtrip(cases$one_before)
   expect_true(same_object(out[[2L]][[3L]], out[[1L]]))
 
+  # Wrappers around one list share its elements as they do without the
+  # encoding, whichever of them is written first.
+  shared <- function(out) {
+    c(
+      same_object(out[[1L]][[1L]], out[[2L]][[1L]]),
+      same_object(out[[1L]][[70L]], out[[2L]][[70L]]),
+      is_altrep(out[[1L]]),
+      is_altrep(out[[2L]])
+    )
+  }
+  wrappers <- list(
+    two = list(structure(rows, a = 1), structure(rows, b = 2), rows),
+    data_first = list(rows, structure(rows, a = 1)),
+    wrapper_first = list(structure(rows, a = 1), rows),
+    inside = list(structure(rows, inner = structure(rows, b = 2)), rows)
+  )
+  for (x in wrappers) {
+    bytes <- rws_serialize(x, TRUE)
+    expect_true(has_feature(bytes, "partitions"))
+    out <- rws_unserialize(bytes)
+    expect_identical(out, x)
+    expect_identical(shared(out), shared(rws_unserialize(ordinary_bytes(x, TRUE))))
+    expect_true(same_object(out[[1L]][[1L]], out[[2L]][[1L]]))
+  }
+
   # An empty vector can be in the list twice: the second is a reference.
   none <- integer()
   repeated <- c(row_groups(sample.int(4L, 2000L, TRUE)), list(none, none))
