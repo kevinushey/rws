@@ -277,6 +277,11 @@ at level 6. For eligible text and metadata blocks, `"compact"` can
 also try [level 6 with or without a text prefix](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text).
 It keeps the smaller result.
 
+Fast and balanced modes use level 1 for text and code too. By default,
+compiled functions and plain text can therefore come out somewhat larger
+than `save()` writes them. If your workspace is mostly functions or text,
+`compress = "compact"` usually makes the file smaller than `save()` does.
+
 ## Sharing compressed files
 
 Upgrade readers before writers. A newer writer can use an encoding
