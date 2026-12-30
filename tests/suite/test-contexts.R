@@ -108,8 +108,16 @@ test_that("a column keeps its first uses when its values outgrow the small table
   # A different low byte from fixture_nan, even when NaN has its bits.
   other_nan <- readBin(as.raw(c(1, 0, 0, 0, 0, 0, 248, 127)), "double", 1L, endian = "little")
   doubles[c(1:4, 32768:32771)] <- c(0, fixture_negative_zero, NA_real_, other_nan, fixture_nan, Inf, -Inf, 1.125)
+  # The 32,768th distinct value of this column is in row 52,768.
+  late <- c(1:32767, rep(1L, 20000L), 32768:45537)
   for (values in list(doubles, sample.int(10000000L, 49152L))) {
-    x <- data.frame(key = rows, value = values[rows])
+    # The switch is in the row of each column, not in that of the one before.
+    x <- data.frame(late = late, key = rows, value = values[rows])
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_contexts(bytes))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+
+    x$late <- NULL
     bytes <- rws_serialize(x, "compact")
     expect_true(has_contexts(bytes))
     expect_true(identical(written_bytes(x, "compact"), bytes))
