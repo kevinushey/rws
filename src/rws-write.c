@@ -2024,23 +2024,33 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   w->size = (size_t) (out - w->buffer);
 }
 
-/* What write_integers() takes, or 'limit' or more if that is not less. An
-   exact payload hit costs its marker and slot. */
+/* Whether write_integers() would refer to an earlier payload with the
+   same bytes. */
+static bool integer_repeats(rws_writer* w, SEXP x)
+{
+  size_t size = (size_t) XLENGTH(x) * sizeof(int);
+  const rws_payloads* cache = &w->histories.payloads;
+  uint64_t hash;
+  return rws_tracks_payload(cache, size) && cache->count &&
+         find_payload(cache, RWS_INT, (const uint8_t*) INTEGER(x), size, &hash) >= 0;
+}
+
+/* What a reference to an earlier payload takes at most: its marker and slot. */
+#define PAYLOAD_REFERENCE (RWS_VARINT_MAX + 1)
+
+/* What write_integers() takes, or 'limit' or more if that is not less. */
 static size_t integer_cost(rws_writer* w, SEXP x, size_t limit)
 {
   size_t n = (size_t) XLENGTH(x);
   size_t size = n * sizeof(int);
   const uint8_t* data = (const uint8_t*) INTEGER(x);
-  const rws_payloads* cache = &w->histories.payloads;
-  uint64_t hash;
-  bool track = rws_tracks_payload(cache, size);
-  bool hit = track && cache->count && find_payload(cache, RWS_INT, data, size, &hash) >= 0;
+  bool hit = integer_repeats(w, x);
 
   /* Give the trial the same predictors as the eventual integer item.
      A losing trial must leave nothing active for the string writer. */
   rws_prediction saved = w->prediction;
   begin_literal(w, RWS_INT, n);
-  size_t cost = hit ? RWS_VARINT_MAX + 1 : rws_payload_cost(w, data, size, sizeof(int), limit);
+  size_t cost = hit ? PAYLOAD_REFERENCE : rws_payload_cost(w, data, size, sizeof(int), limit);
   w->prediction = saved;
   return cost;
 }
@@ -4410,20 +4420,28 @@ static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
 #define PARTITION_HEADER (2 * RWS_VARINT_MAX + 2)
 
 /*
- * Whether 'groups' takes less than the elements do. What the elements take
+ * Whether 'groups' takes less than the elements do, with the 'lost' bytes
+ * that writing it costs the table being filled. What the elements take
  * is an estimate, which leaves out what they would share with other
  * vectors, so the list is left as it is unless that is more than the
  * groups take with their header. The elements are measured only until it
  * is: each measure may stop at its limit, which is one more than what
  * remains.
  */
-static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP groups, const partition* shape)
+static bool partition_saves(
+  rws_writer* w,
+  const SEXP* items,
+  R_xlen_t n,
+  SEXP groups,
+  const partition* shape,
+  size_t lost
+)
 {
   size_t most = shape->rows * sizeof(int);
   size_t cost = integer_cost(w, groups, most);
   if (cost >= most)
     return false;
-  cost += PARTITION_HEADER;
+  cost += PARTITION_HEADER + lost;
 
   /* The short elements a block at a time. No stream of a block is longer
      than the block: a record takes six bytes of it at least, and four of
@@ -4444,6 +4462,12 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
   for (R_xlen_t i = 0; i < n && plain <= cost; i++) {
     size_t length = (size_t) XLENGTH(items[i]) * sizeof(int);
     if (length >= RWS_FILTER_MIN_SIZE) {
+      /* a reference to an earlier payload is a few bytes of the buffer */
+      if (integer_repeats(w, items[i])) {
+        plain += PAYLOAD_REFERENCE;
+        continue;
+      }
+
       /* a literal of its own ends the block of the buffer ahead of it */
       if (block.size != 0)
         plain += buffered_cost(w, &block, cost - plain + 1);
@@ -4491,7 +4515,12 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
   SEXP groups = partition_groups(w, items, n, shape.rows);
   if (groups == NULL)
     return false;
-  if (!partition_saves(w, items, n, groups, &shape)) {
+  /* The groups take a place among the sources of rows, which the short
+     elements do not. Where the table being filled still selects its
+     columns from every source that could give its place up, the groups
+     have to save more than the column that is then written in full. */
+  size_t lost = w->filling != NULL ? rws_evicted_columns(&w->histories, shape.rows, sizeof(int)) : 0;
+  if (!partition_saves(w, items, n, groups, &shape, lost)) {
     UNPROTECT(1);
     return false;
   }

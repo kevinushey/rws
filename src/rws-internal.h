@@ -693,6 +693,7 @@ void rws_cache_column(
 );
 void rws_snapshot_columns(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
+size_t rws_evicted_columns(const rws_histories* histories, size_t rows, unsigned width);
 
 /* Dictionary indices advance the histories one block at a time. */
 #define RWS_INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))

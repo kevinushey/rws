@@ -387,6 +387,66 @@ test_that("the groups of a list column leave a later column of its table its sou
   }
 })
 
+test_that("the groups have to save more than a column that they cost a table", {
+  scope_compression_test(RWS_ROW_MAPS = 1, RWS_PARTITIONS = 1)
+  set.seed(377)
+  n <- 4096L
+  source <- as.data.frame(replicate(32L, rnorm(n), simplify = FALSE), col.names = paste0("a", 1:32))
+  pick <- sort(sample.int(n, 2000L))
+  selected <- lapply(source, function(column) column[pick])
+  lead <- function(rows) {
+    structure(c(list(rows = rows), selected), class = "data.frame", row.names = c(NA, -length(pick)))
+  }
+  # The table selects its columns from all 32 sources of rows, so the
+  # group of each row can only take the place of one that it needs. The
+  # groups of single rows save less than that column in full.
+  single <- list(source, lead(as.list(seq_along(pick))))
+  many <- list(source, lead(unname(split(seq_len(64L * length(pick)), rep(seq_along(pick), each = 64L)))))
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(single, mode)
+    expect_false(has_feature(bytes, "partitions"))
+    expect_identical(sum(written_blocks(bytes)$size == length(pick) * 8L), 0L)
+    expect_identical(bytes, ordinary_bytes(single, mode))
+    expect_identical(rws_unserialize(bytes), single)
+
+    bytes <- rws_serialize(many, mode)
+    expect_true(has_feature(bytes, "partitions"))
+    expect_identical(sum(written_blocks(bytes)$size == length(pick) * 8L), 1L)
+    expect_lt(length(bytes), length(ordinary_bytes(many, mode)))
+    expect_identical(rws_unserialize(bytes), many)
+  }
+})
+
+test_that("the groups and an equal vector of integers are one payload", {
+  scope_envvars(compression_switches)
+  set.seed(775)
+  group <- sample.int(40L, 8192L, replace = TRUE)
+  rows <- row_groups(group)
+  for (x in list(list(group, rows), list(rows, group))) {
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_true(has_feature(bytes, "partitions"))
+      expect_true(has_feature(bytes, "payloads"))
+      expect_lt(length(bytes), length(ordinary_bytes(x, mode)))
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  }
+})
+
+test_that("a long group that an earlier vector repeats leaves the short ones in one block", {
+  scope_envvars(compression_switches)
+  # The reference to the copy is a few bytes of the buffer, which the
+  # groups of two rows on either side of it then share: enough of them
+  # together for records, and not on either side alone.
+  rows <- row_groups(c(rep(1:264, each = 2L), rep(265L, 4096L), rep(266:529, each = 2L)))
+  x <- list(rows[[265L]] + 0L, rows)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_lte(length(bytes), length(ordinary_bytes(x, mode)))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("a list in no table gives up the arrays that the trial of its groups took", {
   scope_envvars(compression_switches)
   set.seed(775)
