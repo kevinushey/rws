@@ -332,6 +332,7 @@ test_that("the groups of a list column leave a later column of its table its sou
 })
 
 test_that("a list in no table gives up the arrays that the trial of its groups took", {
+  scope_envvars(compression_switches)
   set.seed(775)
   n <- 2^21
   rows <- row_groups(sample.int(8L, n, TRUE))
