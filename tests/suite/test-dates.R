@@ -26,6 +26,23 @@ test_that("years and days reproduce the dates, attributes, aliases and later str
   expect_identical(Encoding(out[[2]]), Encoding(x))
 })
 
+test_that("the reader releases the year table before reading attributes of dates", {
+  scope_envvars(compression_switches)
+  skip_if(is.na(Cstack_info()[["current"]]), "C stack usage is unknown")
+
+  # Measure the stack in the same callback outside and inside the dates.
+  # Keeping the table until after the attributes costs 20,000 bytes per level.
+  set_wrapper("rws_stack", unclass, function(x) Cstack_info())
+  x <- fixture_dates()
+  attr(x, "child") <- structure(2L, class = "rws_stack")
+  bytes <- rws_serialize(list(structure(1L, class = "rws_stack"), x), "compact")
+  expect_true(has_feature(bytes, "dates"))
+  out <- rws_unserialize(bytes)
+  outside <- out[[1L]][["current"]]
+  inside <- attr(out[[2L]], "child")[["current"]]
+  expect_lt(inside - outside, 10000L)
+})
+
 test_that("only compact mode tries dates by default, and balanced mode takes the switch", {
   scope_envvars(compression_switches)
   x <- fixture_dates()
