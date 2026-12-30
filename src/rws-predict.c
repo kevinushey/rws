@@ -66,8 +66,9 @@ typedef char rws_key_rows_fit[RWS_KEY_ROWS + RWS_KEY_EXTRA_BYTES / sizeof(uint16
 /* How many of its rows each key keeps, newest first: see
    RWS_KEY_EXTRA_BYTES. A sampling writer has the newest few of a reader's
    keys, and the rows of those depend on none of the others. A key that no
-   longer keeps all its rows gives back the codes it has for the rest. */
-static void limit_keys(rws_keys* keys, unsigned slots)
+   longer keeps all its rows gives back the codes it has for the rest, and
+   its vector if it has the codes of the others. */
+static void limit_keys(rws_histories* histories, rws_keys* keys, unsigned slots)
 {
   size_t left = RWS_KEY_EXTRA_BYTES / sizeof(uint16_t);
   bool whole = true;
@@ -84,7 +85,10 @@ static void limit_keys(rws_keys* keys, unsigned slots)
       continue;
 
     key->kept = RWS_KEY_ROWS;
-    if (!key->source && key->values) {
+    if (key->source && key->made == key->kept) {
+      key->source = NULL;
+      rws_release_lender(histories, &key->lender);
+    } else if (!key->source && key->values) {
       uint16_t* values = realloc(key->values, RWS_KEY_ROWS * sizeof(uint16_t));
       if (values != NULL)
         key->values = values;
@@ -111,7 +115,7 @@ static rws_keys* next_key(rws_histories* histories, size_t length)
 
   memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
   keys[0] = (rws_keys) { .values = values, .length = length, .kept = length };
-  limit_keys(keys, slots);
+  limit_keys(histories, keys, slots);
   return keys;
 }
 

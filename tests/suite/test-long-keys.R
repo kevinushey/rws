@@ -80,6 +80,13 @@ test_that("blocks past the first 524,288 rows are predicted from keys", {
     expect_identical(keyed_blocks(written(x, mode), "predict", 3L)$start, every(32768L))
   }
 
+  # A key is converted once: its first 524,288 rows, and the rest for the
+  # first block past them that it is tried for. Sixteen bytes say that a
+  # block is constant, before any key is.
+  key_rows <- function(x) .Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]]
+  expect_identical(key_rows(list(key, values)), as.double(n))
+  expect_identical(key_rows(list(key, replace(values, 524289:n, 0))), 524288)
+
   # The difference of the two vectors before it, which a search of every
   # block finds in each.
   Sys.setenv(RWS_PREDICT = 1)
@@ -161,6 +168,12 @@ test_that("a prediction key keeps its rows past 524,288 while those of the keys 
   expect_identical(read_lengths(bytes), c(most, 16L, 524289L, 16L))
   bytes <- long_key_file("predict", zeros(most), looked_up(1, most - 16L), zeros(524289L), looked_up(2, 524273L))
   expect_error(rws_unserialize(bytes), "unavailable prediction key")
+
+  # A key with the codes of its first 524,288 rows is done with its vector
+  # when it loses the others. The key after it is still in its own.
+  held <- function(rows) read_holds(long_key_file("predict", zeros(600000L), looked_up(1, 0L), zeros(rows)))
+  expect_identical(held(most - 75712L), 2)
+  expect_identical(held(most - 75711L), 1)
 })
 
 test_that("a writer looks up no row that a key has lost to a longer one", {
