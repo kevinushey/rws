@@ -420,7 +420,7 @@ from the test, or a flag that usually follows from the visit. The
 column's distinct values are written once. Each row is then a number,
 to which an adaptive model of counts gives fewer bits the likelier it
 is. The reader keeps the same counts as it goes, so nothing of the
-model is written. It suits columns of 1,024 to 2,097,152 rows: logical,
+model is written. It suits columns of 1,024 to 67,108,864 rows: logical,
 integer and double columns of up to a quarter as many distinct values
 as rows (three quarters from 16,384 rows on), and character columns that take a local dictionary or have up
 to a quarter as many labels as rows. The reader decodes a row at a

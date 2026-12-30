@@ -337,6 +337,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(contexts) \
   X(context_steps) \
   X(context_differences) \
+  X(context_long_keys) \
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \

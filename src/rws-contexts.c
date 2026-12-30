@@ -801,7 +801,25 @@ typedef struct coder {
   double totals;
   int64_t scale;
   double limit;
+
+  /* whose column it is, for look(), or neither for a sample */
+  rws_writer* writer;
+  rws_reader* reader;
 } coder;
+
+/* A pass over a column looks for an interrupt each time it has gone
+   through this many rows: one of RWS_CONTEXT_LONG_ROWS takes seconds. */
+#define LOOK_ROWS ((size_t) 1 << 20)
+
+static RWS_NOINLINE void look(const coder* c)
+{
+  if (c->writer != NULL)
+    rws_writer_poll(c->writer);
+  if (c->reader != NULL) {
+    c->reader->unpolled += LOOK_ROWS * sizeof(uint32_t);
+    rws_reader_poll(c->reader);
+  }
+}
 
 static coder counter(double limit)
 {
@@ -809,9 +827,9 @@ static coder counter(double limit)
   return c;
 }
 
-static coder encoder(void)
+static coder encoder(rws_writer* w)
 {
-  coder c = { ENCODE, 0, ~UINT64_C(0), 0, NULL, 0, 0, 1, 1, 0, INFINITY };
+  coder c = { ENCODE, 0, ~UINT64_C(0), 0, NULL, 0, 0, 1, 1, 0, INFINITY, w };
   return c;
 }
 
@@ -991,8 +1009,11 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
 
   for (size_t i = 0; i < n; i++) {
     size_t r = i % AHEAD_ROWS;
-    if (r == 0)
+    if (r == 0) {
+      if (i % LOOK_ROWS == 0 && i != 0)
+        look(c);
       find_ahead(h, k, i, n, fixed, ahead, hashes);
+    }
 
     /* as indices first: making a context can move the others */
     uint32_t* index = ahead[r];
@@ -1137,10 +1158,10 @@ static RWS_NOINLINE double count_bits(rws_contexts* h, const coding* k, uint32_t
   return run(h, k, symbols, n, &c, COUNT);
 }
 
-/* The bytes go to h->out. */
-static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n)
+/* The bytes go to h->out. 'w' is the writer whose column it is, or NULL. */
+static void encode(rws_writer* w, rws_contexts* h, const coding* k, uint32_t* symbols, size_t n)
 {
-  coder c = encoder();
+  coder c = encoder(w);
   h->out_size = 0;
   run(h, k, symbols, n, &c, ENCODE);
   for (int i = 0; i < 8; i++) {
@@ -1193,9 +1214,11 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
  * with the row of each number's first use in h->firsts. Doubles are told
  * apart by their bits, so that -0 and each NaN keep their own number.
  * Returns how many there are, or zero past 'limit', with the first row
- * still to be numbered in h->firsts[limit].
+ * still to be numbered in h->firsts[limit]. 'w' is the writer whose
+ * column they are, or NULL for a sample.
  */
-static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsigned width, size_t limit)
+static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width,
+                            size_t limit)
 {
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
   h->firsts = grow(h->firsts, &h->firsts_room, n, sizeof(uint32_t));
@@ -1204,6 +1227,9 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
   empty_table(seen);
   size_t distinct = 0;
   for (size_t i = 0; i < n; i++) {
+    if (i % LOOK_ROWS == 0 && i != 0 && w != NULL)
+      rws_writer_poll(w);
+
     uint64_t bits = 0;
     memcpy(&bits, data + i * width, width);
     bool inserted = false;
@@ -1252,9 +1278,9 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
   }
   size_t small = (capacity / 16 > 32768 ? capacity / 16 : 32768) - 1;
   if (limit <= small)
-    return number_values(h, data, n, width, limit);
+    return number_values(w, h, data, n, width, limit);
 
-  size_t distinct = number_values(h, data, n, width, small);
+  size_t distinct = number_values(w, h, data, n, width, small);
   if (distinct)
     return distinct;
 
@@ -1268,6 +1294,9 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
   }
   distinct = small;
   for (size_t i = h->firsts[small]; i < n; i++) {
+    if (i % LOOK_ROWS == 0)
+      rws_writer_poll(w);
+
     size_t at = value_slot(slots, capacity, shift, data, width, i);
     if (slots[at]) {
       h->symbols[i] = h->symbols[slots[at] - 1];
@@ -1849,7 +1878,7 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   coding k = coding_of(p, p->model);
   for (unsigned j = 0; j < p->levels; j++)
     k.ids[j] = p->picks[j] ? key_ids(&w->histories, key_at(h, history_for(n), p->picks[j])) : NULL;
-  encode(h, &k, h->symbols, n);
+  encode(w, h, &k, h->symbols, n);
   p->coded = h->out_size;
 
   /* A reader refuses a layout that expands more than any other may, which
@@ -2130,7 +2159,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
    whole column. A sample made up of new symbols would look free. */
 static double order_bits(rws_contexts* h, const void* data, unsigned width, const uint32_t* key, size_t n)
 {
-  size_t count = number_values(h, data, SAMPLE_ROWS, width, SAMPLE_ROWS / DISTINCT_SHARE);
+  size_t count = number_values(NULL, h, data, SAMPLE_ROWS, width, SAMPLE_ROWS / DISTINCT_SHARE);
   if (!count)
     return INFINITY;
   coding k = { { key }, key != NULL, 2, false, (uint32_t) count };
@@ -2280,7 +2309,7 @@ static unsigned distant_key(
     before = previous;
   for (unsigned j = 1; j <= first && j <= PRUNED; j++) {
     sample_column(items[first - j], rows, values);
-    if (number_values(h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE) < 2)
+    if (number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE) < 2)
       continue;
     memcpy(key, h->symbols, SAMPLE_ROWS * sizeof(uint32_t));
     if (order_bits(h, target, 8, key, n) + SAMPLE_ROWS < before) {
@@ -2289,7 +2318,7 @@ static unsigned distant_key(
       unsigned end = middle + 1;
       for (; end < columns && end - middle < PRUNED; end++) {
         sample_column(items[end], rows, values);
-        if (!number_values(h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE))
+        if (!number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE))
           break;
       }
       return end;
@@ -2574,8 +2603,12 @@ static void write_header(rws_writer* w, const plan* p)
   rws_put_varint(w, p->distinct);
   rws_put_u8(w, (uint8_t) (p->model | p->transform << TRANSFORM_SHIFT));
   rws_put_u8(w, (uint8_t) p->levels);
-  for (unsigned j = 0; j < p->levels; j++)
-    rws_put_varint(w, written_pick(w->histories.contexts, p, j));
+  for (unsigned j = 0; j < p->levels; j++) {
+    unsigned pick = written_pick(w->histories.contexts, p, j);
+    rws_put_varint(w, pick);
+    if (w->stats != NULL && pick > RWS_CONTEXT_KEYS)
+      w->stats->values[RWS_STAT_context_long_keys]++;
+  }
   if (p->transform == DIFFERENCES)
     rws_put_varint(w, p->key);
   rws_put_varint(w, p->coded);
@@ -2825,7 +2858,7 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
   h->most_contexts = limited ? shape->coded * RWS_CONTEXTS_PER_BYTE : 0;
 
-  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY };
+  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, r };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
   run(h, &k, h->symbols, shape->rows, &c, DECODE);
@@ -2922,7 +2955,7 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   coding k = coding_of(&p, model);
   for (unsigned j = 0; j < levels; j++)
     k.ids[j] = ids[j];
-  encode(h, &k, (uint32_t*) symbols, n);
+  encode(NULL, h, &k, (uint32_t*) symbols, n);
   uint8_t* out = h->out;
   *size = h->out_size;
   h->out = NULL;

@@ -972,9 +972,11 @@ the bytes a reference repeats have often left both by then. A
 referenced integer or double vector of at least 1,024 elements,
 transposed or not, becomes the next key of the column history, from
 which linear and mixed-radix blocks take their keys. A referenced
-logical, integer or double vector of 1,024 to 2,097,152 elements,
+logical, integer or double vector of 1,024 to 67,108,864 elements,
 transposed or not, becomes the next key of the context history, from
-which columns coded from their contexts take their keys. The writer
+which columns coded from their contexts take their keys: of the one for
+vectors of up to 2,097,152 elements, of the one for those of more than
+524,288, or of both. The writer
 adds the key whenever it tries context coding, and the reader for every
 file that sets bit 43. Ordinary string dictionary indices supply lookup
 and column keys one block at a time.

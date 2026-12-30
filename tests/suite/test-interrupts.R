@@ -241,6 +241,42 @@ test_that("a trial that can take long looks for an interrupt", {
   })
 })
 
+test_that("the context trial of a long column looks for an interrupt", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # What looks a write takes with contexts that it does not take without.
+  extra <- function(x) {
+    with <- polled(x, "compact")
+    Sys.setenv(RWS_CONTEXTS = "0")
+    without <- polled(x, "compact")
+    Sys.unsetenv("RWS_CONTEXTS")
+    list(looks = with$polls - without$polls, coded = has_feature(with$bytes, "contexts"))
+  }
+
+  # Columns that follow from nothing are numbered for their trials, and
+  # left as they are. A pass looks each time it has gone through 2^20
+  # rows, so the trials of one row more take looks of their own.
+  set.seed(769)
+  n <- 2097153L
+  a <- sample.int(64L, n, replace = TRUE)
+  plain <- data.frame(a = a, b = sample.int(64L, n, replace = TRUE))
+  short <- extra(plain[seq_len(2^20), ])
+  longer <- extra(plain[seq_len(2^20 + 1), ])
+  longest <- extra(plain)
+  expect_false(short$coded || longer$coded || longest$coded)
+  expect_gt(longer$looks, short$looks)
+  expect_gt(longest$looks, longer$looks)
+
+  # A column that mostly follows from the one before is coded as well, in
+  # fewer blocks. The write ends at whichever look finds the interrupt.
+  x <- data.frame(a = a, y = ifelse(plain$b < 8L, plain$b, a %% 8L))
+  expect_true(extra(x)$coded)
+  last <- polled(x, "compact")$polls
+  for (at in spread(last, 12L))
+    expect_identical(ending(x, "compact", at), "interrupted")
+})
+
 test_that("a prediction trial polls without counting its work as written bytes", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)

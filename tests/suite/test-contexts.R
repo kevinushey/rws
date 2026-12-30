@@ -1055,6 +1055,15 @@ fixture_distant_context <- function(n, columns) {
   as.data.frame(x)
 }
 
+# How many columns are coded, and how many of their keys are named by a
+# number of the second history.
+coded_keys <- function(x) {
+  Sys.setenv(RWS_CONTEXTS = 1)
+  on.exit(Sys.unsetenv("RWS_CONTEXTS"))
+  diagnostics <- .Call(rws:::r_rws_diagnostics, x)
+  c(columns = diagnostics[["contexts"]], long = diagnostics[["context_long_keys"]])
+}
+
 test_that("a table of more than 524,288 rows keeps 24 of its columns as keys", {
   skip_if(under_valgrind(), "too slow")
   scope_envvars(compression_switches)
@@ -1062,13 +1071,19 @@ test_that("a table of more than 524,288 rows keeps 24 of its columns as keys", {
   # The first history has room for 23 keys of this length, so that the
   # first column would be gone when the last, which follows from it, is
   # written. The last takes 3 bits a row by itself, and under one from
-  # the first.
+  # the first, which only the second history has by then.
   n <- 524289L
   x <- fixture_distant_context(n, 25L)
   bytes <- rws_serialize(x, "compact")
   expect_lt(length(bytes) - length(rws_serialize(x[-25L], "compact")), n / 8)
   expect_gt(length(rws_serialize(x[c(1L, 25L)], "compact")) - length(rws_serialize(x[1L], "compact")), n / 16)
   expect_identical(rws_unserialize(bytes), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+
+  # A key that the first history still has goes by its number there, as
+  # in a file from before the second: a reader from then takes it.
+  expect_identical(coded_keys(x[c(1L, 25L)]), c(columns = 1, long = 0))
+  expect_identical(coded_keys(x[c(1:23, 25L)]), c(columns = 1, long = 0))
 })
 
 test_that("a table of more than 2,097,152 rows is coded from the columns before", {
@@ -1082,6 +1097,7 @@ test_that("a table of more than 2,097,152 rows is coded from the columns before"
   expect_lt(length(bytes$with) - length(rws_serialize(x[-3L], "compact")), n / 8)
   expect_gt(length(bytes$without) - length(rws_serialize(x[-3L], "compact")), n / 4)
   expect_identical(rws_unserialize(bytes$with), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
 
   # balanced mode codes no column
   expect_false(has_contexts(rws_serialize(x, "balanced")))

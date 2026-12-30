@@ -435,7 +435,9 @@ before it. The history of these columns has a budget of 48 MiB for
 context IDs, counting four bytes per row. A load can keep up to
 96 MiB of double vectors alive because each double takes eight bytes.
 These can include temporary vectors used to reconstruct strings of
-digits.
+digits. Columns of more than 524,288 rows have a second history of
+256 MiB, counted the same way, which holds those of up to 2,097,152
+rows without another copy.
 
 Both saving and loading copy these columns as above. Both also copy
 the numbers that stand for the strings of a column and make a key
