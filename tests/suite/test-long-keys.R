@@ -1,7 +1,6 @@
 # Predictions past the first 524,288 rows of a vector (#770). The keys of
-# prediction blocks and those of column blocks keep that many rows each,
-# and the newest of them all of their rows: see RWS_KEY_EXTRA_BYTES in
-# src/rws-format.h.
+# prediction blocks keep that many rows each, and the newest of them all
+# of their rows: see RWS_KEY_EXTRA_BYTES in src/rws-format.h.
 
 # Where the blocks of 'filter' whose method is one of 'methods' start in
 # their vectors, and the key that each names first.
@@ -99,34 +98,18 @@ test_that("blocks past the first 524,288 rows are predicted from keys", {
   Sys.setenv(RWS_GROUP_LOOKUP = 1)
   group <- sample.int(3000L, n, TRUE)
   labels <- sprintf("type%04d", group)
-  blocks <- keyed_blocks(written(list(group, labels), "compact"), "predict", 3L)
+  bytes <- written(list(group, labels), "compact")
+  blocks <- keyed_blocks(bytes, "predict", 3L)
   expect_identical(blocks$start, every(65536L))
-})
+  expect_identical(blocks$key, c(1L, rep(2L, length(blocks$key) - 1L)))
 
-test_that("column blocks past the first 524,288 rows are coded with keys", {
-  scope_compression_test()
-  set.seed(771)
-  n <- 524288L + 98304L
-  every <- function(size) seq.int(0L, n - 1L, by = size)
-  written <- function(x) {
-    bytes <- rws_serialize(x, "compact")
-    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
-    bytes
-  }
-
-  # A multiple of a key of integers, and one of a key of doubles.
-  key <- sample.int(50000L, n, TRUE)
-  Sys.setenv(RWS_LINEAR = 1)
-  expect_identical(keyed_blocks(written(list(key, as.double(2L * key))), "column", 0L)$start, every(32768L))
-  expect_identical(keyed_blocks(written(list(key / 2, -key)), "column", 0L)$start, every(65536L))
-
-  # The minutes between two times of day.
-  Sys.setenv(RWS_LINEAR = 0, RWS_RADIX = 1)
-  m <- 0:1439
-  codes <- m %/% 60L * 100L + m %% 60L
-  i <- sample.int(1440L, n, TRUE)
-  j <- sample.int(1440L, n, TRUE)
-  expect_identical(keyed_blocks(written(list(codes[i], codes[j], as.double(i - j))), "column", 3L)$start, every(32768L))
+  # From their second block on they have a slot, and are no key before
+  # the last of them is read, though the slot has their length by then.
+  all <- written_blocks(bytes)
+  at <- all$payload[all$filter == "predict"]
+  second <- at[as.integer(bytes[at]) == 3L][2L]
+  bytes[second + 1L] <- as.raw(1)
+  expect_error(rws_unserialize(redigest(bytes)), "unavailable prediction key")
 })
 
 test_that("a prediction key keeps its rows past 524,288 while those of the keys up to it fit in 64 MiB", {
@@ -179,73 +162,17 @@ test_that("a prediction key keeps its rows past 524,288 while those of the keys 
   expect_error(rws_unserialize(bytes), "unavailable prediction key")
 })
 
-test_that("a column key keeps its rows past 524,288 while those of the keys up to it fit in 64 MiB", {
-  skip_if(under_valgrind(), "too slow")
-  # 64 MiB of 32-bit numbers past the first 524,288
-  most <- 524288L + 16777216L
-
-  one <- function(n, start, real = FALSE) long_key_file("columns", zeros(n, real), fitted(1, start))
-  expect_identical(read_lengths(one(600000L, 524288L)), c(600000L, 16L))
-  expect_identical(read_lengths(one(600000L, 599984L, real = TRUE)), c(600000L, 16L))
-  expect_error(rws_unserialize(one(600000L, 599985L)), "unavailable column key")
-  expect_identical(read_lengths(one(most, most - 16L)), c(most, 16L))
-  expect_error(rws_unserialize(one(most + 1L, 524273L)), "unavailable column key")
-  expect_identical(read_lengths(one(most + 1L, 524272L)), c(most + 1L, 16L))
-
-  older <- function(id, start) long_key_file("columns", zeros(most), zeros(524289L), fitted(id, start))
-  expect_identical(read_lengths(older(1, 524273L)), c(most, 524289L, 16L))
-  expect_error(rws_unserialize(older(2, 524273L)), "unavailable column key")
-  expect_identical(read_lengths(older(2, 524272L)), c(most, 524289L, 16L))
-  newer <- function(id, start) long_key_file("columns", zeros(524289L), zeros(most), fitted(id, start))
-  expect_identical(read_lengths(newer(1, most - 16L)), c(524289L, most, 16L))
-  expect_error(rws_unserialize(newer(2, 524273L)), "unavailable column key")
-
-  # A key of doubles is made into numbers of its own for the blocks that
-  # read it, and gives back those past its first 524,288 rows when a later
-  # key leaves no room for them.
-  half <- 524288L + 8388608L
-  bytes <- long_key_file("columns", zeros(half, TRUE), fitted(1, half - 16L), zeros(half + 1L), fitted(2, 524272L))
-  expect_identical(read_lengths(bytes), c(half, 16L, half + 1L, 16L))
-  expect_identical(read_copies(bytes), 4 * half)
-  bytes <- long_key_file("columns", zeros(half, TRUE), fitted(1, half - 16L), zeros(half + 1L), fitted(2, 524273L))
-  expect_error(rws_unserialize(bytes), "unavailable column key")
-  bytes <- long_key_file("columns", zeros(half, TRUE), fitted(1, half - 16L), zeros(half), fitted(2, half - 16L))
-  expect_identical(read_lengths(bytes), c(half, 16L, half, 16L))
-})
-
 test_that("a block within the first 524,288 rows of a key converts no more of it", {
   # as much as a reader converted when a key kept no more: the files that
-  # a writer made then name no row past them
-  early <- long_key_file("columns", zeros(600000L, TRUE), fitted(1, 524272L))
-  expect_identical(read_copies(early), 4 * 524288)
-  late <- long_key_file("columns", zeros(600000L, TRUE), fitted(1, 524272L), fitted(1, 524273L))
-  expect_identical(read_copies(late), 4 * 600000)
-
-  # A key with codes for its first rows alone is still in its vector, which
-  # the reader holds for it.
-  expect_identical(read_holds(early), 1)
-  expect_identical(read_holds(late), 0)
+  # a writer made then name no row past them. A key with codes for its
+  # first rows alone is still in its vector, which the reader holds for it.
   expect_identical(read_holds(long_key_file("predict", zeros(600000L), looked_up(1, 524272L))), 1)
   expect_identical(read_holds(long_key_file("predict", zeros(600000L), looked_up(1, 524273L))), 0)
   expect_identical(read_holds(long_key_file("predict", zeros(524288L), looked_up(1, 524272L))), 0)
-})
 
-test_that("a column key that loses its rows past 524,288 leaves the copy it shared", {
-  skip_if(under_valgrind(), "too slow")
-  scope_compression_test()
-  Sys.unsetenv(compression_switches)
-
-  # A callback makes the writer copy the first vector, and its key shares
-  # the copy while it keeps all of it. The second leaves the keys 64 MiB
-  # past their first 524,288 rows between them, or four bytes less: then
-  # the first key is its first 524,288 rows, and would keep all of the
-  # copy for them.
-  half <- 524288L + 8388608L
-  first <- integer(half)
-  fits <- history_copies(list(first, calls_back(), integer(half)), "compact")
-  cut <- history_copies(list(first, calls_back(), integer(half + 1L)), "compact")
-  expect_identical(cut - fits, 4 * 524288)
-
-  x <- list(first, calls_back(), integer(half + 1L), first + 0L)
-  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+  # A column block is coded with the first 524,288 rows of a key, as it was.
+  bytes <- long_key_file("columns", zeros(600000L, TRUE), fitted(1, 524272L))
+  expect_identical(read_lengths(bytes), c(600000L, 16L))
+  expect_identical(read_copies(bytes), 4 * 524288)
+  expect_error(rws_unserialize(long_key_file("columns", zeros(600000L), fitted(1, 524273L))), "invalid column offset")
 })

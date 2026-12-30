@@ -1906,9 +1906,10 @@ static void measure_piece(rws_writer* w, index_measure* m)
    with the writer's policy and the predictors it gives them. From the
    second piece on, the column has pushed the oldest key out of each
    history that remembers it, and is no key itself until its last piece.
-   A long column can also leave an earlier key its first RWS_KEY_ROWS rows
-   alone, which is not measured: the blocks past those can come out larger
-   than this says. Goes on from where the call before it stopped. */
+   A long column can also leave an earlier prediction key its first
+   RWS_KEY_ROWS rows alone, which is not measured: the blocks past those
+   can come out larger than this says. Goes on from where the call before
+   it stopped. */
 static size_t index_cost(rws_writer* w, index_measure* m, size_t limit)
 {
   if (m->offset == 0)

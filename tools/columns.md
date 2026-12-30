@@ -139,10 +139,7 @@ needs exceptions, the writer drops the arithmetic trial.
 The first two methods share up to 20 MiB of keys per writer or reader.
 This is in addition to the separate history
 used by `RWS_PREDICT` when enabled. The history keeps the first 524,288
-rows of the last ten keys of at least 1,024 rows, and all the rows of the
-newest of them while what is past the first 524,288 fits in 64 MiB more:
-[prediction.md](prediction.md#columns-of-more-than-524288-rows) has the
-rule, which is that of its own keys, and what it gains.
+rows of the last ten keys of at least 1,024 rows.
 These are literal integer vectors and doubles, and ordinary string
 dictionary indices.
 Both can compress ordinary dictionary indices. A dictionary enters
@@ -186,8 +183,7 @@ vector, on either side, and it is freed when the last of them lets go of
 it ([#760](https://github.com/kevinushey/rws/issues/760)). A compact save
 of ten integer columns of 524,288 rows, with a callback after them, copies
 20 MiB for its histories in place of 40. A key that is the first 524,288
-elements of a longer vector, which it is once the 64 MiB for longer keys
-are taken, stays a copy of its own. Shared, it would keep
+elements of a longer vector stays a copy of its own. Shared, it would keep
 all of the vector's copy for as long as it lasts, and the other histories
 let go of a long vector sooner than this one does: with two tables of six
 integer columns of 2,000,000 rows, each followed by a callback, a writer

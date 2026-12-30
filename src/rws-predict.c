@@ -493,7 +493,8 @@ static void resolve(rws_histories* histories, const prediction* p, size_t count,
     if (id > RWS_KEY_COLUMNS)
       rws_corrupt("invalid prediction key");
     rws_keys* column = &histories->lookup.keys[id - 1];
-    if (!keeps(column, column->rows, start + count) || (rows && column->rows != rows))
+    /* the indices of a dictionary are no key before the last of them */
+    if (!column->rows || !keeps(column, column->rows, start + count) || (rows && column->rows != rows))
       rws_corrupt("unavailable prediction key");
     rows = column->rows;
     materialize_keys(histories, column, start + count);

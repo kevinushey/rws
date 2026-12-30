@@ -453,7 +453,6 @@ the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
-and up to 64 MiB more of columns with more than 524,288 rows,
 24 MiB for derived columns, extended to 48 MiB for matrix selections,
 products, predictions and files with pins. A derived key counts no more than 24 MiB
 but keeps up to 64 MiB of itself for what follows from it. A file
