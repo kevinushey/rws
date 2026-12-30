@@ -261,16 +261,17 @@ Some searches keep a history of earlier columns, which takes memory.
 With the balanced defaults, numeric prediction can use up to 4 MiB of
 column history when writing and 20 MiB when reading. In compact mode,
 the limit of 40 MiB for writing or reading already includes this
-history. In both modes, derived columns and selections can use another
-72 MiB, or up to 152 MiB when loading a file that refers beyond the
-first 24 MiB of a vector. In fast mode, selections can use up to 48 MiB,
-or 128 MiB when loading such a file. Selections of the rows of an
-earlier data frame have a history of their own in balanced and compact
-modes: up to 256 MiB of whole numeric columns, and the addresses of up
-to 16,777,216 strings, which take 128 MiB. A column in both histories is
-copied once. rws copies this extra history and the history of repeated
-and transposed vectors only when other code could change them. A save
-copies them before it runs other code, such as a
+history. In both modes, numeric prediction can use up to 64 MiB more for
+columns of more than 524,288 rows, and derived columns and selections
+can use another 72 MiB, or up to 152 MiB when loading a file that refers
+beyond the first 24 MiB of a vector. In fast mode, selections can use up
+to 48 MiB, or 128 MiB when loading such a file. Selections of the rows
+of an earlier data frame have a history of their own in balanced and
+compact modes: up to 256 MiB of whole numeric columns, and the addresses
+of up to 16,777,216 strings, which take 128 MiB. A column in both
+histories is copied once. rws copies this extra history and the history
+of repeated and transposed vectors only when other code could change
+them. A save copies them before it runs other code, such as a
 [wrapper](https://kevinushey.github.io/rws/reference/rws_wrappers.md) or
 a method of a package's ALTREP class. A load copies them from where it
 first gives something it has read to other code, such as an `unwrap`
@@ -281,7 +282,11 @@ Compact mode can also code a column of a data frame from the columns
 before it. The history of these columns has a budget of 48 MiB for
 context IDs, counting four bytes per row. A load can keep up to 96 MiB
 of double vectors alive because each double takes eight bytes. These can
-include temporary vectors used to reconstruct strings of digits.
+include temporary vectors used to reconstruct strings of digits. Columns
+of more than 524,288 rows have a second history of 256 MiB, counted the
+same way, which can keep up to 512 MiB of double vectors alive: 608 MiB
+with the first, as a column of up to 2,097,152 rows that is in both is
+held once.
 
 Both saving and loading copy these columns as above. Both also copy the
 numbers that stand for the strings of a column and make a key from a

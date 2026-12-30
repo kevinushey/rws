@@ -845,7 +845,9 @@ earlier columns. For example, a flight delay may be close to the
 difference between two time columns. The writer skips blocks shorter
 than 8,192 values and blocks already below four bits per value. It keeps
 up to 4 MiB of keys from recent columns for this search. Readers of
-files using numeric prediction keep up to 20 MiB of keys.
+files using numeric prediction keep up to 20 MiB of keys. A column of
+more than 524,288 rows is a key past those too, while the newest such
+keys fit in 64 MiB more.
 
 Compact mode also tries local palettes, sparse patches and predictions
 based on earlier columns. For example, if one column is twice another, a
@@ -1007,11 +1009,13 @@ reference repeats have often left both by then. A referenced integer or
 double vector of at least 1,024 elements, transposed or not, becomes the
 next key of the column history, from which linear and mixed-radix blocks
 take their keys. A referenced logical, integer or double vector of 1,024
-to 2,097,152 elements, transposed or not, becomes the next key of the
+to 67,108,864 elements, transposed or not, becomes the next key of the
 context history, from which columns coded from their contexts take their
-keys. The writer adds the key whenever it tries context coding, and the
-reader for every file that sets bit 43. Ordinary string dictionary
-indices supply lookup and column keys one block at a time.
+keys: of the one for vectors of up to 2,097,152 elements, of the one for
+those of more than 524,288, or of both. The writer adds the key whenever
+it tries context coding, and the reader for every file that sets bit 43.
+Ordinary string dictionary indices supply lookup and column keys one
+block at a time.
 
 On a match, the writer records the slot number in one byte. The reader
 holds the earlier vector in a list while the history refers to it.

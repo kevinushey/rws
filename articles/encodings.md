@@ -82,7 +82,7 @@ by each encoding.
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
 | Character row maps | — | yes | yes | `RWS_STRING_ROW_MAPS` | 58 |
 | Column contexts | — | opt-in | yes | `RWS_CONTEXTS` | 43, 44 |
-| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 43, 45 |
+| Column steps and differences | — | opt-in | yes | `RWS_CONTEXT_STEPS` | 25, 30, 31, 43, 45 |
 | Column order | — | — | sampled | `RWS_COLUMN_ORDER` | 49 |
 | **Strings and text** |  |  |  |  |  |
 | Local string dictionaries | yes | yes | yes |  | 2 |
@@ -319,7 +319,8 @@ whole bytes so that Zstandard can match repeated values. **Prediction**
 tries four methods: adjacent values, a common stride, the first of two
 earlier columns minus the second, and a lookup keyed on earlier columns.
 Balanced mode skips blocks of fewer than 8,192 values and samples the
-rest. The reader keeps up to 20 MiB of keys from earlier columns
+rest. The reader keeps up to 20 MiB of keys from earlier columns, and up
+to 64 MiB more of columns with more than 524,288 rows
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
 **Decimal prediction** uses the exact integers from decimal packing. It
 tries adjacent differences when the integers fit in 32 bits and there is
@@ -439,13 +440,14 @@ from the test, or a flag that usually follows from the visit. The
 column’s distinct values are written once. Each row is then a number, to
 which an adaptive model of counts gives fewer bits the likelier it is.
 The reader keeps the same counts as it goes, so nothing of the model is
-written. It suits columns of 1,024 to 2,097,152 rows: logical, integer
+written. It suits columns of 1,024 to 67,108,864 rows: logical, integer
 and double columns of up to a quarter as many distinct values as rows
 (three quarters from 16,384 rows on), and character columns that take a
-local dictionary or have up to a quarter as many labels as rows. The
-reader decodes a row at a time, so a file that uses them loads more
-slowly. On the clinical trial tables of the benchmark, the file went
-from 1.77 MB to 0.78 MB, and loading took about twice as long
+local dictionary or have up to a quarter as many labels as rows and no
+more than 524,288. The reader decodes a row at a time, so a file that
+uses them loads more slowly. On the clinical trial tables of the
+benchmark, the file went from 1.77 MB to 0.78 MB, and loading took about
+twice as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
 **Column steps and differences** code such a column of whole numbers as
 its steps, or as its differences from an earlier column with the same
@@ -498,7 +500,10 @@ Column contexts keep up to 24 recent columns. Each row counts as four
 bytes against a 48 MiB budget for context IDs. Until the reader folds
 doubles into IDs, they take eight bytes per row, so this history can
 keep up to 96 MiB of double vectors alive. These include temporary
-vectors used to reconstruct strings of digits.
+vectors used to reconstruct strings of digits. Columns of more than
+524,288 rows are kept in a second history of 24 columns and 256 MiB,
+which can keep up to 512 MiB of double vectors alive. A column of up to
+2,097,152 rows is in both histories, and is held once.
 
 Both sides leave these columns in place until the same calls. Both keep
 their own copy of the numbers that stand for the strings of a dictionary
@@ -521,7 +526,8 @@ average, the writer estimates the cost before using a dictionary.
 65,536 rows
 ([large-dictionaries.md](https://github.com/kevinushey/rws/blob/main/tools/large-dictionaries.md)).
 A column of a data frame can have a dictionary of more labels, up to a
-quarter of its rows, if its indices are coded from their contexts.
+quarter of its rows and 524,288, if its indices are coded from their
+contexts.
 
 **String deltas** store references to earlier strings as small steps
 from the previous one, which suits a sorted subset of an earlier vector.
