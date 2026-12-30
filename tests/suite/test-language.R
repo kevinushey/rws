@@ -210,16 +210,21 @@ test_that("pairlist tags that are not symbols round-trip", {
   }
 })
 
-test_that("closures nested through many environments can be read back", {
-  # R's protection stack has room for 50000 entries, and a reader that
-  # used several of them for each level could not read what was written
-  depth <- 10000
+nested_closures <- function(depth) {
   f <- NULL
   for (i in seq_len(depth)) {
     e <- new.env(parent = emptyenv())
     e$inner <- f
     f <- as.function(alist(NULL), envir = e)
   }
+  f
+}
+
+test_that("closures nested through many environments can be read back", {
+  # R's protection stack has room for 50000 entries, and a reader that
+  # used several of them for each level could not read what was written
+  depth <- 10000
+  f <- nested_closures(depth)
 
   # writing recurses as well, and a build with large stack frames, such as
   # one with sanitizers, runs out of C stack before it gets this deep
@@ -236,6 +241,32 @@ test_that("closures nested through many environments can be read back", {
     levels <- levels + 1
   }
   expect_identical(levels, depth)
+})
+
+test_that("lists nested thousands of levels deep round-trip", {
+  # R's serialize() writes five times as many levels in a C stack of 8 MB,
+  # which is what Linux and macOS have by default (#789).
+  depth <- 5000
+
+  # A build with large stack frames, such as one with sanitizers, runs out
+  # of C stack before it gets this deep. A closure in the environment of
+  # another takes more of it than a list in a list, so where the stack has
+  # room for that many of those, it has to have room for the lists.
+  bytes <- tryCatch(rws_serialize(nested_closures(depth)), error = function(e) e)
+  if (inherits(bytes, "error")) {
+    expect_match(conditionMessage(bytes), "C stack")
+    skip("the C stack is too small for this test")
+  }
+
+  bare <- classed <- NULL
+  for (i in seq_len(depth)) {
+    bare <- list(bare)
+    classed <- structure(list(inner = classed, level = i), class = "nested")
+  }
+  for (x in list(bare, classed)) {
+    for (mode in c("none", "balanced"))
+      expect_true(identical(rws_unserialize(rws_serialize(x, compress = mode)), x))
+  }
 })
 
 test_that("closures round-trip", {
