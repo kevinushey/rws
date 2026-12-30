@@ -962,11 +962,12 @@ static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n
   return header + bytes;
 }
 
-size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried)
 {
   const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
+  *tried = false;
   if (!h || start >= RWS_DERIVED_KEY_MAX / 4 || count < SAMPLE)
     return 0;
 
@@ -986,6 +987,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
     /* Try just the first convincing source. Compare the complete result
        against the other filters and any proposed split in write_block(). */
     p.key = (uint8_t) found[j];
+    *tried = true;
     return encode(w, &p, data, n, width, dest);
   }
   return 0;
@@ -1015,11 +1017,12 @@ static bool agrees(double prediction, double y, unsigned width)
  * it misses by rounding. Dummy variables can agree by chance, which the
  * comparison of complete blocks in write_block() catches.
  */
-size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
+size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried)
 {
   const rws_derived* h = w->histories.derived;
   size_t start = w->prediction.start;
   size_t count = n / width;
+  *tried = false;
   if (!h || count < SAMPLE || !exact_arithmetic())
     return 0;
 
@@ -1083,6 +1086,7 @@ size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned wi
   p.start = (uint32_t) start;
   p.second = keys[second];
   p.tables = NULL;
+  *tried = true;
   return encode(w, &p, data, n, width, dest);
 }
 

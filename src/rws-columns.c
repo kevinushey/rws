@@ -470,6 +470,7 @@ typedef struct trial {
   uint8_t* dest;
   uint8_t* scratch;
   size_t best;
+  bool tried; /* whether a transform got as far as being compressed */
 } trial;
 
 static void compress_trial(trial* t, const transform* p, size_t bytes)
@@ -551,6 +552,7 @@ static enum trial_result encode(trial* t, transform p, const uint8_t* data, size
   }
   rws_shuffle(codes, planes, count * 4, 4);
   compress_trial(t, &p, count * 4 + p.exceptions * 8);
+  t->tried = true;
   return TRIAL_ENCODED;
 }
 
@@ -584,12 +586,14 @@ size_t rws_encode_columns(
   unsigned width,
   size_t budget,
   uint8_t* dest,
-  uint8_t* scratch
+  uint8_t* scratch,
+  bool* tried
 ) {
   size_t count = n / width;
   size_t start = w->prediction.start;
-  trial t = { &w->workspace, w->histories.columns, dest, scratch, budget < n ? budget : n };
+  trial t = { &w->workspace, w->histories.columns, dest, scratch, budget < n ? budget : n, false };
   transform p = { 0 };
+  *tried = false;
 
   /* Find usable keys before copying integers or scaling doubles. Only
      the two standalone radix trials can run without a matching key. */
@@ -659,6 +663,7 @@ size_t rws_encode_columns(
       encode(&t, p, data, count, width);
     }
   }
+  *tried = t.tried;
   return t.best < budget && t.best < n ? t.best : 0;
 }
 

@@ -305,6 +305,12 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(pack_exceptions) \
   X(pack_skipped) \
   X(pack_lost) \
+  X(predict_lost) \
+  X(predict_waited) \
+  X(column_lost) \
+  X(column_waited) \
+  X(derived_lost) \
+  X(derived_waited) \
   X(shuffle_stopped) \
   X(palette_skipped) \
   X(patch_width_skipped) \
@@ -466,7 +472,10 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
+  size_t length; /* the elements of the vector, also where 'rows' is still zero */
+  size_t kept;   /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
   const uint8_t* source; /* the bytes 'values' are still to be made from, or NULL */
+  size_t made;   /* the first rows that 'values' has while 'source' is set */
   unsigned width;
   unsigned lender; /* reader only: as in rws_source */
 } rws_keys;
@@ -994,6 +1003,13 @@ typedef struct rws_sample_savings {
   bool group_lookup;
 } rws_sample_savings;
 
+/* How one trial has gone on the blocks of a vector: see trial_due() in
+   rws-compress.c. */
+typedef struct rws_backoff {
+  unsigned lost; /* blocks in a row that the trial compressed and lost */
+  unsigned wait; /* blocks to pass over before the next is tried */
+} rws_backoff;
+
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
@@ -1002,6 +1018,9 @@ typedef struct rws_prediction {
   rws_sample_savings* sample_savings;
   size_t column_rows;
   size_t derived_rows;
+  rws_backoff predict_backoff;
+  rws_backoff column_backoff;
+  rws_backoff derived_backoff;
   size_t start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
@@ -2538,12 +2557,13 @@ size_t rws_encode_columns(
   unsigned width,
   size_t budget,
   uint8_t* dest,
-  uint8_t* scratch
+  uint8_t* scratch,
+  bool* tried
 );
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 unsigned rws_column_stat(unsigned method);
 
-size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 const uint8_t* rws_change_key(
   const rws_writer* w,
   const uint8_t* data,
@@ -2554,7 +2574,7 @@ const uint8_t* rws_change_key(
 );
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
-size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
@@ -2582,7 +2602,8 @@ size_t rws_encode_prediction(
   size_t current,
   size_t budget,
   uint8_t* dest,
-  uint8_t* scratch
+  uint8_t* scratch,
+  bool* tried
 );
 void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 

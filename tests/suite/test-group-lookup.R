@@ -92,7 +92,7 @@ test_that("group lookup preserves exceptions, attributes and shared columns", {
   expect_identical(sum(stats[1:6]), as.numeric(length(rws_serialize(x, TRUE))))
 })
 
-test_that("dictionary lookup respects history eviction and the row limit", {
+test_that("dictionary lookup respects history eviction and reaches the last rows of a long key", {
   scope_compression_test()
   set.seed(2762)
   Sys.setenv(RWS_PREDICT = 1, RWS_GROUP_LOOKUP = 1)
@@ -106,8 +106,8 @@ test_that("dictionary lookup respects history eviction and the row limit", {
   }
   key <- sample.int(3000L, 9L * 65536L, TRUE)
   labels <- sprintf("type%04d", key)
-  # The ninth block is beyond the 524288-row history.
-  expect_identical(slots(list(key, labels)), c(1L, rep(2L, 7L)))
+  # The ninth block is past the first 524,288 rows of the key (#770).
+  expect_identical(slots(list(key, labels)), c(1L, rep(2L, 8L)))
   key <- key[1:131072]
   labels <- labels[1:131072]
   gap <- lapply(1:20, function(i) integer(1024 + i))
