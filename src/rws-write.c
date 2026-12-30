@@ -3217,23 +3217,10 @@ static double* fit_scalars(rws_writer* w, size_t count)
  * it is. The elements are found by name, and nothing is asked of the class.
  * Out of line, to keep it out of the way of every other list.
  */
-static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xlen_t n, rws_fit* fit,
+static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, SEXP names, const SEXP* items, R_xlen_t n, rws_fit* fit,
                                   rws_column_order* order)
 {
-  SEXP names = w->handed_over ? NULL : fit_names(x);
-  if (names == NULL)
-    return false;
-
-  /* Every list with names comes here, and a workspace can be made of
-     those. R keeps one string of a name that is in ASCII, so most are
-     turned away without reading a name. */
-  if (w->fit_qr_name == NULL)
-    w->fit_qr_name = PRINTNAME(Rf_install("qr"));
-  const SEXP* strings = STRING_PTR_RO(names);
-  R_xlen_t named_qr = 0;
-  while (named_qr < n && strings[named_qr] != w->fit_qr_name)
-    named_qr++;
-  if (named_qr == n)
+  if (w->handed_over)
     return false;
 
   R_xlen_t at_qr = -1, at_effects = -1, at_residuals = -1, at_model = -1, at_y = -1, at_weights = -1, at_offset = -1;
@@ -3768,27 +3755,12 @@ static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
 static RWS_NOINLINE bool plan_glm(
   rws_writer* w,
   SEXP x,
+  SEXP names,
   const SEXP* items,
   R_xlen_t n,
   rws_glm* fit,
   rws_column_order* order
 ) {
-  SEXP names = fit_names(x);
-  if (names == NULL)
-    return false;
-
-  /* Every named list of this size comes here, and parsed JSON is made of
-     them: all but a fit are turned away by the string of a name, as
-     plan_fit() turns them away. */
-  if (w->glm_eta_name == NULL)
-    w->glm_eta_name = PRINTNAME(Rf_install("linear.predictors"));
-  const SEXP* strings = STRING_PTR_RO(names);
-  R_xlen_t named_eta = 0;
-  while (named_eta < n && strings[named_eta] != w->glm_eta_name)
-    named_eta++;
-  if (named_eta == n)
-    return false;
-
   /* A data frame is no fit, whatever its columns are called, and its
      columns are planned in the order that they have. */
   if (is_table(x))
@@ -4083,6 +4055,7 @@ static bool follows_matrix(
 static RWS_NOINLINE bool plan_model(
   rws_writer* w,
   SEXP x,
+  SEXP names,
   const SEXP* items,
   R_xlen_t n,
   const rws_fit* fit,
@@ -4091,22 +4064,12 @@ static RWS_NOINLINE bool plan_model(
   uint8_t* places,
   rws_column_order* order
 ) {
-  SEXP names = w->handed_over ? NULL : fit_names(x);
-  if (names == NULL)
+  if (w->handed_over)
     return false;
 
-  /* as plan_fit() turns most lists away */
-  if (w->fit_qr_name == NULL)
-    w->fit_qr_name = PRINTNAME(Rf_install("qr"));
-  const SEXP* strings = STRING_PTR_RO(names);
-  R_xlen_t at_qr = 0;
-  while (at_qr < n && strings[at_qr] != w->fit_qr_name)
-    at_qr++;
-  if (at_qr == n)
-    return false;
-
-  R_xlen_t at_model = fit_position(names, "model");
-  if (at_model < 0 || is_table(x) || rws_has_class_wrapper(w, x, true) || !(rws_qr_exact(false) || rws_qr_exact(true)))
+  R_xlen_t at_qr = fit_position(names, "qr"), at_model = fit_position(names, "model");
+  if (at_qr < 0 || at_model < 0 || is_table(x) || rws_has_class_wrapper(w, x, true) ||
+      !(rws_qr_exact(false) || rws_qr_exact(true)))
     return false;
 
   /* both still to go out, as lists that a reader finds in this one */
@@ -4178,6 +4141,137 @@ static RWS_NOINLINE bool plan_model(
   }
   *order = (rws_column_order) { .places = places };
   return true;
+}
+
+/* ---- lists that hold a fit ---- */
+
+/* What says how a list that holds a fit is written, while its elements
+   are. This takes more than a kilobyte, and write_list() has a stack frame
+   for each level that lists are nested: with this in it, the C stack ran
+   out at a sixth of the levels that R's serialize() can write (#789). So
+   it is in a raw vector, made for the few lists that have a use for it. */
+typedef struct list_plans {
+  bool fitted;   /* whether 'fit' holds, and so on */
+  bool computed;
+  bool modelled;
+  rws_fit fit;
+  rws_glm glm;
+  rws_model model;
+  uint8_t places[RWS_ORDER_MAX_COLUMNS]; /* the order of the list, if plan_model() made it */
+} list_plans;
+
+/*
+ * The plans of the list 'x', which has attributes, and 'order' as they have
+ * its elements written, or NULL for a list with no use for them. What is
+ * returned is protected, and the writer refers to it, until end_plans().
+ * Out of line, to keep it out of the way of every other list.
+ */
+static RWS_NOINLINE list_plans* plan_list(
+  rws_writer* w,
+  SEXP x,
+  const SEXP* items,
+  R_xlen_t n,
+  rws_column_order* order
+) {
+  SEXP names = fit_names(x);
+  if (names == NULL)
+    return NULL;
+
+  /* Every list with names comes here, and a workspace or parsed JSON can
+     be made of those. Each plan needs one of two names, and R keeps one
+     string of a name that is in ASCII, so most lists are turned away
+     without reading a name. */
+  if (w->fit_qr_name == NULL) {
+    w->fit_qr_name = PRINTNAME(Rf_install("qr"));
+    w->glm_eta_name = PRINTNAME(Rf_install("linear.predictors"));
+  }
+  const SEXP* strings = STRING_PTR_RO(names);
+  R_xlen_t named = 0;
+  while (named < n && strings[named] != w->fit_qr_name && strings[named] != w->glm_eta_name)
+    named++;
+  if (named == n)
+    return NULL;
+
+  /* On the stack for now, as an allocation for each list that has such a
+     name and is no fit would make many small ones slow to write. */
+  list_plans found;
+  found.fitted = w->policy.try_fit && n >= 3 && plan_fit(w, x, names, items, n, &found.fit, order);
+  /* A list that plan_fit() took is that one's alone: its vectors follow
+     from elements in the order that it chose, or left. */
+  found.computed = !found.fitted && w->policy.try_glm && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
+    plan_glm(w, x, names, items, n, &found.glm, order);
+  /* after those two, whose orders it keeps but for the model frame */
+  const rws_fit* fit = found.fitted ? &found.fit : NULL;
+  const rws_glm* glm = found.computed ? &found.glm : NULL;
+  found.modelled = w->policy.try_qr_lookups &&
+    plan_model(w, x, names, items, n, fit, glm, &found.model, found.places, order);
+  if (!found.fitted && !found.computed && !found.modelled)
+    return NULL;
+
+  list_plans* plans = (list_plans*) RAW(PROTECT(Rf_allocVector(RAWSXP, sizeof(found))));
+  memcpy(plans, &found, sizeof(found));
+  if (order->places != NULL)
+    order->places = plans->places;
+  if (plans->fitted) {
+    w->n_fit_scalars += rws_fit_taken(&plans->fit);
+    plans->fit.outer = w->fit;
+    w->fit = &plans->fit;
+  }
+  if (plans->computed) {
+    plans->glm.outer = w->glm;
+    w->glm = &plans->glm;
+  }
+  if (plans->modelled) {
+    plans->model.outer = w->model;
+    w->model = &plans->model;
+  }
+  return plans;
+}
+
+/* The list that 'plans' are for is about to write its element 'i'. */
+static RWS_NOINLINE void plan_element(list_plans* plans, const SEXP* items, R_xlen_t i)
+{
+  /* By its place as well: the same vector in an earlier one goes out
+     before what it is replayed from. Other code can have put another
+     element in the place since the trial. */
+  if (plans->fitted) {
+    rws_fit* fit = &plans->fit;
+    SEXP planned = i == fit->effects_at ? fit->effects : i == fit->residuals_at ? fit->residuals : NULL;
+    fit->writing = items[i] == planned ? planned : NULL;
+  }
+  if (plans->computed) {
+    rws_glm* glm = &plans->glm;
+    glm->writing = NULL;
+    for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++) {
+      if (glm->at[kind] == (unsigned) i) {
+        glm->writing = items[i];
+        glm->kind = kind;
+      }
+    }
+    glm->sending = -1;
+    for (int part = 0; part < RWS_GLM_PARTS; part++) {
+      if (glm->parts[part] != NULL && glm->places[part].at[0] == (uint32_t) i && items[i] == glm->elements[part])
+        glm->sending = part;
+    }
+  }
+  if (plans->modelled)
+    plans->model.sending = i == (R_xlen_t) plans->model.at && items[i] == plans->model.frame;
+}
+
+/* The elements of the list are written. */
+static void end_plans(rws_writer* w, const list_plans* plans)
+{
+  if (plans->fitted) {
+    w->fit = plans->fit.outer;
+    w->n_fit_scalars = plans->fit.scalars;
+  }
+  if (plans->computed)
+    w->glm = plans->glm.outer;
+  if (plans->modelled) {
+    w->model = plans->model.outer;
+    w->n_model_codes = plans->model.codes;
+  }
+  UNPROTECT(1);
 }
 
 static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
@@ -4429,9 +4523,10 @@ static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
  * vectors, so the list is left as it is unless that is more than the
  * groups take with their header. The elements are measured only until it
  * is: each measure may stop at its limit, which is one more than what
- * remains.
+ * remains. Out of line, to keep the block off the stack frame of
+ * write_list(): see list_plans.
  */
-static bool partition_saves(
+static RWS_NOINLINE bool partition_saves(
   rws_writer* w,
   const SEXP* items,
   R_xlen_t n,
@@ -4610,40 +4705,13 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
 
   /* a reader takes another order only for a list with attributes */
-  rws_fit fit;
-  bool fitted = !table && w->policy.try_fit && elements == x && !ALTREP(x) &&
-    tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 3 && n <= 256 &&
-    plan_fit(w, x, items, n, &fit, &order);
+  list_plans* plans = NULL;
+  if (!table && (w->policy.try_fit || w->policy.try_glm || w->policy.try_qr_lookups) && elements == x && !ALTREP(x) &&
+      tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 2 && n <= RWS_ORDER_MAX_COLUMNS)
+    plans = plan_list(w, x, items, n, &order);
   /* the fit that sees what this list writes in each position: its own,
      or the one that has it on the way to a vector */
-  rws_fit* seeing = fitted ? &fit : w->fit != NULL && fit_way(w->fit, x) ? w->fit : NULL;
-  if (fitted) {
-    w->n_fit_scalars += rws_fit_taken(&fit);
-    fit.outer = w->fit;
-    w->fit = &fit;
-  }
-
-  /* A list that plan_fit() took is that one's alone: its vectors follow
-     from elements in the order that it chose, or left. */
-  rws_glm glm;
-  bool computed = !table && !fitted && w->policy.try_glm && elements == x && !ALTREP(x) &&
-    tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
-    plan_glm(w, x, items, n, &glm, &order);
-  if (computed) {
-    glm.outer = w->glm;
-    w->glm = &glm;
-  }
-
-  /* after those two, whose orders it keeps but for the model frame */
-  rws_model model;
-  uint8_t places[256];
-  bool modelled = !table && w->policy.try_qr_lookups && elements == x && !ALTREP(x) &&
-    tag == (RWS_LIST | RWS_FLAG_ATTR | (tag & RWS_FLAG_SHARED)) && n >= 2 && n <= 256 &&
-    plan_model(w, x, items, n, fitted ? &fit : NULL, computed ? &glm : NULL, &model, places, &order);
-  if (modelled) {
-    model.outer = w->model;
-    w->model = &model;
-  }
+  rws_fit* seeing = plans != NULL && plans->fitted ? &plans->fit : w->fit != NULL && fit_way(w->fit, x) ? w->fit : NULL;
   /* the model whose frame this list is, if that is where a reader finds it */
   rws_model* framing = w->model != NULL && w->model->sending && w->model->frame == x && elements == x &&
     w->filling == w->model->filling ? w->model : NULL;
@@ -4675,8 +4743,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     .names = columns
   };
   w->filling = &filling;
-  if (modelled)
-    model.filling = &filling;
+  if (plans != NULL)
+    plans->model.filling = &filling;
   for (R_xlen_t pos = 0; pos < n; pos++) {
     R_xlen_t i = rws_column_at(order, pos);
     if (pos + RWS_PREFETCH_AHEAD < n) {
@@ -4700,29 +4768,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     filling.written = rws_is_reordered(order) ? 0 : pos;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
-    /* By its place as well: the same vector in an earlier one goes out
-       before what it is replayed from. Other code can have put another
-       element in the place since the trial. */
-    if (fitted) {
-      SEXP planned = i == fit.effects_at ? fit.effects : i == fit.residuals_at ? fit.residuals : NULL;
-      fit.writing = items[i] == planned ? planned : NULL;
-    }
-    if (computed) {
-      glm.writing = NULL;
-      for (unsigned kind = 0; kind < RWS_GLM_KINDS; kind++) {
-        if (glm.at[kind] == (unsigned) i) {
-          glm.writing = items[i];
-          glm.kind = kind;
-        }
-      }
-      glm.sending = -1;
-      for (int part = 0; part < RWS_GLM_PARTS; part++) {
-        if (glm.parts[part] != NULL && glm.places[part].at[0] == (uint32_t) i && items[i] == glm.elements[part])
-          glm.sending = part;
-      }
-    }
-    if (modelled)
-      model.sending = i == (R_xlen_t) model.at && items[i] == model.frame;
+    if (plans != NULL)
+      plan_element(plans, items, i);
     SEXP factor = framing != NULL && i > 0 && is_factor(w, items[i], framing->rows) ? items[i] : NULL;
     uint64_t callbacks = w->callbacks;
     looked_up = write_value(w, items[i], filling.ids, name);
@@ -4736,16 +4783,8 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
   /* the trials of its columns are done with */
   if (table || columns != NULL)
     rws_trim_contexts(w->histories.contexts);
-  if (fitted) {
-    w->fit = fit.outer;
-    w->n_fit_scalars = fit.scalars;
-  }
-  if (computed)
-    w->glm = glm.outer;
-  if (modelled) {
-    w->model = model.outer;
-    w->n_model_codes = model.codes;
-  }
+  if (plans != NULL)
+    end_plans(w, plans);
 
   if (names != NULL)
     rws_end_plan(w->histories.derived);
