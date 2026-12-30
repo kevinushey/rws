@@ -165,10 +165,11 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     message <- if (n == 8L) "format version 1 with unsupported extensions 0x8000000000000000" else "unsupported"
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
-  # the first bit without a use yet, in the shortest bitmap that has it
-  free <- min(setdiff(0:63, feature_bits))
+  # the first bit without a use yet, in the shortest bitmap that has it,
+  # which is a ninth byte once the eight of the feature word are in use
+  free <- min(setdiff(0:127, feature_bits))
   bits <- c(saved[flags_byte], raw(free %/% 8L - 1L), as.raw(bitwShiftL(1L, free %% 8L)))
-  reject(with_bitmap(saved, bits), "unsupported extensions", "rws_unsupported_error")
+  reject(with_bitmap(saved, bits), "unsupported", "rws_unsupported_error")
   for (n in 10:14)
     reject(saved[seq_len(n)], "unexpected end of input", "rws_corrupt_error")
   reject(c(saved[1:10], as.raw(255), raw(254)), "unexpected end of input", "rws_corrupt_error")

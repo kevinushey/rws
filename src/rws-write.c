@@ -4444,13 +4444,19 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
   for (R_xlen_t i = 0; i < n && plain <= cost; i++) {
     size_t length = (size_t) XLENGTH(items[i]) * sizeof(int);
     if (length >= RWS_FILTER_MIN_SIZE) {
-      plain += integer_cost(w, items[i], cost - plain + 1);
+      /* a literal of its own ends the block of the buffer ahead of it */
+      if (block.size != 0)
+        plain += buffered_cost(w, &block, cost - plain + 1);
+      block.payloads = 0;
+      if (plain <= cost)
+        plain += integer_cost(w, items[i], cost - plain + 1);
       continue;
     }
 
     if (block.size + PARTITION_ITEM_HEADER + length > room)
       plain += buffered_cost(w, &block, cost - plain + 1);
-    buffer_element(&block, items[i], gather);
+    if (plain <= cost)
+      buffer_element(&block, items[i], gather);
   }
   if (block.size != 0 && plain <= cost)
     plain += buffered_cost(w, &block, cost - plain + 1);

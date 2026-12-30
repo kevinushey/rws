@@ -260,6 +260,10 @@ test_that("a fit is replayed from a response that went out as a group", {
   environment(formula) <- globalenv()
   fit <- lm(formula, d)
   response <- fit$model$y
+  skip_if(is_altrep(response))
+  # R before 4.0 keeps the vectors of an lm() without weights as wrappers
+  # of what it computed, and a wrapper is written as it is
+  replayed <- !is_altrep(fit[["effects"]]) && !is_altrep(fit[["residuals"]])
   rows <- list(response, setdiff(seq_len(max(response)), response))
   expect_true(same_object(rows[[1L]], fit$model$y))
   x <- list(rows, fit)
@@ -269,7 +273,8 @@ test_that("a fit is replayed from a response that went out as a group", {
   for (mode in c("balanced", "compact")) {
     bytes <- rws_serialize(x, mode)
     expect_true(has_feature(bytes, "partitions"))
-    expect_true(has_feature(bytes, "fit"))
+    if (replayed)
+      expect_true(has_feature(bytes, "fit"))
     out <- rws_unserialize(bytes)
     expect_true(same_object(out[[1L]][[1L]], out[[2L]]$model$y))
     expect_identical(out, x)
@@ -290,7 +295,10 @@ test_that("the groups are written only where they are smaller", {
     pairs = row_groups(sample(rep(seq_len(n %/% 2L), 2L))),
     long = row_groups(sample.int(3L, n, TRUE)),
     tens = row_groups(rep(sample.int(n %/% 10L), each = 10L)),
-    mixed = row_groups(c(rep(1:3, each = 3000L), 3L + sample.int(500L, n, TRUE)))
+    mixed = row_groups(c(rep(1:3, each = 3000L), 3L + sample.int(500L, n, TRUE))),
+    # short groups on either side of one that is a literal of its own,
+    # which ends the block of the buffer that the first ones are in
+    around = row_groups(c(rep(1:264, each = 2L), rep(265L, 1024L), rep(266:529, each = 2L)))
   )
   for (name in names(cases)) {
     x <- cases[[name]]
