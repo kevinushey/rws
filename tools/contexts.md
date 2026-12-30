@@ -675,8 +675,9 @@ bytes, saved in 12.7 s instead of 5.8 and loaded in 3.0 s instead of
 passes that do more for a row than step through it look for an interrupt
 every 1,048,576 rows or every block: the coder, the numbering of values
 and of a dictionary's indices, the trials of strings as text, and a
-reader's gathering of the values and of a dictionary's strings. A scan,
-a copy or a running sum of a column does not, at any length.
+reader's gathering of the values. Its filling in of a dictionary's
+strings looks every 4,194,304 rows, as an ordinary dictionary's does. A
+scan, a copy or a running sum of a column does not, at any length.
 
 ## How fast a column decodes
 
