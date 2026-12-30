@@ -856,10 +856,12 @@ size_t rws_encode_prediction(
   size_t current,
   size_t budget,
   uint8_t* dest,
-  uint8_t* scratch
+  uint8_t* scratch,
+  bool* tried
 ) {
   size_t count = n / width;
   bool sampled = w->histories.lookup.sampled;
+  *tried = false;
   /* Short blocks and those already below four bits per value leave
      little room to pay for the trial and the reader's key history. */
   if (sampled && (count < SAMPLE_ROWS || 2 * current < count))
@@ -875,8 +877,10 @@ size_t rws_encode_prediction(
     w->prediction.lookup_tried = true;
   }
 
-  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0])
+  if (start + count <= RWS_KEY_ROWS && w->prediction.lookup[0]) {
     best = encode_lookup(w, data, n, width, best, w->prediction.lookup, dest);
+    *tried = true;
+  }
 
   /* Select the two most recent equal-length keys before sampling. */
   prediction diff = { DIFFERENCE, { 0 }, (uint32_t) start, 0 };
@@ -909,19 +913,25 @@ size_t rws_encode_prediction(
     /* Adjacent prediction already factors out any common stride. */
     if (stride > 1)
       p.parameter = stride;
-    if (trial.adjacent && arithmetic(&p, values, missing, count, scratch, planes))
+    if (trial.adjacent && arithmetic(&p, values, missing, count, scratch, planes)) {
       best = compress_prediction(w, &p, count * 4, best, dest, scratch);
+      *tried = true;
+    }
 
     if (stride > 1 && (!sampled || (trial.stride && stride >= 32 && best == n))) {
       p.method = STRIDE;
-      if (arithmetic(&p, values, missing, count, scratch, planes))
+      if (arithmetic(&p, values, missing, count, scratch, planes)) {
         best = compress_prediction(w, &p, count * 4, best, dest, scratch);
+        *tried = true;
+      }
     }
 
     if (trial.difference && pair[0]) {
       diff.special = p.special;
-      if (differences(pair, start, values, count, scratch, planes))
+      if (differences(pair, start, values, count, scratch, planes)) {
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);
+        *tried = true;
+      }
     }
   }
   return best < most ? best : 0;

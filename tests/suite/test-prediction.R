@@ -553,6 +553,68 @@ test_that("prediction history stays synchronized on long tails", {
   expect_identical(rws_serialize(x, compress = FALSE), plain)
 })
 
+test_that("a prediction that keeps losing is tried on ever fewer blocks", {
+  scope_compression_test("RWS_PREDICT")
+  set.seed(561)
+  rows <- 65536L
+  # Each block of the vector goes up by a little on every row, which the
+  # value before predicts; on the 64 rows that balanced mode samples alone,
+  # so that it tries the value before and loses; or on none, which only
+  # compact mode tries.
+  tried <- function(blocks) {
+    n <- rows * length(blocks)
+    kind <- rep(blocks, each = rows)
+    y <- sample.int(.Machine$integer.max, n, TRUE)
+    y[kind == "win"] <- 1000000L + cumsum(sample.int(7L, sum(kind == "win"), TRUE))
+    after <- which(kind == "lose" & seq_len(n) %% 1024L == 1L) + 1L
+    y[after] <- y[after - 1L] + 1L
+
+    stats <- .Call(rws:::r_rws_diagnostics, y)
+    won <- list()
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(y, mode)
+      expect_identical(rws_unserialize(bytes), y)
+      blocks <- written_blocks(bytes)
+      blocks <- blocks[blocks$size == 4 * rows, ]
+      expect_identical(nrow(blocks), length(kind) %/% rows)
+      at <- which(blocks$filter == "predict")
+      expect_identical(bytes[blocks$payload[at]], as.raw(rep(0, length(at))))
+      won[[mode]] <- at - 1L
+    }
+    expect_identical(stats[["adjacent"]], as.numeric(length(won$balanced)))
+    c(list(lost = stats[["predict_lost"]], waited = stats[["predict_waited"]]), won)
+  }
+
+  # Three losses, then 1, 2 and 4 blocks passed over between tries. The
+  # win at the thirteenth block ends it; the four before it were not tried.
+  expect_identical(
+    tried(rep(c("lose", "win"), c(8, 16))),
+    list(lost = 5, waited = 7, balanced = 12:23, compact = 12:23)
+  )
+
+  # A block that balanced mode does not try neither counts nor starts the
+  # count over: its third loss is at the fourth block, and it passes over
+  # the fifth. Compact mode loses the third block, and passes over the
+  # fourth.
+  expect_identical(
+    tried(c("lose", "lose", "none", "lose", "win", "win")),
+    list(lost = 3, waited = 1, balanced = 5L, compact = 4:5)
+  )
+
+  # A win does start it over, so the last block here is the first passed over.
+  expect_identical(
+    tried(c("lose", "lose", "win", "lose", "lose", "lose", "win")),
+    list(lost = 5, waited = 1, balanced = 2L, compact = 2L)
+  )
+
+  # No more than 16 blocks are passed over: blocks 0, 1, 2, 4, 7, 12, 21,
+  # 38 and 55 are tried.
+  expect_identical(
+    tried(rep(c("lose", "win"), c(39, 18))),
+    list(lost = 8, waited = 47, balanced = 55:56, compact = 55:56)
+  )
+})
+
 test_that("prediction blocks require valid keys, strides and residuals", {
   header <- file_header(rws_serialize(1L, TRUE))
   header <- set_features(header, "predict")

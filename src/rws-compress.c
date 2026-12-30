@@ -1938,53 +1938,55 @@ static void try_local_filters(block_search* search)
   }
 }
 
-/* After this many blocks in a row whose derived plan lost, blocks are
-   passed over: see derived_due(). */
-#define DERIVED_LOSSES 3
+/* After this many blocks in a row that a trial lost, blocks are passed
+   over: see trial_due(). */
+#define TRIAL_LOSSES 3
 
 /* the most blocks passed over between two that are tried: two to this power */
-#define DERIVED_WAIT_BITS 4
+#define TRIAL_WAIT_BITS 4
 
 /*
- * Whether to look for a derived plan for this block. A plan is chosen on
- * a sample of the block, and trying it is applying it to every row and
- * compressing what is left, which takes far longer than choosing it.
- * Where the block is small without it, as a column that holds one amount
- * on nearly every row is, the plan loses, and so does the plan of the
- * next block, which is mostly the same plan. So after DERIVED_LOSSES
- * blocks in a row that lost, 1, 2, 4 and so on up to 16 blocks are passed
- * over before each further block that is tried, until a plan wins. A
- * block that no plan is found for costs little, and says nothing of the
- * next: it leaves the count as it is. tools/columns.md has more.
+ * Whether to run on this block the trial that 'b' counts for: numeric
+ * prediction, the column trial or the derived plans. Each chooses what
+ * to try on a sample of the block, or without looking at it, and trying
+ * it is applying it to every row and compressing what is left, which
+ * takes far longer. Where the block is small without it, as a column
+ * that holds one amount on nearly every row is, the trial loses, and so
+ * does that of the next block, which tries mostly the same. So after
+ * TRIAL_LOSSES blocks in a row that lost, 1, 2, 4 and so on up to 16
+ * blocks are passed over before each further block that is tried, until
+ * one wins. A block that the trial finds nothing to compress for costs
+ * little, and says nothing of the next: it leaves the count as it is.
+ * tools/columns.md has more.
  *
- * The count is kept with what else predicts the vector, which measuring
+ * The counts are kept with what else predicts the vector, which measuring
  * leaves as it found it: the blocks of a vector that is measured and then
  * written are tried alike.
  */
-static bool derived_due(rws_prediction* p, rws_diagnostics* stats)
+static bool trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
 {
-  if (p->derived_wait == 0)
+  if (b->wait == 0)
     return true;
 
-  p->derived_wait--;
+  b->wait--;
   if (stats != NULL)
-    stats->values[RWS_STAT_derived_waited]++;
+    stats->values[waited]++;
   return false;
 }
 
-static void derived_tried(rws_prediction* p, bool won, rws_diagnostics* stats)
+static void trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost)
 {
   if (won) {
-    p->derived_lost = 0;
+    b->lost = 0;
     return;
   }
 
-  if (p->derived_lost < DERIVED_LOSSES + DERIVED_WAIT_BITS)
-    p->derived_lost++;
-  if (p->derived_lost >= DERIVED_LOSSES)
-    p->derived_wait = 1u << (p->derived_lost - DERIVED_LOSSES);
+  if (b->lost < TRIAL_LOSSES + TRIAL_WAIT_BITS)
+    b->lost++;
+  if (b->lost >= TRIAL_LOSSES)
+    b->wait = 1u << (b->lost - TRIAL_LOSSES);
   if (stats != NULL)
-    stats->values[RWS_STAT_derived_lost]++;
+    stats->values[lost]++;
 }
 
 static void try_prediction_filters(block_search* search)
@@ -1994,19 +1996,30 @@ static void try_prediction_filters(block_search* search)
   size_t n = search->n;
   unsigned width = search->width;
   unsigned column = width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8;
-  if (w->prediction.key_rows) {
+  rws_diagnostics* stats = search->stats;
+  if (w->prediction.key_rows && trial_due(&w->prediction.predict_backoff, stats, RWS_STAT_predict_waited)) {
+    bool tried;
     trial_buffers buffers = spare_buffers(search);
     size_t current = search->best.size, budget = best_size(search);
-    size_t size = rws_encode_prediction(w, data, n, width, current, budget, buffers.block, buffers.frame);
+    size_t size = rws_encode_prediction(w, data, n, width, current, budget, buffers.block, buffers.frame, &tried);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     consider_filter(search, buffers.block, size, filter, NULL);
+
+    bool won = size != 0 && search->best.data == buffers.block;
+    if (tried)
+      trial_tried(&w->prediction.predict_backoff, won, stats, RWS_STAT_predict_lost);
   }
-  if (w->prediction.column_rows) {
+  if (w->prediction.column_rows && trial_due(&w->prediction.column_backoff, stats, RWS_STAT_column_waited)) {
+    bool tried;
     trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_columns(w, data, n, width, best_size(search), buffers.block, buffers.frame);
+    size_t size = rws_encode_columns(w, data, n, width, best_size(search), buffers.block, buffers.frame, &tried);
     consider_filter(search, buffers.block, size, column, NULL);
+
+    bool won = size != 0 && search->best.data == buffers.block;
+    if (tried)
+      trial_tried(&w->prediction.column_backoff, won, stats, RWS_STAT_column_lost);
   }
-  if (w->prediction.derived_rows && derived_due(&w->prediction, search->stats)) {
+  if (w->prediction.derived_rows && trial_due(&w->prediction.derived_backoff, stats, RWS_STAT_derived_waited)) {
     bool tried, tried_sum;
     uint8_t* dest = spare_block(&w->workspace, &search->best);
     size_t size = rws_encode_derived(w, data, n, width, dest, &tried);
@@ -2019,7 +2032,7 @@ static void try_prediction_filters(block_search* search)
     won = won || (size != 0 && search->best.data == dest);
 
     if (tried || tried_sum)
-      derived_tried(&w->prediction, won, search->stats);
+      trial_tried(&w->prediction.derived_backoff, won, stats, RWS_STAT_derived_lost);
   }
   if (w->prediction.logarithms.key) {
     uint8_t* dest = spare_block(&w->workspace, &search->best);
@@ -2253,14 +2266,20 @@ static void record_split(rws_measured* m, const split_blocks* split)
 
 /* Whether two literals have the same predictors to choose from. What the
    samples saved and the tables cost has no part in making a block. */
+static bool same_backoff(const rws_backoff* a, const rws_backoff* b)
+{
+  return a->lost == b->lost && a->wait == b->wait;
+}
+
 static bool same_prediction(const rws_prediction* a, const rws_prediction* b)
 {
   return a->key_rows == b->key_rows &&
          a->group_rows == b->group_rows &&
          a->column_rows == b->column_rows &&
          a->derived_rows == b->derived_rows &&
-         a->derived_lost == b->derived_lost &&
-         a->derived_wait == b->derived_wait &&
+         same_backoff(&a->predict_backoff, &b->predict_backoff) &&
+         same_backoff(&a->column_backoff, &b->column_backoff) &&
+         same_backoff(&a->derived_backoff, &b->derived_backoff) &&
          a->lookup_tried == b->lookup_tried &&
          memcmp(a->lookup, b->lookup, sizeof(a->lookup)) == 0 &&
          a->float32.count == b->float32.count &&

@@ -125,6 +125,31 @@ history eviction and the row limit can all affect the savings. On unrelated
 data the extra work may save nothing. Use the [compression diagnostics](diagnostics.md)
 to see which methods win on a particular dataset.
 
+## Passing over blocks
+
+Compact mode tries adjacent values on every block of integers, and a
+lookup on every block of a vector that it chose keys for. Each is the whole
+block converted and compressed. On a table of 3,066,766 taxi trips the four
+methods took 7.5% of the time of a compact save, and 0.13% off the file.
+Balanced mode tries a method only where its sample passes, and that can
+lose as well.
+
+So the writer counts the blocks in a row whose predictions were compressed
+and lost, as it does for the [column methods](columns.md#passing-over-blocks).
+After three, it passes over the next block, then 2, 4, 8 and 16 blocks
+between the blocks it tries, until a prediction wins. A block that nothing
+is compressed for, as one that the sample of balanced mode turns down,
+leaves the count as it is. The count is of the four methods together, for
+each vector. Ordered doubles, decimal prediction and repeated groups are
+tried as before. The diagnostics count the blocks that lost as
+`predict_lost` and those passed over as `predict_waited`.
+
+With this and the same count for linear prediction and mixed radix, compact
+mode saved a table of 3,066,766 taxi trips in 5.4% less time for 0.025%
+more bytes, and one of 3,000,000 flights in 4.7% less time for the same
+bytes. The 29 workspaces of `tools/workspaces.R` came out the same in both
+modes, 1.0% sooner in compact mode and no sooner in balanced mode.
+
 ## Repeated groups in compact mode
 
 A column joined by aircraft registration can contain the same model for
