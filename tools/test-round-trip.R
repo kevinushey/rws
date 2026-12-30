@@ -26,14 +26,23 @@ reader <- function(...) {
   }
 }
 
+# On Windows tempfile() and list.files() can use different separators.
+separators <- function(x) {
+  if (.Platform$OS.type == "windows") chartr("\\", "/", x) else x
+}
+
 # The report, and the one file that a failure left since the last call.
 seen <- character()
-failure <- function(label, write, read, same = identical) {
-  report <- check_round_trip(label, x, bytes, write, read, same, directory)
+saved_failure <- function(report) {
   path <- setdiff(list.files(directory, full.names = TRUE), seen)
-  stopifnot(length(path) == 1, endsWith(report, paste("saved as", path)))
+  stopifnot(length(path) == 1, endsWith(separators(report), paste("saved as", separators(path))))
   seen <<- c(seen, path)
   list(report = report, path = path, saved = readRDS(path))
+}
+
+failure <- function(label, write, read, same = identical) {
+  report <- check_round_trip(label, x, bytes, write, read, same, directory)
+  saved_failure(report)
 }
 
 says <- function(failure, text) {
@@ -127,11 +136,7 @@ raised <- function(label, read, same = identical) {
     error = identity
   )
   stopifnot(inherits(error, "error"))
-  report <- conditionMessage(error)
-  path <- setdiff(list.files(directory, full.names = TRUE), seen)
-  stopifnot(length(path) == 1, endsWith(report, paste("saved as", path)))
-  seen <<- c(seen, path)
-  list(report = report, path = path, saved = readRDS(path))
+  saved_failure(conditionMessage(error))
 }
 
 reads <- 0
