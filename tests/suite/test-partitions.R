@@ -453,10 +453,10 @@ test_that("a list in no table gives up the arrays that the trial of its groups t
   n <- 2^21
   rows <- row_groups(sample.int(8L, n, TRUE))
   expect_true(has_feature(rws_serialize(rows, "compact"), "partitions"))
-  # Symbols and first rows, four bytes a row each: a table releases them
-  # when it ends, and this list is in none.
+  # Symbols, four bytes a row: a table releases them when it ends, and
+  # this list is in none.
   space <- context_space(rows)
-  expect_identical(space[["released"]], 8 * n)
+  expect_identical(space[["released"]], 4 * n)
   expect_lt(space[["held"]], 2^20)
 })
 

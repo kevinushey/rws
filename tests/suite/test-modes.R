@@ -235,7 +235,7 @@ test_that("sampled lookup keeps repeated fractional keys across skipped keys", {
   expect_identical(rws_unserialize(rws_serialize(x)), x)
 })
 
-test_that("a writer converts only the keys that a lookup is coded with", {
+test_that("a writer converts no key for the blocks that are coded with it", {
   scope_compression_test(on = "RWS_PREDICT")
   set.seed(253)
   stats <- function(x) .Call(rws:::r_rws_diagnostics, x)
@@ -247,12 +247,12 @@ test_that("a writer converts only the keys that a lookup is coded with", {
   table <- structure(noise, class = "data.table")
   expect_identical(stats(table)[["predict_key_rows"]], 0)
 
-  # Only the last key is useful. A second block can reuse its codes.
+  # Only the last key is useful. Each block makes the codes of its own rows.
   id <- sample.int(20L, n, TRUE)
   x <- c(noise, list(id, runif(20L)[id]))
   counts <- stats(x)
   expect_gt(counts[["lookup"]], 1)
-  expect_identical(counts[["predict_key_rows"]], as.double(n))
+  expect_identical(counts[["predict_key_rows"]], 0)
   expect_identical(rws_unserialize(rws_serialize(x)), x)
 
   # A difference takes the codes of each block from the two vectors.
@@ -272,7 +272,7 @@ test_that("a writer converts only the keys that a lookup is coded with", {
   expect_identical(stats(difference)[["predict_key_rows"]], 0)
   counts <- stats(x)
   expect_gt(counts[["lookup"]], 1)
-  expect_identical(counts[["predict_key_rows"]], as.double(n))
+  expect_identical(counts[["predict_key_rows"]], 0)
 })
 
 test_that("missing values alone do not qualify a fractional key", {

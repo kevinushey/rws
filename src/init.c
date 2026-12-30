@@ -535,7 +535,7 @@ typedef struct borrowed_call {
   double key_copies;
   double tables[4];
   double work[6];
-  double contexts[2];
+  double contexts[3];
 } borrowed_call;
 
 static SEXP borrowed_body(void* data)
@@ -561,9 +561,11 @@ static SEXP borrowed_body(void* data)
   call->work[4] = (double) w->scratch_aside_capacity;
   call->work[5] = (double) w->plan_capacity;
   size_t released, held;
-  rws_context_space(w->histories.contexts, &released, &held);
+  bool counts;
+  rws_context_space(w->histories.contexts, &released, &held, &counts);
   call->contexts[0] = (double) released;
   call->contexts[1] = (double) held;
+  call->contexts[2] = counts;
   if (w->stats != NULL) {
     rws_put_u8(w, RWS_END);
     rws_writer_flush(w, 1);
@@ -707,8 +709,8 @@ static SEXP r_rws_work_space(SEXP object, SEXP compress)
 }
 
 /* How many bytes the trials of the context model gave back while the
-   object was written, and then how many they hold at the end; see
-   rws_trim_contexts(). */
+   object was written, how many they hold at the end, and then whether they
+   have the counts of a sample; see rws_trim_contexts(). */
 static SEXP r_rws_context_space(SEXP object, SEXP compress)
 {
   borrowed_call call;
@@ -717,7 +719,7 @@ static SEXP r_rws_context_space(SEXP object, SEXP compress)
   rws_set_policy(&call.writer, as_compression(compress));
 
   R_UnwindProtect(borrowed_body, &call, borrowed_cleanup, &call, NULL);
-  SEXP sizes = Rf_allocVector(REALSXP, 2);
+  SEXP sizes = Rf_allocVector(REALSXP, 3);
   memcpy(REAL(sizes), call.contexts, sizeof(call.contexts));
   return sizes;
 }
@@ -759,6 +761,7 @@ typedef struct read_copies_call {
   SEXP bytes;
   double copied;
   double held;
+  double contexts;
 } read_copies_call;
 
 static SEXP read_copies_body(void* data)
@@ -813,6 +816,11 @@ static SEXP read_copies_body(void* data)
       Rf_error("a vector is held that no key points into");
   }
 
+  size_t released, arrays;
+  bool counts;
+  rws_context_space(r->histories.contexts, &released, &arrays, &counts);
+  call->contexts = (double) arrays;
+
   rws_read_end(r);
   call->copied = (double) r->histories.copied;
   UNPROTECT(2);
@@ -827,9 +835,10 @@ static void read_copies_cleanup(void* data, Rboolean jump)
 }
 
 /* How many bytes of the vectors it makes rws_unserialize() copies to decode
-   later vectors with, rather than leave them where they are, and how many
+   later vectors with, rather than leave them where they are, how many
    vectors it holds at the end because a key points into them, which
-   count_lent() checks one by one; see rws_histories. */
+   count_lent() checks one by one, and how many bytes it still has of the
+   arrays that it decodes coded columns in; see rws_histories. */
 static SEXP r_rws_read_copies(SEXP bytes)
 {
   if (TYPEOF(bytes) != RAWSXP)
@@ -841,9 +850,10 @@ static SEXP r_rws_read_copies(SEXP bytes)
 
   R_UnwindProtect(read_copies_body, &call, read_copies_cleanup, &call, NULL);
 
-  SEXP result = Rf_allocVector(REALSXP, 2);
+  SEXP result = Rf_allocVector(REALSXP, 3);
   REAL(result)[0] = call.copied;
   REAL(result)[1] = call.held;
+  REAL(result)[2] = call.contexts;
   return result;
 }
 

@@ -468,14 +468,17 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 /* A bounded history of numeric columns and ordinary dictionary indices.
    A writer can borrow numeric bytes until the next callback, and a reader
    until it gives something it has read to other code: see rws_histories.
-   Dictionary indices always use owned keys. */
+   A key has the elements that its codes are made from, for one block at a
+   time, or once it cannot stay in its vector the codes themselves.
+   Dictionary indices are in no vector: a key of those has the copy that
+   the context keys keep of them, or else codes from the start. */
 typedef struct rws_keys {
-  uint16_t* values;
+  uint16_t* values; /* the codes of the rows it keeps, or NULL while 'source' is set */
   size_t rows;
   size_t length; /* the elements of the vector, also where 'rows' is still zero */
   size_t kept;   /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
-  const uint8_t* source; /* the bytes 'values' are still to be made from, or NULL */
-  size_t made;   /* the first rows that 'values' has while 'source' is set */
+  const uint8_t* source; /* the elements, or NULL */
+  void* shared;  /* the copy of a dictionary's indices that 'source' is, or NULL */
   unsigned width;
   unsigned lender; /* reader only: as in rws_source */
 } rws_keys;
@@ -483,6 +486,7 @@ typedef struct rws_keys {
 typedef struct rws_key_history {
   rws_keys keys[RWS_KEY_COLUMNS];
   bool sampled; /* writer only; readers retain the full history */
+  uint16_t* codes; /* of the block being coded, for each key it can name */
 } rws_key_history;
 
 void rws_forget_keys(rws_key_history* history);
@@ -568,8 +572,9 @@ void rws_free_contexts(rws_contexts* contexts);
 void rws_trim_contexts(rws_contexts* contexts);
 
 /* For tests: the bytes that rws_trim_contexts() and the trials themselves
-   gave back of those arrays, and what the trials still hold of them. */
-void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held);
+   gave back of those arrays, what is still held of them, by a reader too,
+   and whether the trials still have the counts of a sample. */
+void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held, bool* counts);
 
 typedef struct rws_column_dictionary {
   uint8_t* values;
@@ -584,12 +589,13 @@ typedef struct rws_column_dictionary {
    A history compares later literals with the bytes of earlier ones. A
    writer leaves them in their vectors, which what it writes keeps alive,
    until rws_writer_before_callback() copies those still in a history:
-   only a callback can change or release a vector. It converts a
-   prediction key or a double column key once a block is coded with it.
+   only a callback can change or release a vector. It converts a double
+   column key once a block is coded with it.
 
    A reader leaves payloads and keys in the vectors it has made. It
-   converts prediction keys and double column and context keys once they
-   are used. It holds each vector in 'lenders' while a history points into
+   converts double column and context keys once they are used. Neither
+   converts more of a prediction key than a block at a time until then. A
+   reader holds each vector in 'lenders' while a history points into
    it. Some would otherwise be collected early. Nothing else can change
    such a vector before the reader gives something it has read to other
    code: see before_handover() in rws-read.c.
@@ -598,7 +604,9 @@ typedef struct rws_column_dictionary {
    keys of integers and logicals, and the column keys that are all of an
    integer vector are the bytes of a vector as they are, so those of them
    that have the same vector share the copy that is made of it then: see
-   rws_copy_lent(). */
+   rws_copy_lent(). The indices of a string dictionary are in no vector.
+   The context keys copy them as they come, and the prediction and column
+   keys share that copy: see rws_remember_dictionary_indices(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
                      RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
 
@@ -674,6 +682,8 @@ void rws_copies_made(rws_histories* histories);
 void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 void* rws_own_copy(size_t bytes);
+/* Another holder of a copy. Returns the copy. */
+void* rws_hold_copy(void* copy);
 void rws_drop_copy(void* copy);
 /* The same for a copy of all of a vector, which a predictor key can share
    while it refers to less: once the row map source and the context key
@@ -693,7 +703,19 @@ void rws_remember_keys(
   unsigned width,
   SEXP vector
 );
-void rws_remember_indices(rws_histories* histories, const void* data, size_t rows, size_t start, size_t count);
+/* 'copy' is where the context keys have the same indices, or NULL if they
+   keep none of them. */
+void rws_remember_indices(
+  rws_histories* histories,
+  const void* data,
+  void* copy,
+  size_t rows,
+  size_t start,
+  size_t count
+);
+/* The context keys let go of 'copy'. A prediction key that shares it makes
+   codes of its own, which take half of what the copy does. */
+void rws_unshare_indices(rws_histories* histories, const void* copy);
 void rws_snapshot_keys(rws_histories* histories);
 void rws_cache_column(
   rws_histories* histories,
@@ -705,6 +727,9 @@ void rws_cache_column(
   bool stays,
   SEXP vector
 );
+/* The same for 'count' indices of a dictionary from 'start', which the
+   context keys have in 'copy'. */
+void rws_share_column(rws_histories* histories, void* copy, size_t rows, size_t start, size_t count);
 void rws_snapshot_columns(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
 size_t rws_evicted_columns(const rws_histories* histories, size_t rows, unsigned width);
@@ -739,7 +764,9 @@ void rws_remember_context(
 );
 unsigned rws_context_lender(const rws_contexts* h, unsigned i, const void** data);
 void rws_snapshot_contexts(rws_histories* histories);
-void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
+/* Returns the copy that the key has of all 'n' indices, of which those
+   from 'start' + 'count' on are still to come, or NULL if it keeps none. */
+void* rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count);
 void rws_snapshot_payloads(rws_histories* histories);
 void rws_free_histories(rws_histories* histories);
 
