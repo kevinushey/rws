@@ -1938,6 +1938,55 @@ static void try_local_filters(block_search* search)
   }
 }
 
+/* After this many blocks in a row whose derived plan lost, blocks are
+   passed over: see derived_due(). */
+#define DERIVED_LOSSES 3
+
+/* the most blocks passed over between two that are tried: two to this power */
+#define DERIVED_WAIT_BITS 4
+
+/*
+ * Whether to look for a derived plan for this block. A plan is chosen on
+ * a sample of the block, and trying it is applying it to every row and
+ * compressing what is left, which takes far longer than choosing it.
+ * Where the block is small without it, as a column that holds one amount
+ * on nearly every row is, the plan loses, and so does the plan of the
+ * next block, which is mostly the same plan. So after DERIVED_LOSSES
+ * blocks in a row that lost, 1, 2, 4 and so on up to 16 blocks are passed
+ * over before each further block that is tried, until a plan wins. A
+ * block that no plan is found for costs little, and says nothing of the
+ * next: it leaves the count as it is. tools/columns.md has more.
+ *
+ * The count is kept with what else predicts the vector, which measuring
+ * leaves as it found it: the blocks of a vector that is measured and then
+ * written are tried alike.
+ */
+static bool derived_due(rws_prediction* p, rws_diagnostics* stats)
+{
+  if (p->derived_wait == 0)
+    return true;
+
+  p->derived_wait--;
+  if (stats != NULL)
+    stats->values[RWS_STAT_derived_waited]++;
+  return false;
+}
+
+static void derived_tried(rws_prediction* p, bool won, rws_diagnostics* stats)
+{
+  if (won) {
+    p->derived_lost = 0;
+    return;
+  }
+
+  if (p->derived_lost < DERIVED_LOSSES + DERIVED_WAIT_BITS)
+    p->derived_lost++;
+  if (p->derived_lost >= DERIVED_LOSSES)
+    p->derived_wait = 1u << (p->derived_lost - DERIVED_LOSSES);
+  if (stats != NULL)
+    stats->values[RWS_STAT_derived_lost]++;
+}
+
 static void try_prediction_filters(block_search* search)
 {
   rws_writer* w = search->writer;
@@ -1957,14 +2006,20 @@ static void try_prediction_filters(block_search* search)
     size_t size = rws_encode_columns(w, data, n, width, best_size(search), buffers.block, buffers.frame);
     consider_filter(search, buffers.block, size, column, NULL);
   }
-  if (w->prediction.derived_rows) {
+  if (w->prediction.derived_rows && derived_due(&w->prediction, search->stats)) {
+    bool tried, tried_sum;
     uint8_t* dest = spare_block(&w->workspace, &search->best);
-    size_t size = rws_encode_derived(w, data, n, width, dest);
+    size_t size = rws_encode_derived(w, data, n, width, dest, &tried);
     consider_filter(search, dest, size, column, NULL);
+    bool won = size != 0 && search->best.data == dest;
 
     dest = spare_block(&w->workspace, &search->best);
-    size = rws_encode_sums(w, data, n, width, dest);
+    size = rws_encode_sums(w, data, n, width, dest, &tried_sum);
     consider_filter(search, dest, size, column, NULL);
+    won = won || (size != 0 && search->best.data == dest);
+
+    if (tried || tried_sum)
+      derived_tried(&w->prediction, won, search->stats);
   }
   if (w->prediction.logarithms.key) {
     uint8_t* dest = spare_block(&w->workspace, &search->best);
@@ -2204,6 +2259,8 @@ static bool same_prediction(const rws_prediction* a, const rws_prediction* b)
          a->group_rows == b->group_rows &&
          a->column_rows == b->column_rows &&
          a->derived_rows == b->derived_rows &&
+         a->derived_lost == b->derived_lost &&
+         a->derived_wait == b->derived_wait &&
          a->lookup_tried == b->lookup_tried &&
          memcmp(a->lookup, b->lookup, sizeof(a->lookup)) == 0 &&
          a->float32.count == b->float32.count &&
