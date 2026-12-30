@@ -617,16 +617,16 @@ in seconds, from one run of `rws_serialize()` and `rws_unserialize()`.
 
 | Table | Rows | Before | After | Save | Load |
 | --- | ---: | ---: | ---: | --- | --- |
-| flights | 600,000 | 2,872,086 | 2,872,086 | 0.47 → 0.49 | 0.15 → 0.15 |
-| | 1,100,000 | 7,169,580 | 6,610,614 (−7.8%) | 0.74 → 0.76 | 0.28 → 0.29 |
-| | 2,000,000 | 11,979,548 | 10,976,009 (−8.4%) | 1.35 → 1.30 | 0.55 → 0.50 |
-| | 2,200,000 | 25,171,041 | 11,953,355 (−52.5%) | 0.88 → 1.51 | 0.07 → 0.64 |
-| | 3,000,000 | 34,957,075 | 16,526,100 (−52.7%) | 1.18 → 1.93 | 0.10 → 0.89 |
-| observations | 600,000 | 1,369,183 | 1,369,183 | 0.28 → 0.29 | 0.10 → 0.12 |
-| | 1,100,000 | 2,353,029 | 2,353,029 | 0.51 → 0.55 | 0.19 → 0.20 |
-| | 2,000,000 | 4,165,171 | 4,165,171 | 0.93 → 0.95 | 0.32 → 0.34 |
-| | 2,200,000 | 6,080,163 | 3,926,813 (−35.4%) | 0.29 → 1.08 | 0.09 → 0.41 |
-| | 3,000,000 | 8,375,592 | 5,522,020 (−34.1%) | 0.38 → 1.39 | 0.15 → 0.58 |
+| flights | 600,000 | 2,872,086 | 2,872,086 | 0.49 → 0.51 | 0.16 → 0.17 |
+| | 1,100,000 | 7,169,580 | 6,610,614 (−7.8%) | 0.78 → 0.79 | 0.30 → 0.31 |
+| | 2,000,000 | 11,979,548 | 10,976,009 (−8.4%) | 1.38 → 1.38 | 0.58 → 0.54 |
+| | 2,200,000 | 25,171,041 | 11,594,479 (−53.9%) | 0.91 → 1.54 | 0.07 → 0.68 |
+| | 3,000,000 | 34,957,075 | 16,649,647 (−52.4%) | 1.21 → 1.94 | 0.10 → 0.80 |
+| observations | 600,000 | 1,369,183 | 1,369,183 | 0.31 → 0.30 | 0.12 → 0.12 |
+| | 1,100,000 | 2,353,029 | 2,353,029 | 0.58 → 0.58 | 0.21 → 0.21 |
+| | 2,000,000 | 4,165,171 | 4,165,171 | 0.99 → 0.98 | 0.35 → 0.35 |
+| | 2,200,000 | 6,080,163 | 3,926,813 (−35.4%) | 0.32 → 1.13 | 0.12 → 0.44 |
+| | 3,000,000 | 8,375,592 | 5,522,020 (−34.1%) | 0.44 → 1.42 | 0.18 → 0.61 |
 
 The tables as they come, of 336,776 and 299,697 rows, take 1,513,718 and
 698,094 bytes, and 3,081,869 and 1,011,571 with `RWS_CONTEXTS=0`: 50.9%
@@ -635,37 +635,42 @@ and 31.0% less, which the long ones now keep. Between 524,288 and
 each other out of 48 MiB, and the narrow one is written as before. The
 29 workspaces of `tools/workspaces.R` are the same bytes in both modes.
 
+The columns of a table of more than 2,097,152 rows are still written in
+their own order. A [move](#choosing-a-column-order) there can count on
+differences from a column that the derived history has room for only in
+a shorter table: with moves, flights took 11,953,355 bytes at 2,200,000
+rows (3.1% more) and 16,526,100 at 3,000,000 (0.7% less).
+
 The peaks of a save and of a load, each in a process of its own that
 holds the table, in MiB of resident memory:
 
 | Table | Rows | Save | Load |
 | --- | ---: | --- | --- |
 | flights | 1,100,000 | 251 → 253 | 235 → 236 |
-| | 2,200,000 | 342 → 447 | 335 → 387 |
-| | 3,000,000 | 433 → 567 | 426 → 503 |
+| | 2,200,000 | 342 → 444 | 335 → 384 |
+| | 3,000,000 | 433 → 556 | 426 → 495 |
 | observations | 1,100,000 | 296 → 296 | 249 → 248 |
-| | 2,200,000 | 258 → 499 | 236 → 432 |
-| | 3,000,000 | 317 → 558 | 291 → 491 |
+| | 2,200,000 | 258 → 489 | 236 → 432 |
+| | 3,000,000 | 317 → 561 | 291 → 491 |
 
 That is what coding a column takes at any length: at 1,100,000 rows,
 where both builds code, the balanced saves peak at 200 and 152 MiB. Most
 of it is the model and the column's numbers, not the keys, which are the
 vectors themselves wherever they are logical or integer. With a second
-history of 96 MiB the same saves and loads peak within 15 MiB of these,
-and flights takes 12,146,960 bytes at 2,200,000 rows and 17,243,294 at
-3,000,000 (1.6% and 4.3% more); with 144 MiB, 11,953,355 and 16,600,547;
-from 192 MiB on, what it takes with 256. Observations takes the same from
-96 MiB.
+history of 96 MiB the same saves and loads peak within 10 MiB of these,
+and flights takes 11,788,084 bytes at 2,200,000 rows and 17,366,841 at
+3,000,000 (1.7% and 4.3% more); with 144 MiB, 11,594,479 and 16,724,094
+(the same, and 0.4% more). Observations takes the same from 96 MiB.
 
 The keys cost most where each is a copy. A table of 26 string columns
 of 3,000,000 rows, each mostly a function of one value in 40, takes
 50,867,746 bytes on main and 16,130,688 here. Its save peaks at 990 →
-1,044 MiB and its load at 1,329 → 1,546, or 1,003 and 1,383 with 96 MiB,
-for 16,132,356 bytes. It loads in 2.8 s instead of 0.5.
+1,046 MiB and its load at 1,329 → 1,542, or 1,002 and 1,385 with 96 MiB,
+for 16,132,356 bytes. It loads in 2.9 s instead of 0.5.
 
 A table of 67,108,864 rows, the most a coded column has, with five
 columns of which three follow from the first: 227,569,844 → 207,001,112
-bytes, saved in 12.0 s instead of 5.8 and loaded in 2.9 s instead of
+bytes, saved in 12.7 s instead of 5.8 and loaded in 3.0 s instead of
 0.5, with a peak of 7.5 GB instead of 6.8 for the two in one process. A
 pass over a column looks for an interrupt every 1,048,576 rows, in a
 writer and in a reader.
