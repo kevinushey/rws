@@ -93,24 +93,31 @@ hits. NA and other NaNs do not count as repeats.
 
 The writer samples eligible numeric columns directly, in the vectors
 they were written from, with either search
-([#753](https://github.com/kevinushey/rws/issues/753)). It builds the
-16-bit keys of a column when a lookup is coded with it, or before a
-callback can change the original bytes. A difference converts the rows
-of its block from the two vectors, 256 at a time, and keeps none of
-them. Eviction can therefore discard an unused column without
-converting it. The writer copies dictionary indices from the reusable
-block buffer immediately. The numbers it makes of digit strings, dates
-and timestamps are in vectors that it holds until it is done, and are
-keys like any other.
+([#753](https://github.com/kevinushey/rws/issues/753)). A block that is
+coded with a key converts its own rows of it to 16 bits, and keeps none
+of them ([#781](https://github.com/kevinushey/rws/issues/781)). A key that
+many columns follow from is converted again for each: twelve columns of
+262,144 doubles looked up by one integer key took as long to save and
+load in balanced mode as when the key kept its codes. The writer builds
+the 16-bit keys of whole columns only before a callback can change the
+original bytes, so eviction can discard a column without converting it.
+The numbers it makes of digit strings, dates and timestamps are in vectors
+that it holds until it is done, and are keys like any other.
+
+Dictionary indices come through a reusable block buffer, so they are
+copied at once. In a writer or for a file with [context
+keys](contexts.md#the-history-of-keys), that is the copy which those keep,
+of four bytes a row, and the prediction key takes the low halves of it as
+it does those of an integer vector. If the context keys let go of it first,
+the prediction key converts it to 16 bits. Without context keys the indices
+are converted as they come.
 
 The reader leaves an eligible numeric column in the vector it read it
-into, which it holds meanwhile. It builds the 16-bit keys when a block
-names the column as a key, or before it gives anything it has read to
-other code, such as an unwrap method, which could change the vector.
-From then on it converts each column as it reads it. Most columns
-leave the history without predicting anything, so most are never
-converted: loading the flights workspace of `tools/workspaces.R` in
-balanced mode took 5% less time.
+into, which it holds meanwhile, and converts the rows of each block that
+names the column as a key. It builds the 16-bit keys of whole columns
+before it gives anything it has read to other code, such as an unwrap
+method, which could change the vector. From then on it converts each
+column as it reads it.
 
 The full search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
@@ -144,15 +151,13 @@ row that a key does not keep. The reader rejects a block that does, as a
 reader from before rejects every block that starts past row 524,288: the
 files need no feature bit, and those written before read as they did.
 
-A key that is still in its vector is converted as far as the blocks that
-name it go: its first 524,288 rows for a block within them, and all that
-it keeps for a block past them, or before a callback. A file written
-before takes the codes it did to read, with two exceptions. A callback
-between its vectors converts all that its keys keep. The indices of a
-dictionary are in no vector, so their key is all the rows it keeps from
-the start: a table of 3,000,000 coded records with four such columns
-takes 19 MiB more to read in balanced mode, and gains nothing if no number
-in it follows from a code. A long key that a block has looked up also
+A key that is still in its vector takes no codes past those of the block
+being coded, wherever that is. It takes those of all the rows it keeps
+before a callback. The indices of a dictionary are in no vector, so
+without context keys to share a copy with, their key is all the rows it
+keeps from the start: a table of 3,000,000 coded records with four such
+columns takes 19 MiB more to read in balanced mode, and gains nothing if
+no number in it follows from a code. A key that a block has looked up
 stays in its vector, as one that no block names always did. For the
 numbers that the reader makes to rebuild strings, that is until twenty
 more keys have come.

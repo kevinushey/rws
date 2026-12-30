@@ -13,11 +13,12 @@
    or read into. One of doubles is converted once a block is coded with it
    or reads it, or the vector could change: until then a writer converts
    the few elements that it samples. The keys of dictionary indices, and
-   of what a writer has only for the moment, are copies from the start. */
+   of what a writer has only for the moment, are copies from the start,
+   those of indices the one that the context keys have if they keep it. */
 typedef struct column {
   const int32_t* data; /* NULL while the key is still to be converted from 'lent' */
   int32_t* copy;       /* owned: reused by the key that pushes this one out, or NULL */
-  void* shared;        /* from rws_copy_lent(), in place of 'copy', or NULL */
+  void* shared;        /* a copy that other histories hold too, in place of 'copy', or NULL */
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
   unsigned lender;     /* reader only: as in rws_source */
@@ -213,6 +214,24 @@ void rws_cache_column(
   convert(key->copy + start, data, count, key->integer);
   /* A dictionary arrives in pieces. Never predict from a partial key. */
   if (start + count == limit)
+    key->rows = rows;
+}
+
+void rws_share_column(rws_histories* histories, void* copy, size_t rows, size_t start, size_t count)
+{
+  if (rows < RWS_KEY_MIN_ROWS)
+    return;
+
+  column* key = start == 0 ? push_key(histories, sizeof(uint32_t)) : histories->columns->keys;
+  if (start == 0) {
+    free(key->copy);
+    key->copy = NULL;
+    key->shared = rws_hold_copy(copy);
+    key->data = key->shared;
+  }
+
+  /* as for a copy that is filled in here */
+  if (start + count == rows)
     key->rows = rows;
 }
 

@@ -192,7 +192,9 @@ leave first until the 24 keys take at most 48 MiB. The writer keeps them
 whenever it tries the layout, and the reader only for a stream with bit
 43. A vector written as a [payload reference](payloads.md) enters the
 history as well, and dictionary indices enter in the pieces that a
-reader has them in. A character column written through a
+reader has them in. The keys for [prediction](prediction.md) and for
+[column blocks](columns.md) share the copy of those that this history
+makes. A character column written through a
 [row map](row-maps.md#character-columns) has no indices, so it does not.
 
 ### Longer tables
@@ -239,11 +241,19 @@ are logical or integer, and four bytes a row for a double or a string,
 whose own vector takes eight. The coded column's numbers take four
 bytes a row, and no column has more than 16,384 rows for each of its
 coded bytes. A writer gives back what coding a column took after each
-table, down to 1 MiB an array. A reader keeps the numbers of the longest
-column it has decoded, and its coded bytes and distinct values, for the
-next column until the load ends: 16 MiB of numbers after a table of
-3,000,000 rows and 256 MiB after one of 67,108,864, as the arrays grow
-by doubling, where 8 MiB was the most.
+table, down to 1 MiB an array, and the 4.3 MiB of a sample's counts after
+one of more rows than a sample has. A reader decodes the numbers of a
+logical, integer or double column in the vector that its values then
+replace them in. It has an array for those of a string column alone, and
+keeps that of the longest, and the coded bytes and distinct values of any
+column, for the next one until the load ends: 16 MiB of numbers after a
+table of 3,000,000 rows with strings and 256 MiB after one of 67,108,864,
+as the arrays grow by doubling, where 8 MiB was the most.
+
+The tables that find a context, and a number in one that has many, take 16
+bytes a slot and double once they are three quarters full. That was at one
+half until [#781](https://github.com/kevinushey/rws/issues/781). They were
+the most that a compact save of `covid` held.
 
 ## What the writer tries
 

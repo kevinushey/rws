@@ -190,7 +190,8 @@ of `tools/workspaces.R`, blocks name four in compact mode. Before the reader giv
 anything it has read to code that could change the vectors, it copies the
 integers and converts the doubles, and from then on does so for each key
 as it reads it. The indices of a dictionary are in no vector, so their key
-is always a copy.
+is always a copy. Up to 524,288 of them are the copy that the [context
+keys](contexts.md#the-history-of-keys) keep, where there are those.
 
 The writer leaves a key in the vector it wrote it from in the same way
 ([#753](https://github.com/kevinushey/rws/issues/753)). Linear prediction

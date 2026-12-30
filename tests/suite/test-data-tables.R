@@ -91,10 +91,10 @@ test_that("columns of a data.table follow from each other as those of a data fra
     }
   }
 
-  # of the two that could predict it, only the key was converted
+  # neither of the two that could predict it was converted
   counts <- .Call(rws:::r_rws_diagnostics, as_table(tables$lookup))
   expect_gt(counts[["lookup"]], 0)
-  expect_identical(counts[["predict_key_rows"]], as.double(n))
+  expect_identical(counts[["predict_key_rows"]], 0)
 })
 
 test_that("a table takes rows from a data frame, and a data frame from a table", {
