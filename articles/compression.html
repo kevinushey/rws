@@ -238,7 +238,7 @@ columns, even if a later predictor makes every row different.</p>
 <span><span class="va">qr_matrix</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   640446    44726     4950     4881</span></span></code></pre>
+<span><span class="co">##   640446    44203     4950     4881</span></span></code></pre>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">qr_matrix</span><span class="op">)</span><span class="op">)</span>, <span class="va">qr_matrix</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -251,7 +251,7 @@ a matrix with one column: each distinct value once, and an index.</p>
 <span><span class="va">outcome</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">dose</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">dose</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">outcome</span> <span class="op">~</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="va">dose</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   800274   344272   178817   170749</span></span></code></pre>
+<span><span class="co">##   800274   347882   181069   172507</span></span></code></pre>
 <p>Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
 Balanced mode skips sorting when ordinary compression already uses less
@@ -269,7 +269,7 @@ again.</p>
 <span><span class="va">priced</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm</a></span><span class="op">(</span><span class="va">response</span> <span class="op">~</span> <span class="va">group</span> <span class="op">+</span> <span class="va">visits</span> <span class="op">+</span> <span class="va">price</span><span class="op">)</span><span class="op">$</span><span class="va">qr</span><span class="op">$</span><span class="va">qr</span></span>
 <span><span class="fu">sizes</span><span class="op">(</span><span class="va">priced</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">##     none     fast balanced  compact </span></span>
-<span><span class="co">##   800467   140953    31964    31744</span></span></code></pre>
+<span><span class="co">##   800467   140460    31962    31742</span></span></code></pre>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_unserialize</a></span><span class="op">(</span><span class="fu"><a href="../reference/rws_write.html">rws_serialize</a></span><span class="op">(</span><span class="va">priced</span><span class="op">)</span><span class="op">)</span>, <span class="va">priced</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">## [1] TRUE</span></span></code></pre>
@@ -363,6 +363,11 @@ smaller. Only text and code shrank further, by 12% to 20% at level 6.
 For eligible text and metadata blocks, <code>"compact"</code> can also
 try <a href="https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text">level
 6 with or without a text prefix</a>. It keeps the smaller result.</p>
+<p>Fast and balanced modes use level 1 for text and code too. By
+default, compiled functions and plain text can therefore come out
+somewhat larger than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> writes them. If your workspace
+is mostly functions or text, <code>compress = "compact"</code> usually
+makes the file smaller than <code><a href="https://rdrr.io/r/base/save.html" class="external-link">save()</a></code> does.</p>
 </div>
 <div class="section level2">
 <h2 id="sharing-compressed-files">Sharing compressed files<a class="anchor" aria-label="anchor" href="#sharing-compressed-files"></a>

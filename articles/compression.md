@@ -167,7 +167,7 @@ sizes(qr_matrix)
 ```
 
     ##     none     fast balanced  compact 
-    ##   640446    44726     4950     4881
+    ##   640446    44203     4950     4881
 
 ``` r
 
@@ -189,7 +189,7 @@ sizes(fitted(lm(outcome ~ log(dose))))
 ```
 
     ##     none     fast balanced  compact 
-    ##   800274   344272   178817   170749
+    ##   800274   347882   181069   172507
 
 Both modes compare the compressed sizes before choosing the row
 dictionary. The comparison can add time even when it saves no space.
@@ -213,7 +213,7 @@ sizes(priced)
 ```
 
     ##     none     fast balanced  compact 
-    ##   800467   140953    31964    31744
+    ##   800467   140460    31962    31742
 
 ``` r
 
@@ -331,6 +331,13 @@ For eligible text and metadata blocks, `"compact"` can also try [level 6
 with or without a text
 prefix](https://kevinushey.github.io/rws/articles/encodings.html#strings-and-text).
 It keeps the smaller result.
+
+Fast and balanced modes use level 1 for text and code too. By default,
+compiled functions and plain text can therefore come out somewhat larger
+than [`save()`](https://rdrr.io/r/base/save.html) writes them. If your
+workspace is mostly functions or text, `compress = "compact"` usually
+makes the file smaller than [`save()`](https://rdrr.io/r/base/save.html)
+does.
 
 ## Sharing compressed files
 
