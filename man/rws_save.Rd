@@ -413,7 +413,9 @@ Some searches keep a history of earlier columns, which takes memory.
 With the balanced defaults, numeric prediction can use up to 4 MiB of
 column history when writing and 20 MiB when reading.
 In compact mode, the limit of 40 MiB for writing or reading
-already includes this history. In both modes, derived columns
+already includes this history. Columns of more than 524,288 rows
+can take up to 64 MiB more in balanced mode and 128 MiB more in
+compact mode. In both modes, derived columns
 and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
 In fast mode, selections can use up to 48 MiB, or 128 MiB when loading

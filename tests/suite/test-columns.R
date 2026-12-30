@@ -341,7 +341,8 @@ test_that("column history is bounded and only emitted trials change the format",
   starts <- vapply(column_headers(bytes), function(i) {
     readBin(bytes[i + 4:7], integer(), n = 1L)
   }, integer(1))
-  expect_identical(starts, seq.int(0L, 524287L, by = 32768L))
+  # as far as the key goes, and not its first 524,288 rows alone (#770)
+  expect_identical(starts, seq.int(0L, 524288L + 65535L, by = 32768L))
   key <- key[1:4096]
   gap <- lapply(1:10, function(i) integer(4096 + i))
   kept <- c(list(key), gap[1:9], list(-key))
@@ -437,11 +438,11 @@ test_that("the reader leaves column keys in its vectors until a block reads one 
   bytes <- linear(list(labels, match(labels, unique(labels)) * -3L))
   expect_identical(read_holds(bytes), 1)
 
-  # A long key counts its first 524,288 rows, and is held whole.
+  # A long key is converted whole for a block past its first 524,288 rows.
   long <- sample.int(50000L, 524288L + 8192L, TRUE)
   bytes <- linear(list(long / 2, -long))
   expect_identical(read_holds(bytes), 1)
-  expect_identical(read_copies(bytes), 4 * 524288)
+  expect_identical(read_copies(bytes), 4 * (524288 + 8192))
 
   # A payload reference is a key of its own. The payloads hold the other
   # twelve vectors as well, and the column history the last ten.
@@ -517,9 +518,9 @@ test_that("the writer leaves column keys in its vectors until a block is coded w
   expect_identical(key_rows(c(list(half), others[1:3], list(-key, 2L * key))), 8192)
   expect_identical(key_rows(list(half, -key, -half)), 8192)
 
-  # A long key counts its first 524,288 rows.
+  # A long key counts all its rows for a block past its first 524,288.
   long <- sample.int(50000L, 524288L + 8192L, TRUE)
-  expect_identical(key_rows(list(long / 2, -long)), 524288)
+  expect_identical(key_rows(list(long / 2, -long)), 524288 + 8192)
 
   # The indices of a dictionary are in no vector: their key is a copy.
   labels <- sprintf("code%03d", sample.int(512L, 8192L, TRUE))
@@ -686,7 +687,7 @@ test_that("column blocks have independent decoding examples and validate their h
   expect_error(rws_unserialize(block(0, c(1, 1), list(a), slope = 1L)), "invalid column keys")
   expect_error(rws_unserialize(block(3, keys, list(a, integer(1025)))), "unavailable column key")
   expect_error(rws_unserialize(block(3, keys, list(a, b), start = 1009L)), "unavailable column key")
-  expect_error(rws_unserialize(block(3, keys, list(a, b), start = 524273L)), "invalid column offset")
+  expect_error(rws_unserialize(block(3, keys, list(a, b), start = 524273L)), "unavailable column key")
   expect_error(rws_unserialize(block(0, c(1, 0), list(a))), "invalid column transform")
   expect_error(rws_unserialize(block(1, start = 1L)), "invalid mixed-radix block")
   expect_error(rws_unserialize(block(2, real = TRUE)), "invalid mixed-radix block")

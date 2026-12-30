@@ -530,8 +530,8 @@ test_that("prediction history stays synchronized on long tails", {
   check_prediction(x, "lookup")
 
   # Only values can use a previous column in this pair. Check every
-  # keyed prediction through the last retained row. Other methods
-  # remain available for the two full blocks beyond the history.
+  # keyed prediction through the last full block: the key keeps all its
+  # rows, and not the first 524,288 alone (#770).
   Sys.setenv(RWS_PREDICT = 1)
   bytes <- rws_serialize(list(key, values), TRUE)
   blocks <- written_blocks(bytes)
@@ -541,7 +541,7 @@ test_that("prediction history stays synchronized on long tails", {
     expect_identical(bytes[i + 0:3], as.raw(c(3, 1, 0, 0)))
     readBin(bytes[i + 4:7], integer(), n = 1L)
   }, integer(1))
-  expect_identical(offsets, seq.int(0L, 524287L, by = 32768L))
+  expect_identical(offsets, seq.int(0L, 524288L + 65535L, by = 32768L))
   expect_identical(rws_unserialize(bytes), list(key, values))
 
   Sys.unsetenv("RWS_PREDICT")
@@ -616,7 +616,7 @@ test_that("prediction blocks require valid keys, strides and residuals", {
   expect_error(rws_unserialize(block(3, c(2, 0, 1))), "prediction keys")
   expect_error(rws_unserialize(block(3, c(21, 0, 0))), "prediction key")
   expect_error(rws_unserialize(block(3, c(1, 0, 0))), "unavailable prediction key")
-  expect_error(rws_unserialize(block(3, c(1, 0, 0), 524287L)), "prediction offset")
+  expect_error(rws_unserialize(block(3, c(1, 0, 0), 524287L)), "unavailable prediction key")
   boundary <- block(3, c(1, 0, 0), 1008L, columns = list(integer(1024)))
   expect_identical(rws_unserialize(boundary), list(integer(1024), integer(16)))
   overrun <- block(3, c(1, 0, 0), 1009L, columns = list(integer(1024)))

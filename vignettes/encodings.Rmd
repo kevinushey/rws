@@ -305,7 +305,8 @@ to whole bytes so that Zstandard can match repeated values.
 a common stride, the first of two earlier columns minus the second, and
 a lookup keyed on earlier columns. Balanced mode skips blocks of fewer
 than 8,192 values and samples the rest. The reader keeps up to 20 MiB
-of keys from earlier columns
+of keys from earlier columns, and up to 64 MiB more of columns with
+more than 524,288 rows
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
 **Decimal prediction** uses the exact integers from decimal packing.
 It tries adjacent differences when the integers fit in 32 bits and
@@ -452,6 +453,7 @@ the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both
 sides: up to 20 MiB of keys for linear prediction and mixed radix,
+and up to 64 MiB more of columns with more than 524,288 rows,
 24 MiB for derived columns, extended to 48 MiB for matrix selections,
 products, predictions and files with pins. A derived key counts no more than 24 MiB
 but keeps up to 64 MiB of itself for what follows from it. A file

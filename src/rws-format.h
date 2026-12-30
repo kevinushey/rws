@@ -806,11 +806,20 @@ enum {
 #endif
 
 /* Prediction keys are numbered newest first. The 16-bit keys in
-   rws-predict.c and fixed-point keys in rws-columns.c retain only the
-   first RWS_KEY_ROWS rows. Key conversion, lookup hashing and collision
+   rws-predict.c and fixed-point keys in rws-columns.c retain their first
+   RWS_KEY_ROWS rows, and the newest of them all of their rows: going from
+   the newest key of a history, each keeps all its rows while the rows past
+   RWS_KEY_ROWS of the keys up to it take no more than the history's extra
+   bytes, and from the first that does not, each keeps RWS_KEY_ROWS. A key
+   counts all of its vector's rows, even while it is incomplete or a
+   sampling writer has passed it over. A block that names a row that its
+   key does not keep is invalid, as every block past RWS_KEY_ROWS was
+   before these budgets. Key conversion, lookup hashing and collision
    handling must agree even when a writer changes how it picks a method. */
 #define RWS_KEY_MIN_ROWS 1024
 #define RWS_KEY_ROWS 524288
+#define RWS_KEY_EXTRA_BYTES (64u << 20)
+#define RWS_COLUMN_EXTRA_BYTES (64u << 20)
 #define RWS_KEY_COLUMNS 20
 #define RWS_LOOKUP_BITS 14
 #define RWS_COLUMN_KEYS 10

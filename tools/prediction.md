@@ -114,14 +114,17 @@ balanced mode took 5% less time.
 
 The full search and the reader keep up to 20 MiB of keys. The full history holds
 the first 524,288 rows of the last 20 integer, double or ordinary string
-dictionary payloads with at least 1,024 rows. Payload references do not
+dictionary payloads with at least 1,024 rows, and all the rows of the
+newest of them: see [below](#columns-of-more-than-524288-rows). Payload
+references do not
 advance this history. Whole numbers in range and dictionary indices
 contribute their low 16 bits. Other doubles contribute
-a hash of their bits. Later rows can still use adjacent values and common
+a hash of their bits. Rows that a key does not keep can still use adjacent
+values and common
 strides. Object references, attributes and sharing follow the usual rules.
 
 The search uses only previously written payloads. Column order, sampling,
-history eviction and the row limit can all affect the savings. On unrelated
+history eviction and the rows that a key keeps can all affect the savings. On unrelated
 data the extra work may save nothing. Use the [compression diagnostics](diagnostics.md)
 to see which methods win on a particular dataset.
 
@@ -146,7 +149,8 @@ writer checks key positions again for each block.
 Require at least 4 KiB saved against the best other whole block, including
 headers, before comparing with subdivisions. The trial reuses the writer's
 packing buffer. The first winning prediction anywhere in the file can
-activate up to 20 MiB of keys on read, even for earlier columns. Set
+activate up to 20 MiB of keys on read, and the 64 MiB of long columns,
+even for earlier columns. Set
 `RWS_GROUP_LOOKUP=0` to skip the extra trial or `RWS_PREDICT=0` to
 exclude all four prediction methods. To test the extra trial in balanced
 mode set both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.

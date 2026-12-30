@@ -465,7 +465,10 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
 typedef struct rws_keys {
   uint16_t* values;
   size_t rows;
+  size_t length; /* the elements of the vector, also where 'rows' is still zero */
+  size_t kept;   /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
   const uint8_t* source; /* the bytes 'values' are still to be made from, or NULL */
+  size_t made;   /* the first rows that 'values' has while 'source' is set */
   unsigned width;
   unsigned lender; /* reader only: as in rws_source */
 } rws_keys;

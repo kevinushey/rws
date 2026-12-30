@@ -812,7 +812,9 @@ from earlier columns. For example, a flight delay may be close to the
 difference between two time columns. The writer skips blocks shorter
 than 8,192 values and blocks already below four bits per value. It
 keeps up to 4 MiB of keys from recent columns for this search. Readers
-of files using numeric prediction keep up to 20 MiB of keys.
+of files using numeric prediction keep up to 20 MiB of keys. A column of
+more than 524,288 rows is a key past those too, while the newest such
+keys fit in 64 MiB more.
 
 Compact mode also tries local palettes, sparse patches and predictions
 based on earlier columns. For example, if one column is twice another,
@@ -953,8 +955,8 @@ derived columns, of row maps and of context coding at that point, having
 left them in their vectors until then. A vector of 16 KiB or more that is a candidate and
 a key, or a key of several kinds, is copied once: the histories share the
 copy, and it is freed when the last of them lets go of it. So does the key
-that linear prediction and mixed radix have of an integer vector of up to
-524,288 elements, which is all of them. A shorter
+that linear prediction and mixed radix have of an integer vector, while
+it keeps all of them. A shorter
 candidate is copied into room that the writer set aside for those, whether or not it is a key. A double vector is a context key
 by the two halves of each element folded into one, which is a copy of
 its own: the writer folds
