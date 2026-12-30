@@ -656,6 +656,8 @@ test_that("a column can be coded from its differences from a whole column", {
   expect_true(has_feature(bytes, "row_maps"))
   expect_true(has_feature(bytes, "mapped_keys"))
   expect_true(same_bits(rws_unserialize(bytes), tables))
+  unmarked <- set_features(bytes, "mapped_keys", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "invalid derived key")
 
   Sys.setenv(RWS_ROW_MAPS = 0)
   without <- rws_serialize(tables, "compact")

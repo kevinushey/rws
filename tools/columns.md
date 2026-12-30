@@ -243,8 +243,9 @@ after the keys of the two histories above, from 49, newest first.
 The writer looks at no more vectors than it does in a short table. Where
 the first history has fewer than 16 keys within its 24 MiB, the newest
 whole columns that it no longer holds make up the 16, so a block of a
-long table is tried against as many keys as a block of a short one, and
-a table of more than 16 numeric columns is written as it was. Looking at
+long table is tried against as many keys as a block of a short one.
+Where the first history has all 16, as after 16 numeric columns that fit
+in 24 MiB together, the search is what it was. Looking at
 all 32 saved 0.1% to 0.7% of four benchmark workspaces in balanced mode,
 and took 11% and 15% longer to write two of them. With 16, one benchmark
 workspace changes: `flight_tables`, whose join of 336,776 rows has more

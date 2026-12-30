@@ -847,10 +847,10 @@ typedef struct cursor {
    any whole column that it keeps. The writer looks at RWS_DERIVED_KEYS
    vectors besides the columns of row maps, as it does while they are
    within RWS_DERIVED_BUDGET: a block of a long table is tried against as
-   many keys as a block of a short one, and a table of more numeric
-   columns than that is written as it was. Looking at every whole column
-   took a tenth more time to write two of the benchmark workspaces, for
-   under 0.3% of their bytes. */
+   many keys as a block of a short one, and where the first history has
+   all RWS_DERIVED_KEYS the search is what it was. Looking at every whole
+   column took a tenth more time to write two of the benchmark workspaces,
+   for under 0.3% of their bytes. */
 static unsigned next_key(const rws_derived* h, cursor* c)
 {
   bool held = false;
@@ -1835,7 +1835,10 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   const source* key = h ? resolve(h, p.key) : NULL;
   bool pair = paired(p.method);
   p.second = h && pair ? resolve(h, p.parameter) : NULL;
-  if (!key || (pair && !p.second))
+  /* A reader can hold a key for another use, as whole columns for row
+     maps: a block names only what its file says it does. */
+  rws_features named = rws_derived_key_versions(p.key) | (pair ? rws_derived_key_versions(p.parameter) : 0);
+  if (!key || (pair && !p.second) || (named & ~r->block_versions))
     rws_corrupt("invalid derived column key");
   if (p.method == LOG_DIFFERENCE) {
     if (later_row(&p, (uint64_t) p.start + count - 1) >= key->bytes / key->width)

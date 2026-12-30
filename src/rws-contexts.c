@@ -2699,7 +2699,8 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
     uint64_t key = rws_get_varint(r);
     if (r->block_versions & RWS_VERSION_DERIVED)
       shape->key = rws_derived_key(&r->histories, key, (size_t) rows);
-    if (shape->key == NULL || (kind == RWS_INT && shape->key->width != 4))
+    if (shape->key == NULL || (rws_derived_key_versions((unsigned) key) & ~r->block_versions) ||
+        (kind == RWS_INT && shape->key->width != 4))
       rws_corrupt("invalid derived key");
   }
 

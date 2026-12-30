@@ -560,6 +560,23 @@ test_that("a vector follows from columns of a table that 24 MiB of later vectors
   expect_identical(bytes[at + 1:2], as.raw(c(52, 1)))
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 
+  # A whole column as the second key alone needs the same of a reader.
+  x <- list(d, filler, other, other - d$x1)
+  bytes <- rws_serialize(x, "balanced")
+  at <- derived_headers(bytes)
+  expect_identical(bytes[at], as.raw(8))
+  expect_identical(bytes[at + 1:2], as.raw(c(1, 52)))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  x <- list(d, filler, other, other / d$x1)
+  bytes <- rws_serialize(x, "balanced")
+  at <- derived_headers(bytes)
+  expect_identical(bytes[at], as.raw(10))
+  expect_identical(bytes[at + 1:2], as.raw(c(1, 52)))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+
   x <- list(d, filler, 1.8 * d$x2 + 32)
   bytes <- rws_serialize(x, "balanced")
   at <- derived_headers(bytes)
@@ -687,6 +704,15 @@ test_that("a reader rejects a whole column that it does not keep", {
   expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
   unmarked <- set_features(bytes, "row_maps", value = FALSE)
   expect_error(rws_unserialize(redigest(unmarked)), "mapped derived keys require derived columns and row maps")
+  # A reader that keeps them for row maps still wants both bits of a block.
+  unmarked <- set_features(bytes, "mapped_keys", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
+  other <- rnorm(4096L)
+  x <- list(d, key_filler(), other, other - d$x1)
+  bytes <- rws_serialize(x, "balanced")
+  expect_identical(bytes[derived_headers(bytes) + 1:2], as.raw(c(1, 52)))
+  unmarked <- set_features(bytes, "mapped_keys", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
 })
 
 test_that("unrelated data and losing predictions leave the format alone", {
