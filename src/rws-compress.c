@@ -940,6 +940,14 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind)
   records->end = w->size;
 }
 
+/* Require a saving of at least one byte per integer, or five per
+   double, before paying for the map and a second compression pass. */
+static bool promising_sample(rws_writer* w, const uint8_t* sample, size_t n, unsigned width)
+{
+  rws_packing plan;
+  return rws_pack_plan(sample, n, width, &plan, w->workspace.wholes) && plan.bits <= 24;
+}
+
 /* A list of short vectors can be dense enough for a record trial even
    when the numbers are noise. For a single stream of doubles or integer
    vectors, try the first 32 values before gathering the whole block.
@@ -965,10 +973,7 @@ static bool promising_records(rws_writer* w, size_t bytes)
     src += length;
   }
 
-  /* Require a saving of at least one byte per integer, or five per
-     double, before paying for the map and a second compression pass. */
-  rws_packing plan;
-  return used == n && rws_pack_plan(sample, n, width, &plan, w->workspace.wholes) && plan.bits <= 24;
+  return used == n && promising_sample(w, sample, n, width);
 }
 
 /* Nested record and subdivision blocks report packing outcomes only for
@@ -1054,6 +1059,87 @@ static bool try_adjacent(
   return best->data == frame;
 }
 
+/*
+ * The streams of a gathered block of 'n' bytes, each a block of its own
+ * behind the byte that says which there are. Returns what they take, or 0
+ * if that is no less than the block. 'out' is NULL to measure them only.
+ */
+static size_t encode_streams(
+  rws_writer* w,
+  uint8_t* const* stream,
+  const size_t* size,
+  size_t n,
+  size_t stride,
+  uint8_t* out,
+  rws_diagnostics* stats
+) {
+  uint8_t parts = 0;
+  size_t used = 1;
+  for (unsigned i = 0; i < RWS_RECORD_PARTS; i++) {
+    if (!size[i])
+      continue;
+
+    parts |= (uint8_t) (1u << i);
+    unsigned width = i < RWS_RECORD_LOGICAL ? 1 : i == RWS_RECORD_DOUBLE ? 8 : 4;
+    rws_packing packing;
+    bool packed = width != 1 && rws_pack_plan(stream[i], size[i], width, &packing, w->workspace.wholes);
+    const rws_packing* plan = packed ? &packing : NULL;
+    rws_encoding plain = { 0 };
+    rws_encoding child = encode_block(w, stats, stream[i], size[i], width, NULL, false, plan, &plain);
+    if (stride && i == RWS_RECORD_INTEGER && try_adjacent(w, stream[i], size[i], stride, &child, plan))
+      parts |= RWS_RECORD_ADJACENT;
+    if (stats != NULL && width != 1)
+      account_plan(stats, &packing, packed, child.filter);
+    uint8_t header[RWS_BLOCK_HEADER_MAX];
+    size_t prefix = rws_encode_block_header(header, size[i], &child, plan);
+    if (used + prefix + child.size >= n)
+      return 0;
+    if (out != NULL) {
+      memcpy(out + used, header, prefix);
+      memcpy(out + used + prefix, child.data, child.size);
+    }
+    used += prefix + child.size;
+  }
+
+  if (out != NULL)
+    out[0] = parts;
+  return used;
+}
+
+/*
+ * What encode_records() would make of a block of 'n' bytes of the buffer
+ * whose streams are these, with the header of the block, for a trial that
+ * has to know what short vectors take before any is written; 0 where it
+ * would leave the block as it is. It asks what encode_records() asks, of the streams and not of the
+ * buffer, and leaves out the differences of adjacent columns, which need
+ * fewer vectors than this many bytes of them.
+ */
+size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* size, size_t n)
+{
+  size_t bytes = 0;
+  for (unsigned i = RWS_RECORD_LOGICAL; i < RWS_RECORD_PARTS; i++)
+    bytes += size[i];
+  if (size[RWS_RECORD_MAP] / 4 < n / 96 || bytes < RWS_FILTER_MIN_SIZE)
+    return 0;
+
+  if (w->policy.try_records == RWS_SAMPLE &&
+      (bytes == size[RWS_RECORD_DOUBLE] || bytes == size[RWS_RECORD_INTEGER])) {
+    unsigned part = size[RWS_RECORD_DOUBLE] ? RWS_RECORD_DOUBLE : RWS_RECORD_INTEGER;
+    unsigned width = part == RWS_RECORD_DOUBLE ? 8 : 4;
+    if (size[part] < 32 * width || !promising_sample(w, stream[part], 32 * width, width))
+      return 0;
+  }
+
+  rws_prediction saved = w->prediction;
+  size_t used = encode_streams(w, stream, size, n, 0, NULL, NULL);
+  w->prediction = saved;
+  if (used == 0)
+    return 0;
+
+  rws_encoding gathered = { NULL, used, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
+  return block_size(n, &gathered, NULL);
+}
+
 static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
 {
   rws_records* records = w->records;
@@ -1103,34 +1189,7 @@ static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
   }
   memcpy(next[RWS_RECORD_BYTES], src, n - records->end);
 
-  uint8_t* out = records->encoded;
-  out[0] = 0;
-  size_t used = 1;
-  for (unsigned i = 0; i < RWS_RECORD_PARTS; i++) {
-    if (!size[i])
-      continue;
-
-    out[0] |= (uint8_t) (1u << i);
-    unsigned width = i < RWS_RECORD_LOGICAL ? 1 : i == RWS_RECORD_DOUBLE ? 8 : 4;
-    rws_packing packing;
-    bool packed = width != 1 && rws_pack_plan(stream[i], size[i], width, &packing, w->workspace.wholes);
-    const rws_packing* plan = packed ? &packing : NULL;
-    rws_encoding plain = { 0 };
-    rws_encoding child = encode_block(w, stats, stream[i], size[i], width, NULL, false, plan, &plain);
-    if (stride && i == RWS_RECORD_INTEGER && try_adjacent(w, stream[i], size[i], stride, &child, plan))
-      out[0] |= RWS_RECORD_ADJACENT;
-    if (stats != NULL && width != 1)
-      account_plan(stats, &packing, packed, child.filter);
-    uint8_t header[RWS_BLOCK_HEADER_MAX];
-    size_t prefix = rws_encode_block_header(header, size[i], &child, plan);
-    if (used + prefix + child.size >= n)
-      return 0;
-    memcpy(out + used, header, prefix);
-    memcpy(out + used + prefix, child.data, child.size);
-    used += prefix + child.size;
-  }
-
-  return used;
+  return encode_streams(w, stream, size, n, stride, records->encoded, stats);
 }
 
 static void account_block(

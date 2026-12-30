@@ -1703,9 +1703,149 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
   return places;
 }
 
+/* The runs of one group among the groups of 'rows' rows, each of which is
+   checked to be a group of a list of 'n' elements. */
+static size_t group_runs(rws_reader* r, const int* group, size_t rows, R_xlen_t n)
+{
+  size_t runs = 0;
+  int previous = 0;
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    bool valid = true;
+    for (size_t i = start; i < end; i++) {
+      /* one comparison for both ends and for the missing value */
+      valid &= (uint32_t) group[i] - 1 < (uint32_t) n;
+      runs += group[i] != previous;
+      previous = group[i];
+    }
+    if (!valid)
+      rws_corrupt("invalid group of a row");
+
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+  return runs;
+}
+
+/*
+ * Counting the rows of each group, and then giving each row its place in
+ * its group, go a run at a time where the runs are long, as in a table
+ * that is sorted by its groups: row by row, each row of a run would wait
+ * for the count or the place that the row before it stored. Where they are
+ * short, a loop over each run would end unpredictably, and the rows go one
+ * by one.
+ */
+static void count_rows(const int* group, size_t start, size_t end, bool by_run, int* count)
+{
+  if (!by_run) {
+    for (size_t i = start; i < end; i++)
+      count[group[i] - 1]++;
+    return;
+  }
+
+  for (size_t i = start; i < end;) {
+    int g = group[i];
+    size_t from = i++;
+    while (i < end && group[i] == g)
+      i++;
+    count[g - 1] += (int) (i - from);
+  }
+}
+
+/* 'next' has where the next row number of each group goes. */
+static void place_rows(const int* group, size_t start, size_t end, bool by_run, int** next)
+{
+  if (!by_run) {
+    for (size_t i = start; i < end; i++)
+      *next[group[i] - 1]++ = (int) (i + 1);
+    return;
+  }
+
+  for (size_t i = start; i < end;) {
+    int g = group[i];
+    int* at = next[g - 1];
+    do
+      *at++ = (int) ++i;
+    while (i < end && group[i] == g);
+    next[g - 1] = at;
+  }
+}
+
+/* A list of row numbers, after RWS_PARTITION_MARKER: see write_partition(). */
+static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE type)
+{
+  if (!(r->block_versions & RWS_VERSION_PARTITIONS) || type != VECSXP)
+    rws_corrupt("unexpected list of row numbers");
+  uint8_t flags = rws_get_u8(r);
+  if (flags & ~(RWS_PARTITION_IDS | RWS_PARTITION_GROWABLE))
+    rws_corrupt("invalid list of row numbers");
+  uint64_t length = rws_get_varint(r);
+  if (rws_get_u8(r) != RWS_INT)
+    rws_corrupt("invalid groups of rows");
+
+  /* The item has what its own length asks of the input, and the elements
+     together are as long: no more of them than rows, or the empty ones
+     would take memory that nothing in the input stands for. */
+  SEXP groups = PROTECT(read_atomic(r, RWS_INT, INTSXP, sizeof(int)));
+  size_t rows = (size_t) XLENGTH(groups);
+  if (rows > INT_MAX || length > rows)
+    rws_corrupt("invalid length of a list of row numbers");
+  R_xlen_t n = (R_xlen_t) length;
+  const int* group = DATAPTR_RO(groups);
+  bool by_run = group_runs(r, group, rows, n) <= rows / 8;
+
+  SEXP counts = PROTECT(Rf_allocVector(INTSXP, n));
+  int* count = INTEGER(counts);
+  if (n != 0)
+    memset(count, 0, (size_t) n * sizeof(int));
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    count_rows(group, start, end, by_run, count);
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+
+  SEXP x = Rf_allocVector(VECSXP, n);
+  keep(r, x);
+  R_xlen_t id = begin(r, x, tag);
+
+  SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(int*)));
+  int** next = (int**) RAW(places);
+  bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
+  for (R_xlen_t i = 0; i < n; i++) {
+    SEXP element = Rf_allocVector(INTSXP, count[i]);
+    SET_VECTOR_ELT(x, i, element);
+    if (flags & RWS_PARTITION_IDS)
+      begin(r, element, RWS_INT | RWS_FLAG_SHARED);
+    if (growable)
+      rws_set_growable(element);
+    next[i] = INTEGER(element);
+
+    /* an empty one has no rows to count, and takes as long to make */
+    r->unpolled += sizeof(SEXP);
+    rws_reader_poll(r);
+  }
+
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    place_rows(group, start, end, by_run, next);
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
+  }
+  UNPROTECT(3);
+
+  size_t reach = r->reach.n_pending;
+  finish(r, x, tag, id);
+  settle_reach(r, id, reach);
+  release(r, 1);
+  return x;
+}
+
 static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
 {
   uint64_t length = rws_get_varint(r);
+  if (length == RWS_PARTITION_MARKER)
+    return read_partition(r, tag, type);
   rws_column_order order = { 0 };
   SEXP places = R_NilValue;
   if (length == RWS_COLUMN_ORDER_MARKER) {

@@ -695,6 +695,7 @@ void rws_cache_column(
 );
 void rws_snapshot_columns(rws_histories* histories);
 bool rws_evicts_planned(const rws_histories* histories, size_t rows, unsigned width);
+size_t rws_evicted_columns(const rws_histories* histories, size_t rows, unsigned width);
 
 /* Dictionary indices advance the histories one block at a time. */
 #define RWS_INDEX_PIECE (RWS_BLOCK_SIZE / sizeof(uint32_t))
@@ -903,6 +904,7 @@ typedef struct rws_compression_policy {
   bool try_timestamps;
   bool try_dates;
   bool try_digits;
+  bool try_partitions;
   bool text_zstd;   /* compare level 6 on text and metadata */
   rws_search plain_frames; /* compare an unshuffled frame; see try_unshuffled() */
   rws_search try_records;
@@ -1331,6 +1333,7 @@ typedef struct rws_writer {
   /* What the writer holds until it closes, as a list after a cell that R
      is told to preserve; NULL before the first. See rws_writer_keep(). */
   SEXP kept;
+  size_t partition_bytes; /* of the items kept for lists of row numbers; see RWS_PARTITION_BUDGET */
 
   SEXP wrappers;            /* by class, for this write, or NULL if there are none */
   SEXP wrapper_user;        /* what 'wrappers' was last collected from */
@@ -1761,6 +1764,10 @@ const uint32_t* rws_write_context_indices(rws_writer* w);
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
+/* What the record streams of a block of the buffer take, or 0 where the
+   block is left as it is; 'stream' and 'size' by RWS_RECORD_MAP and the
+   rest. Call it after another cost of this write, which readies the space. */
+size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* size, size_t n);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 
 /* rws_payload_cost() that can stop and go on. */
