@@ -60,4 +60,4 @@ qr-lookups.rws	bd3062e	compact	2e331a9d8badf0321e6f8e419b6ab272	Model matrix col
 logarithms.rws	c7e4757	compact	b07e222f67ad4a6b4b90deb4915f620c	Logarithms of doubles and integers, and differences of them with every row, a row and seven rows left out, with rows that have none and corrections
 predictions.rws	d260bd4	compact	10472ec08c2176c13166a16b26380bf7	Linear predictions from earlier integer, double, string and factor columns on selected rows
 partitions.rws	cab5d89	balanced	1e46a9c11b69450ba8349d3fecff08b4	Lists of row numbers as the group of each row: scattered and named, sorted with an empty group and an attribute, and with ids for elements that something else holds
-float32-lattice.rws	889f1f9	balanced	3d5ed7c3a7ac52fd7d0cad073b6616d6	Whole numbers of a float32 array of tenths, predicted from three strides, with runs of offsets, a hundredth and NA
+float32-lattice.rws	3f68ebe	balanced	876953675578e1f350759acfd0e745cd	Whole numbers of a float32 array of tenths, predicted from three strides, with runs of offsets, a hundredth and NA
