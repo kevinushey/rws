@@ -69,11 +69,11 @@ static bool same_bits(double x, double y)
    that have FMA uses AVX in the other one. */
 static bool expects_avx(void)
 {
-#if defined(__FMA__) || (defined(_MSC_VER) && defined(__clang__) && __clang_major__ < 19)
+#if defined(__FMA__) || defined(_M_ARM64EC) || (defined(_MSC_VER) && defined(__clang__) && __clang_major__ < 19)
   return false;
-#elif defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC)
+#elif defined(_M_X64) || defined(_M_IX86) || (defined(_WIN32) && (defined(__x86_64__) || defined(__i386__)))
   return IsProcessorFeaturePresent(39 /* PF_AVX_INSTRUCTIONS_AVAILABLE */);
-#elif defined(__x86_64__)
+#elif defined(__x86_64__) || defined(__i386__)
   return __builtin_cpu_supports("avx");
 #else
   return false;
