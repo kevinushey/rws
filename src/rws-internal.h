@@ -2588,13 +2588,18 @@ size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 /* Zstandard writes the last bytes of a frame eight at a time, and gives up
-   on one that would fit with up to 18 to spare. The room for a frame of up
-   to RWS_BLOCK_SIZE bytes that has to come under 'best' with 'header'
-   bytes ahead of it. */
+   on one that would fit with up to 18 to spare. How much of 'room' to give
+   a frame that has to come under 'best'. */
+static inline size_t rws_trial_room(size_t best, size_t room)
+{
+  return best + 32 < room ? best + 32 : room;
+}
+
+/* The same for a frame of up to RWS_BLOCK_SIZE bytes with 'header' bytes
+   ahead of it, which count towards 'best'. */
 static inline size_t rws_frame_room(size_t best, size_t header)
 {
-  size_t room = best + 32 < RWS_BLOCK_SIZE ? best + 32 : RWS_BLOCK_SIZE;
-  return room - header;
+  return rws_trial_room(best, RWS_BLOCK_SIZE) - header;
 }
 
 size_t rws_encode_columns(
