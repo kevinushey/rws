@@ -384,6 +384,8 @@
 #' promises can still require features that an older reader lacks.
 #'
 #' @param file The path of the file to write or read.
+#'   On Windows, non-ASCII paths require R's native encoding to match
+#'   the code page used by the Windows file APIs.
 #' @param envir The environment to save or load into, `globalenv()` by
 #'   default. Inside a function, pass `envir = environment()` to save or
 #'   load the current call's bindings, which is where base R's [load()]
@@ -445,6 +447,8 @@ rws_load <- function(file = "workspace.rws", envir = globalenv(), unwrap = TRUE)
 #'
 #' @param x An R object.
 #' @param file The path of the file to write or read.
+#'   On Windows, non-ASCII paths require R's native encoding to match
+#'   the code page used by the Windows file APIs.
 #' @param bytes A raw vector produced by `rws_serialize()`.
 #' @inheritParams rws_save
 #' @inheritSection rws_save Class-specific serialization
@@ -511,6 +515,8 @@ rws_unserialize <- function(bytes, unwrap = TRUE) {
 #' [rws_save()].
 #'
 #' @param file The path of the file to describe.
+#'   On Windows, non-ASCII paths require R's native encoding to match
+#'   the code page used by the Windows file APIs.
 #'
 #' @return A list with these elements:
 #' \describe{

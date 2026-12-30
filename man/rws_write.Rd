@@ -18,7 +18,9 @@ rws_unserialize(bytes, unwrap = TRUE)
 \arguments{
 \item{x}{An R object.}
 
-\item{file}{The path of the file to write or read.}
+\item{file}{The path of the file to write or read.
+On Windows, non-ASCII paths require R's native encoding to match
+the code page used by the Windows file APIs.}
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}
