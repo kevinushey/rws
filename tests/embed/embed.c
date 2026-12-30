@@ -1008,7 +1008,7 @@ static int looked;
 
 static void note_look(void)
 {
-  looked = 1;
+  looked++;
 }
 
 /* R itself looks every thousand or so evaluations, and would look first
@@ -1300,9 +1300,11 @@ static int product_rounding_fails(void)
 
 /* A column of 2^21 doubles coded from their contexts takes a reader as
    far toward its next look for an interrupt as the 16 MiB of blocks it
-   would otherwise be, though its numbers are half of that. A collection
-   takes a pending interrupt, so looks are counted here, by R's event
-   handlers, which only a look runs. */
+   would otherwise be, though its numbers are half of that. Its decoder
+   looks as well, once it is 2^20 rows in, since a column can have 32
+   times as many, and so does the pass that puts the values in their
+   rows. A collection takes a pending interrupt, so looks are counted
+   here, by R's event handlers, which only a look runs. */
 static int coded_read_poll_fails(void)
 {
   SEXP x = PROTECT(evaluate(
@@ -1326,8 +1328,44 @@ static int coded_read_poll_fails(void)
   looked = 0;
   SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   ptr_R_ProcessEvents = old_events;
-  if (!looked || !R_compute_identical(x, y, 16)) {
-    printf("FAILED: a read of a coded column of doubles did not look for an interrupt\n");
+  if (looked < 3 || !R_compute_identical(x, y, 16)) {
+    printf("FAILED: a read of a coded column of doubles did not look for an interrupt three times\n");
+    failed = 1;
+  }
+
+  UNPROTECT(3);
+  return failed;
+}
+
+/* The strings of a coded dictionary are put in their vector once all of
+   their indices are decoded and counted, with a look of their own every
+   2^22 rows. One row more than that takes seven looks: one for the 16 MiB
+   of the column before, four by the decoder, one for the indices and one
+   as the vector fills. */
+static int coded_dictionary_poll_fails(void)
+{
+  SEXP x = PROTECT(evaluate(
+    "local({ n <- 2^22 + 1; set.seed(769); "
+    "a <- sample.int(64L, n, TRUE); "
+    "b <- ifelse(sample.int(10L, n, TRUE) == 1L, sample.int(8L, n, TRUE), a %% 8L + 1L); "
+    "data.frame(a = a, s = sprintf('label %02d', b), stringsAsFactors = FALSE) })",
+    R_BaseEnv
+  ));
+  SEXP bytes = PROTECT(rws_serialize(x, &compact));
+  int failed = 0;
+  if (!(header_features(bytes) >> 43 & 1)) {
+    printf("FAILED: a column of strings was not coded from its contexts\n");
+    failed = 1;
+  }
+
+  have_r_look();
+  void (*old_events)(void) = ptr_R_ProcessEvents;
+  ptr_R_ProcessEvents = note_look;
+  looked = 0;
+  SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
+  ptr_R_ProcessEvents = old_events;
+  if (looked < 7 || !R_compute_identical(x, y, 16)) {
+    printf("FAILED: a read of a coded dictionary did not look for an interrupt as it filled its vector\n");
     failed = 1;
   }
 
@@ -1372,7 +1410,7 @@ static int native_look_fails(void)
   rws_serialize(callback, &compact);
   ptr_R_ProcessEvents = old_events;
   int looks = Rf_asLogical(evaluate("getRversion() >= '4.4.0'", R_BaseEnv));
-  if (looked != looks) {
+  if (!looked != !looks) {
     printf("FAILED: R's serialization of what is a callback did not look for an interrupt as this R does\n");
     failed = 1;
   }
@@ -1388,6 +1426,7 @@ static int poll_fails(void)
   failed |= qr_rounding_fails();
   failed |= product_rounding_fails();
   failed |= coded_read_poll_fails();
+  failed |= coded_dictionary_poll_fails();
   return failed;
 }
 #else

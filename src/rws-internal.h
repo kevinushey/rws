@@ -343,6 +343,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(contexts) \
   X(context_steps) \
   X(context_differences) \
+  X(context_long_keys) \
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
@@ -599,7 +600,7 @@ typedef struct rws_column_dictionary {
    that have the same vector share the copy that is made of it then: see
    rws_copy_lent(). */
 #define RWS_LENDERS (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
+                     RWS_STRING_KEYS + RWS_KEY_COLUMNS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
 
 /* A copy that histories can share, and the bytes it was made of. */
 typedef struct rws_shared_copy {
@@ -611,7 +612,7 @@ typedef struct rws_shared_copy {
 /* The most copies that one pass over the histories makes with
    rws_copy_lent(). */
 #define RWS_SHARED_COPIES (RWS_PAYLOAD_SLOTS + RWS_EXTENDED_KEYS + RWS_ROW_KEYS + RWS_MAPPED_KEYS + \
-                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + RWS_CONTEXT_KEYS)
+                           RWS_STRING_KEYS + RWS_COLUMN_KEYS + 2 * RWS_CONTEXT_KEYS)
 
 typedef struct rws_histories {
   rws_diagnostics* stats; /* writer only, or NULL */
@@ -674,6 +675,10 @@ void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 void* rws_own_copy(size_t bytes);
 void rws_drop_copy(void* copy);
+/* The same for a copy of all of a vector, which a predictor key can share
+   while it refers to less: once the row map source and the context key
+   that hold all of it have left, the key keeps no more than that. */
+void rws_drop_whole_copy(rws_histories* histories, void* copy);
 /* The copy with only its first 'bytes', which may be elsewhere, once the
    history that asks is the last to hold it. A history that shared a longer
    copy than it refers to gives up the rest this way. */

@@ -794,7 +794,7 @@ static SEXP read_copies_body(void* data)
     unsigned lender = rws_column_lender(r->histories.columns, i, &lent);
     call->held += count_lender(lender, lent, lenders, taken);
   }
-  for (unsigned i = 0; i < RWS_CONTEXT_KEYS; i++) {
+  for (unsigned i = 0; i < 2 * RWS_CONTEXT_KEYS; i++) {
     const void* lent = NULL;
     unsigned lender = rws_context_lender(r->histories.contexts, i, &lent);
     call->held += count_lender(lender, lent, lenders, taken);
