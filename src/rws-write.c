@@ -4236,9 +4236,21 @@ static bool distinct_empty(const SEXP* items, R_xlen_t n, size_t empty)
   return distinct;
 }
 
+/* A list can have millions of elements, and what looks at each of them
+   looks for an interrupt this often. */
+#define PARTITION_POLL 4096
+
 /* Whether the elements of a list can be row numbers, by all but the
-   numbers. 'ids' is whether each takes an id whatever its references. */
-static bool partition_shape(rws_writer* w, const SEXP* items, R_xlen_t n, bool ids, partition* shape)
+   numbers, and are 'allowance' rows at most. 'ids' is whether each takes
+   an id whatever its references. */
+static bool partition_shape(
+  rws_writer* w,
+  const SEXP* items,
+  R_xlen_t n,
+  bool ids,
+  size_t allowance,
+  partition* shape
+)
 {
   size_t rows = 0, small = 0, small_bytes = 0, growable = 0, shared = 0, empty = 0;
   for (R_xlen_t i = 0; i < n; i++) {
@@ -4248,6 +4260,10 @@ static bool partition_shape(rws_writer* w, const SEXP* items, R_xlen_t n, bool i
 
     size_t length = (size_t) XLENGTH(x);
     rows += length;
+    if (rows > allowance)
+      return false;
+    if (i % PARTITION_POLL == PARTITION_POLL - 1)
+      rws_writer_poll(w);
     empty += length == 0;
     growable += keep_growable_bit(x);
     shared += ids || rws_maybe_shared(x);
@@ -4269,6 +4285,8 @@ static bool partition_shape(rws_writer* w, const SEXP* items, R_xlen_t n, bool i
     const int* numbers = (const int*) DATAPTR_RO(items[i]);
     if (length != 0 && (numbers[0] < 1 || (size_t) numbers[length - 1] > rows))
       return false;
+    if (i % PARTITION_POLL == PARTITION_POLL - 1)
+      rws_writer_poll(w);
   }
 
   if (shared != 0) {
@@ -4276,6 +4294,8 @@ static bool partition_shape(rws_writer* w, const SEXP* items, R_xlen_t n, bool i
     for (R_xlen_t i = 0; i < n; i++) {
       if (rws_table_get(&w->table, items[i], &id) || rws_table_get(&w->data_written, items[i], &id))
         return false;
+      if (i % PARTITION_POLL == PARTITION_POLL - 1)
+        rws_writer_poll(w);
     }
     if (!distinct_empty(items, n, empty))
       return false;
@@ -4292,14 +4312,22 @@ static bool partition_shape(rws_writer* w, const SEXP* items, R_xlen_t n, bool i
 
 /* The group of each row, from one, if the elements are the rows of their
    groups; NULL if they are not. The result is protected. */
-static SEXP partition_groups(const SEXP* items, R_xlen_t n, size_t rows)
+static SEXP partition_groups(rws_writer* w, const SEXP* items, R_xlen_t n, size_t rows)
 {
   SEXP groups = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) rows));
   int* group = INTEGER(groups);
   memset(group, 0, rows * sizeof(int));
 
+  size_t unpolled = 0;
   for (R_xlen_t i = 0; i < n; i++) {
     R_xlen_t length = XLENGTH(items[i]);
+    /* an empty element counts as well */
+    unpolled += (size_t) length * sizeof(int) + RWS_BLOCK_SIZE / PARTITION_POLL;
+    if (unpolled >= RWS_BLOCK_SIZE) {
+      unpolled = 0;
+      rws_writer_poll(w);
+    }
+
     const int* numbers = (const int*) DATAPTR_RO(items[i]);
     int previous = 0;
     for (R_xlen_t j = 0; j < length; j++) {
@@ -4406,16 +4434,20 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
   if (w->fit != NULL || w->glm != NULL || w->model != NULL || is_table(table_owner(w, x, elements)))
     return false;
 
+  /* the rows that the writer can still hold the groups of, before
+     anything looks at the elements: none has fewer elements than rows */
+  size_t allowance = (RWS_PARTITION_BUDGET - w->partition_bytes) / sizeof(int);
   R_xlen_t n = XLENGTH(elements);
+  if (allowance < RWS_PARTITION_MIN_ROWS || (size_t) n > allowance)
+    return false;
+
   const SEXP* items = DATAPTR_RO(elements);
   partition shape;
   bool ids = elements != x && elements_repeated(w, elements);
-  if (!partition_shape(w, items, n, ids, &shape))
-    return false;
-  if (shape.rows * sizeof(int) > RWS_PARTITION_BUDGET - w->partition_bytes)
+  if (!partition_shape(w, items, n, ids, allowance, &shape))
     return false;
 
-  SEXP groups = partition_groups(items, n, shape.rows);
+  SEXP groups = partition_groups(w, items, n, shape.rows);
   if (groups == NULL)
     return false;
   if (!partition_saves(w, items, n, groups, &shape)) {
@@ -4435,10 +4467,17 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
     w->partition_bytes += shape.rows * sizeof(int);
   }
   UNPROTECT(1);
+  /* A table gives up what the trials of its columns took when it ends,
+     and nothing else would for a list that is in none. */
+  if (w->filling == NULL || w->filling->names == NULL)
+    rws_trim_contexts(w->histories.contexts);
 
   if (shape.flags & RWS_PARTITION_IDS) {
-    for (R_xlen_t i = 0; i < n; i++)
+    for (R_xlen_t i = 0; i < n; i++) {
       register_object(w, items[i]);
+      if (i % PARTITION_POLL == PARTITION_POLL - 1)
+        rws_writer_poll(w);
+    }
   }
   return true;
 }

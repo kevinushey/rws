@@ -330,3 +330,15 @@ test_that("the groups of a list column leave a later column of its table its sou
     expect_identical(rws_unserialize(bytes), input)
   }
 })
+
+test_that("a list in no table gives up the arrays that the trial of its groups took", {
+  set.seed(775)
+  n <- 2^21
+  rows <- row_groups(sample.int(8L, n, TRUE))
+  expect_true(has_feature(rws_serialize(rows, "compact"), "partitions"))
+  # Symbols and first rows, four bytes a row each: a table releases them
+  # when it ends, and this list is in none.
+  space <- context_space(rows)
+  expect_identical(space[["released"]], 8 * n)
+  expect_lt(space[["held"]], 2^20)
+})
