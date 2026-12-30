@@ -858,7 +858,8 @@ enum {
 /* A derived block names a key from one, newest first in each history:
    the first RWS_DERIVED_KEYS of the keys above that are within
    RWS_DERIVED_BUDGET, then the RWS_MAPPED_KEYS columns written through a
-   row map, then the RWS_ROW_KEYS whole columns. */
+   row map, then the RWS_ROW_KEYS whole columns. A writer names a whole
+   column only to make the first of those up to RWS_DERIVED_KEYS. */
 
 /* The character vectors that a row map can select from: every one of
    RWS_KEY_MIN_ROWS to RWS_STRING_KEY_ROWS elements that is not a reference

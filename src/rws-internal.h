@@ -633,7 +633,7 @@ typedef struct rws_histories {
 /* The keys of 'rows' elements that a derived block of all of them can
    name, newest first, in 'found', which has room for
    RWS_DERIVED_CANDIDATES. Returns how many. */
-#define RWS_DERIVED_CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS + RWS_ROW_KEYS)
+#define RWS_DERIVED_CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS)
 unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned* found);
 /* The key that a block names 'key', if it has and keeps 'rows' elements,
    or NULL. */

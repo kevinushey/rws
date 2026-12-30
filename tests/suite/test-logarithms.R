@@ -180,6 +180,23 @@ test_that("RWS_LOG turns logarithms off in the modes that try them", {
   expect_false(has_feature(rws_serialize(x, "compact"), "logarithms"))
 })
 
+test_that("a whole column that 24 MiB of later vectors have displaced has logarithms", {
+  skip_if_not(computes_logarithms())
+  set.seed(771)
+  scope_compression_test(on = c("RWS_DERIVED", "RWS_LOG", "RWS_ROW_MAPS"))
+  frame <- data.frame(id = sample.int(1e6L, 4096L), price = rlnorm(4096L, 3))
+  filler <- rep(c(0.5, 1.5), 25L * 65536L)
+  # The whole columns count from 49, newest first: the filler, then the price.
+  for (y in list(log(frame$price), diff(log(frame$price)))) {
+    x <- list(frame, filler, y)
+    bytes <- rws_serialize(x, "balanced")
+    expect_true(has_feature(bytes, "logarithms"))
+    expect_true(has_feature(bytes, "row_maps"))
+    expect_true(all(bytes[derived_at(bytes) + 1L] == as.raw(50)))
+    expect_true(same_bits(rws_unserialize(bytes), x))
+  }
+})
+
 test_that("a column of a row map and a key of over 24 MiB have logarithms", {
   skip_if_not(computes_logarithms())
   set.seed(695)

@@ -644,6 +644,25 @@ test_that("a column can be coded from its differences from a column written thro
   expect_false(has_feature(rws_serialize(tables, "compact"), "mapped_keys"))
 })
 
+test_that("a column can be coded from its differences from a whole column", {
+  scope_envvars(compression_switches)
+  x <- fixture_context_steps()
+  # 24 MiB that leave the first table's columns among the whole columns
+  # that row maps select from, and out of the keys that every reader keeps.
+  filler <- rep(c(0.5, 1.5), 25L * 65536L)
+  tables <- list(x[c("planned", "start")], filler, x[c("minutes", "end")])
+  bytes <- rws_serialize(tables, "compact")
+  expect_true(has_steps(bytes))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_true(same_bits(rws_unserialize(bytes), tables))
+
+  Sys.setenv(RWS_ROW_MAPS = 0)
+  without <- rws_serialize(tables, "compact")
+  expect_false(has_feature(without, "mapped_keys"))
+  expect_lt(length(bytes), length(without))
+})
+
 has_large_contexts <- function(bytes) has_feature(bytes, "large_contexts")
 
 test_that("a column of more labels than a local dictionary holds is coded from the columns before it", {

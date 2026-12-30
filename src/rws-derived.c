@@ -803,10 +803,10 @@ static bool covers(const source* key, size_t start, size_t count)
 
 /* A one-based reference: the keys that readers without row maps keep,
    then the columns written through a row map, then the whole columns that
-   row maps select from. Those outlast the first keys, which leave once a
-   table's columns are past RWS_DERIVED_BUDGET or RWS_DERIVED_KEYS (#771).
-   A writer has the bytes of a whole column only where it is a named
-   column of a table. NULL if there is none. */
+   row maps select from. Those outlast the first keys, which leave once
+   the vectors after them are past RWS_DERIVED_BUDGET (#771). A writer has
+   the bytes of a whole column only where it is a named column of a table.
+   NULL if there is none. */
 static const source* resolve(const rws_derived* h, unsigned key)
 {
   if (key == 0)
@@ -833,19 +833,34 @@ static const source* twin(const rws_derived* h, const source* column)
   return NULL;
 }
 
-/* Where next_key() is in each history. */
+/* Where next_key() is in each history, and how many whole columns it has
+   given that no first key holds. */
 typedef struct cursor {
   unsigned keys;
   unsigned mapped;
   unsigned sources;
+  unsigned extra;
 } cursor;
 
-/* The next key that a block can name, newest first across the three
-   histories, as resolve() takes it: zero after the last. */
+/* The next key that the writer looks at, newest first across the three
+   histories, as resolve() takes it: zero after the last. A reader takes
+   any whole column that it keeps. The writer looks at as many vectors as
+   it did before a block could name one, RWS_DERIVED_KEYS besides the
+   columns of row maps: the search is as long as it was, and a table of
+   more numeric columns than that is written as it was. Looking at all of
+   them took a tenth more time to write two of the benchmark workspaces
+   for under 0.3% of their bytes. */
 static unsigned next_key(const rws_derived* h, cursor* c)
 {
-  while (c->sources < h->sources_kept && h->sources[c->sources].data == NULL)
-    c->sources++;
+  bool held = false;
+  for (; c->sources < h->sources_kept; c->sources++) {
+    const source* column = &h->sources[c->sources];
+    if (column->data == NULL)
+      continue;
+    held = twin(h, column) != NULL;
+    if (held || h->count + c->extra < RWS_DERIVED_KEYS)
+      break;
+  }
 
   /* one more than the age of the next key of each, or zero after its last */
   size_t key = c->keys < h->count ? h->keys[c->keys].age + 1 : 0;
@@ -855,9 +870,11 @@ static unsigned next_key(const rws_derived* h, cursor* c)
     return ++c->keys;
   if (mapped > column)
     return RWS_DERIVED_KEYS + ++c->mapped;
-  if (column)
-    return RWS_DERIVED_KEYS + RWS_MAPPED_KEYS + ++c->sources;
-  return 0;
+  if (!column)
+    return 0;
+
+  c->extra += !held;
+  return RWS_DERIVED_KEYS + RWS_MAPPED_KEYS + ++c->sources;
 }
 
 /* Whether a winning derived block of 'count' elements takes some of a
@@ -887,7 +904,7 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
   return false;
 }
 
-/* Every key that a block can name: see resolve(). */
+/* Every key that the writer looks at: see next_key(). */
 #define CANDIDATES RWS_DERIVED_CANDIDATES
 
 /* The keys with the target's rows that cover the block, newest first
@@ -922,7 +939,7 @@ unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned*
 const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows)
 {
   const rws_derived* h = histories->derived;
-  if (h == NULL || key == 0 || key > CANDIDATES)
+  if (h == NULL || key > RWS_DERIVED_KEYS + RWS_MAPPED_KEYS + RWS_ROW_KEYS)
     return NULL;
 
   const source* found = resolve(h, (unsigned) key);
@@ -1050,8 +1067,8 @@ static bool agrees(double prediction, double y, unsigned width)
  * rates stored next to what they are a rate of. Count, for every pair of
  * keys, the sampled rows that their sum, difference or, for doubles,
  * quotient comes close to. R gives a double for every quotient.
- * candidates() gives at most CANDIDATES keys, or 9,480 sums and
- * differences and 6,320 quotients, and most of those miss on the first
+ * candidates() gives at most CANDIDATES keys, or 3,384 sums and
+ * differences and 2,256 quotients, and most of those miss on the first
  * rows they are compared on; tools/columns.md has the time this takes. A
  * true identity holds on every row, and the corrections absorb the rows
  * it misses by rounding. Dummy variables can agree by chance, which the

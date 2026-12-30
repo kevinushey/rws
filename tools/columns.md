@@ -232,19 +232,24 @@ on load.
 
 ### Whole columns
 
-The 24 MiB hold the columns of a table only while the table is short or
-narrow. A table of 15 numeric columns, as `nycflights13::flights` has,
-is past them from about 400,000 rows, and a table of any length keeps
-only its last 16 numeric columns: a column computed from one further back
-was written without it (#771). In balanced and compact modes the writer
+The 24 MiB hold the columns of a table only while the table is short. A
+table of 15 numeric columns, as `nycflights13::flights` has, is past them
+from about 400,000 rows: a column computed from one of the first was
+written without it (#771). In balanced and compact modes the writer
 already keeps every numeric column of a table whole, for [row
 maps](row-maps.md): up to 32 of them within 256 MiB. A block names those
-after the keys of the two histories above, from 49, newest first. A whole
-column that is also one of the first 16 keys, and covers the block there,
-is named as that key, so a table within both limits is written as it
-was. The writer has the bytes only of the named columns of
-a data frame, as for row maps, so a vector outside a table is a key only
-through the first history.
+after the keys of the two histories above, from 49, newest first.
+
+The writer looks at as many vectors as it did. Where the first history
+has fewer than 16 keys within its 24 MiB, the newest whole columns that
+it no longer holds make up the 16, so the search takes the time it took
+and a table of more than 16 numeric columns is written as it was. Looking
+at all 32 saved 0.1% to 0.7% of four benchmark workspaces in balanced
+mode, and took 11% and 15% longer to write two of them. A whole column
+that one of the first keys still holds is named as that key, except by a
+block past the 64 MiB that a key keeps. The writer has the bytes only of
+the named columns of a data frame, as for row maps, so a vector outside
+a table is a key only through the first history.
 
 Nothing more is kept or copied on write: the columns are the ones the
 row maps hold, and a callback copies them once for both uses. A reader
@@ -256,10 +261,10 @@ a row map. A build from before this rejects such a file at the block
 (`invalid derived column key`): no slot of its own has a number that
 high.
 
-A table of `nycflights13::flights` resampled a day at a time, in bytes on
-main and then with whole columns as keys:
+A table of `nycflights13::flights` resampled a day at a time, in bytes
+before a block could name a whole column and after:
 
-| Rows | Balanced | | Compact | |
+| Rows | Balanced before | After | Compact before | After |
 | ---: | ---: | ---: | ---: | ---: |
 | 400,000 | 3,917,484 | 3,917,484 | 2,237,019 | 2,237,019 |
 | 500,000 | 5,191,081 | 4,908,070 | 2,784,944 | 2,784,286 |
@@ -302,9 +307,9 @@ that match nothing compare each with up to 15 earlier ones, which added
 no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
-across the histories, and looks at every key that a block can name: up
-to 16 of the first history, 32 of the second and 32 [whole
-columns](#whole-columns). A model's own vectors
+across the histories, and looks at up to 16 of the first history, with
+the [whole columns](#whole-columns) that make them up to 16, and 32 of
+the second. A model's own vectors
 come after the table it was fit to, and a search of only the newest 16
 keys can miss the table's response behind them (#456). The search
 for sums, differences and quotients compares every pair of those keys, and leaves a
