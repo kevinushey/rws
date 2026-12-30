@@ -1624,6 +1624,9 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   rws_prefix window = { room + count * sizeof(uint32_t), 0, 0 };
   uint32_t next = w->n_strings;
   for (size_t j = 0; j < count; j++) {
+    if (j % RWS_BLOCK_SIZE == 0)
+      rws_writer_poll(w);
+
     SEXP label = labels[j];
     if (label == NA_STRING)
       references[j] = RWS_REFERENCE_NA;
@@ -1647,8 +1650,11 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
     start_window(w, &window);
   text_trial kept = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   kept.window = prefix ? &window : NULL;
-  for (size_t j = 0; j < count; j++)
+  for (size_t j = 0; j < count; j++) {
+    if (j % RWS_BLOCK_SIZE == 0)
+      rws_writer_poll(w);
     trial_string(&kept, labels[j], references[j]);
+  }
   trial_flush(&kept);
 
   *kept_size = kept.size;

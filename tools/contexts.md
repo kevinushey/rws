@@ -221,11 +221,11 @@ history only. It rejects a key numbered past 24 as one that is not in
 the history, and a coded column of more than 2,097,152 rows as invalid.
 It reads a column of that many rows that is not coded, as it always has.
 
-A column of doubles or integers past 24 MiB that is coded as its
-differences from an earlier column has the file set bit 31, as a
-[selection](row-maps.md) from such a column does: a reader keeps the
-rows of a derived key past that many bytes only where a file says it
-uses them.
+A column that is coded as its differences from an earlier one of more
+than 24 MiB has the file set bit 31, as a [selection](row-maps.md) from
+such a column does: a derived key counts 24 MiB at most, and a reader
+keeps the rows past that many bytes only where a file says it uses
+them.
 
 What a file can make a reader keep is bounded as before by the vectors
 it has the reader make: the keys are those vectors, lent where they

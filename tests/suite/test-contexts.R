@@ -1113,8 +1113,9 @@ test_that("a column of more than 524,288 rows takes a key from either history", 
 
   # A shorter vector between the key and the column is a key of the first
   # history alone, so that the key is one further back there than in the
-  # second. It goes by its number in the first.
-  x <- list(key, seq_len(2048L), dependent)
+  # second. It goes by its number in the first. A sequence that R keeps
+  # as its ends would be no key.
+  x <- list(key, rev(seq_len(2048L)), dependent)
   bytes <- with_and_without_contexts(x)
   expect_true(has_contexts(bytes$with))
   expect_lt(length(bytes$with), length(bytes$without) - n / 8)
@@ -1319,9 +1320,12 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, tag = 14), invalid)
   expect_error(read_context_stream(symbols, values, tag = 15), invalid)
 
-  # rows outside 1,024 to 2^26
-  expect_error(read_context_stream(symbols, values, rows = varints(1023)), invalid)
-  expect_error(read_context_stream(symbols, values, rows = as.raw(c(0x81, 0x80, 0x80, 0x20))), invalid)
+  # rows outside 1,024 to 2^26, which stop a reader before it looks for
+  # a key that is not there
+  expect_error(read_context_stream(symbols, values, rows = varints(1023), picks = 1L), invalid)
+  expect_error(read_context_stream(symbols, values, rows = varints(1024), picks = 1L), "invalid context key")
+  expect_error(read_context_stream(symbols, values, rows = varints(2^26), picks = 1L), "invalid context key")
+  expect_error(read_context_stream(symbols, values, rows = varints(2^26 + 1), picks = 1L), invalid)
 
   # no distinct values, more than the rows, more than the numbers or
   # fewer, the last of which is a number outside the dictionary
