@@ -305,6 +305,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(pack_exceptions) \
   X(pack_skipped) \
   X(pack_lost) \
+  X(derived_lost) \
+  X(derived_waited) \
   X(shuffle_stopped) \
   X(palette_skipped) \
   X(patch_width_skipped) \
@@ -997,6 +999,8 @@ typedef struct rws_prediction {
   rws_sample_savings* sample_savings;
   size_t column_rows;
   size_t derived_rows;
+  unsigned derived_lost; /* blocks in a row whose derived plan lost; see derived_due() */
+  unsigned derived_wait; /* blocks to pass over before the next is tried */
   size_t start;
   bool lookup_tried;
   uint8_t lookup[3]; /* one-based indices, zero for unused keys */
@@ -2538,7 +2542,7 @@ size_t rws_encode_columns(
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 unsigned rws_column_stat(unsigned method);
 
-size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 const uint8_t* rws_change_key(
   const rws_writer* w,
   const uint8_t* data,
@@ -2549,7 +2553,7 @@ const uint8_t* rws_change_key(
 );
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
-size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);

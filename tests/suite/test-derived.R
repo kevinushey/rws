@@ -536,6 +536,65 @@ test_that("unrelated data and losing predictions leave the format alone", {
   }
 })
 
+test_that("a derived plan that keeps losing is tried on ever fewer blocks", {
+  scope_compression_test()
+  set.seed(175)
+  Sys.setenv(RWS_DERIVED = 1)
+  rows <- 65536L
+  # Each block of the second vector is the quotient of the first by 100 on
+  # every row, which wins; on the 64 rows the writer samples alone, whose
+  # plan loses; or on none, for which there is no plan.
+  tried <- function(blocks) {
+    n <- rows * length(blocks)
+    key <- sample(-50000:50000, n, TRUE)
+    y <- sample.int(.Machine$integer.max, n, TRUE)
+    kind <- rep(blocks, each = rows)
+    quotient <- kind == "win" | (kind == "lose" & seq_len(n) %% 1024L == 1L)
+    y[quotient] <- key[quotient] %/% 100L
+    x <- list(key, y)
+
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    won <- NULL
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_identical(rws_unserialize(bytes), x)
+      at <- derived_headers(bytes)
+      expect_identical(bytes[at], as.raw(rep(5, length(at))))
+      starts <- vapply(at, function(i) readBin(bytes[i + 4:7], "integer", 1L), 0L)
+      expect_true(is.null(won) || identical(starts %/% rows, won))
+      won <- starts %/% rows
+    }
+    expect_identical(stats[["derived"]], as.numeric(length(won)))
+    list(lost = stats[["derived_lost"]], waited = stats[["derived_waited"]], won = won)
+  }
+
+  # Three losses, then 1, 2 and 4 blocks passed over between tries. The
+  # win at the thirteenth block ends it; the four before it were not tried.
+  expect_identical(
+    tried(rep(c("lose", "win"), c(8, 16))),
+    list(lost = 5, waited = 7, won = 12:23)
+  )
+
+  # A block with no plan neither counts nor starts the count over.
+  expect_identical(
+    tried(c("lose", "lose", "none", "lose", "lose", "lose")),
+    list(lost = 4, waited = 1, won = integer())
+  )
+
+  # A win does start it over, so the last block here is the first passed over.
+  expect_identical(
+    tried(c("lose", "lose", "win", "lose", "lose", "lose", "win")),
+    list(lost = 5, waited = 1, won = 2L)
+  )
+
+  # No more than 16 blocks are passed over: blocks 0, 1, 2, 4, 7, 12, 21,
+  # 38 and 55 are tried.
+  expect_identical(
+    tried(rep("lose", 56)),
+    list(lost = 9, waited = 47, won = integer())
+  )
+})
+
 test_that("derived blocks have independent decoding examples and check their headers", {
   header <- file_header(rws_serialize(1L, TRUE))
   header <- set_features(header, "derived")
