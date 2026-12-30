@@ -1103,6 +1103,36 @@ test_that("a table of more than 2,097,152 rows is coded from the columns before"
   expect_false(has_contexts(rws_serialize(x, "balanced")))
 })
 
+test_that("a column of more than 524,288 rows takes a key from either history", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  n <- 524289L
+  table <- fixture_distant_context(n, 3L)
+  key <- table$a
+  dependent <- table[-1L]
+
+  # A shorter vector between the key and the column is a key of the first
+  # history alone, so that the key is one further back there than in the
+  # second. It goes by its number in the first.
+  x <- list(key, seq_len(2048L), dependent)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_lt(length(bytes$with), length(bytes$without) - n / 8)
+  expect_identical(rws_unserialize(bytes$with), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 0))
+
+  # 23 vectors of more than 2,097,152 rows are keys of the second history
+  # alone, and with the column before push the key out of it. The first
+  # still has the key, two back.
+  long <- lapply(1:23, function(k) rep(k, 2097153L))
+  x <- c(list(key), long, list(dependent))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_contexts(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 0))
+  expect_identical(coded_keys(x[-2L]), c(columns = 1, long = 0))
+})
+
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
   # The first number is followed by 40 others in turn, then by one of
   # them, early or late, a thousand times.

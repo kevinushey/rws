@@ -303,12 +303,6 @@ static unsigned histories_of(size_t rows)
   return (rows <= RWS_CONTEXT_MAX_ROWS ? 1u << SHORT : 0) | (rows > RWS_CONTEXT_FULL_ROWS ? 1u << LONG : 0);
 }
 
-/* The history whose keys a writer codes a column of 'rows' with. */
-static unsigned history_for(size_t rows)
-{
-  return rows > RWS_CONTEXT_FULL_ROWS ? LONG : SHORT;
-}
-
 /* A key of a history by its number there, from one for the newest, or
    NULL if it has fewer. */
 static context_key* key_at(const rws_contexts* h, unsigned history, unsigned number)
@@ -1349,7 +1343,7 @@ static void take_sample(rws_contexts* h, sample* s, size_t n, size_t m, size_t d
 
   for (unsigned j = 0; j < n_keys; j++) {
     /* a key that no column is coded with never has its ids made */
-    const context_key* key = key_at(h, history_for(n), keys[j]);
+    const context_key* key = &h->keys[keys[j] - 1];
     const uint32_t* ids = key->ids;
     uint32_t* out = symbols + (1 + (size_t) j) * m;
     if (ids != NULL) {
@@ -1453,16 +1447,16 @@ static uint32_t pair_width(uint64_t as, uint64_t bs)
   return as * bs <= TALLY_SLOTS ? (uint32_t) bs : 0;
 }
 
-/* Number the ids of key 'pick' in the sample, or of the row before for
-   zero. 'ids' are the key's. */
-static const uint32_t* number_parts(struct tally* t, unsigned pick, const uint32_t* ids, const uint32_t* symbols,
+/* Number the ids of key 'slot' of the sample, counting from one, or of
+   the row before for zero. 'ids' are the key's. */
+static const uint32_t* number_parts(struct tally* t, unsigned slot, const uint32_t* ids, const uint32_t* symbols,
                                     size_t m, uint32_t alphabet)
 {
-  uint32_t* parts = t->parts[pick];
-  if (t->n_parts[pick] != 0)
+  uint32_t* parts = t->parts[slot];
+  if (t->n_parts[slot] != 0)
     return parts;
 
-  if (pick == 0) {
+  if (slot == 0) {
     parts[0] = 0;
     for (size_t i = 1; i < m; i++)
       parts[i] = symbols[i - 1] + 1;
@@ -1474,7 +1468,7 @@ static const uint32_t* number_parts(struct tally* t, unsigned pick, const uint32
   uint32_t next = 0;
   for (size_t i = 0; i < m; i++)
     parts[i] = pair_number(&t->contexts, 0, ids[i], 0, &next);
-  t->n_parts[pick] = next;
+  t->n_parts[slot] = next;
   return parts;
 }
 
@@ -1649,10 +1643,14 @@ static double sample_bits(rws_contexts* h, const sample* s, const plan* p, int p
   unsigned key = 0;
   while (pick != 0 && key < n_keys && keys[key] != (unsigned) pick)
     key++;
-  const uint32_t* ids = pick != 0 ? symbols + (1 + (size_t) key) * s->m : NULL;
-  const uint32_t* parts = number_parts(t, (unsigned) pick, ids, symbols, s->m, s->alphabet);
+
+  /* A key is numbered among those of the sample: 'pick' counts the keys
+     of both histories, more than the tally has room for. */
+  unsigned slot = pick != 0 ? key + 1 : 0;
+  const uint32_t* ids = pick != 0 ? symbols + (size_t) slot * s->m : NULL;
+  const uint32_t* parts = number_parts(t, slot, ids, symbols, s->m, s->alphabet);
   at[p->levels] = &t->levels[t->trial];
-  return tally_bits(t, symbols, s->m, s->alphabet, at, p->levels + 1, parts, t->n_parts[pick], model, limit);
+  return tally_bits(t, symbols, s->m, s->alphabet, at, p->levels + 1, parts, t->n_parts[slot], model, limit);
 }
 
 /* Keep the level that was just tried as the best of its trials. */
@@ -1730,14 +1728,12 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
      only the first n_keys are read. */
   unsigned keys[RWS_CONTEXT_KEYS] = { 0 };
   unsigned n_keys = 0;
-  unsigned number = 0;
-  for (unsigned j = 0; j < h->kept; j++) {
-    if (!(h->keys[j].histories & 1u << history_for(n)))
-      continue;
 
-    number++;
+  /* The keys of 'n' rows in one history are all the newer ones of those
+     in the other, so the two never have more of them than one holds. */
+  for (unsigned j = 0; j < h->kept && n_keys < RWS_CONTEXT_KEYS; j++) {
     if (h->keys[j].rows == n)
-      keys[n_keys++] = number;
+      keys[n_keys++] = j + 1;
   }
 
   const sample* s = &h->sample;
@@ -1805,23 +1801,20 @@ static size_t varint_size(uint64_t value)
 }
 
 /* A level of 'p' as a file names it. A key that the short history has
-   too goes by its number there, as it did before there was another, so
-   that a reader from then takes the column. A key of the long history
-   alone is numbered after those the short one can have. */
+   goes by its number there, as it did before there was another, so that
+   a reader from then takes the column. A key of the long history alone
+   is numbered after those the short one can have. */
 static unsigned written_pick(const rws_contexts* h, const plan* p, unsigned level)
 {
   unsigned pick = p->picks[level];
-  if (pick == 0 || history_for(p->rows) == SHORT)
-    return pick;
+  if (pick == 0)
+    return 0;
 
-  const context_key* key = key_at(h, LONG, pick);
-  if (!(key->histories & 1u << SHORT))
-    return pick + RWS_CONTEXT_KEYS;
-
-  unsigned number = 1;
-  for (const context_key* newer = h->keys; newer != key; newer++)
-    number += (newer->histories >> SHORT) & 1;
-  return number;
+  unsigned history = h->keys[pick - 1].histories & 1u << SHORT ? SHORT : LONG;
+  unsigned number = 0;
+  for (unsigned j = 0; j < pick; j++)
+    number += (h->keys[j].histories >> history) & 1;
+  return history == SHORT ? number : number + RWS_CONTEXT_KEYS;
 }
 
 static size_t header_size(const rws_contexts* h, const plan* p)
@@ -1877,7 +1870,7 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   rws_contexts* h = w->histories.contexts;
   coding k = coding_of(p, p->model);
   for (unsigned j = 0; j < p->levels; j++)
-    k.ids[j] = p->picks[j] ? key_ids(&w->histories, key_at(h, history_for(n), p->picks[j])) : NULL;
+    k.ids[j] = p->picks[j] ? key_ids(&w->histories, &h->keys[p->picks[j] - 1]) : NULL;
   encode(w, h, &k, h->symbols, n);
   p->coded = h->out_size;
 

@@ -206,18 +206,20 @@ with the oldest leaving first. That is the budget of
 of 524,289 to 2,097,152 elements is a key of both histories, and is kept
 once.
 
-A column of more than 524,288 rows is coded with the keys of the second
-history, which has every key of that length that the first has. The
-file names a key that the first history has too by its number there, and
-a key of the second alone by its number there plus 24. The first
-history, and so every number up to 24, is what it was before there was a
-second, for a reader as for a writer: an earlier file reads as it did,
-and a table of at most 524,288 rows is written as it was. A reader from
-before takes a longer table as well while its columns name keys of the
-first history only. It rejects a key numbered past 24 as one that is not
-in the history, and a coded column of more than 2,097,152 rows as
-invalid, which is also what it makes of a file that has such a column
-and none coded.
+A column is coded with the keys of its length in either history. Each
+drops its oldest keys by its own count and budget, so that one can still
+have a key that the other has lost: the first loses a key of 524,289
+rows to 23 more of them, which the second keeps, and the second loses it
+to 24 vectors of more than 2,097,152 rows, which the first never has.
+The file names a key that the first history has by its number there, and a
+key of the second alone by its number there plus 24. The first history,
+and so every number up to 24, is what it was before there was a second,
+for a reader as for a writer: an earlier file reads as it did, and a
+table of at most 524,288 rows is written as it was. A reader from before
+takes a longer table as well while its columns name keys of the first
+history only. It rejects a key numbered past 24 as one that is not in
+the history, and a coded column of more than 2,097,152 rows as invalid.
+It reads a column of that many rows that is not coded, as it always has.
 
 What a file can make a reader keep is bounded as before by the vectors
 it has the reader make: the keys are those vectors, lent where they
