@@ -136,24 +136,27 @@ needs exceptions, the writer drops the arithmetic trial.
 
 ## Passing over blocks
 
-A derived plan is chosen on 64 sampled rows. Trying it means applying it to
-every row of the block and compressing what is left, which takes far longer
-than choosing it. A plan that fits the sample can still lose. In a table
-of taxi trips the surcharges, which hold one amount on most rows and pack
-into very little as they are, had a plan on most blocks that won on few.
-The next block of such a column has mostly the same plan, and loses as
-well.
+A derived plan is chosen on 64 sampled rows, and a linear fit on 512.
+Trying either means applying it to every row of the block and compressing
+what is left, which takes far longer than choosing it. A plan that fits the
+sample can still lose. In a table of taxi trips the surcharges, which hold
+one amount on most rows and pack into very little as they are, had a
+derived plan on most blocks that won on few. The next block of such a
+column has mostly the same plan, and loses as well.
 
 So after three blocks in a row whose plan lost, the writer passes over the
 next block, then 2, 4, 8 and 16 blocks between the blocks it tries. A plan
 that wins ends it. A block that no plan is found for costs little: it
-neither counts as a loss nor ends a run of them. The count is kept for each
-vector, in balanced and compact mode alike, and covers the fits, quotients
-and remainders and the sums, differences and quotients of two columns.
-Scattered changes, logarithms and recycled tables are tried on every block
-as before.
-The diagnostics count the blocks whose plan lost as `derived_lost` and
-those passed over as `derived_waited`.
+neither counts as a loss nor ends a run of them. The counts are kept for
+each vector, in balanced and compact mode alike. There are two. One is of
+the linear fits and the mixed-radix trials, which are one trial of a block.
+The other is of the derived plans: the fits, quotients and remainders and
+the sums, differences and quotients of two columns. Scattered changes,
+logarithms and recycled tables are tried on every block as before.
+The diagnostics count the blocks that lost as `column_lost` and
+`derived_lost`, and those passed over as `column_waited` and
+`derived_waited`. [Numeric prediction](prediction.md#passing-over-blocks)
+keeps a third count in the same way.
 
 A column whose plan starts to win inside a run that is passed over is
 written without it until the next block that is tried, at most 16 blocks

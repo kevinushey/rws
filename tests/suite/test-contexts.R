@@ -966,6 +966,276 @@ test_that("a reader keeps the newest 24 vectors as keys", {
   expect_error(read_context_stream(symbols, values, picks = 25L, before = before), "invalid context key")
 })
 
+# Numbers below five that follow no simple pattern, and a key that parts
+# their rows as the row before does: the number before each row, one up,
+# and nothing before the first.
+long_numbers <- function(n) {
+  k <- seq_len(n) %% 1009L
+  (k * k) %% 5L
+}
+
+key_of_row_before <- function(symbols) {
+  c(0L, symbols[-length(symbols)] + 1L)
+}
+
+test_that("a reader keeps vectors of more than 524,288 rows as keys of a second history", {
+  skip_if(under_valgrind(), "too slow")
+  n <- 524289L
+  labels <- long_numbers(n)
+  symbols <- match(labels, unique(labels)) - 1L
+  values <- unique(labels)
+  expected <- values[symbols + 1L]
+  key <- key_of_row_before(symbols)
+  coded <- context_bytes(symbols, length(values))
+  read <- function(pick, before) {
+    read_context_stream(symbols, values, picks = pick, coded = coded, before = lapply(before, plain_item))
+  }
+
+  # Alone, the key is the newest of both histories: 1 in the first, and
+  # 25 as the first of the second.
+  for (pick in c(1L, 25L))
+    expect_identical(read(pick, list(key)), list(key, expected))
+  for (pick in c(2L, 26L, 49L))
+    expect_error(read(pick, list(key)), "invalid context key")
+
+  # 24 shorter vectors after it push it out of the first history. None
+  # of them is a key of the second.
+  short <- lapply(1:24, function(k) seq_len(1500L) + 1500L * k)
+  expect_identical(read(25L, c(list(key), short)), c(list(key), short, list(expected)))
+
+  # The two histories then have more keys than one has room for, each a
+  # vector that the reader holds and none a copy: the key and the column
+  # in the second, and the column and 23 of the others in the first.
+  bytes <- context_stream(symbols, values, picks = 25L, coded = coded, before = lapply(c(list(key), short), plain_item))
+  expect_identical(read_holds(bytes), 25)
+  expect_identical(read_copies(bytes), 0)
+  for (pick in c(1L, 24L, 26L))
+    expect_error(read(pick, c(list(key), short)), "invalid context key")
+
+  # A vector of as many rows after it, and one of 524,288, which is a key
+  # of the first history alone: the key is the third there and the second
+  # of the second. The vector of as many rows is not what the column was
+  # coded with.
+  others <- list(seq_len(n), seq_len(n - 1L))
+  for (pick in c(3L, 26L))
+    expect_identical(read(pick, c(list(key), others)), c(list(key), others, list(expected)))
+  for (pick in c(2L, 25L))
+    expect_error(read(pick, c(list(key), others)), "invalid coded column")
+  for (pick in c(1L, 27L))
+    expect_error(read(pick, c(list(key), others)), "invalid context key")
+})
+
+test_that("a vector of more than 2,097,152 rows is a key of the second history alone", {
+  skip_if(under_valgrind(), "too slow")
+  n <- 2097153L
+  labels <- long_numbers(n)
+  symbols <- match(labels, unique(labels)) - 1L
+  values <- unique(labels)
+  expected <- values[symbols + 1L]
+  key <- key_of_row_before(symbols)
+  coded <- context_bytes(symbols, length(values))
+  before <- list(plain_item(key))
+  expect_identical(read_context_stream(symbols, values, picks = 25L, coded = coded, before = before), list(key, expected))
+  expect_error(read_context_stream(symbols, values, picks = 1L, coded = coded, before = before), "invalid context key")
+
+  # A file from before the second history has such a vector between a
+  # key and the column coded with it. It takes no number in the first
+  # history, so the key is still the newest there.
+  short <- long_numbers(1500L)
+  symbols <- match(short, unique(short)) - 1L
+  values <- unique(short)
+  before <- list(plain_item(key_of_row_before(symbols)), plain_item(seq_len(n)))
+  out <- read_context_stream(symbols, values, picks = 1L, before = before)
+  expect_identical(out[[3L]], values[symbols + 1L])
+  expect_error(read_context_stream(symbols, values, picks = 2L, before = before), "invalid context key")
+})
+
+# A table of 'columns' columns: a column of 64 values, columns that have
+# nothing to do with it, and one that is mostly what the first gives.
+fixture_distant_context <- function(n, columns) {
+  set.seed(769)
+  a <- sample.int(64L, n, replace = TRUE)
+  y <- ifelse(sample.int(10L, n, replace = TRUE) == 1L, sample.int(8L, n, replace = TRUE), a %% 8L)
+  between <- lapply(seq_len(columns - 2L), function(k) sample.int(64L, n, replace = TRUE))
+  x <- c(list(a = a), between, list(y = y))
+  names(x) <- c("a", paste0("x", seq_len(columns - 2L)), "y")
+  as.data.frame(x)
+}
+
+# How many columns are coded, and how many of their keys are named by a
+# number of the second history.
+coded_keys <- function(x) {
+  Sys.setenv(RWS_CONTEXTS = 1)
+  on.exit(Sys.unsetenv("RWS_CONTEXTS"))
+  diagnostics <- .Call(rws:::r_rws_diagnostics, x)
+  c(columns = diagnostics[["contexts"]], long = diagnostics[["context_long_keys"]])
+}
+
+test_that("a table of more than 524,288 rows keeps 24 of its columns as keys", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The first history has room for 23 keys of this length, so that the
+  # first column would be gone when the last, which follows from it, is
+  # written. The last takes 3 bits a row by itself, and under one from
+  # the first, which only the second history has by then.
+  n <- 524289L
+  x <- fixture_distant_context(n, 25L)
+  bytes <- rws_serialize(x, "compact")
+  expect_lt(length(bytes) - length(rws_serialize(x[-25L], "compact")), n / 8)
+  expect_gt(length(rws_serialize(x[c(1L, 25L)], "compact")) - length(rws_serialize(x[1L], "compact")), n / 16)
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+
+  # A key that the first history still has goes by its number there, as
+  # in a file from before the second: a reader from then takes it.
+  expect_identical(coded_keys(x[c(1L, 25L)]), c(columns = 1, long = 0))
+  expect_identical(coded_keys(x[c(1:23, 25L)]), c(columns = 1, long = 0))
+})
+
+test_that("a table of more than 2,097,152 rows is coded from the columns before", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  n <- 2097153L
+  x <- fixture_distant_context(n, 3L)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_false(has_contexts(bytes$without))
+  # Without contexts a lookup of the first column predicts the last, whose
+  # key keeps all its rows (#770), for nearly two bits a row.
+  expect_lt(length(bytes$with) - length(rws_serialize(x[-3L], "compact")), n / 8)
+  expect_gt(length(bytes$without) - length(rws_serialize(x[-3L], "compact")), n / 5)
+  expect_identical(rws_unserialize(bytes$with), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+
+  # balanced mode codes no column
+  expect_false(has_contexts(rws_serialize(x, "balanced")))
+
+  # The indices of a dictionary are a key of that length as well.
+  x <- data.frame(s = sprintf("label %02d", x$a), y = x$y, stringsAsFactors = FALSE)
+  bytes <- with_and_without_contexts(x)
+  expect_lt(length(bytes$with), length(bytes$without) - n / 8)
+  expect_identical(rws_unserialize(bytes$with), x)
+  expect_gt(coded_keys(x)[["long"]], 0)
+})
+
+test_that("a column of more than 524,288 rows takes a key from either history", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  n <- 524289L
+  table <- fixture_distant_context(n, 3L)
+  key <- table$a
+  dependent <- table[-1L]
+
+  # A shorter vector between the key and the column is a key of the first
+  # history alone, so that the key is one further back there than in the
+  # second. It goes by its number in the first. A sequence that R keeps
+  # as its ends would be no key.
+  x <- list(key, rev(seq_len(2048L)), dependent)
+  bytes <- with_and_without_contexts(x)
+  expect_true(has_contexts(bytes$with))
+  expect_lt(length(bytes$with), length(bytes$without) - n / 8)
+  expect_identical(rws_unserialize(bytes$with), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 0))
+
+  # 23 vectors of more than 2,097,152 rows are keys of the second history
+  # alone, and with the column before push the key out of it. The first
+  # still has the key, two back.
+  long <- lapply(1:23, function(k) rep(k, 2097153L))
+  x <- c(list(key), long, list(dependent))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_contexts(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+  expect_identical(coded_keys(x), c(columns = 1, long = 0))
+  expect_identical(coded_keys(x[-2L]), c(columns = 1, long = 0))
+})
+
+test_that("the second history keeps 24 keys, whatever the first has", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The key is too long for the first history. The vectors between are
+  # keys of both, and with the column before the one that follows from
+  # the key they are the 23 after it, and then the 24.
+  n <- 2097153L
+  table <- fixture_distant_context(n, 3L)
+  between <- function(count) lapply(seq_len(count), function(k) rep(k, 524289L))
+  x <- c(list(table$a), between(22L), list(table[-1L]))
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+
+  x <- c(list(table$a), between(23L), list(table[-1L]))
+  expect_identical(coded_keys(x), c(columns = 0, long = 0))
+})
+
+test_that("the second history keeps a key while the keys after it fit in 256 MiB", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The key and the column before the one that follows from it take
+  # 8,388,612 bytes each, and the four vectors between them the rest of
+  # 268,435,456, to the byte. One more row pushes the key out, and it is
+  # too long for the first history to have.
+  n <- 2097153L
+  table <- fixture_distant_context(n, 3L)
+  long <- lapply(1:3, function(k) rep(k, 16777216L))
+  x <- c(list(table$a), long, list(rep(4L, 12582910L)), list(table[-1L]))
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_contexts(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+
+  x[[5L]] <- rep(4L, 12582911L)
+  expect_identical(coded_keys(x), c(columns = 0, long = 0))
+})
+
+test_that("differences from a key of more than 24 MiB have a reader keep all of it", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # A column of doubles counts 24 MiB as a derived key, however long it
+  # is, and a reader keeps no more of it than a file says it uses.
+  fixture <- function(n) {
+    set.seed(769)
+    a <- cumsum(sample(c(1, 2, 5), n, replace = TRUE))
+    data.frame(a = a, b = a + sample(0:3, n, replace = TRUE))
+  }
+  x <- fixture(3145729L)
+  expect_identical(coded_transforms(x)[["differences"]], 1)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "long_keys"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  x <- fixture(3145728L)
+  expect_identical(coded_transforms(x)[["differences"]], 1)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "long_keys"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a longer column's coded dictionary has no more labels than the longest could before", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # A quarter of 2,097,152 rows. The writer keeps its table of a column's
+  # labels for the next column, and tries them all as text.
+  set.seed(769)
+  words <- unique(do.call(paste0, replicate(8L, sample(letters, 600000L, replace = TRUE), simplify = FALSE)))
+  fixture <- function(count, n) {
+    labels <- words[c(seq_len(count), sample.int(count, n - count, replace = TRUE))]
+    data.frame(a = sample.int(64L, n, replace = TRUE), s = labels, stringsAsFactors = FALSE)
+  }
+  x <- fixture(524288L, 2097153L)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "large_contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  x <- fixture(524289L, 2097156L)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "large_contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
   # The first number is followed by 40 others in turn, then by one of
   # them, early or late, a thousand times.
@@ -1128,9 +1398,12 @@ test_that("a reader rejects a coded vector that its stream cannot have", {
   expect_error(read_context_stream(symbols, values, tag = 14), invalid)
   expect_error(read_context_stream(symbols, values, tag = 15), invalid)
 
-  # rows outside 1,024 to 2^21
-  expect_error(read_context_stream(symbols, values, rows = varints(1023)), invalid)
-  expect_error(read_context_stream(symbols, values, rows = as.raw(c(0x81, 0x80, 0x80, 0x01))), invalid)
+  # rows outside 1,024 to 2^26, which stop a reader before it looks for
+  # a key that is not there
+  expect_error(read_context_stream(symbols, values, rows = varints(1023), picks = 1L), invalid)
+  expect_error(read_context_stream(symbols, values, rows = varints(1024), picks = 1L), "invalid context key")
+  expect_error(read_context_stream(symbols, values, rows = varints(2^26), picks = 1L), "invalid context key")
+  expect_error(read_context_stream(symbols, values, rows = varints(2^26 + 1), picks = 1L), invalid)
 
   # no distinct values, more than the rows, more than the numbers or
   # fewer, the last of which is a number outside the dictionary

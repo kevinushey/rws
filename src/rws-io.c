@@ -815,8 +815,9 @@ void rws_writer_before_callback(rws_writer* w)
     rws_snapshot_payloads(&w->histories);
     rws_snapshot_keys(&w->histories);
     rws_snapshot_columns(&w->histories);
-    rws_snapshot_derived(&w->histories);
+    /* all of a vector before the keys that may keep only a prefix of it */
     rws_snapshot_contexts(&w->histories);
+    rws_snapshot_derived(&w->histories);
     rws_copies_made(&w->histories);
   }
   rws_snapshot_repeats(w);

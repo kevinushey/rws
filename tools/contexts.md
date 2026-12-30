@@ -146,7 +146,8 @@ its length, then
 - the rows, the number of distinct values, a model byte and the number
   of contexts, as varints but for the two bytes;
 - each context's key: 0 for the row before, or 1 for the newest key in
-  the history below, 2 for the one before it, and so on;
+  the history below, 2 for the one before it, and so on to 24; from 25
+  on, the keys of the [second history](#longer-tables) the same way;
 - the size of the coded bytes;
 - the distinct values, in order of first use, as a payload of the
   vector's kind;
@@ -166,9 +167,9 @@ ordinary one (#485). A file that has one sets bit 44 as well.
 
 The reader rejects a stream without bit 43; bit 44 without bit 43 or
 without dictionaries; a layout on a vector of another kind; rows outside
-1,024 to 2,097,152; no distinct values or more than rows; a dictionary of
+1,024 to 67,108,864; no distinct values or more than rows; a dictionary of
 more than 4,096 labels without bit 44; a model byte with another bit set
-or a weight of 8; more than three contexts; a key that is not in the
+or a weight of 8; more than three contexts; a key that is not in its
 history or has another number of rows; fewer than 8 coded bytes, or
 fewer than the rows need; a model that makes more than 256 contexts for
 each coded byte; coded bytes that the decoder ends before or after, or
@@ -194,10 +195,60 @@ history as well, and dictionary indices enter in the pieces that a
 reader has them in. A character column written through a
 [row map](row-maps.md#character-columns) has no indices, so it does not.
 
+### Longer tables
+
+24 keys fit in 48 MiB only while they have at most 524,288 rows, and a
+table of more than 2,097,152 had neither keys nor coded columns (#769).
+So the vectors of more than 524,288 elements, up to 67,108,864, are also
+the keys of a second history: the newest 24 of them, within 256 MiB,
+with the oldest leaving first. That is the budget of
+[row maps](row-maps.md), and one key of the most rows fills it. A vector
+of 524,289 to 2,097,152 elements is a key of both histories, and is kept
+once.
+
+A column is coded with the keys of its length in either history. Each
+drops its oldest keys by its own count and budget, so that one can still
+have a key that the other has lost: the first loses a key of 524,289
+rows to 23 more of them, which the second keeps, and the second loses it
+to 24 vectors of more than 2,097,152 rows, which the first never has.
+The file names a key that the first history has by its number there, and a
+key of the second alone by its number there plus 24. The first history,
+and so every number up to 24, is what it was before there was a second,
+for a reader as for a writer: an earlier file reads as it did, and a
+table of at most 524,288 rows is written as it was. A reader from before
+takes a longer table as well while its columns name keys of the first
+history only. It rejects a key numbered past 24 as one that is not in
+the history, and a coded column of more than 2,097,152 rows as invalid.
+It reads a column of that many rows that is not coded, as it always has.
+
+A column that is coded as its differences from an earlier one of more
+than 24 MiB has the file set bit 31, as a [selection](row-maps.md) from
+such a column does: a derived key counts 24 MiB at most, and a reader
+keeps the rows past that many bytes only where a file says it uses
+them.
+
+A character column of more than 2,097,152 rows has a coded dictionary of
+[more labels](#more-labels) only up to the 524,288 that one of that many
+rows can have. The writer tries all of a dictionary's labels as text and
+keeps its table of them for the next column, and neither grows with the
+longer columns.
+
+What a file can make a reader keep is bounded as before by the vectors
+it has the reader make: the keys are those vectors, lent where they
+are logical or integer, and four bytes a row for a double or a string,
+whose own vector takes eight. The coded column's numbers take four
+bytes a row, and no column has more than 16,384 rows for each of its
+coded bytes. A writer gives back what coding a column took after each
+table, down to 1 MiB an array. A reader keeps the numbers of the longest
+column it has decoded, and its coded bytes and distinct values, for the
+next column until the load ends: 16 MiB of numbers after a table of
+3,000,000 rows and 256 MiB after one of 67,108,864, as the arrays grow
+by doubling, where 8 MiB was the most.
+
 ## What the writer tries
 
 The trial runs on a column of a data frame of at least two columns, with
-1,024 to 2,097,152 rows and at least two distinct values. It comes before
+1,024 to 67,108,864 rows and at least two distinct values. It comes before
 those of the one-column dictionary and of missing masks. An integer or
 double matrix of at least two rows and two columns has layouts of its own
 and skips it. A logical, integer or double column can have no more distinct
@@ -205,7 +256,7 @@ values than a quarter of its rows, or three quarters from 16,384 rows on;
 see [Many distinct values](#many-distinct-values). A character column takes the trial when
 it takes a local dictionary, which holds up to 4,096 labels and at most one
 for every two elements, and when it has more labels but no more than a
-quarter of its rows; see [More labels](#more-labels).
+quarter of its rows, or than 524,288; see [More labels](#more-labels).
 
 1. It takes a sample of 16,384 rows in eight runs spread over the
    column, so that the row before is usually the one before. A numeric
@@ -565,6 +616,79 @@ smallest:
   slower save, the gate keeps 400 KB of the 429 KB they gain (93%) and
   saves in 13.5 s instead of 14.7 (main: 12.8 s). Trying in full what
   the sample puts at up to 1.25 times the values kept 416 KB in 13.8 s.
+
+### Tables of more than 524,288 rows
+
+Main at 16b66685 against the [second history](#longer-tables), in
+compact mode, on two tables drawn out to 3,000,000 rows and on their
+first rows: the 19 columns of `nycflights13::flights`, a day at a time,
+and the 8 of Synthea's `observations`, a patient at a time. Every round
+trip is identical, and the balanced files are the same bytes. Times are
+in seconds, from one run of `rws_serialize()` and `rws_unserialize()`.
+
+| Table | Rows | Before | After | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| flights | 600,000 | 2,872,086 | 2,872,086 | 0.49 → 0.51 | 0.16 → 0.17 |
+| | 1,100,000 | 7,169,580 | 6,610,614 (−7.8%) | 0.78 → 0.79 | 0.30 → 0.31 |
+| | 2,000,000 | 11,979,548 | 10,976,009 (−8.4%) | 1.38 → 1.38 | 0.58 → 0.54 |
+| | 2,200,000 | 25,171,041 | 11,594,479 (−53.9%) | 0.91 → 1.54 | 0.07 → 0.68 |
+| | 3,000,000 | 34,957,075 | 16,649,647 (−52.4%) | 1.21 → 1.94 | 0.10 → 0.80 |
+| observations | 600,000 | 1,369,183 | 1,369,183 | 0.31 → 0.30 | 0.12 → 0.12 |
+| | 1,100,000 | 2,353,029 | 2,353,029 | 0.58 → 0.58 | 0.21 → 0.21 |
+| | 2,000,000 | 4,165,171 | 4,165,171 | 0.99 → 0.98 | 0.35 → 0.35 |
+| | 2,200,000 | 6,080,163 | 3,926,813 (−35.4%) | 0.32 → 1.13 | 0.12 → 0.44 |
+| | 3,000,000 | 8,375,592 | 5,522,020 (−34.1%) | 0.44 → 1.42 | 0.18 → 0.61 |
+
+The tables as they come, of 336,776 and 299,697 rows, take 1,513,718 and
+698,094 bytes, and 3,081,869 and 1,011,571 with `RWS_CONTEXTS=0`: 50.9%
+and 31.0% less, which the long ones now keep. Between 524,288 and
+2,097,152 rows the wide table gains, since its 19 columns no longer push
+each other out of 48 MiB, and the narrow one is written as before. The
+29 workspaces of `tools/workspaces.R` are the same bytes in both modes.
+
+The columns of a table of more than 2,097,152 rows are still written in
+their own order. A [move](#choosing-a-column-order) there can count on
+differences from a column that the derived history has room for only in
+a shorter table: with moves, flights took 11,953,355 bytes at 2,200,000
+rows (3.1% more) and 16,526,100 at 3,000,000 (0.7% less).
+
+The peaks of a save and of a load, each in a process of its own that
+holds the table, in MiB of resident memory:
+
+| Table | Rows | Save | Load |
+| --- | ---: | --- | --- |
+| flights | 1,100,000 | 251 → 253 | 235 → 236 |
+| | 2,200,000 | 342 → 444 | 335 → 384 |
+| | 3,000,000 | 433 → 556 | 426 → 495 |
+| observations | 1,100,000 | 296 → 296 | 249 → 248 |
+| | 2,200,000 | 258 → 489 | 236 → 432 |
+| | 3,000,000 | 317 → 561 | 291 → 491 |
+
+That is what coding a column takes at any length: at 1,100,000 rows,
+where both builds code, the balanced saves peak at 200 and 152 MiB. Most
+of it is the model and the column's numbers, not the keys, which are the
+vectors themselves wherever they are logical or integer. With a second
+history of 96 MiB the same saves and loads peak within 10 MiB of these,
+and flights takes 11,788,084 bytes at 2,200,000 rows and 17,366,841 at
+3,000,000 (1.7% and 4.3% more); with 144 MiB, 11,594,479 and 16,724,094
+(the same, and 0.4% more). Observations takes the same from 96 MiB.
+
+The keys cost most where each is a copy. A table of 26 string columns
+of 3,000,000 rows, each mostly a function of one value in 40, takes
+50,867,746 bytes on main and 16,130,688 here. Its save peaks at 990 →
+1,046 MiB and its load at 1,329 → 1,542, or 1,002 and 1,385 with 96 MiB,
+for 16,132,356 bytes. It loads in 2.9 s instead of 0.5.
+
+A table of 67,108,864 rows, the most a coded column has, with five
+columns of which three follow from the first: 227,569,844 → 207,001,112
+bytes, saved in 12.7 s instead of 5.8 and loaded in 3.0 s instead of
+0.5, with a peak of 7.5 GB instead of 6.8 for the two in one process. The
+passes that do more for a row than step through it look for an interrupt
+every 1,048,576 rows or every block: the coder, the numbering of values
+and of a dictionary's indices, the trials of strings as text, and a
+reader's gathering of the values. Its filling in of a dictionary's
+strings looks every 4,194,304 rows, as an ordinary dictionary's does. A
+scan, a copy or a running sum of a column does not, at any length.
 
 ## How fast a column decodes
 

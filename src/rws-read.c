@@ -1279,8 +1279,18 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
 
   rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   const SEXP* strings = STRING_PTR_RO(labels);
-  for (size_t i = 0; i < n; i++)
-    SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
+
+  /* A look as often as read_dictionary() has one, whose indices come a
+     piece at a time: these were all counted above. */
+  const size_t piece = RWS_INTERRUPT_BYTES / sizeof(uint32_t);
+  for (size_t start = 0; start < n; start += piece) {
+    if (start != 0)
+      R_CheckUserInterrupt();
+
+    size_t end = n - start > piece ? start + piece : n;
+    for (size_t i = start; i < end; i++)
+      SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
+  }
   UNPROTECT(1);
 }
 
@@ -3189,10 +3199,11 @@ static void before_handover(rws_reader* r)
 
   rws_share_copies(&r->histories);
   rws_snapshot_payloads(&r->histories);
+  /* all of a vector before the keys that may keep only a prefix of it */
+  rws_snapshot_contexts(&r->histories);
   rws_snapshot_derived(&r->histories);
   rws_snapshot_keys(&r->histories);
   rws_snapshot_columns(&r->histories);
-  rws_snapshot_contexts(&r->histories);
   rws_copies_made(&r->histories);
   r->histories.lenders = NULL;
 }

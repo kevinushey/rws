@@ -241,6 +241,54 @@ test_that("a trial that can take long looks for an interrupt", {
   })
 })
 
+test_that("the context trial of a long column looks for an interrupt", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # What looks a write takes with contexts that it does not take without.
+  extra <- function(x) {
+    with <- polled(x, "compact")
+    Sys.setenv(RWS_CONTEXTS = "0")
+    without <- polled(x, "compact")
+    Sys.unsetenv("RWS_CONTEXTS")
+    list(looks = with$polls - without$polls, same = identical(with$bytes, without$bytes))
+  }
+
+  # How many more of them a table takes for one row past 'rows'. The
+  # trials of these columns lose, so that the blocks are the same.
+  past <- function(x, rows) {
+    longer <- extra(x[seq_len(rows + 1), ])
+    shorter <- extra(x[seq_len(rows), ])
+    expect_true(longer$same && shorter$same)
+    longer$looks - shorter$looks
+  }
+
+  # A pass over a column looks each time it has gone through 2^20 rows.
+  # A row past that many is also a block more for a trial to measure, as
+  # a row past 15 blocks is. Each of two integer columns is numbered by
+  # its values and by its steps, and is not coded.
+  set.seed(769)
+  n <- 2097153L
+  a <- sample.int(64L, n, replace = TRUE)
+  plain <- data.frame(a = a, b = sample.int(64L, n, replace = TRUE))
+  expect_identical(past(plain, 2^20) - past(plain, 15 * 2^16), 4)
+  expect_gt(extra(plain)$looks, extra(plain[seq_len(2^20 + 1), ])$looks)
+
+  # The indices of each of two character columns are numbered, and coded
+  # before the blocks turn out smaller.
+  labels <- sprintf("label %02d", 1:64)
+  strings <- data.frame(a = labels[a], b = labels[plain$b], stringsAsFactors = FALSE)
+  expect_identical(past(strings, 2^20) - past(strings, 15 * 2^16), 4)
+
+  # A column that mostly follows from the one before is kept as coded.
+  # The write ends at whichever look finds the interrupt.
+  x <- data.frame(a = a, y = ifelse(plain$b < 8L, plain$b, a %% 8L))
+  last <- polled(x, "compact")
+  expect_true(has_feature(last$bytes, "contexts"))
+  for (at in spread(last$polls, 12L))
+    expect_identical(ending(x, "compact", at), "interrupted")
+})
+
 test_that("a prediction trial polls without counting its work as written bytes", {
   skip_if_not(qr_roundings()[["twice"]])
   scope_envvars(compression_switches)

@@ -68,7 +68,11 @@ typedef struct context_key {
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
   unsigned lender;     /* reader only: as in rws_source */
+  unsigned histories;  /* a bit for each of the two it is in */
 } context_key;
+
+/* The two histories of rws-format.h. A key of both is one entry. */
+enum { SHORT, LONG, HISTORIES };
 
 /* A context searched one entry at a time has at most this many numbers.
    One with more keeps a tree of its counts, so that neither side spends
@@ -129,9 +133,10 @@ typedef struct plan {
 } plan;
 
 struct rws_contexts {
-  context_key keys[RWS_CONTEXT_KEYS]; /* newest first */
+  context_key keys[HISTORIES * RWS_CONTEXT_KEYS]; /* newest first */
   unsigned kept;
-  size_t used; /* bytes of ids */
+  unsigned counts[HISTORIES]; /* the keys of each history */
+  size_t used[HISTORIES];     /* the bytes of ids that each counts */
 
   /* the model, emptied for each vector */
   context* contexts;
@@ -292,24 +297,66 @@ static rws_contexts* contexts_of(rws_histories* histories)
   return histories->contexts;
 }
 
+/* The histories that a key of 'rows' ids is in. */
+static unsigned histories_of(size_t rows)
+{
+  return (rows <= RWS_CONTEXT_MAX_ROWS ? 1u << SHORT : 0) | (rows > RWS_CONTEXT_FULL_ROWS ? 1u << LONG : 0);
+}
+
+/* A key of a history by its number there, from one for the newest, or
+   NULL if it has fewer. */
+static context_key* key_at(const rws_contexts* h, unsigned history, unsigned number)
+{
+  for (unsigned j = 0; number != 0 && j < h->kept; j++) {
+    if ((h->keys[j].histories & 1u << history) && --number == 0)
+      return (context_key*) &h->keys[j];
+  }
+  return NULL;
+}
+
+/* The oldest key of a history leaves it, and is dropped once it is in
+   neither. */
+static void drop_oldest(rws_histories* histories, rws_contexts* h, unsigned history)
+{
+  unsigned j = h->kept;
+  while (!(h->keys[--j].histories & 1u << history)) {}
+
+  context_key* oldest = &h->keys[j];
+  oldest->histories &= ~(1u << history);
+  h->counts[history]--;
+  h->used[history] -= oldest->rows * sizeof(uint32_t);
+  if (oldest->histories)
+    return;
+
+  rws_release_lender(histories, &oldest->lender);
+  rws_drop_whole_copy(histories, oldest->copy);
+  h->kept--;
+  memmove(oldest, oldest + 1, (h->kept - j) * sizeof(context_key));
+}
+
 /* Make room for a key of 'rows' ids, and make it the newest. What it
    counts is the same whoever holds the ids, as a reader has to push out
    the same keys. */
 static context_key* push_key(rws_histories* histories, size_t rows)
 {
+  static const size_t budgets[HISTORIES] = { RWS_CONTEXT_BUDGET, RWS_CONTEXT_LONG_BUDGET };
   rws_contexts* h = contexts_of(histories);
   size_t bytes = rows * sizeof(uint32_t);
-  while (h->kept == RWS_CONTEXT_KEYS || (h->kept && h->used + bytes > RWS_CONTEXT_BUDGET)) {
-    context_key* oldest = &h->keys[--h->kept];
-    h->used -= oldest->rows * sizeof(uint32_t);
-    rws_release_lender(histories, &oldest->lender);
-    rws_drop_copy(oldest->copy);
+  unsigned in = histories_of(rows);
+  for (unsigned history = 0; history < HISTORIES; history++) {
+    if (!(in & 1u << history))
+      continue;
+
+    while (h->counts[history] == RWS_CONTEXT_KEYS ||
+           (h->counts[history] && h->used[history] + bytes > budgets[history]))
+      drop_oldest(histories, h, history);
+    h->counts[history]++;
+    h->used[history] += bytes;
   }
 
   memmove(h->keys + 1, h->keys, h->kept * sizeof(context_key));
-  h->keys[0] = (context_key) { .rows = rows };
+  h->keys[0] = (context_key) { .rows = rows, .histories = in };
   h->kept++;
-  h->used += bytes;
   return &h->keys[0];
 }
 
@@ -355,7 +402,7 @@ static const uint32_t* key_ids(rws_histories* histories, context_key* key)
 
 static bool key_rows(size_t n)
 {
-  return n >= RWS_CONTEXT_MIN_ROWS && n <= RWS_CONTEXT_MAX_ROWS;
+  return n >= RWS_CONTEXT_MIN_ROWS && n <= RWS_CONTEXT_LONG_ROWS;
 }
 
 /*
@@ -748,7 +795,25 @@ typedef struct coder {
   double totals;
   int64_t scale;
   double limit;
+
+  /* whose column it is, for look(), or neither for a sample */
+  rws_writer* writer;
+  bool reader;
 } coder;
+
+/* A pass over a column looks for an interrupt each time it has gone
+   through this many rows: one of RWS_CONTEXT_LONG_ROWS takes seconds. */
+#define LOOK_ROWS ((size_t) 1 << 20)
+
+/* A reader's rows count toward its other looks only once they are all
+   decoded: see rws_read_context_symbols(). */
+static RWS_NOINLINE void look(const coder* c)
+{
+  if (c->writer != NULL)
+    rws_writer_poll(c->writer);
+  if (c->reader)
+    R_CheckUserInterrupt();
+}
 
 static coder counter(double limit)
 {
@@ -756,9 +821,9 @@ static coder counter(double limit)
   return c;
 }
 
-static coder encoder(void)
+static coder encoder(rws_writer* w)
 {
-  coder c = { ENCODE, 0, ~UINT64_C(0), 0, NULL, 0, 0, 1, 1, 0, INFINITY };
+  coder c = { ENCODE, 0, ~UINT64_C(0), 0, NULL, 0, 0, 1, 1, 0, INFINITY, w };
   return c;
 }
 
@@ -938,8 +1003,11 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
 
   for (size_t i = 0; i < n; i++) {
     size_t r = i % AHEAD_ROWS;
-    if (r == 0)
+    if (r == 0) {
+      if (i % LOOK_ROWS == 0 && i != 0)
+        look(c);
       find_ahead(h, k, i, n, fixed, ahead, hashes);
+    }
 
     /* as indices first: making a context can move the others */
     uint32_t* index = ahead[r];
@@ -1084,10 +1152,10 @@ static RWS_NOINLINE double count_bits(rws_contexts* h, const coding* k, uint32_t
   return run(h, k, symbols, n, &c, COUNT);
 }
 
-/* The bytes go to h->out. */
-static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n)
+/* The bytes go to h->out. 'w' is the writer whose column it is, or NULL. */
+static void encode(rws_writer* w, rws_contexts* h, const coding* k, uint32_t* symbols, size_t n)
 {
-  coder c = encoder();
+  coder c = encoder(w);
   h->out_size = 0;
   run(h, k, symbols, n, &c, ENCODE);
   for (int i = 0; i < 8; i++) {
@@ -1140,9 +1208,11 @@ static void encode(rws_contexts* h, const coding* k, uint32_t* symbols, size_t n
  * with the row of each number's first use in h->firsts. Doubles are told
  * apart by their bits, so that -0 and each NaN keep their own number.
  * Returns how many there are, or zero past 'limit', with the first row
- * still to be numbered in h->firsts[limit].
+ * still to be numbered in h->firsts[limit]. 'w' is the writer whose
+ * column they are, or NULL for a sample.
  */
-static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsigned width, size_t limit)
+static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width,
+                            size_t limit)
 {
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
   h->firsts = grow(h->firsts, &h->firsts_room, n, sizeof(uint32_t));
@@ -1151,6 +1221,9 @@ static size_t number_values(rws_contexts* h, const uint8_t* data, size_t n, unsi
   empty_table(seen);
   size_t distinct = 0;
   for (size_t i = 0; i < n; i++) {
+    if (i % LOOK_ROWS == 0 && i != 0 && w != NULL)
+      rws_writer_poll(w);
+
     uint64_t bits = 0;
     memcpy(&bits, data + i * width, width);
     bool inserted = false;
@@ -1199,9 +1272,9 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
   }
   size_t small = (capacity / 16 > 32768 ? capacity / 16 : 32768) - 1;
   if (limit <= small)
-    return number_values(h, data, n, width, limit);
+    return number_values(w, h, data, n, width, limit);
 
-  size_t distinct = number_values(h, data, n, width, small);
+  size_t distinct = number_values(w, h, data, n, width, small);
   if (distinct)
     return distinct;
 
@@ -1210,11 +1283,17 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
   uint32_t* slots = rws_writer_scratch(w, capacity * sizeof(*slots));
   memset(slots, 0, capacity * sizeof(*slots));
   for (size_t i = 0; i < small; i++) {
+    if (i % LOOK_ROWS == 0 && i != 0)
+      rws_writer_poll(w);
+
     uint32_t row = h->firsts[i];
     slots[value_slot(slots, capacity, shift, data, width, row)] = row + 1;
   }
   distinct = small;
   for (size_t i = h->firsts[small]; i < n; i++) {
+    if (i % LOOK_ROWS == 0)
+      rws_writer_poll(w);
+
     size_t at = value_slot(slots, capacity, shift, data, width, i);
     if (slots[at]) {
       h->symbols[i] = h->symbols[slots[at] - 1];
@@ -1371,16 +1450,16 @@ static uint32_t pair_width(uint64_t as, uint64_t bs)
   return as * bs <= TALLY_SLOTS ? (uint32_t) bs : 0;
 }
 
-/* Number the ids of key 'pick' in the sample, or of the row before for
-   zero. 'ids' are the key's. */
-static const uint32_t* number_parts(struct tally* t, unsigned pick, const uint32_t* ids, const uint32_t* symbols,
+/* Number the ids of key 'place' of the sample, counting from one, or of
+   the row before for zero. 'ids' are the key's. */
+static const uint32_t* number_parts(struct tally* t, unsigned place, const uint32_t* ids, const uint32_t* symbols,
                                     size_t m, uint32_t alphabet)
 {
-  uint32_t* parts = t->parts[pick];
-  if (t->n_parts[pick] != 0)
+  uint32_t* parts = t->parts[place];
+  if (t->n_parts[place] != 0)
     return parts;
 
-  if (pick == 0) {
+  if (place == 0) {
     parts[0] = 0;
     for (size_t i = 1; i < m; i++)
       parts[i] = symbols[i - 1] + 1;
@@ -1392,7 +1471,7 @@ static const uint32_t* number_parts(struct tally* t, unsigned pick, const uint32
   uint32_t next = 0;
   for (size_t i = 0; i < m; i++)
     parts[i] = pair_number(&t->contexts, 0, ids[i], 0, &next);
-  t->n_parts[pick] = next;
+  t->n_parts[place] = next;
   return parts;
 }
 
@@ -1567,10 +1646,14 @@ static double sample_bits(rws_contexts* h, const sample* s, const plan* p, int p
   unsigned key = 0;
   while (pick != 0 && key < n_keys && keys[key] != (unsigned) pick)
     key++;
-  const uint32_t* ids = pick != 0 ? symbols + (1 + (size_t) key) * s->m : NULL;
-  const uint32_t* parts = number_parts(t, (unsigned) pick, ids, symbols, s->m, s->alphabet);
+
+  /* A key is numbered among those of the sample: 'pick' counts the keys
+     of both histories, more than the tally has room for. */
+  unsigned place = pick != 0 ? key + 1 : 0;
+  const uint32_t* ids = pick != 0 ? symbols + (size_t) place * s->m : NULL;
+  const uint32_t* parts = number_parts(t, place, ids, symbols, s->m, s->alphabet);
   at[p->levels] = &t->levels[t->trial];
-  return tally_bits(t, symbols, s->m, s->alphabet, at, p->levels + 1, parts, t->n_parts[pick], model, limit);
+  return tally_bits(t, symbols, s->m, s->alphabet, at, p->levels + 1, parts, t->n_parts[place], model, limit);
 }
 
 /* Keep the level that was just tried as the best of its trials. */
@@ -1648,7 +1731,10 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
      only the first n_keys are read. */
   unsigned keys[RWS_CONTEXT_KEYS] = { 0 };
   unsigned n_keys = 0;
-  for (unsigned j = 0; j < h->kept; j++) {
+
+  /* The keys of 'n' rows in one history are all the newer ones of those
+     in the other, so the two never have more of them than one holds. */
+  for (unsigned j = 0; j < h->kept && n_keys < RWS_CONTEXT_KEYS; j++) {
     if (h->keys[j].rows == n)
       keys[n_keys++] = j + 1;
   }
@@ -1717,12 +1803,29 @@ static size_t varint_size(uint64_t value)
   return size;
 }
 
-static size_t header_size(const plan* p)
+/* A level of 'p' as a file names it. A key that the short history has
+   goes by its number there, as it did before there was another, so that
+   a reader from then takes the column. A key of the long history alone
+   is numbered after those the short one can have. */
+static unsigned written_pick(const rws_contexts* h, const plan* p, unsigned level)
+{
+  unsigned pick = p->picks[level];
+  if (pick == 0)
+    return 0;
+
+  unsigned history = h->keys[pick - 1].histories & 1u << SHORT ? SHORT : LONG;
+  unsigned number = 0;
+  for (unsigned j = 0; j < pick; j++)
+    number += (h->keys[j].histories >> history) & 1;
+  return history == SHORT ? number : number + RWS_CONTEXT_KEYS;
+}
+
+static size_t header_size(const rws_contexts* h, const plan* p)
 {
   size_t size = varint_size(RWS_CONTEXT_MARKER) + varint_size(p->rows) + varint_size(p->distinct) + 2 +
                 varint_size(p->coded);
   for (unsigned j = 0; j < p->levels; j++)
-    size += varint_size(p->picks[j]);
+    size += varint_size(written_pick(h, p, j));
   if (p->transform == DIFFERENCES)
     size += varint_size(p->key);
   return size;
@@ -1771,7 +1874,7 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   coding k = coding_of(p, p->model);
   for (unsigned j = 0; j < p->levels; j++)
     k.ids[j] = p->picks[j] ? key_ids(&w->histories, &h->keys[p->picks[j] - 1]) : NULL;
-  encode(h, &k, h->symbols, n);
+  encode(w, h, &k, h->symbols, n);
   p->coded = h->out_size;
 
   /* A reader refuses a layout that expands more than any other may, which
@@ -1791,7 +1894,7 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   /* It refuses a model of more contexts than the coded bytes allow, too. */
   if (h->n_contexts > (uint64_t) p->coded * RWS_CONTEXTS_PER_BYTE)
     return SIZE_MAX;
-  return header_size(p) + p->coded;
+  return header_size(h, p) + p->coded;
 }
 
 /* Choose contexts for the numbers in h->symbols, of h->chosen. Returns what
@@ -1906,7 +2009,10 @@ static void measure_piece(rws_writer* w, index_measure* m)
    with the writer's policy and the predictors it gives them. From the
    second piece on, the column has pushed the oldest key out of each
    history that remembers it, and is no key itself until its last piece.
-   Goes on from where the call before it stopped. */
+   A long column can also leave an earlier prediction key its first
+   RWS_KEY_ROWS rows alone, which is not measured: the blocks past those
+   can come out larger than this says. Goes on from where the call before
+   it stopped. */
 static size_t index_cost(rws_writer* w, index_measure* m, size_t limit)
 {
   if (m->offset == 0)
@@ -2074,7 +2180,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
    whole column. A sample made up of new symbols would look free. */
 static double order_bits(rws_contexts* h, const void* data, unsigned width, const uint32_t* key, size_t n)
 {
-  size_t count = number_values(h, data, SAMPLE_ROWS, width, SAMPLE_ROWS / DISTINCT_SHARE);
+  size_t count = number_values(NULL, h, data, SAMPLE_ROWS, width, SAMPLE_ROWS / DISTINCT_SHARE);
   if (!count)
     return INFINITY;
   coding k = { { key }, key != NULL, 2, false, (uint32_t) count };
@@ -2224,7 +2330,7 @@ static unsigned distant_key(
     before = previous;
   for (unsigned j = 1; j <= first && j <= PRUNED; j++) {
     sample_column(items[first - j], rows, values);
-    if (number_values(h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE) < 2)
+    if (number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE) < 2)
       continue;
     memcpy(key, h->symbols, SAMPLE_ROWS * sizeof(uint32_t));
     if (order_bits(h, target, 8, key, n) + SAMPLE_ROWS < before) {
@@ -2233,7 +2339,7 @@ static unsigned distant_key(
       unsigned end = middle + 1;
       for (; end < columns && end - middle < PRUNED; end++) {
         sample_column(items[end], rows, values);
-        if (!number_values(h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE))
+        if (!number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE))
           break;
       }
       return end;
@@ -2510,16 +2616,27 @@ static void write_header(rws_writer* w, const plan* p)
   w->versions |= RWS_VERSION_CONTEXTS;
   if (p->transform != VALUES)
     w->versions |= RWS_VERSION_CONTEXT_STEPS;
-  if (p->transform == DIFFERENCES)
+  if (p->transform == DIFFERENCES) {
     w->versions |= RWS_VERSION_DERIVED | (p->key > RWS_DERIVED_KEYS ? RWS_VERSION_MAPPED_KEYS : 0);
+
+    /* every row of the key, which a reader keeps past what the key
+       counts only in such a file */
+    const rws_source* key = rws_derived_key(&w->histories, p->key, p->rows);
+    if (key->bytes > key->charge)
+      w->versions |= RWS_VERSION_LONG_KEYS;
+  }
 
   rws_put_varint(w, RWS_CONTEXT_MARKER);
   rws_put_varint(w, p->rows);
   rws_put_varint(w, p->distinct);
   rws_put_u8(w, (uint8_t) (p->model | p->transform << TRANSFORM_SHIFT));
   rws_put_u8(w, (uint8_t) p->levels);
-  for (unsigned j = 0; j < p->levels; j++)
-    rws_put_varint(w, p->picks[j]);
+  for (unsigned j = 0; j < p->levels; j++) {
+    unsigned pick = written_pick(w->histories.contexts, p, j);
+    rws_put_varint(w, pick);
+    if (w->stats != NULL && pick > RWS_CONTEXT_KEYS)
+      w->stats->values[RWS_STAT_context_long_keys]++;
+  }
   if (p->transform == DIFFERENCES)
     rws_put_varint(w, p->key);
   rws_put_varint(w, p->coded);
@@ -2567,8 +2684,11 @@ static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const r
   /* strings have no steps */
   trim_steps(h);
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
-  for (size_t i = 0; i < n; i++)
+  for (size_t i = 0; i < n; i++) {
+    if (i % LOOK_ROWS == 0 && i != 0)
+      rws_writer_poll(w);
     h->symbols[i] = table->ids[rws_table_find(table, strings[i])];
+  }
 }
 
 /* What the dictionary that number_indices() numbered takes as written
@@ -2642,10 +2762,15 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
 /* The most strings that a coded dictionary of a column of 'n' rows can
    have, as many distinct values as a coded vector can, or zero if the
    writer does not try one. Only a coded dictionary can have more strings
-   than RWS_DICTIONARY_MAX. */
+   than RWS_DICTIONARY_MAX. A column of more than RWS_CONTEXT_MAX_ROWS
+   rows can have no more than one of that many: the writer's table of
+   them, which it keeps for the next column, and the passes over them
+   are then no larger than they were before there were such columns. */
 size_t rws_context_labels(rws_writer* w, size_t n)
 {
-  return w->policy.try_contexts && key_rows(n) ? n / DISTINCT_SHARE : 0;
+  if (!w->policy.try_contexts || !key_rows(n))
+    return 0;
+  return (n < RWS_CONTEXT_MAX_ROWS ? n : RWS_CONTEXT_MAX_ROWS) / DISTINCT_SHARE;
 }
 
 /*
@@ -2687,6 +2812,16 @@ const uint32_t* rws_write_context_indices(rws_writer* w)
 
 /* ---- the reader ---- */
 
+/* The key that a file names 'pick', or NULL if there is none. */
+static context_key* named_key(const rws_contexts* h, uint64_t pick)
+{
+  if (h == NULL || pick > HISTORIES * RWS_CONTEXT_KEYS)
+    return NULL;
+  if (pick > RWS_CONTEXT_KEYS)
+    return key_at(h, LONG, (unsigned) pick - RWS_CONTEXT_KEYS);
+  return key_at(h, SHORT, (unsigned) pick);
+}
+
 /* Read what comes in place of the length, up to the distinct values.
    Returns the rows. */
 size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
@@ -2710,7 +2845,8 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
   const rws_contexts* h = r->histories.contexts;
   for (unsigned j = 0; j < levels; j++) {
     uint64_t pick = rws_get_varint(r);
-    if (pick != 0 && (h == NULL || pick > h->kept || h->keys[pick - 1].rows != rows))
+    const context_key* key = named_key(h, pick);
+    if (pick != 0 && (key == NULL || key->rows != rows))
       rws_corrupt("invalid context key");
     shape->picks[j] = (unsigned) pick;
   }
@@ -2751,14 +2887,14 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   coding k = coding_of(&p, shape->model);
   for (unsigned j = 0; j < shape->levels; j++) {
     unsigned pick = shape->picks[j];
-    k.ids[j] = pick ? key_ids(&r->histories, &h->keys[pick - 1]) : NULL;
+    k.ids[j] = pick ? key_ids(&r->histories, named_key(h, pick)) : NULL;
   }
 
   /* A limit of RWS_CONTEXT_MAX_CONTEXTS or more never comes into play. */
   bool limited = shape->coded < RWS_CONTEXT_MAX_CONTEXTS / RWS_CONTEXTS_PER_BYTE;
   h->most_contexts = limited ? shape->coded * RWS_CONTEXTS_PER_BYTE : 0;
 
-  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY };
+  coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, true };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
   run(h, &k, h->symbols, shape->rows, &c, DECODE);
@@ -2831,7 +2967,15 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
   rws_get_bytes(r, h->values, shape->distinct * width);
 
   const uint32_t* symbols = rws_read_context_symbols(r, shape);
-  rws_gather(data, h->values, symbols, shape->rows, width);
+
+  /* The values can be as many as a quarter of the rows, and far apart. */
+  for (size_t start = 0; start < shape->rows; start += LOOK_ROWS) {
+    if (start != 0)
+      R_CheckUserInterrupt();
+
+    size_t count = shape->rows - start > LOOK_ROWS ? LOOK_ROWS : shape->rows - start;
+    rws_gather(data + start * width, h->values, symbols + start, count, width);
+  }
   unsigned transform = (shape->model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
   if (transform != VALUES)
     undo_transform(data, shape->rows, width, transform, shape->key);
@@ -2855,7 +2999,7 @@ uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, u
   coding k = coding_of(&p, model);
   for (unsigned j = 0; j < levels; j++)
     k.ids[j] = ids[j];
-  encode(h, &k, (uint32_t*) symbols, n);
+  encode(NULL, h, &k, (uint32_t*) symbols, n);
   uint8_t* out = h->out;
   *size = h->out_size;
   h->out = NULL;

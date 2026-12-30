@@ -609,6 +609,59 @@ test_that("a method of a package's ALTREP class cannot change a column key that 
   expect_identical(between(as.character(seq_len(1000L) + 0.5)), c(2, 0))
 })
 
+test_that("a column trial that keeps losing is run on ever fewer blocks", {
+  scope_compression_test()
+  set.seed(613)
+  Sys.setenv(RWS_LINEAR = 1)
+  rows <- 32768L
+  # Each block of the second vector is twice the first on every row, which
+  # wins; on the 512 rows the writer fits alone, whose fit loses; or on
+  # none, for which there is no fit.
+  tried <- function(blocks) {
+    n <- rows * length(blocks)
+    key <- sample(-50000:50000, n, TRUE)
+    y <- as.numeric(sample.int(.Machine$integer.max, n, TRUE))
+    kind <- rep(blocks, each = rows)
+    double <- kind == "win" | (kind == "lose" & seq_len(n) %% 64L == 1L)
+    y[double] <- 2 * key[double]
+    x <- list(key, y)
+
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    won <- NULL
+    for (mode in c("balanced", "compact")) {
+      bytes <- rws_serialize(x, mode)
+      expect_identical(rws_unserialize(bytes), x)
+      at <- column_headers(bytes)
+      expect_identical(bytes[at], as.raw(rep(0, length(at))))
+      starts <- vapply(at, function(i) readBin(bytes[i + 4:7], "integer", 1L), 0L)
+      expect_true(is.null(won) || identical(starts %/% rows, won))
+      won <- starts %/% rows
+    }
+    expect_identical(stats[["linear"]], as.numeric(length(won)))
+    list(lost = stats[["column_lost"]], waited = stats[["column_waited"]], won = won)
+  }
+
+  # Three losses, then 1, 2 and 4 blocks passed over between tries. The
+  # win at the thirteenth block ends it; the four before it were not tried.
+  # The sixteen blocks are all that a key reaches.
+  expect_identical(
+    tried(rep(c("lose", "win"), c(8, 8))),
+    list(lost = 5, waited = 7, won = 12:15)
+  )
+
+  # A block with no fit neither counts nor starts the count over.
+  expect_identical(
+    tried(c("lose", "lose", "none", "lose", "lose", "lose")),
+    list(lost = 4, waited = 1, won = integer())
+  )
+
+  # A win does start it over, so the last block here is the first passed over.
+  expect_identical(
+    tried(c("lose", "lose", "win", "lose", "lose", "lose", "win")),
+    list(lost = 5, waited = 1, won = 2L)
+  )
+})
+
 test_that("a linear trial that loses to one-bit packing leaves the version unchanged", {
   scope_compression_test()
   set.seed(130)
