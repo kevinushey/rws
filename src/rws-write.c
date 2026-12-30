@@ -2956,7 +2956,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
     if ((type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP) || rws_plain_elements(w, x) == NULL)
       return false;
     R_xlen_t rows = XLENGTH(x);
-    if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_LONG_ROWS || rows != XLENGTH(items[0]))
+    if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_CONTEXT_MAX_ROWS || rows != XLENGTH(items[0]))
       return false;
     if (rws_has_attributes(x) && (rws_has_class_wrapper(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
       return false;
