@@ -1301,18 +1301,10 @@ static SEXP read_date_numbers(rws_reader* r)
   return read_atomic(r, RWS_INT, INTSXP, sizeof(int));
 }
 
-static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
+/* Keep the 20,000 bytes of 'rows' off the stack while finish_strings()
+   reads the attributes, which can themselves be dates. */
+static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, SEXP years, SEXP days, R_xlen_t n)
 {
-  if (!rws_has_feature(r->block_versions, RWS_VERSION_DATES))
-    rws_corrupt("invalid date vector");
-  SEXP years = PROTECT(read_date_numbers(r));
-  SEXP days = PROTECT(read_date_numbers(r));
-  R_xlen_t n = XLENGTH(years);
-  if (n > RWS_TIMESTAMP_MAX || XLENGTH(days) != n)
-    rws_corrupt("invalid date length");
-  SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
-  R_xlen_t id = begin(r, x, tag);
-
   /* Each date is made once, and found here after. The table has a row of
      days for each year of the vector, 29 MiB if it has all of them. */
   const int* year = INTEGER(years);
@@ -1372,7 +1364,23 @@ static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
     }
   }
 
-  UNPROTECT(4);
+  UNPROTECT(1);
+}
+
+static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
+{
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_DATES))
+    rws_corrupt("invalid date vector");
+  SEXP years = PROTECT(read_date_numbers(r));
+  SEXP days = PROTECT(read_date_numbers(r));
+  R_xlen_t n = XLENGTH(years);
+  if (n > RWS_TIMESTAMP_MAX || XLENGTH(days) != n)
+    rws_corrupt("invalid date length");
+  SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+  R_xlen_t id = begin(r, x, tag);
+
+  fill_dates(r, x, years, days, n);
+  UNPROTECT(3);
   finish_strings(r, x, tag, id);
   return x;
 }
