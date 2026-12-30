@@ -1196,6 +1196,111 @@ test_that("a longer column's coded dictionary has no more labels than one of 2,0
   expect_identical(rws_unserialize(bytes), x)
 })
 
+test_that("the keys of a dictionary's indices share one copy of them", {
+  set.seed(781)
+  n <- 40000L
+  id <- sample.int(300L, n, TRUE)
+  labels <- sprintf("item%03d", id)
+  values <- runif(300L)[id]
+  alike <- function(x) {
+    bytes <- rws_serialize(x, TRUE)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    bytes
+  }
+  # The rows that the prediction and column keys have numbers of their own
+  # for, and the blocks that are coded with a prediction key.
+  own <- function(x) {
+    alike(x)
+    .Call(rws:::r_rws_diagnostics, x)[c("predict_key_rows", "column_key_rows", "lookup")]
+  }
+
+  # without context keys each has to make its own
+  scope_compression_test(RWS_PREDICT = "1", RWS_LINEAR = "1")
+  apart <- own(list(labels, values))
+  expect_identical(unname(apart[1:2]), as.double(c(n, n)))
+  expect_gt(apart[["lookup"]], 0)
+  without <- alike(list(labels, values))
+
+  Sys.setenv(RWS_CONTEXTS = 1)
+  shared <- own(list(labels, values))
+  expect_identical(unname(shared[1:2]), c(0, 0))
+  expect_identical(shared[["lookup"]], apart[["lookup"]])
+  # which is no part of what is written
+  expect_identical(length(alike(list(labels, values))), length(without))
+
+  # A callback can change no copy, so none is made of it.
+  expect_identical(unname(own(list(labels, calls_back()))[1:2]), c(0, 0))
+
+  # Logical vectors are context keys alone, of which there are 24 with the
+  # values. Once they push the dictionary out of that history, its
+  # prediction key makes the codes that it would have had, and the column
+  # key keeps the copy.
+  flags <- lapply(1:24, function(i) sample(c(TRUE, FALSE, NA), 1024L + i, TRUE))
+  expect_identical(unname(own(c(list(labels), flags[1:22], list(values)))[1:2]), c(0, 0))
+  pushed <- own(c(list(labels), flags, list(values)))
+  expect_identical(unname(pushed[1:2]), c(n, 0))
+  expect_identical(pushed[["lookup"]], apart[["lookup"]])
+
+  # Two dictionaries, of which only the older has left.
+  other <- sample(state.name, n, TRUE)
+  expect_identical(unname(own(c(list(labels, other), flags[1:22], list(values)))[1:2]), c(n, 0))
+
+  # A column key is the first 524,288 rows, and of a longer dictionary a
+  # copy of its own.
+  long <- rep_len(labels, 600000L)
+  expect_identical(unname(own(list(long, rep_len(values, 600000L)))[1:2]), c(0, 524288))
+
+  # The reader of a file with coded columns shares it as well. It holds the
+  # vectors of the two numeric columns, each for a prediction key and a
+  # context key, and none for either dictionary.
+  code <- sample.int(200L, n, TRUE)
+  sizes <- runif(200L)[code]
+  x <- list(data.frame(id = id, label = labels, stringsAsFactors = FALSE), sprintf("word%03d", code), sizes)
+  bytes <- alike(x)
+  expect_true(has_feature(bytes, "contexts"))
+  expect_true(has_feature(bytes, "predict"))
+  expect_identical(read_holds(bytes), 2 * 2)
+
+  # The sampled search of balanced mode passes over a short column.
+  Sys.unsetenv("RWS_PREDICT")
+  expect_identical(unname(own(list(labels[1:1024], values[1:1024]))[1:2]), c(0, 0))
+})
+
+test_that("a coded column is decoded in the vector that it is read into", {
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_CONTEXT_STEPS", "RWS_DERIVED"))
+  set.seed(781)
+
+  # the numbers of a dictionary have an array, which the reader keeps
+  n <- 2^17
+  key <- sample.int(200L, n, TRUE)
+  numbers <- data.frame(key = key, integer = (key * 7L) %% 31L, double = (key %% 13L) / 4, logical = key %% 3L == 0L)
+  bytes <- rws_serialize(numbers, "compact")
+  expect_identical(coded_columns(numbers), 3)
+  expect_identical(rws_unserialize(bytes), numbers)
+  expect_lt(read_arrays(bytes), n)
+  strings <- data.frame(key = key, label = sprintf("label%02d", key %% 40L), stringsAsFactors = FALSE)
+  bytes <- rws_serialize(strings, "compact")
+  expect_identical(coded_columns(strings), 1)
+  expect_identical(rws_unserialize(bytes), strings)
+  expect_gt(read_arrays(bytes), 4 * n)
+
+  # Values replace the numbers 256 at a time, and the last ones of a column
+  # of doubles overlap: end at each side of that.
+  for (n in c(1024L, 1025L, 1279L, 1280L, 1281L, 5000L)) {
+    key <- sample.int(6L, n, TRUE)
+    x <- data.frame(
+      key = key,
+      integer = key * 1000L,
+      double = c(0.5, NA, NaN, -0.0, Inf, 1e300)[key],
+      logical = c(TRUE, NA, FALSE)[key %% 3L + 1L],
+      steps = cumsum(key) + 0,
+      walk = cumsum(key)
+    )
+    expect_gt(coded_columns(x), 1)
+    expect_true(same_bits(rws_unserialize(rws_serialize(x, "compact")), x))
+  }
+})
+
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
   # The first number is followed by 40 others in turn, then by one of
   # them, early or late, a thousand times.

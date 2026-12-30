@@ -1084,6 +1084,12 @@ context_space <- function(x, compress = "compact") {
   c(released = out[[1L]], held = out[[2L]])
 }
 
+# Whether the writer still has the counts of a sample, which those trials
+# take apart from their arrays, once 'x' is written.
+holds_counts <- function(x) {
+  .Call(rws:::r_rws_context_space, x, "compact")[[3L]] != 0
+}
+
 # How many bytes of the vectors it makes rws_unserialize() copies to decode
 # later vectors with, rather than leave them where they are: the payloads
 # that an equal vector refers to, and the keys of derived columns, row
@@ -1099,6 +1105,12 @@ read_copies <- function(bytes) {
 # no key.
 read_holds <- function(bytes) {
   .Call(rws:::r_rws_read_copies, bytes)[[2L]]
+}
+
+# How many bytes rws_unserialize() still has, once it has read everything,
+# of the arrays that it decodes columns coded from their contexts in.
+read_arrays <- function(bytes) {
+  .Call(rws:::r_rws_read_copies, bytes)[[3L]]
 }
 
 # What the library's shuffle makes of 'bytes' as elements of 'width' bytes,

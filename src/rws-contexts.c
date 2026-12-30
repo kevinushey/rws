@@ -70,6 +70,8 @@ typedef struct context_key {
   unsigned lender;     /* reader only: as in rws_source */
 } context_key;
 
+#define SAMPLE_ROWS RWS_CONTEXT_SAMPLE_ROWS
+
 /* A context searched one entry at a time has at most this many numbers.
    One with more keeps a tree of its counts, so that neither side spends
    more than a logarithm of its numbers on a row. How a number is found
@@ -177,6 +179,7 @@ struct rws_contexts {
   size_t kept_firsts_room;
 
   struct tally* tally; /* writer only: see tally_bits() */
+  size_t tallied;      /* the rows of the longest column that it was for */
   size_t released;     /* for tests: the bytes of the arrays that kept_array() freed */
 };
 
@@ -228,7 +231,7 @@ void rws_free_contexts(rws_contexts* h)
   free(h);
 }
 
-/* What the trials hold of the arrays that rws_trim_contexts() frees. */
+/* What is held of the arrays that rws_trim_contexts() frees. */
 static size_t work_bytes(const rws_contexts* h)
 {
   return h->out_room + h->transformed_room + h->kept_out_room +
@@ -236,10 +239,11 @@ static size_t work_bytes(const rws_contexts* h)
           h->sample.room + h->screen.room) * sizeof(uint32_t);
 }
 
-void rws_context_space(const rws_contexts* h, size_t* released, size_t* held)
+void rws_context_space(const rws_contexts* h, size_t* released, size_t* held, bool* counts)
 {
   *released = h != NULL ? h->released : 0;
   *held = h != NULL ? work_bytes(h) : 0;
+  *counts = h != NULL && h->tally != NULL;
 }
 
 /* An array of the trials, or NULL once it is freed for being past what
@@ -273,6 +277,15 @@ void rws_trim_contexts(rws_contexts* h)
     return;
 
   trim_steps(h);
+
+  /* The counts of a sample take the same megabytes for a table of any
+     length. Taking them again for each of hundreds of short tables cost a
+     tenth of the save. */
+  if (h->tallied > SAMPLE_ROWS) {
+    free(h->tally);
+    h->tally = NULL;
+    h->tallied = 0;
+  }
   h->out = kept_array(h->out, &h->out_room, 1, &h->released);
   h->symbols = kept_array(h->symbols, &h->symbols_room, sizeof(uint32_t), &h->released);
   h->firsts = kept_array(h->firsts, &h->firsts_room, sizeof(uint32_t), &h->released);
@@ -297,6 +310,7 @@ static void drop_oldest(rws_histories* histories, rws_contexts* h)
   context_key* oldest = &h->keys[--h->kept];
   h->used -= oldest->rows * sizeof(uint32_t);
   rws_release_lender(histories, &oldest->lender);
+  rws_unshare_indices(histories, oldest->copy);
   rws_drop_whole_copy(histories, oldest->copy);
 }
 
@@ -423,13 +437,14 @@ unsigned rws_context_lender(const rws_contexts* h, unsigned i, const void** data
 
 /* The indices of an ordinary string dictionary, 'count' from 'start' of
    'n'. The first piece makes the key. */
-void rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count)
+void* rws_remember_context_indices(rws_histories* histories, const void* indices, size_t n, size_t start, size_t count)
 {
   if (!histories->context_keys || !key_rows(n))
-    return;
+    return NULL;
 
   uint32_t* ids = start == 0 ? own_ids(push_key(histories, n)) : histories->contexts->keys[0].copy;
   memcpy(ids + start, indices, count * sizeof(uint32_t));
+  return ids;
 }
 
 /* ---- tables ---- */
@@ -489,10 +504,12 @@ static void grow_table(table64* t)
   *t = grown;
 }
 
-/* Where 'key' is, or NULL; with 'insert', where it goes if it is not. */
+/* Where 'key' is, or NULL; with 'insert', where it goes if it is not. A
+   table of 16-byte slots can take more than the rest of a model, so it is
+   let fill to three quarters before it doubles (#781). */
 static uint32_t* find(table64* t, uint64_t key, bool insert, bool* inserted)
 {
-  if (insert && (t->count + 1) * 2 > t->capacity)
+  if (insert && (t->count + 1) * 4 > t->capacity * 3)
     grow_table(t);
   if (t->capacity == 0)
     return NULL;
@@ -1127,7 +1144,6 @@ static void encode(rws_writer* w, rws_contexts* h, const coding* k, uint32_t* sy
    spread over the vector, so that the row before is usually the one
    before it. Fewer rows choose worse contexts: with 8,192, the flights
    workspace came out 3.8% larger. */
-#define SAMPLE_ROWS RWS_CONTEXT_SAMPLE_ROWS
 #define SAMPLE_RUNS 8
 
 /* After the first level, only this many of the keys that did best alone
@@ -1160,6 +1176,14 @@ static void encode(rws_writer* w, rws_contexts* h, const coding* k, uint32_t* sy
 #define MARGIN 16
 #define ROW_MARGIN 64
 
+/* Row 'row' is where number 'number' comes first. Few columns have values
+   enough for their first rows to take what the numbers of all rows do. */
+static void note_first(rws_contexts* h, size_t number, size_t row)
+{
+  h->firsts = grow(h->firsts, &h->firsts_room, number + 1, sizeof(uint32_t));
+  h->firsts[number] = (uint32_t) row;
+}
+
 /*
  * Number the 'n' elements of 'width' bytes by first use, into h->symbols,
  * with the row of each number's first use in h->firsts. Doubles are told
@@ -1172,7 +1196,6 @@ static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data,
                             size_t limit)
 {
   h->symbols = grow(h->symbols, &h->symbols_room, n, sizeof(uint32_t));
-  h->firsts = grow(h->firsts, &h->firsts_room, n, sizeof(uint32_t));
 
   table64* seen = &h->lookup;
   empty_table(seen);
@@ -1186,7 +1209,7 @@ static size_t number_values(rws_writer* w, rws_contexts* h, const uint8_t* data,
     bool inserted = false;
     uint32_t* number = find(seen, bits, true, &inserted);
     if (inserted) {
-      h->firsts[distinct] = (uint32_t) i;
+      note_first(h, distinct, i);
       if (distinct == limit)
         return 0;
       *number = (uint32_t) distinct++;
@@ -1213,10 +1236,9 @@ static size_t value_slot(const uint32_t* slots, size_t capacity, unsigned shift,
 /*
  * Start in the model's table as for a sample. For many distinct values,
  * use four bytes a slot in the space that will next hold those values,
- * with room for 'limit' at three quarters full. Wait until at least
- * 32,768 values, and until growing the half-full table of 16-byte slots
- * would cost as much as the new table. find() grows before looking up
- * the next value, so stop one short.
+ * with room for 'limit' at three quarters full. Wait for 32,767 values at
+ * least, and until the table of 16-byte slots, then half full, takes half
+ * of what the new table does: doubling it would cost as much.
  */
 static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n,
                             unsigned width, size_t limit)
@@ -1258,7 +1280,7 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
       if (distinct == limit)
         return 0;
       slots[at] = (uint32_t) i + 1;
-      h->firsts[distinct] = (uint32_t) i;
+      note_first(h, distinct, i);
       h->symbols[i] = (uint32_t) distinct++;
     }
   }
@@ -1693,6 +1715,9 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
     if (h->keys[j].rows == n)
       keys[n_keys++] = j + 1;
   }
+
+  if (n > h->tallied)
+    h->tallied = n;
 
   const sample* s = &h->sample;
   bool many = n >= MANY_MIN_ROWS && p->distinct > n / DISTINCT_SHARE;
@@ -2806,15 +2831,14 @@ size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind)
   return (size_t) rows;
 }
 
-/* Decode the numbers of a column, from the coded bytes that come next.
-   They stay the reader's until the next column. What they come to counts
-   toward the next look for an interrupt as the caller makes it. */
-const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape)
+/* Decode the numbers of a column into 'symbols', from the coded bytes that
+   come next. What they come to counts toward the next look for an
+   interrupt as the caller makes it. */
+static void read_symbols(rws_reader* r, const rws_context_plan* shape, uint32_t* symbols)
 {
   rws_contexts* h = contexts_of(&r->histories);
   h->out = grow(h->out, &h->out_room, shape->coded, 1);
   rws_get_bytes(r, h->out, shape->coded);
-  h->symbols = grow(h->symbols, &h->symbols_room, shape->rows, sizeof(uint32_t));
 
   plan p = { shape->levels, { 0 }, shape->model, shape->rows, shape->distinct, shape->coded, VALUES, 0 };
   coding k = coding_of(&p, shape->model);
@@ -2830,7 +2854,7 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, true };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
-  run(h, &k, h->symbols, shape->rows, &c, DECODE);
+  run(h, &k, symbols, shape->rows, &c, DECODE);
   h->most_contexts = 0;
   release_model(h);
 
@@ -2841,12 +2865,35 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   /* a writer uses every distinct value */
   uint32_t highest = 0;
   for (size_t i = 0; i < shape->rows; i++) {
-    if (h->symbols[i] > highest)
-      highest = h->symbols[i];
+    if (symbols[i] > highest)
+      highest = symbols[i];
   }
   if (highest + 1 != shape->distinct)
     rws_corrupt("invalid coded column");
+}
+
+/* The numbers of a dictionary's rows, which are the reader's until the next
+   one. The vector of strings they are for has no room for numbers. */
+const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape)
+{
+  rws_contexts* h = contexts_of(&r->histories);
+  h->symbols = grow(h->symbols, &h->symbols_room, shape->rows, sizeof(uint32_t));
+  read_symbols(r, shape, h->symbols);
   return h->symbols;
+}
+
+/* Put the 'n' values that 'symbols' numbers into 'data', of which 'symbols'
+   can be the last four bytes for each row: a row's value ends no later
+   than the number of the row after it starts. */
+static void place_values(uint8_t* data, const uint8_t* values, const uint32_t* symbols, size_t n, unsigned width)
+{
+  uint32_t numbers[256];
+  const size_t most = sizeof(numbers) / sizeof(numbers[0]);
+  for (size_t start = 0; start < n; start += most) {
+    size_t count = n - start < most ? n - start : most;
+    memcpy(numbers, symbols + start, count * sizeof(uint32_t));
+    rws_gather(data + start * width, values, numbers, count, width);
+  }
 }
 
 /* The 'n' elements of 'data' from its steps, or its differences from
@@ -2892,14 +2939,16 @@ static void undo_transform(uint8_t* data, size_t n, unsigned width, unsigned tra
 }
 
 /* A logical, integer or double vector: the distinct values, then the
-   coded numbers. 'data' has room for shape->rows elements. */
+   coded numbers. 'data' has room for shape->rows elements, and for their
+   numbers until each is replaced by its value. */
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width)
 {
   rws_contexts* h = contexts_of(&r->histories);
   h->values = grow(h->values, &h->values_room, shape->distinct * width, 1);
   rws_get_bytes(r, h->values, shape->distinct * width);
 
-  const uint32_t* symbols = rws_read_context_symbols(r, shape);
+  uint32_t* symbols = (uint32_t*) data + (width / sizeof(uint32_t) - 1) * shape->rows;
+  read_symbols(r, shape, symbols);
 
   /* The values can be as many as a quarter of the rows, and far apart. */
   for (size_t start = 0; start < shape->rows; start += LOOK_ROWS) {
@@ -2907,7 +2956,7 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
       R_CheckUserInterrupt();
 
     size_t count = shape->rows - start > LOOK_ROWS ? LOOK_ROWS : shape->rows - start;
-    rws_gather(data + start * width, h->values, symbols + start, count, width);
+    place_values(data + start * width, h->values, symbols + start, count, width);
   }
   unsigned transform = (shape->model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
   if (transform != VALUES)

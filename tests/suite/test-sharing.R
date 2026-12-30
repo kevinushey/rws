@@ -2104,9 +2104,8 @@ test_that("the reader holds a vector for as long as a key points into it", {
   expect_true(has_feature(bytes, "mapped_keys"))
   expect_identical(read_holds(bytes), 64 + 16)
 
-  # The prediction history has places of its own, for 20 keys. The values
-  # are predicted from the integers before them, whose key is converted
-  # and needs no vector.
+  # The prediction history has places of its own, for 20 keys. That of the
+  # integers, which the values are predicted from, is in its vector too.
   key <- sample.int(10L, 8192L, TRUE)
   values <- runif(10L)[key]
   columns <- list(wide, first, second, fit$residuals, fit$fitted.values, key, values)
@@ -2115,7 +2114,7 @@ test_that("the reader holds a vector for as long as a key points into it", {
   Sys.setenv(RWS_PREDICT = 0)
   expect_true(has_feature(bytes, "mapped_keys"))
   expect_true(has_feature(bytes, "predict"))
-  expect_identical(read_holds(bytes), 83 + 16)
+  expect_identical(read_holds(bytes), 84 + 16)
   expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
 
   # and so do the 128 character vectors that a map can select from
@@ -2130,7 +2129,7 @@ test_that("the reader holds a vector for as long as a key points into it", {
   bytes <- rws_serialize(columns, "compact")
   Sys.setenv(RWS_PREDICT = 0, RWS_STRING_ROW_MAPS = 0)
   expect_true(has_feature(bytes, "string_rows"))
-  expect_identical(read_holds(bytes), 83 + 16 + 128)
+  expect_identical(read_holds(bytes), 84 + 16 + 128)
   expect_true(identical(rws_unserialize(bytes), columns, num.eq = FALSE, single.NA = FALSE))
 
   # At the end it lets go of them all, so that a vector is given back

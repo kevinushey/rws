@@ -977,8 +977,9 @@ logical, integer or double vector of 1,024 to 67,108,864 elements,
 transposed or not, becomes the next key of the context history, from
 which columns coded from their contexts take their keys. The writer
 adds the key whenever it tries context coding, and the reader for every
-file that sets bit 43. Ordinary string dictionary indices supply lookup
-and column keys one block at a time.
+file that sets bit 43. Ordinary string dictionary indices supply lookup,
+column and context keys one block at a time. The context history copies
+them, and the other two share its copy.
 
 On a match, the writer records the slot number in one byte.
 The reader holds the earlier vector in a list while the history

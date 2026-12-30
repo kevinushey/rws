@@ -170,7 +170,7 @@ test_that("sampled repeats within runs do not count toward the lookup threshold"
     blocks <- written_blocks(bytes)
     bytes[blocks$payload[blocks$filter == "predict"]]
   }
-  # The key is sampled in its vector, and converted for a lookup only.
+  # The key is sampled in its vector, and stays there for a lookup.
   key_rows <- function(key) {
     .Call(rws:::r_rws_diagnostics, list(key, values[key]))[["predict_key_rows"]]
   }
@@ -180,7 +180,7 @@ test_that("sampled repeats within runs do not count toward the lookup threshold"
   # Changing only the preceding rows makes all 16 repeats eligible.
   key[previous] <- 2:17
   expect_identical(lookup(key), as.raw(3))
-  expect_identical(key_rows(key), 32768)
+  expect_identical(key_rows(key), 0)
 })
 
 test_that("a group lookup win on blocks leaves room for better column contexts", {
