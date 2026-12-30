@@ -3217,11 +3217,10 @@ static double* fit_scalars(rws_writer* w, size_t count)
  * it is. The elements are found by name, and nothing is asked of the class.
  * Out of line, to keep it out of the way of every other list.
  */
-static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, const SEXP* items, R_xlen_t n, rws_fit* fit,
+static RWS_NOINLINE bool plan_fit(rws_writer* w, SEXP x, SEXP names, const SEXP* items, R_xlen_t n, rws_fit* fit,
                                   rws_column_order* order)
 {
-  SEXP names = w->handed_over ? NULL : fit_names(x);
-  if (names == NULL)
+  if (w->handed_over)
     return false;
 
   R_xlen_t at_qr = -1, at_effects = -1, at_residuals = -1, at_model = -1, at_y = -1, at_weights = -1, at_offset = -1;
@@ -3756,15 +3755,12 @@ static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
 static RWS_NOINLINE bool plan_glm(
   rws_writer* w,
   SEXP x,
+  SEXP names,
   const SEXP* items,
   R_xlen_t n,
   rws_glm* fit,
   rws_column_order* order
 ) {
-  SEXP names = fit_names(x);
-  if (names == NULL)
-    return false;
-
   /* A data frame is no fit, whatever its columns are called, and its
      columns are planned in the order that they have. */
   if (is_table(x))
@@ -4059,6 +4055,7 @@ static bool follows_matrix(
 static RWS_NOINLINE bool plan_model(
   rws_writer* w,
   SEXP x,
+  SEXP names,
   const SEXP* items,
   R_xlen_t n,
   const rws_fit* fit,
@@ -4067,12 +4064,12 @@ static RWS_NOINLINE bool plan_model(
   uint8_t* places,
   rws_column_order* order
 ) {
-  SEXP names = w->handed_over ? NULL : fit_names(x);
-  if (names == NULL)
+  if (w->handed_over)
     return false;
 
   R_xlen_t at_qr = fit_position(names, "qr"), at_model = fit_position(names, "model");
-  if (at_qr < 0 || at_model < 0 || is_table(x) || rws_has_class_wrapper(w, x, true) || !(rws_qr_exact(false) || rws_qr_exact(true)))
+  if (at_qr < 0 || at_model < 0 || is_table(x) || rws_has_class_wrapper(w, x, true) ||
+      !(rws_qr_exact(false) || rws_qr_exact(true)))
     return false;
 
   /* both still to go out, as lists that a reader finds in this one */
@@ -4152,8 +4149,7 @@ static RWS_NOINLINE bool plan_model(
    are. This takes more than a kilobyte, and write_list() has a stack frame
    for each level that lists are nested: with this in it, the C stack ran
    out at a sixth of the levels that R's serialize() can write (#789). So
-   it is in a raw vector, made for the few lists that can have a use for
-   it. */
+   it is in a raw vector, made for the few lists that have a use for it. */
 typedef struct list_plans {
   bool fitted;   /* whether 'fit' holds, and so on */
   bool computed;
@@ -4196,37 +4192,40 @@ static RWS_NOINLINE list_plans* plan_list(
   if (named == n)
     return NULL;
 
-  list_plans* plans = (list_plans*) RAW(PROTECT(Rf_allocVector(RAWSXP, sizeof(list_plans))));
-  plans->fitted = w->policy.try_fit && n >= 3 && plan_fit(w, x, items, n, &plans->fit, order);
+  /* On the stack for now, as an allocation for each list that has such a
+     name and is no fit would make many small ones slow to write. */
+  list_plans found;
+  found.fitted = w->policy.try_fit && n >= 3 && plan_fit(w, x, names, items, n, &found.fit, order);
+  /* A list that plan_fit() took is that one's alone: its vectors follow
+     from elements in the order that it chose, or left. */
+  found.computed = !found.fitted && w->policy.try_glm && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
+    plan_glm(w, x, names, items, n, &found.glm, order);
+  /* after those two, whose orders it keeps but for the model frame */
+  const rws_fit* fit = found.fitted ? &found.fit : NULL;
+  const rws_glm* glm = found.computed ? &found.glm : NULL;
+  found.modelled = w->policy.try_qr_lookups &&
+    plan_model(w, x, names, items, n, fit, glm, &found.model, found.places, order);
+  if (!found.fitted && !found.computed && !found.modelled)
+    return NULL;
+
+  list_plans* plans = (list_plans*) RAW(PROTECT(Rf_allocVector(RAWSXP, sizeof(found))));
+  memcpy(plans, &found, sizeof(found));
+  if (order->places != NULL)
+    order->places = plans->places;
   if (plans->fitted) {
     w->n_fit_scalars += rws_fit_taken(&plans->fit);
     plans->fit.outer = w->fit;
     w->fit = &plans->fit;
   }
-
-  /* A list that plan_fit() took is that one's alone: its vectors follow
-     from elements in the order that it chose, or left. */
-  plans->computed = !plans->fitted && w->policy.try_glm && n >= GLM_MIN_ELEMENTS && n <= GLM_MAX_ELEMENTS &&
-    plan_glm(w, x, items, n, &plans->glm, order);
   if (plans->computed) {
     plans->glm.outer = w->glm;
     w->glm = &plans->glm;
   }
-
-  /* after those two, whose orders it keeps but for the model frame */
-  const rws_fit* fit = plans->fitted ? &plans->fit : NULL;
-  const rws_glm* glm = plans->computed ? &plans->glm : NULL;
-  plans->modelled = w->policy.try_qr_lookups &&
-    plan_model(w, x, items, n, fit, glm, &plans->model, plans->places, order);
   if (plans->modelled) {
     plans->model.outer = w->model;
     w->model = &plans->model;
   }
-
-  if (plans->fitted || plans->computed || plans->modelled)
-    return plans;
-  UNPROTECT(1);
-  return NULL;
+  return plans;
 }
 
 /* The list that 'plans' are for is about to write its element 'i'. */
