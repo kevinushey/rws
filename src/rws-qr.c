@@ -191,7 +191,9 @@ typedef struct step_loops {
 # define RWS_QR_FMA_TARGET 1
 # define FUSED_TARGET __attribute__((target("fma")))
 # define FUSED_INSTRUCTION(x, y, z) __builtin_fma(x, y, z)
+# define AVX_TARGET __attribute__((target("avx")))
 # include <cpuid.h>
+# include <immintrin.h>
 
 /* ECX of CPUID leaf 1, or 0 where there is none */
 static unsigned int cpu_features(void)
@@ -212,6 +214,7 @@ static unsigned int saved_registers(void)
 # define RWS_QR_FMA_TARGET 1
 # define FUSED_TARGET
 # define FUSED_INSTRUCTION(x, y, z) _mm_cvtsd_f64(_mm_fmadd_sd(_mm_set_sd(x), _mm_set_sd(y), _mm_set_sd(z)))
+# define AVX_TARGET
 # include <intrin.h>
 
 static unsigned int cpu_features(void)
@@ -270,16 +273,27 @@ static void axpy4_fused_target(double* restrict y, const double* x, size_t strid
 }
 
 /* __builtin_cpu_supports() answers this from the compiler's runtime
-   library, which a Rust program on macOS is linked without. */
-static bool has_fma(void)
+   library, which a Rust program on macOS is linked without. Asked once, as
+   CPUID can take a virtual machine longer than a product of a few rows. */
+static bool has_avx(void)
 {
-  /* the instructions, AVX, and XGETBV to ask what the system saves */
-  const unsigned int needed = (1u << 12) | (1u << 28) | (1u << 27);
+  static int known = -1;
+  if (known >= 0)
+    return known;
+
+  /* the instructions, and XGETBV to ask what the system saves */
+  const unsigned int needed = (1u << 28) | (1u << 27);
   bool has = (cpu_features() & needed) == needed;
 
   /* the instructions fault unless the system saves the registers of both
      SSE and AVX */
-  return has && (saved_registers() & 0x6) == 0x6;
+  known = has && (saved_registers() & 0x6) == 0x6;
+  return known;
+}
+
+static bool has_fma(void)
+{
+  return has_avx() && (cpu_features() & (1u << 12)) != 0;
 }
 #else
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
@@ -658,6 +672,42 @@ static void axpy4_separate(double* restrict y, const double* x, size_t stride, c
   }
 }
 
+/* As above, for processors with AVX, whose registers hold four doubles. A
+   product and a sum of four round each as they would one. clang-cl before
+   version 19 and GCC before 4.9 declare the intrinsics only in a build for
+   AVX, and go without this loop. */
+#if defined(RWS_QR_FMA_TARGET) && !(defined(_MSC_VER) && defined(__clang__) && __clang_major__ < 19) && \
+    !(defined(__GNUC__) && !defined(__clang__) && __GNUC__ * 100 + __GNUC_MINOR__ < 409)
+# define RWS_QR_AVX_TARGET 1
+# if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+# endif
+AVX_TARGET
+static void axpy4_separate_avx(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
+{
+  const double* x0 = x;
+  const double* x1 = x0 + stride;
+  const double* x2 = x1 + stride;
+  const double* x3 = x2 + stride;
+  __m256d t0 = _mm256_set1_pd(t[0]), t1 = _mm256_set1_pd(t[1]);
+  __m256d t2 = _mm256_set1_pd(t[2]), t3 = _mm256_set1_pd(t[3]);
+  size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d a = _mm256_loadu_pd(y + i);
+    a = _mm256_add_pd(a, _mm256_mul_pd(t0, _mm256_loadu_pd(x0 + i)));
+    a = _mm256_add_pd(a, _mm256_mul_pd(t1, _mm256_loadu_pd(x1 + i)));
+    a = _mm256_add_pd(a, _mm256_mul_pd(t2, _mm256_loadu_pd(x2 + i)));
+    a = _mm256_add_pd(a, _mm256_mul_pd(t3, _mm256_loadu_pd(x3 + i)));
+    _mm256_storeu_pd(y + i, a);
+  }
+
+  /* SSE code is slow on some processors until this, which GCC before
+     version 14 leaves out ahead of a call within a file */
+  _mm256_zeroupper();
+  axpy4_separate(y + i, x + i, stride, t, n - i);
+}
+#endif
+
 /* The dot products of dqrdc2, added to 'sum' in order as R's own BLAS sums
    them, here with each product rounded before it is added. */
 typedef double (*dot_fn)(const double* x, const double* y, size_t n, double sum);
@@ -883,6 +933,17 @@ static bool exact_four_steps(axpy4_fn axpy4, bool fused)
   return true;
 }
 
+/* The loop that takes four steps that round twice. Only this machine's is
+   the one for AVX, so that tests reach the other on any processor. */
+static axpy4_fn four_separate(void)
+{
+#ifdef RWS_QR_AVX_TARGET
+  if (test_machine == RWS_QR_THIS_MACHINE && has_avx())
+    return axpy4_separate_avx;
+#endif
+  return axpy4_separate;
+}
+
 /* The loop that takes four of the steps of 'one', or NULL. */
 static axpy4_fn four_steps(axpy_fn one)
 {
@@ -901,7 +962,7 @@ static axpy4_fn four_steps(axpy_fn one)
   }
 
   if (one == axpy_separate)
-    return axpy4_separate;
+    return four_separate();
   return one == one_fused ? four_fused : NULL;
 }
 
@@ -926,6 +987,12 @@ bool rws_qr_exact(bool fused)
 {
   step_loops loops;
   return exact_loops(fused, &loops);
+}
+
+bool rws_qr_takes_avx(void)
+{
+  step_loops loops;
+  return exact_loops(false, &loops) && loops.four != NULL && loops.four != axpy4_separate;
 }
 
 /* ---- a matrix product in the reference BLAS's order (rws-product.c) ---- */

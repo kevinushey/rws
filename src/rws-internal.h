@@ -1996,7 +1996,8 @@ const double* rws_glm_weights(rws_writer* w, const double* qr, size_t rows, size
 /* For tests: the machine that fused steps are computed as on, this one,
    one whose processor has no FMA instructions, one whose fma() rounds
    twice, one whose loops of four steps round the other way, or one that
-   has no loop whose steps round once, and so refuses fused steps. */
+   has no loop whose steps round once, and so refuses fused steps. All but
+   this one compute the other steps as on a processor without AVX. */
 typedef enum rws_qr_machine {
   RWS_QR_THIS_MACHINE,
   RWS_QR_WITHOUT_FMA,
@@ -2007,6 +2008,9 @@ typedef enum rws_qr_machine {
 /* Sets the machine that fused steps are computed as on, and returns what
    it was. */
 rws_qr_machine rws_qr_test_machine(rws_qr_machine machine);
+/* For tests: whether steps that round twice are taken four at a time with
+   AVX here, and now. */
+bool rws_qr_takes_avx(void);
 /* fma(x[i], y[i], z[i]) as the fused steps compute it, into 'out'. */
 void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n);
 

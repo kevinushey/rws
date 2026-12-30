@@ -2,10 +2,11 @@
 # library's own: a shared library does not export them.
 #
 #   fma-test.c   the fused steps of a replayed QR matrix
+#   steps-test.c its other steps, four at a time with AVX and without
 #   exp-test.c   the exponential of the vectors of a glm() fit
 #   log-test.c   the logarithms that derived columns are predicted with
 if(NOT BUILD_SHARED_LIBS)
-  foreach(test fma exp log)
+  foreach(test fma steps exp log)
     add_executable(rws-qr-${test} ${test}-test.c)
     target_include_directories(rws-qr-${test} PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(rws-qr-${test} PRIVATE rws::rws)
