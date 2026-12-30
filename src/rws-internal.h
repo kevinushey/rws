@@ -2186,10 +2186,12 @@ typedef struct rws_reach {
 
 #define RWS_READER_TABLES 5
 
-/* An object left packed, by request or after an error. See read_required(). */
+/* An object or pairlist tail left packed. See read_required(). */
 typedef struct rws_unrestored {
   R_xlen_t id;
   SEXP detail; /* class in the string table if skipped, otherwise its failure note */
+  size_t tail; /* one-based index of a pairlist's tail in this table */
+  const char* role; /* what needs the pairlist while it is still open */
 } rws_unrestored;
 
 typedef struct rws_reader {
@@ -2249,7 +2251,7 @@ typedef struct rws_reader {
   rws_unrestored* unrestored;
   size_t n_unrestored;
   size_t unrestored_capacity;
-  R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM read */
+  R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM, or a pairlist's tail (-1 if neither) */
   const uint8_t* raw_cur;
   const uint8_t* raw_end;
   uint8_t* decoded;

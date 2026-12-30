@@ -132,6 +132,53 @@ test_that("a shared pairlist tail uses its wrapper once in either order", {
   }
 })
 
+test_that("a function needs a wrapped tail of its formals restored", {
+  make_tail <- function(y) structure(pairlist(y = y), class = "rws_tail")
+  broken <- FALSE
+  set_wrapper("rws_tail", function(x) pairlist(y = x$y - 8L), function(x) {
+    if (broken)
+      stop("not now")
+    make_tail(x$y + 8L)
+  })
+  tail <- make_tail(7L)
+  args <- set_tag(cons(1L, tail), quote(x))
+  f <- eval(call("function", args, quote(x + y)), globalenv())
+  file <- tempfile()
+  on.exit(unlink(file), add = TRUE)
+  # Read the tail inline, by reference, and as part of an ordinary
+  # pairlist that only a later reference uses as formals.
+  for (a in list(1, tail, args)) {
+    object <- list(a = a, f = f)
+    bytes <- rws_serialize(object)
+    expect_identical(rws_unserialize(bytes)$f(), 8L)
+    expect_error(rws_unserialize(bytes, unwrap = FALSE),
+                 "unwrapping disabled.*'rws_tail'.*the formals of a function")
+
+    rws_save(file, list2env(object))
+    target <- list2env(list(a = "before"))
+    broken <- TRUE
+    expect_error(rws_load(file, target),
+                 "cannot load 'f'.*'rws_tail'.*the formals of a function.*not now")
+    expect_identical(as.list(target), list(a = "before"))
+    broken <- FALSE
+  }
+
+  # A default can lead to the function before its tail has been read.
+  e <- new.env(parent = emptyenv())
+  recursive <- set_tag(cons(e, tail), quote(x))
+  e$f <- eval(call("function", recursive, quote(y)), globalenv())
+  bytes <- rws_serialize(recursive)
+  expect_identical(rws_unserialize(bytes)$x$f(), 7L)
+  expect_error(rws_unserialize(bytes, unwrap = FALSE),
+               "unwrapping disabled.*'rws_tail'.*the formals of a function")
+
+  # Both an ordinary pairlist and a default argument can hold packed values.
+  g <- eval(call("function", pairlist(x = tail), quote(x)), globalenv())
+  packed <- rws_unserialize(rws_serialize(list(args, g)), unwrap = FALSE)
+  expect_identical(cdr(packed[[1]]), pairlist(y = -1L))
+  expect_identical(formals(packed[[2]])$x, pairlist(y = -1L))
+})
+
 test_that("workspace bindings and nested wrappers share the restored object", {
   box <- function(x) structure(list(value = x), class = "rws_box")
   set_wrapper("rws_box", function(x) x$value, box)

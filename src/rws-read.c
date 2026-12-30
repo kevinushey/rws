@@ -403,9 +403,18 @@ static inline SEXP referenced_object(rws_reader* r, uint64_t id)
   return x;
 }
 
-/* For an object left packed, the class or failure note kept by
-   note_unrestored(). Otherwise NULL. */
-static SEXP unrestored_detail(const rws_reader* r, R_xlen_t id)
+/* Keep the ids in order. A shared pairlist gets its id before we
+   know whether its tail will be left packed, so reserve its place. */
+static void note_unrestored(rws_reader* r, SEXP detail)
+{
+  if (r->n_unrestored == r->unrestored_capacity)
+    r->unrestored = grow_array(r->unrestored, &r->unrestored_capacity, sizeof(*r->unrestored));
+
+  rws_unrestored entry = { r->objects.count - 1, detail, 0, NULL };
+  r->unrestored[r->n_unrestored++] = entry;
+}
+
+static rws_unrestored* find_unrestored(const rws_reader* r, R_xlen_t id)
 {
   size_t low = 0;
   size_t high = r->n_unrestored;
@@ -417,8 +426,19 @@ static SEXP unrestored_detail(const rws_reader* r, R_xlen_t id)
       high = middle;
   }
 
-  bool found = low < r->n_unrestored && r->unrestored[low].id == id;
-  return found ? r->unrestored[low].detail : NULL;
+  if (low == r->n_unrestored || r->unrestored[low].id != id)
+    return NULL;
+
+  /* Usually a single link. A second one can arise when the first
+     reached an open pairlist whose own tail was still to come. */
+  rws_unrestored* entry = &r->unrestored[low];
+  while (entry->tail != 0) {
+    rws_unrestored* next = &r->unrestored[entry->tail - 1];
+    if (next->tail != 0)
+      entry->tail = next->tail;
+    entry = next;
+  }
+  return entry;
 }
 
 static SEXP read_ref(rws_reader* r)
@@ -1969,6 +1989,8 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
     if (cell == x && (tag & RWS_FLAG_SHARED)) {
       register_object(r, x);
       open_object(r, r->objects.count - 1);
+      if (r->custom)
+        note_unrestored(r, NULL);
     }
 
     /* a tag is a symbol nearly always, but need not be: the hash tables
@@ -1992,6 +2014,8 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
   return x;
 }
 
+static void require_restored(rws_reader* r, rws_unrestored* entry, const char* role);
+
 static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 {
   /* The head of each run contains every later run and the tail, so all
@@ -2002,10 +2026,10 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
 
   /* A shared tail starts another run. As on write, don't recurse even
      when every cell has its own id. */
+  uint8_t kind;
   for (;;) {
-    if (r->cur == r->end)
-      rws_reader_fill(r, 1);
-    if ((*r->cur & RWS_KIND_MASK) != RWS_PAIRLIST)
+    kind = rws_peek_u8(r) & RWS_KIND_MASK;
+    if (kind != RWS_PAIRLIST)
       break;
 
     SEXP previous = last;
@@ -2018,10 +2042,26 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
   if (tail != R_NilValue)
     SETCDR(last, tail);
 
+  /* A function can use any of the shared heads as its formals later.
+     Pass the tail's id to read_required() for an inline pairlist too.
+     Objects read for the tags, attributes and defaults don't count. */
+  if (kind != RWS_REF && kind != RWS_CUSTOM)
+    r->item_id = -1;
+  rws_unrestored* packed = r->item_id >= 0 ? find_unrestored(r, r->item_id) : NULL;
+
   /* each head is complete once the heads after it are */
   while (r->n_open > mark) {
     size_t head = r->n_open - 1;
     R_xlen_t id = r->open_ids[head];
+    if (packed != NULL) {
+      rws_unrestored* entry = find_unrestored(r, id);
+      if (entry->role != NULL)
+        require_restored(r, packed, entry->role);
+      entry->tail = (size_t) (packed - r->unrestored) + 1;
+    } else if (r->n_unrestored > 0 && r->unrestored[r->n_unrestored - 1].id == id) {
+      /* Drop the reservation when nothing has been recorded since. */
+      r->n_unrestored--;
+    }
     size_t reach = r->open_reach[head];
     close_objects(r, head);
     settle_reach(r, id, reach);
@@ -2052,14 +2092,13 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
  * Go by the id and not by the type: an object can be wrapped as a value of
  * the type that is needed, and different objects as the same value.
  */
-static SEXP read_required(rws_reader* r, const char* role)
+static void require_restored(rws_reader* r, rws_unrestored* entry, const char* role)
 {
-  if (r->cur == r->end)
-    rws_reader_fill(r, 1);
-  uint8_t kind = *r->cur & RWS_KIND_MASK;
-
-  SEXP x = read_item(r);
-  SEXP detail = kind == RWS_REF || kind == RWS_CUSTOM ? unrestored_detail(r, r->item_id) : NULL;
+  /* An environment in a default can hold the function itself. In that
+     case read_pairlist() checks the tail when it gets to it. */
+  if (is_open(r, entry->id))
+    entry->role = role;
+  SEXP detail = entry->detail;
   if (detail != NULL) {
     if (r->no_unwrap) {
       if (r->variable != NULL)
@@ -2079,6 +2118,17 @@ static SEXP read_required(rws_reader* r, const char* role)
       role,
       CHAR(STRING_ELT(detail, 2))
     );
+  }
+}
+
+static SEXP read_required(rws_reader* r, const char* role)
+{
+  uint8_t kind = rws_peek_u8(r) & RWS_KIND_MASK;
+  SEXP x = read_item(r);
+  if (kind == RWS_REF || kind == RWS_CUSTOM || kind == RWS_PAIRLIST) {
+    rws_unrestored* entry = find_unrestored(r, r->item_id);
+    if (entry != NULL)
+      require_restored(r, entry, role);
   }
   return x;
 }
@@ -3426,17 +3476,6 @@ static SEXP try_unwrap(rws_reader* r, SEXP (*fn)(void*), unwrap_call* call)
   call->failure = rws_note_failure(r->wrapper_failures, r->variable, call->class, value);
   UNPROTECT(1);
   return NULL;
-}
-
-/* Note that the last object is only what its wrapper made of it. The ids
-   of these come in order: each has its own once it is complete. */
-static void note_unrestored(rws_reader* r, SEXP detail)
-{
-  if (r->n_unrestored == r->unrestored_capacity)
-    r->unrestored = grow_array(r->unrestored, &r->unrestored_capacity, sizeof(*r->unrestored));
-
-  rws_unrestored entry = { r->objects.count - 1, detail };
-  r->unrestored[r->n_unrestored++] = entry;
 }
 
 static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
