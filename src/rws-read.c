@@ -1528,8 +1528,8 @@ static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
   return rws_digits_string(shape, (uint64_t) value);
 }
 
-/* A character vector after RWS_DIGITS_MARKER. */
-static SEXP read_digits(rws_reader* r, uint8_t tag)
+/* Keep the digit buffers out of the frame of ordinary character vectors. */
+static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
 {
   if (!rws_has_feature(r->block_versions, RWS_VERSION_DIGITS))
     rws_corrupt("unexpected strings of digits");
@@ -1617,7 +1617,23 @@ static SEXP read_string_rows(rws_reader* r, uint8_t tag)
   return x;
 }
 
-/* Keep the batch out of the recursive read_item() frame. */
+/* The batch in read_repeated_strings() can go off the stack before
+   finish_strings() reads the attributes, which can themselves be strings. */
+static RWS_NOINLINE void read_plain_strings(rws_reader* r, SEXP x, R_xlen_t n)
+{
+  R_xlen_t i = 0;
+  while (i < n) {
+    /* A nonzero even first byte starts a new string. */
+    if (r->cur != r->end && (*r->cur == 0 || (*r->cur & 1)))
+      i += read_repeated_strings(r, x, i, n);
+    if (i == n)
+      break;
+
+    SET_STRING_ELT(x, i, read_string(r));
+    i++;
+  }
+}
+
 static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
 {
   bool dictionary = (tag & RWS_KIND_MASK) == RWS_STR_DICT;
@@ -1676,17 +1692,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     for (R_xlen_t i = 0; i < n; i++)
       SET_STRING_ELT(x, i, read_string_id(r, &previous));
   } else {
-    R_xlen_t i = 0;
-    while (i < n) {
-      /* A nonzero even first byte starts a new string. */
-      if (r->cur != r->end && (*r->cur == 0 || (*r->cur & 1)))
-        i += read_repeated_strings(r, x, i, n);
-      if (i == n)
-        break;
-
-      SET_STRING_ELT(x, i, read_string(r));
-      i++;
-    }
+    read_plain_strings(r, x, n);
   }
 
   UNPROTECT(1);
