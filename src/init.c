@@ -892,6 +892,7 @@ static SEXP r_rws_compact_trials(SEXP object)
   collect_diagnostics(object, RWS_COMPACT, &stats);
   const diagnostic trials[] = {
     { "plain_trials", (double) stats.plain_trials },
+    { "plain_skipped", (double) stats.plain_skipped },
     { "whole_trials", (double) stats.whole_trials },
     { "text_trials", (double) stats.text_trials },
     { "prefix_trials", (double) stats.prefix_trials },

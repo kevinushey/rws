@@ -617,6 +617,84 @@ static bool try_plain_frame(const uint8_t* data, size_t n, unsigned width, size_
   return sample_repeats(sample, true, distinct);
 }
 
+/*
+ * Whether a large block has sequences that repeat: of 1,024 pairs of
+ * neighbours from all over it, over a third of those that come back do so
+ * with the same element after them. A pair whose second element is the same
+ * as the one after it says nothing about that. The places are pseudorandom,
+ * as any regular steps can fall in with a period of the block, or miss it.
+ * Only the last place of each hash is kept, so some repeats go unnoticed.
+ */
+static bool repeats_sequences(const uint8_t* data, size_t count, unsigned width)
+{
+  uint32_t places[2048] = { 0 }; /* counted from one */
+  unsigned repeats = 0;
+  unsigned followed = 0;
+  uint64_t random = 0;
+  for (size_t i = 0; i < 1024; i++) {
+    random = random * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+    size_t at = (size_t) ((random >> 32) * (count - 2) >> 32);
+    const uint8_t* pair = data + at * width;
+    const uint8_t* next = pair + 2 * width;
+    if (same_element(next - width, next, width))
+      continue;
+
+    uint64_t first = 0, second = 0;
+    memcpy(&first, pair, width);
+    memcpy(&second, pair + width, width);
+    uint64_t hash = (first * UINT64_C(0x9E3779B97F4A7C15) + second) * UINT64_C(0x9E3779B97F4A7C15);
+    uint32_t* slot = &places[hash >> 53];
+    size_t place = *slot;
+    *slot = (uint32_t) at + 1;
+    if (place == 0 || place == at + 1)
+      continue;
+
+    const uint8_t* earlier = data + (place - 1) * width;
+    if (memcmp(earlier, pair, 2 * width) == 0) {
+      repeats++;
+      followed += same_element(earlier + 2 * width, next, width);
+    }
+  }
+  return followed >= 6 && followed > repeats / 3;
+}
+
+/* This much of a large block stands for all of it in sample_loses(). */
+#define RWS_PLAIN_SAMPLE_SIZE ((size_t) 32768)
+
+/*
+ * Whether an unshuffled frame of a large block is unlikely to come under
+ * 'best', going by a frame of 8 KiB from the middle of each quarter, which
+ * has to lose by more than a fifth. 'scratch' has room for a block.
+ *
+ * Sequences that repeat are what an unshuffled frame is for, and the sample
+ * can be too small to have most of them twice. A block of those is not
+ * judged by it. Nor is one that comes to very little already: compressing
+ * all of that takes hardly longer than the sample does.
+ */
+static bool sample_loses(
+  rws_zstd_encoder* encoder,
+  const uint8_t* data,
+  size_t n,
+  unsigned width,
+  size_t best,
+  uint8_t* scratch
+) {
+  if (n <= RWS_FRAME_SAMPLE_MIN || best <= n / 32)
+    return false;
+
+  size_t part = RWS_PLAIN_SAMPLE_SIZE / 4;
+  for (size_t i = 0; i < 4; i++) {
+    size_t offset = (2 * i + 1) * (n - part) / 8;
+    memcpy(scratch + i * part, data + (offset - offset % 8), part);
+  }
+
+  uint8_t* frame = scratch + RWS_PLAIN_SAMPLE_SIZE;
+  size_t room = RWS_BLOCK_SIZE - RWS_PLAIN_SAMPLE_SIZE;
+  size_t size = rws_zstd_compress(encoder, scratch, RWS_PLAIN_SAMPLE_SIZE, frame, room);
+  bool loses = (uint64_t) size * n > (uint64_t) RWS_PLAIN_SAMPLE_SIZE * (best + best / 5);
+  return loses && !repeats_sequences(data, n / width, width);
+}
+
 /* The first few repeats can hide a change further into the block.
    Sample a KiB from each quarter, keeping adjacent values together.
    Move the samples on successive blocks so that the same change
@@ -1848,11 +1926,18 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
      wins ends that trial. */
   bool runs = w->policy.try_rle && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE &&
               sample_runs(data, n / width, width);
-  if (rws_is_element_width(width) && try_unshuffled(w, data, n, width) &&
-      (runs || try_plain_frame(data, n, width, search->best.size))) {
+  uint8_t* dest = spare_block(space, &search->best);
+  bool unshuffled = rws_is_element_width(width) && try_unshuffled(w, data, n, width) &&
+                    (runs || try_plain_frame(data, n, width, search->best.size));
+  if (unshuffled && !runs && w->policy.plain_frames == RWS_FULL &&
+      sample_loses(space->encoder, data, n, width, best_size(search), dest)) {
+    unshuffled = false;
+    if (stats != NULL)
+      stats->plain_skipped++;
+  }
+  if (unshuffled) {
     if (stats != NULL && width == 8)
       stats->plain_trials++;
-    uint8_t* dest = spare_block(space, &search->best);
     size_t bytes = rws_zstd_compress(space->encoder, data, n, dest, rws_trial_room(best_size(search), n));
     rws_encoding frame = { dest, bytes, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
     if (frame.size != 0 && block_size(n, &frame, plan) < best_size(search)) {
