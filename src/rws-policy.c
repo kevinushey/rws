@@ -64,6 +64,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
     search_method(mode, "RWS_FLOAT32_STRIDES", RWS_SAMPLE);
   if (mode == RWS_COMPACT && policy.try_float32_strides == RWS_FULL)
     policy.try_float32_strides = RWS_SAMPLE;
+  policy.try_float32_lattice = RWS_EXACT_DIVISION && policy.try_float32 && enabled("RWS_FLOAT32_LATTICE");
   policy.try_delta = search_method(mode, "RWS_DELTA", RWS_SAMPLE);
   policy.try_predict = search_method(mode, "RWS_PREDICT", RWS_SAMPLE);
   policy.try_matrix_rows = search_method(mode, "RWS_MATRIX_ROWS", RWS_SAMPLE);

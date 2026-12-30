@@ -1992,6 +1992,7 @@ static void try_prediction_filters(block_search* search)
       data,
       n,
       try_keys,
+      w->policy.try_float32_lattice,
       &w->prediction.float32,
       w->policy.try_float32_strides,
       best_size(search),

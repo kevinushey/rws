@@ -863,6 +863,7 @@ typedef struct rws_compression_policy {
   bool try_scales;
   bool try_float32;
   rws_search try_float32_strides;
+  bool try_float32_lattice;
   rws_search try_delta;
   bool try_patches;
   bool try_dominant;
@@ -2483,6 +2484,7 @@ size_t rws_encode_float32(
   const uint8_t* data,
   size_t n,
   bool try_keys,
+  bool try_lattice,
   const rws_float32_strides* strides,
   rws_search search,
   size_t limit,

@@ -65,7 +65,7 @@ test_that("version 1 fixtures cover every block codec, filter and payload method
   # The high nibble is what a derived block predicts for a missing term.
   expect_setequal(columns %% 16L, 0:13)  # Column transforms 0..3 and derived columns 4..13
   expect_setequal(columns %/% 16L, 0:3)
-  expect_setequal(float32, 0:2)     # Keys, their differences and those a stride back
+  expect_setequal(float32, 0:3)     # Keys, their differences, those a stride back, and a lattice
 })
 
 test_that("numeric runs retain every bit at both widths", {
@@ -299,6 +299,24 @@ test_that("pins the sources of a selection in a full history", {
 check_fixture("ordered", fixture_ordered())
 check_fixture("float32", fixture_float32())
 check_fixture("float32-strides", fixture_float32_strides())
+
+test_that("floats on a lattice come back from whole numbers, strides and runs of offsets", {
+  bytes <- readBin(fixture_path("float32-lattice"), "raw", file.size(fixture_path("float32-lattice")))
+  expect_true(has_feature(bytes, "float32") && has_feature(bytes, "float32_lattice"))
+  if (!packs_decimals()) {
+    expect_error(rws_read(fixture_path("float32-lattice")), "cannot be read exactly")
+    return()
+  }
+
+  # The method, the special double, a place, three strides and five runs:
+  # the hundredth is a run of its own.
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "float32"]
+  expect_identical(as.integer(bytes[at + c(0L, 9L, 10L, 23L)]), c(3L, 1L, 3L, 4L))
+  expect_identical(readBin(bytes[at + 11:22], "integer", 3L, endian = "little"), c(1L, 16L, 384L))
+  for (out in read_fixture("float32-lattice"))
+    expect_true(identical(out, fixture_float32_lattice(), num.eq = FALSE, single.NA = FALSE))
+})
 check_fixture("text", fixture_text())
 check_fixture("strings", fixture_strings())
 

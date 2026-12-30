@@ -85,6 +85,8 @@ rws_header rws_decode_header(rws_reader* r)
     rws_corrupt("wide matrices of many rows require wide matrices");
   if ((extensions & RWS_VERSION_FLOAT32_STRIDES) && !(extensions & RWS_VERSION_FLOAT32))
     rws_corrupt("float32 strides require float32 blocks");
+  if ((extensions & RWS_VERSION_FLOAT32_LATTICE) && !(extensions & RWS_VERSION_FLOAT32))
+    rws_corrupt("float32 lattices require float32 blocks");
   if ((extensions & RWS_VERSION_SUMS) && !(extensions & RWS_VERSION_DERIVED))
     rws_corrupt("column sums require derived columns");
   if ((extensions & RWS_VERSION_RECYCLED) && !(extensions & RWS_VERSION_DERIVED))
@@ -227,6 +229,8 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
   if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
     version |= RWS_VERSION_FLOAT32_STRIDES;
+  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
+    version |= RWS_VERSION_FLOAT32_LATTICE;
   if (best->codec == RWS_CODEC_PREFIX)
     version = RWS_VERSION_PREFIX;
   if (best->codec == RWS_CODEC_HEX)

@@ -1867,7 +1867,7 @@ void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, u
  * The float whose key is UINT32_MAX can only be that special pattern,
  * which is that float's double when nothing else needs the code.
  */
-enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES, FLOAT32_STRIDE = RWS_FLOAT32_STRIDE };
+enum { FLOAT32_KEYS, FLOAT32_DIFFERENCES, FLOAT32_STRIDE = RWS_FLOAT32_STRIDE, FLOAT32_LATTICE = RWS_FLOAT32_LATTICE };
 #define FLOAT32_HEADER 9
 #define FLOAT32_STRIDE_HEADER (FLOAT32_HEADER + 4)
 #define FLOAT32_SIGN UINT32_C(0x80000000)
@@ -2041,12 +2041,418 @@ static inline bool float32_differences(
   return reserved != 0;
 }
 
+/*
+ * Floats that are the nearest to decimals, as an array of measurements
+ * kept to a decimal place is: element i is the float nearest
+ * (k[i] - offset) / 10^places, for a whole number k[i] and an offset
+ * that holds over a run of elements. The numbers k differ less between
+ * neighbours than the patterns of the floats do. The payload of
+ * FLOAT32_LATTICE:
+ *
+ *   method   1 byte
+ *   special  8 bytes: as above
+ *   places   1 byte: 1 to LATTICE_MAX_PLACES
+ *   strides  1 byte: how many follow, at most LATTICE_MAX_STRIDES
+ *            4 bytes each: ascending, from 1 to one less than the number
+ *            of elements, and not 1 alone
+ *   runs     1 byte: how many follow, at least one
+ *            4 and 8 bytes each: the elements of the run, at least one,
+ *            and its offset, a double that is zero or from 2^-32 to 1
+ *            in size
+ *   frames   as above, of the four planes of the codes
+ *
+ * A code is the zigzag difference of k from its prediction, modulo 2^32.
+ * The reserved code repeats the k before it, which is zero ahead of the
+ * first element. The prediction is the Lorenzo predictor over the
+ * strides: the sum of k a stride back, less k at each sum of two strides,
+ * plus k at the sum of three. An element takes as many of the strides,
+ * from the first, as have a sum no more than its index, and with none it
+ * takes the k before it. So no strides give the differences from the
+ * element before, one stride gives those from a stride back, and 1 with
+ * the distances between neighbours along the dimensions of an array
+ * predicts an element from the other corners of the cell that it closes.
+ *
+ * The subtraction, the division and the conversion to float are single
+ * IEEE operations, so every reader that rws_exact_division() admits
+ * computes the same floats. The limits on the places and the offset keep
+ * each of them zero or a normal float, which flushing subnormals to zero
+ * does not change. The writer checks every element with this arithmetic.
+ */
+#define LATTICE_MAX_PLACES 9
+#define LATTICE_MAX_STRIDES 3
+#define LATTICE_MAX_RUNS 255
+#define LATTICE_RUN_BYTES 12
+#define LATTICE_SAMPLES 32
+#define LATTICE_PASSES 2
+/* The most that half the distance from a float to the next can be, in
+   whole numbers: four floats or more to each. A lattice any finer than
+   the floats says nothing about them. As a float has 24 bits, this also
+   keeps k under 2^22 in size, so that no difference of two predictions
+   takes the reserved code, and it leaves out infinities and NaN. */
+#define LATTICE_GAP 0.125
+/* How far from a whole number a sampled element may be, past that. */
+#define LATTICE_OFFSET 0.0625
+
+typedef struct lattice_run {
+  uint32_t length;
+  double offset;
+} lattice_run;
+
+typedef struct lattice_strides {
+  uint32_t strides[LATTICE_MAX_STRIDES];
+  unsigned count;
+} lattice_strides;
+
+static const double lattice_scales[LATTICE_MAX_PLACES + 1] = { 1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9 };
+
+static inline uint32_t load32(const uint8_t* source)
+{
+  uint32_t value;
+  memcpy(&value, source, 4);
+  return value;
+}
+
+static inline uint32_t lattice_pattern(uint32_t k, double offset, double scale)
+{
+  float value = (float) (((double) (int32_t) k - offset) / scale);
+  uint32_t pattern;
+  memcpy(&pattern, &value, 4);
+  return pattern;
+}
+
+/* The first element that takes 'terms' of the strides, or 'count'. */
+static inline size_t lattice_reach(const lattice_strides* strides, unsigned terms, size_t count)
+{
+  uint64_t sum = 0;
+  for (unsigned j = 0; j < terms; j++)
+    sum += strides->strides[j];
+  return sum < count ? (size_t) sum : count;
+}
+
+/* 'i' is at least the sum of the first 'terms' strides. */
+static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const uint32_t* strides, unsigned terms)
+{
+  const uint8_t* at = k + 4 * i;
+  if (terms == 0)
+    return i ? load32(at - 4) : 0;
+
+  size_t a = strides[0];
+  if (terms == 1)
+    return load32(at - 4 * a);
+
+  size_t b = strides[1];
+  uint32_t face = load32(at - 4 * a) + load32(at - 4 * b) - load32(at - 4 * (a + b));
+  if (terms == 2)
+    return face;
+
+  size_t c = strides[2];
+  return face + load32(at - 4 * c) - load32(at - 4 * (a + c)) - load32(at - 4 * (b + c)) +
+         load32(at - 4 * (a + b + c));
+}
+
+/* Half the distance from the float with these bits to the next one away
+   from zero, which a power of two has twice as far off as the one
+   towards zero. */
+static inline double lattice_gap(uint64_t bits)
+{
+  uint64_t exponent = (bits >> 52) & 0x7ff;
+  if (exponent < 1023 - 126)
+    return 0x1p-150;
+
+  uint64_t half = (exponent - 24) << 52;
+  double gap;
+  memcpy(&gap, &half, 8);
+  return gap;
+}
+
+/* The whole number nearest a scaled element. No libm call per element:
+   see tools/float32.md. */
+static inline int32_t lattice_whole(double scaled)
+{
+  return (int32_t) (scaled + (scaled < 0 ? -0.5 : 0.5));
+}
+
+/* The fewest places, from 'first', at which a sample of the block is
+   whole numbers, or zero if there are none. */
+static unsigned lattice_places(const uint8_t* data, const uint32_t* keys, size_t count, unsigned first)
+{
+  size_t step = count / LATTICE_SAMPLES;
+  for (unsigned places = first; places <= LATTICE_MAX_PLACES; places++) {
+    double scale = lattice_scales[places];
+    bool whole = true, any = false;
+    for (size_t j = 0; j < LATTICE_SAMPLES && whole; j++) {
+      size_t i = j * step + (j * 37) % step;
+      if (keys[i] == UINT32_MAX)
+        continue;
+
+      uint64_t bits;
+      double x;
+      memcpy(&bits, data + 8 * i, 8);
+      memcpy(&x, data + 8 * i, 8);
+      double gap = lattice_gap(bits) * scale;
+      if (gap > LATTICE_GAP)
+        return 0;
+
+      double scaled = x * scale;
+      double rest = (double) lattice_whole(scaled) - scaled;
+      whole = rest >= -gap - LATTICE_OFFSET && rest <= gap + LATTICE_OFFSET;
+      any = true;
+    }
+    if (whole && any)
+      return places;
+  }
+  return 0;
+}
+
+/* The offset of the fewest binary places strictly between 'low' and
+   'high', which are within -1 and 1. */
+static bool lattice_offset(double low, double high, double* offset)
+{
+  *offset = 0;
+  if (low < 0 && high > 0)
+    return true;
+
+  double scale = 1;
+  for (unsigned places = 1; places <= 32; places++) {
+    scale *= 2;
+    double scaled = low * scale;
+    int64_t next = (int64_t) scaled;
+    if ((double) next <= scaled)
+      next++;
+    *offset = (double) next / scale;
+    if (*offset < high)
+      return true;
+  }
+  return false;
+}
+
+/*
+ * Each element allows the offsets that leave its float the nearest one:
+ * an interval about the difference of its whole number from its scaled
+ * value. A run goes on while the intervals of its elements meet, which
+ * makes the fewest runs. Fills 'k', where an element with the reserved
+ * key repeats the one before, and returns the number of runs, or zero
+ * if the block is not on the lattice. The caller still has to check the
+ * elements, as an interval is only as exact as the arithmetic here.
+ */
+static unsigned lattice_runs(
+  const uint8_t* data,
+  const uint32_t* keys,
+  size_t count,
+  double scale,
+  uint8_t* k,
+  lattice_run* runs
+) {
+  unsigned n = 0;
+  size_t start = 0;
+  double low = -1, high = 1;
+  uint32_t last = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (keys[i] == UINT32_MAX) {
+      memcpy(k + 4 * i, &last, 4);
+      continue;
+    }
+
+    uint64_t bits;
+    double x;
+    memcpy(&bits, data + 8 * i, 8);
+    memcpy(&x, data + 8 * i, 8);
+    double gap = lattice_gap(bits) * scale;
+    if (gap > LATTICE_GAP)
+      return 0;
+
+    double scaled = x * scale;
+    int32_t whole = lattice_whole(scaled);
+    last = (uint32_t) whole;
+    memcpy(k + 4 * i, &last, 4);
+
+    double rest = (double) whole - scaled;
+    double inner = (bits << 12) == 0 ? gap / 2 : gap;
+    double from = rest - (bits >> 63 ? inner : gap);
+    double to = rest + (bits >> 63 ? gap : inner);
+    double above = from > low ? from : low;
+    double below = to < high ? to : high;
+    if (!(above < below)) {
+      if (n + 1 == LATTICE_MAX_RUNS || !lattice_offset(low, high, &runs[n].offset))
+        return 0;
+      runs[n++].length = (uint32_t) (i - start);
+      start = i;
+      above = from > -1 ? from : -1;
+      below = to < 1 ? to : 1;
+      if (!(above < below))
+        return 0;
+    }
+    low = above;
+    high = below;
+  }
+
+  if (!lattice_offset(low, high, &runs[n].offset))
+    return 0;
+  runs[n++].length = (uint32_t) (count - start);
+  return n;
+}
+
+/* Whether the reader's arithmetic gives each element of a run. */
+static bool lattice_matches(const uint8_t* k, const uint32_t* keys, size_t count, double offset, double scale)
+{
+  uint32_t wrong = 0;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t key = float_key(lattice_pattern(load32(k + 4 * i), offset, scale));
+    wrong |= (keys[i] != UINT32_MAX) & (key != keys[i]);
+  }
+  return !wrong;
+}
+
+static inline void lattice_sample_bits(
+  const uint8_t* k,
+  const uint32_t* keys,
+  size_t count,
+  const lattice_strides* strides,
+  lattice_strides* chosen,
+  uint64_t* chosen_bits,
+  uint64_t* chosen_base
+) {
+  uint64_t bits = 0, base = 0;
+  for (size_t i = lattice_reach(strides, strides->count, count); i < count; i += 16) {
+    if (keys[i] == UINT32_MAX)
+      continue;
+    uint32_t value = load32(k + 4 * i);
+    bits += code_bits(zigzag32(value - lattice_prediction(k, i, strides->strides, strides->count)));
+    base += code_bits(zigzag32(value - lattice_prediction(k, i, NULL, 0)));
+  }
+  if (bits * *chosen_base < *chosen_bits * base) {
+    *chosen = *strides;
+    *chosen_bits = bits;
+    *chosen_base = base;
+  }
+}
+
+/*
+ * As sample_strides(), over more predictors: each distance alone, and 1
+ * with one or two of them. The one whose codes take the fewest bits
+ * against the differences from the element before, at every 16th element
+ * that has all its neighbours, or no strides if none takes fewer.
+ */
+static lattice_strides lattice_sample(
+  const uint8_t* k,
+  const uint32_t* keys,
+  size_t count,
+  const rws_float32_strides* distances
+) {
+  lattice_strides chosen = { { 0 }, 0 };
+  uint64_t chosen_bits = 1, chosen_base = 1;
+  unsigned usable = distances->count < LATTICE_MAX_STRIDES ? distances->count : LATTICE_MAX_STRIDES;
+  for (unsigned a = 0; a < usable; a++) {
+    lattice_strides alone = { { distances->strides[a] }, 1 };
+    lattice_sample_bits(k, keys, count, &alone, &chosen, &chosen_bits, &chosen_base);
+
+    lattice_strides face = { { 1, distances->strides[a] }, 2 };
+    lattice_sample_bits(k, keys, count, &face, &chosen, &chosen_bits, &chosen_base);
+
+    for (unsigned b = a + 1; b < usable; b++) {
+      lattice_strides cell = { { 1, distances->strides[a], distances->strides[b] }, 3 };
+      lattice_sample_bits(k, keys, count, &cell, &chosen, &chosen_bits, &chosen_base);
+    }
+  }
+  return chosen;
+}
+
+/* No difference takes the reserved code: see LATTICE_GAP. */
+static void lattice_codes(
+  const uint8_t* k,
+  const uint32_t* keys,
+  size_t count,
+  const lattice_strides* strides,
+  uint8_t* codes
+) {
+  size_t i = 0;
+  for (unsigned terms = 0; terms <= strides->count; terms++) {
+    size_t end = terms < strides->count ? lattice_reach(strides, terms + 1, count) : count;
+    for (; i < end; i++) {
+      uint32_t code = zigzag32(load32(k + 4 * i) - lattice_prediction(k, i, strides->strides, terms));
+      if (keys[i] == UINT32_MAX)
+        code = UINT32_MAX;
+      memcpy(codes + 4 * i, &code, 4);
+    }
+  }
+}
+
+/* Zero unless the block is on a lattice and takes fewer than 'best'
+   bytes that way. 'dest' holds the codes and their planes meanwhile. */
+static size_t encode_lattice(
+  rws_block_workspace* w,
+  const uint8_t* data,
+  size_t count,
+  const uint32_t* keys,
+  uint64_t special,
+  const rws_float32_strides* distances,
+  size_t best,
+  uint8_t* dest,
+  uint8_t* scratch
+) {
+  if (count < 2 * LATTICE_SAMPLES || !rws_exact_division())
+    return 0;
+
+  /* A sample can pass at fewer places than the block has: tenths with
+     the odd hundredth among them. More places are tried then, once, as
+     a block that is on no lattice can pass the sample at each. */
+  uint8_t* k = (uint8_t*) w->wholes;
+  lattice_run runs[LATTICE_MAX_RUNS];
+  unsigned places = 0, n_runs = 0;
+  for (unsigned pass = 0; !n_runs; pass++) {
+    places = pass < LATTICE_PASSES ? lattice_places(data, keys, count, places + 1) : 0;
+    if (!places)
+      return 0;
+    n_runs = lattice_runs(data, keys, count, lattice_scales[places], k, runs);
+
+    size_t start = 0;
+    for (unsigned j = 0; j < n_runs; j++) {
+      if (!lattice_matches(k + 4 * start, keys + start, runs[j].length, runs[j].offset, lattice_scales[places]))
+        n_runs = 0;
+      else
+        start += runs[j].length;
+    }
+  }
+
+  lattice_strides strides = lattice_sample(k, keys, count, distances);
+  uint8_t* planes = dest + 4 * count;
+  lattice_codes(k, keys, count, &strides, dest);
+  rws_shuffle(dest, planes, 4 * count, 4);
+
+  size_t header = FLOAT32_HEADER + 3 + 4 * strides.count + LATTICE_RUN_BYTES * n_runs;
+  size_t used = header;
+  for (unsigned j = 0; j < 4 && used < best; j++) {
+    size_t size = rws_zstd_compress(w->encoder, planes + j * count, count, scratch + used, best - used);
+    used = size ? used + size : best;
+  }
+  if (used >= best)
+    return 0;
+
+  uint8_t* at = dest;
+  *at++ = FLOAT32_LATTICE;
+  memcpy(at, &special, 8);
+  at += 8;
+  *at++ = (uint8_t) places;
+  *at++ = (uint8_t) strides.count;
+  memcpy(at, strides.strides, 4 * strides.count);
+  at += 4 * strides.count;
+  *at++ = (uint8_t) n_runs;
+  for (unsigned j = 0; j < n_runs; j++) {
+    memcpy(at, &runs[j].length, 4);
+    memcpy(at + 4, &runs[j].offset, 8);
+    at += LATTICE_RUN_BYTES;
+  }
+  memcpy(dest + header, scratch + header, used - header);
+  return used;
+}
+
 /* Return zero unless the payload is smaller than both 'n' and 'limit'. */
 size_t rws_encode_float32(
   rws_block_workspace* w,
   const uint8_t* data,
   size_t n,
   bool try_keys,
+  bool try_lattice,
   const rws_float32_strides* strides,
   rws_search search,
   size_t limit,
@@ -2112,7 +2518,16 @@ size_t rws_encode_float32(
     candidates[tried++][1] = strides->strides[j];
   }
 
+  /* The lattice goes first: where it holds, a frame of what follows
+     seldom fits in what is left, and stops early. Its numbers are
+     where the differences below go, and the keys stay as they are. */
   size_t best = n < limit ? n : limit;
+  if (try_lattice) {
+    size_t size = encode_lattice(w, data, count, keys, special, strides, best, dest, scratch);
+    if (size)
+      best = size;
+  }
+
   /* Differences and their four byte planes each take half a block. */
   uint32_t* differences = (uint32_t*) w->wholes;
   uint8_t* planes = (uint8_t*) (differences + count);
@@ -2189,12 +2604,188 @@ static inline bool decode_float32_group(
   return !exceptional;
 }
 
+/* The doubles of a run. A group of normal floats widens together, as in
+   decode_float32_group(), and any other group is done again. */
+static void lattice_values(const uint8_t* k, size_t count, double offset, double scale, uint8_t* dest)
+{
+  size_t i = 0;
+  for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
+    uint32_t odd = 0;
+    for (size_t j = i; j < i + FLOAT32_GROUP; j++) {
+      uint32_t pattern = lattice_pattern(load32(k + 4 * j), offset, scale);
+      odd |= ((pattern >> 23) & 0xff) - 1 >= 254;
+      uint64_t bits = widen_normal(pattern);
+      RWS_STORE(dest + 8 * j, bits);
+    }
+    for (size_t j = i; odd && j < i + FLOAT32_GROUP; j++) {
+      uint64_t bits = widen_float(lattice_pattern(load32(k + 4 * j), offset, scale));
+      memcpy(dest + 8 * j, &bits, 8);
+    }
+  }
+  for (; i < count; i++) {
+    uint64_t bits = widen_float(lattice_pattern(load32(k + 4 * i), offset, scale));
+    memcpy(dest + 8 * i, &bits, 8);
+  }
+}
+
+static inline uint32_t lattice_difference(uint32_t code)
+{
+  return (code >> 1) ^ (0u - (code & 1));
+}
+
+/*
+ * The numbers of a block whose strides start with 1, or that has none.
+ * An element is then the one before plus a step, and the step depends
+ * only on steps a stride or more back: the one a stride back, plus the
+ * one two strides back less the one at their sum. Finding the steps
+ * first and adding them up after leaves one addition between an element
+ * and the next, where the prediction itself has seven loads. A reserved
+ * code is a step of zero. Returns whether there is one.
+ */
+static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
+{
+  size_t a = strides->count > 1 ? strides->strides[1] : 0;
+  size_t b = strides->count > 2 ? strides->strides[2] : 0;
+  size_t face = strides->count > 1 ? lattice_reach(strides, 2, count) : count;
+  size_t cell = strides->count > 2 ? lattice_reach(strides, 3, count) : count;
+
+  uint32_t reserved = 0;
+  size_t i = 0;
+  for (; i < face; i++) {
+    uint32_t code = load32(codes + 4 * i);
+    uint32_t step = code == UINT32_MAX ? 0 : lattice_difference(code);
+    reserved |= code == UINT32_MAX;
+    memcpy(k + 4 * i, &step, 4);
+  }
+  for (; i < cell; i++) {
+    uint32_t code = load32(codes + 4 * i);
+    uint32_t step = code == UINT32_MAX ? 0 : load32(k + 4 * (i - a)) + lattice_difference(code);
+    reserved |= code == UINT32_MAX;
+    memcpy(k + 4 * i, &step, 4);
+  }
+  for (; i < count; i++) {
+    uint32_t code = load32(codes + 4 * i);
+    uint32_t before = load32(k + 4 * (i - a)) + load32(k + 4 * (i - b)) - load32(k + 4 * (i - a - b));
+    uint32_t step = code == UINT32_MAX ? 0 : before + lattice_difference(code);
+    reserved |= code == UINT32_MAX;
+    memcpy(k + 4 * i, &step, 4);
+  }
+
+  uint32_t value = 0;
+  for (i = 0; i < count; i++) {
+    value += load32(k + 4 * i);
+    memcpy(k + 4 * i, &value, 4);
+  }
+  return reserved != 0;
+}
+
+/* The numbers of a block with any other strides. */
+static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
+{
+  bool reserved = false;
+  size_t i = 0;
+  for (unsigned terms = 0; terms <= strides->count; terms++) {
+    size_t end = terms < strides->count ? lattice_reach(strides, terms + 1, count) : count;
+    for (; i < end; i++) {
+      uint32_t code = load32(codes + 4 * i);
+      uint32_t value;
+      if (code == UINT32_MAX) {
+        reserved = true;
+        value = i ? load32(k + 4 * (i - 1)) : 0;
+      } else {
+        value = lattice_prediction(k, i, strides->strides, terms) + lattice_difference(code);
+      }
+      memcpy(k + 4 * i, &value, 4);
+    }
+  }
+  return reserved;
+}
+
+static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t special, uint8_t* dest)
+{
+  if (!(r->block_versions & RWS_VERSION_FLOAT32_LATTICE))
+    rws_corrupt("invalid float32 block");
+  RWS_NEED_EXACT(r, rws_exact_division());
+
+  const uint8_t* at = r->work + FLOAT32_HEADER;
+  size_t left = bytes - FLOAT32_HEADER;
+  if (left < 2)
+    rws_corrupt("invalid float32 lattice");
+  unsigned places = at[0];
+  lattice_strides strides = { { 0 }, at[1] };
+  at += 2;
+  left -= 2;
+  if (places < 1 || places > LATTICE_MAX_PLACES || strides.count > LATTICE_MAX_STRIDES ||
+      left < 4 * (size_t) strides.count + 1)
+    rws_corrupt("invalid float32 lattice");
+
+  for (unsigned j = 0; j < strides.count; j++) {
+    uint32_t stride = load32(at + 4 * j);
+    if (stride < 1 || stride >= count || (j && stride <= strides.strides[j - 1]))
+      rws_corrupt("invalid float32 lattice");
+    strides.strides[j] = stride;
+  }
+  /* Those are the differences that no strides give. */
+  if (strides.count == 1 && strides.strides[0] == 1)
+    rws_corrupt("invalid float32 lattice");
+  at += 4 * strides.count;
+  left -= 4 * strides.count;
+
+  unsigned n_runs = *at++;
+  left--;
+  if (n_runs < 1 || left <= LATTICE_RUN_BYTES * (size_t) n_runs)
+    rws_corrupt("invalid float32 lattice");
+
+  /* The frames go where these are, so keep the runs elsewhere. */
+  lattice_run runs[LATTICE_MAX_RUNS];
+  size_t covered = 0;
+  for (unsigned j = 0; j < n_runs; j++) {
+    runs[j].length = load32(at);
+    memcpy(&runs[j].offset, at + 4, 8);
+    double size = runs[j].offset < 0 ? -runs[j].offset : runs[j].offset;
+    if (runs[j].length < 1 || runs[j].length > count - covered || !(size <= 1) ||
+        (size != 0 && size < 0x1p-32))
+      rws_corrupt("invalid float32 lattice");
+    covered += runs[j].length;
+    at += LATTICE_RUN_BYTES;
+    left -= LATTICE_RUN_BYTES;
+  }
+  if (covered != count)
+    rws_corrupt("invalid float32 lattice");
+
+  uint8_t* planes = (uint8_t*) r->codes;
+  if (!rws_zstd_decompress(r->decoder, at, left, planes, 4 * count))
+    rws_corrupt("invalid float32 frame");
+
+  /* As in rws_decode_float32(), the numbers and the codes take the
+     place of the frames, four bytes each for an element. */
+  uint8_t* k = r->work;
+  uint8_t* codes = k + 4 * count;
+  rws_unshuffle(planes, codes, 4 * count, 4);
+
+  bool reserved = strides.count == 0 || strides.strides[0] == 1 ?
+    lattice_steps(codes, count, &strides, k) :
+    lattice_replay(codes, count, &strides, k);
+
+  double scale = lattice_scales[places];
+  size_t start = 0;
+  for (unsigned j = 0; j < n_runs; j++) {
+    lattice_values(k + 4 * start, runs[j].length, runs[j].offset, scale, dest + 8 * start);
+    start += runs[j].length;
+  }
+
+  for (size_t i = 0; reserved && i < count; i++) {
+    if (load32(codes + 4 * i) == UINT32_MAX)
+      memcpy(dest + 8 * i, &special, 8);
+  }
+}
+
 void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
   size_t count = n / 8;
   unsigned method = r->work[0];
   size_t header = method == FLOAT32_STRIDE ? FLOAT32_STRIDE_HEADER : FLOAT32_HEADER;
-  if (bytes <= header || method > FLOAT32_STRIDE ||
+  if (bytes <= header || method > FLOAT32_LATTICE ||
       (method == FLOAT32_STRIDE && !(r->block_versions & RWS_VERSION_FLOAT32_STRIDES)))
     rws_corrupt("invalid float32 block");
 
@@ -2204,6 +2795,10 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   uint32_t pattern;
   if (narrow_float(special, &pattern) && float_key(pattern) != UINT32_MAX)
     rws_corrupt("invalid float32 block");
+  if (method == FLOAT32_LATTICE) {
+    decode_lattice(r, bytes, count, special, dest);
+    return;
+  }
 
   /* A stride of 1 is that of the previous key's differences. */
   uint32_t stride = 1;

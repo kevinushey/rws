@@ -65,7 +65,8 @@
  * position in a bounded history. See rws-predict.c for the layout.
  * FLOAT32 stores exact floats and one exceptional double pattern.
  * A method byte, the pattern and an optional stride precede Zstandard
- * frames of byte planes. See rws-filter.c.
+ * frames of byte planes; a lattice block has a scale, strides and runs
+ * of offsets there. See rws-filter.c.
  * COLUMNS4 and COLUMNS8 carry a separate header and frame for linear
  * residuals, mixed-radix values or derived columns. Method 11
  * replaces the frame with the two exception blocks of DOMINANT, using
@@ -282,6 +283,8 @@ typedef struct rws_header {
 #define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
 /* Double columns replayed from earlier columns and named coefficients. */
 #define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
+/* Float32 blocks of whole numbers of a decimal place: see rws-filter.c. */
+#define RWS_VERSION_FLOAT32_LATTICE RWS_FEATURE(62)
 
 #define RWS_BLOCK_VERSIONS ( \
   RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
@@ -300,7 +303,8 @@ typedef struct rws_header {
   RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
   RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
   RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS \
+  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
+  RWS_VERSION_FLOAT32_LATTICE \
 )
 
 #define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
@@ -416,6 +420,7 @@ enum {
    the method within its filter. See rws_block_version() for the features
    each method requires. */
 #define RWS_FLOAT32_STRIDE 2
+#define RWS_FLOAT32_LATTICE 3
 #define RWS_ORDERED_FIRST 4
 #define RWS_DECIMAL_PREDICTION 6
 #define RWS_DERIVED_FIRST 4
