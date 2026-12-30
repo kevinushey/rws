@@ -1148,6 +1148,27 @@ test_that("a column of more than 524,288 rows takes a key from either history", 
   expect_identical(coded_keys(x[-2L]), c(columns = 1, long = 0))
 })
 
+test_that("the second history keeps a key while the keys after it fit in 256 MiB", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The key and the column before the one that follows from it take
+  # 8,388,612 bytes each, and the four vectors between them the rest of
+  # 268,435,456, to the byte. One more row pushes the key out, and it is
+  # too long for the first history to have.
+  n <- 2097153L
+  table <- fixture_distant_context(n, 3L)
+  long <- lapply(1:3, function(k) rep(k, 16777216L))
+  x <- c(list(table$a), long, list(rep(4L, 12582910L)), list(table[-1L]))
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_contexts(bytes))
+  expect_identical(rws_unserialize(bytes), x)
+
+  x[[5L]] <- rep(4L, 12582911L)
+  expect_identical(coded_keys(x), c(columns = 0, long = 0))
+})
+
 test_that("differences from a key of more than 24 MiB have a reader keep all of it", {
   skip_if(under_valgrind(), "too slow")
   scope_envvars(compression_switches)

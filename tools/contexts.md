@@ -238,10 +238,12 @@ it has the reader make: the keys are those vectors, lent where they
 are logical or integer, and four bytes a row for a double or a string,
 whose own vector takes eight. The coded column's numbers take four
 bytes a row, and no column has more than 16,384 rows for each of its
-coded bytes. Those numbers, and the rest of what coding a column took,
-stay allocated for the next column until the save or the load ends, on
-both sides: 12 MiB of numbers after a table of 3,000,000 rows and 256
-MiB after one of 67,108,864, where 8 MiB was the most.
+coded bytes. A writer gives back what coding a column took after each
+table, down to 1 MiB an array. A reader keeps the numbers of the longest
+column it has decoded, and its coded bytes and distinct values, for the
+next column until the load ends: 16 MiB of numbers after a table of
+3,000,000 rows and 256 MiB after one of 67,108,864, as the arrays grow
+by doubling, where 8 MiB was the most.
 
 ## What the writer tries
 
