@@ -3489,7 +3489,8 @@ static RWS_NOINLINE SEXP read_custom(rws_reader* r, uint8_t tag)
 static SEXP read_symbol(rws_reader* r)
 {
   SEXP name = read_string(r);
-  if (name == NA_STRING || LENGTH(name) == 0)
+  /* R refuses to translate a name marked as bytes, with an error of its own */
+  if (name == NA_STRING || LENGTH(name) == 0 || Rf_getCharCE(name) == CE_BYTES)
     rws_corrupt("invalid symbol name");
 
   /* a symbol is never collected, so it needs no protection */
