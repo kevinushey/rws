@@ -465,17 +465,22 @@ test_that("a group whose data went out inside a wrapper keeps the list as it is"
   set.seed(775)
   rows <- row_groups(sample.int(70L, 5000L, TRUE))
   longest <- which.max(lengths(rows))
-  view <- structure(rows[[longest]], note = "kept")
-  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), rows[[longest]]))
-  # The group is a reference to the data of the wrapper, which the group of
-  # each row has no place for.
-  x <- list(view, rows)
   for (mode in c("balanced", "compact")) {
+    # A wrapper for each mode: identical() asks R before 4.6 for a pointer
+    # that it may write through, and the wrapper then takes a copy of its
+    # data, after which the list shares nothing with it.
+    view <- structure(rows[[longest]], note = "kept")
+    skip_if_not(is_altrep(view) && same_object(altrep_data1(view), rows[[longest]]))
+    # The group is a reference to the data of the wrapper, which the group of
+    # each row has no place for.
+    x <- list(view, rows)
     bytes <- rws_serialize(x, mode)
     expect_false(has_feature(bytes, "partitions"))
     expect_identical(bytes, ordinary_bytes(x, mode))
+    expect_true(same_object(altrep_data1(view), rows[[longest]]))
     expect_identical(rws_unserialize(bytes), x)
   }
   # without the wrapper ahead of it, the same list is written as groups
+  view <- structure(rows[[longest]], note = "kept")
   expect_true(has_feature(rws_serialize(list(rows, view), "compact"), "partitions"))
 })

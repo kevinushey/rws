@@ -36,20 +36,49 @@ list qualifies if
 
 Nothing here looks at a class or a name, so `split(seq_along(x), x)`
 and the folds of a cross-validation qualify as well, with or without
-names and other attributes on the list. Empty groups are fine if each
+names and other attributes on the list. So does a list with one row
+number in each element, which is what `dplyr::rowwise()` keeps. Empty
+groups are fine if each
 has a vector of its own. `dplyr::group_by(.drop = FALSE)` gives all its
 empty groups one shared vector, so a table with two or more of them
 keeps the ordinary encoding, which writes the second as a reference to
 the first.
 
 The writer then builds the vector of groups and compares what it takes
-with an estimate of what the elements take as they are: the vectors of
-1,024 rows and more as integer blocks, and the shorter ones as the
-mixed buffer would compress them, in blocks of 256 KiB, or as a stream
-of [records](records.md) where the list is dense enough for one. The
-estimate stops as soon as it passes the cost of the groups, and the
-list keeps its ordinary encoding unless it does. The estimate leaves
-out anything the elements would share with other vectors of the file.
+with an estimate of what the elements take as they are. The vectors of
+1,024 rows and more are measured as integer blocks. The shorter ones
+go into the mixed buffer, so the trial lays them out as the buffer
+would have them, in blocks of 256 KiB, and takes the smaller of two
+measures for each block: the block compressed as it is, and the block
+as [records](records.md). For the second it builds the streams that
+the buffer would gather (the map, the headers, the vectors of one
+number and the others, with the first 16 payloads of a block left in
+place) and encodes them with the code that writes records,
+`encode_streams()` in `src/rws-compress.c`. A long element ends the
+block ahead of it, as it does in the buffer, unless an earlier vector
+has the same bytes and it is written as a reference. The estimate stops
+as soon as it passes the cost of the groups, and the list keeps its
+ordinary encoding unless it does.
+
+In a table that is being filled, the groups are a literal that takes a
+place among the [sources of rows](row-maps.md), which short elements do
+not. They pin the sources that later columns of the table select, as a
+new column does. Where the table selects from every source that could
+give its place up, one of them has to go, and the column that selected
+from it is written in full: the bytes of that column are added to the
+cost of the groups, so they are written only if they save more.
+
+The estimate leaves out anything the elements would share with other
+vectors of the file, and there is one case where that makes a file
+larger. A vector that goes out as a literal can be the source of a
+later one: a copy of it becomes a reference, and the fitted values of a
+fit are its response less its residuals. An element that the reader
+rebuilds from the groups is in none of those histories, and the trial
+looks only for an earlier vector that a long element repeats. A fit whose
+response is, object for object, one group of a list written before it
+is still replayed, as the elements that take ids are noted as its
+sources, but its fitted values are written in full: 30,286 bytes
+against 12,336 for a fit of 3,000 rows in the tests.
 
 The groups are written as an integer item, as a column. In compact
 mode the [contexts](contexts.md) of the columns before it apply, which
@@ -76,9 +105,10 @@ until the list is filled.
 
 ## Measurements
 
-R 4.6.1, `aarch64-apple-darwin23`, bundled Zstandard, against the base
-commit `16b66685`. `tools/compare-builds.R` wrote and read each table
-with both builds in one process. Every round trip was identical.
+R 4.6.1, `aarch64-apple-darwin23`, bundled Zstandard, writer `d59b5bf`
+against the base commit `16b66685`. `tools/compare-builds.R` wrote and
+read each table with both builds in one process, in both orders. Every
+round trip was identical.
 
 | Table | Groups | Mode | Before (bytes) | After (bytes) | Saved |
 |:--|--:|:--|--:|--:|--:|
@@ -113,6 +143,49 @@ Across the lists that the tests generate (sorted, scattered and
 alternating groups, groups of one row, one group, pairs and triples),
 no list came out larger with the encoding than without it.
 
+### Tables with a few rows to a group
+
+A table grouped by a player or a patient has thousands of groups of a
+few rows. Their vectors go into the mixed buffer and its records, which
+is what the trial has to measure them against. Ten such tables, as
+tibbles grouped by their first key column:
+
+| Table | Mode | Not grouped | Grouped, before | Grouped, after |
+|:--|:--|--:|--:|--:|
+| `Lahman::Fielding` | Balanced | 1,395,519 | 1,462,963 | 1,417,551 |
+| | Compact | 1,020,067 | 1,103,511 | 1,047,332 |
+| `Lahman::Batting` | Balanced | 1,445,062 | 1,509,110 | 1,461,352 |
+| | Compact | 990,539 | 1,054,587 | 1,002,911 |
+| `Lahman::Pitching` | Balanced | 1,140,614 | 1,173,975 | 1,148,004 |
+| | Compact | 782,382 | 815,743 | 788,509 |
+| `Lahman::FieldingOFsplit` | Balanced | 301,942 | 318,113 | 307,757 |
+| | Compact | 220,925 | 248,638 | 234,352 |
+| `Lahman::AwardsPlayers` | Balanced | 56,572 | 65,149 | 58,299 |
+| | Compact | 44,146 | 58,574 | 50,059 |
+| `Lahman::HallOfFame` | Balanced | 35,854 | 40,982 | 36,820 |
+| | Compact | 19,114 | 26,935 | 22,343 |
+| `Lahman::CollegePlaying` | Balanced | 87,832 | 92,255 | 90,227 |
+| | Compact | 72,780 | 77,911 | 74,352 |
+| `lme4::toenail` | Balanced | 5,355 | 6,783 | 6,036 |
+| | Compact | 3,319 | 4,747 | 4,000 |
+| `pharmaverseadam::adrs_onco` | Balanced | 30,005 | 40,315 | 31,003 |
+| | Compact | 25,228 | 35,651 | 25,994 |
+| `pharmaverseadam::adpp` | Balanced | 26,736 | 33,518 | 27,342 |
+| | Compact | 25,215 | 31,674 | 25,747 |
+
+What is left over the table without groups is mostly the table of keys
+that `group_by()` keeps beside the rows, one string for each group.
+
+A wider run took every data set of the installed packages between
+64 KiB and 64 MiB (284), 120 of them again as tibbles grouped by their
+first key column, ten grouped tables and 500 generated lists, most of
+which almost qualify: 1,034 cases in each mode. None was larger than
+on the base, and each round trip compared with its input as it does on
+the base. Of the 120 grouped tables, 119 were smaller; the other has
+1,000 rows, under the minimum. Grouping added 2,226,653 bytes to them
+in balanced mode and 2,048,880 in compact on the base, and adds
+343,649 and 131,757 now.
+
 ### What a replay from the key columns would add
 
 The other way to write the list is to recompute it on read from the
@@ -138,29 +211,29 @@ sorted by its groups.
 ### Time and memory
 
 The fastest of nine runs of each build, with the builds loaded in both
-orders and the better of the two taken, base → writer `0ce280d`:
+orders and the better of the two taken, base → writer `d59b5bf`:
 
 | Table | Mode | Save (ms) | Load (ms) |
 |:--|:--|--:|--:|
-| `flights` by carrier | Balanced | 37.0 → 38.0 | 13.3 → 13.2 |
-| | Compact | 331.9 → 346.6 | 105.6 → 106.3 |
-| `flights` by month, day | Balanced | 37.0 → 36.7 | 12.8 → 12.5 |
-| | Compact | 327.1 → 341.2 | 105.7 → 105.2 |
-| `flights` by origin, dest | Balanced | 38.6 → 39.8 | 12.5 → 13.6 |
-| | Compact | 333.1 → 348.3 | 106.2 → 106.2 |
-| `flights` by tailnum | Balanced | 36.9 → 38.7 | 13.2 → 13.0 |
-| | Compact | 328.4 → 350.5 | 106.1 → 107.5 |
-| `diamonds` by cut, color | Balanced | 4.27 → 4.24 | 0.86 → 0.93 |
-| | Compact | 46.3 → 48.8 | 10.5 → 10.5 |
-| `storms` by name, year | Balanced | 1.95 → 2.02 | 0.49 → 0.49 |
-| | Compact | 30.4 → 33.6 | 3.27 → 3.28 |
-| `aus_livestock` | Balanced | 2.06 → 2.11 | 0.21 → 0.20 |
-| | Compact | 6.90 → 8.00 | 1.81 → 1.77 |
-| `flights`, not grouped | Balanced | 35.8 → 35.9 | 12.2 → 12.0 |
-| | Compact | 328.8 → 330.5 | 107.3 → 107.4 |
+| `flights` by carrier | Balanced | 35.9 → 36.2 | 12.6 → 12.7 |
+| | Compact | 323.1 → 337.6 | 101.8 → 103.7 |
+| `flights` by month, day | Balanced | 36.0 → 35.2 | 12.4 → 12.0 |
+| | Compact | 320.4 → 330.3 | 102.4 → 102.1 |
+| `flights` by origin, dest | Balanced | 37.0 → 38.8 | 12.0 → 13.3 |
+| | Compact | 325.5 → 338.0 | 102.6 → 103.7 |
+| `flights` by tailnum | Balanced | 36.3 → 36.9 | 12.4 → 12.6 |
+| | Compact | 320.6 → 340.1 | 103.1 → 104.7 |
+| `diamonds` by cut, color | Balanced | 4.18 → 4.02 | 0.82 → 0.91 |
+| | Compact | 45.2 → 47.3 | 9.96 → 10.25 |
+| `storms` by name, year | Balanced | 1.90 → 2.00 | 0.45 → 0.46 |
+| | Compact | 29.3 → 32.1 | 3.15 → 3.13 |
+| `aus_livestock` | Balanced | 1.95 → 2.01 | 0.19 → 0.18 |
+| | Compact | 6.48 → 7.98 | 1.69 → 1.68 |
+| `flights`, not grouped | Balanced | 34.5 → 34.5 | 11.9 → 11.9 |
+| | Compact | 318.6 → 320.0 | 101.6 → 102.2 |
 
 Other work was running. The compact save pays for coding the groups
-from their contexts: 16 to 81 ms for each MiB saved on the `flights`
+from their contexts: 11 to 77 ms for each MiB saved on the `flights`
 tables. The reader counts and places the rows a run at a time where
 the groups come in long runs, and row by row otherwise; either way it
 is under a millisecond for the 336,776 rows of `flights`.
@@ -180,8 +253,10 @@ allocation outside R's heap.
 
 The [codec scorecard](codec-scorecard.md) ran five rounds in balanced
 and compact mode across all 29 workspaces, with the switches under test
-restricted to `RWS_PARTITIONS` and writer `0ce280d`. All round trips
-passed. Only `livestock`, a keyed tsibble, has such a list: it changed
+restricted to `RWS_PARTITIONS` and writer `0ce280d`, which is before
+the trial measured short elements as records. That changed no size
+among the 29 workspaces; the times have not been taken again. All round
+trips passed. Only `livestock`, a keyed tsibble, has such a list: it changed
 from 161,089 to 89,265 bytes in balanced mode and from 132,839 to
 60,894 in compact, as the scorecard writes it.
 
