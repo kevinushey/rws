@@ -105,15 +105,16 @@ items. An end marker follows the content, and a checksum of all the
 bytes before it ends the stream.</p>
 <p>Format 1 starts with eight magic bytes, the content byte, the version
 byte and a one-byte count of the bytes in the required feature bitmap.
-Bit zero is the low bit of the first byte. The writer reserves eight
-bytes for the bitmap and sets bits only for features the stream uses.
-This lets it finish the header after the last block without moving the
-payload. The versions of rws and R that wrote the stream follow the
-bitmap: a count of bytes, normally six, then the major, minor and patch
-numbers of rws and of R in one byte each. They help someone work out
-where a file came from. The reader does not act on them, and skips any
-bytes after the six, so a later release can record more without a new
-format version. The native encoding name, when present, comes next.</p>
+Bit zero is the low bit of the first byte. The writer reserves the bytes
+that hold every feature it has, eight at present, and sets bits only for
+features the stream uses. This lets it finish the header after the last
+block without moving the payload. The versions of rws and R that wrote
+the stream follow the bitmap: a count of bytes, normally six, then the
+major, minor and patch numbers of rws and of R in one byte each. They
+help someone work out where a file came from. The reader does not act on
+them, and skips any bytes after the six, so a later release can record
+more without a new format version. The native encoding name, when
+present, comes next.</p>
 <p>The reader accepts only version 1. It treats omitted high bytes of
 the bitmap as zero and rejects any unknown set bit before restoring
 bindings.</p>

@@ -219,10 +219,12 @@ enter a history and when they leave it.
 1.  If decoding requires a new rule, allocate the next feature bit in
     `src/rws-format.h` and record its position in `feature_bits` in
     `tests/suite/helper.R`. Keep existing assignments and decoding
-    rules. Mark the feature only when the writer uses it. Validate
-    dependencies in `src/rws-format.c` before restoring bindings. A
-    change to the header layout itself needs a new format version and a
-    reader for the previous layout.
+    rules. The bitmap grows by a byte when a bit needs one, and older
+    readers accept a longer bitmap. rws itself has room for 128 bits: to
+    go past that, raise `RWS_FEATURE_WORDS`. Mark the feature only when
+    the writer uses it. Validate dependencies in `src/rws-format.c`
+    before restoring bindings. A change to the header layout itself
+    needs a new format version and a reader for the previous layout.
 
 2.  Add a small example to `tools/write-format-fixtures.R`. With the
     intended writer installed, generate candidates in an empty
