@@ -69,7 +69,13 @@ compile <- function(example) {
     r_headers,
     shQuote(source)
   )
-  output <- suppressWarnings(system(paste(command, "2>&1"), intern = TRUE))
+  # CC can include flags. On Windows system() passes redirection to the
+  # compiler as an argument, so run the command through the shell there.
+  output <- suppressWarnings(if (.Platform$OS.type == "windows") {
+    system2("cmd.exe", c("/d", "/s", "/c", paste0('"', command, '"')), stdout = TRUE, stderr = TRUE)
+  } else {
+    system(paste(command, "2>&1"), intern = TRUE)
+  })
 
   if (is.null(attr(output, "status")))
     character()
