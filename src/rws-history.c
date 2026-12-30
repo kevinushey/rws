@@ -24,6 +24,12 @@ void* rws_own_copy(size_t bytes)
   return header + 1;
 }
 
+void* rws_hold_copy(void* copy)
+{
+  ((copy_header*) copy - 1)->copy.holders++;
+  return copy;
+}
+
 size_t rws_copy_bytes(const void* copy)
 {
   return copy != NULL ? ((const copy_header*) copy - 1)->copy.bytes : 0;
@@ -80,10 +86,8 @@ void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes)
 {
   for (unsigned i = 0; i < histories->n_shared; i++) {
     rws_shared_copy* shared = &histories->shared[i];
-    if (shared->lent == lent && shared->bytes >= bytes) {
-      ((copy_header*) shared->copy - 1)->copy.holders++;
-      return shared->copy;
-    }
+    if (shared->lent == lent && shared->bytes >= bytes)
+      return rws_hold_copy(shared->copy);
   }
 
   void* copy = rws_own_copy(bytes);
@@ -184,7 +188,12 @@ void rws_release_lender(rws_histories* histories, unsigned* lender)
 
 /* An ordinary dictionary publishes one piece after each block. A coded
    dictionary supplies the whole index at once, but must shift the same
-   slots on its first piece. See also index_cost() in rws-contexts.c. */
+   slots on its first piece. See also index_cost() in rws-contexts.c.
+
+   The three histories have the same numbers, so where the context keys keep
+   them the others share that copy. A column key is the first RWS_KEY_ROWS
+   rows, and of a longer dictionary stays a copy of its own, as that of a
+   longer vector does: see shares_copy() in rws-columns.c. */
 void rws_remember_dictionary_indices(
   rws_histories* histories,
   const void* indices,
@@ -195,11 +204,13 @@ void rws_remember_dictionary_indices(
   const uint8_t* data = indices;
   while (count) {
     size_t take = count < RWS_INDEX_PIECE ? count : RWS_INDEX_PIECE;
+    void* copy = rws_remember_context_indices(histories, data, rows, start, take);
     if (histories->predict)
-      rws_remember_indices(histories, data, rows, start, take);
-    if (histories->transform)
+      rws_remember_indices(histories, data, copy, rows, start, take);
+    if (histories->transform && copy != NULL && rows <= RWS_KEY_ROWS)
+      rws_share_column(histories, copy, rows, start, take);
+    else if (histories->transform)
       rws_cache_column(histories, data, rows, start, take, sizeof(uint32_t), false, NULL);
-    rws_remember_context_indices(histories, data, rows, start, take);
     data += take * sizeof(uint32_t);
     start += take;
     count -= take;

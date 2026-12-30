@@ -80,15 +80,15 @@ test_that("blocks past the first 524,288 rows are predicted from keys", {
     expect_identical(keyed_blocks(written(x, mode), "predict", 3L)$start, every(32768L))
   }
 
-  # A key is converted once: its first 524,288 rows, and the rest for the
-  # first block past them that it is tried for. Sixteen bytes say that a
-  # block is constant, before any key is.
+  # A block makes the codes of its own rows, whether they are past the
+  # first 524,288 or not. Sixteen bytes say that a block is constant,
+  # before any key is tried for it.
   key_rows <- function(x) .Call(rws:::r_rws_diagnostics, x)[["predict_key_rows"]]
-  expect_identical(key_rows(list(key, values)), as.double(n))
+  expect_identical(key_rows(list(key, values)), 0)
   partly <- list(key, replace(values, 524289:n, 0))
-  expect_identical(key_rows(partly), 524288)
+  expect_identical(key_rows(partly), 0)
 
-  # R code can change the rest of the vector, so the key has its codes
+  # R code can change the vector, so the key has the codes of all its rows
   # before a callback, as the key that the values are has all of its own.
   # A reader has them before it unwraps a value.
   expect_identical(key_rows(c(partly, calls_back())), 2 * n)
@@ -173,18 +173,33 @@ test_that("a prediction key keeps its rows past 524,288 while those of the keys 
   expect_error(rws_unserialize(cut(3, 524273L)), "unavailable prediction key")
   expect_identical(read_lengths(cut(3, 524272L)), c(524289L, most + 1L, 4096L, 16L))
 
-  # A key that a block has taken codes from past its first 524,288 rows
-  # gives those back when a later key leaves no room for them.
+  # Nor does it once a block has named rows past those: a later key leaves
+  # no room for them.
   bytes <- long_key_file("predict", zeros(most), looked_up(1, most - 16L), zeros(524289L), looked_up(2, 524272L))
   expect_identical(read_lengths(bytes), c(most, 16L, 524289L, 16L))
   bytes <- long_key_file("predict", zeros(most), looked_up(1, most - 16L), zeros(524289L), looked_up(2, 524273L))
   expect_error(rws_unserialize(bytes), "unavailable prediction key")
+})
 
-  # A key with the codes of its first 524,288 rows is done with its vector
-  # when it loses the others. The key after it is still in its own.
-  held <- function(rows) read_holds(long_key_file("predict", zeros(600000L), looked_up(1, 0L), zeros(rows)))
-  expect_identical(held(most - 75712L), 2)
-  expect_identical(held(most - 75711L), 1)
+test_that("a key that has codes of its own keeps those of 524,288 rows once it loses the others", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(781)
+  n <- 600000L
+  key <- sample.int(10L, n, TRUE)
+  values <- runif(10L)[key]
+
+  # The callback has the key converted, and the zeros after it take the
+  # room that its rows past 524,288 had.
+  most <- 524288L + 33554432L
+  x <- list(key, calls_back(), integer(most), values)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_identical(keyed_blocks(bytes, "predict", 3L)$start, seq.int(0L, 524288L - 32768L, by = 32768L))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[c(1L, 4L)], x[c(1L, 4L)])
+    rm(out)
+  }
 })
 
 test_that("a writer looks up no row that a key has lost to a longer one", {
@@ -212,13 +227,12 @@ test_that("a writer looks up no row that a key has lost to a longer one", {
   }
 })
 
-test_that("a block within the first 524,288 rows of a key converts no more of it", {
-  # as much as a reader converted when a key kept no more: the files that
-  # a writer made then name no row past them. A key with codes for its
-  # first rows alone is still in its vector, which the reader holds for it.
-  expect_identical(read_holds(long_key_file("predict", zeros(600000L), looked_up(1, 524272L))), 1)
-  expect_identical(read_holds(long_key_file("predict", zeros(600000L), looked_up(1, 524273L))), 0)
-  expect_identical(read_holds(long_key_file("predict", zeros(524288L), looked_up(1, 524272L))), 0)
+test_that("a key stays in its vector whichever of its rows a block names", {
+  for (real in c(FALSE, TRUE)) {
+    expect_identical(read_holds(long_key_file("predict", zeros(600000L, real), looked_up(1, 524272L))), 1)
+    expect_identical(read_holds(long_key_file("predict", zeros(600000L, real), looked_up(1, 524273L))), 1)
+    expect_identical(read_holds(long_key_file("predict", zeros(524288L, real), looked_up(1, 524272L))), 1)
+  }
 
   # A column block is coded with the first 524,288 rows of a key, as it was.
   bytes <- long_key_file("columns", zeros(600000L, TRUE), fitted(1, 524272L))

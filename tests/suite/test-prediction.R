@@ -392,7 +392,7 @@ test_that("only the last twenty eligible literal payloads supply keys", {
   expect_serialized_as_written(repeated, TRUE)
 })
 
-test_that("the reader converts a key when a block is predicted from it or other code could change it", {
+test_that("the reader leaves a key in its vector until other code could change it", {
   scope_compression_test()
   set.seed(537)
   key <- sample.int(10L, 4096, TRUE)
@@ -414,17 +414,17 @@ test_that("the reader converts a key when a block is predicted from it or other 
     read_holds(bytes)
   }
 
-  # The values are predicted from the key, which is converted for them.
-  # Nothing is predicted from the values, or from an unrelated vector.
-  expect_identical(holds(list(key, values)), 1)
-  expect_identical(holds(c(list(key), unrelated[1:3], list(values))), 4)
+  # The values are predicted from the key, whose codes are made a block at
+  # a time: it is held as the others are, which nothing is predicted from.
+  expect_identical(holds(list(key, values)), 2)
+  expect_identical(holds(c(list(key), unrelated[1:3], list(values))), 5)
 
   # A file without a predicted block has no history of keys.
   expect_identical(holds(c(list(key), unrelated[1:3]), predicted = FALSE), 0)
 
   # A key that leaves the history of twenty lets go of its vector.
   expect_identical(holds(c(list(key, values), unrelated)), 20)
-  expect_identical(holds(c(unrelated, list(key, values))), 19)
+  expect_identical(holds(c(unrelated, list(key, values))), 20)
 
   # An unwrap method could change a vector that was read before it. Every
   # key is converted before the method runs, and each later one as it is
@@ -434,7 +434,7 @@ test_that("the reader converts a key when a block is predicted from it or other 
   expect_identical(holds(c(list(trigger, key), unrelated[1:3], list(values))), 0)
 })
 
-test_that("the writer converts a key when a lookup is coded with it or R code could change it", {
+test_that("the writer converts a key when R code could change it", {
   scope_compression_test()
   set.seed(753)
   n <- 8192L
@@ -461,11 +461,11 @@ test_that("the writer converts a key when a lookup is coded with it or R code co
   # A search samples the vectors that the keys are still in.
   expect_identical(key_rows(unrelated, integer()), 0)
 
-  # The values are looked up by the key, which is converted for them.
-  expect_identical(key_rows(c(unrelated, list(key, values)), 3L), as.double(n))
-  expect_identical(key_rows(c(list(key), unrelated[1:3], list(values)), 3L), as.double(n))
-
-  # A difference takes the codes of its block from the two vectors.
+  # The values are looked up by the key, of which a block takes the codes
+  # of its own rows. A difference takes those of its block from two vectors.
+  expect_identical(key_rows(c(unrelated, list(key, values)), 3L), 0)
+  expect_identical(key_rows(c(list(key), unrelated[1:3], list(values)), 3L), 0)
+  expect_identical(key_rows(c(unrelated, list(key + 0.5, values)), 3L), 0)
   expect_identical(key_rows(list(a, b, near), 2L), 0)
   expect_identical(key_rows(list(a + 0, b + 0, near), 2L), 0)
 

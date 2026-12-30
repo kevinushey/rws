@@ -162,6 +162,41 @@ test_that("the arrays of a long table's context trials are given back once the t
   expect_identical(context_space(x), c(released = 8 * n, held = 0))
 })
 
+test_that("the first uses of a column's values take no room for its other rows", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(781)
+  n <- 2^20
+  key <- sample.int(20L, n, TRUE)
+  x <- data.frame(key = key, value = runif(20L)[replace(key, sample.int(n, n / 16), 1L)])
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # four bytes for each row's number, and none that are given back for the
+  # rows where twenty values come first
+  expect_identical(context_space(x)[["released"]], 4 * n)
+})
+
+test_that("the counts of a sample are given back once a table longer than one is written", {
+  scope_compression_test("RWS_CONTEXTS")
+  set.seed(781)
+  keyed <- function(n) {
+    key <- sample.int(20L, n, TRUE)
+    data.frame(key = key, value = runif(20L)[key])
+  }
+  long <- keyed(16385L)
+  short <- keyed(16384L)
+  expect_true(has_feature(rws_serialize(long, "compact"), "contexts"))
+  expect_false(holds_counts(long))
+  expect_false(holds_counts(list(short, long, 1:10)))
+
+  # short tables take turns with them, also after a long one
+  expect_true(holds_counts(short))
+  expect_true(holds_counts(list(long, short)))
+  x <- list(long, short, long + 1)
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+})
+
 test_that("the arrays of a short table's context trials are kept for the next table", {
   scope_compression_test("RWS_CONTEXTS")
   n <- 2^17
@@ -221,10 +256,10 @@ test_that("what a trial keeps of the values while it tries the steps is given ba
   x <- data.frame(key = key, walk = 1000L + cumsum(sample(c(-1L, 1L), n, TRUE)), flag = key > 32L)
 
   # The values of the walk have a plan, unlike those of the columns above.
-  # Its first rows and its coded bytes are kept while the steps are tried:
-  # 8 MiB and room for 2 MiB, beside 8 MiB each for the numbers, the first
-  # rows and the steps.
-  expect_identical(context_space(x)[["released"]], 34 * 2^20)
+  # Its first rows, which are few, and its coded bytes are kept while the
+  # steps are tried: room for 2 MiB, beside 8 MiB each for the numbers and
+  # the steps.
+  expect_identical(context_space(x)[["released"]], 18 * 2^20)
   expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
 })
 
@@ -240,11 +275,12 @@ test_that("the coded bytes, counts and samples of a column of many values are gi
   bytes <- rws_serialize(x, compress = "compact")
   expect_true(has_feature(bytes, "contexts"))
 
-  # Beside the 16 MiB that number 1,310,720 rows: the coded column, with
+  # Beside the 8 MiB that number 1,310,720 rows: the coded column, with
   # room for 4 MiB, and with room for 2 MiB each, two arrays of a count for
   # every value and two samples that renumber the values. The smaller
-  # sample is taken where a column has six keys to choose from.
-  expect_identical(context_space(x), c(released = 28 * 2^20, held = 0))
+  # sample is taken where a column has six keys to choose from. The first
+  # rows of the values take 1 MiB, which is kept.
+  expect_identical(context_space(x), c(released = 20 * 2^20, held = 2^20))
   expect_identical(rws_unserialize(bytes), x)
 })
 
