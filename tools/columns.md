@@ -138,11 +138,11 @@ needs exceptions, the writer drops the arithmetic trial.
 
 A derived plan is chosen on 64 sampled rows. Trying it means applying it to
 every row of the block and compressing what is left, which takes far longer
-than choosing it. A plan that fits the sample can still lose. Two
-surcharges that each hold one amount on nearly every row are a multiple of
-one another on any sample, and each packs into less than the corrections
-that the other leaves. The next block of such a column has mostly the same
-plan, and loses as well.
+than choosing it. A plan that fits the sample can still lose. In a table
+of taxi trips the surcharges, which hold one amount on most rows and pack
+into very little as they are, had a plan on most blocks that won on few.
+The next block of such a column has mostly the same plan, and loses as
+well.
 
 So after three blocks in a row whose plan lost, the writer passes over the
 next block, then 2, 4, 8 and 16 blocks between the blocks it tries. A plan
