@@ -1893,6 +1893,31 @@ test_that("the reader copies the keys of later vectors only once it gives what i
   expect_identical(between(constant(list(1:3, fresh_state(1:3)))), 2 * size)
 })
 
+test_that("all of a long integer vector and the first of it are one copy", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(c("RWS_CONTEXTS", "RWS_DERIVED"))
+  # A context key is all of the 32 MiB, and the key of a derived column
+  # their first 24 MiB.
+  long <- rev(seq_len(8388608L))
+  expect_identical(history_copies(list(long, calls_back()), "compact"), 4 * length(long))
+
+  # A reader keeps the keys that its file can use: here a coded column
+  # and a derived vector come first, which are less than 1 MiB.
+  set.seed(769)
+  a <- sample.int(64L, 16384L, replace = TRUE)
+  d <- data.frame(a = a, b = sample.int(64L, 16384L, replace = TRUE), y = a %% 8L)
+  x <- rnorm(4096L)
+  trigger <- structure(1L, class = "rws_read_handover")
+  set_wrapper("rws_read_handover", unclass, function(value) structure(value, class = "rws_read_handover"))
+  value <- list(d, x, 2.5 * x + 1, long, trigger)
+  bytes <- rws_serialize(value, "compact")
+  expect_true(has_feature(bytes, "contexts"))
+  expect_true(has_feature(bytes, "derived"))
+  expect_identical(rws_unserialize(bytes), value)
+  expect_gt(read_copies(bytes), 4 * length(long))
+  expect_lt(read_copies(bytes), 4 * length(long) + 2^20)
+})
+
 test_that("the reader's column key of a whole integer vector shares the copy of its payload", {
   scope_compression_test(c("RWS_LINEAR", "RWS_DEDUP_PAYLOADS"))
   set.seed(760)

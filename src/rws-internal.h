@@ -666,6 +666,10 @@ void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 void* rws_own_copy(size_t bytes);
 void rws_drop_copy(void* copy);
+/* The same for a copy of all of a vector, which a predictor key can share
+   while it refers to less: once the row map source and the context key
+   that hold all of it have left, the key keeps no more than that. */
+void rws_drop_whole_copy(rws_histories* histories, void* copy);
 /* The copy with only its first 'bytes', which may be elsewhere, once the
    history that asks is the last to hold it. A history that shared a longer
    copy than it refers to gives up the rest this way. */

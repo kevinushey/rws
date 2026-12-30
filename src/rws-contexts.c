@@ -329,7 +329,7 @@ static void drop_oldest(rws_histories* histories, rws_contexts* h, unsigned hist
     return;
 
   rws_release_lender(histories, &oldest->lender);
-  rws_drop_copy(oldest->copy);
+  rws_drop_whole_copy(histories, oldest->copy);
   h->kept--;
   memmove(oldest, oldest + 1, (h->kept - j) * sizeof(context_key));
 }

@@ -269,6 +269,27 @@ test_that("a prediction key gives up the rest of a shared copy once the whole co
   expect_identical(key_copies(list(d, trigger, numeric(232L * 131072L), again), "balanced"), 48 * 2^20)
 })
 
+test_that("a prediction key gives up the rest of a copy once the context key that shared it leaves", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+  # In compact mode the 25 MiB integer column is a context key as well,
+  # which is all of it, and shares the copy.
+  n <- 25L * 262144L
+  d <- data.frame(id = rev(seq_len(n)), flag = rep(TRUE, n))
+  trigger <- changing_when_written(runif(100L), -1)
+  expect_identical(key_copies(list(d, trigger), "compact"), n * 4)
+  # 232 MiB of doubles push the column out of the whole columns, and
+  # count 116 MiB among the context keys, where the table's two columns
+  # count 50: the context key stays, and all of the copy with it.
+  long <- numeric(232L * 131072L)
+  expect_identical(key_copies(list(d, trigger, long), "compact"), n * 4)
+  # A logical vector is no key of a derived column. One of 88 MiB fits
+  # in the 256 MiB of context keys, and one of 96 MiB pushes the column
+  # out of them.
+  expect_identical(key_copies(list(d, trigger, long, logical(22L * 1048576L)), "compact"), n * 4)
+  expect_identical(key_copies(list(d, trigger, long, logical(24L * 1048576L)), "compact"), 24 * 2^20)
+})
+
 test_that("a literal larger than the entire budget leaves no earlier source", {
   skip_if(under_valgrind(), "too slow")
   scope_compression_test(RWS_ROW_MAPS = 1)

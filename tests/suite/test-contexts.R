@@ -1148,6 +1148,24 @@ test_that("a column of more than 524,288 rows takes a key from either history", 
   expect_identical(coded_keys(x[-2L]), c(columns = 1, long = 0))
 })
 
+test_that("the second history keeps 24 keys, whatever the first has", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # The key is too long for the first history. The vectors between are
+  # keys of both, and with the column before the one that follows from
+  # the key they are the 23 after it, and then the 24.
+  n <- 2097153L
+  table <- fixture_distant_context(n, 3L)
+  between <- function(count) lapply(seq_len(count), function(k) rep(k, 524289L))
+  x <- c(list(table$a), between(22L), list(table[-1L]))
+  expect_identical(coded_keys(x), c(columns = 1, long = 1))
+  expect_identical(rws_unserialize(rws_serialize(x, "compact")), x)
+
+  x <- c(list(table$a), between(23L), list(table[-1L]))
+  expect_identical(coded_keys(x), c(columns = 0, long = 0))
+})
+
 test_that("the second history keeps a key while the keys after it fit in 256 MiB", {
   skip_if(under_valgrind(), "too slow")
   scope_envvars(compression_switches)

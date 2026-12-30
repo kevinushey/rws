@@ -150,25 +150,30 @@ static rws_derived* derived_of(rws_histories* histories)
   return histories->derived;
 }
 
-/* Let go of the bytes of a key that leaves its history. A predictor key
-   can share the copy of a whole column, and refers to less of it: once
-   the column leaves, it keeps no more than that. */
-static void release(rws_histories* histories, source* key)
+void rws_drop_whole_copy(rws_histories* histories, void* copy)
 {
   rws_derived* h = histories->derived;
   source* sharer = NULL;
-  for (unsigned j = 0; key->copy != NULL && j < h->kept; j++) {
-    if (h->keys[j].copy == key->copy && &h->keys[j] != key)
+  for (unsigned j = 0; copy != NULL && h != NULL && j < h->kept; j++) {
+    if (h->keys[j].copy == copy)
       sharer = &h->keys[j];
   }
 
-  rws_drop_copy(key->copy);
-  rws_release_lender(histories, &key->lender);
+  rws_drop_copy(copy);
 
   if (sharer != NULL) {
     sharer->copy = rws_shrink_copy(sharer->copy, sharer->bytes);
     sharer->data = sharer->copy;
   }
+}
+
+/* Let go of the bytes of a key that leaves its history. */
+static void release(rws_histories* histories, source* key)
+{
+  void* copy = key->copy;
+  key->copy = NULL;
+  rws_drop_whole_copy(histories, copy);
+  rws_release_lender(histories, &key->lender);
 }
 
 /* Drop the oldest key of a history that evicts in that order alone. */
