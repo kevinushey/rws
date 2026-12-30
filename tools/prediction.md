@@ -147,11 +147,12 @@ files need no feature bit, and those written before read as they did.
 A key that is still in its vector is converted as far as the blocks that
 name it go: its first 524,288 rows for a block within them, and all that
 it keeps for a block past them, or before a callback. A file written
-before takes the memory it did to read. The indices of a dictionary are in
-no vector, so their key is all the rows it keeps from the start: a table
-of 3,000,000 coded records with four such columns takes 19 MiB more to
-read in balanced mode, and gains nothing if no number in it follows from
-a code.
+before takes the memory it did to read, with two exceptions. A callback
+between its vectors converts all that its keys keep. The indices of a
+dictionary are in no vector, so their key is all the rows it keeps from
+the start: a table of 3,000,000 coded records with four such columns
+takes 19 MiB more to read in balanced mode, and gains nothing if no number
+in it follows from a code.
 
 The flights of `nycflights13`, resampled a day at a time to 3,000,000
 rows, show what the rows past the first 524,288 were missing. Prediction

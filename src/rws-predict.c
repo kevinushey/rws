@@ -94,7 +94,9 @@ static void limit_keys(rws_keys* keys, unsigned slots)
 
 /* The next key, of a vector of 'length' elements. A skipped column still
    advances the history. Reuse the oldest buffer without retaining its row
-   count or a pointer into the original vector. */
+   count or a pointer into the original vector, unless it has the codes of
+   rows past RWS_KEY_ROWS: a key that is never converted would hold those
+   outside what limit_keys() counts. */
 static rws_keys* next_key(rws_histories* histories, size_t length)
 {
   rws_key_history* history = &histories->lookup;
@@ -102,6 +104,11 @@ static rws_keys* next_key(rws_histories* histories, size_t length)
   rws_keys* keys = history->keys;
   rws_release_lender(histories, &keys[slots - 1].lender);
   uint16_t* values = keys[slots - 1].values;
+  if (keys[slots - 1].kept > RWS_KEY_ROWS) {
+    free(values);
+    values = NULL;
+  }
+
   memmove(keys + 1, keys, (slots - 1) * sizeof(*keys));
   keys[0] = (rws_keys) { .values = values, .length = length, .kept = length };
   limit_keys(keys, slots);

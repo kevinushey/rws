@@ -59,7 +59,7 @@ read_lengths <- function(bytes) {
 }
 
 test_that("blocks past the first 524,288 rows are predicted from keys", {
-  scope_compression_test()
+  scope_compression_test(on = "RWS_PREDICT")
   set.seed(770)
   n <- 524288L + 98304L
   every <- function(size) seq.int(0L, n - 1L, by = size)
@@ -74,14 +74,15 @@ test_that("blocks past the first 524,288 rows are predicted from keys", {
   key <- sample.int(10L, n, TRUE)
   values <- runif(10L)[key]
   others <- lapply(1:5, function(i) sample.int(1000L, n, TRUE))
-  Sys.setenv(RWS_PREDICT = 1)
   for (mode in c("balanced", "compact")) {
     expect_identical(keyed_blocks(written(list(key, values), mode), "predict", 3L)$start, every(32768L))
     x <- c(list(key), if (mode == "compact") others else others[1:3], list(values))
     expect_identical(keyed_blocks(written(x, mode), "predict", 3L)$start, every(32768L))
   }
 
-  # The difference of the two vectors before it.
+  # The difference of the two vectors before it, which a search of every
+  # block finds in each.
+  Sys.setenv(RWS_PREDICT = 1)
   a <- sample.int(1000000L, n, TRUE)
   b <- sample.int(1000000L, n, TRUE)
   near <- a - b + sample(0:1, n, TRUE)
@@ -160,6 +161,31 @@ test_that("a prediction key keeps its rows past 524,288 while those of the keys 
   expect_identical(read_lengths(bytes), c(most, 16L, 524289L, 16L))
   bytes <- long_key_file("predict", zeros(most), looked_up(1, most - 16L), zeros(524289L), looked_up(2, 524273L))
   expect_error(rws_unserialize(bytes), "unavailable prediction key")
+})
+
+test_that("a writer looks up no row that a key has lost to a longer one", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(770)
+  n <- 600000L
+  key <- sample.int(10L, n, TRUE)
+  values <- runif(10L)[key]
+
+  # Two columns after the key have half of 64 MiB each in codes past row
+  # 524,288, so with those of the values there is no room for the key's.
+  # A writer that samples passes over the column of NA, and counts its rows
+  # as the reader does.
+  half <- 524288L + 16777216L
+  files <- lapply(c("balanced", "compact"), function(mode) {
+    rws_serialize(list(key, rep(NA_real_, half), integer(half), values), mode)
+  })
+  for (bytes in files) {
+    expect_identical(keyed_blocks(bytes, "predict", 3L)$start, seq.int(0L, 524288L - 32768L, by = 32768L))
+    out <- rws_unserialize(bytes)
+    expect_identical(out[c(1L, 4L)], list(key, values))
+    expect_identical(lengths(out[2:3]), c(half, half))
+    rm(out)
+  }
 })
 
 test_that("a block within the first 524,288 rows of a key converts no more of it", {
