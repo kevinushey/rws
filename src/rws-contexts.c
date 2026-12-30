@@ -2489,7 +2489,7 @@ static void write_header(rws_writer* w, const plan* p)
   if (p->transform != VALUES)
     w->versions |= RWS_VERSION_CONTEXT_STEPS;
   if (p->transform == DIFFERENCES)
-    w->versions |= RWS_VERSION_DERIVED | (p->key > RWS_DERIVED_KEYS ? RWS_VERSION_MAPPED_KEYS : 0);
+    w->versions |= RWS_VERSION_DERIVED | rws_derived_key_versions(p->key);
 
   rws_put_varint(w, RWS_CONTEXT_MARKER);
   rws_put_varint(w, p->rows);

@@ -220,8 +220,9 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
               (ratio ? RWS_VERSION_RATIOS : 0) | (method == RWS_CHANGES_FIRST ? RWS_VERSION_CHANGES : 0) |
               (method >= RWS_LOGARITHMS_FIRST ? RWS_VERSION_LOGARITHMS : 0) |
               (method != best->data[0] ? RWS_VERSION_MISSING_TERMS : 0);
-    if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
-      version |= RWS_VERSION_MAPPED_KEYS;
+    version |= rws_derived_key_versions(best->data[1]);
+    if (sum || ratio)
+      version |= rws_derived_key_versions(second);
   }
   if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;

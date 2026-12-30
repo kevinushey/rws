@@ -22,11 +22,12 @@ mixed-radix blocks set bit 24 in the feature bitmap. Derived blocks set bit
 those that divide them bit 27. A block with a fill for
 [missing terms](#missing-terms) sets bit 56, and one of
 [logarithms](#logarithms) bit 60. A derived block that names a column of a row
-map sets bit 30, an array that carries recycled tables sets bit 32, and a
+map sets bit 30, one that names a [whole column](#whole-columns) sets bits
+30 and 35, an array that carries recycled tables sets bit 32, and a
 block that takes a key past its first 24 MiB sets bit 31. A column [coded by
 its differences](contexts.md#steps-and-differences) from an earlier one uses
-the same history, so it sets bit 25, and bit 30 for a column of a row map,
-besides the bits of its own. Readers check the required features before
+the same history, so it sets bit 25, and bits 30 and 35 as a derived block
+does, besides the bits of its own. Readers check the required features before
 restoring bindings and need no switches.
 
 ## What the writer tries
@@ -229,6 +230,42 @@ That took the compact file from 23.46 to 21.25 MB, with no measurable
 change in save or load time. Peak memory grew by 27 MB on save and 22 MB
 on load.
 
+### Whole columns
+
+The 24 MiB hold the columns of a table only while the table is short or
+narrow. A table of 15 numeric columns, as `nycflights13::flights` has,
+is past them from about 400,000 rows, and a table of any length keeps
+only its last 16 numeric columns: a column computed from one further back
+was written without it (#771). In balanced and compact modes the writer
+already keeps every numeric column of a table whole, for [row
+maps](row-maps.md): up to 32 of them within 256 MiB. A block names those
+after the keys of the two histories above, from 49, newest first. A whole
+column that is also one of the first 16 keys, and covers the block there,
+is named as that key, so a table within both limits is written as it
+was. The writer has the bytes only of the named columns of
+a data frame, as for row maps, so a vector outside a table is a key only
+through the first history.
+
+Nothing more is kept or copied on write: the columns are the ones the
+row maps hold, and a callback copies them once for both uses. A reader
+keeps whole columns only in a file that sets bit 35, so a block that
+names one sets it, with bit 30, whether or not the file has a row map.
+Such a reader holds the vectors it has read and copies them only once it
+has given something to other code, up to the 256 MiB, as for a file with
+a row map. A build from before this rejects such a file at the block
+(`invalid derived column key`): no slot of its own has a number that
+high.
+
+A table of `nycflights13::flights` resampled a day at a time, in bytes on
+main and then with whole columns as keys:
+
+| Rows | Balanced | | Compact | |
+| ---: | ---: | ---: | ---: | ---: |
+| 400,000 | 3,917,484 | 3,917,484 | 2,237,019 | 2,237,019 |
+| 500,000 | 5,191,081 | 4,908,070 | 2,784,944 | 2,784,286 |
+| 1,100,000 | 13,107,501 | 12,201,693 | 7,169,580 | 6,610,921 |
+| 3,000,000 | 38,268,273 | 35,788,637 | 34,957,075 | 32,900,426 |
+
 A recycled table is looked for in arrays of two to four dimensions and
 at least 1,024 doubles, over runs of dimensions that leave each entry at
 least four elements. The tables of `scale()` are taken as they are, for
@@ -265,8 +302,9 @@ that match nothing compare each with up to 15 earlier ones, which added
 no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
-across both histories, and looks at every key that a block can name: up
-to 16 of the first history and 32 of the second. A model's own vectors
+across the histories, and looks at every key that a block can name: up
+to 16 of the first history, 32 of the second and 32 [whole
+columns](#whole-columns). A model's own vectors
 come after the table it was fit to, and a search of only the newest 16
 keys can miss the table's response behind them (#456). The search
 for sums, differences and quotients compares every pair of those keys, and leaves a

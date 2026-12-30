@@ -193,6 +193,9 @@ derived columns are enabled and on read when bit 30 is set. A writer
 copies borrowed sources before a callback. A reader copies them when
 it first gives something to other code and takes copies from then on.
 When a source and a derived key need the same bytes they share the copy.
+A derived block can name a source as a key once the derived history has
+let the column go: see [whole columns](columns.md#whole-columns). It
+sets bit 35 for that, so a file with the bit need not hold a map.
 
 Both sides need at most 32 MiB for row numbers and 8 MiB for a bitmap.
 While a frame uses the one available map, nested frames keep their

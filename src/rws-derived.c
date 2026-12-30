@@ -802,7 +802,11 @@ static bool covers(const source* key, size_t start, size_t count)
 }
 
 /* A one-based reference: the keys that readers without row maps keep,
-   then the columns written through a row map. NULL if there is none. */
+   then the columns written through a row map, then the whole columns that
+   row maps select from. Those outlast the first keys, which leave once a
+   table's columns are past RWS_DERIVED_BUDGET or RWS_DERIVED_KEYS (#771).
+   A writer has the bytes of a whole column only where it is a named
+   column of a table. NULL if there is none. */
 static const source* resolve(const rws_derived* h, unsigned key)
 {
   if (key == 0)
@@ -811,7 +815,49 @@ static const source* resolve(const rws_derived* h, unsigned key)
     return key <= h->count ? &h->keys[key - 1] : NULL;
 
   key -= RWS_DERIVED_KEYS;
-  return key <= h->mapped_kept ? &h->mapped[key - 1] : NULL;
+  if (key <= RWS_MAPPED_KEYS)
+    return key <= h->mapped_kept ? &h->mapped[key - 1] : NULL;
+
+  key -= RWS_MAPPED_KEYS;
+  return key <= h->sources_kept && h->sources[key - 1].data != NULL ? &h->sources[key - 1] : NULL;
+}
+
+/* The first key that holds the vector of a whole column, if a block can
+   still name it: rws_cache_derived() stores the two one after the other. */
+static const source* twin(const rws_derived* h, const source* column)
+{
+  for (unsigned j = 0; j < h->count; j++) {
+    if (h->keys[j].age == column->age + 1)
+      return &h->keys[j];
+  }
+  return NULL;
+}
+
+/* Where next_key() is in each history. */
+typedef struct cursor {
+  unsigned keys;
+  unsigned mapped;
+  unsigned sources;
+} cursor;
+
+/* The next key that a block can name, newest first across the three
+   histories, as resolve() takes it: zero after the last. */
+static unsigned next_key(const rws_derived* h, cursor* c)
+{
+  while (c->sources < h->sources_kept && h->sources[c->sources].data == NULL)
+    c->sources++;
+
+  /* one more than the age of the next key of each, or zero after its last */
+  size_t key = c->keys < h->count ? h->keys[c->keys].age + 1 : 0;
+  size_t mapped = c->mapped < h->mapped_kept ? h->mapped[c->mapped].age + 1 : 0;
+  size_t column = c->sources < h->sources_kept ? h->sources[c->sources].age + 1 : 0;
+  if (key > mapped && key > column)
+    return ++c->keys;
+  if (mapped > column)
+    return RWS_DERIVED_KEYS + ++c->mapped;
+  if (column)
+    return RWS_DERIVED_KEYS + RWS_MAPPED_KEYS + ++c->sources;
+  return 0;
 }
 
 /* Whether a winning derived block of 'count' elements takes some of a
@@ -845,23 +891,24 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
 #define CANDIDATES RWS_DERIVED_CANDIDATES
 
 /* The keys with the target's rows that cover the block, newest first
-   across both histories. A model's own vectors are newer than the
-   response it was fit to, and as keys could hide it from the trials (#456). */
+   across the histories. A model's own vectors are newer than the
+   response it was fit to, and as keys could hide it from the trials (#456).
+   A whole column is left out where its first key covers the block too,
+   so that a block names a vector as it did before it could name those. */
 static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size_t count, unsigned* found)
 {
-  unsigned k = 0, j = 0, m = 0;
-  while (k < CANDIDATES) {
-    while (j < h->count && (h->keys[j].rows != rows || !covers(&h->keys[j], start, count)))
-      j++;
-    while (m < h->mapped_kept && (h->mapped[m].rows != rows || !covers(&h->mapped[m], start, count)))
-      m++;
-    if (j == h->count && m == h->mapped_kept)
-      break;
-
-    if (m == h->mapped_kept || (j < h->count && h->keys[j].age > h->mapped[m].age))
-      found[k++] = ++j;
-    else
-      found[k++] = RWS_DERIVED_KEYS + ++m;
+  unsigned k = 0;
+  cursor c = { 0 };
+  for (unsigned id = next_key(h, &c); id != 0 && k < CANDIDATES; id = next_key(h, &c)) {
+    const source* key = resolve(h, id);
+    if (key->rows != rows || !covers(key, start, count))
+      continue;
+    if (id > RWS_DERIVED_KEYS + RWS_MAPPED_KEYS) {
+      const source* first = twin(h, key);
+      if (first != NULL && covers(first, start, count))
+        continue;
+    }
+    found[k++] = id;
   }
   return k;
 }
@@ -1003,8 +1050,8 @@ static bool agrees(double prediction, double y, unsigned width)
  * rates stored next to what they are a rate of. Count, for every pair of
  * keys, the sampled rows that their sum, difference or, for doubles,
  * quotient comes close to. R gives a double for every quotient.
- * candidates() gives at most CANDIDATES keys, or 3,384 sums and
- * differences and 2,256 quotients, and most of those miss on the first
+ * candidates() gives at most CANDIDATES keys, or 9,480 sums and
+ * differences and 6,320 quotients, and most of those miss on the first
  * rows they are compared on; tools/columns.md has the time this takes. A
  * true identity holds on every row, and the corrections absorb the rows
  * it misses by rounding. Dummy variables can agree by chance, which the
@@ -1652,16 +1699,20 @@ void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t col
     return;
 
   plan p;
-  unsigned j = 0, m = 0;
-  while (j < h->count || m < h->mapped_kept) {
-    /* by age, as candidates() goes through the two */
-    bool own = m == h->mapped_kept || (j < h->count && h->keys[j].age > h->mapped[m].age);
-    const source* key = own ? &h->keys[j++] : &h->mapped[m++];
+  cursor c = { 0 };
+  for (unsigned id = next_key(h, &c); id != 0; id = next_key(h, &c)) {
+    const source* key = resolve(h, id);
     if (key->rows < n)
       continue;
+    /* a whole column whose first key keeps all of it too: see candidates() */
+    if (id > RWS_DERIVED_KEYS + RWS_MAPPED_KEYS) {
+      const source* first = twin(h, key);
+      if (first != NULL && first->bytes == key->bytes)
+        continue;
+    }
 
     unsigned most = 0;
-    p.key = (uint8_t) (own ? j : RWS_DERIVED_KEYS + m);
+    p.key = (uint8_t) id;
     p.rows = 0;
     if (key->rows == n) {
       p.method = LOGARITHM;

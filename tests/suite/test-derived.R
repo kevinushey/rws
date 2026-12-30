@@ -516,6 +516,135 @@ test_that("derived blocks look at every key of both histories", {
   expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
 })
 
+# A table of 'columns' unrelated doubles, x1 first.
+unrelated_columns <- function(columns, rows) {
+  x <- lapply(seq_len(columns), function(i) rnorm(rows))
+  names(x) <- paste0("x", seq_len(columns))
+  as.data.frame(x)
+}
+
+test_that("a column follows from one of its table behind 16 others", {
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+  set.seed(771)
+  d <- unrelated_columns(18L, 4096L)
+  bytes <- rws_serialize(d, "compact")
+  expect_false(has_feature(bytes, "derived"))
+  expect_false(has_feature(bytes, "row_maps"))
+
+  # The 16 keys that every reader keeps are x3 to x18. The whole columns
+  # count from 49, newest first, so x2 is 65 and x1 is 66.
+  d$total <- d$x1 + d$x2
+  bytes <- rws_serialize(d, "compact")
+  expect_identical(rws_serialize(d, "balanced"), bytes)
+  at <- derived_headers(bytes)
+  expect_identical(bytes[at], as.raw(7))
+  expect_identical(bytes[at + 1L], as.raw(65))
+  expect_identical(bytes[at + 2L], as.raw(66))
+  # A reader keeps whole columns only in a file that says so.
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_true(has_feature(bytes, "mapped_keys"))
+  expect_false(has_feature(bytes, "long_keys"))
+  expect_identical(bytes, written_bytes(d, "compact"))
+  expect_true(identical(rws_unserialize(bytes), d, num.eq = FALSE, single.NA = FALSE))
+
+  # One key of each history: 'total' is the newest of the 16, and x1 is
+  # now the 19th whole column. A column that one of the 16 keys holds is
+  # named as before.
+  d$less <- d$x1 - d$total
+  d$scaled <- 1.8 * d$x18 + 32
+  bytes <- rws_serialize(d, "compact")
+  at <- derived_headers(bytes)
+  expect_identical(bytes[at], as.raw(c(7, 8, 4)))
+  expect_identical(bytes[at[2L] + 1:2], as.raw(c(67, 1)))
+  expect_identical(bytes[at[3L] + 1L], as.raw(3))
+  expect_true(identical(rws_unserialize(bytes), d, num.eq = FALSE, single.NA = FALSE))
+
+  # Nothing else can name them: a list has no named columns.
+  bytes <- rws_serialize(unclass(d)[1:19], "compact")
+  expect_false(has_feature(bytes, "derived"))
+
+  Sys.setenv(RWS_ROW_MAPS = 0)
+  expect_false(has_feature(rws_serialize(d[1:19], "compact"), "derived"))
+})
+
+test_that("a column follows from one of its table that is past 24 MiB of others", {
+  skip_if(under_valgrind(), "too slow")
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+  set.seed(772)
+  # Seven columns of 4 MiB: x2 to x7 are the 24 MiB of keys, and x1 is
+  # the seventh whole column.
+  d <- unrelated_columns(7L, 524288L)
+  d$scaled <- 2.5 * d$x1 + 1
+  bytes <- rws_serialize(d, "balanced")
+  at <- derived_headers(bytes)
+  expect_length(at, 16L)
+  expect_true(all(bytes[at] == as.raw(4)))
+  expect_true(all(bytes[at + 1L] == as.raw(55)))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_false(has_feature(bytes, "long_keys"))
+  expect_true(identical(rws_unserialize(bytes), d, num.eq = FALSE, single.NA = FALSE))
+})
+
+test_that("whole columns are keys once a callback or a method has made the histories copy them", {
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+  set.seed(773)
+  d <- unrelated_columns(18L, 4096L)
+  plain <- d
+  plain$total <- plain$x1 + plain$x2
+
+  # The writer copies what it has borrowed before the function is written.
+  d$hook <- rep(list(calls_back()), 4096L)
+  d$total <- d$x1 + d$x2
+  bytes <- rws_serialize(d, "balanced")
+  at <- derived_headers(bytes)
+  expect_identical(bytes[at], as.raw(7))
+  expect_identical(bytes[at + 1:2], as.raw(c(65, 66)))
+  out <- rws_unserialize(bytes)
+  expect_true(identical(out[names(plain)], plain, num.eq = FALSE, single.NA = FALSE))
+
+  # The reader copies each column as it reads it, once for the two
+  # histories that hold it.
+  set_wrapper("rws_derived_handover", function(value) list(1L), function(value) "unwrapped")
+  input <- list(structure(1L, class = "rws_derived_handover"), plain)
+  bytes <- rws_serialize(input, "balanced")
+  expect_identical(bytes[derived_headers(bytes) + 1:2], as.raw(c(65, 66)))
+  out <- rws_unserialize(bytes)
+  expect_identical(out[[1L]], "unwrapped")
+  expect_true(identical(out[[2L]], plain, num.eq = FALSE, single.NA = FALSE))
+  expect_identical(read_holds(bytes), 0)
+  expect_identical(read_copies(bytes), 19 * 4096 * 8)
+})
+
+test_that("a reader rejects a whole column that it does not keep", {
+  scope_compression_test()
+  skip_if_not(packs_decimals())
+  Sys.setenv(RWS_ROW_MAPS = 1, RWS_DERIVED = 1)
+  set.seed(774)
+  d <- unrelated_columns(18L, 4096L)
+  d$total <- d$x1 + d$x2
+  bytes <- rws_serialize(d, "balanced")
+  at <- derived_headers(bytes)
+  expect_identical(bytes[at + 1:2], as.raw(c(65, 66)))
+
+  # the 19th of 18 whole columns, as either key
+  for (key in 1:2) {
+    beyond <- bytes
+    beyond[at + key] <- as.raw(67)
+    expect_error(rws_unserialize(redigest(beyond)), "invalid derived column key")
+  }
+  # a file that does not have its reader keep them
+  unmarked <- set_features(bytes, "row_maps", "mapped_keys", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "invalid derived column key")
+  unmarked <- set_features(bytes, "row_maps", value = FALSE)
+  expect_error(rws_unserialize(redigest(unmarked)), "mapped derived keys require derived columns and row maps")
+})
+
 test_that("unrelated data and losing predictions leave the format alone", {
   scope_compression_test()
   set.seed(164)

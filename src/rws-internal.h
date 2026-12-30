@@ -633,11 +633,20 @@ typedef struct rws_histories {
 /* The keys of 'rows' elements that a derived block of all of them can
    name, newest first, in 'found', which has room for
    RWS_DERIVED_CANDIDATES. Returns how many. */
-#define RWS_DERIVED_CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS)
+#define RWS_DERIVED_CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS + RWS_ROW_KEYS)
 unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned* found);
 /* The key that a block names 'key', if it has and keeps 'rows' elements,
    or NULL. */
 const rws_source* rws_derived_key(const rws_histories* histories, uint64_t key, size_t rows);
+/* What a file sets for a block to name 'key'. A reader keeps the whole
+   columns that row maps select from only in a file that sets
+   RWS_VERSION_ROW_MAPS, which then need have no row map. */
+static inline rws_features rws_derived_key_versions(unsigned key)
+{
+  if (key <= RWS_DERIVED_KEYS)
+    return 0;
+  return RWS_VERSION_MAPPED_KEYS | (key > RWS_DERIVED_KEYS + RWS_MAPPED_KEYS ? RWS_VERSION_ROW_MAPS : 0);
+}
 
 /* 'vector' is what a reader has 'data' in, and NULL for a writer. */
 void rws_cache_derived(

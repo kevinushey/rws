@@ -220,7 +220,9 @@ typedef struct rws_header {
 /* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
    Payload references, including transposes, are keys of the column
    history.
-   MAPPED_KEYS extends the derived history with columns from row maps. */
+   MAPPED_KEYS extends the derived history with columns from row maps,
+   and with the whole columns that row maps select from: a block that
+   names one of those sets ROW_MAPS too, for the reader to keep them. */
 #define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(28)
 #define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(30)
 #define RWS_VERSION_LONG_KEYS RWS_FEATURE(31)
@@ -852,6 +854,11 @@ enum {
    oldest first, so they never push a row map's source out of the other. */
 #define RWS_MAPPED_KEYS 32
 #define RWS_MAPPED_BUDGET (24u * 1024 * 1024)
+
+/* A derived block names a key from one, newest first in each history:
+   the first RWS_DERIVED_KEYS of the keys above that are within
+   RWS_DERIVED_BUDGET, then the RWS_MAPPED_KEYS columns written through a
+   row map, then the RWS_ROW_KEYS whole columns. */
 
 /* The character vectors that a row map can select from: every one of
    RWS_KEY_MIN_ROWS to RWS_STRING_KEY_ROWS elements that is not a reference
