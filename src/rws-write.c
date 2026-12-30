@@ -4193,52 +4193,58 @@ static SEXP table_owner(rws_writer* w, SEXP x, SEXP elements);
  */
 typedef struct partition {
   size_t rows;
-  size_t small;       /* the elements that go into the buffer */
-  size_t small_bytes; /* what they take there */
+  size_t small_bytes; /* what the elements that go into the buffer take there */
   uint8_t flags;
 } partition;
 
 /* No more than the tag and the length ahead of an element in the buffer. */
 #define PARTITION_ITEM_HEADER 3
 
+/* A list can have millions of elements, and what looks at each of them
+   looks for an interrupt this often. */
+#define PARTITION_POLL 4096
+
 static bool row_numbers(SEXP x)
 {
   return TYPEOF(x) == INTSXP && !ALTREP(x) && !rws_has_attributes(x) && !Rf_isObject(x) && !Rf_isS4(x);
 }
 
-static int compare_addresses(const void* a, const void* b)
-{
-  uintptr_t x = (uintptr_t) *(const SEXP*) a;
-  uintptr_t y = (uintptr_t) *(const SEXP*) b;
-  return (x > y) - (x < y);
-}
-
-/* Whether no vector is in the list twice. Only an empty one can be, where
-   every row number is in the list once. */
-static bool distinct_empty(const SEXP* items, R_xlen_t n, size_t empty)
+/*
+ * Whether no vector is in the list twice. Only an empty one can be, where
+ * every row number is in the list once. dplyr gives all the empty groups
+ * of a table one vector, so this most often ends at the second.
+ */
+static bool distinct_empty(rws_writer* w, const SEXP* items, R_xlen_t n, size_t empty)
 {
   if (empty < 2)
     return true;
 
-  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (empty * sizeof(SEXP))));
-  SEXP* found = (SEXP*) RAW(space);
-  size_t count = 0;
-  for (R_xlen_t i = 0; i < n; i++) {
-    if (XLENGTH(items[i]) == 0)
-      found[count++] = items[i];
-  }
-  qsort(found, count, sizeof(SEXP), compare_addresses);
+  /* open addressing, in a table that is no more than half full */
+  unsigned bits = 2;
+  while (((size_t) 1 << bits) < 2 * empty)
+    bits++;
+  size_t slots = (size_t) 1 << bits;
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (slots * sizeof(SEXP))));
+  SEXP* seen = (SEXP*) RAW(space);
+  memset(seen, 0, slots * sizeof(SEXP));
 
   bool distinct = true;
-  for (size_t i = 1; i < count && distinct; i++)
-    distinct = found[i] != found[i - 1];
+  for (R_xlen_t i = 0; i < n && distinct; i++) {
+    if (i % PARTITION_POLL == PARTITION_POLL - 1)
+      rws_writer_poll(w);
+    if (XLENGTH(items[i]) != 0)
+      continue;
+
+    /* the low bits of an address are those of its alignment */
+    size_t slot = (size_t) ((((uint64_t) (uintptr_t) items[i] >> 4) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - bits));
+    while (seen[slot] != NULL && seen[slot] != items[i])
+      slot = (slot + 1) & (slots - 1);
+    distinct = seen[slot] == NULL;
+    seen[slot] = items[i];
+  }
   UNPROTECT(1);
   return distinct;
 }
-
-/* A list can have millions of elements, and what looks at each of them
-   looks for an interrupt this often. */
-#define PARTITION_POLL 4096
 
 /* Whether the elements of a list can be row numbers, by all but the
    numbers, and are 'allowance' rows at most. 'ids' is whether each takes
@@ -4252,7 +4258,7 @@ static bool partition_shape(
   partition* shape
 )
 {
-  size_t rows = 0, small = 0, small_bytes = 0, growable = 0, shared = 0, empty = 0;
+  size_t rows = 0, small_bytes = 0, growable = 0, shared = 0, empty = 0;
   for (R_xlen_t i = 0; i < n; i++) {
     SEXP x = items[i];
     if (!row_numbers(x))
@@ -4267,10 +4273,8 @@ static bool partition_shape(
     empty += length == 0;
     growable += keep_growable_bit(x);
     shared += ids || rws_maybe_shared(x);
-    if (length * sizeof(int) < RWS_FILTER_MIN_SIZE) {
-      small++;
+    if (length * sizeof(int) < RWS_FILTER_MIN_SIZE)
       small_bytes += PARTITION_ITEM_HEADER + length * sizeof(int);
-    }
   }
 
   if (rows < RWS_PARTITION_MIN_ROWS || rows > INT_MAX || (size_t) n > rows)
@@ -4297,7 +4301,7 @@ static bool partition_shape(
       if (i % PARTITION_POLL == PARTITION_POLL - 1)
         rws_writer_poll(w);
     }
-    if (!distinct_empty(items, n, empty))
+    if (!distinct_empty(w, items, n, empty))
       return false;
   }
 
@@ -4306,7 +4310,7 @@ static bool partition_shape(
     flags |= RWS_PARTITION_IDS;
   if (growable != 0)
     flags |= RWS_PARTITION_GROWABLE;
-  *shape = (partition) { rows, small, small_bytes, flags };
+  *shape = (partition) { rows, small_bytes, flags };
   return true;
 }
 
@@ -4345,26 +4349,56 @@ static SEXP partition_groups(rws_writer* w, const SEXP* items, R_xlen_t n, size_
   return groups;
 }
 
-/* What the buffer takes for the elements in 'bytes', whose numbers are in
-   'numbers': as it is, or with the numbers gathered into a stream of
-   their own where the block is dense enough for encode_records(). The
-   stream is measured with every filter, though it has fewer: that is no
-   more than it takes. */
-static size_t buffered_cost(
-  rws_writer* w,
-  const uint8_t* bytes,
-  size_t size,
-  const uint8_t* numbers,
-  size_t gathered,
-  bool dense,
-  size_t limit
-) {
-  size_t cost = rws_binary_cost(w, bytes, size, limit);
-  if (dense && gathered != 0) {
-    size_t stream = rws_payload_cost(w, numbers, gathered, sizeof(int), cost);
-    if (stream < cost)
-      cost = stream;
+/* The short elements of a list as the buffer would have them, a block at
+   a time, and the streams that encode_records() would gather the block
+   into: see rws_note_record(). */
+typedef struct partition_block {
+  uint8_t* bytes;
+  size_t size;
+  uint8_t* stream[RWS_RECORD_PARTS];
+  size_t gathered[RWS_RECORD_PARTS];
+  size_t gap; /* the bytes since the last numbers */
+} partition_block;
+
+static void buffer_element(partition_block* block, SEXP x, bool gather)
+{
+  size_t length = (size_t) XLENGTH(x) * sizeof(int);
+  uint8_t* head = block->bytes + block->size;
+  head[0] = RWS_INT;
+  size_t header = (size_t) (rws_encode_varint(head + 1, length / sizeof(int)) - head);
+  memcpy(head + header, (const int*) DATAPTR_RO(x), length);
+  block->size += header + length;
+  if (!gather)
+    return;
+
+  memcpy(block->stream[RWS_RECORD_BYTES] + block->gathered[RWS_RECORD_BYTES], head, header);
+  block->gathered[RWS_RECORD_BYTES] += header;
+  block->gap += header;
+  /* an empty one is no record, and its header is in the gap of the next */
+  if (length == 0)
+    return;
+
+  unsigned part = length == sizeof(int) ? RWS_RECORD_ID : RWS_RECORD_INTEGER;
+  uint32_t entry = (uint32_t) ((block->gap << 12) | length | (part - RWS_RECORD_LOGICAL));
+  memcpy(block->stream[RWS_RECORD_MAP] + block->gathered[RWS_RECORD_MAP], &entry, sizeof(entry));
+  block->gathered[RWS_RECORD_MAP] += sizeof(entry);
+  memcpy(block->stream[part] + block->gathered[part], head + header, length);
+  block->gathered[part] += length;
+  block->gap = 0;
+}
+
+/* What the buffer takes for the block: as it is, or as its records. */
+static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
+{
+  size_t cost = rws_binary_cost(w, block->bytes, block->size, limit);
+  if (block->gathered[RWS_RECORD_MAP] != 0) {
+    size_t records = rws_records_cost(w, block->stream, block->gathered, block->size);
+    if (records != 0 && records < cost)
+      cost = records;
   }
+
+  block->size = block->gap = 0;
+  memset(block->gathered, 0, sizeof(block->gathered));
   return cost;
 }
 
@@ -4387,16 +4421,21 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
     return false;
   cost += PARTITION_HEADER;
 
-  /* one payload for every 96 bytes: see encode_records() */
-  bool dense = w->policy.try_records && shape->small >= shape->small_bytes / 96;
-  /* the short elements a block at a time, as the buffer would have them,
-     and their numbers alone where those can be records */
+  /* The short elements a block at a time. No stream of a block is longer
+     than the block: a record takes six bytes of it at least, and four of
+     its map. */
+  bool gather = w->policy.try_records != 0;
   size_t room = shape->small_bytes < RWS_BLOCK_SIZE ? shape->small_bytes : RWS_BLOCK_SIZE;
-  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (dense ? 2 * room : room)));
-  uint8_t* bytes = RAW(space);
-  uint8_t* numbers = bytes + room;
-  size_t size = 0, gathered = 0, plain = 0;
+  SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (gather ? 5 * room : room)));
+  partition_block block = { .bytes = RAW(space) };
+  if (gather) {
+    block.stream[RWS_RECORD_MAP] = block.bytes + room;
+    block.stream[RWS_RECORD_BYTES] = block.bytes + 2 * room;
+    block.stream[RWS_RECORD_INTEGER] = block.bytes + 3 * room;
+    block.stream[RWS_RECORD_ID] = block.bytes + 4 * room;
+  }
 
+  size_t plain = 0;
   for (R_xlen_t i = 0; i < n && plain <= cost; i++) {
     size_t length = (size_t) XLENGTH(items[i]) * sizeof(int);
     if (length >= RWS_FILTER_MIN_SIZE) {
@@ -4404,21 +4443,12 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
       continue;
     }
 
-    if (size + PARTITION_ITEM_HEADER + length > room) {
-      plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain + 1);
-      size = gathered = 0;
-    }
-    bytes[size++] = RWS_INT;
-    size = (size_t) (rws_encode_varint(bytes + size, length / sizeof(int)) - bytes);
-    memcpy(bytes + size, (const int*) DATAPTR_RO(items[i]), length);
-    size += length;
-    if (dense) {
-      memcpy(numbers + gathered, (const int*) DATAPTR_RO(items[i]), length);
-      gathered += length;
-    }
+    if (block.size + PARTITION_ITEM_HEADER + length > room)
+      plain += buffered_cost(w, &block, cost - plain + 1);
+    buffer_element(&block, items[i], gather);
   }
-  if (size != 0 && plain <= cost)
-    plain += buffered_cost(w, bytes, size, numbers, gathered, dense, cost - plain + 1);
+  if (block.size != 0 && plain <= cost)
+    plain += buffered_cost(w, &block, cost - plain + 1);
 
   UNPROTECT(1);
   return plain > cost;

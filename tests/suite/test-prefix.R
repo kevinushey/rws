@@ -536,7 +536,9 @@ test_that("strings with a layout of their own are still tried in it after a pref
   expect_identical(layouts(counted), c(3L, 5L))
 
   # Records come after all of these, and leave the counts of trials alone.
-  x <- list(text, random_text(1 / 4, letters), as.list(seq_len(2000)))
+  # The numbers start at zero: from one, the list would be the rows of
+  # 2,000 groups, and go out as the group of each row.
+  x <- list(text, random_text(1 / 4, letters), as.list(seq_len(2000) - 1L))
   blocks <- written_blocks(rws_serialize(x, "compact"))
   expect_identical(blocks$method[blocks$size > 2^13], c(1L, 3L, 4L))
   expect_identical(trials(x), c(2, 2))

@@ -1759,6 +1759,10 @@ const uint32_t* rws_write_context_indices(rws_writer* w);
 void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
 size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
+/* What the record streams of a block of the buffer take, or 0 where the
+   block is left as it is; 'stream' and 'size' by RWS_RECORD_MAP and the
+   rest. Call it after another cost of this write, which readies the space. */
+size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* size, size_t n);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 
 /* rws_payload_cost() that can stop and go on. */

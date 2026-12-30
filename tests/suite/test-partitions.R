@@ -270,7 +270,9 @@ test_that("the groups are written only where they are smaller", {
       expect_identical(rws_unserialize(bytes), x)
     }
   }
-  expect_false(has_feature(rws_serialize(cases$shuffled, TRUE), "partitions"))
+  # Seven groups that take turns are a pattern in each element, and that
+  # is smaller than the pattern of their groups.
+  expect_false(has_feature(rws_serialize(cases$seven, "compact"), "partitions"))
 })
 
 test_that("a list of more rows than the histories take is written as groups", {
@@ -342,4 +344,23 @@ test_that("a list in no table gives up the arrays that the trial of its groups t
   space <- context_space(rows)
   expect_identical(space[["released"]], 8 * n)
   expect_lt(space[["held"]], 2^20)
+})
+
+test_that("a group whose data went out inside a wrapper keeps the list as it is", {
+  set.seed(775)
+  rows <- row_groups(sample.int(70L, 5000L, TRUE))
+  longest <- which.max(lengths(rows))
+  view <- structure(rows[[longest]], note = "kept")
+  skip_if_not(is_altrep(view) && same_object(altrep_data1(view), rows[[longest]]))
+  # The group is a reference to the data of the wrapper, which the group of
+  # each row has no place for.
+  x <- list(view, rows)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_false(has_feature(bytes, "partitions"))
+    expect_identical(bytes, ordinary_bytes(x, mode))
+    expect_identical(rws_unserialize(bytes), x)
+  }
+  # without the wrapper ahead of it, the same list is written as groups
+  expect_true(has_feature(rws_serialize(list(rows, view), "compact"), "partitions"))
 })
