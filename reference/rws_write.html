@@ -291,6 +291,10 @@ and selections can use another 72 MiB, or up to 152 MiB when
 loading a file that refers beyond the first 24 MiB of a vector.
 In fast mode, selections can use up to 48 MiB, or 128 MiB when loading
 such a file.
+Selections of the rows of an earlier data frame have a history of
+their own in balanced and compact modes: up to 256 MiB of whole numeric
+columns, and the addresses of up to 16,777,216 strings, which take
+128 MiB. A column in both histories is copied once.
 rws copies this extra history and the history of repeated and transposed
 vectors only when other code could change them. A save copies them before
 it runs other code, such as a <a href="rws_wrappers.html">wrapper</a> or a method of

@@ -447,12 +447,16 @@ the limit of 40 MiB for writing or reading already includes this
 history. In both modes, derived columns and selections can use another
 72 MiB, or up to 152 MiB when loading a file that refers beyond the
 first 24 MiB of a vector. In fast mode, selections can use up to 48 MiB,
-or 128 MiB when loading such a file. rws copies this extra history and
-the history of repeated and transposed vectors only when other code
-could change them. A save copies them before it runs other code, such as
-a [wrapper](https://kevinushey.github.io/rws/reference/rws_wrappers.md)
-or a method of a package's ALTREP class. A load copies them from where
-it first gives something it has read to other code, such as an `unwrap`
+or 128 MiB when loading such a file. Selections of the rows of an
+earlier data frame have a history of their own in balanced and compact
+modes: up to 256 MiB of whole numeric columns, and the addresses of up
+to 16,777,216 strings, which take 128 MiB. A column in both histories is
+copied once. rws copies this extra history and the history of repeated
+and transposed vectors only when other code could change them. A save
+copies them before it runs other code, such as a
+[wrapper](https://kevinushey.github.io/rws/reference/rws_wrappers.md) or
+a method of a package's ALTREP class. A load copies them from where it
+first gives something it has read to other code, such as an `unwrap`
 method or R's own unserialization of an object that refers to others, as
 a compiled function can.
 
