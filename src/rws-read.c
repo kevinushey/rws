@@ -1729,10 +1729,15 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
   int* count = INTEGER(counts);
   if (n != 0)
     memset(count, 0, (size_t) n * sizeof(int));
-  for (size_t i = 0; i < rows; i++) {
-    if (group[i] < 1 || group[i] > n)
-      rws_corrupt("invalid group of a row");
-    count[group[i] - 1]++;
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
+    size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
+    for (size_t i = start; i < end; i++) {
+      if (group[i] < 1 || group[i] > n)
+        rws_corrupt("invalid group of a row");
+      count[group[i] - 1]++;
+    }
+    r->unpolled += (end - start) * sizeof(int);
+    rws_reader_poll(r);
   }
 
   SEXP x = Rf_allocVector(VECSXP, n);
@@ -1751,6 +1756,10 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
     if (growable)
       rws_set_growable(element);
     next[i] = INTEGER(element);
+
+    /* an empty one has no rows to count, and takes as long to make */
+    r->unpolled += sizeof(SEXP);
+    rws_reader_poll(r);
   }
 
   for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
