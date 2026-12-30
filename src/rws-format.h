@@ -137,11 +137,16 @@
 #define RWS_CONTENT_WORKSPACE 'w'
 #define RWS_CONTENT_OBJECT 'o'
 
-/* Bits 0..7 are flags. Higher bits identify extensions. Missing high
-   bytes are zero. Only set bits require reader support. The wire length
-   is independent of the integer used to track features in this build. */
-typedef uint64_t rws_features;
-#define RWS_FEATURE(bit) (UINT64_C(1) << (bit))
+/* A set of required features, whose words are in the order of the bitmap.
+   Bits 0..7 are flags. Higher bits identify extensions: see rws_feature.
+   Missing high bytes are zero. Only set bits require reader support. The
+   wire length is independent of the size of this set, which has room for
+   more extensions than there are. */
+#define RWS_FEATURE_WORDS 2
+typedef struct rws_features {
+  uint64_t words[RWS_FEATURE_WORDS];
+} rws_features;
+#define RWS_NO_FEATURES ((rws_features) { { 0 } })
 
 #define RWS_CONTENT_OFFSET RWS_MAGIC_SIZE
 #define RWS_VERSION_OFFSET (RWS_CONTENT_OFFSET + 1)
@@ -182,142 +187,153 @@ typedef struct rws_header {
 #define RWS_HEADER_SHADOWED 0x40
 #define RWS_HEADER_FRAME_CELLS 0x80
 
-#define RWS_BASE_FLAGS ( \
-  RWS_HEADER_BLOCKS | RWS_HEADER_ENCODING | RWS_HEADER_DICTIONARIES | RWS_HEADER_CUSTOM | \
-  RWS_HEADER_CHUNKS | RWS_HEADER_PAYLOADS | RWS_HEADER_SHADOWED | RWS_HEADER_FRAME_CELLS \
-)
+/* The extensions, each as the position of its bit in the bitmap. These are
+   not masks to combine with '|': sets of them are rws_features, for the
+   functions below. A new extension takes the next bit and goes last. */
+typedef enum rws_feature {
+  /* Like frame cells, nonzero promise states can occur without blocks. */
+  RWS_VERSION_PROMISE_STATE = 8,
 
-/* Like frame cells, nonzero promise states can occur without blocks. */
-#define RWS_VERSION_PROMISE_STATE RWS_FEATURE(8)
+  /* Block codecs and string references. ADJACENT permits differences
+     between adjacent short integer columns in record blocks. */
+  RWS_VERSION_PREFIX = 9,
+  RWS_VERSION_ADJACENT = 10,
+  RWS_VERSION_RECORDS = 11,
+  RWS_VERSION_STRING_PLANES = 12,
+  RWS_VERSION_HEX = 13,
+  RWS_VERSION_STRING_DELTAS = 14,
 
-/* Block codecs and string references. ADJACENT permits differences
-   between adjacent short integer columns in record blocks. */
-#define RWS_VERSION_PREFIX RWS_FEATURE(9)
-#define RWS_VERSION_ADJACENT RWS_FEATURE(10)
-#define RWS_VERSION_RECORDS RWS_FEATURE(11)
-#define RWS_VERSION_STRING_PLANES RWS_FEATURE(12)
-#define RWS_VERSION_HEX RWS_FEATURE(13)
-#define RWS_VERSION_STRING_DELTAS RWS_FEATURE(14)
+  /* Numeric filters */
+  RWS_VERSION_GRID = 15,
+  RWS_VERSION_PATCHES = 16,
+  RWS_VERSION_PALETTE = 17,
+  RWS_VERSION_DELTA = 18,
+  RWS_VERSION_FLOAT32 = 19,
+  RWS_VERSION_FLOAT32_STRIDES = 20,
+  RWS_VERSION_SCALES = 21,
+  RWS_VERSION_PREDICT = 22,
+  RWS_VERSION_ORDERED = 23,
+  RWS_VERSION_DECIMAL_PREDICTION = 29,
 
-/* Numeric filters */
-#define RWS_VERSION_GRID RWS_FEATURE(15)
-#define RWS_VERSION_PATCHES RWS_FEATURE(16)
-#define RWS_VERSION_PALETTE RWS_FEATURE(17)
-#define RWS_VERSION_DELTA RWS_FEATURE(18)
-#define RWS_VERSION_FLOAT32 RWS_FEATURE(19)
-#define RWS_VERSION_FLOAT32_STRIDES RWS_FEATURE(20)
-#define RWS_VERSION_SCALES RWS_FEATURE(21)
-#define RWS_VERSION_PREDICT RWS_FEATURE(22)
-#define RWS_VERSION_ORDERED RWS_FEATURE(23)
-#define RWS_VERSION_DECIMAL_PREDICTION RWS_FEATURE(29)
+  /* Column transforms. COLUMNS and DERIVED share filter tags. The first
+     byte of the payload selects the method and history. */
+  RWS_VERSION_COLUMNS = 24,
+  RWS_VERSION_DERIVED = 25,
+  RWS_VERSION_SUMS = 26,
+  RWS_VERSION_RATIOS = 27,
 
-/* Column transforms. COLUMNS and DERIVED share filter tags. The first
-   byte of the payload selects the method and history. */
-#define RWS_VERSION_COLUMNS RWS_FEATURE(24)
-#define RWS_VERSION_DERIVED RWS_FEATURE(25)
-#define RWS_VERSION_SUMS RWS_FEATURE(26)
-#define RWS_VERSION_RATIOS RWS_FEATURE(27)
+  /* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
+     Payload references, including transposes, are keys of the column
+     history.
+     MAPPED_KEYS extends the derived history with columns from row maps. */
+  RWS_VERSION_SHARED_DICTIONARIES = 28,
+  RWS_VERSION_MAPPED_KEYS = 30,
+  RWS_VERSION_LONG_KEYS = 31,
 
-/* Histories. SHARED_DICTIONARIES reuses a one-column row dictionary.
-   Payload references, including transposes, are keys of the column
-   history.
-   MAPPED_KEYS extends the derived history with columns from row maps. */
-#define RWS_VERSION_SHARED_DICTIONARIES RWS_FEATURE(28)
-#define RWS_VERSION_MAPPED_KEYS RWS_FEATURE(30)
-#define RWS_VERSION_LONG_KEYS RWS_FEATURE(31)
+  /* Vector layouts */
+  RWS_VERSION_RECYCLED = 32,
+  RWS_VERSION_TRANSPOSE = 33,
+  RWS_VERSION_MISSING_MASKS = 34,
+  RWS_VERSION_ROW_MAPS = 35,
+  RWS_VERSION_ROW_PINS = 36,
 
-/* Vector layouts */
-#define RWS_VERSION_RECYCLED RWS_FEATURE(32)
-#define RWS_VERSION_TRANSPOSE RWS_FEATURE(33)
-#define RWS_VERSION_MISSING_MASKS RWS_FEATURE(34)
-#define RWS_VERSION_ROW_MAPS RWS_FEATURE(35)
-#define RWS_VERSION_ROW_PINS RWS_FEATURE(36)
+  /* Matrices. MATRIX_COLUMN permits one-column row dictionaries.
+     WIDE_ROWS extends the wide layout past RWS_WIDE_FEW_ROWS. */
+  RWS_VERSION_MATRIX_ROWS = 37,
+  RWS_VERSION_MATRIX_COLUMN = 38,
+  RWS_VERSION_WIDE = 39,
+  RWS_VERSION_WIDE_ROWS = 40,
+  RWS_VERSION_MATRIX_SELECTIONS = 41,
+  RWS_VERSION_QR = 42,
 
-/* Matrices. MATRIX_COLUMN permits one-column row dictionaries.
-   WIDE_ROWS extends the wide layout past RWS_WIDE_FEW_ROWS. */
-#define RWS_VERSION_MATRIX_ROWS RWS_FEATURE(37)
-#define RWS_VERSION_MATRIX_COLUMN RWS_FEATURE(38)
-#define RWS_VERSION_WIDE RWS_FEATURE(39)
-#define RWS_VERSION_WIDE_ROWS RWS_FEATURE(40)
-#define RWS_VERSION_MATRIX_SELECTIONS RWS_FEATURE(41)
-#define RWS_VERSION_QR RWS_FEATURE(42)
+  /* Context coding. LARGE_CONTEXTS permits more than RWS_DICTIONARY_MAX
+     labels. CONTEXT_STEPS permits steps and differences from a key. */
+  RWS_VERSION_CONTEXTS = 43,
+  RWS_VERSION_LARGE_CONTEXTS = 44,
+  RWS_VERSION_CONTEXT_STEPS = 45,
 
-/* Context coding. LARGE_CONTEXTS permits more than RWS_DICTIONARY_MAX
-   labels. CONTEXT_STEPS permits steps and differences from a key. */
-#define RWS_VERSION_CONTEXTS RWS_FEATURE(43)
-#define RWS_VERSION_LARGE_CONTEXTS RWS_FEATURE(44)
-#define RWS_VERSION_CONTEXT_STEPS RWS_FEATURE(45)
+  /* Numeric blocks with a dominant value. */
+  RWS_VERSION_DOMINANT = 46,
+  /* Changes to a derived key of the same element width. */
+  RWS_VERSION_CHANGES = 47,
+  /* Numeric run lengths and values. */
+  RWS_VERSION_RLE = 48,
+  /* Two adjacent spans of a list written in reverse span order. */
+  RWS_VERSION_COLUMN_ORDER = 49,
+  /* Character vectors of wall-clock timestamps at whole seconds. */
+  RWS_VERSION_TIMESTAMPS = 50,
+  /* Vectors replayed from other elements of the list that holds them. */
+  RWS_VERSION_FIT = 51,
+  /* Vectors of a glm() fit computed from other elements of its list, and
+     what a replayed QR matrix keeps for them. */
+  RWS_VERSION_GLM = 52,
+  /* Double matrices that are the product of an earlier matrix and another. */
+  RWS_VERSION_PRODUCTS = 53,
+  /* Character vectors that spell whole numbers. */
+  RWS_VERSION_DIGITS = 54,
+  /* Character vectors of dates, as years and days within them. */
+  RWS_VERSION_DATES = 55,
+  /* Derived blocks that say what they predict where a term is missing. */
+  RWS_VERSION_MISSING_TERMS = 56,
+  /* Corrections of a vector that RWS_VERSION_FIT replays. */
+  RWS_VERSION_FIT_CORRECTIONS = 57,
+  /* Character vectors that are rows of an earlier one. */
+  RWS_VERSION_STRING_ROWS = 58,
+  /* Columns of the model matrix of a replayed QR matrix that are looked up in
+     the model frame of the fit, and lists written in any order. */
+  RWS_VERSION_QR_LOOKUPS = 59,
+  /* Derived blocks of the logarithms of an earlier column, or of their
+     differences. */
+  RWS_VERSION_LOGARITHMS = 60,
+  /* Double columns replayed from earlier columns and named coefficients. */
+  RWS_VERSION_PREDICTIONS = 61,
+  /* Lists of row numbers written as the group of each row. */
+  RWS_VERSION_PARTITIONS = 62,
+  /* Float32 blocks of whole numbers of a decimal place: see rws-filter.c. */
+  RWS_VERSION_FLOAT32_LATTICE = 63,
 
-/* Numeric blocks with a dominant value. */
-#define RWS_VERSION_DOMINANT RWS_FEATURE(46)
-/* Changes to a derived key of the same element width. */
-#define RWS_VERSION_CHANGES RWS_FEATURE(47)
-/* Numeric run lengths and values. */
-#define RWS_VERSION_RLE RWS_FEATURE(48)
-/* Two adjacent spans of a list written in reverse span order. */
-#define RWS_VERSION_COLUMN_ORDER RWS_FEATURE(49)
-/* Character vectors of wall-clock timestamps at whole seconds. */
-#define RWS_VERSION_TIMESTAMPS RWS_FEATURE(50)
-/* Vectors replayed from other elements of the list that holds them. */
-#define RWS_VERSION_FIT RWS_FEATURE(51)
-/* Vectors of a glm() fit computed from other elements of its list, and
-   what a replayed QR matrix keeps for them. */
-#define RWS_VERSION_GLM RWS_FEATURE(52)
-/* Double matrices that are the product of an earlier matrix and another. */
-#define RWS_VERSION_PRODUCTS RWS_FEATURE(53)
-/* Character vectors that spell whole numbers. */
-#define RWS_VERSION_DIGITS RWS_FEATURE(54)
-/* Character vectors of dates, as years and days within them. */
-#define RWS_VERSION_DATES RWS_FEATURE(55)
-/* Derived blocks that say what they predict where a term is missing. */
-#define RWS_VERSION_MISSING_TERMS RWS_FEATURE(56)
-/* Corrections of a vector that RWS_VERSION_FIT replays. */
-#define RWS_VERSION_FIT_CORRECTIONS RWS_FEATURE(57)
-/* Character vectors that are rows of an earlier one. */
-#define RWS_VERSION_STRING_ROWS RWS_FEATURE(58)
-/* Columns of the model matrix of a replayed QR matrix that are looked up in
-   the model frame of the fit, and lists written in any order. */
-#define RWS_VERSION_QR_LOOKUPS RWS_FEATURE(59)
-/* Derived blocks of the logarithms of an earlier column, or of their
-   differences. */
-#define RWS_VERSION_LOGARITHMS RWS_FEATURE(60)
-/* Double columns replayed from earlier columns and named coefficients. */
-#define RWS_VERSION_PREDICTIONS RWS_FEATURE(61)
-/* Lists of row numbers written as the group of each row. */
-#define RWS_VERSION_PARTITIONS RWS_FEATURE(62)
-/* Float32 blocks of whole numbers of a decimal place: see rws-filter.c. */
-#define RWS_VERSION_FLOAT32_LATTICE RWS_FEATURE(63)
+  /* One past the last extension. Every bit before it has a use. */
+  RWS_FEATURES_END
+} rws_feature;
 
-#define RWS_BLOCK_VERSIONS ( \
-  RWS_VERSION_PREFIX | RWS_VERSION_ADJACENT | RWS_VERSION_RECORDS | \
-  RWS_VERSION_STRING_PLANES | RWS_VERSION_HEX | RWS_VERSION_STRING_DELTAS | \
-  RWS_VERSION_GRID | RWS_VERSION_PATCHES | RWS_VERSION_PALETTE | RWS_VERSION_DELTA | \
-  RWS_VERSION_FLOAT32 | RWS_VERSION_FLOAT32_STRIDES | RWS_VERSION_SCALES | \
-  RWS_VERSION_PREDICT | RWS_VERSION_ORDERED | RWS_VERSION_DECIMAL_PREDICTION | \
-  RWS_VERSION_COLUMNS | RWS_VERSION_DERIVED | RWS_VERSION_SUMS | RWS_VERSION_RATIOS | \
-  RWS_VERSION_SHARED_DICTIONARIES | RWS_VERSION_MAPPED_KEYS | RWS_VERSION_LONG_KEYS | \
-  RWS_VERSION_RECYCLED | RWS_VERSION_TRANSPOSE | RWS_VERSION_MISSING_MASKS | \
-  RWS_VERSION_ROW_MAPS | RWS_VERSION_ROW_PINS | \
-  RWS_VERSION_MATRIX_ROWS | RWS_VERSION_MATRIX_COLUMN | RWS_VERSION_WIDE | \
-  RWS_VERSION_WIDE_ROWS | RWS_VERSION_MATRIX_SELECTIONS | RWS_VERSION_QR | \
-  RWS_VERSION_CONTEXTS | RWS_VERSION_LARGE_CONTEXTS | RWS_VERSION_CONTEXT_STEPS | \
-  RWS_VERSION_DOMINANT | RWS_VERSION_CHANGES | RWS_VERSION_RLE | RWS_VERSION_COLUMN_ORDER | \
-  RWS_VERSION_TIMESTAMPS | RWS_VERSION_FIT | RWS_VERSION_GLM | RWS_VERSION_PRODUCTS | \
-  RWS_VERSION_DIGITS | RWS_VERSION_DATES | \
-  RWS_VERSION_MISSING_TERMS | RWS_VERSION_FIT_CORRECTIONS | RWS_VERSION_STRING_ROWS | \
-  RWS_VERSION_QR_LOOKUPS | RWS_VERSION_LOGARITHMS | RWS_VERSION_PREDICTIONS | \
-  RWS_VERSION_PARTITIONS | RWS_VERSION_FLOAT32_LATTICE \
-)
+typedef char rws_features_fit[RWS_FEATURES_END <= 64 * RWS_FEATURE_WORDS ? 1 : -1];
 
-#define RWS_KNOWN_FEATURES (RWS_BASE_FLAGS | RWS_VERSION_PROMISE_STATE | RWS_BLOCK_VERSIONS)
+static inline bool rws_has_feature(rws_features features, rws_feature feature)
+{
+  return (features.words[feature / 64] >> (feature % 64) & 1) != 0;
+}
 
-/* Reserve the same space before and after the last block is flushed.
-   A writer with more features can grow the bitmap without moving data
-   already written or changing the format version. */
-#define RWS_BITMAP_BYTES 8
-#if RWS_KNOWN_FEATURES > (UINT64_MAX >> (64 - 8 * RWS_BITMAP_BYTES))
-# error "Increase RWS_BITMAP_BYTES to hold all the known extensions"
-#endif
+static inline void rws_add_feature(rws_features* features, rws_feature feature)
+{
+  features->words[feature / 64] |= UINT64_C(1) << (feature % 64);
+}
+
+static inline void rws_add_features(rws_features* features, rws_features more)
+{
+  for (int i = 0; i < RWS_FEATURE_WORDS; i++)
+    features->words[i] |= more.words[i];
+}
+
+static inline bool rws_any_features(rws_features features)
+{
+  for (int i = 0; i < RWS_FEATURE_WORDS; i++) {
+    if (features.words[i] != 0)
+      return true;
+  }
+  return false;
+}
+
+/* The flags among them: RWS_HEADER_*. */
+static inline uint8_t rws_feature_flags(rws_features features)
+{
+  return (uint8_t) features.words[0];
+}
+
+/* Reserve the same space before and after the last block is flushed: the
+   bytes up to the last extension of this build. A writer with more of them
+   can grow the bitmap without moving data already written or changing the
+   format version. */
+#define RWS_BITMAP_BYTES ((RWS_FEATURES_END + 7) / 8)
 #define RWS_HEADER_SIZE (RWS_BITMAP_OFFSET + RWS_BITMAP_BYTES)
 
 /* The bytes of the versions of rws and R that follow the bitmap. */

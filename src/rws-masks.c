@@ -218,7 +218,7 @@ void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int sl
   rws_masks* masks = w->histories.masks;
   const rws_mask* m = &masks->slots[slot];
   rws_prediction saved = rws_suspend_prediction(w);
-  w->versions |= RWS_VERSION_MISSING_MASKS;
+  rws_add_feature(&w->versions, RWS_VERSION_MISSING_MASKS);
   rws_put_varint(w, RWS_MASK_MARKER);
   rws_put_u8(w, (uint8_t) slot);
   rws_category(w, RWS_STAT_numeric);
@@ -237,7 +237,7 @@ void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kin
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
 {
   const rws_masks* masks = r->histories.masks;
-  if (!(r->block_versions & RWS_VERSION_MISSING_MASKS) || masks == NULL || !eligible(kind))
+  if (!rws_has_feature(r->block_versions, RWS_VERSION_MISSING_MASKS) || masks == NULL || !eligible(kind))
     rws_corrupt("invalid missingness mask");
   unsigned slot = rws_get_u8(r);
   if (slot >= RWS_MASK_SLOTS || masks->slots[slot].rows == 0)

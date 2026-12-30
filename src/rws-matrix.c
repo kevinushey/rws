@@ -658,7 +658,9 @@ void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width
   size_t columns = n / rows;
   rws_prediction saved = rws_suspend_prediction(w);
   uint8_t* block = rws_writer_scratch(w, RWS_BLOCK_SIZE);
-  w->versions |= RWS_VERSION_WIDE | (rows > RWS_WIDE_FEW_ROWS ? RWS_VERSION_WIDE_ROWS : 0);
+  rws_add_feature(&w->versions, RWS_VERSION_WIDE);
+  if (rows > RWS_WIDE_FEW_ROWS)
+    rws_add_feature(&w->versions, RWS_VERSION_WIDE_ROWS);
   rws_put_varint(w, RWS_WIDE_MARKER);
   rws_put_varint(w, rows);
   rws_put_varint(w, columns);
@@ -673,7 +675,8 @@ size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width)
 {
   uint64_t nr = rws_get_varint(r);
   uint64_t nc = rws_get_varint(r);
-  if (!wide_shape(nr, nc, width) || (nr > RWS_WIDE_FEW_ROWS && !(r->block_versions & RWS_VERSION_WIDE_ROWS)))
+  if (!wide_shape(nr, nc, width) ||
+      (nr > RWS_WIDE_FEW_ROWS && !rws_has_feature(r->block_versions, RWS_VERSION_WIDE_ROWS)))
     rws_corrupt("invalid wide matrix dimensions");
   *rows = (size_t) nr;
   return (size_t) (nr * nc);
@@ -854,12 +857,14 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   if (w->stats != NULL)
     w->stats->values[RWS_STAT_sorted_rows] += plan->sorted;
   rws_prediction saved = rws_suspend_prediction(w);
-  w->versions |= RWS_VERSION_MATRIX_ROWS | (columns == 1 ? RWS_VERSION_MATRIX_COLUMN : 0);
+  rws_add_feature(&w->versions, RWS_VERSION_MATRIX_ROWS);
+  if (columns == 1)
+    rws_add_feature(&w->versions, RWS_VERSION_MATRIX_COLUMN);
   rws_put_varint(w, RWS_MATRIX_MARKER);
   rws_put_varint(w, rows);
   rws_put_varint(w, columns);
   if (plan->slot >= 0) {
-    w->versions |= RWS_VERSION_SHARED_DICTIONARIES;
+    rws_add_feature(&w->versions, RWS_VERSION_SHARED_DICTIONARIES);
     rws_put_varint(w, 0);
     rws_put_u8(w, (uint8_t) plan->slot);
     rws_put_varint(w, plan->added);
@@ -892,8 +897,8 @@ size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned 
   uint64_t nc = rws_get_varint(r);
   uint64_t count = rws_get_varint(r);
   if (!valid_shape(nr, nc, width) || count > nr ||
-      (count == 0 && (nc != 1 || !(r->block_versions & RWS_VERSION_SHARED_DICTIONARIES))) ||
-      (nc == 1 && !(r->block_versions & RWS_VERSION_MATRIX_COLUMN)))
+      (count == 0 && (nc != 1 || !rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))) ||
+      (nc == 1 && !rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_COLUMN)))
     rws_corrupt("invalid matrix row counts");
   *rows = (size_t) nr;
   *distinct = (size_t) count;
@@ -932,7 +937,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }
-  if (!base && n == rows && (r->block_versions & RWS_VERSION_SHARED_DICTIONARIES))
+  if (!base && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))
     remember_dictionary(&r->histories, column, distinct, width);
   UNPROTECT(2);
 }

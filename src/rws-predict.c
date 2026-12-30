@@ -1149,7 +1149,7 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t b
 static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
   unsigned method = r->work[0];
-  if (width != 8 || !(r->block_versions & RWS_VERSION_ORDERED) || method > RWS_ORDERED_FIRST + 1)
+  if (width != 8 || !rws_has_feature(r->block_versions, RWS_VERSION_ORDERED) || method > RWS_ORDERED_FIRST + 1)
     rws_corrupt("unknown prediction method");
   if (!rws_zstd_decompress(r->decoder, r->work + 1, bytes - 1, r->codes, n))
     rws_corrupt("invalid prediction frame");
@@ -1221,13 +1221,13 @@ static inline void decode_codes(
 void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
   bool decimal = r->work[0] == RWS_DECIMAL_PREDICTION;
-  if (decimal && (width != 8 || !(r->block_versions & RWS_VERSION_DECIMAL_PREDICTION)))
+  if (decimal && (width != 8 || !rws_has_feature(r->block_versions, RWS_VERSION_DECIMAL_PREDICTION)))
     rws_corrupt("unknown prediction method");
   if (!decimal && r->work[0] >= RWS_ORDERED_FIRST) {
     decode_ordered(r, bytes, n, width, dest);
     return;
   }
-  if (!decimal && !(r->block_versions & RWS_VERSION_PREDICT))
+  if (!decimal && !rws_has_feature(r->block_versions, RWS_VERSION_PREDICT))
     rws_corrupt("invalid prediction method");
   if (bytes <= HEADER_SIZE)
     rws_corrupt("short prediction header");

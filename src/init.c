@@ -189,9 +189,9 @@ static SEXP r_rws_same_promise(SEXP name, SEXP x, SEXP y)
    required features in the frozen version 2 files. */
 static SEXP r_rws_format_features(void)
 {
-  rws_features features = RWS_KNOWN_FEATURES;
+  rws_features features = rws_known_features();
   SEXP bytes = Rf_allocVector(RAWSXP, RWS_BITMAP_BYTES);
-  memcpy(RAW(bytes), &features, RWS_BITMAP_BYTES);
+  memcpy(RAW(bytes), features.words, RWS_BITMAP_BYTES);
   return bytes;
 }
 

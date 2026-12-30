@@ -1107,7 +1107,8 @@ static void read_doubles(rws_reader* r, double* out, size_t n)
   uint64_t length = rws_get_varint(r);
   if (length == RWS_MATRIX_MARKER) {
     size_t rows, distinct;
-    if (!(r->block_versions & RWS_VERSION_MATRIX_ROWS) || rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
+    if (!rws_has_feature(r->block_versions, RWS_VERSION_MATRIX_ROWS) ||
+        rws_matrix_shape(r, &rows, &distinct, 8) != n || rows != n)
       rws_corrupt("invalid QR matrix scales");
     rws_read_matrix(r, (uint8_t*) out, n, 8, rows, distinct);
     return;
@@ -1147,7 +1148,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   size_t below = rows - p;
   uint8_t flags = rws_get_u8(r);
   uint8_t known = RWS_QR_FUSED | RWS_QR_SCALED;
-  if (r->block_versions & RWS_VERSION_GLM)
+  if (rws_has_feature(r->block_versions, RWS_VERSION_GLM))
     known |= RWS_QR_PRODUCT | RWS_QR_KEEPS_SCALES;
   if ((flags & ~known) || ((flags & RWS_QR_KEEPS_SCALES) && !(flags & RWS_QR_SCALED)))
     rws_corrupt("invalid QR matrix flags");
@@ -1155,7 +1156,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
   uint8_t kinds[RWS_QR_MAX_COLUMNS];
   rws_get_bytes(r, kinds, p);
   size_t n_scalars = 0, n_lookups = 0, n_values = 0;
-  uint8_t last_kind = r->block_versions & RWS_VERSION_QR_LOOKUPS ? RWS_QR_LOOKED_UP : RWS_QR_REPLAYED;
+  uint8_t last_kind = rws_has_feature(r->block_versions, RWS_VERSION_QR_LOOKUPS) ? RWS_QR_LOOKED_UP : RWS_QR_REPLAYED;
   for (size_t k = 0; k < p; k++) {
     if (kinds[k] > last_kind)
       rws_corrupt("invalid QR matrix column");
@@ -3210,7 +3211,7 @@ static void put_lookups(rws_writer* w, const qr_plan* plan)
       w->stats->values[RWS_STAT_qr_lookups]++;
   }
   if (any)
-    w->versions |= RWS_VERSION_QR_LOOKUPS;
+    rws_add_feature(&w->versions, RWS_VERSION_QR_LOOKUPS);
 }
 
 /* Move the values of the columns that are looked up next to one another, and
@@ -3244,7 +3245,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
   uint8_t flags = (uint8_t) ((plan->fused ? RWS_QR_FUSED : 0) | (plan->scaled ? RWS_QR_SCALED : 0) |
                              (product ? RWS_QR_PRODUCT : 0) | (keeps_scales ? RWS_QR_KEEPS_SCALES : 0));
 
-  w->versions |= RWS_VERSION_QR;
+  rws_add_feature(&w->versions, RWS_VERSION_QR);
   rws_put_varint(w, RWS_QR_MARKER);
   rws_put_varint(w, rows);
   rws_put_varint(w, columns);
@@ -3289,7 +3290,7 @@ void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows)
 
   /* as a reader keeps them: see rws_read_qr() */
   if (product || keeps_scales) {
-    w->versions |= RWS_VERSION_GLM;
+    rws_add_feature(&w->versions, RWS_VERSION_GLM);
     rws_keep_qr(&w->kept_qr, rows, columns, product, keeps_scales);
     w->kept_qr.owner = qr;
     if (keeps_scales)
@@ -3538,7 +3539,7 @@ void rws_read_fit(rws_reader* r, double* data, size_t n)
 {
   uint8_t flags = rws_get_u8(r);
   uint8_t known = RWS_FIT_FUSED | RWS_FIT_RESIDUALS | RWS_FIT_WEIGHTED | RWS_FIT_OFFSET;
-  if (r->block_versions & RWS_VERSION_FIT_CORRECTIONS)
+  if (rws_has_feature(r->block_versions, RWS_VERSION_FIT_CORRECTIONS))
     known |= RWS_FIT_CORRECTED;
   if (flags & ~known)
     rws_corrupt("invalid fit flags");
@@ -4289,7 +4290,9 @@ void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const doub
     w->stats->values[RWS_STAT_fit_corrections] += (double) count;
   }
 
-  w->versions |= RWS_VERSION_FIT | (count > 0 ? RWS_VERSION_FIT_CORRECTIONS : 0);
+  rws_add_feature(&w->versions, RWS_VERSION_FIT);
+  if (count > 0)
+    rws_add_feature(&w->versions, RWS_VERSION_FIT_CORRECTIONS);
   rws_put_varint(w, RWS_FIT_MARKER);
   rws_put_varint(w, n);
   rws_put_u8(w, flags);

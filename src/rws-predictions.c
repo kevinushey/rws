@@ -629,18 +629,20 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n)
 {
   const linear* p = rws_writer_plan(w, sizeof(linear));
   rws_prediction saved = rws_suspend_prediction(w);
-  w->versions |= RWS_VERSION_PREDICTIONS;
+  rws_add_feature(&w->versions, RWS_VERSION_PREDICTIONS);
   rws_put_varint(w, RWS_PREDICTION_MARKER);
   rws_put_varint(w, n);
   rws_put_u8(w, p->fused);
   rws_put_u8(w, (uint8_t) p->count);
   for (unsigned j = 0; j < p->count; j++) {
     const term* t = p->terms + j;
-    if (t->kind == MAPPED_NUMBER || t->kind == MAPPED_LEVEL || t->kind == MAPPED_CONTRAST)
-      w->versions |= RWS_VERSION_MAPPED_KEYS | RWS_VERSION_DERIVED;
+    if (t->kind == MAPPED_NUMBER || t->kind == MAPPED_LEVEL || t->kind == MAPPED_CONTRAST) {
+      rws_add_feature(&w->versions, RWS_VERSION_MAPPED_KEYS);
+      rws_add_feature(&w->versions, RWS_VERSION_DERIVED);
+    }
     rws_put_u8(w, (uint8_t) t->kind);
     if (t->kind == STRING || t->kind == SELECTED_STRING)
-      w->versions |= RWS_VERSION_STRING_ROWS;
+      rws_add_feature(&w->versions, RWS_VERSION_STRING_ROWS);
     if (t->kind != INTERCEPT)
       rws_put_u8(w, (uint8_t) t->slot);
     if (t->kind >= LEVEL)

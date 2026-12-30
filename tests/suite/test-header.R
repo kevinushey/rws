@@ -161,10 +161,15 @@ test_that("unknown and truncated bitmaps stop before the first workspace binding
     expect_identical(class(tryCatch(rws_unserialize(bytes), error = identity))[1:2], c(class, "rws_error"))
   }
 
-  # Every bit of the first eight bytes has a use, and none of a later byte.
-  for (n in c(9L, 255L)) {
+  # Every bit of the first eight bytes has a use. The reader has room for
+  # the features of sixteen, and tells of a longer bitmap by the byte.
+  for (n in c(9L, 16L, 17L, 255L)) {
     bits <- c(saved[flags_byte], raw(n - 2L), as.raw(0x80))
-    message <- sprintf("format version 2 with unsupported features in bitmap byte %d", n)
+    message <- if (n <= 16L) {
+      sprintf("format version 2 with unsupported extensions 0x80%s$", strrep("00", n - 1L))
+    } else {
+      sprintf("format version 2 with unsupported features in bitmap byte %d$", n)
+    }
     reject(with_bitmap(saved, bits), message, "rws_unsupported_error")
   }
   # the first bit without a use yet, in the shortest bitmap that has it

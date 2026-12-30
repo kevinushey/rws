@@ -371,7 +371,7 @@ static rws_array array_shape(SEXP x, SEXP dim, size_t n)
 static void write_payload_reference(rws_writer* w, unsigned slot, size_t size, uint32_t rows)
 {
   if (rows)
-    w->versions |= RWS_VERSION_TRANSPOSE;
+    rws_add_feature(&w->versions, RWS_VERSION_TRANSPOSE);
   else
     w->flags |= RWS_HEADER_PAYLOADS;
   rws_put_varint(w, rows ? RWS_TRANSPOSE_MARKER : RWS_PAYLOAD_MARKER);
@@ -1944,7 +1944,7 @@ static void write_strings(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_
   uint32_t previous = 0;
   rws_put_u8(w, tag);
   if (deltas) {
-    w->versions |= RWS_VERSION_STRING_DELTAS;
+    rws_add_feature(&w->versions, RWS_VERSION_STRING_DELTAS);
     rws_put_varint(w, RWS_STRING_DELTA_MARKER);
   }
   rws_put_varint(w, (uint64_t) n);
@@ -2141,7 +2141,7 @@ static bool write_timestamps(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
       }
       w->n_strings++;
     }
-    w->versions |= RWS_VERSION_TIMESTAMPS;
+    rws_add_feature(&w->versions, RWS_VERSION_TIMESTAMPS);
     rws_put_u8(w, tag);
     rws_put_varint(w, RWS_TIMESTAMP_MARKER);
     write_integers(w, seconds, pin);
@@ -2292,7 +2292,7 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
       }
       w->n_strings++;
     }
-    w->versions |= RWS_VERSION_DATES;
+    rws_add_feature(&w->versions, RWS_VERSION_DATES);
     rws_put_u8(w, tag);
     rws_put_varint(w, RWS_DATE_MARKER);
     write_integers(w, years, pin);
@@ -2652,7 +2652,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   }
 
   track_digits(w, &c);
-  w->versions |= RWS_VERSION_DIGITS;
+  rws_add_feature(&w->versions, RWS_VERSION_DIGITS);
   rws_put_u8(w, tag);
   rws_put_varint(w, RWS_DIGITS_MARKER);
   rws_put_u8(w, (uint8_t) (c.shape.width | (c.repeat ? RWS_DIGITS_REPEAT : 0)));
@@ -4528,7 +4528,7 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
     return false;
   }
 
-  w->versions |= RWS_VERSION_PARTITIONS;
+  rws_add_feature(&w->versions, RWS_VERSION_PARTITIONS);
   rws_put_varint(w, RWS_PARTITION_MARKER);
   rws_put_u8(w, shape.flags);
   rws_put_varint(w, (uint64_t) n);
@@ -4649,12 +4649,12 @@ static void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_t tag)
     w->filling == w->model->filling ? w->model : NULL;
 
   if (order.places != NULL) {
-    w->versions |= RWS_VERSION_QR_LOOKUPS;
+    rws_add_feature(&w->versions, RWS_VERSION_QR_LOOKUPS);
     rws_put_varint(w, RWS_LIST_ORDER_MARKER);
     rws_put_varint(w, (uint64_t) n);
     rws_put_bytes(w, order.places, (size_t) n);
   } else if (order.end) {
-    w->versions |= RWS_VERSION_COLUMN_ORDER;
+    rws_add_feature(&w->versions, RWS_VERSION_COLUMN_ORDER);
     rws_put_varint(w, RWS_COLUMN_ORDER_MARKER);
     rws_put_varint(w, (uint64_t) n);
     rws_put_u8(w, (uint8_t) order.first);
@@ -4901,7 +4901,7 @@ static void write_promise(rws_writer* w, SEXP x, uint8_t tag)
   } else {
     int seen = rws_promise_seen(x);
     if (seen) {
-      w->versions |= RWS_VERSION_PROMISE_STATE;
+      rws_add_feature(&w->versions, RWS_VERSION_PROMISE_STATE);
       flags |= (uint8_t) (seen << RWS_PROMISE_SEEN_SHIFT);
     }
   }

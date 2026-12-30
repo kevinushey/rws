@@ -461,7 +461,7 @@ void rws_pin_rows(rws_writer* w, const void* literal, size_t n, unsigned width)
     }
   }
   h->pin_scope = w->filling;
-  w->versions |= RWS_VERSION_ROW_PINS;
+  rws_add_feature(&w->versions, RWS_VERSION_ROW_PINS);
   rws_put_varint(w, RWS_ROW_PIN_MARKER);
   rws_put_varint(w, mask);
 }
@@ -571,7 +571,7 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   if (rws_map_cost(w) >= literal)
     return false;
 
-  w->versions |= RWS_VERSION_ROW_MAPS;
+  rws_add_feature(&w->versions, RWS_VERSION_ROW_MAPS);
   put_map(w, slot);
   rws_writer_progress(w, n * width);
   return true;
@@ -627,7 +627,7 @@ bool rws_map_is_paid(rws_writer* w)
 
 void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n)
 {
-  w->versions |= RWS_VERSION_STRING_ROWS;
+  rws_add_feature(&w->versions, RWS_VERSION_STRING_ROWS);
   put_map(w, slot);
   rws_writer_progress(w, n * sizeof(SEXP));
 }
@@ -945,9 +945,9 @@ void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n
 {
   rws_prediction saved = rws_suspend_prediction(w);
   const rws_source* key = &w->histories.derived->keys[plan->slot];
-  w->versions |= RWS_VERSION_MATRIX_SELECTIONS;
+  rws_add_feature(&w->versions, RWS_VERSION_MATRIX_SELECTIONS);
   if (key->bytes > key->charge)
-    w->versions |= RWS_VERSION_LONG_KEYS;
+    rws_add_feature(&w->versions, RWS_VERSION_LONG_KEYS);
   rws_put_varint(w, RWS_SELECTION_MARKER);
   rws_put_u8(w, (uint8_t) plan->slot);
   rws_put_u8(w, (uint8_t) plan->mode);
