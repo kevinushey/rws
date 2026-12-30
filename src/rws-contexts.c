@@ -2737,10 +2737,15 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
 /* The most strings that a coded dictionary of a column of 'n' rows can
    have, as many distinct values as a coded vector can, or zero if the
    writer does not try one. Only a coded dictionary can have more strings
-   than RWS_DICTIONARY_MAX. */
+   than RWS_DICTIONARY_MAX. A column of more than RWS_CONTEXT_MAX_ROWS
+   rows can have no more than one of that many: the writer's table of
+   them, which it keeps for the next column, and the passes over them
+   are then no larger than they were before there were such columns. */
 size_t rws_context_labels(rws_writer* w, size_t n)
 {
-  return w->policy.try_contexts && key_rows(n) ? n / DISTINCT_SHARE : 0;
+  if (!w->policy.try_contexts || !key_rows(n))
+    return 0;
+  return (n < RWS_CONTEXT_MAX_ROWS ? n : RWS_CONTEXT_MAX_ROWS) / DISTINCT_SHARE;
 }
 
 /*

@@ -1165,6 +1165,29 @@ test_that("differences from a key of more than 24 MiB have a reader keep all of 
   expect_identical(rws_unserialize(bytes), x)
 })
 
+test_that("a longer column's coded dictionary has no more labels than the longest could before", {
+  skip_if(under_valgrind(), "too slow")
+  scope_envvars(compression_switches)
+
+  # A quarter of 2,097,152 rows. The writer keeps its table of a column's
+  # labels for the next column, and tries them all as text.
+  set.seed(769)
+  words <- unique(do.call(paste0, replicate(8L, sample(letters, 600000L, replace = TRUE), simplify = FALSE)))
+  fixture <- function(count, n) {
+    labels <- words[c(seq_len(count), sample.int(count, n - count, replace = TRUE))]
+    data.frame(a = sample.int(64L, n, replace = TRUE), s = labels, stringsAsFactors = FALSE)
+  }
+  x <- fixture(524288L, 2097153L)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "large_contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  x <- fixture(524289L, 2097156L)
+  bytes <- rws_serialize(x, "compact")
+  expect_false(has_feature(bytes, "large_contexts"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a context with more numbers than it searches one at a time keeps a tree of them", {
   # The first number is followed by 40 others in turn, then by one of
   # them, early or late, a thousand times.

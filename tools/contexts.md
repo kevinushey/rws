@@ -227,6 +227,12 @@ such a column does: a derived key counts 24 MiB at most, and a reader
 keeps the rows past that many bytes only where a file says it uses
 them.
 
+A character column of more than 2,097,152 rows has a coded dictionary of
+[more labels](#more-labels) only up to the 524,288 that one of that many
+rows can have. The writer tries all of a dictionary's labels as text and
+keeps its table of them for the next column, and neither grows with the
+longer columns.
+
 What a file can make a reader keep is bounded as before by the vectors
 it has the reader make: the keys are those vectors, lent where they
 are logical or integer, and four bytes a row for a double or a string,

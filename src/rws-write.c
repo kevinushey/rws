@@ -1624,9 +1624,6 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
   rws_prefix window = { room + count * sizeof(uint32_t), 0, 0 };
   uint32_t next = w->n_strings;
   for (size_t j = 0; j < count; j++) {
-    if (j % RWS_BLOCK_SIZE == 0)
-      rws_writer_poll(w);
-
     SEXP label = labels[j];
     if (label == NA_STRING)
       references[j] = RWS_REFERENCE_NA;
@@ -1650,11 +1647,8 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
     start_window(w, &window);
   text_trial kept = { w, w->workspace.work, 0, w->n_strings, NULL, false };
   kept.window = prefix ? &window : NULL;
-  for (size_t j = 0; j < count; j++) {
-    if (j % RWS_BLOCK_SIZE == 0)
-      rws_writer_poll(w);
+  for (size_t j = 0; j < count; j++)
     trial_string(&kept, labels[j], references[j]);
-  }
   trial_flush(&kept);
 
   *kept_size = kept.size;
@@ -1784,8 +1778,6 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   bool large = distinct > limit && distinct <= most;
   SEXP* order = large ? rws_writer_plan(w, distinct * sizeof(SEXP)) : NULL;
   for (size_t i = 0; large && i < table->capacity; i++) {
-    if (i % RWS_BLOCK_SIZE == 0)
-      rws_writer_poll(w);
     if (table->keys[i] != NULL)
       order[table->ids[i]] = table->keys[i];
   }

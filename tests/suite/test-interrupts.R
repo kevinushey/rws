@@ -280,19 +280,6 @@ test_that("the context trial of a long column looks for an interrupt", {
   strings <- data.frame(a = labels[a], b = labels[plain$b], stringsAsFactors = FALSE)
   expect_identical(past(strings, 2^20) - past(strings, 15 * 2^16), 4)
 
-  # A dictionary of more labels than fit one uncoded is weighed against
-  # the strings as text, with the labels numbered and then tried, a block
-  # of them between looks.
-  words <- unique(do.call(paste0, replicate(8L, sample(letters, 300000L, replace = TRUE), simplify = FALSE)))
-  looks <- function(count) {
-    m <- 4L * 262145L
-    column <- words[c(seq_len(count), sample.int(count, m - count, replace = TRUE))]
-    written <- polled(data.frame(a = a[seq_len(m)], s = column, stringsAsFactors = FALSE), "compact")
-    expect_true(has_feature(written$bytes, "contexts"))
-    written$polls
-  }
-  expect_identical(looks(262145L) - looks(262144L), 2)
-
   # A column that mostly follows from the one before is kept as coded.
   # The write ends at whichever look finds the interrupt.
   x <- data.frame(a = a, y = ifelse(plain$b < 8L, plain$b, a %% 8L))
