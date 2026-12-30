@@ -1283,6 +1283,9 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
   uint32_t* slots = rws_writer_scratch(w, capacity * sizeof(*slots));
   memset(slots, 0, capacity * sizeof(*slots));
   for (size_t i = 0; i < small; i++) {
+    if (i % LOOK_ROWS == 0 && i != 0)
+      rws_writer_poll(w);
+
     uint32_t row = h->firsts[i];
     slots[value_slot(slots, capacity, shift, data, width, row)] = row + 1;
   }
@@ -1447,16 +1450,16 @@ static uint32_t pair_width(uint64_t as, uint64_t bs)
   return as * bs <= TALLY_SLOTS ? (uint32_t) bs : 0;
 }
 
-/* Number the ids of key 'slot' of the sample, counting from one, or of
+/* Number the ids of key 'place' of the sample, counting from one, or of
    the row before for zero. 'ids' are the key's. */
-static const uint32_t* number_parts(struct tally* t, unsigned slot, const uint32_t* ids, const uint32_t* symbols,
+static const uint32_t* number_parts(struct tally* t, unsigned place, const uint32_t* ids, const uint32_t* symbols,
                                     size_t m, uint32_t alphabet)
 {
-  uint32_t* parts = t->parts[slot];
-  if (t->n_parts[slot] != 0)
+  uint32_t* parts = t->parts[place];
+  if (t->n_parts[place] != 0)
     return parts;
 
-  if (slot == 0) {
+  if (place == 0) {
     parts[0] = 0;
     for (size_t i = 1; i < m; i++)
       parts[i] = symbols[i - 1] + 1;
@@ -1468,7 +1471,7 @@ static const uint32_t* number_parts(struct tally* t, unsigned slot, const uint32
   uint32_t next = 0;
   for (size_t i = 0; i < m; i++)
     parts[i] = pair_number(&t->contexts, 0, ids[i], 0, &next);
-  t->n_parts[slot] = next;
+  t->n_parts[place] = next;
   return parts;
 }
 
@@ -1646,11 +1649,11 @@ static double sample_bits(rws_contexts* h, const sample* s, const plan* p, int p
 
   /* A key is numbered among those of the sample: 'pick' counts the keys
      of both histories, more than the tally has room for. */
-  unsigned slot = pick != 0 ? key + 1 : 0;
-  const uint32_t* ids = pick != 0 ? symbols + (size_t) slot * s->m : NULL;
-  const uint32_t* parts = number_parts(t, slot, ids, symbols, s->m, s->alphabet);
+  unsigned place = pick != 0 ? key + 1 : 0;
+  const uint32_t* ids = pick != 0 ? symbols + (size_t) place * s->m : NULL;
+  const uint32_t* parts = number_parts(t, place, ids, symbols, s->m, s->alphabet);
   at[p->levels] = &t->levels[t->trial];
-  return tally_bits(t, symbols, s->m, s->alphabet, at, p->levels + 1, parts, t->n_parts[slot], model, limit);
+  return tally_bits(t, symbols, s->m, s->alphabet, at, p->levels + 1, parts, t->n_parts[place], model, limit);
 }
 
 /* Keep the level that was just tried as the best of its trials. */
