@@ -284,6 +284,23 @@ test_that("a list of row numbers requires its feature and the group of each row"
   stored <- function(data) c(varints(length(data)), as.raw(0), data)
   truncated <- with_digest(c(header, stored(c(as.raw(17), marker, as.raw(0), varints(2), as.raw(12), varints(2^20)))))
   expect_error(rws_unserialize(truncated), "corrupt or truncated")
+
+  # Whatever one byte of the item becomes, the reader gives a value or
+  # refuses the file.
+  bytes <- object(c(1L, 3L, 1L, 2L), 3, flags = 1, before = as.raw(c(17, 2)), after = as.raw(c(1, 2)))
+  refused <- 0L
+  for (at in seq(length(header) + 3L, length(bytes) - 9L)) {
+    for (value in 0:255) {
+      changed <- redigest(replace(bytes, at, as.raw(value)))
+      # R says so when a tag names a package environment that is not attached
+      out <- suppressMessages(tryCatch(rws_unserialize(changed), error = identity))
+      if (inherits(out, "error")) {
+        expect_true(inherits(out, "rws_error"))
+        refused <- refused + 1L
+      }
+    }
+  }
+  expect_gt(refused, 4000L)
 })
 
 test_that("a vector computed from a fit requires its feature and a double vector in a list", {
