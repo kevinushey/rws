@@ -36,7 +36,11 @@ list qualifies if
 
 Nothing here looks at a class or a name, so `split(seq_along(x), x)`
 and the folds of a cross-validation qualify as well, with or without
-names and other attributes on the list. Empty groups are fine.
+names and other attributes on the list. Empty groups are fine if each
+has a vector of its own. `dplyr::group_by(.drop = FALSE)` gives all its
+empty groups one shared vector, so a table with two or more of them
+keeps the ordinary encoding, which writes the second as a reference to
+the first.
 
 The writer then builds the vector of groups and compares what it takes
 with an estimate of what the elements take as they are: the vectors of
