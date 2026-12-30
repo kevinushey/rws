@@ -322,6 +322,19 @@ written this way leaves nothing behind.
    other methods after it, each frame stopping once it passes the best
    size so far. A block is never larger than without the trial.
 
+A column of a table is coded from its contexts instead, if that saves a
+margin on its blocks (`margin_for()` in `src/rws-contexts.c`). A lattice
+makes the blocks smaller, and a coding that is smaller still, but no
+longer by the margin, lost to them: `survey::apipop` came out 547 bytes
+larger than main in compact mode, and 7 of 15 synthetic tables of
+hundredths did. So while a column's blocks are measured against its
+coding, the other float32 methods are encoded as if there were no
+lattice, what the lattice takes off them is counted, and the margin is
+that of the blocks without it (`margin_over()`). The coding still has
+to be smaller than the blocks with the lattice. The other methods are
+then not cut short by the lattice's size, which is the time that a
+build without lattices takes for them.
+
 Negative zero, infinities, NaN other than the special double and
 subnormals have no `k`, and a block with one is written as before. So
 is a block with more runs than 255 and one whose elements are not
@@ -414,16 +427,16 @@ Other float32 data on this Mac:
   `test.grd` are floats and not decimals, and came out byte for byte
   the same. So did NCEP in degrees Celsius, whose doubles are no longer
   floats.
-- Of the 807 data sets of the 339 packages installed here, three have
-  columns of at least 512 floats nearest decimals:
-  `micsr::cigmales` (53,952 → 43,990 bytes balanced, 37,949 → 33,945
-  compact), `mlogit::RiskyTransport` (40,139 → 34,427 balanced) and
-  `mlogit::JapaneseFDI` (99,335 → 97,113 balanced). As columns, prices
-  to three places came out 23% to 24% smaller, and ratings in fifths
-  41% to 49%. A `float` variable of a Stata file arrives in R as such
-  a column; where these three came from was not looked up. No data set
-  came out larger: 69,560,636 → 69,542,740 bytes in all, balanced, and
-  59,489,233 → 59,485,220 compact.
+- Of the 862 data sets that the packages installed here have, written
+  by main and by this build in both modes, four come out smaller and
+  none larger: `micsr::cigmales` (53,952 → 43,990 bytes balanced,
+  37,949 → 33,945 compact), `mlogit::RiskyTransport` (40,139 → 34,427
+  balanced), `survey::apipop` (220,516 → 215,358 balanced) and
+  `mlogit::JapaneseFDI` (99,335 → 97,113 balanced, 85,756 → 85,305
+  compact). They have columns of at least 512 floats nearest decimals:
+  prices to three places, ratings in fifths, averages to hundredths.
+  In all: 73,550,392 → 73,527,338 bytes balanced and 62,654,896 →
+  62,650,441 compact, and every one comes back as it was.
 
 A block that passes the sample and is not on a lattice costs the pass
 that finds that out, up to twice. On four million synthetic floats,
