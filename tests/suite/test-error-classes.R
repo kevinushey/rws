@@ -102,6 +102,50 @@ test_that("a string with a zero byte in it is an rws_corrupt_error", {
   }
 })
 
+test_that("a symbol whose name is marked as bytes is an rws_corrupt_error (#790)", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  corrupt <- classes_of("rws_corrupt_error")
+
+  # R has no such symbol, and its error for one has no class of rws's.
+  # 'bytes' has one symbol, called name. A string's size and encoding come
+  # before it, and R only marks one that is not ASCII.
+  damage <- function(bytes) {
+    at <- grepRaw("name", bytes, fixed = TRUE)
+    expect_length(at, 1L)
+    expect_identical(bytes[at - 1L], varints((4 * 4 + 0 + 1) * 2)) # native
+    bytes[at - 1L] <- varints((4 * 4 + 3 + 1) * 2) # bytes
+    bytes[at + 3L] <- as.raw(0xe9)
+    bytes
+  }
+
+  # The digest of a file is compared once all of it is read, so there the
+  # symbol comes first even where the digest does not match.
+  check <- function(bytes, read) {
+    for (bytes in list(damage(bytes), redigest(damage(bytes)))) {
+      writeBin(bytes, file)
+      expect_identical(error_classes(read(file)), corrupt)
+      expect_error(read(file), "invalid symbol name")
+    }
+  }
+
+  for (mode in c("none", "balanced")) {
+    bytes <- rws_serialize(as.name("name"), mode)
+    check(bytes, rws_read)
+    expect_identical(error_classes(rws_unserialize(redigest(damage(bytes)))), corrupt)
+    expect_error(rws_unserialize(redigest(damage(bytes))), "invalid symbol name")
+
+    rws_save(file, list2env(list(name = 1)), mode)
+    check(readBin(file, "raw", file.size(file)), function(file) rws_load(file, new.env()))
+  }
+
+  # the encodings that a symbol's name can have
+  latin1 <- "caf\xe9"
+  Encoding(latin1) <- "latin1"
+  for (name in c("name", "caf\u00e9", latin1))
+    expect_identical(roundtrip(as.name(name)), as.name(name))
+})
+
 test_that("input from a version that this one cannot read is an rws_unsupported_error", {
   file <- tempfile()
   on.exit(unlink(file))
