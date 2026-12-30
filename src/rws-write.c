@@ -1784,6 +1784,8 @@ static bool write_dictionary(rws_writer* w, const SEXP* strings, R_xlen_t n, uin
   bool large = distinct > limit && distinct <= most;
   SEXP* order = large ? rws_writer_plan(w, distinct * sizeof(SEXP)) : NULL;
   for (size_t i = 0; large && i < table->capacity; i++) {
+    if (i % RWS_BLOCK_SIZE == 0)
+      rws_writer_poll(w);
     if (table->keys[i] != NULL)
       order[table->ids[i]] = table->keys[i];
   }

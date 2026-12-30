@@ -1002,6 +1002,13 @@ test_that("a reader keeps vectors of more than 524,288 rows as keys of a second 
   # of them is a key of the second.
   short <- lapply(1:24, function(k) seq_len(1500L) + 1500L * k)
   expect_identical(read(25L, c(list(key), short)), c(list(key), short, list(expected)))
+
+  # The two histories then have more keys than one has room for, each a
+  # vector that the reader holds and none a copy: the key and the column
+  # in the second, and the column and 23 of the others in the first.
+  bytes <- context_stream(symbols, values, picks = 25L, coded = coded, before = lapply(c(list(key), short), plain_item))
+  expect_identical(read_holds(bytes), 25)
+  expect_identical(read_copies(bytes), 0)
   for (pick in c(1L, 24L, 26L))
     expect_error(read(pick, c(list(key), short)), "invalid context key")
 

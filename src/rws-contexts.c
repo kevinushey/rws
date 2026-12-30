@@ -2937,7 +2937,15 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
   rws_get_bytes(r, h->values, shape->distinct * width);
 
   const uint32_t* symbols = rws_read_context_symbols(r, shape);
-  rws_gather(data, h->values, symbols, shape->rows, width);
+
+  /* The values can be as many as a quarter of the rows, and far apart. */
+  for (size_t start = 0; start < shape->rows; start += LOOK_ROWS) {
+    if (start != 0)
+      R_CheckUserInterrupt();
+
+    size_t count = shape->rows - start > LOOK_ROWS ? LOOK_ROWS : shape->rows - start;
+    rws_gather(data + start * width, h->values, symbols + start, count, width);
+  }
   unsigned transform = (shape->model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
   if (transform != VALUES)
     undo_transform(data, shape->rows, width, transform, shape->key);

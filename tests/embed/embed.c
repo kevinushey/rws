@@ -1302,8 +1302,9 @@ static int product_rounding_fails(void)
    far toward its next look for an interrupt as the 16 MiB of blocks it
    would otherwise be, though its numbers are half of that. Its decoder
    looks as well, once it is 2^20 rows in, since a column can have 32
-   times as many. A collection takes a pending interrupt, so looks are
-   counted here, by R's event handlers, which only a look runs. */
+   times as many, and so does the pass that puts the values in their
+   rows. A collection takes a pending interrupt, so looks are counted
+   here, by R's event handlers, which only a look runs. */
 static int coded_read_poll_fails(void)
 {
   SEXP x = PROTECT(evaluate(
@@ -1327,8 +1328,8 @@ static int coded_read_poll_fails(void)
   looked = 0;
   SEXP y = PROTECT(rws_unserialize(RAW(bytes), (size_t) XLENGTH(bytes), NULL));
   ptr_R_ProcessEvents = old_events;
-  if (looked < 2 || !R_compute_identical(x, y, 16)) {
-    printf("FAILED: a read of a coded column of doubles did not look for an interrupt twice\n");
+  if (looked < 3 || !R_compute_identical(x, y, 16)) {
+    printf("FAILED: a read of a coded column of doubles did not look for an interrupt three times\n");
     failed = 1;
   }
 
