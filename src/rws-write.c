@@ -4357,7 +4357,8 @@ typedef struct partition_block {
   size_t size;
   uint8_t* stream[RWS_RECORD_PARTS];
   size_t gathered[RWS_RECORD_PARTS];
-  size_t gap; /* the bytes since the last numbers */
+  size_t gap;      /* the bytes since the last numbers */
+  size_t payloads; /* as the writer's small_payloads */
 } partition_block;
 
 static void buffer_element(partition_block* block, SEXP x, bool gather)
@@ -4371,11 +4372,14 @@ static void buffer_element(partition_block* block, SEXP x, bool gather)
   if (!gather)
     return;
 
-  memcpy(block->stream[RWS_RECORD_BYTES] + block->gathered[RWS_RECORD_BYTES], head, header);
-  block->gathered[RWS_RECORD_BYTES] += header;
-  block->gap += header;
-  /* an empty one is no record, and its header is in the gap of the next */
-  if (length == 0)
+  /* An empty one is no record, and neither are the first few of a block:
+     see rws_note_record(). They are in the gap of the next record. */
+  bool record = length != 0 && ++block->payloads > 16;
+  size_t between = record ? header : header + length;
+  memcpy(block->stream[RWS_RECORD_BYTES] + block->gathered[RWS_RECORD_BYTES], head, between);
+  block->gathered[RWS_RECORD_BYTES] += between;
+  block->gap += between;
+  if (!record)
     return;
 
   unsigned part = length == sizeof(int) ? RWS_RECORD_ID : RWS_RECORD_INTEGER;
@@ -4397,7 +4401,7 @@ static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
       cost = records;
   }
 
-  block->size = block->gap = 0;
+  block->size = block->gap = block->payloads = 0;
   memset(block->gathered, 0, sizeof(block->gathered));
   return cost;
 }
@@ -4427,7 +4431,8 @@ static bool partition_saves(rws_writer* w, const SEXP* items, R_xlen_t n, SEXP g
   bool gather = w->policy.try_records != 0;
   size_t room = shape->small_bytes < RWS_BLOCK_SIZE ? shape->small_bytes : RWS_BLOCK_SIZE;
   SEXP space = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) (gather ? 5 * room : room)));
-  partition_block block = { .bytes = RAW(space) };
+  /* the first block follows what the buffer has already */
+  partition_block block = { .bytes = RAW(space), .payloads = w->small_payloads };
   if (gather) {
     block.stream[RWS_RECORD_MAP] = block.bytes + room;
     block.stream[RWS_RECORD_BYTES] = block.bytes + 2 * room;
@@ -4503,8 +4508,16 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
     rws_trim_contexts(w->histories.contexts);
 
   if (shape.flags & RWS_PARTITION_IDS) {
+    /* A fit that comes later can have one of them as its response, and
+       is replayed from it only if it was noted as it went out: see
+       write_atomic(). The groups just written are what a reader has it
+       from, and no R code has run since. */
+    bool noted = w->policy.try_fit || w->policy.try_qr_lookups;
     for (R_xlen_t i = 0; i < n; i++) {
       register_object(w, items[i]);
+      R_xlen_t length = XLENGTH(items[i]);
+      if (noted && length >= FIT_MIN_ROWS)
+        note_fit_source(w, items[i], DATAPTR_RO(items[i]), (size_t) length * sizeof(int));
       if (i % PARTITION_POLL == PARTITION_POLL - 1)
         rws_writer_poll(w);
     }

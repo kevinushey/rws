@@ -1108,9 +1108,9 @@ static size_t encode_streams(
 
 /*
  * What encode_records() would make of a block of 'n' bytes of the buffer
- * whose streams are these, for a trial that has to know what short
- * vectors take before any is written; 0 where it would leave the block as
- * it is. It asks what encode_records() asks, of the streams and not of the
+ * whose streams are these, with the header of the block, for a trial that
+ * has to know what short vectors take before any is written; 0 where it
+ * would leave the block as it is. It asks what encode_records() asks, of the streams and not of the
  * buffer, and leaves out the differences of adjacent columns, which need
  * fewer vectors than this many bytes of them.
  */
@@ -1133,7 +1133,11 @@ size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* siz
   rws_prediction saved = w->prediction;
   size_t used = encode_streams(w, stream, size, n, 0, NULL, NULL);
   w->prediction = saved;
-  return used;
+  if (used == 0)
+    return 0;
+
+  rws_encoding gathered = { NULL, used, RWS_CODEC_RECORDS, RWS_FILTER_NONE };
+  return block_size(n, &gathered, NULL);
 }
 
 static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)

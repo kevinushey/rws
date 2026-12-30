@@ -244,6 +244,38 @@ test_that("a list inside a fit that is replayed stays as it is", {
   }
 })
 
+test_that("a fit is replayed from a response that went out as a group", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  set.seed(642)
+  n <- 3000L
+  d <- data.frame(
+    group = factor(sample.int(6L, n, replace = TRUE)),
+    visits = sample.int(60L, n, replace = TRUE),
+    price = round(runif(n, 1, 90), 2)
+  )
+  # a response that is the rows of one group of two
+  d$y <- cumsum(sample.int(2L, n, replace = TRUE))
+  formula <- y ~ group + visits + price
+  environment(formula) <- globalenv()
+  fit <- lm(formula, d)
+  response <- fit$model$y
+  rows <- list(response, setdiff(seq_len(max(response)), response))
+  expect_true(same_object(rows[[1L]], fit$model$y))
+  x <- list(rows, fit)
+  # The effects and the residuals are replayed. The fitted values are not
+  # the response less the residuals to a writer that has the response in
+  # no history, so this file is larger than without the groups.
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_true(has_feature(bytes, "partitions"))
+    expect_true(has_feature(bytes, "fit"))
+    out <- rws_unserialize(bytes)
+    expect_true(same_object(out[[1L]][[1L]], out[[2L]]$model$y))
+    expect_identical(out, x)
+  }
+})
+
 test_that("the groups are written only where they are smaller", {
   scope_envvars(compression_switches)
   set.seed(775)
@@ -273,6 +305,20 @@ test_that("the groups are written only where they are smaller", {
   # Seven groups that take turns are a pattern in each element, and that
   # is smaller than the pattern of their groups.
   expect_false(has_feature(rws_serialize(cases$seven, "compact"), "partitions"))
+
+  # Groups of a few rows go into the buffer, which gathers them into
+  # records, and the groups are smaller than those.
+  for (name in c("shuffled", "singles", "triples", "pairs", "tens")) {
+    for (mode in c("balanced", "compact"))
+      expect_true(has_feature(rws_serialize(cases[[name]], mode), "partitions"))
+  }
+  x <- as.list(seq_len(2000L))
+  ordinary <- ordinary_bytes(x, "compact")
+  expect_true(4L %in% written_blocks(ordinary)$method)
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "partitions"))
+  expect_lt(length(bytes), length(ordinary))
+  expect_identical(rws_unserialize(bytes), x)
 })
 
 test_that("a list of more rows than the histories take is written as groups", {
@@ -347,6 +393,7 @@ test_that("a list in no table gives up the arrays that the trial of its groups t
 })
 
 test_that("a group whose data went out inside a wrapper keeps the list as it is", {
+  scope_envvars(compression_switches)
   set.seed(775)
   rows <- row_groups(sample.int(70L, 5000L, TRUE))
   longest <- which.max(lengths(rows))
