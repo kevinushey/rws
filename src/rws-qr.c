@@ -1834,7 +1834,7 @@ typedef struct qr_work {
   double* tried_last;
 
   /* sampled rows, whose scales are certain */
-  size_t n_sample;
+  size_t n_sample;       /* how many to spread, until take_sample() counts them and the heavy ones */
   size_t* sample;       /* their rows */
   double* sampled;      /* n_sample by columns: the QR matrix at those rows */
   double* z;            /* n_sample: the column of the model matrix */
@@ -1882,7 +1882,7 @@ static void* carve(uint8_t* base, size_t* used, size_t count, size_t size)
 static size_t work_layout(qr_work* work, uint8_t* base, bool search)
 {
   size_t columns = work->columns, below = work->below;
-  size_t sample = search ? sample_rows(below, columns) + columns : 0;
+  size_t sample = search ? work->n_sample + columns : 0;
   size_t settle = search ? 2 * SETTLE_ROWS : 0;
   size_t used = 0;
   work->product = carve(base, &used, work->rows, sizeof(double));
@@ -1964,6 +1964,18 @@ static void work_at(
   work->model = model_factors(w, rows, columns);
   work->qr = qr;
   work->lower = qr + columns;
+  if (search) {
+    /* With few weights the sample can miss the rows that tell two
+       scalars apart. The first column below the first p rows gives
+       the scales of an intercept, up to a multiplier. Where it has
+       many values, halve the budget for least squares. At 256 columns
+       this still leaves the four rows per column take_sample() needs. */
+    work->n_sample = sample_rows(work->below, columns);
+    size_t half = SAMPLE_VALUES / 2 / columns;
+    size_t n = work->below < RWS_MATRIX_MAX_ROWS ? work->below : RWS_MATRIX_MAX_ROWS;
+    if (work->n_sample > half && !rws_few_rows((const uint8_t*) work->lower, n, n, sizeof(double)))
+      work->n_sample = half;
+  }
   exact_loops(true, &work->fused);
   exact_loops(false, &work->separate);
   work->fused_dot = fused_dots();
@@ -2880,7 +2892,7 @@ static bool take_sample(qr_work* work, const double* low)
   for (size_t i = 0; i < below; i++)
     certain += certain_row(work, low, i);
 
-  size_t wanted = sample_rows(certain, columns);
+  size_t wanted = certain < work->n_sample ? certain : work->n_sample;
   if (wanted < 4 * columns)
     return false;
 

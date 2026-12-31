@@ -382,6 +382,39 @@ test_that("pinned scalars answer for the rows below the diagonal too", {
   }
 })
 
+test_that("a replay under a bit per row spares the search for a dictionary of many rows", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # The model matrix repeats every 97 rows, so its columns take very
+  # little. At eight columns the rows are sampled before the replay.
+  i <- seq_len(20000L) %% 97L
+  x <- cbind(1, outer(i, c(3L, 47L, 2L, 5L, 7L, 11L, 13L), "%%"))
+  for (m in list(fixture_householder(x[, 1:3]), fixture_householder(x))) {
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    blocks <- compact_trials(m)[["measured_blocks"]]
+    bytes <- rws_serialize(m, "compact")
+    expect_true(has_replay(bytes))
+    expect_lt(length(bytes) * 8, nrow(m))
+
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+    expect_identical(compact_trials(m)[["measured_blocks"]], blocks)
+    expect_identical(rws_serialize(m, "compact"), bytes)
+    expect_true(same_bits(rws_unserialize(bytes), m))
+  }
+
+  # With few different rows the dictionary can still win (#833).
+  group <- rep(1:3, length.out = 64000L)
+  m <- fixture_householder(cbind(1, outer(group, 2:3, "==") + 0))
+  bytes <- rws_serialize(m, "compact")
+  expect_true(has_feature(bytes, "matrix_rows"))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  replay <- rws_serialize(m, "compact")
+  expect_true(has_replay(replay))
+  expect_lt(length(replay) * 8, nrow(m))
+  expect_lt(length(bytes), length(replay))
+})
+
 test_that("a row dictionary that comes under the replay is written instead", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
