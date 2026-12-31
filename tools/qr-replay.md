@@ -104,6 +104,14 @@ no name, and no other part of the fit.
    BLAS that computes a few rows differently costs those rows. A column
    with more than one row in eight wrong is written as it is.
 
+The sample holds at most 262,144 matrix elements, or 524,288 where
+the first column below the first p rows has few different values.
+For a fit with an intercept, those values give the scales of the rows
+up to a multiplier. With few weights a smaller sample can miss the
+rows that tell two scalars apart and cost whole columns. The writer
+looks for more than four different values among up to 2,048 rows of
+that column, spread over the first 524,288 below the first p.
+
 A matrix none of whose first four columns can be replayed is given up.
 Otherwise a matrix with columns as short as a reflection's, such as one
 of small probabilities, would cost as much to rule out as it would to
@@ -385,13 +393,15 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   before the dictionary ended the search.
 - The trial took from half as long as `qr()` does on the same matrix, in
   `electricity`, to five times as long, in `census_income` and
-  `baseball`. It is why saves of the workspaces below take longer. It works in the
-  writer's scratch space, or in a second one if that has the plan of a
-  dictionary, and both are kept until the save ends: six doubles
-  for each row, up to 8 MiB for the sample and its factorization, and
-  80 kB a column for the rows that the scalars are settled on.
+  `baseball`. It works in the writer's scratch space, or in a second
+  one if that has the plan of a dictionary. In those measurements the
+  trial took six doubles for each row, up to 8 MiB for the sample and
+  its factorization, and 80 kB a column for the rows that the scalars
+  are settled on.
   A sample of 100,000 rows took four times that for the sample, and
-  saved at most 300 bytes more on a workspace below.
+  saved at most 300 bytes more on a workspace below. Where the first
+  column has many values, the sample and its factorization now take at
+  most 4 MiB together ([issue #834](https://github.com/kevinushey/rws/issues/834)).
 
 ## Measurements
 
