@@ -117,6 +117,10 @@ typedef struct rws_runtime {
   volatile unsigned char* interrupts_suspended; /* R's 'R_interrupts_suspended' */
   volatile unsigned char* user_break;           /* R's 'UserBreak', which R has only on Windows */
 
+  /* R_withCallingErrorHandler(), which R has from 4.0 on. Without it, the
+     handlers of an error of R's own run while a write holds interrupts. */
+  SEXP (*with_error_handler)(SEXP (*body)(void*), void* data, SEXP (*handler)(SEXP, void*), void* handler_data);
+
   /* R's API, by version: after each is the version whose entry point it is */
   int (*maybe_shared)(SEXP x);                                    /* 4.5 */
   SEXP (*registered_namespace)(const char* name);                 /* 4.6 */
@@ -428,7 +432,8 @@ void rws_release_interrupts(rws_interrupt_hold* hold);
 
 /* Let R take interrupts again before an error, whose handlers can run for
    as long as they like. There is no going back to the write from there, and
-   closing the writer releases the hold. */
+   closing the writer releases the hold. rws_raise() calls this for the
+   errors of rws, and a handler around the write for those of R itself. */
 void rws_allow_interrupts(void);
 
 /*

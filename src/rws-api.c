@@ -97,9 +97,11 @@ SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed)
    code can have lacked. */
 static void write_items_or_retry(write_call* call)
 {
+  call->writer.restarts = true;
   if (catch_error(write_items, call, "rws_memory_error") == R_NilValue)
     return;
 
+  call->writer.restarts = false;
   rws_writer_restart_file(&call->writer);
   write_items(call);
   call->retried = true;
@@ -227,6 +229,24 @@ static void write_cleanup(void* data, Rboolean jump)
   rws_writer_close(&call->writer);
 }
 
+/* R calls this for an error that nothing inside of the write handles, and
+   ahead of the handlers of the code that asked for the write, which then
+   get the error: see rws_allow_interrupts(). */
+static SEXP lift_hold(SEXP condition, void* data)
+{
+  (void) condition;
+  (void) data;
+  rws_allow_interrupts();
+  return R_NilValue;
+}
+
+static SEXP write_and_close(void* data)
+{
+  write_call* call = data;
+  R_UnwindProtect(write_body, call, write_cleanup, call, NULL);
+  return call->result;
+}
+
 static void check_env(SEXP env)
 {
   if (TYPEOF(env) != ENVSXP)
@@ -240,7 +260,10 @@ static SEXP run_write(write_call* call, rws_compression compression)
 
   /* nothing allocates between the work storing its result and this
      function returning it, so the result needs no protection */
-  R_UnwindProtect(write_body, call, write_cleanup, call, NULL);
+  if (rws_r.with_error_handler != NULL)
+    rws_r.with_error_handler(write_and_close, call, lift_hold, NULL);
+  else
+    write_and_close(call);
   if (call->retried)
     Rf_warning("rws: not enough memory to compress '%s', so it was saved without compression", call->path);
   return call->result;

@@ -141,6 +141,38 @@ test_that("a write finishes while its caller holds interrupts off, and leaves th
   expect_false(suspended())
 })
 
+test_that("handlers of an error of R's own can be interrupted (#867)", {
+  skip_if(getRversion() < "4.0.0", "R has no R_withCallingErrorHandler()")
+  skip_if_not(exists("mem.maxVSize", baseenv()), "R cannot limit its memory while it runs")
+
+  in_fresh_session({
+    library(rws)
+    suspended <- function() .Call(rws:::r_rws_interrupts_suspended)
+
+    # Vectors of 15 MiB that leave less room than they take, below the
+    # lowest limit that R accepts. It can hold them, but not the result too.
+    x <- list()
+    repeat {
+      x[[length(x) + 1L]] <- runif(2e6)
+      memory <- gc()["Vcells", c(2L, 4L)]
+      if (15 * length(x) > memory[[2L]] - memory[[1L]] + 16)
+        break
+    }
+    mem.maxVSize(memory[[2L]] + 1)
+
+    seen <- NULL
+    error <- tryCatch(
+      withCallingHandlers(
+        rws_serialize(x, compress = FALSE),
+        error = function(condition) seen <<- c(seen, suspended())
+      ),
+      error = identity
+    )
+    stopifnot(inherits(error, "error"), !inherits(error, "rws_error"))
+    stopifnot(identical(seen, FALSE), !suspended())
+  })
+})
+
 test_that("R code that a write runs can be interrupted", {
   # A wrapper method, before and after it writes something itself, what R's
   # serialization calls, and what handles an error of the write.

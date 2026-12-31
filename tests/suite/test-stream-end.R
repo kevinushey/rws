@@ -143,6 +143,46 @@ test_that("a damaged file is rejected before R reads what it serialized", {
   }
 })
 
+test_that("a damaged file is rejected before a length in it takes much memory (#866)", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, new.env(), "fast")
+  saved <- file_header(readBin(file, "raw", file.size(file)))
+  written <- file_header(rws_serialize(NULL, "fast"))
+
+  # Integers, strings, a list and the bindings of a workspace, each with a
+  # length that the file has room for, as a byte can stand for 65,536.
+  count <- varints(2^25)
+  room <- raw(4096)
+  for (start in list(as.raw(0x0c), as.raw(0x10), as.raw(0x11), NULL)) {
+    data <- c(start, count, room)
+    header <- if (is.null(start)) saved else written
+    bytes <- with_digest(c(header, varints(length(data)), as.raw(0x00), data))
+    bytes[length(bytes)] <- xor(bytes[length(bytes)], as.raw(1))
+    writeBin(bytes, file)
+
+    before <- gc(reset = TRUE)["Vcells", "used"]
+    condition <- tryCatch(
+      if (is.null(start)) rws_load(file, new.env()) else rws_read(file),
+      error = identity
+    )
+    peak <- gc()["Vcells", "max used"] - before
+    expect_s3_class(condition, "rws_corrupt_error")
+    expect_match(conditionMessage(condition), "checksum mismatch")
+    expect_lt(peak, 1e6)
+  }
+})
+
+test_that("a vector much larger than its file is read once the file is compared (#866)", {
+  file <- tempfile()
+  on.exit(unlink(file))
+  set.seed(866)
+  x <- list(runif(1e5), numeric(1e7), runif(1e5))
+  rws_write(x, file, "fast")
+  expect_lt(4 * file.size(file), 8e7)
+  expect_identical(rws_read(file), x)
+})
+
 test_that("a file is read on from where it was compared with its digest", {
   file <- tempfile()
   on.exit(unlink(file))

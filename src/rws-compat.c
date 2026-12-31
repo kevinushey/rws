@@ -645,8 +645,9 @@ static int running_version(void)
  * NULL in 'rws_r' under an R that does not have it. Some have a stand-in
  * as well: R_tryWrap (see rws_wrap()), utf8locale (R is then asked for
  * the name of the encoding; see rws_native_encoding()) and the flags of
- * an interrupt (see rws_hold_interrupts()). What needs each one is in
- * vignettes/implementation.Rmd.
+ * an interrupt (see rws_hold_interrupts()). R_withCallingErrorHandler is
+ * no internal, but R has it only from 4.0 on, and writes do without it.
+ * What needs each one is in vignettes/implementation.Rmd.
  */
 static const struct {
   const char* name;
@@ -674,6 +675,7 @@ static const struct {
 #ifdef _WIN32
   { "UserBreak", offsetof(rws_runtime, user_break) },
 #endif
+  { "R_withCallingErrorHandler", offsetof(rws_runtime, with_error_handler) },
 };
 
 #define RWS_OPTIONAL_INTERNALS (sizeof(optional_internals) / sizeof(optional_internals[0]))

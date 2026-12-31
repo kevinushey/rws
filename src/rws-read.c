@@ -1003,6 +1003,18 @@ static void read_atomic_data(
   rws_remember_literal(&r->histories, tag, data, size, 0, 0, 0, x);
 }
 
+/*
+ * Call this ahead of allocating 'n' elements of 'size' bytes each, with
+ * what the caller holds protected. A damaged length can ask for more memory
+ * than there is, and R's error would then hide that the file is damaged.
+ */
+static void check_large(rws_reader* r, R_xlen_t n, size_t size)
+{
+  uint64_t count = (uint64_t) n;
+  if (count > RWS_LARGE_VECTOR / size && count / 4 > r->stream_size / size)
+    rws_reader_check_ahead(r);
+}
+
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
 {
   uint64_t length = rws_get_varint(r);
@@ -1024,6 +1036,7 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
   length = read_atomic_shape(r, length, kind, width, &shape);
   R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
                                                     rws_check_count(r, length, width);
+  check_large(r, n, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1707,6 +1720,7 @@ static RWS_NOINLINE SEXP read_character(rws_reader* r, uint8_t tag)
     length = rws_context_shape(r, &coded, RWS_STR_DICT);
   R_xlen_t n = coded.rows ? rws_check_count(r, length, 1) :
                             rws_claim_count(r, length, dictionary && !r->chunks ? sizeof(uint32_t) : 1);
+  check_large(r, n, sizeof(SEXP));
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
@@ -1910,6 +1924,7 @@ static SEXP read_list(rws_reader* r, uint8_t tag, SEXPTYPE type)
     keep(r, places);
   }
   R_xlen_t n = rws_claim_count(r, length, 1);
+  check_large(r, n, sizeof(SEXP));
   SEXP x = Rf_allocVector(type, n);
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
@@ -2530,6 +2545,7 @@ static uint64_t hash_allowance(const rws_reader* r)
 static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout* layout, SEXP staged)
 {
   bool workspace = staged != R_NilValue;
+  check_large(r, n, sizeof(SEXP));
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
 

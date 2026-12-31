@@ -76,6 +76,14 @@ static inline bool rws_exact_division(void)
  */
 #define RWS_INTERRUPT_BYTES ((size_t) 16 << 20)
 
+/*
+ * A reader compares a file with its digest before it allocates a vector of
+ * more bytes than this, if the vector is also over four times the size of
+ * the file. Reading the rest of the file once more then takes little time
+ * next to filling the vector.
+ */
+#define RWS_LARGE_VECTOR ((size_t) 64 << 20)
+
 /* A shorter payload is compressed along with whatever surrounds it. */
 #define RWS_FILTER_MIN_SIZE ((size_t) 4096)
 
@@ -1410,6 +1418,7 @@ typedef struct rws_writer {
   SEXP wrapper_user;        /* what 'wrappers' was last collected from */
   SEXP wrapper_namespaces;
   SEXP wrapper_failures;    /* see rws_note_failure(), or NULL to signal errors */
+  bool restarts;            /* running out of memory starts this write again: see write_items_or_retry() */
   const char* variable;     /* the one of a workspace being written, for a message */
   unsigned wrapper_flags;   /* RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */

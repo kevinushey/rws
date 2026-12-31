@@ -544,6 +544,65 @@ static int commit_status_fails(void)
   return failed;
 }
 
+typedef struct mode_save {
+  file_call call;
+  int mode;
+} mode_save;
+
+static SEXP save_in_mode(void* data)
+{
+  mode_save* save = data;
+  rws_write_options options = writing(save->mode, 0, &save->call.committed);
+  rws_save(save->call.env, save->call.path, &options);
+  return R_NilValue;
+}
+
+/* A wrapper can run out of memory in the rws code that it calls. Nothing
+   starts this save again without compression, as R's rws_save() does, so
+   it goes on without the wrapper, as after any other error (#865). */
+static int wrapper_without_memory_fails(void)
+{
+  SEXP file = PROTECT(evaluate("tempfile()", R_BaseEnv));
+  SEXP session = PROTECT(new_workspace());
+  SEXP env = PROTECT(new_workspace());
+  evaluate(
+    "no_memory <- structure("
+    "  class = c('rws_memory_error', 'rws_error', 'error', 'condition'),"
+    "  list(message = 'no memory', call = NULL)"
+    ");"
+    "short <- list(wrap = function(x) stop(no_memory), unwrap = identity);"
+    "old <- options(warn = -1, rws = list(wrappers = list(rws_short = short)))",
+    session
+  );
+  SEXP value = evaluate("value <- structure(list(1), class = 'rws_short')", env);
+
+  int failed = 0;
+  const int modes[] = { RWS_COMPRESS_NONE, RWS_COMPRESS_FAST, RWS_COMPRESS_BALANCED, RWS_COMPRESS_COMPACT };
+  for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+    mode_save save = { { env, CHAR(STRING_ELT(file, 0)), -1 }, modes[i] };
+    int caught = 0;
+    R_tryCatchError(save_in_mode, &save, note_error, &caught);
+    if (caught || save.call.committed != 1) {
+      printf("FAILED: a wrapper without memory ended a save in mode %d\n", modes[i]);
+      failed = 1;
+      continue;
+    }
+
+    SEXP loaded = PROTECT(new_workspace());
+    rws_load(save.call.path, loaded, NULL);
+    if (!R_compute_identical(Rf_eval(Rf_install("value"), loaded), value, 0)) {
+      printf("FAILED: a save in mode %d changed an object that was not wrapped\n", modes[i]);
+      failed = 1;
+    }
+    UNPROTECT(1);
+    remove(save.call.path);
+  }
+
+  evaluate("options(old)", session);
+  UNPROTECT(3);
+  return failed;
+}
+
 /* One of the operations, by what it is given: 'bytes' to read, 'path'
    to write a file, and neither to write to memory. */
 typedef struct options_call {
@@ -2408,7 +2467,7 @@ static void run(void* data)
   *failed = !refused || wrong_r || null_path_fails() || error_classes_fail() || packageless_wrappers_fail()
     || round_trip_fails(saved, NULL)
     || round_trip_fails(saved, &compressed) || compression_fails() || unknown_mode_fails()
-    || force_fails() || commit_status_fails() || option_sizes_fail() || info_fails() || metadata_fails()
+    || force_fails() || commit_status_fails() || wrapper_without_memory_fails() || option_sizes_fail() || info_fails() || metadata_fails()
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     || rounding_fails()
 #endif

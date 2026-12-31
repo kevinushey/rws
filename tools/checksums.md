@@ -139,6 +139,15 @@ of it for hashing those bytes a second time. A reader that stopped
 hashing once the digest had matched would save that half, and would no
 longer notice a file that changes while it is read.
 
+A damaged length can ask for more memory than there is, and R's error
+would then hide the damage
+([#866](https://github.com/kevinushey/rws/issues/866)). So the reader also
+compares a file before it allocates a vector of more than 64 MiB that is
+over four times the size of the file. Reading the rest of the file again
+then takes little time next to filling the vector. Below that, a length
+can still ask for up to four times the size of a file, which for a very
+large one can be more than there is.
+
 The reader makes the same comparison before two errors that damage can
 cause and that are not an `rws_corrupt_error`: a QR decomposition that
 does not come back as it was saved, and a file that holds a workspace

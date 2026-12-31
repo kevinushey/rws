@@ -5365,8 +5365,9 @@ static bool write_special_env(rws_writer* w, SEXP env)
 /*
  * Write a shared promise as an object so that two environments that hold
  * it do not each evaluate it. Do the same for one whose evaluation has
- * started, since the binding flags have no room for PRSEEN. Usually it
- * can be the value of an ordinary binding, which the reader binds as it is.
+ * started or that has attributes, as C code can give it: the binding has
+ * no room for PRSEEN or for those. Usually it can be the value of an
+ * ordinary binding, which the reader binds as it is.
  *
  * An ordinary binding cannot carry the note that an argument was left
  * to its default. Write a delayed binding whose code is the promise
@@ -5381,7 +5382,8 @@ static void share_promise(SEXP sym, SEXP env, rws_binding* binding)
     return;
 
   SEXP promise = rws_binding_promise(sym, env);
-  if (promise == NULL || (!rws_maybe_shared(promise) && !rws_promise_seen(promise)))
+  if (promise == NULL ||
+      (!rws_maybe_shared(promise) && !rws_promise_seen(promise) && !rws_has_attributes(promise)))
     return;
 
   if (binding->missing == 0) {
@@ -6630,10 +6632,11 @@ static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
   if (!deferred && !rws_has_attributes(x))
     return x;
 
-  /* Keep delegating to R for an object without a class. An R without
-     SET_ATTRIB and SET_OBJECT cannot give its twin the object bit. */
+  /* An R without SET_ATTRIB and SET_OBJECT cannot give the twin of an
+     object without a class its object bit, so R writes that one whole. */
   bool object = Rf_isObject(x) != 0;
-  if (object && rws_map_attributes(x, find_attribute, R_ClassSymbol) == NULL)
+  if (object && rws_r.set_attrib == NULL && rws_r.set_object == NULL &&
+      rws_map_attributes(x, find_attribute, R_ClassSymbol) == NULL)
     return x;
 
   R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
@@ -7422,7 +7425,7 @@ static SEXP wrap_object(rws_writer* w, SEXP x, R_xlen_t index)
   /* The write starts again without what this one holds for compression,
      and the method is called again: see write_items_or_retry(). */
   PROTECT(value);
-  if (w->policy.mode != RWS_NONE && Rf_inherits(value, "rws_memory_error")) {
+  if (w->restarts && Rf_inherits(value, "rws_memory_error")) {
     SEXP stop = PROTECT(Rf_lang2(Rf_install("stop"), value));
     Rf_eval(stop, R_BaseEnv);
   }

@@ -347,8 +347,9 @@ to decode first. It is checked earlier, by reading the rest of it twice,
 before other code gets to work on what it holds: before an \code{unwrap}
 method runs, before a package is loaded or attached, and before R's own
 reader is given compiled code or anything else that R's serialization
-wrote. The checksum detects accidental damage, such as an interrupted
-copy, not deliberate changes.
+wrote. That is also done before allocating a vector several times larger
+than the file. The checksum detects accidental damage, such as an
+interrupted copy, not deliberate changes.
 
 rws runs only on little-endian platforms. Some compressed numeric
 vectors require IEEE 754 double-precision arithmetic with rounding
