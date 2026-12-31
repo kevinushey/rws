@@ -79,6 +79,18 @@ case has ten columns of 100,000 rows unless specified. The shared mask is
 | All missing | 136 | 136 | 1.37 / 1.34 | 0.19 / 0.18 |
 | No missing values | 7,061,959 | 7,061,959 | 13.68 / 13.97 | 2.89 / 2.92 |
 
+Three of the 29 workspaces in `tools/workspaces.R` gain from masks:
+`health_survey` 67 KiB (2.8%), `growth_panel` 47 KiB (2.5%) and `baseball`
+6 KiB (0.3%). Without masks the largest increases among 284 data sets of
+installed packages are 5.6% for `sandwich::InstInnovation` and 4.1% for
+`pwt10::pwt10.0` and `pwt10::pwt10.01`.
+
+The rule of one byte for each value is no higher because of columns such as
+a sequence number that is missing where another column is. With half of the
+rows missing, trying a mask only from 1.5 bytes on made two such tables 41
+and 48% larger. It changed no workspace and none of the data sets, and
+saved 2.4 ms on `health_survey`.
+
 On `nycflights13::flights`, `arr_delay` and `air_time` share a pattern
 with one missing run per 225 rows. Trying these columns took save time
 from 370 to 424 ms with no change in size. The 128-row cutoff avoids
