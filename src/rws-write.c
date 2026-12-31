@@ -6391,12 +6391,15 @@ static bool search_for_root(rws_writer* w, SEXP x)
     }
     case VECSXP:
     case EXPRSXP:
-      before_altrep_access(w, x);
-      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+      /* Each time around: the search goes by where the elements are, and
+         a list of a package's can drop one when it is asked for the next. */
+      for (R_xlen_t i = 0;; i++) {
+        before_altrep_access(w, x);
+        if (i >= XLENGTH(x))
+          return false;
         if (refers_to_root(w, VECTOR_ELT(x, i)))
           return true;
       }
-      return false;
     default:
       return false;
     }
