@@ -1007,7 +1007,9 @@ bool rws_plan_matrix(
   plan->slot = slot;
   plan->added = added;
   plan->literal = 0;
-  if (literal != SIZE_MAX && rival == SIZE_MAX) {
+  /* What a prediction adds can take more than the dictionary before any
+     block is measured, and says nothing of the blocks. */
+  if (literal != SIZE_MAX && rival == SIZE_MAX && (!steps || steps->offset > 0)) {
     /* the blocks past those that already took more would take as much */
     bool partial = steps && steps->offset < steps->n;
     plan->literal = partial ? (size_t) ((uint64_t) literal * steps->n / steps->offset) : literal;

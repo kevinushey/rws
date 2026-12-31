@@ -232,3 +232,24 @@ test_that("blocks that keep losing to a shared dictionary are measured only now 
   Sys.setenv(RWS_SHARED_DICTIONARIES = 0)
   expect_identical(waited(x), 0)
 })
+
+test_that("a column takes a shared dictionary before any of its blocks is measured", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  columns <- 1000L
+  base <- c(1, 3, 7, 12, 20, 33, 54, 88)
+  # 52 random bits each, which nothing makes smaller
+  offsets <- floor(runif(columns) * 2^26) * 2^26 + floor(runif(columns) * 2^26)
+  pool <- as.vector(outer(base, offsets, `+`))
+
+  # The second matrix follows from the first and an offset for every column.
+  # Those offsets alone take more than an index into the dictionary, which
+  # by then has beaten the blocks of three vectors.
+  first <- matrix(sample(base, 4L * columns, TRUE), 4L)
+  second <- first + rep(offsets, each = 4L)
+  x <- c(replicate(4, sample(rep(pool, 3)), simplify = FALSE), list(first, second))
+  bytes <- rws_serialize(x)
+  expect_identical(numbered_rows(x) - numbered_rows(x[1:5]), as.numeric(length(second)))
+  expect_lt(length(bytes) - length(rws_serialize(x[1:5])), 7 * columns)
+  expect_identical(rws_unserialize(bytes), x)
+})
