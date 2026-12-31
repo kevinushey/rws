@@ -7,34 +7,86 @@ The uncompressed writer runs no trials.
 
 ## Criteria
 
-- **Size.** Require a net saving across all workspaces and either 0.1%
-  of their combined size or both 2% and 32 KiB on the same workspace.
-  Count the complete file, including headers and any changes to later
-  decisions. All percentages use the result with the switch off as
-  their denominator.
+The scorecard answers two questions about each trial. They call for
+different changes, so neither counts against the other.
+
+### Is it worth its time?
+
+This decides whether a trial belongs in a mode.
+
 - **Cost.** Sum the extra time for one save and one load across all
   workspaces, including losses and unchanged files. Divide by the net
-  MiB saved. Negative means faster. With no net savings the size test
-  fails and the cost is undefined.
-- **Save.** Take the 95th percentile of the percentage increases in save
-  time among workspaces saving less than 1%. Include files that grow.
-  If every workspace saves at least 1%, this test does not apply.
+  MiB saved. Negative means faster.
 - **Load.** Compare the total time to load every workspace once with
   the trial enabled to the total with it disabled.
 
-A trial passes if it meets the size requirement and stays within every
-applicable limit. Compare the measurements before rounding.
+A trial with no net savings fails on size. Otherwise the result is
 
-| Mode | Cost (ms/MiB) | Save p95 | Load |
-|:-----|--------------:|---------:|-----:|
-| Fast | 2 | 1% | 1% |
-| Balanced | 25 | 3% | 5% |
-| Compact | 250 | 5% | 25% |
+- **pass** if it stays within both limits at both bounds (see below);
+- **fail** if it misses a limit at both bounds;
+- **unclear** if a limit lies between the bounds. Measure again with more
+  rounds, or leave the mode as it is.
 
-The limits are proposals. The control compares the defaults with
-themselves. If the control exceeds a limit, repeat the measurements
-before attributing a similar difference to a codec. Small byte savings
-also make the cost per MiB especially sensitive to timing noise.
+The limit on cost is the speed at which the file is written or sent for
+the saving to pay for itself: 2 ms for each MiB is 500 MiB/s, 25 ms is
+40 MiB/s and 250 ms is 4 MiB/s.
+
+### Does it give up soon enough?
+
+This is about how a trial is written. Look at each workspace that saves
+less than 1%, including those that grow. It is **slow** if its save takes
+longer by more than both overhead limits, at both bounds. A trial can
+pass and still be slow somewhere: it needs an earlier way out, not
+another mode. The limit in milliseconds leaves out small files, where a
+few percent is nothing that anyone waits for.
+
+| Mode | Cost (ms/MiB) | Load | Overhead |
+|:-----|--------------:|-----:|---------:|
+| Fast | 2 | 1% | 1% and 1 ms |
+| Balanced | 25 | 5% | 3% and 1 ms |
+| Compact | 250 | 25% | 5% and 1 ms |
+
+The limits are proposals.
+
+### Does it save enough to be in the format?
+
+A mode can drop a trial in any release. A reader has to support what a
+release wrote for good. The script lists the switches that save neither
+0.1% of all workspaces together nor both 2% and 32 KiB on one of them, in
+any mode that tries them. All percentages use the result with the switch
+off as their denominator, and the complete file, including headers and
+any changes to later decisions. This does not affect the result above.
+Group lookup and byte alignment need nothing of a reader that it would not
+have anyway, so for those two it is only about the writer.
+The workspaces are few, so check other data before removing anything.
+
+## How the two sides are compared
+
+Each save with a switch off has a default save of its own right before or
+after it. The order reverses on alternate rounds. If the file changes, both
+are loaded. If it does not, the load is the same operation and counts as
+no difference.
+
+Elapsed times can waver by more than a trial takes, so the percentage
+comes from what the process computed: instructions on macOS, processor
+cycles on Windows, and CPU time elsewhere. [cpu-work.c](cpu-work.c) reads
+the counter. The time of the fastest default turns the percentage into
+milliseconds. Instructions do not all take equally long, so a trial that
+waits for memory can cost more than they say. `timed_ms` in
+`scorecard.csv` has the difference by the clock, to compare with
+`extra_ms`. Time spent waiting for the disk is not counted.
+
+Every number is the median over the rounds. Its bounds are two of the
+sorted values, chosen so that the median lies between them with at least
+90% confidence whatever the noise looks like. For five rounds those are
+the smallest and the largest, and fewer cannot give bounds: nothing passes
+with fewer than five.
+
+The control pairs the defaults with themselves. What it comes to is noise,
+and the script says how many KiB a trial has to save to rise above it.
+
+Change a mode only for a result that is clear, and that a second run on
+the same build confirms.
 
 ## What a switch measures
 
@@ -70,9 +122,10 @@ Rscript --vanilla tools/score-codecs.R build/scorecard
 ```
 
 The runner uses [the workspace definitions](workspaces.R) and their
-usual download cache. Where needed it installs missing packages.
-It warms up the workspace and brackets each round with two default
-saves, reversing the order on alternate rounds. It checks the bindings
+usual download cache. Where needed it installs missing packages. It
+builds the counter, which needs the same tools as installing rws from
+source. Each round saves twice for every switch, about twice as often as
+before 30 December 2026. It warms up the workspace, then checks the bindings
 and compares R's serialization of each restored variable for the
 default and each changed file on the first round. If a load or comparison
 fails, the runner saves a `round-trip-*.rds` file in the output directory
@@ -83,15 +136,80 @@ workspace itself are mapped back to the original environment for this
 comparison. Files identical to the default reuse its load time, since
 the switch only affects the writer.
 
-As in [compare-builds.R](compare-builds.R), take the fastest save
-and load separately. Here the times include file I/O. A change in the
-default bytes within a run, inconsistent sizes, a missing measurement
-or a failed round trip stops the comparison. Use a fresh directory for
-each build. To repeat a particular workspace on the same build, append
-its name to the first command. To repeat only some modes, add
-`--modes=fast,balanced`. Keep the run count consistent within each mode.
+A change in the default bytes within a run, inconsistent sizes, a missing
+measurement, counts of different kinds or a failed round trip stops the
+comparison. Use a fresh directory for each build. To repeat a particular
+workspace on the same build, append its name to the first command. To
+repeat only some modes, add `--modes=fast,balanced`. Keep the run count
+consistent within each mode.
+
+### Reuse an earlier run
+
+Most of a run times codecs whose place is not in doubt. To time only the
+others, name the folder of an earlier run that has been scored:
+
+```sh
+Rscript --vanilla tools/measure-codecs.R build/scorecard 5 --previous=build/earlier --again=RWS_GRID
+Rscript --vanilla tools/score-codecs.R build/scorecard
+```
+
+This first saves every workspace once for each switch to see what each codec
+saves now. Sizes are exact and do not depend on what else the machine is
+doing, so it checks several workspaces at a time: half as many as there are
+cores and at most eight, or as given by `--jobs=`. For the 29 workspaces that
+took seven minutes with eight at a time on a Ryzen 9 5950X. An earlier result
+then holds if
+
+- it was a pass, with its cost and load at no more than half their limits;
+- it was timed on the same kind of machine, with as many workspaces;
+- the codec saves at least 0.1% of all workspaces, then and now;
+- that saving has moved by no more than 10% since it was timed.
+
+Everything else is timed: new codecs, those that failed or were unclear, and
+those named by `--again`. A failure is not reused, since a codec that fails
+is the one being worked on. That a codec helps one workspace is no reason to
+skip it either, since it can still cost too much over all of them.
+
+The sizes are what makes this safe. A codec can lose its saving to another:
+palettes saved 0.74% in compact mode on 26 December 2026 and passed with
+room to spare, and 0.07% four days later, once prediction handled the same
+matrix. On the runs of 24, 26 and 30 December, the rule reused 71 passes
+from one run to the next, 45% and 42% of the time spent on saves, and the
+next run agreed with all of them. Without the size check it would have
+missed the palettes. These are few runs, and with the timings of before.
+
+What the rule cannot see is a codec that got slower and writes the same
+files, and it does not load the files of a codec that it reuses. So
+
+- name the codecs whose code has changed with `--again`;
+- time everything before a release, and after a change to code that all
+  codecs share.
+
+The table says which commit and day a reused result is from. The scores that
+were kept are in `reused.csv` and the size check is in `sizes/`, so the new
+folder is complete by itself and can be reused in turn. The saving is always
+compared with that of the day the codec was timed. To pick up a run that
+was interrupted, append the remaining workspaces to the first command and
+leave out `--previous`. Delete `reused.csv` to time everything after all.
 
 ## Measurements
+
+These are from before 30 December 2026. A run with the criteria above, on
+Windows and a Ryzen 9 5950X, is what #819 to #831 go by. The tables here
+use the four tests of that time, and the notes on single encodings
+refer to those as well:
+
+- **Size:** what is now asked for a place in the format, with net savings.
+- **Cost** and **Load:** as above, but without bounds. Times were elapsed
+  times, the fastest of all rounds for each side. All switches shared one
+  default.
+- **Save p95:** the 95th percentile of the percentage increases in save
+  time among workspaces saving less than 1%, at most 1% in fast mode, 3%
+  in balanced and 5% in compact.
+
+A trial had to pass all four. The save test decided most of the results
+that differed between runs, on workspaces where a few percent is a
+fraction of a millisecond.
 
 We measured the 29 [workspaces](workspaces.R) on 24 December 2026 with R
 4.6.1 and bundled Zstandard on an Apple M4 Pro. Compact mode is as of
