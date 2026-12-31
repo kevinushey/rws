@@ -2451,6 +2451,39 @@ test_that("a trial of part of a region sees the phrases of the rows before it", 
   expect_identical(many[["1"]], many[["0"]])
 })
 
+test_that("a dictionary of new labels may take a little more in its trial", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
+  # Words of which a share comes in pairs. The trial puts a dictionary just
+  # behind the references for both of these.
+  text <- function(vocabulary, skew, share, n) {
+    common <- 1 / (seq_along(vocabulary) + 5)^skew
+    pairs <- matrix(sample(vocabulary, 12000L, TRUE, prob = common), nrow = 2L)
+    words <- pairs[, sample(6000L, n / 2, TRUE, prob = 1 / (1:6000 + 5))]
+    loose <- runif(ncol(words)) >= share
+    words[, loose] <- sample(vocabulary, 2L * sum(loose), TRUE, prob = common)
+    as.vector(words)
+  }
+  size <- function(x, value) {
+    Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(rws_unserialize(bytes), x))
+    length(bytes)
+  }
+
+  # The words are new, and get lower numbers from a dictionary that has the
+  # most common ones first.
+  set.seed(827)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 8000L))
+  new <- text(vocabulary, 1.15, 0.28, 65536L)
+  expect_lt(size(new, "1"), 0.98 * size(new, "0"))
+
+  # The stream has the words, so a dictionary changes nothing about their
+  # numbers, and would take more over the whole column.
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
+  known <- list(sample(vocabulary), text(vocabulary, 1, 0.6, 262144L))
+  expect_identical(size(known, "1"), size(known, "0"))
+})
+
 test_that("few rows are compressed to choose a dictionary for each region", {
   scope_envvars(compression_switches, RWS_DIGITS = "0")
   rows <- function(x) compact_trials(x)[["dict_trial_rows"]]

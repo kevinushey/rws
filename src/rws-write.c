@@ -1218,22 +1218,24 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
   if (best < 32)
     return 0;
 
-  /* The ids are in first-use order, whatever the addresses, and so are
-     those of the labels once the others are taken out. */
+  /* The ids are in first-use order, whatever the addresses. Move those of
+     the labels ahead of the others, each kind still in that order. */
   uint32_t count = 0;
   for (size_t i = 0; i < table->count; i++)
-    freq[i] = freq[i] < threshold ? UINT32_MAX : count++;
+    count += freq[i] >= threshold;
 
+  uint32_t label = 0;
   uint32_t rest = count;
+  for (size_t i = 0; i < table->count; i++)
+    freq[i] = freq[i] >= threshold ? label++ : rest++;
+
   for (size_t i = 0; i < table->capacity; i++) {
     SEXP key = table->keys[i];
     if (key == NULL)
       continue;
 
     uint32_t id = freq[table->ids[i]];
-    if (id == UINT32_MAX)
-      id = rest++;
-    else
+    if (id < count)
       SET_STRING_ELT(labels, id, key);
     table->ids[i] = id;
   }
@@ -1575,19 +1577,19 @@ static bool chunk_saves(
   }
   trial_flush(&kept);
 
-  /* The strings themselves are left out of the cost. These rows can have
-     far fewer of the region's new ones than their share, or one that is
-     longer than all the others. */
+  /* Leave each string's first use in the region out of the cost, where
+     coded labels have it too. These rows can have far fewer of those than
+     their share, or one that is longer than all the others. The strings
+     that are not labels have ids in the order of their first use. */
   if (cost != NULL) {
-    text_trial again = { w, w->workspace.work, 32 * rows / n, known, NULL };
-    for (size_t i = start; i < end; i++) {
-      uint32_t reference = references[indices[i]];
-      if (indices[i] < count)
-        continue;
-      if (reference < again.known || reference == RWS_REFERENCE_NA)
-        trial_string(&again, strings[i], reference);
-      else
-        again.known = reference + 1;
+    uint32_t unused = (uint32_t) count;
+    text_trial again = { w, w->workspace.work, 32 * rows / n, next, NULL };
+    for (size_t i = 0; i < end; i++) {
+      uint32_t id = indices[i];
+      if (id >= unused)
+        unused = id + 1;
+      else if (i >= start && id >= count)
+        trial_string(&again, strings[i], references[id]);
     }
     trial_flush(&again);
     *cost = (size_t) ((uint64_t) (again.size + index) * n / rows);
@@ -1803,8 +1805,8 @@ static void start_window(rws_writer* w, rws_prefix* window)
 
 /*
  * What the 'n' strings of a column take as write_strings() writes them,
- * less what its 'count' labels take as a dictionary writes them, which
- * '*kept' gets: what its references cost. Both are tried as text, as
+ * less what its 'count' labels take as a dictionary writes them: what its
+ * references cost. Both are tried as text, as
  * chunk_saves() tries them. The writer's dictionary table has the index
  * of each label.
  *
@@ -1815,7 +1817,7 @@ static void start_window(rws_writer* w, rws_prefix* window)
  * were coded at 51% more bytes than their strings took, and a table of
  * strings that an earlier vector has in the same order at 12% more.
  */
-static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const SEXP* labels, size_t count, size_t* kept_size)
+static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const SEXP* labels, size_t count)
 {
   const rws_table* table = &w->dictionary;
   bool prefix = w->policy.try_prefix;
@@ -1849,13 +1851,12 @@ static size_t reference_cost(rws_writer* w, const SEXP* strings, size_t n, const
     trial_string(&kept, labels[j], references[j]);
   trial_flush(&kept);
 
-  *kept_size = kept.size;
   return plain.size > kept.size ? plain.size - kept.size : 0;
 }
 
 /* What chunks would take for a column beyond writing each of its 'count'
-   strings once, which takes 'kept', going by what its first region takes
-   for each of its rows; or SIZE_MAX if write_chunks() would not give that
+   strings once, going by what its first region takes for each of its rows;
+   or SIZE_MAX if write_chunks() would not give that
    region a dictionary, and so write no chunks, or if the indices alone
    would take 'most'. 'room' is a vector of RWS_CHUNK_LABELS strings for the
    region's labels. */
@@ -1864,7 +1865,6 @@ static size_t chunks_cost(
   const SEXP* strings,
   R_xlen_t n,
   size_t count,
-  size_t kept,
   SEXP room,
   size_t most
 ) {
@@ -1877,11 +1877,12 @@ static size_t chunks_cost(
   if (labels == 0 || !chunk_saves(w, strings, rows, room, labels, NULL, &cost))
     return SIZE_MAX;
 
-  /* Every region writes the strings that it uses, where the coded labels
-     have each of them once. */
+  /* Every region writes the strings that it uses, those that another has
+     as references. */
   size_t written = (size_t) ((uint64_t) w->regions.count * (uint64_t) n / rows);
-  size_t again = written > count ? (size_t) ((uint64_t) (written - count) * kept / count) : 0;
-  return (size_t) ((uint64_t) cost * (uint64_t) n / rows) + again;
+  size_t again = written > count ? written - count : 0;
+  size_t width = w->n_strings + count > 8192 ? 3 : 2;
+  return (size_t) ((uint64_t) cost * (uint64_t) n / rows) + again * width;
 }
 
 /*
@@ -1902,13 +1903,12 @@ static bool coded_labels(
   SEXP room,
   bool* chunks_save
 ) {
-  size_t kept;
-  size_t references = reference_cost(w, strings, (size_t) n, labels, count, &kept);
+  size_t references = reference_cost(w, strings, (size_t) n, labels, count);
   size_t coded = rws_plan_context_labels(w, strings, (size_t) n, &w->dictionary, count, references);
   if (coded == SIZE_MAX)
     return false;
 
-  size_t chunks = chunks_cost(w, strings, n, count, kept, room, rws_context_rival(coded, (size_t) n));
+  size_t chunks = chunks_cost(w, strings, n, count, room, rws_context_rival(coded, (size_t) n));
   bool use = chunks == SIZE_MAX || rws_context_saves(coded, chunks, (size_t) n);
   *chunks_save = !use;
   return use;
