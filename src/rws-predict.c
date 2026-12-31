@@ -919,6 +919,36 @@ static arithmetic_trials sample_arithmetic(
   return (arithmetic_trials) { adjacent >= 48, stride >= 32, difference >= 24 };
 }
 
+static inline uint32_t sample_residual(const rws_keys* const* pair, size_t row, uint32_t value)
+{
+  return value - sample_key(pair[0], row) + sample_key(pair[1], row);
+}
+
+/* Compact mode already has the integers. On the same 64 rows as
+   sample_arithmetic(), compare gaps between residuals with those between
+   values. A common offset in the residuals still compresses well. */
+static bool sample_difference(const rws_keys* const* pair, size_t start, const uint32_t* values, size_t count)
+{
+  unsigned gaps = 0, hits = 0;
+  for (size_t j = 0; j < 64; j++) {
+    size_t i = j * count / 64;
+    size_t other = (i + count / 3) % count;
+    uint32_t x = values[i], y = values[other];
+    if (x == (uint32_t) INT32_MIN || y == (uint32_t) INT32_MIN || x == y)
+      continue;
+
+    /* The keys give only the low 16 bits. Move them to the top
+       to compare distances modulo 2^16, even for wide columns. */
+    uint32_t a = sample_residual(pair, start + i, x);
+    uint32_t b = sample_residual(pair, start + other, y);
+    hits += distance(a << 16, b << 16) <= distance(x << 16, y << 16) / 8;
+    gaps++;
+  }
+  /* Even a sparse column can be predicted exactly where it varies.
+     With no gaps to judge by, give it the full trial. */
+  return 8 * hits >= 3 * gaps;
+}
+
 /* Method 6 uses the adjacent predictor at stride one. Its parameter
    is the decimal exponent instead of a stride. Only a single special
    pattern fits the header, and all regular values must fit the signed
@@ -1058,7 +1088,10 @@ size_t rws_encode_prediction(
       }
     }
 
-    if (trial.difference && pair[0]) {
+    if (trial.difference && pair[0] &&
+        (w->policy.mode != RWS_COMPACT || sample_difference(pair, start, values, count))) {
+      if (w->stats)
+        w->stats->difference_trials++;
       diff.special = p.special;
       if (differences(pair, start, values, count, scratch, planes)) {
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);

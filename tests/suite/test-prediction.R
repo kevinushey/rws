@@ -86,6 +86,49 @@ test_that("scaled and adjacent values retain signs, skips and block boundaries",
   expect_compressed_roundtrip(random_doubles(65536))
 })
 
+test_that("compact prediction skips weak differences and keeps useful ones", {
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(836)
+  check <- function(a, b, target, expected) {
+    x <- list(a, b, target)
+    expect_identical(compact_trials(x)[["difference_trials"]], as.double(expected))
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    blocks <- written_blocks(bytes)
+    methods <- bytes[blocks$payload[blocks$filter == "predict"]]
+    expect_identical(as.raw(2) %in% methods, expected)
+  }
+
+  n <- 8192L
+  a <- sample.int(1000000L, n, TRUE)
+  b <- sample.int(1000000L, n, TRUE)
+  check(a, b, sample.int(1000000L, n, TRUE), FALSE)
+
+  # The keys retain only the low 16 bits. The high bits left in the
+  # residual and a common offset still compress well.
+  check(a, b, a - b + sample(0:1, n, TRUE), TRUE)
+  check(a, b, a - b + 10000L, TRUE)
+
+  # Only the first eighth varies. No pair of rows a third of the
+  # block apart gives two nonmissing values in the first case, and
+  # most pairs are two zeros in the second.
+  a <- as.double(a %% 65536L)
+  b <- as.double(b %% 65536L)
+  rows <- 1025L:n
+  check(a, b, replace(a - b, rows, NA_real_), TRUE)
+  b[rows] <- a[rows]
+  check(a, b, a - b, TRUE)
+
+  # A constant first block leaves just the tail. The shortest block
+  # tried for a filter has 4,096 bytes, or 512 doubles.
+  Sys.setenv(RWS_PREDICT = 1)
+  key <- numeric(32768L)
+  for (size in 511:512) {
+    rows <- seq_len(size)
+    check(c(key, a[rows]), c(key, b[rows]), c(key, a[rows] - b[rows]), size == 512L)
+  }
+})
+
 test_that("a residual that would read as missing disqualifies an otherwise winning trial", {
   scope_compression_test(RWS_PREDICT = 1)
   set.seed(532)
