@@ -2489,8 +2489,12 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
     return fewest;
 
   double saved = (double) (2 + sizeof(double)) * (double) fewest * (double) work->below / (double) n;
-  if (fewest > n / CORRECTION_SHARE)
-    saved = (double) least_column(work->w, work->lower + k * work->rows, work->below, SIZE_MAX);
+  if (fewest > n / CORRECTION_SHARE) {
+    /* measured no further than there are steps to take for it */
+    double goes = 2.0 * SETTLE_GOES * SETTLE_ROUNDS * SETTLE_ULPS * SETTLE_ROWS * (double) k * (double) (k + 1);
+    size_t most = (size_t) (fmin(goes, work->steps_left) / SETTLE_RATE) + 1;
+    saved = (double) least_column(work->w, work->lower + k * work->rows, work->below, most);
+  }
   double before = work->steps_left;
   double given = fmin(before, SETTLE_RATE * saved);
   work->steps_left = given;
@@ -2871,6 +2875,7 @@ static void mark_heavy_rows(qr_work* work, const double* low)
     const double* v = work->lower + l * work->rows;
     double most = 0, most_certain = 0;
     size_t heaviest = below, row = below;
+    rws_writer_poll(work->w);
     for (size_t i = 0; i < below; i++) {
       double weight = fabs(v[i]);
       if (!(weight > most_certain))

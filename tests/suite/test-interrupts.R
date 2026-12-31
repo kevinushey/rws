@@ -237,7 +237,8 @@ test_that("a trial that can take long looks for an interrupt", {
     scope_envvars(compression_switches, RWS_MATRIX_ROWS = "0")
     steps <- compact_trials(m)[["qr_steps"]]
     expect_gt(steps, 32 * rows * columns^2)
-    expect_lt(steps / extra(m, "RWS_QR"), 2^24)
+    # 2^23 if only the rest of the trial looks
+    expect_lt(steps / extra(m, "RWS_QR"), 2^21)
   })
 })
 
