@@ -153,16 +153,32 @@ Rscript --vanilla tools/score-codecs.R build/scorecard
 ```
 
 The first script saves and loads actual workspace files with the
-defaults and with one switch at a time set to zero. It keeps a CSV for
-each workspace. To repeat only part of the run, append the workspace
-names, or supply `--modes=fast,balanced`. Repeating a mode replaces its
-previous trials. Use the same number of runs for every workspace in that
-mode.
+defaults and with one switch at a time set to zero, always as a pair. It
+compares the work of the two by a counter of the processor where there
+is one, since elapsed times waver by more than most trials take. It
+keeps a CSV for each workspace. To repeat only part of the run, append
+the workspace names, or supply `--modes=fast,balanced`. Repeating a mode
+replaces its previous trials. Use the same number of runs for every
+workspace in that mode.
+
+A full run takes hours. To time only what an earlier run left in doubt,
+give the folder of that run, and name the codecs whose code has changed:
+
+``` sh
+Rscript --vanilla tools/measure-codecs.R build/scorecard 5 --previous=build/earlier --again=RWS_GRID
+```
+
+This checks what every codec saves now and reuses the clear passes of
+the earlier run whose saving has hardly moved. Time everything before a
+release.
 
 The second script checks that every workspace was measured, writes
-`by-workspace.csv` and `scorecard.csv`, and lists the criteria each
-encoding missed. You can change the limits in `tools/codec-scorecard.R`
-and run just the second script again. The [scorecard
+`by-workspace.csv` and `scorecard.csv`, and says of each encoding
+whether the bytes it saves are worth their time in that mode, and where
+it slows down saves that it does not help. A result that noise could
+reverse is reported as unclear. You can change the limits in
+`tools/codec-scorecard.R` and run just the second script again. The
+[scorecard
 notes](https://github.com/kevinushey/rws/blob/main/tools/codec-scorecard.md)
 describe the criteria and a run of the full corpus.
 `tools/benchmark.Rmd` includes the same scorecard for the workspaces it
