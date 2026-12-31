@@ -482,6 +482,14 @@ fixture_long_keys <- function() {
   list(key, 1.5 * key, m, m[, 3079:3080])
 }
 
+# Integers that follow from the 17th and the 32nd newest key, which have the
+# numbers after those of mapped columns.
+fixture_derived_history <- function() {
+  key <- fixture_keys(2048L)
+  gap <- lapply(1:30, function(i) rep(i, 2048L + i))
+  c(list(key), gap[1:16], list(key %% 10L), gap[17:30], list(key %/% 10L))
+}
+
 fixture_vector_dictionary <- function() {
   # Thousands of distinct values repeat far apart, as fitted values do.
   # The writer tries a dictionary only where at most two in five sampled

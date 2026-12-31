@@ -422,6 +422,15 @@ test_that("changed integer and double blocks restore exact values", {
     expect_identical(lapply(out, writeBin, raw()), expected)
 })
 
+test_that("the derived keys past the sixteenth are numbered after the mapped columns", {
+  file <- fixture_path("derived-history")
+  bytes <- readBin(file, "raw", file.size(file))
+  expect_false(has_feature(bytes, "mapped_keys"))
+  blocks <- written_blocks(bytes)
+  at <- blocks$payload[blocks$filter == "column"]
+  expect_identical(bytes[at + 1L], as.raw(c(49, 64)))
+})
+
 test_that("quotients divide the older key by the newer and the newer by the older", {
   file <- fixture_path("quotients")
   bytes <- readBin(file, "raw", file.size(file))
@@ -441,6 +450,7 @@ if (packs_decimals()) {
   check_fixture("mapped-keys", fixture_mapped_keys())
   check_fixture("recycled", fixture_recycled())
   check_fixture("long-keys", fixture_long_keys())
+  check_fixture("derived-history", fixture_derived_history())
   check_fixture("decimals", fixture_decimals())
   test_that("dominant integers and doubles retain every bit", {
     expected <- fixture_dominant()

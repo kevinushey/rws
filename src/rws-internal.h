@@ -505,6 +505,7 @@ typedef struct rws_source {
   unsigned lender; /* reader only: one more than where 'lenders' holds the vector 'data' is in, or zero */
   size_t rows;
   size_t bytes;  /* kept of the key, and copied with it */
+  size_t plain;  /* what a reader keeps of it in a file without RWS_VERSION_LONG_KEYS */
   size_t charge; /* counted against the history's budget, at most all of it */
   unsigned width;
   uintptr_t name;
@@ -644,13 +645,21 @@ typedef struct rws_histories {
   bool extended_keys; /* retain the longer prefix for matrices and predictions */
   bool row_maps; /* whole numeric columns for row maps */
   bool string_rows; /* keep the character vectors that row maps select from */
-  bool long_keys; /* a derived key keeps more than it counts: RWS_VERSION_LONG_KEYS */
+  bool long_keys; /* a derived key keeps all that it counts: RWS_VERSION_LONG_KEYS */
 } rws_histories;
 
 /* The keys of 'rows' elements that a derived block of all of them can
    name, newest first, in 'found', which has room for
    RWS_DERIVED_CANDIDATES. Returns how many. */
 #define RWS_DERIVED_CANDIDATES (RWS_DERIVED_KEYS + RWS_MAPPED_KEYS)
+
+/* Whether a block that names 'key' names a column written through a row
+   map, which needs RWS_VERSION_MAPPED_KEYS. */
+static inline bool rws_names_mapped(unsigned key)
+{
+  return key >= RWS_MAPPED_FIRST && key < RWS_MAPPED_FIRST + RWS_MAPPED_KEYS;
+}
+
 unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned* found);
 /* The key that a block names 'key', if it has and keeps 'rows' elements,
    or NULL. */

@@ -99,10 +99,19 @@ test_that("derived keys cover later rows and evict by payload count", {
   expect_identical(readBin(bytes[last + 4:7], integer(), 1L), 524288L)
 
   key <- x[1:4096]
-  gap <- lapply(1:16, function(i) integer(4096 + i))
-  kept <- c(list(key), gap[1:15], list(key %% 10L))
-  bytes <- check_derived(kept, 6L)
-  expect_identical(bytes[derived_headers(bytes) + 1L], as.raw(16))
+  gap <- lapply(1:32, function(i) integer(4096 + i))
+  # The numbers 17 to 48 are those of columns written through a row map.
+  for (count in c(15L, 16L, 31L)) {
+    kept <- c(list(key), gap[seq_len(count)], list(key %% 10L))
+    bytes <- check_derived(kept, 6L)
+    expect_identical(bytes[derived_headers(bytes) + 1L], as.raw(if (count < 16L) count + 1L else count + 33L))
+    expect_false(has_feature(bytes, "mapped_keys"))
+  }
+  # one past the oldest key that the file has, and past any
+  for (number in c(17L, 48L, 65L, 255L)) {
+    bytes[derived_headers(bytes) + 1L] <- as.raw(number)
+    expect_error(rws_unserialize(redigest(bytes)), "invalid derived column key")
+  }
   evicted <- c(list(key), gap, list(key %% 10L))
   before <- rws_serialize(evicted, "compact")
   Sys.setenv(RWS_DERIVED = 1)
@@ -985,7 +994,7 @@ test_that("a key over 24 MiB is kept whole for what follows from it", {
   expect_identical(rws_unserialize(bytes), x)
 })
 
-test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts 24 MiB", {
+test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts all of itself", {
   scope_compression_test(RWS_DERIVED = 1)
   set.seed(457)
 
@@ -1029,20 +1038,21 @@ test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts
   expect_length(derived_headers(bytes), 96L)
   expect_identical(rws_unserialize(bytes), x)
 
-  # The key counts as much against its history as one that kept only
-  # its first 24 MiB, so the next key of 1,024 elements or more leaves
-  # it no room, as it would have: a reader keeps the same keys either
-  # way.
-  for (gap in c(1023L, 1024L)) {
-    x <- list(key, rnorm(gap), derived)
-    bytes <- rws_serialize(x, "compact")
-    expect_length(derived_headers(bytes), if (gap < 1024L) 100L else 0L)
-    expect_identical(has_feature(bytes, "long_keys"), gap < 1024L)
-    expect_identical(rws_unserialize(bytes), x)
+  # The key counts all of itself against the 256 MiB of its history,
+  # with the bit or without, so a reader keeps the same keys either way.
+  if (!under_valgrind()) {
+    room <- 256 * 2^20 / 8 - length(key)
+    for (gap in c(room, room + 1)) {
+      x <- list(key, numeric(gap), derived)
+      bytes <- rws_serialize(x, "compact")
+      expect_length(derived_headers(bytes), if (gap == room) 100L else 0L)
+      expect_identical(has_feature(bytes, "long_keys"), gap == room)
+      expect_identical(rws_unserialize(bytes), x)
+    }
   }
 
-  # Before a callback the writer copies the 24 MiB that the key counts,
-  # and refers to no more of it from then on.
+  # Before a callback the writer copies the first 24 MiB of the key, and
+  # refers to no more of it from then on.
   x <- list(key, calls_back(), derived)
   bytes <- rws_serialize(x, "compact")
   expect_false(has_feature(bytes, "long_keys"))
@@ -1061,17 +1071,17 @@ test_that("a key over 24 MiB needs bit 31 only for a block past them, and counts
   expect_identical(rws_unserialize(bytes), x)
 })
 
-test_that("a key keeps no more than its first 64 MiB", {
+test_that("a key keeps no more than its first 256 MiB", {
   scope_compression_test()
   skip_if(under_valgrind(), "too slow")
   Sys.setenv(RWS_DERIVED = 1)
   set.seed(457)
-  # 257 blocks, of which the key covers the first 256.
-  key <- as.double(sample(0:255, 64 * 2^20 / 8 + 32768, TRUE))
-  x <- list(key, key %% 100)
-  bytes <- rws_serialize(x, "compact")
+  # 513 blocks, of which the key covers the first 512.
+  codes <- rep_len(sample(0:255, 65536L, TRUE), 256 * 2^20 / 8 + 65536)
+  x <- list(as.double(codes), codes %% 100L)
+  bytes <- rws_serialize(x, "balanced")
   expect_true(has_feature(bytes, "long_keys"))
-  expect_length(derived_headers(bytes), 256L)
+  expect_length(derived_headers(bytes), 512L)
   expect_identical(rws_unserialize(bytes), x)
 })
 

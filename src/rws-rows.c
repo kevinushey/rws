@@ -946,7 +946,7 @@ void rws_write_selection(rws_writer* w, const rws_selection_plan* plan, size_t n
   rws_prediction saved = rws_suspend_prediction(w);
   const rws_source* key = &w->histories.derived->keys[plan->slot];
   rws_add_feature(&w->versions, RWS_VERSION_MATRIX_SELECTIONS);
-  if (key->bytes > key->charge)
+  if (key->bytes > key->plain)
     rws_add_feature(&w->versions, RWS_VERSION_LONG_KEYS);
   rws_put_varint(w, RWS_SELECTION_MARKER);
   rws_put_u8(w, (uint8_t) plan->slot);

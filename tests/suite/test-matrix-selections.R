@@ -230,11 +230,11 @@ test_that("a source has to be whole, in the history, and within the most lines",
   selected <- x[101:300, ]
   filler <- function(n) lapply(seq_len(n), function(i) rep(i, 1024L))
 
-  # The history of row maps holds 32 literals of 1,024 elements or more.
-  for (n in c(31L, 32L)) {
+  # The history holds 64 literals of 1,024 elements or more.
+  for (n in c(63L, 64L)) {
     v <- c(list(x), filler(n), list(selected))
     bytes <- rws_serialize(v, "compact")
-    expect_identical(has_selection(bytes), n == 31L)
+    expect_identical(has_selection(bytes), n == 63L)
     expect_identical(rws_unserialize(bytes), v)
   }
 
@@ -272,8 +272,8 @@ test_that("a source has to be whole, in the history, and within the most lines",
     }
   }
 
-  # A key keeps all of a literal of up to 64 MiB, and a source over the
-  # 24 MiB that it counts needs bit 31 too.
+  # A key keeps all of a literal of up to 256 MiB, and a source over 24 MiB
+  # needs bit 31 too.
   for (rows in c(2047L, 2049L)) {
     large <- matrix(0, rows, 1536L)
     large[, 1] <- seq_len(rows)
@@ -290,54 +290,51 @@ test_that("a source has to be whole, in the history, and within the most lines",
     expect_false(has_feature(bytes, "long_keys"))
     expect_identical(rws_unserialize(bytes), v)
 
-    # Only the smaller makes the writer keep the longer history: two of
-    # the larger would fill it with copies at a callback. A matrix product
-    # takes its source from that history too.
+    # Either makes the writer keep the longer history, without derived
+    # columns too. A callback copies no more than the first 24 MiB of each.
+    # A matrix product takes its source from that history as well.
     other <- large + 1
+    Sys.setenv(RWS_DERIVED = 0)
     copies <- history_copies(list(large, other, calls_back()), "compact")
     Sys.setenv(RWS_MATRIX_SELECTIONS = 0, RWS_PRODUCTS = 0)
     without <- history_copies(list(large, other, calls_back()), "compact")
-    Sys.unsetenv(c("RWS_MATRIX_SELECTIONS", "RWS_PRODUCTS"))
-    expect_identical(copies > without, rows == 2047L)
+    Sys.unsetenv(c("RWS_DERIVED", "RWS_MATRIX_SELECTIONS", "RWS_PRODUCTS"))
+    expect_identical(copies - without, 2 * min(8 * length(large), 24 * 2^20))
   }
 
-  # Without derived columns, which fast mode never has, the larger is a
-  # source only in a history that an earlier matrix of up to 24 MiB started.
+  # The larger starts that history itself where there are no derived
+  # columns, which fast mode never has.
   large <- matrix(0, 2049L, 1536L)
   large[, 1] <- seq_len(2049L)
-  small <- matrix(sample.int(1e6L, 2048L), 1024L)
   Sys.setenv(RWS_MATRIX_SELECTIONS = 1, RWS_DERIVED = 0)
   for (mode in c("fast", "balanced", "compact")) {
-    for (started in c(FALSE, TRUE)) {
-      v <- c(if (started) list(small), list(large, large[1:1024, ]))
-      bytes <- rws_serialize(v, mode)
-      expect_identical(has_selection(bytes), started)
-      expect_identical(has_feature(bytes, "long_keys"), started)
-      expect_identical(rws_unserialize(bytes), v)
-    }
+    v <- list(large, large[1:1024, ])
+    bytes <- rws_serialize(v, mode)
+    expect_true(has_selection(bytes))
+    expect_true(has_feature(bytes, "long_keys"))
+    expect_identical(rws_unserialize(bytes), v)
   }
   Sys.unsetenv(c("RWS_MATRIX_SELECTIONS", "RWS_DERIVED"))
 
-  # A key keeps no more than 64 MiB of a literal.
+  # A key keeps no more than 256 MiB of a literal.
   skip_if(under_valgrind(), "too slow")
-  for (rows in c(5461L, 5462L)) {
+  for (rows in c(21845L, 21846L)) {
     large <- matrix(0, rows, 1536L)
     large[, 1] <- seq_len(rows)
     v <- list(large, large[1:1024, ])
     bytes <- rws_serialize(v, "compact")
-    expect_identical(has_selection(bytes), rows == 5461L)
+    expect_identical(has_selection(bytes), rows == 21845L)
     expect_identical(rws_unserialize(bytes), v)
   }
 
-  # Two of the larger fill the history that a smaller matrix started,
-  # and a selection of over 24 MiB can be of the older, until the next
+  # The history counts all of each literal against 512 MiB, or 256 MiB of
+  # one that is longer. A selection can be of the oldest until the next
   # literal of 1,024 elements or more leaves it no room.
   older <- matrix(0, 4096L, 1536L)
   older[, 1] <- seq_len(4096L)
-  newer <- older
-  newer[, 2] <- 1
+  room <- 256 * 2^20 / 8 - length(older)
   for (gap in c(FALSE, TRUE)) {
-    v <- c(list(small, older, newer), if (gap) list(rnorm(1024L)), list(older[1:2100, ]))
+    v <- c(list(older, numeric(256 * 2^20 / 8 + 1), numeric(room)), if (gap) list(rnorm(1024L)), list(older[1:2100, ]))
     bytes <- rws_serialize(v, "compact")
     expect_identical(has_selection(bytes), !gap)
     expect_identical(has_feature(bytes, "long_keys"), !gap)
@@ -477,8 +474,8 @@ test_that("a selection checks its feature bit, type, source, shape and line numb
   expect_identical(rws_unserialize(after(8L, 0L, 1L, 65536L))[[2]], integer(65536L))
   expect_error(rws_unserialize(after(96L, 1L, 1L, 6291457L)), "invalid matrix selection source")
 
-  # With bit 31 the key keeps up to 64 MiB.
+  # With bit 31 the key keeps up to 256 MiB.
   header <- set_features(header, "matrix_selections", "long_keys")
   expect_identical(rws_unserialize(after(96L, 1L, 1L, 6291457L))[[2]], integer(6291457L))
-  expect_error(rws_unserialize(after(256L, 1L, 1L, 16777217L)), "invalid matrix selection source")
+  expect_error(rws_unserialize(after(1024L, 1L, 1L, 67108865L)), "invalid matrix selection source")
 })

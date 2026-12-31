@@ -300,7 +300,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
       rws_add_feature(&needed, RWS_VERSION_LOGARITHMS);
     if (method != best->data[0])
       rws_add_feature(&needed, RWS_VERSION_MISSING_TERMS);
-    if (best->data[1] > RWS_DERIVED_KEYS || ((sum || ratio) && second > RWS_DERIVED_KEYS))
+    if (rws_names_mapped(best->data[1]) || ((sum || ratio) && rws_names_mapped(second)))
       rws_add_feature(&needed, RWS_VERSION_MAPPED_KEYS);
   }
   return needed;

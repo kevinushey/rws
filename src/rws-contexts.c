@@ -2598,13 +2598,13 @@ static void write_header(rws_writer* w, const plan* p)
     rws_add_feature(&w->versions, RWS_VERSION_CONTEXT_STEPS);
   if (p->transform == DIFFERENCES) {
     rws_add_feature(&w->versions, RWS_VERSION_DERIVED);
-    if (p->key > RWS_DERIVED_KEYS)
+    if (rws_names_mapped(p->key))
       rws_add_feature(&w->versions, RWS_VERSION_MAPPED_KEYS);
 
-    /* every row of the key, which a reader keeps past what the key
-       counts only in such a file */
+    /* every row of the key, which a reader keeps past the first
+       RWS_DERIVED_KEY_BYTES only in such a file */
     const rws_source* key = rws_derived_key(&w->histories, p->key, p->rows);
-    if (key->bytes > key->charge)
+    if (key->bytes > key->plain)
       rws_add_feature(&w->versions, RWS_VERSION_LONG_KEYS);
   }
 

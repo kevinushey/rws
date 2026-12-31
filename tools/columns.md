@@ -219,12 +219,13 @@ integer columns of 2,000,000 rows, each followed by a callback, a writer
 that shared those too held 4 MiB less at the first callback and 7.4 MiB
 more at the second.
 
-Derived columns have a separate 24 MiB budget for up to 16 earlier literal
+Derived columns have a separate 256 MiB budget for up to 32 earlier literal
 integer and double vectors with at least 1,024 rows. A long key can use
 space that would otherwise hold several short ones. One over the whole
-budget counts as all of it, and keeps up to 64 MiB of itself. Older keys
-leave first, the same ones as if a long key kept only its first 24 MiB,
-which is all of it that a reader keeps without bit 31 (#457). Dictionary
+budget counts as all of it, and keeps that much of itself. Older keys
+leave first. A long key counts all of itself in every file, but a reader
+keeps more than its first 24 MiB only with bit 31 (#457). [Longer
+tables](#longer-tables) has where the limits come from. Dictionary
 indices and references do not advance this history. The reader only keeps it
 when the file sets bit 25, as derived blocks, recycled tables and [coded
 differences](contexts.md#steps-and-differences) do, or uses a [row
@@ -250,8 +251,10 @@ usually takes a [row map](row-maps.md). Its columns go into a second
 history of up to 32 keys within another 24 MiB, also oldest first, so
 that a model fit to the table can use its response as a key. They never
 push the source of a later map out of the first history. A block names
-these keys after the first 16, newest first, and a reader keeps them from
-the start of a file that sets bit 30. In the benchmark workspace of
+these keys by the numbers from 17 to 48, newest first, and a reader keeps
+them from the start of a file that sets bit 30. The keys of the first
+history have the numbers up to 16 and from 49 on: it had room for 16 when
+the numbers were given out, and files from then mean what they did. In the benchmark workspace of
 `tools/benchmark.Rmd`, the fitted values of both models follow from the
 response and residuals, and each table's `gain` from its two delays.
 That took the compact file from 23.46 to 21.25 MB, with no measurable
@@ -278,7 +281,7 @@ means. That holds only to the last bit or two, and the departures, the
 larger of the two, are written in full: the same three variables as a
 workspace went from 8,164,090 to 6,646,652 bytes.
 
-A key over 64 MiB gives tables only for the blocks that its first 64 MiB
+A key over 256 MiB gives tables only for the blocks that its first 256 MiB
 cover, and a table along the last dimensions has only the entries that
 those elements take. In the air_temperature workspace of `tools/workspaces.R`, whose
 grid is 33.6 MB, the departures went from 22.4 MB to 5.7 MB, all of it
@@ -295,9 +298,10 @@ no measurable time to a compact write of 787 ms.
 
 The writer tries the first promising key of the same length, newest first
 across both histories, and looks at every key that a block can name: up
-to 16 of the first history and 32 of the second. A model's own vectors
+to 32 of each history. A model's own vectors
 come after the table it was fit to, and a search of only the newest 16
-keys can miss the table's response behind them (#456). The search
+keys can miss the table's response behind them (#456). The times below
+are from when the first history had 16 keys. The search
 for sums, differences and quotients compares every pair of those keys, and leaves a
 pair once it has missed more of the sampled rows than a winner may. On a data
 frame of 20 columns of 100,000 independent doubles, where the last four
@@ -321,6 +325,44 @@ it and the GDP it divides.
 Compare file sizes and timings on representative workspaces before using
 these switches.
 See [compression diagnostics](diagnostics.md) for counts of winning trials.
+
+### Longer tables
+
+Until #771 the history had 24 MiB for 16 keys. A column of 3,145,728
+doubles is 24 MiB, so a table of a few million rows had one or two keys,
+and one of 336,776 flights with 19 columns about filled it. Sizes in
+bytes of what `rws_save()` writes, with those limits and with 256 MiB for
+32 keys, on Windows with R 4.5.1:
+
+| Data | Mode | 24 MiB, 16 keys | 256 MiB, 32 keys | |
+| --- | --- | ---: | ---: | ---: |
+| 3,066,766 taxi trips | balanced | 39,195,731 | 38,991,772 | −0.5% |
+| the same with three computed columns | balanced | 52,419,902 | 44,692,293 | −14.7% |
+| | compact | 26,879,911 | 26,423,477 | −1.7% |
+| flights, resampled to 3,000,000 rows | balanced | 31,390,659 | 28,916,939 | −7.9% |
+| digits | balanced | 10,327,970 | 6,299,898 | −39.0% |
+| rna_seq | balanced | 17,456,328 | 17,261,868 | −1.1% |
+
+The trips are the yellow taxis of New York in January 2023, and the
+computed columns their minutes, the tip as a share of the fare and the hour
+of the pickup. With 128 MiB that table saved 0.2%, and with 512 MiB no more
+than with 256. Of the 29 workspaces of `tools/workspaces.R`, rna_seq,
+clinical_trial, health_survey and baseball take the longer list of keys, by
+0.1 to 1.1%, and digits the larger budget, for a matrix of 62.7 MB. None
+is larger. In compact mode the trips without the computed columns keep
+their size, and the resampled flights take 0.03% more.
+
+The search costs a long table what it costs a short one. Of 300,000
+trips it took 11% of a balanced save, and 15% with the computed columns, of
+which it saved 14%. A key is in the vector it came from until other code
+runs, so an ordinary save or load takes no more memory. One that does run
+code after the table copies what the history holds: for the 3,000,000
+flights the peak of a load went from 480 to 732 MiB.
+
+Both limits can be raised again without changing what a file means. Keys
+are numbered from the newest, so a longer history only adds numbers. They
+cannot be lowered, as a reader would no longer have a key that a file
+names.
 
 ## Stable grouping
 
@@ -539,8 +581,9 @@ two runs of seven, with identical sizes. Peak RSS for the 1% NA pair was
 131 MiB with either build (median of three fresh processes measured with
 `/usr/bin/time -l`, comparing `55e9393` with `a492e4d`).
 
-Two unrelated vectors of a million doubles can come between the original and
-the copy. A third evicts the original under the 24 MiB budget. With
-32,768 doubles per vector, the 16-key limit comes first. Adding the copy
+The history had 24 MiB for 16 keys when this was measured. Two unrelated
+vectors of a million doubles could come between the original and
+the copy. A third evicted the original under that budget. With
+32,768 doubles per vector, the 16-key limit came first. Adding the copy
 to an unnamed list took 452 bytes after 15 intervening vectors and
 231,628 bytes after 16.

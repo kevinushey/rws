@@ -32,17 +32,16 @@ void rws_free_derived(rws_derived* cache)
   free(cache);
 }
 
-/* A writer gives up the part of a long key past what the key counts,
-   rather than copy it, and refers to no more of it from then on: before
-   a callback it copies what it would if keys kept only that much. A
-   reader keeps what the file can still refer to. */
+/* A writer gives up the part of a long key past its first
+   RWS_DERIVED_KEY_BYTES, rather than copy it, and refers to no more of it
+   from then on. A reader keeps what the file can still refer to. */
 static void own(rws_histories* histories, source* key)
 {
   if (key->copy || key->data == NULL)
     return;
 
   if (histories->borrow)
-    key->bytes = key->charge;
+    key->bytes = key->plain;
   key->copy = rws_copy_lent(histories, key->data, key->bytes);
   key->data = key->copy;
   rws_release_lender(histories, &key->lender);
@@ -57,6 +56,7 @@ static void push(
   const void* data,
   size_t rows,
   size_t bytes,
+  size_t plain,
   size_t charge,
   unsigned width,
   SEXP vector
@@ -64,7 +64,8 @@ static void push(
   rws_derived* h = histories->derived;
   memmove(keys + 1, keys, *kept * sizeof(source));
   keys[0] = (source) {
-    .data = data, .rows = rows, .bytes = bytes, .charge = charge, .width = width, .age = h->stored++
+    .data = data, .rows = rows, .bytes = bytes, .plain = plain, .charge = charge, .width = width,
+    .age = h->stored++
   };
   (*kept)++;
   *used += charge;
@@ -99,15 +100,13 @@ static size_t key_charge(size_t rows, unsigned width)
   return rows > RWS_DERIVED_BUDGET / width ? RWS_DERIVED_BUDGET : rows * width;
 }
 
-/* A long key keeps more of itself than it counts: a writer's until a
-   callback, and a reader's in a file that sets RWS_VERSION_LONG_KEYS,
-   which a writer sets only where it takes some of that: see
-   rws_derived_reaches_past() and rws_write_selection(). */
-static size_t key_bytes(const rws_histories* histories, size_t rows, unsigned width)
+/* What a key keeps of itself in any file. A long key keeps all that it
+   counts: a writer's until a callback, and a reader's in a file that sets
+   RWS_VERSION_LONG_KEYS, which a writer sets only where it takes some of
+   that: see rws_derived_reaches_past() and rws_write_selection(). */
+static size_t plain_bytes(size_t rows, unsigned width)
 {
-  if (!histories->long_keys)
-    return key_charge(rows, width);
-  return rows > RWS_DERIVED_KEY_MAX / width ? RWS_DERIVED_KEY_MAX : rows * width;
+  return rows > RWS_DERIVED_KEY_BYTES / width ? RWS_DERIVED_KEY_BYTES : rows * width;
 }
 
 static bool fits_source(size_t rows, unsigned width)
@@ -242,7 +241,7 @@ static void cache_source(
   while (full(h->sources_kept, h->sources_used, bytes))
     drop_unpinned(histories, h->sources, &h->sources_kept, &h->sources_used);
   push(histories, h->sources, &h->sources_kept, &h->sources_used,
-       vector || name ? data : NULL, rows, bytes, bytes, width, vector);
+       vector || name ? data : NULL, rows, bytes, bytes, bytes, width, vector);
   h->sources[0].name = name;
 }
 
@@ -271,8 +270,9 @@ void rws_cache_derived(
   while (h->kept == limit || h->used + charge > budget)
     drop_oldest(histories, h->keys, &h->kept, &h->used);
 
-  size_t bytes = key_bytes(histories, rows, width);
-  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, charge, width, vector);
+  size_t plain = plain_bytes(rows, width);
+  size_t bytes = histories->long_keys ? charge : plain;
+  push(histories, h->keys, &h->kept, &h->used, data, rows, bytes, plain, charge, width, vector);
   h->keys[0].name = name;
   if (share)
     rws_copies_made(histories);
@@ -297,7 +297,7 @@ void rws_cache_mapped(rws_histories* histories, const void* data, size_t rows, u
   while (h->mapped_kept == RWS_MAPPED_KEYS || h->mapped_used + bytes > RWS_MAPPED_BUDGET)
     drop_oldest(histories, h->mapped, &h->mapped_kept, &h->mapped_used);
 
-  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, bytes, width, vector);
+  push(histories, h->mapped, &h->mapped_kept, &h->mapped_used, data, rows, bytes, bytes, bytes, width, vector);
 }
 
 /* A writer can omit the strings of a vector it will not use. It
@@ -312,7 +312,7 @@ void rws_cache_strings(rws_histories* histories, const SEXP* strings, size_t row
   while (h->strings_kept == RWS_STRING_KEYS || h->strings_used + bytes > budget)
     drop_oldest(histories, h->strings, &h->strings_kept, &h->strings_used);
 
-  push(histories, h->strings, &h->strings_kept, &h->strings_used, strings, rows, bytes, bytes, sizeof(SEXP), vector);
+  push(histories, h->strings, &h->strings_kept, &h->strings_used, strings, rows, bytes, bytes, bytes, sizeof(SEXP), vector);
   h->strings[0].name = name;
 }
 
@@ -833,22 +833,30 @@ static bool covers(const source* key, size_t start, size_t count)
   return start < limit && count <= limit - start;
 }
 
-/* A one-based reference: the keys that readers without row maps keep,
-   then the columns written through a row map. NULL if there is none. */
+/* The number that names the j-th newest derived key, from zero, which goes
+   around those of the columns written through a row map. */
+static unsigned key_number(unsigned j)
+{
+  return j + 1 < RWS_MAPPED_FIRST ? j + 1 : j + 1 + RWS_MAPPED_KEYS;
+}
+
+/* The key of a number, or NULL if there is none. */
 static const source* resolve(const rws_derived* h, unsigned key)
 {
   if (key == 0)
     return NULL;
-  if (key <= RWS_DERIVED_KEYS)
-    return key <= h->count ? &h->keys[key - 1] : NULL;
+  if (rws_names_mapped(key)) {
+    unsigned m = key - RWS_MAPPED_FIRST;
+    return m < h->mapped_kept ? &h->mapped[m] : NULL;
+  }
 
-  key -= RWS_DERIVED_KEYS;
-  return key <= h->mapped_kept ? &h->mapped[key - 1] : NULL;
+  unsigned j = key < RWS_MAPPED_FIRST ? key - 1 : key - 1 - RWS_MAPPED_KEYS;
+  return j < h->count ? &h->keys[j] : NULL;
 }
 
 /* Whether a winning derived block of 'count' elements takes some of a
-   key past what the key counts against its history, which a reader
-   keeps only in a file that sets RWS_VERSION_LONG_KEYS. */
+   key past what a reader keeps in a file that does not set
+   RWS_VERSION_LONG_KEYS. */
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count)
 {
   uint16_t second;
@@ -861,13 +869,13 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
     plan p = { .parameter = second };
     memcpy(&p.rows, coded + HEADER, 4);
     const source* key = resolve(h, coded[1]);
-    return later_row(&p, (uint64_t) start + count - 1) >= key->charge / key->width;
+    return later_row(&p, (uint64_t) start + count - 1) >= key->plain / key->width;
   }
   const source* keys[] = { resolve(h, coded[1]), NULL };
   if (paired(coded[0] & RWS_DERIVED_METHOD))
     keys[1] = resolve(h, second);
   for (unsigned i = 0; i < 2 && keys[i]; i++) {
-    if (start + count > keys[i]->charge / keys[i]->width)
+    if (start + count > keys[i]->plain / keys[i]->width)
       return true;
   }
   return false;
@@ -891,9 +899,9 @@ static unsigned candidates(const rws_derived* h, size_t rows, size_t start, size
       break;
 
     if (m == h->mapped_kept || (j < h->count && h->keys[j].age > h->mapped[m].age))
-      found[k++] = ++j;
+      found[k++] = key_number(j++);
     else
-      found[k++] = RWS_DERIVED_KEYS + ++m;
+      found[k++] = RWS_MAPPED_FIRST + m++;
   }
   return k;
 }
@@ -995,7 +1003,7 @@ size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned
   size_t start = w->prediction.start;
   size_t count = n / width;
   *tried = false;
-  if (!h || start >= RWS_DERIVED_KEY_MAX / 4 || count < SAMPLE)
+  if (!h || start >= RWS_DERIVED_BUDGET / 4 || count < SAMPLE)
     return 0;
 
   plan p;
@@ -1037,8 +1045,8 @@ static bool agrees(double prediction, double y, unsigned width)
  * rates stored next to what they are a rate of. Count, for every pair of
  * keys, the sampled rows that their sum, difference or, for doubles,
  * quotient comes close to. R gives a double for every quotient.
- * candidates() gives at most CANDIDATES keys, or 3,384 sums and
- * differences and 2,256 quotients, and most of those miss on the first
+ * candidates() gives at most CANDIDATES keys, or 6,048 sums and
+ * differences and 4,032 quotients, and most of those miss on the first
  * rows they are compared on; tools/columns.md has the time this takes. A
  * true identity holds on every row, and the corrections absorb the rows
  * it misses by rounding. Dummy variables can agree by chance, which the
@@ -1698,7 +1706,7 @@ void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t col
       continue;
 
     unsigned most = 0;
-    p.key = (uint8_t) (own ? j : RWS_DERIVED_KEYS + m);
+    p.key = (uint8_t) (own ? key_number(j - 1) : RWS_MAPPED_FIRST + m - 1);
     p.rows = 0;
     if (key->rows == n) {
       p.method = LOGARITHM;

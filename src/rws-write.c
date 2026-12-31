@@ -1040,17 +1040,13 @@ static RWS_NOINLINE bool write_atomic(
         rws_find_logarithms(w, data, (size_t) n, vector_columns(shape, (size_t) n));
       /* A matrix can be rows or columns of an earlier one (#460), or
          the product of one (#644), which has to be in the extended key
-         history still: keep that history from the first matrix of up to
-         24 MiB that could be either of the two. A larger one counts
-         24 MiB against it, and two of those would fill it with copies at
-         a callback: it is either only in a history kept already, that one
-         or the derived columns'. One that a key holds only the start of is
+         history still: keep that history from the first matrix that could
+         be either of the two. One that a key holds only the start of is
          neither (#457). */
       bool sources = rows && (w->policy.try_selections || w->policy.try_products) &&
-        n >= RWS_KEY_MIN_ROWS && size <= RWS_DERIVED_KEY_MAX;
-      if (sources && size <= RWS_DERIVED_BUDGET)
+        n >= RWS_KEY_MIN_ROWS && size <= RWS_DERIVED_BUDGET;
+      if (sources)
         w->histories.extended_keys = true;
-      sources = sources && (w->histories.extended_keys || w->histories.derive);
       bool selects = sources && w->policy.try_selections;
       atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false, NULL };
       rws_fit* fit = w->fit;
@@ -5441,7 +5437,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     if (rws_has_class_wrapper(w, ranks[j].value, true))
       continue;
     /* too large for a source: see write_atomic() */
-    if ((uint64_t) XLENGTH(ranks[j].value) * (TYPEOF(ranks[j].value) == INTSXP ? 4 : 8) > RWS_DERIVED_KEY_MAX)
+    if ((uint64_t) XLENGTH(ranks[j].value) * (TYPEOF(ranks[j].value) == INTSXP ? 4 : 8) > RWS_DERIVED_BUDGET)
       continue;
 
     /* in the order of the names, so the ones behind this matrix are the
