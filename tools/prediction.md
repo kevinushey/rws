@@ -340,16 +340,16 @@ and 98% on those of the data sets.
 Counting the blocks in a row that lost, as for the
 [methods above](#passing-over-blocks), did less. Of the blocks of `diamonds`
 that lost, 152 of 153 were in vectors of one or two blocks, where a count
-comes too late. The extra save time in compact mode for each MiB saved, on
-the seven workspaces of #824, by instructions on an M4 Mac:
+comes too late. The extra instructions of compact saves and loads for each
+MiB saved, on the seven workspaces of #824 and an M4 Mac:
 
-| Writer | ms/MiB |
+| Writer | Billions per MiB |
 | --- | ---: |
-| Both differences of every block | 438 |
-| The same, with a count of the blocks that lost | 362 |
-| The same, after float32 and only where it lost | 302 |
-| The sample, before float32 | 157 |
-| The sample, after float32 and only where it lost | 93 |
+| Both differences of every block | 5.9 |
+| The same, with a count of the blocks that lost | 4.9 |
+| The same, after float32 and only where it lost | 4.0 |
+| The sample, before float32 | 2.0 |
+| The sample, after float32 and only where it lost | 1.2 |
 
 Floats that second differences suit come out larger than when both were
 tried on them: the squares of a sequence by 16%, and the running totals of a
