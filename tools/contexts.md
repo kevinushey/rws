@@ -889,8 +889,8 @@ cannot disagree. It now
   column is found ahead only if its rows times its levels are at most
   `RWS_CONTEXT_MAX_CONTEXTS`;
 - starts a search of a context's tree, whose room is a power of two,
-  below the top. The counts with no context now have
-  [a tree of their own](#counts-with-no-context).
+  below the top. Since then, that is a tree of
+  [wide nodes](#larger-contexts-and-the-row-before).
 
 Every coded byte is the same. Each change was worth 2 to 6 points of
 the decoder's time on the M4. The 603 columns decoded alone, from bytes
@@ -984,6 +984,45 @@ The writer also measured the distinct values of each coded vector and then
 compressed them again to write them. It now keeps up to 4 MiB of the blocks
 it measured, as it does for a literal. diamonds went from 825 to 729 ms to
 save, and from 179 to 125 ms to load.
+
+### Larger contexts, and the row before
+
+Three more changes leave every coded byte the same. Times are nanoseconds a
+row of the coder alone, on an Apple M4 Pro with Apple clang:
+
+- A context of more than 16 numbers has a tree of the same nodes as the
+  counts with no context, where it had a binary one. Over the columns of
+  flight_models with one key and 17 to 4,096 values, a row went from 35 to
+  29 to decode and from 26 to 18 to code.
+- A tree starts with every number counted once. Numbers are in order of
+  first use, so those still to come are after all that a search can reach,
+  and a number's first use changes no node. Half the rows of the child IDs
+  of a random forest are first uses.
+- Where the first level is the row before, its contexts are in an array by
+  that row's number. The decoder has the number only once it needs the
+  context, so a search of the table made each row wait. Two vectors of
+  rna_seq with 1,275,209 rows went from 42 to 35 to decode and from 19 to 15
+  to code.
+
+Whole saves and loads in compact mode, in milliseconds, the fastest of three
+to seven runs with both builds in one process, or of eight on the Ryzen:
+
+| Machine | Workspace | Save | Load |
+| --- | --- | --- | --- |
+| Apple M4 Pro | diamonds | 641 → 631 | 120 → 112 |
+| | flight_tables | 436 → 402 | 142 → 130 |
+| | flight_models | 659 → 649 | 170 → 163 |
+| | rna_seq | 303 → 299 | 185 → 174 |
+| | baseball | 340 → 332 | 80 → 76 |
+| AMD Ryzen 9 5950X, gcc 14.2 | diamonds | 900 → 890 | 166 → 154 |
+| | flight_tables | 635 → 615 | 184 → 172 |
+| | rna_seq | 455 → 450 | 236 → 238 |
+
+Two others were measured and left. Keeping the counts of the most frequent
+number out of the tree, so that its rows change no node either, took 4% off
+decoding diamonds and little or nothing off the others, for about 35 lines.
+Fetching the contexts that are found ahead into the cache changed nothing on
+the M4.
 
 ## Left out
 
