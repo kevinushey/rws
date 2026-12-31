@@ -331,7 +331,6 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(lookup_rows_skipped) \
   X(sorted_rows) \
   X(numbered_rows) \
-  X(literal_waited) \
   X(qr_steps) \
   X(qr_lookups) \
   X(fit_effects) \
@@ -579,23 +578,10 @@ void rws_trim_contexts(rws_contexts* contexts);
    and whether the trials still have the counts of a sample. */
 void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held, bool* counts);
 
-/* How one trial has gone on the blocks of a vector: see trial_due() in
-   rws-compress.c. */
-typedef struct rws_backoff {
-  unsigned lost; /* blocks in a row that the trial compressed and lost */
-  unsigned wait; /* blocks to pass over before the next is tried */
-} rws_backoff;
-
 typedef struct rws_column_dictionary {
   uint8_t* values;
   size_t count;
   unsigned width;
-  /* writer only: how the blocks of the columns that share it have gone,
-     and the last of those that were measured, which took at least
-     'literal' bytes for its 'rows' */
-  rws_backoff blocks;
-  size_t rows;
-  size_t literal;
 } rws_column_dictionary;
 
 /* Each cache retains its own slot numbering, precision and bounds.
@@ -1059,6 +1045,13 @@ typedef struct rws_sample_savings {
      written without them: see margin_over() in rws-contexts.c. */
   size_t lattice;
 } rws_sample_savings;
+
+/* How one trial has gone on the blocks of a vector: see trial_due() in
+   rws-compress.c. */
+typedef struct rws_backoff {
+  unsigned lost; /* blocks in a row that the trial compressed and lost */
+  unsigned wait; /* blocks to pass over before the next is tried */
+} rws_backoff;
 
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
@@ -1854,11 +1847,6 @@ typedef struct rws_measure {
   uint64_t blocks[RWS_MEASURE_STATE]; /* the block_trial of rws-compress.c for the next block */
 } rws_measure;
 
-/* trial_due() and trial_tried() for the blocks of a column that a shared
-   dictionary has to beat. */
-bool rws_literal_due(rws_writer* w, rws_backoff* b);
-void rws_literal_tried(rws_backoff* b, bool won);
-
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
 bool rws_measure_blocks(rws_writer* w, rws_measure* m, size_t limit);
 bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit);
@@ -1895,7 +1883,6 @@ typedef struct rws_matrix_plan {
   size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
-  size_t literal; /* what the blocks take, or are likely to, or 0 if they were passed over */
   uint8_t* column;
   const int* order;
   const int* index;

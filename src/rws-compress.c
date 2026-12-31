@@ -2133,19 +2133,6 @@ static void trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsign
     stats->values[lost]++;
 }
 
-bool rws_literal_due(rws_writer* w, rws_backoff* b)
-{
-  return trial_due(b, w->stats, RWS_STAT_literal_waited);
-}
-
-void rws_literal_tried(rws_backoff* b, bool won)
-{
-  /* a literal can also be measured, and win, before its turn */
-  if (won)
-    b->wait = 0;
-  trial_tried(b, won, NULL, 0);
-}
-
 static void try_prediction_filters(block_search* search)
 {
   rws_writer* w = search->writer;

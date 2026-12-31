@@ -390,19 +390,16 @@ the values it saves. The winner still has to beat the ordinary blocks
 and any competing layout. The shared form alone is measured where the two
 dictionaries are identical, and in balanced mode also where the earlier
 one has at least half of the values and the index gets no wider: a
-dictionary of its own then has next to nothing left to win with.
+dictionary of its own then has next to nothing left to win with. The
+trial fits in the sort's scratch space. Set `RWS_SHARED_DICTIONARIES=0`
+to skip it and retain no dictionaries.
 
-Balanced mode also stops measuring the ordinary blocks of every column
-that shares a dictionary. After three in a row have lost to the same one,
-those of the next column are passed over, then those of the next two,
-and so on up to sixteen, with one measured in between. A column passed
-over is expected to take as many bytes a row as the last one measured, or
-what its own first 8,192 elements take if that is less, as they do where
-an earlier vector predicts it. Fewer would not do, as balanced mode tries
-no [prediction](prediction.md) on them, and no shorter column is passed
-over. The dictionary has to come under 15/16 of
-that, or the blocks are measured after all. The trial fits in the sort's scratch space.
-Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no dictionaries.
+The ordinary blocks are measured as far as the dictionary even where
+those of several columns have lost to it. Passing over the next 1 to 16
+of them saved 281 million instructions on the diamonds workspace, about
+22 ms on an M4, and nothing on six others. But a column that follows from an
+earlier vector needs its blocks measured to show it, and a sample missed
+some: a difference of two columns took 145,883 bytes instead of 109 (#820).
 
 The reader keeps the same slots only when the stream sets bit 28. It
 checks the slot, element width, extension count and every index. A

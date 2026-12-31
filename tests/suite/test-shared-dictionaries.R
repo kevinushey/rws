@@ -166,111 +166,27 @@ test_that("a shared dictionary needs an occupied slot of the right width and val
   expect_error(rws_unserialize(stream(code = 1L, count = 0)), "invalid matrix row index")
 })
 
-test_that("a column that waits but takes a dictionary of its own has its blocks measured", {
-  scope_envvars(compression_switches)
-  set.seed(821)
-  prices <- runif(50000)
-  x <- replicate(4, sample(rep(prices, 2)), simplify = FALSE)
-  # so few of the values that an index into them alone is narrower
-  few <- sample(prices[1:3000], 100000, replace = TRUE)
-  stats <- function(x) .Call(rws:::r_rws_diagnostics, x)[c("literal_waited", "blocks_measured")]
-
-  on_time <- stats(c(x[1:3], list(few))) - stats(x[1:3])
-  waits <- stats(c(x, list(few))) - stats(x)
-  expect_identical(on_time[["literal_waited"]], 0)
-  expect_identical(waits[["literal_waited"]], 1)
-  # and one more, of the first rows, for what the rest may take
-  expect_identical(waits[["blocks_measured"]], on_time[["blocks_measured"]] + 1)
-})
-
-test_that("blocks that keep losing to a shared dictionary are measured only now and then", {
+test_that("a column is written from earlier vectors where the blocks of others lost to a dictionary", {
   scope_envvars(compression_switches)
   set.seed(820)
-  prices <- runif(5000)
-  x <- replicate(12, sample(prices, 30000, replace = TRUE), simplify = FALSE)
-  waited <- function(x) .Call(rws:::r_rws_diagnostics, x)[["literal_waited"]]
-
-  # The first takes the slot, the blocks of three then lose, and 1, 2 and 4
-  # columns wait with one that is measured after each run of them.
-  expect_identical(waited(x[1:4]), 0)
-  expect_identical(waited(x), 1 + 2 + 3)
-  bytes <- rws_serialize(x)
-  expect_true(has_feature(bytes, "shared_dictionaries"))
-  expect_identical(written_bytes(x, TRUE), bytes)
-  expect_identical(rws_unserialize(bytes), x)
-
-  # each of them still takes the dictionary
-  shares <- diff(vapply(4:12, function(i) length(rws_serialize(x[1:i])), 0))
-  expect_lt(max(shares), 1.02 * min(shares))
-
-  # One that waits and is all but a copy of an earlier vector is written
-  # from that and not from the dictionary.
-  copy <- c(x[1:11], list(replace(x[[11]], 77L, prices[1])))
-  expect_identical(waited(copy), 1 + 2 + 3)
-  expect_lt(length(rws_serialize(copy)) - length(rws_serialize(x[1:11])), 0.1 * min(shares))
-  expect_identical(rws_unserialize(rws_serialize(copy)), copy)
-
-  # Its blocks won, so those of the next columns are measured again.
-  expect_identical(waited(c(copy, x[12], lapply(x[1:2], rev))), 1 + 2 + 3)
-
-  # The blocks of one that waits are not made. It has five blocks of codes,
-  # and one of its first rows is made for what the rest may take.
-  long <- sample.int(1e6L, 5000L) + 0
-  y <- replicate(5, sample(long, 300000L, replace = TRUE), simplify = FALSE)
-  measured <- vapply(3:5, function(i) .Call(rws:::r_rws_diagnostics, y[1:i])[["blocks_measured"]], 0)
-  expect_identical(waited(y), 1)
-  expect_identical(diff(measured)[[2L]], 5 + 1)
-  expect_gt(diff(measured)[[1L]], 5 + 1)
-
-  # The first rows of a short one are all of it, so it is measured.
-  pool <- rnorm(4000)
-  short <- function(n) c(list(sample(rep(pool, 5))), replicate(12, sample(pool, n, replace = TRUE), simplify = FALSE))
-  expect_gt(waited(short(8193L)), 0)
-  expect_identical(waited(short(8192L)), 0)
-
-  # Without a slot to share, all are measured.
-  Sys.setenv(RWS_SHARED_DICTIONARIES = 0)
-  expect_identical(waited(x), 0)
-})
-
-test_that("a column that waits is still predicted from the two before it", {
-  scope_envvars(compression_switches)
-  set.seed(820)
-  n <- 100000L
+  n <- 200000L
   prices <- sample.int(60000L, 3000L)
   draw <- function() sample(prices, n, replace = TRUE)
-  net <- draw()
+  draws <- replicate(4, draw(), simplify = FALSE)
+  added <- function(x) length(rws_serialize(x)) - length(rws_serialize(x[-length(x)]))
+  expect_true(has_feature(rws_serialize(draws), "shared_dictionaries"))
+
+  # One more than the difference of the two before it, which balanced mode
+  # does not see in fewer than 8,192 rows.
   tax <- sample.int(5000L, n, replace = TRUE)
-  # one more than their difference, which would need no prediction
-  x <- list(net + tax - 1L, tax, net)
-  alone <- length(rws_serialize(x)) - length(rws_serialize(x[1:2]))
-  expect_lt(alone, 1000)
-
-  # the blocks of three columns have lost to the dictionary by then
-  x <- c(replicate(4, draw(), simplify = FALSE), x)
-  expect_identical(length(rws_serialize(x)) - length(rws_serialize(x[1:6])), alone)
+  net <- draw()
+  x <- c(draws, list(net + tax - 1L, tax, net))
+  expect_lt(added(x), 0.05 * added(draws))
   expect_identical(rws_unserialize(rws_serialize(x)), x)
-})
 
-test_that("a column takes a shared dictionary before any of its blocks is measured", {
-  scope_envvars(compression_switches)
-  set.seed(820)
-  columns <- 2500L
-  base <- c(1, 54)
-  # 52 random bits each, which nothing makes smaller
-  offsets <- floor(runif(columns) * 2^26) * 2^26 + floor(runif(columns) * 2^26)
-  # a few repeats for the dictionary to be tried
-  offsets[1:100] <- offsets[columns - 0:99]
-  pool <- as.vector(outer(base, offsets, `+`))
-
-  # The second matrix follows from the first and an offset for every column.
-  # Those offsets alone take more than an index into the dictionary, which
-  # by then has beaten the blocks of three vectors.
-  first <- matrix(sample(base, 4L * columns, TRUE), 4L)
-  second <- first + rep(offsets, each = 4L)
-  x <- c(replicate(4, sample(rep(pool, 3)), simplify = FALSE), list(first, second))
-  bytes <- rws_serialize(x)
-  expect_identical(numbered_rows(x) - numbered_rows(x[1:5]), as.numeric(length(second)))
-  expect_lt(length(bytes) - length(rws_serialize(x[1:5])), 6 * columns)
-  expect_identical(rws_unserialize(bytes), x)
+  # A copy of the last but for its first block, which says nothing of that.
+  copy <- replace(draws[[4L]], 1:65536, draw()[1:65536])
+  x <- c(draws, list(copy))
+  expect_lt(added(x), 0.5 * added(draws))
+  expect_identical(rws_unserialize(rws_serialize(x)), x)
 })

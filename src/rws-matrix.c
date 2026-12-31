@@ -287,14 +287,17 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
    times the bits of an index. */
 static bool sorting_gathers(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
-  int order[2048], spare[2048];
   size_t count = rows < 2048 ? rows : 2048;
+  int64_t gathered = 0;
+  int64_t enough = (int64_t) (8 * count * index_bits(rows) / (8 * width));
+  if (enough > (int64_t) (count * (n / rows)))
+    return false;
+
+  int order[2048], spare[2048];
   for (size_t i = 0; i < count; i++)
     order[i] = (int) (i * rows / count);
   merge_rows(data, n, rows, width, order, count, spare);
 
-  int64_t gathered = 0;
-  int64_t enough = (int64_t) (8 * count * index_bits(rows) / (8 * width));
   for (size_t j = 0; j < n && gathered < enough; j += rows) {
     const uint8_t* column = data + j * width;
     int64_t more = 0;
@@ -605,18 +608,19 @@ static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t 
   uint8_t* copy = realloc(d->values, bytes);
   if (!copy)
     rws_no_memory("rws: cannot allocate column dictionary");
-  *d = (rws_column_dictionary) { .values = copy, .count = count, .width = width };
+  *d = (rws_column_dictionary) { copy, count, width };
   memcpy(copy, values, bytes);
   h->next_dictionary = (h->next_dictionary + 1) % RWS_DICTIONARY_SLOTS;
 }
 
-/* The dictionary containing the most of 32 evenly spaced values, if that
-   is at least 'least' of them, or -1. Dictionaries are sorted by key(),
-   including the sign of zero and every bit of a NaN. */
-static int find_dictionary(const rws_histories* h, const uint8_t* values, size_t count, unsigned width, unsigned least)
+/* Try one dictionary, the one containing the most of 32 evenly spaced
+   distinct values. A few matches such as zero and NA alone rarely pay
+   for a wider index. Both dictionaries are sorted by key(), including
+   the sign of zero and every bit of a NaN. */
+static int find_dictionary(const rws_histories* h, const uint8_t* values, size_t count, unsigned width)
 {
   int best = -1;
-  unsigned most = least - 1;
+  unsigned most = 2;
   for (int slot = 0; slot < RWS_DICTIONARY_SLOTS; slot++) {
     const rws_column_dictionary* d = &h->dictionaries[slot];
     if (d->width != width)
@@ -778,34 +782,6 @@ static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
   return 4 * 8 * (uint64_t) size < (uint64_t) n * bits;
 }
 
-/* The fewest rows that every prediction from an earlier vector is tried
-   on in balanced mode: see SAMPLE_ROWS in rws-predict.c. */
-#define EXPECTED_ROWS 8192
-
-/* What the blocks of a column are likely to take, or 0 if they have to be
-   measured. Where columns share a dictionary, the blocks that keep losing
-   to it are only measured now and then, as with any other trial that keeps
-   losing. The other columns are expected to take what the last measured
-   one did for a row, or what their own first rows do if that is less: an
-   earlier vector can predict them. '*slot' is that of the dictionary. */
-static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, unsigned width, int* slot)
-{
-  /* the first rows would be all of a shorter column */
-  if (!w->policy.try_shared_dictionaries || rows <= EXPECTED_ROWS)
-    return 0;
-  *slot = find_dictionary(&w->histories, data, rows, width, 24);
-  if (*slot < 0)
-    return 0;
-  rws_column_dictionary* d = &w->histories.dictionaries[*slot];
-  if (rws_literal_due(w, &d->blocks))
-    return 0;
-
-  rws_prediction state = w->prediction;
-  uint64_t first = (uint64_t) rws_block_cost(w, &state, data, 0, EXPECTED_ROWS * width, width) * rows / EXPECTED_ROWS;
-  uint64_t last = (uint64_t) d->literal * rows / d->rows;
-  return (size_t) (first < last ? first : last);
-}
-
 /* Measure the ordinary blocks up to 'limit', from where 'm' has come to
    unless that is NULL. */
 static size_t literal_cost(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width, size_t limit)
@@ -866,14 +842,11 @@ bool rws_plan_matrix(
      vector predicts. A single column after a losing matrix trial can have
      its literal measured already. */
   size_t literal = measured ? measured : SIZE_MAX;
-  size_t expected = 0;
-  int loses_to = -1;
   rws_measure blocks, *steps = NULL;
   if (sample && !measured && columns == 1 && rival == SIZE_MAX) {
     steps = &blocks;
     rws_start_measure(w, steps, data, n * width, width);
-    expected = expected_literal(w, data, rows, width, &loses_to);
-    if (!expected && !rws_measure_blocks(w, steps, steps->size) &&
+    if (!rws_measure_blocks(w, steps, steps->size) &&
         blocks_suffice(steps->size, steps->offset / width, bits, lost))
       rws_measure_blocks(w, steps, SIZE_MAX);
     if (steps->offset >= steps->n)
@@ -898,7 +871,7 @@ bool rws_plan_matrix(
   /* The last is a dictionary of over three quarters of the rows: it is
      the literal with an index added, takes as long to measure, and
      seldom wins. */
-  if (sample && literal == SIZE_MAX && !expected && distinct > rows - rows / 4) {
+  if (sample && literal == SIZE_MAX && distinct > rows - rows / 4) {
     literal = *cost = literal_cost(w, steps, data, n, width, SIZE_MAX);
     if (literal * 4 < n)
       return false;
@@ -914,9 +887,8 @@ bool rws_plan_matrix(
   bool shares = false;
   if (columns == 1) {
     rws_gather(column, data, (const uint32_t*) order, distinct, width);
-    /* a few matches such as zero and NA alone rarely pay for a wider index */
     if (w->policy.try_shared_dictionaries)
-      slot = find_dictionary(&w->histories, column, distinct, width, 3);
+      slot = find_dictionary(&w->histories, column, distinct, width);
   }
   if (slot >= 0) {
     /* A dictionary of its own has nothing to win with next to one that is
@@ -966,10 +938,6 @@ bool rws_plan_matrix(
   }
   w->prediction = saved;
 
-  /* the blocks are known to lose to that dictionary and to no other */
-  if (slot != loses_to)
-    expected = 0;
-
   /* Allow for all four varints in the surrounding metadata. Masks can
      reuse the literal's cost only if it was measured in full. A rival is
      smaller than the literal, which then need not be measured. */
@@ -977,7 +945,7 @@ bool rws_plan_matrix(
   bool wins = limit < rival;
   if (rival != SIZE_MAX)
     literal = rival;
-  if (literal == SIZE_MAX && 16 * (uint64_t) limit >= 15 * (uint64_t) expected) {
+  if (literal == SIZE_MAX) {
     /* far enough to tell two bits per element, whatever the dictionary
        came to */
     size_t bound = sample && limit < n / 4 ? n / 4 : limit;
@@ -997,8 +965,6 @@ bool rws_plan_matrix(
   /* Respect the reader's expansion bound even for exceptionally
      repetitive matrices. */
   if (!wins || limit >= literal || n * width > size * (uint64_t) RWS_MAX_EXPANSION) {
-    if (slot >= 0 && rival == SIZE_MAX)
-      rws_literal_tried(&w->histories.dictionaries[slot].blocks, true);
     rws_forget_parts(w);
     return false;
   }
@@ -1009,14 +975,6 @@ bool rws_plan_matrix(
   plan->size = limit;
   plan->slot = slot;
   plan->added = added;
-  plan->literal = 0;
-  /* What a prediction adds can take more than the dictionary before any
-     block is measured, and says nothing of the blocks. */
-  if (literal != SIZE_MAX && rival == SIZE_MAX && (!steps || steps->offset > 0)) {
-    /* the blocks past those that already took more would take as much */
-    bool partial = steps && steps->offset < steps->n;
-    plan->literal = partial ? (size_t) ((uint64_t) literal * steps->n / steps->offset) : literal;
-  }
   plan->column = column;
   plan->order = order;
   plan->index = slot >= 0 ? remapped : index;
@@ -1054,13 +1012,6 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
   if (plan->slot >= 0) {
     if (plan->added && !replayed)
       rws_matrix_blocks(w, plan->extra, plan->added * width, width);
-
-    if (plan->literal) {
-      rws_column_dictionary* d = &w->histories.dictionaries[plan->slot];
-      d->rows = rows;
-      d->literal = plan->literal;
-      rws_literal_tried(&d->blocks, 16 * (uint64_t) plan->size >= 15 * (uint64_t) plan->literal);
-    }
   } else {
     bool remembers = columns == 1 && w->policy.try_shared_dictionaries;
     for (size_t j = 0; j < n && (!replayed || remembers); j += rows) {
