@@ -165,6 +165,20 @@ test_that("a losing run trial leaves the winning bytes alone", {
   }
 })
 
+test_that("run values are not tried once the lengths alone lose", {
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0, RWS_CONTEXTS = 0)
+  set.seed(505)
+  id <- sample.int(1000000L, 200L)[sample.int(200L, 5000L, TRUE)]
+  lengths <- sample(5:20, 5000L, TRUE)
+  # The first column says where the runs of the second end, so that takes
+  # less than their lengths would.
+  frame <- data.frame(id = rep(id, lengths), third = rep(id %/% 3L, lengths))
+  trials <- function(x) unname(compact_trials(x)[c("rle_blocks", "rle_skipped")])
+  expect_identical(trials(frame), c(1, 1))
+  expect_identical(trials(frame$id), c(1, 0))
+  expect_identical(rws_unserialize(rws_serialize(frame, "compact")), frame)
+})
+
 test_that("contexts keep their sample budget but have to beat the run block", {
   scope_compression_test(on = c("RWS_RLE", "RWS_CONTEXTS"))
   set.seed(505)

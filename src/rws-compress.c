@@ -1745,6 +1745,7 @@ static inline size_t split_runs(
 /* 'budget' is what the block takes without runs, header included. */
 static size_t encode_runs(
   rws_writer* w,
+  rws_diagnostics* stats,
   const uint8_t* data,
   size_t n,
   unsigned width,
@@ -1763,8 +1764,11 @@ static size_t encode_runs(
     return 0;
 
   size_t used = encode_numeric(w, lengths, runs * 4, 4, false, dest, scratch);
-  if (used >= budget)
+  if (used >= budget) {
+    if (stats != NULL)
+      stats->values[RWS_STAT_rle_skipped]++;
     return 0;
+  }
   return used + encode_numeric(w, values, runs * width, width, width == 8, dest + used, scratch);
 }
 
@@ -2293,7 +2297,7 @@ static void try_sparse_filters(block_search* search, bool runs)
      enough to pay for compressing two more streams. */
   if (runs && search->best.filter != RWS_FILTER_COLUMNS4 && search->best.filter != RWS_FILTER_COLUMNS8) {
     trial_buffers buffers = spare_buffers(search);
-    size_t size = encode_runs(w, data, n, width, best_size(search), buffers.block, buffers.frame);
+    size_t size = encode_runs(w, search->stats, data, n, width, best_size(search), buffers.block, buffers.frame);
     unsigned filter = width == 4 ? RWS_FILTER_RLE4 : RWS_FILTER_RLE8;
     consider_filter(search, buffers.block, size, filter, NULL);
   }

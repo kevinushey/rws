@@ -346,7 +346,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dominant_bytes) \
   X(dominant_blocks) \
   X(rle_bytes) \
-  X(rle_blocks)
+  X(rle_blocks) \
+  X(rle_skipped)
 
 #define RWS_STAT_INDEX(name) RWS_STAT_##name,
 enum {

@@ -904,6 +904,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
     { "rle_blocks", stats.values[RWS_STAT_rle_blocks] },
+    { "rle_skipped", stats.values[RWS_STAT_rle_skipped] },
     { "fit_effects", stats.values[RWS_STAT_fit_effects] },
     { "fit_residuals", stats.values[RWS_STAT_fit_residuals] },
     { "fit_corrections", stats.values[RWS_STAT_fit_corrections] },
