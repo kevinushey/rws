@@ -38,10 +38,102 @@ test_that("a distant key can explain a column across many slow-changing columns"
   bytes <- check_column_order(x, 0.95)
 
   # The first block holds the list tag and marker, then n and the
-  # zero-based bounds. Move code and section together, stopping at uid.
+  # zero-based bounds. The last seven groups go first, which leaves the
+  # key within reach of six columns from code on.
   blocks <- written_blocks(bytes)
   expect_false(blocks$compressed[1L])
-  expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(29, 1, 26, 27)))
+  expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(29, 0, 19, 25)))
+})
+
+test_that("a distant key can have other columns between it and the run", {
+  x <- distant_key_table()
+  # mostly distinct, so none of them can be a key
+  for (j in 1:5)
+    x[[paste0("noise", j)]] <- sample.int(nrow(x))
+  x <- x[c("key", sprintf("noise%d", 1:5), sprintf("group%d", 1:25), "code", "section")]
+  bytes <- check_column_order(x, 0.95)
+
+  # the key and code are then 18 apart, as without the others
+  blocks <- written_blocks(bytes)
+  expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(33, 0, 19, 30)))
+})
+
+test_that("a key written before the table predicts a column moved next to it", {
+  # As a reference it does not enter the history of contexts again.
+  scope_envvars(compression_switches)
+  x <- distant_key_table()
+  input <- list(x$key, x)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  expect_true(same_object(out[[1L]], out[[2L]]$key))
+
+  Sys.setenv(RWS_COLUMN_ORDER = 0)
+  expect_lt(length(bytes), 0.8 * length(rws_serialize(input, "compact")))
+})
+
+test_that("mostly distinct columns do not move to a key written before the table", {
+  # Contexts cannot code them, and a later table can take its rows from them.
+  scope_envvars(compression_switches)
+  x <- distant_key_table()
+  for (j in 26:34)
+    x[[paste0("group", j)]] <- rep(sample.int(32L, nrow(x) / 128L, TRUE), each = 128L)
+  x$other <- sample.int(nrow(x))
+  x <- x[c("key", sprintf("group%d", 1:34), "code", "section", "uid", "other")]
+  some <- x[sort(sample.int(nrow(x), 8192L)), c("uid", "other")]
+  row.names(some) <- NULL
+  input <- list(x$key, x, some)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_identical(rws_unserialize(bytes), input)
+})
+
+test_that("a run's columns that depend on the distant key keep it", {
+  scope_envvars(compression_switches)
+  set.seed(44)
+  n <- 65536L
+  activity <- sample.int(60L, n, TRUE, prob = 1 / 1:60)
+  x <- data.frame(activity)
+  # mostly missing, so they change on few rows
+  for (j in 1:16)
+    x[[paste0("field", j)]] <- ifelse(activity == 12L + j, j, NA_integer_)
+  for (j in 1:14)
+    x[[paste0("group", j)]] <- rep(sample.int(32L, n / 128L, TRUE), each = 128L)
+  x$code <- sprintf("label-%d", ifelse(runif(n) < 0.95, activity %% 50L, activity %% 17L))
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_identical(rws_unserialize(bytes), x)
+
+  # with all of the run ahead of the key, the fields do without it
+  Sys.setenv(RWS_COLUMN_ORDER = 0)
+  run_first <- rws_serialize(x[c(2:31, 1L, 32L)], "compact")
+  expect_lt(length(bytes), length(run_first) - 500L)
+})
+
+test_that("a later table can take its rows from the columns around the run (#823)", {
+  scope_envvars(compression_switches)
+  x <- distant_key_table()
+  # with these, more number columns than a row map has sources
+  for (j in 26:34)
+    x[[paste0("group", j)]] <- rep(sample.int(32L, nrow(x) / 128L, TRUE), each = 128L)
+  x$section <- x$section + 10L * sample.int(100L, nrow(x), TRUE)
+  # the first columns too, as the run goes ahead of them
+  x$noise <- runif(nrow(x))
+  x <- x[c("noise", "key", sprintf("group%d", 1:34), "code", "section")]
+  some <- x[sort(sample.int(nrow(x), 32768L)), ]
+  row.names(some) <- NULL
+  tables <- list(x, some)
+
+  bytes <- rws_serialize(tables, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_identical(rws_unserialize(bytes), tables)
+  added <- length(bytes) - length(rws_serialize(x, "compact"))
+  Sys.setenv(RWS_COLUMN_ORDER = 0)
+  without <- length(rws_serialize(tables, "compact")) - length(rws_serialize(x, "compact"))
+  expect_lt(added, without / 4)
 })
 
 test_that("the list inside a wrapper keeps its order, having no attributes to mark it by", {

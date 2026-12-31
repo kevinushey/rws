@@ -58,9 +58,40 @@ or the effect on later columns, can still make the file larger.
 * A run of at least 24 columns that change little from row to row can
   push a useful key out of the history. Try the six columns before the
   run as keys for the first active column after it. Require a bit per
-  row in savings over coding it alone or given the previous row. Move
-  that column and up to five following columns ahead of the run,
+  row in savings over coding it alone or given the previous row. Then
+  write the end of the run first, and all other columns after it in
+  their order. The 13 to 18 columns that stay between the key and the
+  active columns let six of those have the key, and can still have it
+  themselves. If the key was written before, it is a reference and does
+  not enter the history again. Then the active column and up to five
+  after it go ahead of the run instead, next to where the key is,
   stopping before a column with over a quarter of its sample distinct.
+
+The second move used to put the active columns there every time. That
+made them older than the run's number columns, and a row map takes its
+rows from the 32 newest. In `hospital_events`, the one workspace with
+such a run, a smaller table then had no column left that paid for its
+map, which cost far more time than the search (#823). In millions of
+instructions on an Apple M4, the least of five:
+
+| `hospital_events`, compact | File, bytes | Save | Load |
+| --- | ---: | ---: | ---: |
+| No move | 228,274 | 3,793 | 732 |
+| Active columns before the run | 191,116 | 4,134 | 743 |
+| End of the run first | 164,936 | 3,738 | 724 |
+
+Columns at the end of the run lose the keys before it. That matters
+where they are not attributes of a case, but fields that only some
+events fill in. In synthetic logs of 131,072 events with such a run of
+30 columns, the file was as large as with the active columns first for
+30 attributes, 0.5% larger for 30 fields, and 1.4% larger for 20
+attributes and then 10 fields. No move at all took 14 to 16% more than
+either. Putting all of the run first cost 1.5% in the second case.
+
+The end of the run goes ahead of every column, not just of the key, so
+that the first columns are newer than it as well. With 12 columns of
+random doubles before the key, a table and half of its rows took 6.24 MB
+that way, and 7.86 MB with the end of the run right before the key.
 
 This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer
@@ -391,35 +422,41 @@ to beat what the others take beyond them:
    writer matches a block of text against up to 2 MiB of the text before
    it: the trial starts from a copy of what the writer has. A table whose
    strings an earlier vector has in the same order then keeps them.
-2. If chunks are not tried, the column is coded. If they are, and the
-   coded indices also beat the indices as blocks, as a dictionary of all
-   the labels would have them, by the margin, the column is coded too.
-3. If not, the trial that `write_chunks()` makes of the column's first
-   region is made. If it finds that a dictionary does not save there,
-   no chunks would be written, and the column is coded. If it does, what
-   the region then takes, for each row of the column, stands for chunks:
-   the coded indices have to beat what that takes beyond the labels, by
-   the margin.
+2. If chunks are not tried, the column is coded. If they are, the trial
+   that `write_chunks()` makes of the column's first region is made. If it
+   finds that a dictionary does not save there, no chunks would be
+   written, and the column is coded. If it does, what the region then
+   takes, for each row of the column, stands for chunks: the coded indices
+   have to beat what that takes beyond the labels, by the margin. The trial
+   starts with the indices, and ends there if the coded ones beat those
+   alone.
 
 Each step decides a column that the others would get wrong:
 
-- Without step 2 or 3, beating only the strings, `playerID` of the
+- Without step 2, beating only the strings, `playerID` of the
   Lahman batting table, whose rows run by player, was coded: 122,463
   bytes in the table, where chunks wrote it in 88,857, and the baseball
   workspace came out 0.7% larger.
-- Without step 3, `h_geocode` of the commutes table was left as it was:
+- With the coded indices having to beat the same indices as blocks in
+  place of step 2, `h_geocode` of the commutes table was left as it was:
   its indices came to 633,550 bytes as blocks and 603,721 coded, but
   chunks lose on it to the strings, which wrote 758,340 bytes. Coded,
   the table came to 1,090,424 bytes instead of 1,143,502.
-- With step 3 asking only whether chunks save, `w_geocode` went to
+- With step 2 asking only whether chunks save, `w_geocode` went to
   chunks too, and the commutes table came to 1,090,424 bytes instead of
   1,060,606. So did a table whose key numbers 17,220 labels as their
   first uses, at 216,171 bytes, twice what it takes coded: its indices
   take next to nothing as blocks, and chunks saved 0.7% over the
   strings.
-- Without step 2, `ENCOUNTER` of the health records' `observations` went
-  to chunks, which the trial of chunks puts ahead by its own bytes, and
-  the table came to 824,324 bytes instead of 783,416.
+
+There was one more step until
+[#827](https://github.com/kevinushey/rws/issues/827): a column whose coded
+indices beat the indices of one dictionary as blocks was coded without a
+trial of chunks. `ENCOUNTER` of the health records' `observations` needed it,
+since the trial of a whole region put chunks ahead by its own bytes, and the
+table came to 824,324 bytes instead of 783,416. The trial of part of a region
+does not. Measuring the blocks of that column and another took 2.5% of the
+time that saving the workspace does.
 
 ## Steps and differences
 
@@ -962,11 +999,11 @@ save, and from 179 to 125 ms to load.
   its runs of 2,048 rows:
   without chunks, 8,192 labels in the same order 16 times over are
   written as strings, at 53,320 bytes, where coded they took 36,993.
-- **Chunks as their trial sees them.** The trial of chunks put chunks
-  ahead of the coded indices of `ENCOUNTER`, but the columns of
+- **Chunks as their trial sees them.** The trial of a whole region put
+  chunks ahead of the coded indices of `ENCOUNTER`, but the columns of
   `observations` up to it came to 505,785 bytes coded and 544,779 in
-  chunks. Step 2 codes it; a column that step 2 does not decide can be
-  misjudged the same way.
+  chunks. The trial of part of a region gets that column right, and can
+  misjudge another the same way.
 - **String planes.** Strings written one by one can have their block
   transposed when most of its bytes are strings of one width, which the
   trial does not try and labels never get. That can only favor the

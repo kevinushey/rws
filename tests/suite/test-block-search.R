@@ -262,6 +262,99 @@ test_that("a palette replaces packing only when the complete block is smaller", 
   check(1048576L, 3080, "palette")
 })
 
+test_that("a palette is written for any number of values that leaves the block smaller", {
+  scope_compression_test()
+  set.seed(829)
+
+  written <- function(x, palette) {
+    Sys.setenv(RWS_PALETTE = palette)
+    bytes <- rws_serialize(x)
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+    blocks <- written_blocks(bytes)
+    blocks[blocks$size == length(x) * if (is.double(x)) 8 else 4, ]
+  }
+  varint_size <- function(x) 1 + (x >= 2^7) + (x >= 2^14)
+
+  # returns whether the palette won
+  check <- function(values, rows) {
+    count <- length(values)
+    x <- sample(c(values, sample(values, rows - count, TRUE)))
+    width <- if (is.double(x)) 8 else 4
+    ordinary <- written(x, 0)
+    found <- written(x, 1)
+
+    # a count of two bytes, the values and the indices, after a header with
+    # the size of the block, the method and the size of the palette
+    size <- 2 + width * count + ceiling(rows * ceiling(log2(count)) / 8)
+    size <- varint_size(width * rows) + 1 + varint_size(size) + size
+    fits <- count <= 2048 && size < ordinary$written
+    if (fits) {
+      expect_identical(found$filter, "palette")
+      expect_identical(found$written, size)
+    } else {
+      expect_identical(found, ordinary)
+    }
+    fits
+  }
+
+  # around the powers of two, where an index takes a bit more
+  for (count in c(2L, 3L, 255:257, 511:513, 1023:1025, 2047:2049)) {
+    check(runif(count), 8192L)
+    check(sample.int(2^30, count), 8192L)
+  }
+
+  # around the count from where on the palette is the larger
+  won <- vapply(395:445, function(count) check(runif(count), 2048L), TRUE)
+  expect_true(any(won) && !all(won))
+  won <- vapply(1205:1225, function(count) check(sample.int(2^30, count), 2048L), TRUE)
+  expect_true(any(won) && !all(won))
+})
+
+test_that("a palette that cannot beat the winner so far is not looked for", {
+  scope_compression_test(RWS_PALETTE = 1)
+  set.seed(830)
+  skipped <- function(x) .Call(rws:::r_rws_diagnostics, x)[["palette_skipped"]]
+
+  # Packing takes a bit for each value. So would a palette, and there is
+  # room for those bits but not for the two values as well.
+  x <- sample(0:1, 65536L, TRUE)
+  expect_identical(written_blocks(rws_serialize(x))$filter[2], "pack")
+  expect_identical(skipped(x), 1)
+
+  # The first of two vectors is a palette. The second is one more, and is
+  # predicted from it in next to no bytes before a palette is tried.
+  first <- sample.int(2^30, 1000L)[sample.int(1000L, 65536L, TRUE)]
+  x <- list(first, first + 1L)
+  expect_identical(skipped(x), 0)
+  Sys.setenv(RWS_LINEAR = 1)
+  expect_identical(skipped(x), 1)
+  bytes <- rws_serialize(x)
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$filter[blocks$size == 4 * 65536], c("palette", "column"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a block is given up at the first value that makes a palette too large", {
+  scope_compression_test(RWS_PALETTE = 1)
+  set.seed(831)
+  read <- function(x) .Call(rws:::r_rws_diagnostics, x)[["palette_rows"]]
+
+  # 2,048 doubles of which the first ones are all different. An index takes
+  # nine bits for 300 and for 450 of them, and only 300 leave the block
+  # smaller. The 450 are not all read, let alone the rows after them.
+  draw <- function(count) {
+    values <- runif(count)
+    c(values, sample(values, 2048L - count, TRUE))
+  }
+  expect_identical(read(draw(300L)), 2048)
+  rows <- read(draw(450L))
+  expect_gt(rows, 300)
+  expect_lt(rows, 450)
+
+  # with room for the most entries that a palette can have
+  expect_identical(read(runif(8192L)), 2049)
+})
+
 test_that("a palette of doubles that a fixed hash puts in one slot takes as long as another", {
   scope_envvars(compression_switches)
   set.seed(555)

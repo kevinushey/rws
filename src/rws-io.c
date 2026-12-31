@@ -1228,9 +1228,9 @@ void rws_writer_close(rws_writer* w)
     free(w->coded_values[i].bytes);
     free(w->coded_values[i].spans);
   }
-  free(w->wide.bytes);
-  free(w->wide.row.bytes);
-  free(w->wide.row.spans);
+  free(w->parts.bytes);
+  free(w->parts.part.bytes);
+  free(w->parts.part.spans);
   free(w->records);
   free(w->repeats);
   free(w->scratch);

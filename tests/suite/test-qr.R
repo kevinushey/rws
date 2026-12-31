@@ -45,6 +45,12 @@ off_above <- function(m) {
   m
 }
 
+# How many steps the search for the scalars of the matrices in 'x' takes.
+qr_steps <- function(x, mode = "balanced") {
+  counts <- if (mode == "compact") compact_trials(x) else .Call(rws:::r_rws_diagnostics, x)
+  counts[["qr_steps"]]
+}
+
 test_that("balanced and compact replay a QR matrix from its model matrix", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -157,6 +163,51 @@ test_that("scalars found on a sample of the rows serve every row", {
   }
 })
 
+test_that("the rows of a level that few rows have are sampled", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # One row has a level, and rows spread evenly over the matrix leave it
+  # out. Among those its indicator is zero, no scalar can be found for
+  # it, and the columns after it are lost.
+  n <- 45005L
+  keys <- fixture_keys(n)
+  m <- off_above(fixture_householder(cbind(1, keys %% 7L, seq_len(n) == 6L, (keys %% 1000L) / 100)))
+  bytes <- rws_serialize(m, "balanced")
+  expect_true(all_replayed(bytes, n, 4L))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+
+  # Every row can be sampled here, but one with two scales that both give
+  # it is not, and that is so for some of these.
+  n <- 1100L
+  keys <- fixture_keys(n)
+  roots <- fixture_sqrt((keys %% 89L + 1) / 4)
+  for (row in 21:26) {
+    x <- cbind(1, keys %% 7L, seq_len(n) == row, (keys %% 1000L) / 100, keys %% 2L)
+    m <- fixture_householder(x * roots)
+    bytes <- rws_serialize(m, "balanced")
+    expect_true(all_replayed(bytes, n, 5L))
+    expect_true(same_bits(rws_unserialize(bytes), m))
+  }
+})
+
+test_that("a column that a few rows do not settle gets another go on others", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # A fit that starts with the indicators of a factor, with four weights.
+  # One go leaves too many rows of a column wrong.
+  n <- 8000L
+  keys <- fixture_keys(n)
+  indicators <- vapply(1:8, function(level) (keys %% 9L == level) + 0, numeric(n))
+  x <- cbind(1, indicators, keys %% 61L, (keys %% 1000L) / 100)
+  m <- fixture_householder(x * fixture_sqrt((keys %% 13L %% 4L + 2) / 4))
+  bytes <- rws_serialize(m, "balanced")
+  expect_true(all_replayed(bytes, n, 11L))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+
+  # as many goes on five times the rows took twice these steps
+  expect_lt(qr_steps(m), 10 * n * 11^2)
+})
+
 test_that("the scalars of a fit that starts with the indicators of a factor are computed", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -255,7 +306,8 @@ test_that("pinned scalars answer for the rows below the diagonal too", {
 
   # The same with the ones of the first column on rows that the sample
   # leaves out: it takes every other row of the 60,000 below the first
-  # two. The wrong scalar gets every sampled row right.
+  # two, and the first of the ones as the heaviest row of the column. The
+  # wrong scalar gets every other sampled row right.
   n <- 60002L
   ones <- 2L * seq_len(16384L) + 2L
   first <- numeric(n)
@@ -285,13 +337,15 @@ test_that("pinned scalars answer for the rows below the diagonal too", {
   second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
   concentrated <- fixture_householder(cbind(first, second))
 
-  # 4,096 ones on rows that the sample leaves out. The wrong scalar
-  # leaves few enough rows wrong for corrections, and least squares none.
+  # 4,096 ones on rows that the sample leaves out, but for the first, which
+  # it has as the heaviest of the column, and the one that evens the sum.
+  # The wrong scalar leaves few enough rows wrong for corrections, and
+  # least squares none.
   ones <- 2L * seq_len(4096L) + 2L
   first <- numeric(n)
   first[ones] <- 1
   second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
-  second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+  second[ones[2L]] <- second[ones[2L]] - (sum(second[ones]) + 16)
   few_unsampled <- fixture_householder(cbind(first, second))
 
   # The same with ones on 1,024 of the 8,192 rows of a matrix that the
@@ -612,12 +666,15 @@ test_that("a column written as it is still pins the scalars of the next", {
   # after 0.1, which snap() takes for 0.1: too many rows for corrections.
   # What its reflection keeps on the diagonal is right all the same, and
   # pins the scalar of the second column, which least squares cannot
-  # find: the first column is zero on every sampled row.
+  # find: of the sampled rows the first column is zero on all but one, its
+  # heaviest, and there the second is not what the scalar leaves.
   n <- 60002L
   first <- numeric(n)
   first[2L * seq_len(16384L) + 2L] <- 0.1 + 2^-56
   second <- c(0, 0, fixture_keys(n - 2L) %% 101L - 50L)
   m <- fixture_householder(cbind(first, second))
+  heaviest <- which.max(abs(m[-(1:2), 1L])) + 2L
+  m[heaviest, 2L] <- m[heaviest, 2L] * (1 - 2^-30)
 
   bytes <- with_and_without_replay(m)
   expect_true(replayed_as(bytes$with, n, c(0, 1)))
@@ -681,30 +738,37 @@ test_that("a weighted fit is replayed after the square roots of its weights", {
   expect_true(same_bits(rws_unserialize(bytes), list(roots, m)))
 })
 
-# How many steps the search for the scalars of the matrices in 'x' takes.
-qr_steps <- function(x, mode = "balanced") {
-  counts <- if (mode == "compact") compact_trials(x) else .Call(rws:::r_rws_diagnostics, x)
-  counts[["qr_steps"]]
-}
-
 test_that("the search for the scalars of a matrix is bounded by its size", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # a column of a wide weighted fit is worth more steps than there are
+  rows <- 1280L
+  columns <- 96L
+  set.seed(819)
+  x <- cbind(1, matrix(sample.int(1000L, rows * (columns - 1L), TRUE) / 10, rows))
+  wide <- qr(x * sqrt(sample.int(7L, rows, TRUE) / 4))$qr
+  steps <- qr_steps(wide)
+  expect_gt(steps, 32 * rows * columns^2)
+  expect_lte(steps, 64 * rows * columns^2)
+})
+
+test_that("the search for the scalars of a matrix is bounded by what they can save", {
   skip_if_not(replays_qr())
   # a dictionary of the few different rows below would end it (#676)
   scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   # The first column replays, and every other one comes to negative
-  # zeros where the matrix has positive ones, which no scalar mends.
-  # Unbounded, the search takes hundreds of times the steps that
-  # factoring the matrix did.
+  # zeros where the matrix has positive ones, which no scalar mends. As
+  # they are, the zeros take next to nothing. Bounded by the size of the
+  # matrix alone, the search took 64 times what is allowed here (#819).
   rows <- 1280L
   columns <- 96L
   m <- matrix(0, rows, columns)
   diag(m) <- c(-1, rep(1, columns - 1L))
   m <- off_above(m)
+  bytes <- with_and_without_replay(m, "balanced")
   steps <- qr_steps(m)
   expect_gt(steps, 0)
-  expect_lte(steps, 64 * rows * columns^2)
-
-  bytes <- with_and_without_replay(m)
+  expect_lt(steps, rows * columns^2)
   expect_true(same_bits(rws_unserialize(bytes$with), m))
 
   # The matrix is mostly zeros, which its blocks take next to nothing for,
@@ -712,6 +776,25 @@ test_that("the search for the scalars of a matrix is bounded by its size", {
   scope_envvars("RWS_MATRIX_ROWS")
   expect_identical(qr_steps(m), 0)
   expect_identical(qr_steps(m, "compact"), 0)
+})
+
+test_that("a few rows that a replay gets wrong are not worth a long search", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # Least squares leaves a few rows of some columns wrong, which cost 10
+  # bytes each as corrections. Moving the scalars mends them, but takes more
+  # steps than that is worth. How many are taken here depends on how the
+  # machine rounds: 16 thousand on an M4 with R's own BLAS, and 208 thousand
+  # on arm64 Linux with OpenBLAS. Without the bound for each byte that they
+  # can save, and on five times the rows, they were 578 and 1,129 thousand.
+  n <- 2200L
+  set.seed(7)
+  x <- cbind(1, matrix(sample.int(100L, 11L * n, TRUE), n))
+  m <- fixture_householder(x * fixture_sqrt((fixture_keys(n) %% 7L + 1) / 4))
+  bytes <- rws_serialize(m, "balanced")
+  expect_true(all_replayed(bytes, n, 12L))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+  expect_lt(qr_steps(m), 3e5)
 })
 
 test_that("scalars are searched for only as far as a replay can beat a dictionary of the rows", {
@@ -729,13 +812,15 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
   scaled <- glm(as.formula("late ~ group", globalenv()), binomial, d)
   fits <- list(
     known = lm(y ~ group, d)$qr$qr,
-    # with a scale for each row few columns replay, and the others take
-    # more than the dictionary after a few of them
+    # with a scale for each row a few columns do not replay, and with what
+    # they take a replay comes to a little more than the dictionary
     found = scaled$qr$qr,
     # a few more, for the vectors that only a replay would give
     fit = scaled
   )
-  most <- c(known = 0, found = 0.05, fit = 0.05)
+  # of the 64 steps for each element and column, which are what a matrix
+  # that no dictionary holds in less may take
+  most <- c(known = 0, found = 0.1, fit = 0.2)
   for (name in names(fits)) {
     m <- fits[[name]]
     for (mode in c("balanced", "compact")) {
@@ -743,15 +828,42 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
       expect_true(has_feature(bytes$with, "matrix_rows"))
       expect_identical(bytes$with, bytes$without)
 
-      # the dictionary is what ends the search
+      # what a replay can save on the dictionary is what bounds the search
       steps <- qr_steps(m, mode)
+      expect_lte(steps, most[[name]] * 64 * n * 100^2)
       scope_envvars(RWS_MATRIX_ROWS = 0)
       whole <- qr_steps(m, mode)
+      # with the scales known there is no search at all, and otherwise one
+      # that what it can save may have ended before the dictionary does
       expect_gt(whole, 0)
-      expect_lte(steps, most[[name]] * whole)
+      expect_lte(steps, whole)
       scope_envvars("RWS_MATRIX_ROWS")
     }
   }
+})
+
+test_that("columns that take less as they are than their scalars leave a replay its chance", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # Rows of 60 patterns, and as many columns again of zeros below the first
+  # rows. The scalars of those would bring a replay over the dictionary.
+  set.seed(819)
+  n <- 1300L
+  k <- 30L
+  p <- 2L * k
+  x <- cbind(1, matrix(sample(0:1, 2L * p * (k - 1L), TRUE), 2L * p))
+  x <- x[c(seq_len(p), p + sample.int(p, n - p, TRUE)), ]
+  zeros <- matrix(0, n, k)
+  zeros[seq_len(p), ] <- runif(p * k)
+  zeros[row(zeros) > col(zeros) + k] <- 0
+  zeros[row(zeros) == col(zeros) + k] <- -1
+  m <- cbind(fixture_householder(x), zeros)
+
+  bytes <- with_and_without_replay(m, "balanced")
+  expect_true(has_feature(bytes$without, "matrix_rows"))
+  expect_true(has_replay(bytes$with))
+  expect_lt(length(bytes$with), 0.8 * length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), m))
 })
 
 test_that("a way of rounding that is given up counts nothing against a replay", {
