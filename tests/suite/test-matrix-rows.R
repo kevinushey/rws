@@ -591,11 +591,17 @@ test_that("balanced mode numbers neither the rows nor the values of a matrix tha
   scope_envvars(compression_switches)
   n <- 6000L
   keys <- fixture_keys(n)
-  # Two numbers and then a factor, which the replay looks up in the model
+  # Two numbers and then groups, which the replay looks up in the model
   # frame: the indicator columns are left with values that differ by row,
-  # and that few rows share.
-  frame <- data.frame(a = keys %% 97L, b = (keys %/% 11L) %% 61L, group = factor(keys %/% 7L %% 21L))
-  indicators <- vapply(levels(frame$group)[-1L], function(g) (frame$group == g) + 0, numeric(n))
+  # and that few rows share. The groups are strings, as R before 4.0 puts a
+  # wrapper around such a factor, which then is not looked up in.
+  frame <- data.frame(
+    a = keys %% 97L,
+    b = (keys %/% 11L) %% 61L,
+    group = sprintf("%02d", keys %/% 7L %% 21L),
+    stringsAsFactors = FALSE
+  )
+  indicators <- vapply(sort(unique(frame$group))[-1L], function(g) (frame$group == g) + 0, numeric(n))
   x <- unname(cbind(1, frame$a, frame$b, indicators))
   p <- ncol(x)
   qr <- structure(c(fixture_householder(x, aux = TRUE), list(pivot = seq_len(p), rank = p)), class = "qr")
