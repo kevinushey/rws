@@ -55,13 +55,9 @@ test_that("compact mode codes the columns of a table from the columns before the
   }
 })
 
-test_that("only columns of a table of enough rows are coded", {
+test_that("only columns of enough rows are coded", {
   scope_envvars(compression_switches)
   x <- fixture_contexts()
-
-  # the same vectors outside a table
-  expect_identical(coded_columns(as.list(x)), 0)
-  expect_false(has_contexts(rws_serialize(as.list(x), "compact")))
 
   # fewer rows than a key has, and one row
   for (rows in c(1023L, 1L)) {
@@ -209,12 +205,13 @@ test_that("the columns of a table that R wrapped are coded, whatever its attribu
     expect_true(same_bits(out, view))
   }
 
-  # A list in the wrapper's attributes is not its data. Without names it
-  # has no attributes either, and more rows make its columns new payloads.
+  # A list in the wrapper's attributes is not its data, but a list of its
+  # own. Without names it has no attributes either, and more rows make its
+  # columns new payloads.
   other <- unname(as.list(fixture_contexts(4096L)))
   expect_null(attributes(other))
   attr(renamed, "scope") <- list(new.env(parent = emptyenv()), other)
-  expect_identical(coded_columns(renamed), coded)
+  expect_identical(coded_columns(renamed), coded + coded_columns(other))
 })
 
 test_that("a coded column is a key for the columns after it, and a mask for the vectors after it", {
@@ -235,11 +232,103 @@ test_that("a coded column is a key for the columns after it, and a mask for the 
   visit <- k %% 9L
   flag <- replace(ifelse(k %% 13L == 0L, visit < 3L, visit >= 5L), missing, NA)
   masked <- list(data.frame(visit, flag), replace(k %% 1000L, missing, NA))
-  expect_identical(coded_columns(masked), 1)
+  expect_identical(coded_columns(masked[1L]), 1)
   bytes <- rws_serialize(masked, "compact")
   expect_true(has_contexts(bytes))
   expect_true(has_feature(bytes, "missing_masks"))
   expect_true(same_bits(rws_unserialize(bytes), masked))
+})
+
+test_that("the elements of a list and the variables of an environment are coded", {
+  scope_envvars(compression_switches)
+  x <- fixture_contexts()
+  coded <- coded_columns(x)
+  expect_gt(coded, 0)
+
+  loose <- as.list(x)
+  expect_identical(coded_columns(loose), coded)
+  bytes <- with_and_without_contexts(loose)
+  expect_true(has_contexts(bytes$with))
+  expect_lt(length(bytes$with), 0.8 * length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), loose))
+
+  # An environment gives its variables in an order of its own, which can
+  # leave a variable to be coded without the one it follows from.
+  env <- list2env(loose, envir = new.env(parent = emptyenv()))
+  bytes <- with_and_without_contexts(env)
+  expect_true(has_contexts(bytes$with))
+  expect_lt(length(bytes$with), length(bytes$without))
+  expect_true(same_bits(as.list(rws_unserialize(bytes$with))[names(loose)], loose))
+
+  # as in a saved workspace
+  path <- tempfile(fileext = ".rws")
+  on.exit(unlink(path), add = TRUE)
+  rws_save(path, envir = env, compress = "compact")
+  expect_true(has_contexts(readBin(path, "raw", file.size(path))))
+  back <- new.env()
+  rws_load(path, envir = back)
+  expect_true(same_bits(mget(names(loose), envir = back), loose))
+})
+
+test_that("trials of vectors outside a table are passed over once they keep losing", {
+  # The diagnostics write in balanced mode, which has to be asked.
+  scope_compression_test(RWS_CONTEXTS = "1")
+  set.seed(842)
+  n <- 4096L
+  noise <- function(n) sample.int(50L, n, TRUE)
+  key <- sample.int(40L, n, TRUE)
+  follows <- function(i) replace(key * i, sample.int(n, 40L), 0L)
+  trials <- function(x) {
+    expect_true(identical(rws_unserialize(rws_serialize(x, "compact")), x))
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    unname(stats[c("context_lost", "context_waited", "contexts")])
+  }
+
+  # Three losses, and then 1, 2 and 4 vectors passed over between tries.
+  unrelated <- lapply(1:13, function(i) noise(n))
+  expect_identical(trials(unrelated[1:3]), c(3, 0, 0))
+  expect_identical(trials(unrelated[1:4]), c(3, 1, 0))
+  expect_identical(trials(unrelated), c(6, 7, 0))
+
+  # A win starts the count over. The key is the first to lose.
+  won <- c(list(key), unrelated[1L], list(follows(2L)), unrelated[2:3], list(follows(3L)), unrelated[4:6])
+  expect_identical(trials(won), c(7, 0, 2))
+
+  # Vectors of another length count by themselves, also in between.
+  other <- lapply(1:3, function(i) noise(n + 1L))
+  expect_identical(trials(c(rbind(unrelated[1:3], other))), c(6, 0, 0))
+
+  # A vector whose blocks leave nothing to save does not count, nor does one
+  # of as many values as rows. The third loss has the next one passed over.
+  cheap <- list(rep(1:2, each = n / 2), runif(n))
+  expect_identical(trials(c(unrelated[1:2], cheap)), c(2, 0, 0))
+  others <- list(rep(3:4, each = n / 2), runif(n))
+  expect_identical(trials(c(unrelated[1:2], cheap, unrelated[3L], others)), c(3, 1, 0))
+
+  # Every column of a data frame is tried, and none counts.
+  frame <- as.data.frame(unrelated, col.names = sprintf("x%02d", 1:13))
+  expect_identical(trials(frame), c(0, 0, 0))
+  expect_identical(trials(list(frame, noise(n)))[1:2], c(1, 0))
+})
+
+test_that("a column that no contexts were chosen for is coded only if it can win", {
+  scope_compression_test(RWS_CONTEXTS = "1")
+  set.seed(842)
+  n <- 200000L
+  group <- sample.int(50L, n, TRUE)
+
+  # What numbers take with no context follows from how often each comes up.
+  # The group is ruled out, and so is the column unless it has a context.
+  ruled_out <- function(x) .Call(rws:::r_rws_diagnostics, data.frame(group, x))[["context_ruled_out"]]
+  expect_identical(ruled_out(sample.int(50L, n, TRUE)), 2)
+  expect_identical(ruled_out(7L * group), 1)
+
+  # A column that saves enough with none is still coded.
+  drawn <- data.frame(group, value = runif(3000L)[sample.int(3000L, n, TRUE)])
+  bytes <- with_and_without_contexts(drawn)
+  expect_true(has_contexts(bytes$with))
+  expect_lt(length(bytes$with), 0.9 * length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), drawn))
 })
 
 test_that("indices that prediction leaves nothing of are not coded", {
@@ -704,10 +793,10 @@ test_that("a column of more labels than a local dictionary holds is coded from t
   bytes <- with_and_without_contexts(fewer)
   expect_identical(bytes$with, bytes$without)
 
-  # Nor are the same vectors outside a data frame.
+  # The same vectors are coded outside a data frame.
   bytes <- with_and_without_contexts(as.list(x))
-  expect_false(has_large_contexts(bytes$with))
-  expect_identical(bytes$with, bytes$without)
+  expect_true(has_large_contexts(bytes$with))
+  expect_lt(length(bytes$with), 0.7 * length(bytes$without))
   out <- rws_unserialize(bytes$with)
   expect_true(same_bits(out, as.list(x)))
   expect_identical(Encoding(out$id), Encoding(x$id))
@@ -786,14 +875,15 @@ test_that("a column whose strings an earlier vector has in the same order keeps 
   scope_envvars(compression_switches, RWS_DIGITS = "0")
   scope_envvars(RWS_LARGE_DICTIONARIES = "0")
   # The strings match the earlier vector's in the writer's text prefix.
-  # Coded, the list took 12% more.
+  # Coded, the list took 12% more. That vector is an attribute, where it is
+  # not coded: an element of the list would be, and leave no text to match.
   ids <- 1L + fixture_keys(50000L) %% 5000L
   labels <- sprintf("label-%05d", ids)
   x <- data.frame(key = (ids - 1L) %/% 16L, label = labels, stringsAsFactors = FALSE)
   alone <- with_and_without_contexts(x)
   expect_true(has_large_contexts(alone$with))
 
-  y <- list(paste0(labels, ""), x)
+  y <- list(structure(1L, labels = paste0(labels, "")), x)
   bytes <- with_and_without_contexts(y)
   expect_false(has_large_contexts(bytes$with))
   expect_identical(bytes$with, bytes$without)
@@ -1273,48 +1363,51 @@ test_that("the keys of a dictionary's indices share one copy of them", {
     .Call(rws:::r_rws_diagnostics, x)[c("predict_key_rows", "column_key_rows", "lookup")]
   }
 
+  # The values would be coded from the labels as another element of the same
+  # list. In a list of their own they are not, and blocks are predicted.
+
   # without context keys each has to make its own
   scope_compression_test(RWS_PREDICT = "1", RWS_LINEAR = "1")
-  apart <- own(list(labels, values))
+  apart <- own(list(labels, list(values)))
   expect_identical(unname(apart[1:2]), as.double(c(n, n)))
   expect_gt(apart[["lookup"]], 0)
-  without <- alike(list(labels, values))
+  without <- alike(list(list(labels), list(values)))
 
   Sys.setenv(RWS_CONTEXTS = 1)
-  shared <- own(list(labels, values))
+  shared <- own(list(labels, list(values)))
   expect_identical(unname(shared[1:2]), c(0, 0))
   expect_identical(shared[["lookup"]], apart[["lookup"]])
   # which is no part of what is written
-  expect_identical(length(alike(list(labels, values))), length(without))
+  expect_identical(length(alike(list(list(labels), list(values)))), length(without))
 
   # A callback can change no copy, so none is made of it.
-  expect_identical(unname(own(list(labels, calls_back()))[1:2]), c(0, 0))
+  expect_identical(unname(own(list(labels, list(calls_back())))[1:2]), c(0, 0))
 
   # Logical vectors are context keys alone, of which there are 24 with the
   # values. Once they push the dictionary out of that history, its
   # prediction key makes the codes that it would have had, and the column
   # key keeps the copy.
   flags <- lapply(1:24, function(i) sample(c(TRUE, FALSE, NA), 1024L + i, TRUE))
-  expect_identical(unname(own(c(list(labels), flags[1:22], list(values)))[1:2]), c(0, 0))
-  pushed <- own(c(list(labels), flags, list(values)))
+  expect_identical(unname(own(c(list(labels), flags[1:22], list(list(values))))[1:2]), c(0, 0))
+  pushed <- own(c(list(labels), flags, list(list(values))))
   expect_identical(unname(pushed[1:2]), c(n, 0))
   expect_identical(pushed[["lookup"]], apart[["lookup"]])
 
   # Two dictionaries, of which only the older has left.
   other <- sample(state.name, n, TRUE)
-  expect_identical(unname(own(c(list(labels, other), flags[1:22], list(values)))[1:2]), c(n, 0))
+  expect_identical(unname(own(c(list(labels, other), flags[1:22], list(list(values))))[1:2]), c(n, 0))
 
   # A column key is the first 524,288 rows, and of a longer dictionary a
   # copy of its own.
   long <- rep_len(labels, 600000L)
-  expect_identical(unname(own(list(long, rep_len(values, 600000L)))[1:2]), c(0, 524288))
+  expect_identical(unname(own(list(long, list(rep_len(values, 600000L))))[1:2]), c(0, 524288))
 
   # The reader of a file with coded columns shares it as well. It holds the
   # vectors of the two numeric columns, each for a prediction key and a
   # context key, and none for either dictionary.
   code <- sample.int(200L, n, TRUE)
   sizes <- runif(200L)[code]
-  x <- list(data.frame(id = id, label = labels, stringsAsFactors = FALSE), sprintf("word%03d", code), sizes)
+  x <- list(data.frame(id = id, label = labels, stringsAsFactors = FALSE), sprintf("word%03d", code), list(sizes))
   bytes <- alike(x)
   expect_true(has_feature(bytes, "contexts"))
   expect_true(has_feature(bytes, "predict"))
@@ -1322,7 +1415,7 @@ test_that("the keys of a dictionary's indices share one copy of them", {
 
   # The sampled search of balanced mode passes over a short column.
   Sys.unsetenv("RWS_PREDICT")
-  expect_identical(unname(own(list(labels[1:1024], values[1:1024]))[1:2]), c(0, 0))
+  expect_identical(unname(own(list(labels[1:1024], list(values[1:1024])))[1:2]), c(0, 0))
 })
 
 test_that("a coded column is decoded in the vector that it is read into", {

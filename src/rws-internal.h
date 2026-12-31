@@ -311,6 +311,9 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(column_waited) \
   X(derived_lost) \
   X(derived_waited) \
+  X(context_lost) \
+  X(context_waited) \
+  X(context_ruled_out) \
   X(shuffle_stopped) \
   X(palette_skipped) \
   X(patch_width_skipped) \
@@ -1045,8 +1048,8 @@ typedef struct rws_sample_savings {
   size_t lattice;
 } rws_sample_savings;
 
-/* How one trial has gone on the blocks of a vector: see trial_due() in
-   rws-compress.c. */
+/* How one trial has gone on the blocks of a vector, or on the vectors of one
+   length: see rws_trial_due() in rws-compress.c. */
 typedef struct rws_backoff {
   unsigned lost; /* blocks in a row that the trial compressed and lost */
   unsigned wait; /* blocks to pass over before the next is tried */
@@ -1362,6 +1365,7 @@ typedef struct rws_writer {
   uint64_t cuts;        /* how often the buffer went out before it was full */
   struct rws_repeats* repeats; /* see find_repeated(), or NULL before the first */
   bool table_column; /* the next item is a column of a data frame; see write_held() */
+  bool loose_vector; /* or an element of another list, or a variable */
   rws_text_history text;
   uint8_t* output;  /* the blocks written so far, when writing to memory */
   size_t output_size; /* bytes emitted, excluding spans still borrowed */
@@ -1801,6 +1805,11 @@ static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
 bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
 rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows);
 
+/* Whether to try the contexts of a vector of 'n' elements that is in no
+   data frame, and how the trial went once it is written. */
+bool rws_loose_due(rws_writer* w, size_t n);
+void rws_loose_tried(rws_writer* w);
+
 /* The size of a column of a table coded from its contexts if that is
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
@@ -1843,6 +1852,11 @@ typedef struct rws_measure {
   rws_prediction prediction;
   bool recording;
 } rws_measure;
+
+/* Whether to run a trial that has lost before, and how it then went.
+   'waited' and 'lost' are the statistics that count these. */
+bool rws_trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited);
+void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost);
 
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
 bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit);

@@ -86,8 +86,9 @@ test_that("a trial with many different numbers uses four bytes a slot", {
   n <- 2^20
   x <- data.frame(value = runif(n), flag = TRUE)
   # The column has too many values to code. The table is given back
-  # even though the trial failed.
-  expect_identical(work_space(x, "compact"), work(released = c(4 * n, 0, 0)))
+  # even though the trial failed. The flag takes four bytes for each of
+  # the 16,384 rows looked at first.
+  expect_identical(work_space(x, "compact"), work(released = c(4 * n, 0, 0), held = c(4 * 2^14, 0, 0)))
 
   # For fewer values keep the model's table. Only the distinct values
   # themselves take working space.
@@ -164,22 +165,26 @@ numbered <- function(n, seed = 750) {
   data.frame(value = runif(n), flag = TRUE)
 }
 
+# The rows looked at before a long column is numbered, of four bytes each.
+# They are too few to be given back.
+looked_at <- 4 * 2^14
+
 test_that("the arrays of a long table's context trials are given back once the table is written", {
   scope_compression_test("RWS_CONTEXTS")
   n <- 2^20
   long <- numbered(n)
-  expect_identical(context_space(long), c(released = 8 * n, held = 0))
+  expect_identical(context_space(long), c(released = 8 * n, held = looked_at))
 
   # between the two tables, and not only at the end: what the second takes
   # is still held
   short <- numbered(2^17, seed = 751)
   x <- list(long, short)
-  expect_identical(context_space(x), c(released = 8 * n, held = 8 * 2^17))
+  expect_identical(context_space(x), c(released = 8 * n, held = 8 * 2^17 + looked_at))
   expect_identical(rws_unserialize(rws_serialize(x, compress = "compact")), x)
 
   # whatever holds the table, here a list that comes before a vector
   x <- list(list(fit = list(model = long)), runif(1000))
-  expect_identical(context_space(x), c(released = 8 * n, held = 0))
+  expect_identical(context_space(x), c(released = 8 * n, held = looked_at))
 })
 
 test_that("the first uses of a column's values take no room for its other rows", {
@@ -221,7 +226,7 @@ test_that("the arrays of a short table's context trials are kept for the next ta
   scope_compression_test("RWS_CONTEXTS")
   n <- 2^17
   x <- list(numbered(n), numbered(n, seed = 751))
-  expect_identical(context_space(x), c(released = 0, held = 8 * n))
+  expect_identical(context_space(x), c(released = 0, held = 8 * n + looked_at))
 })
 
 test_that("the columns of a table share the arrays of their context trials", {
@@ -230,7 +235,7 @@ test_that("the columns of a table share the arrays of their context trials", {
   n <- 2^20
   x <- data.frame(first = runif(n), second = runif(n), third = runif(n), flag = TRUE)
   # given back once, after the table, and not after each column
-  expect_identical(context_space(x), c(released = 8 * n, held = 0))
+  expect_identical(context_space(x), c(released = 8 * n, held = looked_at))
 })
 
 test_that("the arrays of a trial of steps are given back after a column that tries none", {
@@ -273,7 +278,7 @@ test_that("what a trial keeps of the values while it tries the steps is given ba
   set.seed(750)
   n <- 2^21
   key <- sample.int(64L, n, TRUE)
-  x <- data.frame(key = key, walk = 1000L + cumsum(sample(c(-1L, 1L), n, TRUE)), flag = key > 32L)
+  x <- data.frame(key = key, walk = 100000L + cumsum(sample(c(-6:-1, 1:6), n, TRUE)), flag = key > 32L)
 
   # The values of the walk have a plan, unlike those of the columns above.
   # Its first rows, which are few, and its coded bytes are kept while the

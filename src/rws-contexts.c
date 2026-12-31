@@ -130,6 +130,16 @@ typedef struct plan {
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
 } plan;
 
+/* How the trials of the vectors of 'rows' elements outside data frames have
+   gone. A writer goes from one length to another with the parts of one model
+   and the next, and seldom comes back to one from several lengths ago. */
+typedef struct loose_trials {
+  size_t rows;
+  rws_backoff backoff;
+} loose_trials;
+
+#define LOOSE_LENGTHS 4
+
 struct rws_contexts {
   context_key keys[RWS_CONTEXT_KEYS]; /* newest first */
   unsigned kept;
@@ -168,6 +178,7 @@ struct rws_contexts {
   sample sample;
   sample screen;
   plan chosen;
+  size_t least; /* no more than what it can code its vector to */
 
   /* writer only: the steps or differences being tried, and what the
      trial of the values kept while they are */
@@ -177,6 +188,12 @@ struct rws_contexts {
   size_t kept_out_room;
   uint32_t* kept_firsts;
   size_t kept_firsts_room;
+
+  /* writer only: see rws_loose_due() */
+  loose_trials loose[LOOSE_LENGTHS]; /* the length seen last first */
+  bool outside; /* whether the vector being written is one of those */
+  bool tried;   /* whether a sample of it was coded */
+  bool won;
 
   struct tally* tally; /* writer only: see tally_bits() */
   size_t tallied;      /* the rows of the longest column that it was for */
@@ -1888,14 +1905,83 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   return header_size(p) + p->coded;
 }
 
+/*
+ * No more than what code_plan() would return for h->chosen, without coding
+ * anything.
+ *
+ * A number is coded in its share of a total. With no context, the shares of a
+ * number seen 'c' times are the weight times 1, 2 and so on up to c - 1, and
+ * those of the 'distinct' escapes come to the factorial of 'distinct'. The
+ * total before row i is the weight times i and, until every number has been
+ * seen, one more than those that have. So counting the numbers is enough,
+ * but for those escapes, which are taken as what they were up to FLOOR_ROWS
+ * rows before. With contexts it would take a count for each number in each
+ * context.
+ */
+#define FLOOR_ROWS 1024
+
+static size_t least_coded(rws_writer* w, size_t n)
+{
+  rws_contexts* h = w->histories.contexts;
+  const plan* p = &h->chosen;
+  if (p->levels != 0)
+    return 0;
+
+  h->plain = grow(h->plain, &h->plain_room, p->distinct, sizeof(uint32_t));
+  uint32_t* counts = h->plain;
+  memset(counts, 0, p->distinct * sizeof(uint32_t));
+
+  double weight = (double) (1u << (p->model & MODEL_WEIGHT));
+  double nats = (double) (p->distinct - 1) * log(weight);
+  nats += lgamma((double) n) - lgamma((double) p->distinct + 1);
+  uint32_t seen = 0;
+  for (size_t start = 0; start < n;) {
+    if (start % LOOK_ROWS == 0 && start != 0)
+      rws_writer_poll(w);
+
+    size_t end = n - start < FLOOR_ROWS ? n : start + FLOOR_ROWS;
+    uint32_t before = seen;
+    size_t escapes = seen < p->distinct ? end - start : 0;
+    for (size_t i = start; i < end; i++) {
+      uint32_t number = h->symbols[i];
+      counts[number]++;
+      if (number >= seen) {
+        seen = number + 1;
+        if (seen == p->distinct)
+          escapes = i + 1 - start;
+      }
+    }
+    nats += (double) escapes * log1p(before / (weight * (double) end));
+    start = end;
+  }
+
+  /* Most numbers of a column of many share their count with others, and
+     lgamma() is slow on Windows. */
+  size_t alike[256] = { 0 };
+  for (size_t j = 0; j < p->distinct; j++) {
+    if (counts[j] < 256)
+      alike[counts[j]]++;
+    else
+      nats -= lgamma((double) counts[j]);
+  }
+  for (unsigned count = 3; count < 256; count++) {
+    if (alike[count])
+      nats -= (double) alike[count] * lgamma((double) count);
+  }
+  return nats > 0 ? (size_t) (nats / log(2) / 8) : 0;
+}
+
 /* Choose contexts for the numbers in h->symbols, of h->chosen. Returns what
-   the sample says the coded numbers take. */
+   the sample says the coded numbers take, or h->least if that is more: a
+   sample misses many of the values of a column that has thousands. */
 static double estimate(rws_writer* w, size_t n)
 {
   rws_contexts* h = w->histories.contexts;
+  h->tried = true;
   size_t sampled;
   double bits = choose(h, &h->chosen, n, &sampled);
-  return bits / 8 * ((double) n / (double) sampled);
+  h->least = least_coded(w, n);
+  return fmax(bits / 8 * ((double) n / (double) sampled), (double) h->least);
 }
 
 /* Whether a lookup has won a block that was measured, for which
@@ -1959,11 +2045,17 @@ static bool may_fit(rws_writer* w, double coded, size_t budget)
   return coded < (double) budget;
 }
 
-/* Choose contexts and code the numbers, if the sample says that they can
-   come under 'budget' bytes. */
-static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
+/* Whether the numbers can come under 'budget' bytes with the contexts that
+   estimate() chose. Unlike may_fit(), this is never wrong about one that
+   could. */
+static bool can_fit(rws_writer* w, size_t budget)
 {
-  return may_fit(w, estimate(w, n), budget) ? code_chosen(w, n, width) : SIZE_MAX;
+  if (w->histories.contexts->least < budget)
+    return true;
+
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_context_ruled_out]++;
+  return false;
 }
 
 /* How far the blocks of a dictionary's indices are measured: rws_measure
@@ -2060,6 +2152,13 @@ static size_t margin_over(const rws_writer* w, size_t literal, size_t n)
   return bar < literal ? literal - bar : 0;
 }
 
+/* Whether blocks of 'literal' bytes, if they were measured, take no more
+   than what coding them has to save. */
+static bool no_room(const rws_writer* w, size_t literal, size_t n)
+{
+  return literal && margin_over(w, literal, n) >= literal;
+}
+
 /* The least that blocks can take for 'coded' bytes in their place to save
    the margin, or a little more. */
 static size_t literal_for(size_t coded, size_t n)
@@ -2075,6 +2174,45 @@ static size_t likely(double coded)
   return (size_t) (coded + coded / 16) + 32;
 }
 
+/*
+ * The columns of a data frame often follow from one another. The elements of
+ * another list, and the variables of an environment, seldom do, and a trial
+ * can take as long as writing the vector does. So a trial is passed over
+ * after others on vectors of the same length have lost, as rws_trial_due()
+ * passes over the blocks of a vector: only vectors of one length can be the
+ * contexts of each other. One that was given up before a sample was coded
+ * took little time, and does not count.
+ *
+ * Returns whether to try the vector of 'n' elements that is written next.
+ * rws_loose_tried() then takes how it went.
+ */
+bool rws_loose_due(rws_writer* w, size_t n)
+{
+  if (!w->policy.try_contexts || !key_rows(n))
+    return false;
+
+  rws_contexts* h = contexts_of(&w->histories);
+  unsigned at = 0;
+  while (at < LOOSE_LENGTHS - 1 && h->loose[at].rows != n)
+    at++;
+  loose_trials trials = h->loose[at];
+  if (trials.rows != n)
+    trials = (loose_trials) { .rows = n };
+  memmove(h->loose + 1, h->loose, at * sizeof(*h->loose));
+  h->loose[0] = trials;
+  h->tried = h->won = false;
+  h->outside = rws_trial_due(&h->loose[0].backoff, w->stats, RWS_STAT_context_waited);
+  return h->outside;
+}
+
+void rws_loose_tried(rws_writer* w)
+{
+  rws_contexts* h = w->histories.contexts;
+  h->outside = false;
+  if (h->tried)
+    rws_trial_tried(&h->loose[0].backoff, h->won, w->stats, RWS_STAT_context_lost);
+}
+
 static bool worth_trying(rws_writer* w, size_t n)
 {
   if (!w->policy.try_contexts || !key_rows(n))
@@ -2082,6 +2220,25 @@ static bool worth_trying(rws_writer* w, size_t n)
 
   contexts_of(&w->histories);
   return true;
+}
+
+/* From this many rows on, a sample is looked at before all of them are. */
+#define LOOK_FIRST_ROWS (4 * (size_t) SAMPLE_ROWS)
+
+/* Whether a sample has as many rows with a value seen before as to expect
+   that number_column() gets to the end. A column that it does leaves a
+   quarter of its rows to such values. So there are as many pairs of equal
+   rows at least, and a sample of 'm' rows has m * m / 4n of them or more,
+   wherever they are. This asks for half of that. */
+static bool likely_repeats(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t m = SAMPLE_ROWS;
+  h->sample.data = grow(h->sample.data, &h->sample.room, m, sizeof(uint32_t));
+  sample_rows(h->sample.data, n, m);
+  uint8_t* values = rws_writer_scratch(w, m * width);
+  rws_gather(values, data, h->sample.data, m, width);
+  size_t repeats = m - number_values(NULL, h, values, m, width, m);
+  return (uint64_t) repeats * 8 * n >= (uint64_t) m * m;
 }
 
 /*
@@ -2097,6 +2254,26 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   p->rows = n;
   p->transform = transform;
   p->key = key;
+
+  rws_measure m;
+  bool measuring = false;
+  if (transform == VALUES && n >= LOOK_FIRST_ROWS) {
+    if (likely_repeats(w, h, data, n, width)) {
+      /* Blocks that take less than the margin leave nothing to save, and
+         numbering a long column takes longer than measuring that much. */
+      if (!*literal) {
+        measuring = true;
+        rws_start_measure(w, &m, data, n * width, width);
+        if (rws_measure_to(w, &m, literal_for(0, n)))
+          *literal = m.size;
+      }
+    } else if (h->outside) {
+      return SIZE_MAX;
+    }
+  }
+  if (no_room(w, *literal, n))
+    return SIZE_MAX;
+
   size_t most = n / DISTINCT_SHARE;
   if (transform == VALUES && n >= MANY_MIN_ROWS)
     most = n * (DISTINCT_SHARE - 1) / DISTINCT_SHARE;
@@ -2122,8 +2299,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   size_t coded = SIZE_MAX;
   bool made = false, looked_up = false;
   if (!*literal) {
-    rws_measure m;
-    rws_start_measure(w, &m, data, n * width, width);
+    if (!measuring)
+      rws_start_measure(w, &m, data, n * width, width);
     if (!rws_measure_to(w, &m, literal_for(dictionary, n))) {
       estimated = estimate(w, n);
       if (!rws_measure_to(w, &m, literal_for(dictionary + likely(estimated), n))) {
@@ -2149,6 +2326,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   if (estimated < 0)
     estimated = estimate(w, n);
   if (!may_fit(w, estimated, ceiling - dictionary))
+    return SIZE_MAX;
+  if (!made && !can_fit(w, ceiling - dictionary - margin))
     return SIZE_MAX;
   if (!made)
     coded = code_chosen(w, n, width);
@@ -2593,12 +2772,13 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   w->prediction.sample_savings = &saved;
   size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
   bool stepped = false;
-  if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
+  if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL) && !no_room(w, *literal, n))
     size = plan_transform(w, h, data, n, kind, literal, size, &stepped);
   w->prediction.sample_savings = NULL;
   release_model(h);
   if (!stepped)
     trim_steps(h);
+  h->won = h->won || size != SIZE_MAX;
   return size;
 }
 
@@ -2696,9 +2876,18 @@ size_t rws_planned_index_blocks(rws_writer* w)
 static size_t code_indices(rws_writer* w, size_t n, size_t literal)
 {
   rws_contexts* h = w->histories.contexts;
-  size_t size = code_under(w, n, literal, sizeof(uint32_t));
+  size_t margin = margin_for(literal, n);
+  if (margin >= literal)
+    return SIZE_MAX;
+
+  size_t size = SIZE_MAX;
+  if (may_fit(w, estimate(w, n), literal) && can_fit(w, literal - margin))
+    size = code_chosen(w, n, sizeof(uint32_t));
   release_model(h);
-  return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
+  if (size == SIZE_MAX || !rws_context_saves(size, literal, n))
+    return SIZE_MAX;
+  h->won = true;
+  return size;
 }
 
 /* Whether 'coded' bytes in place of 'literal' bytes of 'n' rows save the
@@ -2736,16 +2925,19 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
     size = code_chosen(w, n, sizeof(uint32_t));
   if (size == SIZE_MAX || !rws_context_saves(size, literal, n)) {
     literal = index_cost(w, &m, SIZE_MAX) + varint_size(p->rows) + varint_size(p->distinct);
-    if (!may_fit(w, estimated, literal))
+    size_t margin = margin_for(literal, n);
+    if (margin >= literal || !may_fit(w, estimated, literal))
       size = SIZE_MAX;
     else if (!made)
-      size = code_chosen(w, n, sizeof(uint32_t));
+      size = can_fit(w, literal - margin) ? code_chosen(w, n, sizeof(uint32_t)) : SIZE_MAX;
     else if (!looked_up)
       size = try_key_alone(w, n, sizeof(uint32_t), size);
   }
   release_model(h);
   w->prediction.sample_savings = NULL;
-  return size != SIZE_MAX && rws_context_saves(size, literal, n);
+  bool won = size != SIZE_MAX && rws_context_saves(size, literal, n);
+  h->won = h->won || won;
+  return won;
 }
 
 /* The most strings that a coded dictionary of a column of 'n' rows can

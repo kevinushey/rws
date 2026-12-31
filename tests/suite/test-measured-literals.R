@@ -134,18 +134,20 @@ test_that("no block of a column is measured twice, and few of one that codes wel
   misleading[sampled_rows(n)] <- 7L * group[sampled_rows(n)]
 
   # Each column has eight blocks, or as many of a dictionary's indices. The
-  # others measured are one of a column's distinct numbers, and the first of
-  # the bytes it is coded to.
+  # others measured are one of a column's distinct numbers and, if it is
+  # coded, the first of its coded bytes. That is only the misleading column,
+  # whose sample chooses a context. With none, a count of the numbers tells
+  # that coding them cannot win.
   measured <- function(x) {
     compact_trials(data.frame(group, x, stringsAsFactors = FALSE))[["measured_blocks"]]
   }
   labels <- function(x) paste0("label", x)
-  for (x in list(value, misleading)) {
-    expect_identical(measured(x), 10 + 10)
-    expect_identical(measured(labels(x)), 10 + 9)
-  }
-  expect_lt(measured(7L * group), 10 + 5)
-  expect_lt(measured(labels(group)), 10 + 5)
+  expect_identical(measured(value), 9 + 9)
+  expect_identical(measured(labels(value)), 9 + 8)
+  expect_identical(measured(misleading), 9 + 10)
+  expect_identical(measured(labels(misleading)), 9 + 9)
+  expect_lt(measured(7L * group), 9 + 5)
+  expect_lt(measured(labels(group)), 9 + 5)
 })
 
 test_that("many measured blocks are written as they were measured", {
