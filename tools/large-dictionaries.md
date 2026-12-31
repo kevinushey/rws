@@ -18,6 +18,14 @@ seen anything. The writer counts all four thresholds in one pass over the
 region, and leaves out the pass if an eighth of the rows, in 48 stretches,
 has hardly a string twice.
 
+In a column that is grouped, such as the players of a table by player and
+season, a row nearly always has the label of the row before or the next new
+one. An index of every label then only stays or goes up by one, and takes
+about a bit for each row, far less than its packed width. So where at most one
+row in eight breaks that sequence, and most of the labels that repeat are new
+to the stream, an index of every label is charged a bit for each row and the
+packed width for each break.
+
 If the estimated saving after framing is at least another 32 bytes, the
 writer tries the dictionary of the first region. It makes the bytes of a
 quarter of the region's rows, from the middle of the region on, or of 4,096
@@ -26,7 +34,8 @@ references, and compresses each. In compact mode the references are
 compressed against those of the region's rows before them, as the writer
 matches text. The dictionary is kept if it comes out smaller. Where most
 labels are new to the stream, it may take more, by up to a twenty-fourth of
-what its indices do.
+what its indices do. A grouped region whose references would take at least four
+times what its index is charged keeps its dictionary without a trial.
 
 This trial is a closer estimate, and still not the size that is written. It
 compresses a block of text in one or two ways where the writer keeps the
@@ -91,8 +100,8 @@ without support for it stops at the header.
 
 Until [#827](https://github.com/kevinushey/rws/issues/827) both trials were
 of whole regions. In compact mode they and the estimates took about 950
-million instructions over the workspaces, to save 60 KiB. Now they take about
-320 million, to save 63 KiB. The changes:
+million instructions over the workspaces, to save 60 KiB. These changes brought
+that to about 320 million, to save 63 KiB:
 
 - **Part of a region.** A trial of a quarter of the rows takes a third of the
   work, and decides as one of all of them does for nearly every column of the
@@ -127,9 +136,41 @@ million instructions over the workspaces, to save 60 KiB. Now they take about
   took more than half of the time spent on estimates.
 
 Two things were tried and left out. Raising the 32 bytes would save next to
-nothing, as the estimate does not predict what a trial finds: it puts
-`playerID` of `Lahman::FieldingOF` at 337 bytes, where the dictionary saves
-4.4 kB, 9.9% of the table, and puts three columns that lose at 5.6 to 17 kB.
+nothing, as the estimate does not predict what a trial finds: it put
+`playerID` of `Lahman::FieldingOF` at 337 bytes, where the dictionary saved
+4.4 kB, 9.9% of the table, and three columns that lose at 5.6 to 17 kB. (That
+was before [grouped columns](#grouped-columns) like the first had an estimate of
+their own.)
 Compressing at level 1 would take a third off the work of a trial, but it
 favors dictionaries by about 2% of the references, as much as many of them
 save.
+
+## Grouped columns
+
+The packed width was charged for every row of a grouped column too, which made
+the estimate leave out labels or find no dictionary at all. The players of
+`Lahman::AllstarFull` and `Lahman::FieldingPost` had none. With the breaks
+counted, large dictionaries save 224.7 kB instead of 160.5 on 54 data sets of
+installed packages that have a long character vector, for about half the extra
+work. `Lahman::AllstarFull` gets 18% smaller, `CollegePlaying` 16%,
+`FieldingPost` 13%, and none of the data sets gets larger. On the workspaces
+they save 68.7 kB instead of 64.7. baseball gets 4.3 kB smaller and covid 254
+bytes larger. Nearly all of this is in the Lahman tables. The event logs
+`eventdataR::hospital_billing` and `sepsis` get 0.5 and 0.7% smaller.
+
+What the numbers in the rule are for:
+
+- **One break in eight rows.** Without this limit the estimate gave
+  github_events dictionaries that made it 15.5 kB larger.
+- **Labels that are new to the stream.** The orders that a table of order lines
+  refers to come in the order that the stream has them in, and references to
+  them take little. With 6,000 orders the lines were 1.4 kB (11%) larger with a
+  dictionary, which the trial does not see.
+- **Four times the cost.** Going without a trial is most of the time saved. At
+  twice the cost, `modeldata::tate_text` was 962 bytes (1.4%) larger. Three
+  times was enough for everything that was measured.
+
+Trying the same columns in balanced mode was left out. It would make
+health_records 4.2% and baseball 2.3% smaller, and the 54 data sets 1.8%, but
+on a Ryzen 9 5950X it takes 54 ms (45 to 63) for each MiB that it saves on the
+workspaces, where the limit is 25.
