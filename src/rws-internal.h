@@ -76,6 +76,14 @@ static inline bool rws_exact_division(void)
  */
 #define RWS_INTERRUPT_BYTES ((size_t) 16 << 20)
 
+/*
+ * A reader compares a file with its digest before it allocates a vector of
+ * more bytes than this, if the vector is also over four times the size of
+ * the file. Reading the rest of the file once more then takes little time
+ * next to filling the vector.
+ */
+#define RWS_LARGE_VECTOR ((size_t) 64 << 20)
+
 /* A shorter payload is compressed along with whatever surrounds it. */
 #define RWS_FILTER_MIN_SIZE ((size_t) 4096)
 

@@ -74,7 +74,9 @@ hashes a file as it reads it, and checks the digest after the end
 marker. It checks the digest earlier, by hashing the rest of the file,
 before it calls an unwrap method, R's own `R_Unserialize()`, or the
 functions of R that find a namespace or an attached package, which can
-load the package.
+load the package. It also does so before it allocates a vector several
+times larger than the file, since a damaged length can ask for more
+memory than there is.
 
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.
