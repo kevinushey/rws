@@ -92,11 +92,14 @@ static bool missing_value(const uint8_t* p, unsigned width)
    nearly sorted order. Its repeats sit together and its blocks already
    store differences. Each kind would double its save time.
 
-   'literal' is the size of the ordinary blocks if a matrix trial measured
+   'literal' is the size of the ordinary blocks if an earlier trial measured
    them, or 0. Then also skip values whose blocks take no more bits each
    than an index into their distinct values, plus one bit for the estimate
-   of how many there are, as with prices to the cent. */
-static bool promising_column(const uint8_t* data, size_t rows, unsigned width, size_t literal)
+   of how many there are, as with prices to the cent. An index often takes
+   less than that, and saves a few percent where the values themselves are
+   few. That is worth a sort to a column of a table, but not to a matrix
+   that has 'lost' one. */
+static bool promising_column(const uint8_t* data, size_t rows, unsigned width, size_t literal, bool lost)
 {
   /* Open addressing at most half full, so every distinct value counts. */
   uint32_t seen[4096] = { 0 };
@@ -141,7 +144,9 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width, s
   unsigned index_bits = 0;
   for (uint64_t code = distinct - 1; code != 0; code >>= 1)
     index_bits++;
-  return 8 * (uint64_t) literal > (uint64_t) rows * (index_bits + 1);
+  if (8 * (uint64_t) literal > (uint64_t) rows * (index_bits + 1))
+    return true;
+  return !lost && distinct <= rows / 8;
 }
 
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
@@ -721,6 +726,7 @@ bool rws_plan_matrix(
   unsigned width,
   size_t rows,
   size_t* cost,
+  bool lost,
   size_t rival,
   rws_matrix_plan* plan
 ) {
@@ -728,7 +734,7 @@ bool rws_plan_matrix(
   if (!valid_shape(rows, columns, width))
     return false;
   size_t measured = *cost;
-  if (columns == 1 ? !promising_column(data, rows, width, measured) : !promising(data, rows, columns, width))
+  if (columns == 1 ? !promising_column(data, rows, width, measured, lost) : !promising(data, rows, columns, width))
     return false;
 
   /* Whichever of the literal and the dictionary is measured second is

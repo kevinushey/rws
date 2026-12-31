@@ -520,7 +520,7 @@ static size_t plan_replay(
   *tried = w->policy.try_matrix_rows && n / rows >= SEARCH_MIN_COLUMNS &&
     rws_few_rows(data, n, rows, sizeof(double));
   if (*tried) {
-    *dictionary = rws_plan_matrix(w, data, n, sizeof(double), rows, cost, SIZE_MAX, plan);
+    *dictionary = rws_plan_matrix(w, data, n, sizeof(double), rows, cost, false, SIZE_MAX, plan);
     if (*dictionary)
       rival = plan->size;
     else if (*cost > 0)
@@ -609,7 +609,7 @@ static rws_layout plan_literal(
     if (dictionary)
       dictionary = plan->matrix.size < replay;
     else if (!skip && (!tried || (replay != SIZE_MAX && w->policy.try_matrix_rows == RWS_SAMPLE)))
-      dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
+      dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, false, replay, &plan->matrix);
 
     /* A fit to factors has few different rows, and a dictionary of them
        can take a little less than the replay does. The vectors that only
@@ -626,6 +626,9 @@ static rws_layout plan_literal(
       return RWS_LAYOUT_MATRIX;
   }
 
+  /* before contexts, which measure the blocks of a column that no layout
+     has tried */
+  bool lost = cost > 0;
   size_t coded = SIZE_MAX;
   if (column && !rows && v->kind != RWS_CPLX && v->kind != RWS_RAW)
     coded = rws_plan_contexts(w, data, n, width, v->kind, &cost);
@@ -634,7 +637,7 @@ static rws_layout plan_literal(
      after a losing trial on the original matrix (#404). */
   size_t rival = replay < coded ? replay : coded;
   if (w->policy.try_matrix_rows && n >= RWS_MATRIX_MIN_ROWS && (v->kind == RWS_REAL || v->kind == RWS_INT) &&
-      rws_plan_matrix(w, data, n, width, n, &cost, rival, &plan->matrix)) {
+      rws_plan_matrix(w, data, n, width, n, &cost, lost, rival, &plan->matrix)) {
     *size = plan->matrix.size;
     return RWS_LAYOUT_MATRIX;
   }
