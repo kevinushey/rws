@@ -377,7 +377,8 @@ static inline void rws_init(void)
 RWS_EXPORT void rws_save(SEXP env, const char* path, const rws_write_options* options);
 
 /*
- * Load the bindings saved by rws_save() into 'env'. Returns a character
+ * Load the bindings saved by rws_save() into 'env'. A user-defined
+ * database environment cannot be loaded into. Returns a character
  * vector naming the bindings it loaded. The reader checks the whole
  * stream and every binding before assigning anything to 'env'. It cannot
  * undo side effects of loading packages or running wrapper methods.

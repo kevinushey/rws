@@ -143,6 +143,11 @@ database_listings <- function() {
   .Call(native_routines()$database_listings)
 }
 
+# Assigning 'b' fails after earlier assignments, as a database backend can.
+database_assignments <- function() {
+  .Call(native_routines()$database_assignments)
+}
+
 # Leave the variable 'name' of 'env' with a cell that holds no value, which
 # R code cannot do: ls() still lists it, and get() finds no such object.
 unbind_cell <- function(env, name) {

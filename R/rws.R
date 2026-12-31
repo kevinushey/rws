@@ -388,7 +388,8 @@
 #'   default. Inside a function, pass `envir = environment()` to save or
 #'   load the current call's bindings, which is where base R's [load()]
 #'   puts them by default. To avoid replacing existing variables, load
-#'   into a new environment.
+#'   into a new environment. User-defined database environments cannot
+#'   be saved or loaded into.
 #' @param compress One of `"none"` (`FALSE`), `"fast"`, `"balanced"` (`TRUE`)
 #'   or `"compact"`. See Compression for the trade-offs.
 #' @param force Whether to evaluate the promises bound in `envir` before
