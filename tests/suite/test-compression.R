@@ -2407,6 +2407,71 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   # string longer than the writer looks back.
   expect_identical(dictionaries(c(first, sprintf("%040d", 1:65536), first, first)), 1L)
   expect_identical(dictionaries(c(first[-1], strrep("b", 2^21), first, first)), 1L)
+
+  # One label in a fifth of the rows, among strings used once. That is few
+  # repeats for a dictionary, and the look at some of the rows that comes
+  # before anything else has to find enough of them.
+  rare <- sample(c(sprintf("key-%06d", 1:52000), rep("none", 13536)))
+  expect_identical(dictionaries(rare), 1L)
+  expect_lt(compact_size(rare, NA), compact_size(rare, "0"))
+})
+
+test_that("a trial of part of a region sees the phrases of the rows before it", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
+  # Words of which a share comes in phrases, after a vector that has all of
+  # them, so that the column is references alone.
+  set.seed(827)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
+  common <- 1 / (seq_along(vocabulary) + 5)^1.15
+  phrases <- matrix(sample(vocabulary, 18000L, TRUE, prob = common), nrow = 3L)
+  sizes <- function(share) {
+    text <- phrases[, sample(6000L, 43690L, TRUE, prob = 1 / (1:6000 + 5))]
+    loose <- runif(ncol(text)) >= share
+    text[, loose] <- sample(vocabulary, 3L * sum(loose), TRUE, prob = common)
+    x <- list(sample(vocabulary), as.vector(text))
+    vapply(c("1", "0"), function(value) {
+      Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+      bytes <- rws_serialize(x, "compact")
+      expect_true(identical(rws_unserialize(bytes), x))
+      length(bytes)
+    }, 0L)
+  }
+
+  few <- sizes(0.3)
+  expect_lt(few[["1"]], 0.95 * few[["0"]])
+
+  # Zstandard matches the references of the phrases, and an index would
+  # take more. Compressed on their own, a quarter of the rows hold too few
+  # of the phrases twice to show that.
+  many <- sizes(0.6)
+  expect_identical(many[["1"]], many[["0"]])
+})
+
+test_that("few rows are compressed to choose a dictionary for each region", {
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
+  rows <- function(x) compact_trials(x)[["dict_trial_rows"]]
+  set.seed(827)
+
+  # Nearly every string is a new one, which takes no trial to see.
+  expect_identical(rows(sample(sprintf("key-%06d", 1:70000))), 0)
+
+  # A quarter of the first region. The second repeats nothing of the first,
+  # and is not tried. In a data frame, the trial that puts the dictionaries
+  # ahead of coded indices is not made again to write them.
+  seasons <- sample(1:10, 26000, TRUE)
+  players <- data.frame(
+    season = sequence(seasons),
+    player = rep(sprintf("player-%05d", seq_along(seasons)), seasons),
+    stringsAsFactors = FALSE
+  )
+  expect_gt(nrow(players), 131072L)
+  expect_true(has_feature(rws_serialize(players, "compact"), "chunks"))
+  expect_identical(rows(players$player), 16384)
+  expect_identical(rows(players), 16384)
+
+  # A region that repeats the first is tried too, and decides for the rest.
+  labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
+  expect_identical(rows(rep(labels, 4)), 32768)
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {

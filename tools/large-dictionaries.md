@@ -7,62 +7,94 @@ ineligible, one for each region of the column. Set
 
 A column of a data frame can take a [coded
 dictionary](contexts.md#more-labels) instead, which `RWS_CONTEXTS` controls.
-The writer decides that first, and can make one more trial of the first
-region for it than those below.
+The writer decides that first, with the trial of the first region below. If
+that puts the regional dictionaries ahead, it is not made again.
 
 For its own dictionaries, the writer estimates the savings of keeping every
 label or only those used at least two, four or eight times. Estimates charge
 packed indices and framing, and cancel the first occurrence of each label.
 They approximate global reference widths, and are made before Zstandard has
-seen anything.
+seen anything. The writer counts all four thresholds in one pass over the
+region, and leaves out the pass if an eighth of the rows, in sixteen
+stretches, has hardly a string twice.
 
-The writer counts all four thresholds in one pass over the table. If
-the estimated saving after framing is under another 32 bytes it skips
-the trial. This avoids compressing many new strings twice for a few
-bytes of estimated savings on their references. For the first region
-of a column, the writer then makes the bytes of the region both
-ways, with that dictionary and with ordinary references, compresses
-each, and keeps the dictionary only if it is smaller. This trial is a
-closer estimate, and still not the size that is written. It compresses a
-block of text in one or two ways where the writer keeps the smallest of
-several, counts a string that fills a block at its length, and allows
-32 bytes for the framing of a dictionary.
-The next region that the estimate would give a dictionary gets the same
-trial, with one difference: the first block of its ordinary references
-is compressed against the last block of those of the first trial. A
-block of references holds those around it, and compact mode also matches
-it against earlier blocks, so a region written as ordinary references
-gives a good deal to the next. What this second trial finds holds for
-the rest of the column, which either goes on by the estimate or is
-written as ordinary references. A trial takes about as long as writing
-the region does, so there are only these two.
+If the estimated saving after framing is at least another 32 bytes, the
+writer tries the dictionary of the first region. It makes the bytes of a
+quarter of the region's rows, from the middle of the region on, or of 4,096
+rows if that is more. It makes them with that dictionary and with ordinary
+references, and compresses each. In compact mode the references are
+compressed against those of the region's rows before them, as the writer
+matches text. The dictionary is kept if it is smaller, or up to a
+thirty-second larger where most labels are new to the stream.
 
-The references of the first trial are a model in that second trial. They
-are never written, since the first region has its dictionary by then,
+This trial is a closer estimate, and still not the size that is written. It
+compresses a block of text in one or two ways where the writer keeps the
+smallest of several, counts a string that fills a block at its length, and
+allows 32 bytes for the framing of a dictionary.
+
+The next region that the estimate would give a dictionary can get a second
+trial, with one difference: the references of the first region are among
+those that its own are compressed against. A region written as ordinary
+references gives a good deal to the next if that repeats it, and nothing if
+not. So the trial is only made if at least one in 16 of the region's pairs
+of neighboring strings is a pair of the first region too. What it finds
+holds for the rest of the column, which either goes on by the estimate or
+is written as ordinary references.
+
+The references of the first region are a model in that second trial. They
+are never written, since that region has its dictionary by then,
 and regions without a dictionary or a long string may lie between the
 two. The verdict is for the regions after the second one, each of which
 does follow ordinary references. The second region itself does not, and
 is the one that can be written the wrong way. For a region of 65,536
 rows over 5,500 labels in random order that repeats itself, that costs
 17.6 kB (7.7%) when the column ends there. Deciding for that region
-alone would cost 94 kB (38%) with one more repeat, and 320 kB with
+alone would cost 83 kB (34%) with one more repeat, and 287 kB with
 three. The same holds with a region of other strings or a string of
 2 MiB after the first region.
 
-Words in the order of a text show why. References to them repeat in
-phrases, which Zstandard takes to far less than their widths, while the
-index of a dictionary stays close to its packed size. For the 991,578
-words of the complete works of Shakespeare, the estimate alone kept a
-dictionary for every region. That made the vector 70.9 kB (4.8%) larger
+Words in the order of a text show why there are trials. References to them
+repeat in phrases, which Zstandard takes to far less than their widths,
+while the index of a dictionary stays close to its packed size. For the
+991,578 words of the complete works of Shakespeare, the estimate alone kept
+a dictionary for every region. That made the vector 70.9 kB (4.8%) larger
 than ordinary references do when it is saved alone in compact mode, and
 the shakespeare workspace of `tools/workspaces.R`, where the words are
-already in the stream, 52.5 kB larger. With the trials only the first
-region keeps one. Alone, the vector is then 36.8 kB (2.5%) smaller than
-with ordinary references, as the dictionary also keeps the new words
-apart from the references. The workspace is 2.7 kB larger than with the
-switch at 0. A column of 5,500 labels in random order that repeats
-itself twice goes from 2.8 times the size of its first third to 2.1
-times.
+already in the stream, 52.5 kB larger. With the trials the workspace has no
+such dictionary, and the vector alone has one for its first region. That
+makes it 42.8 kB (2.9%) smaller than ordinary references do, of which the
+region itself is 5.8 kB. The rest is in the later blocks: a dictionary
+writes its labels first, so the most common words get the lowest numbers,
+and references to them are shorter from then on. The allowance for new
+labels is there for that.
+
+## What the trials cost
+
+Until [#827](https://github.com/kevinushey/rws/issues/827) both trials were
+of whole regions. In compact mode they and the estimates took about 950
+million instructions over the workspaces, to save 60 KiB. The changes:
+
+- **Part of a region.** A quarter of the rows gives the same verdict as all
+  of them for all but one of the 50 or so columns tried in the workspaces
+  and the data sets of installed packages, in a third of the work. The one
+  is a column of `pharmaverseadam::adex`, at 309 bytes. An eighth of the
+  rows was too few. So was a quarter without the rows before it to match:
+  it favored dictionaries by about 3% for words, and by more for phrases,
+  where one column came out 6% larger. It had to win by a margin to make up
+  for that, which then turned down dictionaries that save.
+- **One trial of the first region.** The baseball workspace's `playerID` had
+  the same trial twice, to choose between coded indices and regional
+  dictionaries, and to write the latter.
+- **Fewer second trials.** `playerID` runs by player, so its second region
+  repeats nothing of the first.
+- **No estimate for keys.** Columns of strings that are nearly all different
+  took more than half of the time spent on estimates.
+
+Two things were tried and left out. Raising the 32 bytes would save next to
+nothing, as the estimate does not predict what a trial finds: it puts
+`playerID` of `Lahman::FieldingOF` at 337 bytes, where the dictionary saves
+4.4 kB, 9.9% of the table, and puts three columns that lose at 5.6 to 17 kB.
+Compressing at level 1 takes a third of the time, and favors dictionaries.
 
 The trials see one column. The index of a dictionary is a block of
 packed integers, and it used to cut the text after it off from the text

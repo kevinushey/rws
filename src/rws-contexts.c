@@ -2680,17 +2680,6 @@ static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const r
   }
 }
 
-/* What the dictionary that number_indices() numbered takes as written
-   today, in place of the rows and the strings' count, and as blocks of
-   indices. The strings cost the same either way. */
-size_t rws_planned_index_blocks(rws_writer* w)
-{
-  rws_contexts* h = w->histories.contexts;
-  const plan* p = &h->chosen;
-  index_measure m = measure_index(w, h->symbols, p->rows);
-  return varint_size(p->rows) + varint_size(p->distinct) + index_cost(w, &m, SIZE_MAX);
-}
-
 /* The size of the indices of h->symbols coded, if that is smaller than
    'literal' by the margin, or SIZE_MAX. */
 static size_t code_indices(rws_writer* w, size_t n, size_t literal)
@@ -2706,6 +2695,13 @@ static size_t code_indices(rws_writer* w, size_t n, size_t literal)
 bool rws_context_saves(size_t coded, size_t literal, size_t n)
 {
   return coded + margin_for(literal, n) < literal;
+}
+
+/* The least that another layout can take for 'coded' bytes to save the
+   margin over it, or a little more. */
+size_t rws_context_rival(size_t coded, size_t n)
+{
+  return literal_for(coded, n);
 }
 
 /*
@@ -2767,9 +2763,7 @@ size_t rws_context_labels(rws_writer* w, size_t n)
  * For a dictionary of more strings than RWS_DICTIONARY_MAX (#485), whose
  * column's references cost 'references' bytes as write_strings() writes
  * them: the size of its coded indices, header included, if that is smaller
- * than the references by the margin, or SIZE_MAX. rws_planned_index_blocks()
- * then gives what its indices would take as blocks, if a dictionary could
- * have that many strings.
+ * than the references by the margin, or SIZE_MAX.
  */
 size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
                                size_t references)
