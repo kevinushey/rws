@@ -45,6 +45,12 @@ off_above <- function(m) {
   m
 }
 
+# How many steps the search for the scalars of the matrices in 'x' takes.
+qr_steps <- function(x, mode = "balanced") {
+  counts <- if (mode == "compact") compact_trials(x) else .Call(rws:::r_rws_diagnostics, x)
+  counts[["qr_steps"]]
+}
+
 test_that("balanced and compact replay a QR matrix from its model matrix", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -157,6 +163,51 @@ test_that("scalars found on a sample of the rows serve every row", {
   }
 })
 
+test_that("the rows of a level that few rows have are sampled", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # One row has a level, and rows spread evenly over the matrix leave it
+  # out. Among those its indicator is zero, no scalar can be found for
+  # it, and the columns after it are lost.
+  n <- 45005L
+  keys <- fixture_keys(n)
+  m <- off_above(fixture_householder(cbind(1, keys %% 7L, seq_len(n) == 6L, (keys %% 1000L) / 100)))
+  bytes <- rws_serialize(m, "balanced")
+  expect_true(all_replayed(bytes, n, 4L))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+
+  # Every row can be sampled here, but one with two scales that both give
+  # it is not, and that is so for some of these.
+  n <- 1100L
+  keys <- fixture_keys(n)
+  roots <- fixture_sqrt((keys %% 89L + 1) / 4)
+  for (row in 21:26) {
+    x <- cbind(1, keys %% 7L, seq_len(n) == row, (keys %% 1000L) / 100, keys %% 2L)
+    m <- fixture_householder(x * roots)
+    bytes <- rws_serialize(m, "balanced")
+    expect_true(all_replayed(bytes, n, 5L))
+    expect_true(same_bits(rws_unserialize(bytes), m))
+  }
+})
+
+test_that("a column that a few rows do not settle gets another go on others", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # A fit that starts with the indicators of a factor, with four weights.
+  # One go leaves too many rows of a column wrong.
+  n <- 8000L
+  keys <- fixture_keys(n)
+  indicators <- vapply(1:8, function(level) (keys %% 9L == level) + 0, numeric(n))
+  x <- cbind(1, indicators, keys %% 61L, (keys %% 1000L) / 100)
+  m <- fixture_householder(x * fixture_sqrt((keys %% 13L %% 4L + 2) / 4))
+  bytes <- rws_serialize(m, "balanced")
+  expect_true(all_replayed(bytes, n, 11L))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+
+  # as many goes on five times the rows took twice these steps
+  expect_lt(qr_steps(m), 10 * n * 11^2)
+})
+
 test_that("the scalars of a fit that starts with the indicators of a factor are computed", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
@@ -255,7 +306,8 @@ test_that("pinned scalars answer for the rows below the diagonal too", {
 
   # The same with the ones of the first column on rows that the sample
   # leaves out: it takes every other row of the 60,000 below the first
-  # two. The wrong scalar gets every sampled row right.
+  # two, and the first of the ones as the heaviest row of the column. The
+  # wrong scalar gets every other sampled row right.
   n <- 60002L
   ones <- 2L * seq_len(16384L) + 2L
   first <- numeric(n)
@@ -285,13 +337,15 @@ test_that("pinned scalars answer for the rows below the diagonal too", {
   second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
   concentrated <- fixture_householder(cbind(first, second))
 
-  # 4,096 ones on rows that the sample leaves out. The wrong scalar
-  # leaves few enough rows wrong for corrections, and least squares none.
+  # 4,096 ones on rows that the sample leaves out, but for the first, which
+  # it has as the heaviest of the column, and the one that evens the sum.
+  # The wrong scalar leaves few enough rows wrong for corrections, and
+  # least squares none.
   ones <- 2L * seq_len(4096L) + 2L
   first <- numeric(n)
   first[ones] <- 1
   second <- c(0.25, 0, fixture_keys(n - 2L) %% 101L - 50L)
-  second[ones[1L]] <- second[ones[1L]] - (sum(second[ones]) + 16)
+  second[ones[2L]] <- second[ones[2L]] - (sum(second[ones]) + 16)
   few_unsampled <- fixture_householder(cbind(first, second))
 
   # The same with ones on 1,024 of the 8,192 rows of a matrix that the
@@ -648,12 +702,6 @@ test_that("a weighted fit is replayed after the square roots of its weights", {
   expect_true(same_bits(rws_unserialize(bytes), list(roots, m)))
 })
 
-# How many steps the search for the scalars of the matrices in 'x' takes.
-qr_steps <- function(x, mode = "balanced") {
-  counts <- if (mode == "compact") compact_trials(x) else .Call(rws:::r_rws_diagnostics, x)
-  counts[["qr_steps"]]
-}
-
 test_that("the search for the scalars of a matrix is bounded by its size", {
   skip_if_not(replays_qr())
   # a dictionary of the few different rows below would end it (#676)
@@ -702,7 +750,8 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
     # a few more, for the vectors that only a replay would give
     fit = scaled
   )
-  most <- c(known = 0, found = 0.05, fit = 0.05)
+  # of the 64 steps for each element and column
+  most <- c(known = 0, found = 0.1, fit = 0.1)
   for (name in names(fits)) {
     m <- fits[[name]]
     for (mode in c("balanced", "compact")) {
@@ -712,10 +761,11 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
 
       # the dictionary is what ends the search
       steps <- qr_steps(m, mode)
+      expect_lte(steps, most[[name]] * 64 * n * 100^2)
       scope_envvars(RWS_MATRIX_ROWS = 0)
       whole <- qr_steps(m, mode)
       expect_gt(whole, 0)
-      expect_lte(steps, most[[name]] * whole)
+      expect_lte(steps, whole)
       scope_envvars("RWS_MATRIX_ROWS")
     }
   }
