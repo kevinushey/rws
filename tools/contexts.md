@@ -622,6 +622,57 @@ smallest:
   saves in 13.5 s instead of 14.7 (main: 12.8 s). Trying in full what
   the sample puts at up to 1.25 times the values kept 416 KB in 13.8 s.
 
+### What the trial of steps costs
+
+Compact mode, the 29 workspaces and 284 data sets of installed packages
+(#822). The work is what `RWS_CONTEXT_STEPS` adds to a save, in millions
+of instructions on an M4, before (89bc4e7e) and after. It includes the
+moves of [the column order](#choosing-a-column-order) that count on a
+difference, which this did not change.
+
+| | Work | | Saved, bytes | |
+| --- | ---: | ---: | ---: | ---: |
+| | Before | After | Before | After |
+| health_survey | 806 | 434 | 1,181 | 1,181 |
+| flight_tables | 631 | 376 | 63,973 | 63,973 |
+| flights | 607 | 340 | 149,979 | 149,979 |
+| flight_models | 603 | 337 | 149,979 | 149,979 |
+| baseball | 551 | 185 | 0 | 0 |
+| census_income | 291 | 54 | 0 | 0 |
+| hospital_events | 265 | 173 | 16,303 | 16,303 |
+| commutes | 260 | 203 | 8,804 | 8,804 |
+| clinical_trial | 206 | 20 | 0 | 0 |
+| health_records | 190 | 176 | 264,146 | 264,146 |
+| email_network | 188 | 179 | 0 | 0 |
+| All 29 | 4,935 | 2,592 | 665,529 | 665,529 |
+| 284 data sets | 17,820 | 5,591 | 268,389 | 267,586 |
+
+Before, the workspaces had 436 columns of whole numbers to screen, tried
+the best transform of 116 in full, and kept 23. `health_survey` tried 36
+and kept 3, for 1 KB, and `baseball` tried 6 and kept none. The screens
+took as long as the trials, since each of up to nine candidates was scored
+on 16,384 rows. Now 57 are tried, and the same 23 kept.
+
+- **The screen.** In all 79 trials that won, on the workspaces and the
+  data sets, 2,048 rows rank first the candidate that 16,384 do.
+- **The margin.** A byte for 64 rows gives up all that `commutes` and
+  `storm_tracks` save, and makes `dplyr::storms` 1.9% larger. A byte for
+  96 rows keeps them. Of the five data sets that lose anything,
+  `Lahman::FieldingOFsplit` grows most, by 0.34%.
+- **The exception for differences.** Without it, one of 150 made-up tables
+  of planned and actual times came out 35% larger. The order of its columns
+  had been changed for a difference that was then not tried.
+- **Giving up after a few losses.** Stopping after three trials in a row
+  that lose would take another 12% off the screens and trials of the
+  workspaces and 51% off those of the data sets, for 1.5 KB. But it
+  passes over whatever comes later, however good: before the margin, the
+  flights had two losers ahead of a column that saves 340 KB.
+- **Correcting the estimate.** `email_network` still tries a column whose
+  steps are mostly rare. The estimate of its contexts is a third under
+  what it takes. Scaling that by what the counts of every row say
+  spares the trial, but also turns down steps that make sorted
+  neighbours of nodes 7 to 10% smaller.
+
 ### Tables of more than 524,288 rows
 
 Main at 16b66685, whose history had 48 MiB, against format 1's
