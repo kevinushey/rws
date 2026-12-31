@@ -1,0 +1,78 @@
+# What R's entry points can do while they run, for tools/borrows.py. Every
+# member of 'rws_r' and of 'parts' (rws-compat.c) that is called has to be
+# listed, by the name it has there without 'r_'.
+#
+#   code    can run R code of anyone's: a function, a handler of a condition,
+#           an active binding, or a finalizer, which eval() runs when it starts
+#   altrep  can run the methods of a class that a package registered, and only
+#           for an ALTREP object
+#   quiet   neither, once interrupts are held: see rws_hold_interrupts()
+#
+# An error is not counted: a writer does not go on after one. Nor is what a
+# function that R is handed does, which is followed from where it is handed over.
+
+# 'hands' says how one calls the functions that it is handed, in order: which
+# argument each is, a '?' if it may not run, and which arguments it gets in
+# turn, with '-' for something of R's own.
+
+hands  R_UnwindProtect     0(1) 2(3,-)
+hands  R_tryCatch          0(1) 3?(-,4) 5?(6)
+hands  with_error_handler  0(1) 2?(-,3)
+hands  map_attrib          1?(-,-,2)
+
+# ---- code ----
+
+code  Rf_eval R_tryCatch with_error_handler
+code  R_CheckUserInterrupt Rf_onintr      # event handlers, and those of an interrupt
+code  Rf_warning                          # calling handlers
+code  Rf_coerceVector                     # warns of what it loses
+code  R_Serialize R_Unserialize           # hooks, and methods of ALTREP classes
+code  R_do_slot_assign                    # methods::setDataPart() for .Data
+code  Rf_match                            # mtfrm() for an object with a class
+code  Rf_defineVar                        # assigns to an active binding by calling it
+code  R_lsInternal3                       # the methods of a user-defined database
+code  force_binding                       # a promise
+code  new_env registered_namespace        # their stand-ins use eval()
+code  parts.get_var parts.get_var_ex parts.find_var_in_frame3
+
+# ---- altrep ----
+
+altrep  LENGTH XLENGTH Rf_xlength DATAPTR_RO
+altrep  LOGICAL INTEGER INTEGER_ELT REAL COMPLEX RAW STRING_ELT STRING_PTR_RO VECTOR_ELT
+altrep  SET_STRING_ELT SET_VECTOR_ELT
+altrep  Rf_shallow_duplicate R_compute_identical Rf_any_duplicated R_orderVector1
+altrep  Rf_getAttrib Rf_setAttrib Rf_inherits Rf_asComplex Rf_isNumeric
+altrep  R_IsNamespaceEnv R_NamespaceEnvSpec R_IsPackageEnv R_PackageEnvName
+altrep  try_wrap
+
+# ---- quiet ----
+
+quiet  TYPEOF MARK_NOT_MUTABLE Rf_GetOption1 SHALLOW_DUPLICATE_ATTRIB Rf_type2char
+quiet  Rf_isFunction Rf_isVectorAtomic Rf_isS4 Rf_isObject Rf_asS4 Rf_allocS4Object
+quiet  Rf_protect Rf_unprotect R_ProtectWithIndex R_Reprotect R_PreserveObject R_ReleaseObject
+quiet  Rf_allocVector Rf_ScalarLogical Rf_ScalarInteger Rf_ScalarString Rf_mkString
+quiet  R_CHAR Rf_translateChar Rf_getCharCE Rf_mkCharLenCE Rf_install Rf_installTrChar PRINTNAME
+quiet  Riconv_open Riconv Riconv_close
+quiet  Rf_cons Rf_lcons Rf_lang1 Rf_lang2 Rf_lang3 Rf_lang4
+quiet  CAR CDR CADR CDDR TAG SETCAR SETCDR SET_TAG
+quiet  R_BindingIsActive R_BindingIsLocked R_LockBinding R_unLockBinding R_MakeActiveBinding
+quiet  R_EnvironmentIsLocked R_LockEnvironment
+quiet  R_BytecodeExpr R_MakeExternalPtr R_ExternalPtrAddr R_ExternalPtrTag R_ExternalPtrProtected
+quiet  R_SetExternalPtrTag R_SetExternalPtrProtected R_MakeWeakRef
+quiet  ALTREP ALTREP_CLASS R_altrep_data1 R_altrep_data2 R_set_altrep_data1 R_set_altrep_data2 R_new_altrep
+quiet  R_InitOutPStream R_InitInPStream
+quiet  dqrdc2_ dqrqy_ R_pow
+quiet  Rf_error R_UnwindProtect R_CheckStack
+
+quiet  set_attrib set_object levels setlevels hashtab frame new_environment
+quiet  prcode prenv prvalue set_prcode set_prenv set_prvalue alloc_sexp find_var_loc_in_frame
+quiet  maybe_shared parent_env closure_formals closure_body closure_env mk_closure
+quiet  any_attrib map_attrib clear_attrib altrep_class_name altrep_class_package
+quiet  exists_var_in_frame remove_var_from_frame active_binding_function
+quiet  make_delayed_binding make_forced_binding describe_binding
+
+quiet  rws_writer.on_poll                # only tests set it
+
+quiet  parts.refcnt parts.named parts.set_formals parts.set_body parts.set_cloenv parts.attrib
+quiet  parts.unset_s4_object parts.symvalue parts.new_hashed_env_old parts.get_binding_type
+quiet  parts.delayed_binding_expression parts.delayed_binding_environment parts.forced_binding_expression
