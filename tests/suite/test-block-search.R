@@ -334,6 +334,24 @@ test_that("a palette that cannot beat the winner so far is not looked for", {
   expect_identical(rws_unserialize(bytes), x)
 })
 
+test_that("a block is given up at the first value that makes a palette too large", {
+  scope_compression_test(RWS_PALETTE = 1)
+  set.seed(831)
+  read <- function(x) .Call(rws:::r_rws_diagnostics, x)[["palette_rows"]]
+
+  # 2,048 doubles of which the first ones are all different. An index takes
+  # nine bits for 300 and for 450 of them, and only 300 leave the block
+  # smaller. The 450 are not all read, let alone the rows after them.
+  draw <- function(count) {
+    values <- runif(count)
+    c(values, sample(values, 2048L - count, TRUE))
+  }
+  expect_identical(read(draw(300L)), 2048)
+  rows <- read(draw(450L))
+  expect_gt(rows, 300)
+  expect_lt(rows, 450)
+})
+
 test_that("a palette of doubles that a fixed hash puts in one slot takes as long as another", {
   scope_envvars(compression_switches)
   set.seed(555)

@@ -1769,6 +1769,7 @@ void rws_unpack(
    single loads and stores. */
 static inline uint16_t index_patterns(
   rws_block_workspace* w,
+  rws_diagnostics* stats,
   const uint8_t* data,
   size_t rows,
   unsigned width,
@@ -1783,7 +1784,8 @@ static inline uint16_t index_patterns(
   int64_t* slots = w->wholes;
   memset(slots, 0, ((size_t) mask + 1) * sizeof(*slots));
   uint16_t count = 0;
-  for (size_t i = 0; i < rows; i++) {
+  size_t i = 0;
+  for (; i < rows; i++) {
     const uint8_t* value = data + i * width;
     uint64_t key = 0;
     memcpy(&key, value, width);
@@ -1794,13 +1796,15 @@ static inline uint16_t index_patterns(
 
     if (slots[at] == 0) {
       if (count == limit)
-        return 0;
+        break;
       memcpy(entries + count * width, value, width);
       slots[at] = ++count;
     }
     w->codes[i] = (uint32_t) slots[at] - 1;
   }
-  return count;
+  if (stats != NULL)
+    stats->values[RWS_STAT_palette_rows] += i;
+  return i == rows ? count : 0;
 }
 
 static size_t skip_trial(rws_diagnostics* stats, unsigned reason)
@@ -1844,8 +1848,8 @@ size_t rws_encode_palette(rws_block_workspace* w, rws_diagnostics* stats, const 
     return skip_trial(stats, RWS_STAT_palette_skipped);
 
   uint8_t* entries = dest + sizeof(uint16_t);
-  uint16_t count = width == 4 ? index_patterns(w, data, rows, 4, entries, limit)
-                              : index_patterns(w, data, rows, 8, entries, limit);
+  uint16_t count = width == 4 ? index_patterns(w, stats, data, rows, 4, entries, limit)
+                              : index_patterns(w, stats, data, rows, 8, entries, limit);
   if (count < 2)
     return 0;
 
