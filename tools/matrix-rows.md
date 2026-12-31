@@ -57,8 +57,8 @@ can miss useful dictionaries, especially with periodic rows.
 
 Balanced mode leaves a matrix alone if the usual blocks already take
 less than two bits per element. This can miss savings on correlated
-binary columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff. Compact
-mode skips the two-bit check.
+binary columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff and the
+other checks of balanced mode below. Compact mode skips them too.
 
 In both modes, if a [QR replay](qr-replay.md) takes less than one bit
 per row, the writer tries a row dictionary only where the sample of up
@@ -66,36 +66,46 @@ to 2,048 rows has at most four different rows per column (#833). With
 more, the index alone usually takes more than the replay. For the
 larger flight fit below the index took 637,002 bytes against a replay
 estimated at 7,144. An unusually regular index can still beat that
-estimate, so this can miss a smaller dictionary. The trial of the
-matrix's values as a single column is unchanged.
+estimate, so this can miss a smaller dictionary. In balanced mode the
+matrix's values are not tried as a single column either, as below.
 
 The writer sorts the rows, measures the index and dictionary blocks, and
 then measures the usual blocks only until they are the larger, so most
 of the literal is never encoded when the dictionary wins. It reserves up
 to 40 bytes for the marker and three counts and checks the reader's
-expansion limit. It encodes the winner again to avoid keeping either
-compressed candidate in memory.
+expansion limit. The blocks that measuring makes are kept, for the index
+and dictionary as for the literal, and the winner's are written as they
+are.
 
-Balanced mode measures the usual blocks first, in full, in two cases, and
-the dictionary then only until it is the larger. One is a matrix that may
-fall under the cutoff, which then needs no sort: four samples of the usual
-blocks, at most a sixteenth of the elements or 1,024 of them, take under
-four bits per element. The other is a dictionary of over three quarters of
-the rows, which is the literal with an index added and takes as long to
-measure. Neither test changes what is written. Where the dictionary went
-first, the literal is measured as far as the cutoff needs.
+Balanced mode also asks for a sign that the dictionary will save enough
+to pay for its time (#820):
 
-Before that, balanced mode measured the usual blocks first for every
-matrix and vector. A scratch build of `0e3a8a1` timed each part of the
-97 balanced trials in fourteen workspaces of `tools/workspaces.R`. The
-dictionary won 76 of them. The trials took 442 ms, 281 ms of it for
-literals, and the two largest flight matrices accounted for 116 ms of
-that. `tools/compare-builds.R` alternated the two writers in one process
-on Apple silicon with R 4.6.1, nine runs per workspace: balanced saves
-of flight_models took 236 ms instead of 318 and of flights 230 ms
-instead of 250, the other twelve workspaces stayed within 1.2%, and all
-fourteen took 1,665 ms instead of 1,768. The bytes were the same in
-every workspace and mode.
+- A matrix needs whole rows that repeat, in the same sample of up to
+  2,048 rows: enough repeats that at most three quarters of all rows are
+  likely to be different. Where they are not, a dictionary is the literal
+  in another order with an index added. It wins only if that order suits
+  the columns, as it did for one matrix of the rna_seq workspace, which
+  now takes a dictionary of its values as a single column instead.
+- A single column next to a layout that already takes under a bit per
+  element, such as a replay, is left to that layout.
+- A single column has its first block measured before the sort. If that
+  takes at most two thirds of the bits that an index would take, by the
+  estimate under [plain vectors](#plain-vectors), the rest is measured
+  too, and the sort is skipped if all of it does. For the values of a
+  matrix whose layouts were tried or turned away, the test is the
+  stricter one described there. Measuring stops and goes on between
+  blocks, so no block is measured twice.
+
+Three more cases have balanced mode measure the usual blocks first, in
+full, and the dictionary then only until it is the larger. One is a
+matrix that may fall under the cutoff, which then needs no sort: four
+samples of the usual blocks, at most a sixteenth of the elements or 1,024
+of them, take under four bits per element. Another is a dictionary of
+over three quarters of the rows, which is the literal with an index added
+and takes as long to measure. The last is the column whose first block
+said little of the rest. None of the three changes what is written. Where
+the dictionary went first, the literal is measured as far as the cutoff
+needs.
 
 The index takes the block search of balanced mode, in compact mode
 too, with four of compact mode's further searches added back: patches
@@ -264,8 +274,8 @@ lighter index search described above.
 
 `ggplot2::diamonds`, `nycflights13::weather` and 300,000 random doubles
 and integers kept their sizes, taking at most 1 ms longer. A winning
-trial still encodes the dictionary twice, to measure and to write it.
-That costs most where the dictionary saves least. In the forest, 39% of
+trial then encoded the dictionary twice, to measure and to write it,
+which cost most where the dictionary saves least. In the forest, 39% of
 the split values are distinct, and the dictionary saves 5% to 11% of
 each tree's split values. No sampled measure tried separated those
 vectors from fitted values: neither the share of distinct values, nor
@@ -326,7 +336,19 @@ need neither the merge nor a second measurement of the index.
 The writer measures the remapped index and extra values as blocks and
 allows two bytes for the reference. A wider index can cost more than
 the values it saves. The winner still has to beat the ordinary blocks
-and any competing layout. The trial fits in the sort's scratch space.
+and any competing layout. The shared form is measured first, and alone,
+where the earlier dictionary has every value, or in balanced mode where
+it has at least half of them and the index gets no wider: a dictionary of
+its own has nothing left to win with.
+
+Balanced mode also stops measuring the ordinary blocks of every column
+that shares a dictionary. After three in a row have lost to the same one,
+those of the next column are passed over, then those of the next two,
+and so on up to sixteen, with one measured in between. A column passed
+over is expected to take as many bytes a row as the last one measured, or
+what its own first 2,048 elements take if that is less, as they do where
+an earlier vector predicts it. The dictionary has to come under 15/16 of
+that, or the blocks are measured after all. The trial fits in the sort's scratch space.
 Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no dictionaries.
 
 The reader keeps the same slots only when the stream sets bit 28. It
