@@ -112,14 +112,16 @@ test_that("a run's columns that depend on the distant key keep it", {
   expect_lt(length(bytes), length(run_first) - 500L)
 })
 
-test_that("a later table can still take its rows from the columns after the run (#823)", {
+test_that("a later table can take its rows from the columns around the run (#823)", {
   scope_envvars(compression_switches)
   x <- distant_key_table()
   # with these, more number columns than a row map has sources
   for (j in 26:34)
     x[[paste0("group", j)]] <- rep(sample.int(32L, nrow(x) / 128L, TRUE), each = 128L)
   x$section <- x$section + 10L * sample.int(100L, nrow(x), TRUE)
-  x <- x[c("key", sprintf("group%d", 1:34), "code", "section")]
+  # the first columns too, as the run goes ahead of them
+  x$noise <- runif(nrow(x))
+  x <- x[c("noise", "key", sprintf("group%d", 1:34), "code", "section")]
   some <- x[sort(sample.int(nrow(x), 32768L)), ]
   row.names(some) <- NULL
   tables <- list(x, some)

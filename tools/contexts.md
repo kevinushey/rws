@@ -86,6 +86,11 @@ events fill in. In synthetic logs of 131,072 events with such a run of
 attributes and then 10 fields. No move at all took 14 to 16% more than
 either. Putting all of the run first cost 1.5% in the second case.
 
+The end of the run goes ahead of every column, not just of the key, so
+that the first columns are newer than it as well. With 12 columns of
+random doubles before the key, a table and half of its rows took 6.24 MB
+that way, and 7.86 MB with the end of the run right before the key.
+
 This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer
 skips active row maps, class wrappers and columns with attributes more

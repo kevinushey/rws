@@ -2350,9 +2350,9 @@ static rws_column_order distant_order(
 
   /* Write the end of the run before all the other columns, which stay in
      order. The 13 to 18 columns left of it let PRUNED columns after it have
-     the key, and can still have it themselves. Moving the active columns
-     instead would make them old number columns, and a later table's row map
-     has only the newest as sources (#823). */
+     the key, and can still have it themselves. The columns that change most
+     are then the newest, and a later table's row map can take its rows only
+     from the newest number columns (#823). */
   unsigned key = first - distance;
   if (!rws_column_is_reference(w, items, key, items[key]))
     return (rws_column_order) { 0, key + RWS_CONTEXT_KEYS + 1 - PRUNED, middle };
