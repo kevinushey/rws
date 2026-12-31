@@ -1302,7 +1302,13 @@ static void trial_flush(text_trial* trial)
       if (matched != 0 && matched + sizeof(uint32_t) < found)
         found = matched + sizeof(uint32_t);
     }
-    rws_keep_prefix(window, space->work, n);
+
+    /* With text prefixes off, a block still holds the references of two or
+       three regions. What is before the first block stands for those. */
+    if (trial->w->policy.try_prefix)
+      rws_keep_prefix(window, space->work, n);
+    else
+      trial->window = NULL;
   }
 
   trial->size += found;
@@ -1366,8 +1372,8 @@ static void chunk_indices(const rws_table* table, const SEXP* strings, size_t n,
   }
 }
 
-/* The rows of a region that a trial compresses: a quarter of them, from its
-   middle on. */
+/* The rows that the trial of a first region compresses: a quarter of them,
+   from its middle on. */
 typedef struct trial_rows {
   size_t start;
   size_t end;
@@ -1438,15 +1444,14 @@ static void keep_references(
  * before Zstandard has seen either. That misjudges words in the order of
  * a text: references to them repeat in phrases and compress to far less
  * than their widths, and the index of a dictionary does not (#432). So
- * compress some rows of the region both ways for the dictionary that it
- * chose, and keep it only if they come out smaller.
+ * compress rows of the region both ways for the dictionary that it chose,
+ * and keep it only if they come out smaller.
  *
  * In the rows of tried_rows(), most labels have been used before and no
  * longer hide what the rest takes. All of the region took three times as
- * long to tell the same (#827). The
- * references are compressed against those of the rows before, as the writer
- * would match them to. On their own they made the dictionary look better
- * than it is for the words of a text.
+ * long to tell the same (#827). The references are compressed against those
+ * of the rows before, as the writer would match them to. On their own they
+ * made the dictionary look better than it is for the words of a text.
  *
  * Where most labels are new to the stream, the dictionary may take a little
  * more than the references do, as a share of its indices: the strings can be
@@ -1456,10 +1461,12 @@ static void keep_references(
  * smaller. References also take more in the first rows of the region, where
  * they have less to match, than in the ones that are tried.
  *
- * 'before', if not NULL, is the first region of the column, which is then
- * among the rows before. '*cost', if not NULL, has the most that the indices
- * of the whole region may take, going by these rows, and gets what the
- * region takes with the dictionary beyond writing each of its strings once.
+ * 'before', if not NULL, is the first region of the column, and stands for
+ * the rows before this one. All rows are compressed then, as any part of a
+ * region can be what repeats the first. '*cost', if not NULL, has the most
+ * that the indices of the whole region may take, going by the rows that are
+ * compressed, and gets what the region takes with the dictionary beyond
+ * writing each of its strings once.
  */
 static bool chunk_saves(
   rws_writer* w,
@@ -1470,12 +1477,13 @@ static bool chunk_saves(
   const SEXP* before,
   size_t* cost
 ) {
-  trial_rows tried = tried_rows(n);
+  trial_rows tried = before != NULL ? (trial_rows) { 0, n } : tried_rows(n);
   size_t start = tried.start;
   size_t end = tried.end;
   size_t rows = end - start;
   size_t held = (end + rows) * sizeof(uint32_t);
-  uint8_t* room = rws_writer_scratch(w, held + RWS_TEXT_HISTORY_SIZE);
+  bool matched = w->policy.try_prefix || before != NULL;
+  uint8_t* room = rws_writer_scratch(w, held + (matched ? RWS_TEXT_HISTORY_SIZE : 0));
   uint32_t* indices = (uint32_t*) room;
   uint32_t* written = indices + end;
 
@@ -1536,7 +1544,6 @@ static bool chunk_saves(
   /* Where the writer matches no block of text to the text before it, the
      first trial does not either. */
   rws_prefix window = { room + held, 0, 0 };
-  bool matched = w->policy.try_prefix || before != NULL;
   if (matched)
     keep_references(w, before, references, indices, start, known, &window);
   text_trial plain = { w, w->workspace.work, 0, known, matched ? &window : NULL };
@@ -1616,11 +1623,10 @@ static inline uint64_t hash_pair(const SEXP* strings)
 }
 
 /*
- * Whether one in 16 pairs of strings is one of the first region's too, among
- * the rows that a trial of a region of 'n' rows compresses. If not, their
- * ordinary references gain nothing from those of that region. Pairs that
- * share a slot hide one another, which leaves more than half of a region
- * that repeats the first.
+ * Whether one in 16 pairs of strings in a region of 'n' rows is one of the
+ * first region's too. If not, its ordinary references gain nothing from
+ * those of that region. Pairs that share a slot hide one another, which
+ * leaves more than half of a region that repeats the first.
  */
 static bool repeats_rows(rws_writer* w, const SEXP* first, const SEXP* strings, size_t n)
 {
@@ -1632,13 +1638,12 @@ static bool repeats_rows(rws_writer* w, const SEXP* first, const SEXP* strings, 
     seen[hash >> (64 - SLOT_BITS)] = (uint32_t) hash;
   }
 
-  trial_rows tried = tried_rows(n);
   size_t found = 0;
-  for (size_t i = tried.start; i + 1 < tried.end; i++) {
+  for (size_t i = 0; i + 1 < n; i++) {
     uint64_t hash = hash_pair(strings + i);
     found += seen[hash >> (64 - SLOT_BITS)] == (uint32_t) hash;
   }
-  return found >= (tried.end - tried.start) / 16;
+  return found >= n / 16;
 }
 
 /*

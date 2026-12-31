@@ -33,14 +33,14 @@ compresses a block of text in one or two ways where the writer keeps the
 smallest of several, counts a string that fills a block at its length, and
 allows 32 bytes for the framing of a dictionary.
 
-A later region gets a second trial, with one difference: the references of
-the first region are among those that its own are compressed against. A
-region written as ordinary references gives a good deal to the next if that
-repeats it, and nothing if not. So the trial is made of the next region that
-the estimate would give a dictionary and that has pairs of neighboring
-strings from the first region: at least one in 16 of those in the rows that
-the trial compresses. Regions until then go by the estimate. What the trial finds holds for the rest of the column, which
-either goes on by the estimate or is written as ordinary references.
+A later region gets a second trial, of all its rows, with its references
+compressed against those of the first region. A region written as ordinary
+references gives a good deal to the next if that repeats it, and nothing if
+not. So the trial is made of the next region that the estimate would give a
+dictionary and where at least one in 16 pairs of neighboring strings is one
+of the first region's. Regions until then go by the estimate. What the trial
+finds holds for the rest of the column, which either goes on by the estimate
+or is written as ordinary references.
 
 The references of the first region are a model in that second trial. They
 are never written, since that region has its dictionary by then,
@@ -100,16 +100,20 @@ million instructions over the workspaces, to save 60 KiB. Now they take about
   `Lahman::People` would lose 3.7 kB of the 12.9 kB that it saves. A quarter
   without the rows before it to match favored dictionaries by about 3% for
   words, and by more for phrases, where one column came out 6% larger.
-  What this gives up is among columns that repeat phrases of earlier strings:
-  later rows have more to match than the first ones, so their references
-  look cheaper than those of the region are. Over 144 columns made that way,
-  the files are 0.2% larger in all than with trials of whole regions, and
-  one of them is 14% larger, though none is larger than without dictionaries.
+  What this gives up is among words in phrases that repeat: later rows have
+  more to match than the first ones, so their references look cheaper than
+  those of the region are. The worst of 172 columns made that way is one of
+  65,536 words after a vector of the same words. It takes 134,731 bytes, as
+  it does without dictionaries, where a trial of the whole region kept one
+  and took 110,561. Others are up to 7% smaller than with such a trial.
 - **One trial of the first region.** The baseball workspace's `playerID` had
   the same trial twice, to choose between coded indices and regional
   dictionaries, and to write the latter.
 - **Fewer second trials.** `playerID` runs by player, so its second region
-  repeats nothing of the first.
+  repeats nothing of the first. A region that does repeat some of it is
+  still tried in full, since it can do so in any of its rows: with a quarter
+  of them, a column whose second region repeats half of the first was up to
+  25% larger. No column of the workspaces has such a trial.
 - **No estimate for keys.** Columns of strings that are nearly all different
   took more than half of the time spent on estimates.
 
