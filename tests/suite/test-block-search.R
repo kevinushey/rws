@@ -220,6 +220,30 @@ test_that("a palette is written for any number of values that leaves the block s
   expect_true(any(won) && !all(won))
 })
 
+test_that("a palette that cannot beat the winner so far is not looked for", {
+  scope_compression_test(RWS_PALETTE = 1)
+  set.seed(830)
+  skipped <- function(x) .Call(rws:::r_rws_diagnostics, x)[["palette_skipped"]]
+
+  # Packing takes a bit for each value. So would a palette, and there is
+  # room for those bits but not for the two values as well.
+  x <- sample(0:1, 65536L, TRUE)
+  expect_identical(written_blocks(rws_serialize(x))$filter[2], "pack")
+  expect_identical(skipped(x), 1)
+
+  # The first of two vectors is a palette. The second is one more, and is
+  # predicted from it in next to no bytes before a palette is tried.
+  first <- sample.int(2^30, 1000L)[sample.int(1000L, 65536L, TRUE)]
+  x <- list(first, first + 1L)
+  expect_identical(skipped(x), 0)
+  Sys.setenv(RWS_LINEAR = 1)
+  expect_identical(skipped(x), 1)
+  bytes <- rws_serialize(x)
+  blocks <- written_blocks(bytes)
+  expect_identical(blocks$filter[blocks$size == 4 * 65536], c("palette", "column"))
+  expect_identical(rws_unserialize(bytes), x)
+})
+
 test_that("a palette of doubles that a fixed hash puts in one slot takes as long as another", {
   scope_envvars(compression_switches)
   set.seed(555)

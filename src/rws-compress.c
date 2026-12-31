@@ -36,6 +36,7 @@ typedef struct block_search {
   rws_packing alternative;
   bool have_alternative;
   bool grid_patches;
+  size_t without_lattice; /* the best size but for a float32 lattice: 0 if none is used, or if it is not counted */
 } block_search;
 
 static size_t best_size(const block_search* search)
@@ -2213,10 +2214,8 @@ static void try_prediction_filters(block_search* search)
     consider_filter(search, buffers.block, size, RWS_FILTER_FLOAT32, search->trial);
 
     size_t after = best_size(search);
-    if (savings && after < before && buffers.block[0] == RWS_FLOAT32_LATTICE) {
-      size_t without = plain && after - size + plain < before ? after - size + plain : before;
-      savings->lattice += without - after;
-    }
+    if (savings && after < before && buffers.block[0] == RWS_FLOAT32_LATTICE)
+      search->without_lattice = plain && after - size + plain < before ? after - size + plain : before;
   }
 }
 
@@ -2226,15 +2225,23 @@ static void try_prediction_filters(block_search* search)
 static void try_palette(block_search* search)
 {
   rws_writer* w = search->writer;
-  if (!w->policy.try_palette)
-    return;
+  size_t without = search->without_lattice;
+  if (w->policy.try_palette) {
+    unsigned width = search->width;
+    uint8_t* dest = candidate_buffer(search);
+    /* What a lattice saves is counted from the smallest block without it,
+       which can be a palette that the lattice beats. */
+    size_t budget = without ? without : best_size(search);
+    size_t size = rws_encode_palette(&w->workspace, search->stats, search->data, search->n, width, budget, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
+    consider_filter(search, dest, size, filter, search->trial);
 
-  unsigned width = search->width;
-  uint8_t* dest = candidate_buffer(search);
-  size_t budget = best_size(search);
-  size_t size = rws_encode_palette(&w->workspace, search->stats, search->data, search->n, width, budget, dest);
-  unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
-  consider_filter(search, dest, size, filter, search->trial);
+    rws_encoding palette = { dest, size, RWS_CODEC_STORED, filter };
+    if (without && size && block_size(search->n, &palette, NULL) < without)
+      without = block_size(search->n, &palette, NULL);
+  }
+  if (without)
+    w->prediction.sample_savings->lattice += without - best_size(search);
 }
 
 static void try_sparse_filters(block_search* search, bool runs)
