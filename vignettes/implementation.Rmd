@@ -408,7 +408,9 @@ can neither hold interrupts nor see them (see "Temporary storage"
 below). It then calls `R_CheckUserInterrupt()` between two vectors, once
 16 MiB have gone through it since the last call. That runs R's event
 handlers, and R code that handles an interrupt can resume the write, so
-each call is a callback.
+each call is a callback. Without `R_withCallingErrorHandler`, which R has
+from 4.0 on, R code that handles an error of R's own during a write, such
+as a failed allocation, cannot be interrupted until it is done.
 
 ## Saving memory
 
@@ -556,7 +558,9 @@ error if it tries. An uncompressed write checks only before it runs other
 code. The writer lets go of interrupts while it runs a wrapper method, or
 R's serializer where that can run R code. R handles one that comes then,
 as in any R code, and a handler can resume it: the writer is ready for a
-callback there.
+callback there. It also lets go before an error reaches the handlers of
+the code that asked for the write, as they can run for as long as they
+like.
 
 R's serializer writes compiled code, and a workspace can hold hundreds
 of functions. It runs no R code for most of them, so the writer keeps
