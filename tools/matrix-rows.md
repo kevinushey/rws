@@ -93,7 +93,7 @@ to pay for its time (#820):
   it: the rows of a level come together, and with them all the columns
   of the factor. A replay that takes less than an index would is not
   competed with. In the workspaces and package data sets no matrix did,
-  and of the 18 turned away two would have won: one of the rna_seq
+  and two of those turned away would have won: one of the rna_seq
   workspace and `spam::USprecip`. Both now take a dictionary of their
   values as a single column instead, in fewer bytes.
 - The values of a matrix next to a replay that takes under a bit for each
@@ -121,6 +121,23 @@ and takes as long to measure. The last is the column whose first block
 said little of the rest. None of the three changes what is written. Where
 the dictionary went first, the literal is measured as far as the cutoff
 needs.
+
+These checks cut the time that dictionaries add to a balanced save about
+in half on the 29 workspaces of the [scorecard](codec-scorecard.md), and
+made one of them 5 KiB smaller (#820):
+
+| Balanced mode | Saved | Added time before | After |
+| --- | ---: | ---: | ---: |
+| M4 Pro, all kinds | 5,127 KiB | 176 ms (35 ms/MiB) | 85 ms (17 ms/MiB) |
+| Single columns alone | 4,833 KiB | | 72 ms (15 ms/MiB) |
+| Matrices alone | 321 KiB | | 20 ms (64 ms/MiB) |
+| Ryzen 9 5950X, all kinds | 5,049 KiB | 426 ms (87 ms/MiB) | 255 ms (52 ms/MiB) |
+
+The M4 rows are counted instructions at a fixed speed. The Ryzen was
+shared, and its rounds ranged from 31 to 66 ms/MiB after the change. A
+column of a matrix can win as either kind, so the kinds add up to more
+than the whole. Without those of matrices, `flight_models` would be 2.7%
+larger and `census_income` 1.8%.
 
 The index takes the block search of balanced mode, in compact mode
 too, with four of compact mode's further searches added back: patches
