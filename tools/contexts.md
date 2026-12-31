@@ -537,20 +537,20 @@ Times are in milliseconds.
 
 ### Lists and environments on the workspaces
 
-Main at f31f4cb2 against this branch at 57b2b7c7, in compact mode, three
+Main at f31f4cb2 against this branch at b4a3f52d, in compact mode, three
 runs each. The other 22 workspaces came out the same, and every round trip
 is identical.
 
 | Workspace | Before | After | Saved | Save | Load |
 | --- | ---: | ---: | ---: | --- | --- |
-| flight_models | 4,620,485 | 3,789,911 | 18.0% | 747 → 744 | 186 → 200 |
-| diamonds | 6,509,970 | 5,537,230 | 14.9% | 527 → 825 | 32.7 → 179 |
-| census_income | 1,618,365 | 1,492,713 | 7.8% | 329 → 359 | 24.2 → 34.2 |
-| shakespeare | 7,018,168 | 6,845,201 | 2.5% | 262 → 354 | 125 → 158 |
-| rna_seq | 17,116,178 | 16,884,605 | 1.4% | 275 → 347 | 186 → 228 |
-| email_network | 1,068,238 | 1,067,259 | 0.1% | 137 → 127 | 9.3 → 11.7 |
-| health_survey | 2,386,864 | 2,386,192 | 0.0% | 728 → 724 | 56.1 → 56.2 |
-| All 29 | 125,807,537 | 123,472,380 | 1.9% | 8,304 → 8,674 | 1,701 → 1,963 |
+| flight_models | 4,620,485 | 3,789,911 | 18.0% | 846 → 819 | 189 → 220 |
+| diamonds | 6,509,970 | 5,537,230 | 14.9% | 528 → 729 | 30.7 → 125 |
+| census_income | 1,618,365 | 1,492,713 | 7.8% | 384 → 408 | 24.4 → 31.7 |
+| shakespeare | 7,018,168 | 6,845,201 | 2.5% | 240 → 320 | 103 → 129 |
+| rna_seq | 17,116,178 | 16,884,605 | 1.4% | 266 → 341 | 167 → 222 |
+| email_network | 1,068,237 | 1,067,258 | 0.1% | 120 → 123 | 10.0 → 11.9 |
+| health_survey | 2,386,864 | 2,386,192 | 0.0% | 706 → 709 | 55.4 → 52.0 |
+| All 29 | 125,807,534 | 123,472,377 | 1.9% | 8,401 → 8,567 | 1,661 → 1,835 |
 
 Lists of 300,000 rows that contexts cannot help show what the trials cost.
 "Every trial" is a build that ran each to its end, with neither the count
@@ -788,8 +788,8 @@ cannot disagree. It now
   column is found ahead only if its rows times its levels are at most
   `RWS_CONTEXT_MAX_CONTEXTS`;
 - starts a search of a context's tree, whose room is a power of two,
-  below the top, and of the counts with no context at the highest bit
-  of their size.
+  below the top. The counts with no context now have
+  [a tree of their own](#counts-with-no-context).
 
 Every coded byte is the same. Each change was worth 2 to 6 points of
 the decoder's time on the M4. The 603 columns decoded alone, from bytes
@@ -848,6 +848,41 @@ Two changes of the coded layout were measured and left:
   columns of many values seen once, such as livestock's, −8.8% to
   −34.8%, which a model that forgets old counts might get as well. How
   fast it would decode was not measured.
+
+### Counts with no context
+
+Vectors outside data frames often have thousands of values and no context.
+Each row then found its number in a binary tree of the counts, 14 steps
+deep for 10,000 values, each of which waits for the one before. That made
+diamonds, whose random forest has 100 such vectors, load in 179 ms instead
+of the 33 it took as blocks. Now
+
+- the tree has 16 counts to a node, each holding what comes before it
+  there, so 65,536 values take four steps, and each step adds to a node or
+  searches it with vector instructions. A node of 32 loaded at most 4%
+  faster;
+- the decoder first looks at the number that has come up most, which can be
+  that of half the rows, and needs no search if that is it;
+- a new number is told from the others with a product, which spares it the
+  second division;
+- the range coder moves all the bytes that a row takes or gives at once,
+  since how many there are is hard to predict.
+
+Every coded byte is the same: a test has the hashes of what the binary tree
+wrote. Nanoseconds a row, for 34,000 rows of which some share have one
+number and the rest are drawn with the chance of number `i` as `1 / i`:
+
+| Values | None | A fifth | Two fifths | Three fifths |
+| ---: | --- | --- | --- | --- |
+| 20 | 22 → 20 | 22 → 20 | 21 → 19 | 21 → 15 |
+| 300 | 33 → 27 | 34 → 27 | 33 → 24 | 32 → 18 |
+| 4,000 | 40 → 27 | 40 → 26 | 40 → 23 | 39 → 17 |
+| 8,000 | 41 → 32 | 42 → 30 | 39 → 23 | 38 → 17 |
+
+The writer also measured the distinct values of each coded vector and then
+compressed them again to write them. It now keeps up to 4 MiB of the blocks
+it measured, as it does for a literal. diamonds went from 825 to 729 ms to
+save, and from 179 to 125 ms to load.
 
 ## Left out
 
