@@ -111,12 +111,13 @@ expect_r("${second}" "${found}" "R_HOME was changed to ${SECOND}")
 r_executable(first_executable "${first}")
 r_executable(second_executable "${second}")
 
-# A directory and a library that are neither R's. The library is not
-# built against, and an import library is not made in its place.
-set(include "${SOURCE}/inst/include")
+# Give the existing directory an alternate spelling, as SOURCE itself
+# can have on Windows. The library does not exist and stays as given.
+set(include "${SOURCE}/./inst/include")
+get_filename_component(expected_include "${include}" REALPATH)
 set(library "${BUILD}/given-libR")
 string(
-  REGEX REPLACE "(^|\n)R_INCLUDE_DIR:PATH=[^\n]*" "\\1R_INCLUDE_DIR:PATH=${include}"
+  REGEX REPLACE "(^|\n)R_INCLUDE_DIR:PATH=[^\n]*" "\\1R_INCLUDE_DIR:PATH=${expected_include}"
   expected "${first}"
 )
 string(
