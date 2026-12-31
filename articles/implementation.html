@@ -126,7 +126,9 @@ hashes a file as it reads it, and checks the digest after the end
 marker. It checks the digest earlier, by hashing the rest of the file,
 before it calls an unwrap method, R’s own <code>R_Unserialize()</code>,
 or the functions of R that find a namespace or an attached package,
-which can load the package.</p>
+which can load the package. It also does so before it allocates a vector
+several times larger than the file, since a damaged length can ask for
+more memory than there is.</p>
 <p>Here is the complete layout of <code>shared</code> after the header.
 The bytes in the left column are hexadecimal.</p>
 <table class="table">
@@ -271,7 +273,8 @@ saved or a previous evaluation was interrupted. In either case rws
 writes the promise as an object, with that state in its flags. Trying to
 force it after loading gives R’s usual error in the first case and a
 warning before restarting in the second. Feature bit 8 announces these
-flags.</p>
+flags. A promise that C code has given attributes is written as an
+object too, since a binding has no place for them.</p>
 <p>An evaluation frame such as
 <code>with(list(x = 1, x = 2), environment())</code> has two bindings
 for <code>x</code>. Removing the first reveals the second. An
@@ -530,7 +533,9 @@ Windows, the writer can neither hold interrupts nor see them (see
 <code>R_CheckUserInterrupt()</code> between two vectors, once 16 MiB
 have gone through it since the last call. That runs R’s event handlers,
 and R code that handles an interrupt can resume the write, so each call
-is a callback.</p>
+is a callback. Without <code>R_withCallingErrorHandler</code>, which R
+has from 4.0 on, R code that handles an error of R’s own during a write,
+such as a failed allocation, cannot be interrupted until it is done.</p>
 </div>
 <div class="section level2">
 <h2 id="saving-memory">Saving memory<a class="anchor" aria-label="anchor" href="#saving-memory"></a>
@@ -673,7 +678,9 @@ error if it tries. An uncompressed write checks only before it runs
 other code. The writer lets go of interrupts while it runs a wrapper
 method, or R’s serializer where that can run R code. R handles one that
 comes then, as in any R code, and a handler can resume it: the writer is
-ready for a callback there.</p>
+ready for a callback there. It also lets go before an error reaches the
+handlers of the code that asked for the write, as they can run for as
+long as they like.</p>
 <p>R’s serializer writes compiled code, and a workspace can hold
 hundreds of functions. It runs no R code for most of them, so the writer
 keeps its hold, with which R’s own look for an interrupt returns at

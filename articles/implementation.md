@@ -67,7 +67,9 @@ hashes a file as it reads it, and checks the digest after the end
 marker. It checks the digest earlier, by hashing the rest of the file,
 before it calls an unwrap method, R’s own `R_Unserialize()`, or the
 functions of R that find a namespace or an attached package, which can
-load the package.
+load the package. It also does so before it allocates a vector several
+times larger than the file, since a damaged length can ask for more
+memory than there is.
 
 Here is the complete layout of `shared` after the header. The bytes in
 the left column are hexadecimal.
@@ -201,7 +203,8 @@ saved or a previous evaluation was interrupted. In either case rws
 writes the promise as an object, with that state in its flags. Trying to
 force it after loading gives R’s usual error in the first case and a
 warning before restarting in the second. Feature bit 8 announces these
-flags.
+flags. A promise that C code has given attributes is written as an
+object too, since a binding has no place for them.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
 has two bindings for `x`. Removing the first reveals the second. An
@@ -417,7 +420,9 @@ see them (see “Temporary storage” below). It then calls
 `R_CheckUserInterrupt()` between two vectors, once 16 MiB have gone
 through it since the last call. That runs R’s event handlers, and R code
 that handles an interrupt can resume the write, so each call is a
-callback.
+callback. Without `R_withCallingErrorHandler`, which R has from 4.0 on,
+R code that handles an error of R’s own during a write, such as a failed
+allocation, cannot be interrupted until it is done.
 
 ## Saving memory
 
@@ -573,7 +578,9 @@ error if it tries. An uncompressed write checks only before it runs
 other code. The writer lets go of interrupts while it runs a wrapper
 method, or R’s serializer where that can run R code. R handles one that
 comes then, as in any R code, and a handler can resume it: the writer is
-ready for a callback there.
+ready for a callback there. It also lets go before an error reaches the
+handlers of the code that asked for the write, as they can run for as
+long as they like.
 
 R’s serializer writes compiled code, and a workspace can hold hundreds
 of functions. It runs no R code for most of them, so the writer keeps
