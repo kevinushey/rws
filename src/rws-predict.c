@@ -1134,50 +1134,95 @@ static bool ordered_sample(const uint8_t* data, size_t count)
   return near >= 24;
 }
 
+static inline uint64_t zigzag64(uint64_t diff)
+{
+  return (diff << 1) ^ (0 - (diff >> 63));
+}
+
+#define ORDERED_POINTS 64
+
+/*
+ * Whether first or second differences (1 or 2) should take fewer bits, or
+ * zero if neither has a chance to make the block smaller than 'most' bytes.
+ *
+ * What the low planes of a difference hold is mostly noise, so it takes
+ * about as many bits as its code has, less the low bits that are zero in
+ * all of them, as in numbers from runif(). One that the sample has met
+ * before costs next to nothing, as in a sorted column of few values.
+ * Differences that won were hardly ever estimated at over a byte a value
+ * more than what they beat, and most that lost were: see
+ * tools/prediction.md.
+ */
+static unsigned choose_order(const uint8_t* data, size_t count, size_t most)
+{
+  size_t bits[2];
+  for (unsigned j = 0; j < 2; j++) {
+    uint64_t seen[ORDERED_POINTS], any = 0;
+    size_t total = 0, distinct = 0;
+    for (unsigned k = 0; k < ORDERED_POINTS; k++) {
+      size_t i = 1 + k * (count - 2) / ORDERED_POINTS;
+      uint64_t key = ordered_key(data + 8 * i);
+      uint64_t diff = ordered_key(data + 8 * (i + 1)) - key;
+      if (j == 1)
+        diff -= key - ordered_key(data + 8 * (i - 1));
+
+      seen[k] = diff;
+      unsigned first = 0;
+      while (seen[first] != diff)
+        first++;
+      if (first < k || diff == 0)
+        continue;
+
+      any |= diff;
+      distinct++;
+      for (uint64_t code = zigzag64(diff); code != 0; code >>= 1)
+        total++;
+    }
+
+    for (; any != 0 && !(any & 1); any >>= 1)
+      total -= distinct;
+    bits[j] = total;
+  }
+
+  /* The sample is off by a bit or so, and where the two are that close
+     first differences mostly win. */
+  unsigned order = bits[1] + 2 * ORDERED_POINTS < bits[0] ? 2 : 1;
+  return bits[order - 1] * count / ORDERED_POINTS > 8 * (most + count) ? 0 : order;
+}
+
 /* PREDICT8 methods 4 and 5 store one byte of method followed by eight
    frames of shuffled zigzag residuals. All arithmetic wraps modulo 2^64.
    Both predictors start from zero again at the next block. */
-size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t budget, uint8_t* dest, uint8_t* scratch)
+size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t budget, uint8_t* dest)
 {
   size_t count = n / 8;
   if (!ordered_sample(data, count))
     return 0;
 
   size_t most = budget < n ? budget : n;
-  size_t best = most;
+  unsigned order = choose_order(data, count, most);
+  if (order == 0)
+    return 0;
+
   uint8_t* planes = (uint8_t*) w->workspace.wholes;
-  for (unsigned order = 1; order <= 2; order++) {
-    uint64_t previous = 0, step = 0;
-    for (size_t i = 0; i < n; i += 8) {
-      uint64_t key = ordered_key(data + i);
-      uint64_t diff = key - previous;
-      uint64_t error = order == 1 ? diff : diff - step;
-      uint64_t code = (error << 1) ^ (0 - (error >> 63));
-      memcpy((uint8_t*) w->workspace.codes + i, &code, 8);
-      previous = key;
-      step = diff;
-    }
-    rws_shuffle((uint8_t*) w->workspace.codes, planes, n, 8);
-    size_t used = 1;
-    for (size_t i = 0; i < n; i += count) {
-      size_t size = 0;
-      if (used < best) {
-        size_t room = rws_frame_room(best, used);
-        size = rws_zstd_compress(w->workspace.encoder, planes + i, count, scratch + used, room);
-      }
-      if (!size) {
-        used = best;
-        break;
-      }
-      used += size;
-    }
-    if (used < best) {
-      dest[0] = RWS_ORDERED_FIRST + order - 1;
-      memcpy(dest + 1, scratch + 1, used - 1);
-      best = used;
-    }
+  uint64_t previous = 0, step = 0;
+  for (size_t i = 0; i < n; i += 8) {
+    uint64_t key = ordered_key(data + i);
+    uint64_t diff = key - previous;
+    uint64_t code = zigzag64(order == 1 ? diff : diff - step);
+    memcpy((uint8_t*) w->workspace.codes + i, &code, 8);
+    previous = key;
+    step = diff;
   }
-  return best < most ? best : 0;
+  rws_shuffle((uint8_t*) w->workspace.codes, planes, n, 8);
+
+  dest[0] = RWS_ORDERED_FIRST + order - 1;
+  size_t used = 1;
+  for (size_t i = 0; i < n && used < most; i += count) {
+    size_t size = rws_zstd_compress(w->workspace.encoder, planes + i, count, dest + used, rws_frame_room(most, used));
+    used = size ? used + size : most;
+  }
+  return used < most ? used : 0;
 }
 
 static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)

@@ -2187,12 +2187,6 @@ static void try_prediction_filters(block_search* search)
   if (width != 8 || search->plan != NULL)
     return;
 
-  if (w->policy.try_ordered) {
-    trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_ordered(w, data, n, best_size(search), buffers.block, buffers.frame);
-    consider_filter(search, buffers.block, size, RWS_FILTER_PREDICT8, search->trial);
-  }
-
   if (w->policy.try_float32) {
     trial_buffers buffers = spare_buffers(search);
     /* Differences won most blocks of real grids. The keys themselves won
@@ -2225,6 +2219,14 @@ static void try_prediction_filters(block_search* search)
       size_t without = plain && after - size + plain < before ? after - size + plain : before;
       savings->lattice += without - after;
     }
+  }
+
+  /* Float32 has the same steps in half the bytes, and differences of the
+     doubles took nothing more off real floats (tools/prediction.md). */
+  if (w->policy.try_ordered && search->best.filter != RWS_FILTER_FLOAT32) {
+    uint8_t* dest = spare_block(&w->workspace, &search->best);
+    size_t size = rws_encode_ordered(w, data, n, best_size(search), dest);
+    consider_filter(search, dest, size, RWS_FILTER_PREDICT8, search->trial);
   }
 }
 
