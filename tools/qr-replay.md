@@ -126,9 +126,10 @@ neither the other way of rounding nor another choice of the scales can
 bring down, so a row that is still wrong does not count. The limit is on
 the size that the writer estimates, by which it has always chosen
 between the two, so the choice is the same as after a whole search. A
-narrower matrix is searched in less time than its dictionary takes, and
-most matrices with more different rows have no dictionary to lose to:
-both are tried as before.
+narrower matrix is searched in less time than its dictionary takes,
+so the replay goes first. When the replay takes less than one bit
+per row, only matrices with few different rows in the sample get a
+[row dictionary trial](matrix-rows.md#when-the-trial-runs).
 
 The replay is written only if it is smaller than the ordinary blocks.
 Those are measured first, as far as the most that the replay can come
