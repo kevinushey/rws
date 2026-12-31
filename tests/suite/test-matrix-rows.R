@@ -539,19 +539,19 @@ test_that("balanced mode numbers the rows of a matrix only if they repeat or sor
 test_that("balanced mode finds the rows that repeat however they are arranged", {
   scope_envvars(compression_switches)
   set.seed(820)
-  for (rows in c(65536L, 458752L)) {
-    distinct <- rows / 7L
+  for (distinct in 32L * c(293L, 2048L)) {
     table <- cbind(sample.int(50L, distinct, TRUE), matrix(sample.int(2e9L, 3L * distinct, TRUE), distinct))
     places <- list(
       stacked = rep(seq_len(distinct), 7L),
       in_place = rep(seq_len(distinct), each = 7L),
-      in_batches = as.vector(vapply(seq_len(distinct %/% 32L), function(i) (i - 1L) * 32L + sample(rep(1:32, 7L)), integer(7L * 32L)))
+      in_batches = as.vector(vapply(seq_len(distinct / 32L), function(i) (i - 1L) * 32L + sample(rep(1:32, 7L)), integer(7L * 32L)))
     )
     for (at in places) {
       x <- table[at, ]
-      expect_identical(numbered_rows(x), as.numeric(nrow(x)))
+      expect_identical(numbered_rows(x), 7 * distinct)
     }
-    expect_identical(numbered_rows(cbind(table[places$stacked, 1:3], sample.int(rows))), 0)
+    x <- cbind(table[places$stacked, 1:3], sample.int(7L * distinct))
+    expect_identical(numbered_rows(x), 0)
   }
 })
 

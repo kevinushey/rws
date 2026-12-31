@@ -282,11 +282,11 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
 
 #define SAMPLE_ROWS 2048
 
-/* Up to SAMPLE_ROWS different rows, whose number it returns, with any two
-   rows as likely to be among them as any others. A regular sample, or one
-   from every stretch, can miss all the rows that repeat at some distance.
-   Every step below maps the numbers up to 'mask' to each other, so
-   counting through them comes to each row once. */
+/* Up to SAMPLE_ROWS different rows, whose number it returns, in no order
+   and at no regular distance: a regular sample, or one from every stretch,
+   can miss all the rows that repeat at some distance. Matrices of as many
+   rows get the same sample. Every step below maps the numbers up to 'mask'
+   to each other, so counting through them comes to each row once. */
 static size_t sample_rows(int* at, size_t rows)
 {
   size_t count = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
