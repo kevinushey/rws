@@ -1893,6 +1893,8 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
 static double estimate(rws_writer* w, size_t n)
 {
   rws_contexts* h = w->histories.contexts;
+  if (w->stats != NULL)
+    w->stats->context_samples++;
   size_t sampled;
   double bits = choose(h, &h->chosen, n, &sampled);
   return bits / 8 * ((double) n / (double) sampled);
@@ -2721,14 +2723,24 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   number_indices(w, strings, n, table, distinct);
   rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
-  /* As in plan_numbers(), measure the blocks only as far as they have to go
-     for the coded indices to win, if the sample is right. */
   rws_contexts* h = w->histories.contexts;
   const plan* p = &h->chosen;
+  index_measure m = measure_index(w, h->symbols, n);
+
+  /* Blocks that take next to nothing leave the coded indices nothing to
+     save. Many dictionaries of a wide table are like that, and choosing
+     contexts for them takes longer than measuring them. */
+  size_t literal = index_cost(w, &m, literal_for(0, n));
+  if (m.offset == n && !rws_context_saves(0, literal + varint_size(p->rows) + varint_size(p->distinct), n)) {
+    w->prediction.sample_savings = NULL;
+    return false;
+  }
+
+  /* As in plan_numbers(), measure the blocks only as far as they have to go
+     for the coded indices to win, if the sample is right. */
   double estimated = estimate(w, n);
   size_t limit = literal_for(likely(estimated), n);
-  index_measure m = measure_index(w, h->symbols, n);
-  size_t literal = index_cost(w, &m, limit);
+  literal = index_cost(w, &m, limit);
   size_t size = SIZE_MAX;
   bool made = literal > limit;
   bool looked_up = lookup_won(w);

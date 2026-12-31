@@ -280,7 +280,9 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    of it and the margin below. A column that codes in less than that has
    won, whatever the rest of its blocks take. For any other the rest is
    measured, and the column is weighed against all of its blocks. A column
-   of one block is always measured in full.
+   of one block is always measured in full. A column whose blocks take so
+   little that coding it in no bytes would not save the margin is left to
+   them before a sample is taken.
 6. When group lookup won a block and the sample chose the preceding
    row followed by a key, the writer also codes the whole column with
    that key alone, at weight four. It keeps the smaller header and
