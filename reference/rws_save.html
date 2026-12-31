@@ -77,7 +77,8 @@ the code page used by the Windows file APIs.</p></dd>
 default. Inside a function, pass <code>envir = environment()</code> to save or
 load the current call's bindings, which is where base R's <code><a href="https://rdrr.io/r/base/load.html" class="external-link">load()</a></code>
 puts them by default. To avoid replacing existing variables, load
-into a new environment.</p></dd>
+into a new environment. User-defined database environments cannot
+be saved or loaded into.</p></dd>
 
 
 <dt id="arg-compress">compress<a class="anchor" aria-label="anchor" href="#arg-compress"></a></dt>

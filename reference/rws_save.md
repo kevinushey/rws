@@ -34,6 +34,7 @@ rws_load(file = "workspace.rws", envir = globalenv(), unwrap = TRUE)
   current call's bindings, which is where base R's
   [`load()`](https://rdrr.io/r/base/load.html) puts them by default. To
   avoid replacing existing variables, load into a new environment.
+  User-defined database environments cannot be saved or loaded into.
 
 - compress:
 
