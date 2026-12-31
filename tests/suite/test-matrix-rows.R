@@ -536,6 +536,18 @@ test_that("balanced mode numbers the rows of a matrix only if they repeat or sor
   expect_identical(rws_unserialize(rws_serialize(many)), many)
 })
 
+test_that("balanced mode finds the rows that repeat at a regular distance", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  # Of an odd number of copies, evenly spaced rows can all be different ones
+  # of the table.
+  rows <- 65536L
+  table <- cbind(sample.int(50L, rows, TRUE), matrix(sample.int(2e9L, 3L * rows, TRUE), rows))
+  size <- function(copies) length(rws_serialize(table[rep(seq_len(rows), copies), ]))
+  expect_lt(size(5L), 2 * size(1L))
+  expect_lt(size(7L), 2.5 * size(1L))
+})
+
 test_that("balanced mode numbers no column whose index would take more than the blocks do", {
   scope_envvars(compression_switches)
   set.seed(821)

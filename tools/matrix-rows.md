@@ -81,19 +81,21 @@ kept, as they would take as much memory as the literal's and seldom win.
 Balanced mode also asks for a sign that the dictionary will save enough
 to pay for its time (#820):
 
-- A matrix needs whole rows that repeat, in the same sample of up to
-  2,048 rows: enough repeats that at most three quarters of all rows are
-  likely to be different. Where they are not, a dictionary is the literal
-  in another order with an index added, and that order has to suit the
-  columns. So the sampled rows are sorted, and the values that this puts
-  next to an equal one have to make up at least eight times the bits of
-  an index. The QR matrix of a fit to a factor and a number does so where
-  no replay gives it: the rows of a level come together, and with them
-  all the columns of the factor. A replay that takes less than an index
-  would is not competed with. In the workspaces and package data sets
-  no matrix did, and of the 18 turned away two would have won: one of the
-  rna_seq workspace and `spam::USprecip`. Both now take a dictionary of
-  their values as a single column instead, in fewer bytes.
+- A matrix needs whole rows that repeat, in a sample of up to 2,048
+  rows: enough repeats that at most three quarters of all rows are
+  likely to be different. The sampled rows are not evenly spaced, or
+  copies of a table on top of each other could look all different. Where
+  rows hardly repeat, a dictionary is the literal in another order with
+  an index added, and that order has to suit the columns. So the sampled
+  rows are sorted, and the values that this puts next to an equal one
+  have to make up at least eight times the bits of an index. The QR
+  matrix of a fit to a factor and a number does so where no replay gives
+  it: the rows of a level come together, and with them all the columns
+  of the factor. A replay that takes less than an index would is not
+  competed with. In the workspaces and package data sets no matrix did,
+  and of the 18 turned away two would have won: one of the rna_seq
+  workspace and `spam::USprecip`. Both now take a dictionary of their
+  values as a single column instead, in fewer bytes.
 - The values of a matrix next to a replay that takes under a bit for each
   are left to the replay. In a fit to numbers and then a factor, such as
   that of the baseball workspace, every row of the indicator columns has
@@ -385,14 +387,15 @@ Only this vector can use those extra values. Identical dictionaries
 need neither the merge nor a second measurement of the index.
 
 The writer measures the remapped index and extra values as blocks and
-allows two bytes for the reference. A wider index can cost more than
-the values it saves. The winner still has to beat the ordinary blocks
-and any competing layout. The shared form alone is measured where the two
+allows two bytes for the reference. A wider index can cost more than the
+values it saves. The winner still has to beat the ordinary blocks and
+any competing layout. The shared form alone is measured where the two
 dictionaries are identical, and in balanced mode also where the earlier
-one has at least half of the values and the index gets no wider: a
-dictionary of its own then has next to nothing left to win with. The
-trial fits in the sort's scratch space. Set `RWS_SHARED_DICTIONARIES=0`
-to skip it and retain no dictionaries.
+one has at least half of the values and the index gets no wider, with
+each block packed by its own range: a dictionary of its own then has
+next to nothing left to win with. The trial fits in the sort's scratch
+space. Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no
+dictionaries.
 
 The ordinary blocks are measured as far as the dictionary even where
 those of several columns have lost to it. Passing over the next 1 to 16

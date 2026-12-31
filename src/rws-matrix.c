@@ -342,16 +342,32 @@ static inline bool same_column(const uint8_t* column, const int* first, size_t r
   return !differ;
 }
 
-/* How many different rows there are among 'count' evenly spaced ones, of
-   which there can be 2,048. Rows that share a hash count as one: a wrong
-   answer costs time only. */
-static size_t distinct_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, size_t count)
+/* The row that is number 'i' of a sample of 'count': one from each of as
+   many equal stretches, the first or, if 'scattered', any. */
+static size_t sample_row(size_t i, size_t rows, size_t count, bool scattered)
 {
+  size_t row = i * rows / count;
+  if (!scattered)
+    return row;
+  uint64_t z = (i + 1) * UINT64_C(0x9e3779b97f4a7c15);
+  z = (z ^ (z >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+  z = (z ^ (z >> 27)) * UINT64_C(0x94d049bb133111eb);
+  return row + (size_t) ((z ^ (z >> 31)) % (rows / count));
+}
+
+/* How many different rows there are in such a sample, of up to 2,048. Rows
+   that share a hash count as one. */
+static size_t distinct_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, size_t count, bool scattered)
+{
+  uint32_t at[2048];
+  for (size_t i = 0; i < count; i++)
+    at[i] = (uint32_t) sample_row(i, rows, count, scattered);
+
   uint64_t hashes[2048] = { 0 };
   uint32_t seen[4096] = { 0 };
   for (size_t j = 0; j < n; j += rows) {
     for (size_t i = 0; i < count; i++) {
-      uint64_t k = element_bits(data + (j + i * rows / count) * width, width);
+      uint64_t k = element_bits(data + (j + at[i]) * width, width);
       hashes[i] = hashes[i] * UINT64_C(0x9e3779b97f4a7c15) + (k ^ (k >> 32));
     }
   }
@@ -372,16 +388,18 @@ static size_t distinct_rows(const uint8_t* data, size_t n, size_t rows, unsigned
 bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
   size_t count = rows < 2048 ? rows : 2048;
-  return valid_shape(rows, n / rows, width) && distinct_rows(data, n, rows, width, count) <= 4 * (n / rows);
+  return valid_shape(rows, n / rows, width) && distinct_rows(data, n, rows, width, count, false) <= 4 * (n / rows);
 }
 
 /* Whether a sample suggests that whole rows repeat, with at most three
    quarters of them different. Rows that each occur 'm' times on average
-   have about (m - 1) s^2 / 2r repeats among 's' of 'r' rows. */
+   have about (m - 1) s^2 / 2r repeats among 's' of 'r' rows, unless the
+   sample is as regular as they are: copies of a table on top of each other
+   have none among evenly spaced rows. */
 static bool rows_repeat(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
   uint64_t count = rows < 2048 ? rows : 2048;
-  uint64_t repeats = count - distinct_rows(data, n, rows, width, count);
+  uint64_t repeats = count - distinct_rows(data, n, rows, width, count, true);
   return 6 * repeats * rows >= count * count;
 }
 
@@ -792,6 +810,25 @@ static size_t literal_cost(rws_writer* w, rws_measure* m, const uint8_t* data, s
   return m->size;
 }
 
+/* The bits that an index takes with every block packed by its own range. */
+static uint64_t packed_bits(const int* index, size_t rows)
+{
+  uint64_t bits = 0;
+  for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE / sizeof(int)) {
+    size_t end = start + RWS_BLOCK_SIZE / sizeof(int);
+    if (end > rows)
+      end = rows;
+
+    int low = INT_MAX, high = 0;
+    for (size_t i = start; i < end; i++) {
+      low = index[i] < low ? index[i] : low;
+      high = index[i] > high ? index[i] : high;
+    }
+    bits += (uint64_t) (end - start) * index_bits((uint64_t) (high - low) + 1);
+  }
+  return bits;
+}
+
 bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
@@ -892,15 +929,16 @@ bool rws_plan_matrix(
   }
   if (slot >= 0) {
     /* A dictionary of its own has nothing to win with next to one that is
-       the same, and next to nothing where the index gets no wider for one
-       that has most of the values, which will do for balanced mode. */
+       the same, and next to nothing where the index gets no wider in its
+       blocks for one that has most of the values, which will do for
+       balanced mode. */
     const rws_column_dictionary* d = &w->histories.dictionaries[slot];
     if (d->count == distinct && !memcmp(d->values, column, distinct * width)) {
       remapped = index;
       shares = true;
     } else {
       added = extend_dictionary(d, column, distinct, index, rows, remapped, extra);
-      shares = sample && added <= distinct / 2 && index_bits(d->count + added) == index_bits(distinct);
+      shares = sample && added <= distinct / 2 && packed_bits(remapped, rows) <= packed_bits(index, rows);
     }
   }
 

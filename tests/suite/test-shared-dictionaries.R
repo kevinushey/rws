@@ -190,3 +190,39 @@ test_that("a column is written from earlier vectors where the blocks of others l
   expect_lt(added(x), 0.5 * added(draws))
   expect_identical(rws_unserialize(rws_serialize(x)), x)
 })
+
+test_that("a shared dictionary spares the trial of the column's own where that has little to win with", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  # one block of values, and one of the index
+  n <- 30000L
+  values <- rnorm(4000L)
+  first <- sample(rep_len(values[1:3000], n))
+  measured <- function(x) .Call(rws:::r_rws_diagnostics, list(first, x))[["blocks_measured"]]
+  same <- sample(first)
+  more <- sample(rep_len(values[501:3500], n))
+  own <- sample(rep_len(rnorm(3000L), n))
+
+  # the dictionary of its own takes its index and its values
+  expect_identical(measured(own) - measured(same), 1)
+  # the values that a shared one adds are measured as well
+  expect_identical(measured(more) - measured(same), 1)
+  # compact mode tries both unless they are the same
+  Sys.setenv(RWS_MATRIX_ROWS = 1)
+  expect_identical(measured(own) - measured(same), 1)
+  expect_identical(measured(more) - measured(same), 1 + 2)
+})
+
+test_that("a column whose blocks each use a part of a shared dictionary can keep its own", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  # Seven blocks draw from 2,048 values that are spread over most of the
+  # shared dictionary, and next to each other in one of the column's own.
+  pool <- sort(runif(8192))
+  low <- sort(sample(pool[1:6143], 2048L))
+  x <- c(sample(low, 7L * 65536L, TRUE), sample(pool[6144:8192], 65536L, TRUE))
+  first <- sample(pool, 200000L, TRUE)
+  added <- length(rws_serialize(list(first, x))) - length(rws_serialize(list(first)))
+  expect_lt(added, 1.01 * length(rws_serialize(x)))
+  expect_identical(rws_unserialize(rws_serialize(list(first, x))), list(first, x))
+})
