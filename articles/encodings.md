@@ -78,7 +78,6 @@ by each encoding.
 | Missing terms | — | yes | yes | `RWS_MISSING_TERMS` | 25, 56 |
 | Scattered changes | — | sampled | sampled | `RWS_CHANGES` | 25, 30, 31, 47 |
 | Logarithms | — | sampled | sampled | `RWS_LOG` | 25, 30, 31, 60 |
-| Group lookup | — | opt-in | yes | `RWS_GROUP_LOOKUP` | 22 |
 | Missing masks | — | opt-in | yes | `RWS_MISSING_MASKS` | 34 |
 | Row maps | — | yes | yes | `RWS_ROW_MAPS` | 35, 36 |
 | Character row maps | — | yes | yes | `RWS_STRING_ROW_MAPS` | 58 |
@@ -119,8 +118,6 @@ A few switches depend on others.
 
 - Transposed matrices use the history of equal payloads, so
   `RWS_DEDUP_PAYLOADS=0` turns both off.
-- Group lookup needs the full prediction search, so trying it in
-  balanced mode takes both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 - `RWS_MATRIX_ROWS=0` disables row dictionaries, including shared ones,
   and wide matrices. It leaves replayed QR matrices to `RWS_QR`. For the
   row dictionaries, `RWS_MATRIX_ROWS=1` keeps the sample but tries
@@ -212,10 +209,6 @@ and balanced modes. The arrows show the change from before to after.
 | Derived columns (sums) | compact | response, residuals and fitted values | 4,264,611 | 2,839,255 | 33% | 7.24 → 7.64 | 1.23 → 1.22 |
 | Derived columns (quotients) | compact | batting averages | 279,693 | 261,391 | 7% | 25.38 → 23.71 | 2.67 → 0.71 |
 | Derived columns (recycled tables) | compact | a grid and deviations from each cell’s mean | 978,285 | 361,502 | 63% | 30.19 → 27.54 | 1.25 → 0.74 |
-| Group lookup | compact | one random value per aircraft in a data frame | 318,868 | 318,868 | 0% | 18.18 → 19.72 | 2.33 → 2.31 |
-| Group lookup | compact | one random value per aircraft in a list | 611,775 | 503,032 | 18% | 8.06 → 11.47 | 0.20 → 1.34 |
-| Group lookup | compact | aircraft model by plane | 314,504 | 314,504 | 0% | 15.20 → 15.78 | 2.06 → 2.06 |
-| Group lookup | compact, `RWS_CONTEXTS=0` | aircraft model by plane | 452,356 | 332,317 | 27% | 5.79 → 6.53 | 0.29 → 0.81 |
 | Records | balanced | 20,000 small records | 766,894 | 335,256 | 56% | 10.41 → 12.11 | 8.29 → 6.65 |
 | Adjacent columns | compact | daily counts in 600 short integer columns | 405,595 | 175,853 | 57% | 1.21 → 6.08 | 0.56 → 0.51 |
 | Level 6 text | compact | deparsed functions | 182,120 | 169,338 | 7% | 5.38 → 7.29 | 1.39 → 1.37 |
@@ -276,14 +269,6 @@ ordinary blocks after building its index, it can reuse that index to
 find each short decimal once across blocks. It does so for doubles with
 at least four rows per distinct value. A column whose blocks the context
 trial already measured uses that cost instead.
-
-Column contexts can find the pattern in aircraft models too, so the
-script also turns contexts off to measure group lookup separately. It
-compares a table of aircraft IDs and one random value per aircraft with
-the same columns in a plain list. At the commit measured here, only the
-table could use column contexts, and group lookup still saved space on
-the list with the compact defaults. Contexts now code the values of the
-list too, and leave group lookup nothing to save there.
 
 ## Notes on each encoding
 
@@ -439,8 +424,7 @@ with the same missing value at every changed position stores that value
 once per block. The reader copies the earlier values before applying the
 changes. Balanced mode skips the trial when its sample suggests the gaps
 alone would take more bytes than the current block, allowing one byte
-per gap. **Group lookup** predicts a value from the last row with the
-same key when too few sampled keys repeat for ordinary lookup.
+per gap.
 
 **Missing masks** store the positions of missing values once for several
 columns of the same length. Logical columns saved the most in our
@@ -844,7 +828,7 @@ which we haven’t found a paper to cite.
 | Decimal prediction | Decimals as integers in ALP (Afroozeh et al. 2023), then differential coding (Lemire and Boytsov 2015) |
 | Prediction from adjacent values or a stride | Delta-of-delta coding of timestamps (Pelkonen et al. 2015); the delta encodings of Pcodec (Loncaric et al. 2025) |
 | Prediction from the difference of two columns | Encoding a column against several reference columns in Corra (Liu et al. 2024) |
-| Prediction keyed on earlier columns, group lookup | 1-to-1 and 1-to-N dictionaries (Glas 2023); hierarchical encoding in Corra (Liu et al. 2024); predicting the last value stored under a hash, as FPC does (Burtscher and Ratanaworabhan 2009) |
+| Prediction keyed on earlier columns | 1-to-1 and 1-to-N dictionaries (Glas 2023); hierarchical encoding in Corra (Liu et al. 2024); predicting the last value stored under a hash, as FPC does (Burtscher and Ratanaworabhan 2009) |
 | Ordered doubles | Differences between floats mapped to integers (Lindstrom and Isenburg 2006); delta-of-delta coding (Pelkonen et al. 2015) |
 | Linear prediction | Linear relations between pairs of columns (Glas 2023); relations between columns found automatically (Stoian et al. 2024) |
 | Derived columns | Relations between columns found automatically (Stoian et al. 2024); the XOR of predicted and actual bits (Burtscher and Ratanaworabhan 2009) |
