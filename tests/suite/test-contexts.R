@@ -605,6 +605,83 @@ test_that("a key that is whole on the sample but not on every row is not taken",
   expect_true(same_bits(rws_unserialize(bytes), table))
 })
 
+test_that("steps and differences are tried in full only if a sample says that they save enough", {
+  scope_envvars(compression_switches)
+  trials <- function(...) {
+    x <- data.frame(..., stringsAsFactors = FALSE)
+    compact_trials(x)[c("transform_rows", "transform_trials")]
+  }
+  counts <- function(rows, trials) c(transform_rows = rows, transform_trials = trials)
+
+  n <- 50000L
+  k <- fixture_keys(n)
+  group <- c("a", "b", "c")[k %% 3L + 1L]
+  start <- 1.6e9 + cumsum(c(0, 60, 60, 120, 300, 3600)[k %% 6L + 1L])
+  end <- start + c(300, 600, 900, 1800)[k %/% 7L %% 4L + 1L] + k %% 13L
+
+  # 2,048 rows choose among the candidates, and 16,384 decide on the best
+  expect_identical(trials(group, start), counts(2048 + 16384, 1))
+  expect_identical(trials(group, start, end), counts(3 * 2048 + 2 * 16384, 2))
+
+  # The row before says as much of a value in a small range as of its
+  # step. The steps only save what the contexts of each value take, which
+  # is less than a byte for 96 rows of the narrow range.
+  walk <- function(range) cumsum(c(0L, 0L, 0L, 1L, 1L, 5L)[k %/% 3L %% 6L + 1L]) %% range
+  expect_identical(trials(group, x = walk(16L)), counts(2048 + 16384, 0))
+  expect_identical(trials(group, x = walk(1024L)), counts(2048 + 16384, 1))
+
+  # On fewer rows random steps already take far more than the values,
+  # and blocks of fewer bytes than that leave nothing to save.
+  expect_identical(trials(group, x = k %% 1000L), counts(2048, 0))
+  expect_identical(trials(group, x = rep(1:5, each = n / 5)), counts(0, 0))
+
+  # A column of no more rows than choose among the candidates is tried
+  # for any saving, and one of a row more only for a byte for 96 rows.
+  x <- cumsum((k %/% 3L) %% 4L) %% 12L
+  short <- function(n) trials(group = group[seq_len(n)], x = x[seq_len(n)])
+  expect_identical(short(2048L), counts(2048, 1))
+  expect_identical(short(2049L), counts(2048 + 2049, 0))
+})
+
+test_that("a difference is tried for any saving where the values are not coded", {
+  # With no context the actual time less the planned one takes within 1%
+  # of what the actual time does. It is the delay, and takes next to
+  # nothing with that as its context.
+  scope_envvars(compression_switches)
+  set.seed(44)
+  n <- 65536L
+  flight <- sample.int(300L, n, TRUE)
+  slot <- sample.int(1200L, 300L)[flight] + 100L
+  delay <- sample(-18L:18L, n, TRUE)
+  clock <- function(x) x %/% 60L * 100L + x %% 60L
+  x <- data.frame(planned = clock(slot), delay = as.double(delay), actual = clock(slot + delay))
+  expect_identical(compact_trials(x)[["transform_trials"]], 1)
+
+  Sys.setenv(RWS_CONTEXT_STEPS = 0)
+  without <- rws_serialize(x, "compact")
+  Sys.unsetenv("RWS_CONTEXT_STEPS")
+  bytes <- rws_serialize(x, "compact")
+  expect_lt(length(bytes), 0.8 * length(without))
+  expect_true(same_bits(rws_unserialize(bytes), x))
+})
+
+test_that("a column is coded from its steps though a sample sees few of them", {
+  # The neighbours of each of 5,000 nodes, ten in order for each. Most
+  # sizes of a step are rare, so the sample puts the steps far under what
+  # they take. That is no reason to pass them over: they still save 7%.
+  scope_envvars(compression_switches)
+  n <- 50000L
+  from <- (seq_len(n) - 1L) %/% 10L
+  to <- fixture_keys(n) %% 10000L
+  x <- data.frame(from, to = to[order(from, to)])
+  Sys.setenv(RWS_CONTEXT_STEPS = 0)
+  without <- rws_serialize(x, "compact")
+  Sys.unsetenv("RWS_CONTEXT_STEPS")
+  bytes <- rws_serialize(x, "compact")
+  expect_lt(length(bytes), 0.95 * length(without))
+  expect_true(same_bits(rws_unserialize(bytes), x))
+})
+
 test_that("a double column takes its differences from an integer key with negatives and NA as -2^31", {
   scope_envvars(compression_switches)
   k <- fixture_keys(3000L)

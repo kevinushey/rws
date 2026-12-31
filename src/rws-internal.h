@@ -374,6 +374,8 @@ typedef struct rws_diagnostics {
   size_t context_allowance;
   size_t context_samples; /* on which contexts were chosen */
   size_t single_key_trials;
+  size_t transform_rows; /* in the samples that steps and differences are screened on */
+  size_t transform_trials;
   size_t scale_trials;
   size_t aligned_trials;
   size_t measured_blocks; /* and not written */
