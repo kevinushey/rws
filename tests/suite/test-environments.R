@@ -155,6 +155,31 @@ test_that("forced promises keep their value and expression", {
   expect_identical(eval(quote(substitute(value)), environment(g)), quote(1 + 2))
 })
 
+test_that("a promise that only one binding holds keeps its attributes (#868)", {
+  # R code cannot give a promise an attribute, but C code can. These are
+  # environments of one variable, x, bound to a promise with the attribute
+  # note: one that is unevaluated and one that has its value.
+  header <- file_header(rws_serialize(NULL, "none"))
+  promise <- function(...) {
+    binding <- c(0x95, 0x05, 0, 0, 1, 0, 0x89, 0x0a, 0x78)
+    note <- c(0x89, 0x22, as.integer(charToRaw("note")), 0x0c, 0)
+    rws_unserialize(with_digest(c(header, as.raw(c(binding, 0xbc, ..., note, 0, 0x1f)))))
+  }
+  has_note <- function(env) length(grepRaw("note", serialize(env, NULL), fixed = TRUE)) == 1L
+
+  for (env in list(promise(0x00, 0, 0x03), promise(0x01, 0, 0))) {
+    expect_true(has_note(env))
+    expect_kept(env)
+
+    file <- tempfile()
+    rws_save(file, env, force = FALSE)
+    loaded <- new.env(parent = emptyenv())
+    rws_load(file, loaded)
+    unlink(file)
+    expect_true(has_note(loaded))
+  }
+})
+
 test_that("missing arguments stay missing", {
   f <- global_fn(function(x, y) environment())
 

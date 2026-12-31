@@ -201,7 +201,8 @@ was saved or a previous evaluation was interrupted. In either case
 rws writes the promise as an object, with that state in its flags.
 Trying to force it after loading gives R's usual error in the first
 case and a warning before restarting in the second. Feature bit 8
-announces these flags.
+announces these flags. A promise that C code has given attributes is
+written as an object too, since a binding has no place for them.
 
 An evaluation frame such as `with(list(x = 1, x = 2), environment())`
 has two bindings for `x`. Removing the first reveals the second.

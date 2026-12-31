@@ -5365,8 +5365,9 @@ static bool write_special_env(rws_writer* w, SEXP env)
 /*
  * Write a shared promise as an object so that two environments that hold
  * it do not each evaluate it. Do the same for one whose evaluation has
- * started, since the binding flags have no room for PRSEEN. Usually it
- * can be the value of an ordinary binding, which the reader binds as it is.
+ * started or that has attributes, as C code can give it: the binding has
+ * no room for PRSEEN or for those. Usually it can be the value of an
+ * ordinary binding, which the reader binds as it is.
  *
  * An ordinary binding cannot carry the note that an argument was left
  * to its default. Write a delayed binding whose code is the promise
@@ -5381,7 +5382,8 @@ static void share_promise(SEXP sym, SEXP env, rws_binding* binding)
     return;
 
   SEXP promise = rws_binding_promise(sym, env);
-  if (promise == NULL || (!rws_maybe_shared(promise) && !rws_promise_seen(promise)))
+  if (promise == NULL ||
+      (!rws_maybe_shared(promise) && !rws_promise_seen(promise) && !rws_has_attributes(promise)))
     return;
 
   if (binding->missing == 0) {
