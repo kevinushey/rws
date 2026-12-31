@@ -215,8 +215,9 @@ static size_t dense_blocks(
 
 /* A mask cannot save more than the literal takes, and that can be all of it:
    the literal of one value and scattered gaps is mostly the gaps. The values
-   present are compressed at up to 500 MiB a second, so for less than one byte
-   in this many of theirs the trial costs over 250 ms for each MiB saved. */
+   present are compressed at up to 500 MiB a second. If the literal takes less
+   than one byte for this many of theirs, the trial costs over 250 ms for each
+   MiB that it saves. */
 #define SMALL_LITERAL 128
 
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal, bool coded)

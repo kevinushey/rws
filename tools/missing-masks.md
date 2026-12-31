@@ -42,15 +42,15 @@ it takes to compress the values present
 ([#826](https://github.com/kevinushey/rws/issues/826)). Neither can change
 which masks have slots.
 
-- The ordinary blocks take less than one byte for each 128 of the values
-  present. A mask cannot save more than they take.
+- The ordinary blocks take less than one byte for each 128 bytes of the
+  values present, uncompressed. A mask cannot save more than they take.
 - The column is coded from its contexts in less than a byte for each value
   present. The contexts then mostly have its gaps as well, from a column
   with the same ones.
 
-A larger coded column is compared with what its coding takes in the file.
-The size that chose the coding has a margin on top, which made masks win
-where they left the file larger.
+A larger coded column is compared with the bytes that its coding makes,
+without the margin that coding had to win by. Counting that margin made
+masks win where they left the file larger.
 
 The number of missing positions and their runs do not say how much a mask
 saves. In the `growth_panel` workspace the positions of a column would
