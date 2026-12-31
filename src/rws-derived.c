@@ -422,9 +422,20 @@ static bool paired(unsigned method)
   return method == SUM || method == DIFFERENCE || method == RATIO;
 }
 
+/* MinGW's isfinite() does a full fpclassify(). In the prediction loops
+   we only need to know whether a term or result is finite. */
+static bool finite_value(double x)
+{
+#if defined(__MINGW32__) && (defined(__GNUC__) || defined(__clang__))
+  return __builtin_isfinite(x);
+#else
+  return isfinite(x);
+#endif
+}
+
 static double combine(double x, double z, unsigned method)
 {
-  if (!isfinite(x) || !isfinite(z))
+  if (!finite_value(x) || !finite_value(z))
     return NAN;
   volatile double y = method == SUM ? x + z : method == DIFFERENCE ? x - z : x / z;
   return y;
@@ -602,7 +613,7 @@ static void put_bits(uint8_t* data, unsigned width, size_t i, uint64_t bits)
 
 static uint64_t prediction_bits(double y, unsigned width, uint64_t fill)
 {
-  if (!isfinite(y))
+  if (!finite_value(y))
     return fill;
   if (width == 4)
     return (uint32_t) whole(y);

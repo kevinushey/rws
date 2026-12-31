@@ -206,4 +206,12 @@ test_that("fills have decoding examples and check their headers", {
   expect_true(same_bits(last(0x27, marks), rep(c(NA, flipped, flipped, flipped), 4)))
   marks <- rep(as.raw(marker$integer), 16)
   expect_identical(last(0x17, marks, integer = TRUE), rep(NA_integer_, 16))
+
+  # The ratio (second / first) keeps negative zero and subnormals. An
+  # infinite divisor takes the fill even though the quotient would be zero.
+  tiny <- .Machine$double.xmin * .Machine$double.eps
+  big <- .Machine$double.xmax
+  first <- rep(c(1, 1, 1, 0.5, 0, -Inf, 1, 1), 128)
+  second <- rep(c(-0, tiny, big, big, 1, 1, Inf, NA), 128)
+  expect_true(same_bits(last(0x2a), rep(c(-0, tiny, big, NA, NA, NA, NA, NA), 2)))
 })
