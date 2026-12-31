@@ -220,6 +220,11 @@ static size_t dense_blocks(
    MiB that it saves. */
 #define SMALL_LITERAL 128
 
+/* The blocks of up to this many bytes of values are kept for the write, and
+   those of longer columns are made again. The literal's are kept meanwhile,
+   and a table of long columns took 50 MiB more at its peak. */
+#define KEEP_DENSE (4 * RWS_BLOCK_SIZE)
+
 int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal, bool coded)
 {
   int slot = find_mask(&w->histories.masks, data, n, kind);
@@ -249,7 +254,8 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
       rws_no_memory("rws: cannot allocate dense block");
   }
   rws_prediction saved = rws_suspend_prediction(w);
-  rws_start_wide_rows(w, data, m->dense * width, 0);
+  if (m->dense * width <= KEEP_DENSE)
+    rws_start_wide_rows(w, data, m->dense * width, 0);
   size_t size = dense_blocks(w, m, data, width, masks->block, literal);
   /* Reserve the full length marker and slot, without taking credit for
      the old length. Both block totals include their headers. */

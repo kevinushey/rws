@@ -88,8 +88,10 @@ and on, both at 2,241,788 bytes.
 The first ordinary column accounts for most of the difference between
 the shared double result and the hand-built estimate in #275. Logical
 columns save the most space but take longer to expand than ordinary
-packed values. A search measures both layouts and keeps their blocks, so
-the winner is written without compressing it again.
+packed values. A search measures both layouts. For up to 1 MiB of values
+present it keeps the blocks of both, and the winner is written without
+compressing it again. Longer columns are compressed again if the mask
+wins, to bound memory.
 
 The eight bitmaps and one temporary bitmap take at most 1,152 KiB plus
 slot metadata. The writer reuses one additional 256 KiB block. Median
