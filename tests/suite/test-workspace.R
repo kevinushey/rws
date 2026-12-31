@@ -126,7 +126,7 @@ test_that("searching compiled constants stops at the C stack limit", {
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
-  on.exit(rm(list = c("value", "strings", "nested", "formatted", "labelled", "view", "direct"), envir = globalenv()))
+  on.exit(rm(list = c("value", "strings", "nested", "bare", "formatted", "labelled", "view", "direct"), envir = globalenv()))
 
   assign("value", "saved", globalenv())
   getter <- global_fn(function() value)
@@ -142,6 +142,14 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   attr(nested, ".Data") <- 1L
   expect_true(is_altrep(strings))
   expect_true(is_altrep(nested))
+
+  # One with the object bit and no class, whose attributes used to be left
+  # to R's serialization as well (#869).
+  bare <- as.character(1:10)
+  class(bare) <- "rws_test"
+  bare <- unserialize(rename_tag(serialize(bare, NULL), "class", "other"))
+  attr(bare, "get") <- getter
+  expect_true(is_altrep(bare) && is.object(bare) && is.null(attr(bare, "class")))
 
   # Vectors of a package's ALTREP class, whose methods see the attributes as
   # they are. The function is an attribute, and inside the class attribute.
@@ -162,6 +170,7 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
 
   assign("strings", strings, globalenv())
   assign("nested", nested, globalenv())
+  assign("bare", bare, globalenv())
   assign("formatted", formatted, globalenv())
   assign("labelled", labelled, globalenv())
   assign("view", view, globalenv())
@@ -187,6 +196,7 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   # the function is the one function that it was
   expect_true(same_object(attr(target$strings, "get"), target$direct))
   expect_true(same_object(attr(target$nested, "get")[[2]][[1]], target$direct))
+  expect_true(same_object(attr(target$bare, "get"), target$direct))
   expect_true(same_object(attr(target$formatted, "get"), target$direct))
   expect_true(same_object(attr(attr(target$labelled, "class"), "get"), target$direct))
   expect_true(same_object(attr(altrep_data1(target$view), "get"), target$direct))
@@ -198,6 +208,8 @@ test_that("a function in an attribute of an ALTREP vector goes where the global 
   expect_identical(attr(target$nested, ".Data"), 1L)
   expect_identical(as.vector(target$strings), as.character(1:1e5))
   expect_identical(as.vector(target$nested), as.character(1:10))
+  expect_true(is_altrep(target$bare) && is.object(target$bare))
+  expect_identical(names(attributes(target$bare)), c("other", "get"))
   expect_true(is_altrep(target$formatted))
   expect_true(is_altrep(target$labelled))
   expect_true(is_altrep(altrep_data1(target$view)))

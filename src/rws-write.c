@@ -6632,10 +6632,11 @@ static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
   if (!deferred && !rws_has_attributes(x))
     return x;
 
-  /* Keep delegating to R for an object without a class. An R without
-     SET_ATTRIB and SET_OBJECT cannot give its twin the object bit. */
+  /* An R without SET_ATTRIB and SET_OBJECT cannot give the twin of an
+     object without a class its object bit, so R writes that one whole. */
   bool object = Rf_isObject(x) != 0;
-  if (object && rws_map_attributes(x, find_attribute, R_ClassSymbol) == NULL)
+  if (object && rws_r.set_attrib == NULL && rws_r.set_object == NULL &&
+      rws_map_attributes(x, find_attribute, R_ClassSymbol) == NULL)
     return x;
 
   R_altrep_class_t class = R_SUBTYPE_INIT(ALTREP_CLASS(x));
