@@ -257,11 +257,13 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    column of more distinct values than a quarter of its rows gets 2,048.
 2. It codes the sample with each key alone. With more than six keys and
    a sample of more than 2,048 rows, it first codes a separate sample of
-   2,048 rows, in eight runs spread over the column as well, and keeps
-   the six best keys for the whole sample. The rows of a sample stay the
-   same from one trial to the next, so each row keeps the number of its
-   context in the levels already chosen, and a trial looks up only the
-   level that it adds. The counts, and so the choice, are those of the
+   2,048 rows, in eight runs spread over the column as well. It keeps
+   the best six keys. Below 32,768 rows the next trial visits over
+   half the column, so it tries only the three best remaining keys at
+   each level. The fourth can still pair with the first key chosen.
+   A sample uses the same rows from one trial to the next. Each row keeps
+   its context number in the levels already chosen, so a trial looks up
+   only the level it adds. The counts, and so the choice, are those of the
    model that codes the column.
 3. It adds a level while one makes the sample's bits 0.5% smaller, to
    at most three.
