@@ -15,8 +15,8 @@ label or only those used at least two, four or eight times. Estimates charge
 packed indices and framing, and cancel the first occurrence of each label.
 They approximate global reference widths, and are made before Zstandard has
 seen anything. The writer counts all four thresholds in one pass over the
-region, and leaves out the pass if an eighth of the rows, in sixteen
-stretches, has hardly a string twice.
+region, and leaves out the pass if an eighth of the rows, in 48 stretches,
+has hardly a string twice.
 
 If the estimated saving after framing is at least another 32 bytes, the
 writer tries the dictionary of the first region. It makes the bytes of a
@@ -32,14 +32,14 @@ compresses a block of text in one or two ways where the writer keeps the
 smallest of several, counts a string that fills a block at its length, and
 allows 32 bytes for the framing of a dictionary.
 
-The next region that the estimate would give a dictionary can get a second
-trial, with one difference: the references of the first region are among
-those that its own are compressed against. A region written as ordinary
-references gives a good deal to the next if that repeats it, and nothing if
-not. So the trial is only made if at least one in 16 of the region's pairs
-of neighboring strings is a pair of the first region too. What it finds
-holds for the rest of the column, which either goes on by the estimate or
-is written as ordinary references.
+A later region gets a second trial, with one difference: the references of
+the first region are among those that its own are compressed against. A
+region written as ordinary references gives a good deal to the next if that
+repeats it, and nothing if not. So the trial is made of the next region that
+the estimate would give a dictionary and that has at least one in 16 of its
+pairs of neighboring strings in the first region too. Regions until then go
+by the estimate. What the trial finds holds for the rest of the column, which
+either goes on by the estimate or is written as ordinary references.
 
 The references of the first region are a model in that second trial. They
 are never written, since that region has its dictionary by then,

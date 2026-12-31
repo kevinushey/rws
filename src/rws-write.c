@@ -1097,9 +1097,14 @@ static void trim_dictionary(rws_table* table)
 #define RWS_CHUNK_MIN_ROWS 4096
 
 /*
- * Whether nearly every string of a region is a new one, going by sixteen
+ * Whether nearly every string of a region is a new one, going by 48
  * stretches that make up an eighth of it. Without this, columns of keys took
  * most of the time that plan_chunk() did, to have no dictionary.
+ *
+ * Strings that come back at a fixed distance, like the subjects of each
+ * visit, can all be new in stretches that are evenly spaced. The hash of a
+ * square leaves few pairs of stretches as far apart as others are, where that
+ * of 'j' itself does not.
  *
  * A dictionary of one label has to replace a reference in one row of 24 to
  * pay for its indices, and one of more labels in more rows. So many repeats
@@ -1108,14 +1113,16 @@ static void trim_dictionary(rws_table* table)
  */
 static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
 {
-  enum { STRETCHES = 16, SLOT_BITS = 14 };
+  enum { STRETCHES = 48, SLOT_BITS = 14 };
   uint32_t* seen = w->workspace.codes;
   memset(seen, 0, sizeof(uint32_t) << SLOT_BITS);
 
-  size_t rows = n / (8 * STRETCHES);
+  size_t width = n / STRETCHES;
+  size_t rows = width / 8;
   size_t repeats = 0;
-  for (size_t j = 0; j < STRETCHES; j++) {
-    const SEXP* from = strings + j * (n / STRETCHES);
+  for (uint32_t j = 0; j < STRETCHES; j++) {
+    uint32_t place = (j + 1) * (j + 1) * 2654435761u;
+    const SEXP* from = strings + j * width + place % (width - rows);
     for (size_t i = 0; i < rows; i++) {
       uint64_t hash = (uint64_t) (uintptr_t) from[i] * UINT64_C(0x9E3779B97F4A7C15);
       uint32_t* slot = &seen[hash >> (64 - SLOT_BITS)];
@@ -1139,6 +1146,9 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
 {
   if (n >= RWS_CHUNK_MIN_ROWS && mostly_distinct(w, strings, n))
     return 0;
+
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_dict_planned_rows] += n;
 
   /* Every slot is looked at below, so let the table grow to what this
      region needs rather than start with what another one did. */
@@ -1455,15 +1465,15 @@ static bool chunk_saves(
     written[i] = id < count ? id : (uint32_t) count;
   }
 
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_dict_trial_rows] += rows;
+
   /* The indices first, as they take the least time and can settle it. This
      uses the workspace, so it comes before anything is kept there. */
   size_t most = cost != NULL ? (size_t) ((uint64_t) *cost * rows / n) : SIZE_MAX;
   size_t index = rws_payload_cost(w, (const uint8_t*) written, rows * sizeof(uint32_t), sizeof(uint32_t), most);
   if (index >= most)
     return false;
-
-  if (w->stats != NULL)
-    w->stats->values[RWS_STAT_dict_trial_rows] += rows;
 
   uint32_t* references = w->workspace.codes;
   for (size_t i = 0; i < table->capacity; i++) {
@@ -1594,10 +1604,10 @@ static bool repeats_rows(rws_writer* w, const SEXP* first, const SEXP* strings, 
  * Only two regions of a column are tried. The first has to save for the
  * column to have dictionaries at all: 'saves' if a trial of it has found
  * that already, for coded_labels(). The second trial is of the next region
- * that plan_chunk() gives a dictionary, and decides for the rest of the
- * column. It asks what the first could not: what a region gains from
- * ordinary references in the region before it. One that repeats nothing
- * of the first region gains nothing, and is not tried.
+ * that plan_chunk() gives a dictionary and that repeats some of the first,
+ * and decides for the rest of the column. It asks what the first could not:
+ * what a region gains from ordinary references in the region before it. One
+ * that repeats nothing gains nothing, and says nothing about the others.
  *
  * The references of the first region stand for those. The stream does not
  * have them, as that region has its dictionary by then, and other regions
@@ -1619,20 +1629,22 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   SEXP scratch = R_NilValue;
   PROTECT_WITH_INDEX(scratch, &held);
   uint32_t* indices = NULL;
-  unsigned trials = saves;
+  bool settled = false;
   bool ordinary = false;
 
   for (R_xlen_t start = 0; start < n; ) {
     const SEXP* from = strings + start;
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
     size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
-    if (count != 0 && trials < 2 && !(start == 0 && saves)) {
-      bool tried = start == 0 || repeats_rows(w, strings, from, rows);
-      if (tried && !chunk_saves(w, from, rows, labels, count, start == 0 ? NULL : strings, NULL)) {
+    if (count != 0 && start == 0) {
+      if (!saves && !chunk_saves(w, from, rows, labels, count, NULL, NULL))
         count = 0;
-        ordinary = trials == 1;
-      }
-      trials++;
+    }
+    else if (count != 0 && !settled && repeats_rows(w, strings, from, rows)) {
+      settled = true;
+      ordinary = !chunk_saves(w, from, rows, labels, count, strings, NULL);
+      if (ordinary)
+        count = 0;
     }
     if (start == 0 && count == 0) {
       UNPROTECT(2);

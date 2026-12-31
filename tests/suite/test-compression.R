@@ -2450,10 +2450,21 @@ test_that("a trial of part of a region sees the phrases of the rows before it", 
 test_that("few rows are compressed to choose a dictionary for each region", {
   scope_envvars(compression_switches, RWS_DIGITS = "0")
   rows <- function(x) compact_trials(x)[["dict_trial_rows"]]
+  planned <- function(x) compact_trials(x)[["dict_planned_rows"]]
   set.seed(827)
 
-  # Nearly every string is a new one, which takes no trial to see.
-  expect_identical(rows(sample(sprintf("key-%06d", 1:70000))), 0)
+  # Nearly every string is a new one, which a look at some of them shows.
+  keys <- sample(sprintf("key-%06d", 1:70000))
+  expect_identical(planned(keys), 0)
+  expect_identical(rows(keys), 0)
+
+  # Subjects in much the same order at every visit, after enough strings for
+  # a reference to take three bytes. The stretches that are looked at would
+  # have none of the subjects twice if they were evenly spaced.
+  subjects <- sample(sprintf("subject-%05d", 1:8360))
+  visits <- replicate(8, subjects[apply(matrix(1:8360, 10), 2, sample)])[1:65536]
+  expect_identical(planned(list(keys, visits)), 65536)
+  expect_identical(rows(list(keys, visits)), 16384)
 
   # A quarter of the first region. The second repeats nothing of the first,
   # and is not tried. In a data frame, the trial that puts the dictionaries
@@ -2472,6 +2483,13 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   # A region that repeats the first is tried too, and decides for the rest.
   labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
   expect_identical(rows(rep(labels, 4)), 32768)
+
+  # So is one that comes after a region with labels of its own.
+  others <- sub("id", "no", sample(labels))
+  apart <- c(labels, others, labels, labels, labels)
+  expect_identical(rows(apart), 32768)
+  size <- function(x) length(rws_serialize(x, "compact"))
+  expect_lt(size(apart), 1.1 * size(c(labels, others, labels)))
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {

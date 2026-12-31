@@ -324,6 +324,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dict_cost) \
   X(dict_used) \
   X(dict_chunked) \
+  X(dict_planned_rows) \
   X(dict_trial_rows) \
   X(dict_index_estimate) \
   X(dict_reference_estimate) \
