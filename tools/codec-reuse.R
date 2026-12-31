@@ -104,7 +104,7 @@ plan_codecs <- function(previous, sizes, machine, again = character(), limits = 
   rows <- lapply(groups, function(files) {
     mode <- files$mode[1]
     old <- previous[previous$mode == mode & previous$switch == files$switch[1], ]
-    limit <- limits[limits$mode == mode, ]
+    limit <- limits_for(mode, files$switch[1], limits)
     now <- score_sizes(files)
     reason <- if (files$switch[1] %in% again) {
       "asked for"
