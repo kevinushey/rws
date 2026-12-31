@@ -464,10 +464,11 @@ method or R's own unserialization of an object that refers to others, as
 a compiled function can.
 
 Compact mode can also code a column of a data frame from the columns
-before it. The history of these columns has a budget of 256 MiB for
-context IDs, counting four bytes per row. A load can keep up to 512 MiB
-of double vectors alive because each double takes eight bytes. These can
-include temporary vectors used to reconstruct strings of digits.
+before it, and a vector of another list or of an environment from those
+written before it. The history of these vectors has a budget of 256 MiB
+for context IDs, counting four bytes per row. A load can keep up to 512
+MiB of double vectors alive because each double takes eight bytes. These
+can include temporary vectors used to reconstruct strings of digits.
 
 Both saving and loading copy these columns as above. Both also copy the
 numbers that stand for the strings of a column and make a key from a

@@ -280,9 +280,10 @@ trial already measured uses that cost instead.
 Column contexts can find the pattern in aircraft models too, so the
 script also turns contexts off to measure group lookup separately. It
 compares a table of aircraft IDs and one random value per aircraft with
-the same columns in a plain list. Only the table can use column
-contexts. Group lookup still saves space on the list with the compact
-defaults.
+the same columns in a plain list. At the commit measured here, only the
+table could use column contexts, and group lookup still saved space on
+the list with the compact defaults. Contexts now code the values of the
+list too, and leave group lookup nothing to save there.
 
 ## Notes on each encoding
 
@@ -456,18 +457,20 @@ numeric columns of the same table found, at a few bytes for each column.
 
 **Column contexts** code a column of a data frame from what the columns
 before it, and the row before, make likely: a unit that usually follows
-from the test, or a flag that usually follows from the visit. The
-column’s distinct values are written once. Each row is then a number, to
-which an adaptive model of counts gives fewer bits the likelier it is.
-The reader keeps the same counts as it goes, so nothing of the model is
-written. It suits columns of 1,024 to 67,108,864 rows: logical, integer
-and double columns of up to a quarter as many distinct values as rows
-(three quarters from 16,384 rows on), and character columns that take a
-local dictionary or have up to a quarter as many labels as rows and no
-more than 524,288. The reader decodes a row at a time, so a file that
-uses them loads more slowly. On the clinical trial tables of the
-benchmark, the file went from 1.77 MB to 0.78 MB, and loading took about
-twice as long
+from the test, or a flag that usually follows from the visit. The writer
+also tries the vectors of other lists and of a workspace, and passes
+over some of them once those of the same length keep gaining nothing.
+The column’s distinct values are written once. Each row is then a
+number, to which an adaptive model of counts gives fewer bits the
+likelier it is. The reader keeps the same counts as it goes, so nothing
+of the model is written. It suits columns of 1,024 to 67,108,864 rows:
+logical, integer and double columns of up to a quarter as many distinct
+values as rows (three quarters from 16,384 rows on), and character
+columns that take a local dictionary or have up to a quarter as many
+labels as rows and no more than 524,288. The reader decodes a row at a
+time, so a file that uses them loads more slowly. On the clinical trial
+tables of the benchmark, the file went from 1.77 MB to 0.78 MB, and
+loading took about twice as long
 ([contexts.md](https://github.com/kevinushey/rws/blob/main/tools/contexts.md)).
 **Column steps and differences** code such a column of whole numbers as
 its steps, or as its differences from an earlier column with the same
