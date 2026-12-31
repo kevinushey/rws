@@ -555,12 +555,12 @@ test_that("balanced mode numbers no column whose index would take more than the 
   expect_identical(rws_unserialize(bytes), both)
   expect_identical(numbered_rows(both), as.numeric(n))
 
-  # A column can start with a block like that and go on with others: the
-  # rest of it is then measured, and it is numbered after all.
-  z <- c(rep(values[1:40], length.out = 32768L), x)
-  z[sample.int(32768L, 12000L)] <- values[sample.int(5000L, 12000L, TRUE)]
-  z[1:32768] <- sort(z[1:32768])
+  # A column can start with a block like that and go on with others: all
+  # of it is then measured before the sort, and it is numbered after all.
+  # That is 8 blocks, 4 of the index and one of its values.
+  z <- c(rep(values[1], 32768L), x, x)
   bytes <- rws_serialize(z)
+  expect_identical(.Call(rws:::r_rws_diagnostics, z)[["blocks_measured"]], 8 + 4 + 1)
   expect_identical(numbered_rows(z), as.numeric(length(z)))
   expect_true(has_feature(bytes, "matrix_column"))
   expect_identical(rws_unserialize(bytes), z)

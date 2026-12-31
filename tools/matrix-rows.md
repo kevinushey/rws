@@ -397,8 +397,10 @@ that shares a dictionary. After three in a row have lost to the same one,
 those of the next column are passed over, then those of the next two,
 and so on up to sixteen, with one measured in between. A column passed
 over is expected to take as many bytes a row as the last one measured, or
-what its own first 2,048 elements take if that is less, as they do where
-an earlier vector predicts it. The dictionary has to come under 15/16 of
+what its own first 8,192 elements take if that is less, as they do where
+an earlier vector predicts it. Fewer would not do, as balanced mode tries
+no [prediction](prediction.md) on them, and no shorter column is passed
+over. The dictionary has to come under 15/16 of
 that, or the blocks are measured after all. The trial fits in the sort's scratch space.
 Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no dictionaries.
 

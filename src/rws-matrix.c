@@ -778,6 +778,10 @@ static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
   return 4 * 8 * (uint64_t) size < (uint64_t) n * bits;
 }
 
+/* The fewest rows that every prediction from an earlier vector is tried
+   on in balanced mode: see SAMPLE_ROWS in rws-predict.c. */
+#define EXPECTED_ROWS 8192
+
 /* What the blocks of a column are likely to take, or 0 if they have to be
    measured. Where columns share a dictionary, the blocks that keep losing
    to it are only measured now and then, as with any other trial that keeps
@@ -786,8 +790,8 @@ static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
    earlier vector can predict them. '*slot' is that of the dictionary. */
 static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, unsigned width, int* slot)
 {
-  /* the sample below would be all of a shorter column */
-  if (!w->policy.try_shared_dictionaries || rows <= 2048)
+  /* the first rows would be all of a shorter column */
+  if (!w->policy.try_shared_dictionaries || rows <= EXPECTED_ROWS)
     return 0;
   *slot = find_dictionary(&w->histories, data, rows, width, 24);
   if (*slot < 0)
@@ -796,9 +800,8 @@ static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, 
   if (rws_literal_due(w, &d->blocks))
     return 0;
 
-  size_t count = 2048;
   rws_prediction state = w->prediction;
-  uint64_t first = (uint64_t) rws_block_cost(w, &state, data, 0, count * width, width) * rows / count;
+  uint64_t first = (uint64_t) rws_block_cost(w, &state, data, 0, EXPECTED_ROWS * width, width) * rows / EXPECTED_ROWS;
   uint64_t last = (uint64_t) d->literal * rows / d->rows;
   return (size_t) (first < last ? first : last);
 }

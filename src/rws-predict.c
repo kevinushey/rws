@@ -25,7 +25,7 @@ static inline int32_t whole_number(const uint8_t* bytes)
 }
 
 #define SAMPLE_KEYS 4
-#define SAMPLE_ROWS 8192
+#define SAMPLE_ROWS 8192 /* and EXPECTED_ROWS in rws-matrix.c */
 #define LOOKUP_SAMPLE 256
 #define FULL_SAMPLE 1024
 #define SCORE_GROUP 64

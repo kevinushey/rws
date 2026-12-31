@@ -225,21 +225,42 @@ test_that("blocks that keep losing to a shared dictionary are measured only now 
   # The first rows of a short one are all of it, so it is measured.
   pool <- rnorm(4000)
   short <- function(n) c(list(sample(rep(pool, 5))), replicate(12, sample(pool, n, replace = TRUE), simplify = FALSE))
-  expect_gt(waited(short(2049L)), 0)
-  expect_identical(waited(short(2048L)), 0)
+  expect_gt(waited(short(8193L)), 0)
+  expect_identical(waited(short(8192L)), 0)
 
   # Without a slot to share, all are measured.
   Sys.setenv(RWS_SHARED_DICTIONARIES = 0)
   expect_identical(waited(x), 0)
 })
 
+test_that("a column that waits is still predicted from the two before it", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  n <- 100000L
+  prices <- sample.int(60000L, 3000L)
+  draw <- function() sample(prices, n, replace = TRUE)
+  net <- draw()
+  tax <- sample.int(5000L, n, replace = TRUE)
+  # one more than their difference, which would need no prediction
+  x <- list(net + tax - 1L, tax, net)
+  alone <- length(rws_serialize(x)) - length(rws_serialize(x[1:2]))
+  expect_lt(alone, 1000)
+
+  # the blocks of three columns have lost to the dictionary by then
+  x <- c(replicate(4, draw(), simplify = FALSE), x)
+  expect_identical(length(rws_serialize(x)) - length(rws_serialize(x[1:6])), alone)
+  expect_identical(rws_unserialize(rws_serialize(x)), x)
+})
+
 test_that("a column takes a shared dictionary before any of its blocks is measured", {
   scope_envvars(compression_switches)
   set.seed(820)
-  columns <- 1000L
-  base <- c(1, 3, 7, 12, 20, 33, 54, 88)
+  columns <- 2500L
+  base <- c(1, 54)
   # 52 random bits each, which nothing makes smaller
   offsets <- floor(runif(columns) * 2^26) * 2^26 + floor(runif(columns) * 2^26)
+  # a few repeats for the dictionary to be tried
+  offsets[1:100] <- offsets[columns - 0:99]
   pool <- as.vector(outer(base, offsets, `+`))
 
   # The second matrix follows from the first and an offset for every column.
@@ -250,6 +271,6 @@ test_that("a column takes a shared dictionary before any of its blocks is measur
   x <- c(replicate(4, sample(rep(pool, 3)), simplify = FALSE), list(first, second))
   bytes <- rws_serialize(x)
   expect_identical(numbered_rows(x) - numbered_rows(x[1:5]), as.numeric(length(second)))
-  expect_lt(length(bytes) - length(rws_serialize(x[1:5])), 7 * columns)
+  expect_lt(length(bytes) - length(rws_serialize(x[1:5])), 6 * columns)
   expect_identical(rws_unserialize(bytes), x)
 })
