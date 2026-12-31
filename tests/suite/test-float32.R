@@ -882,6 +882,27 @@ test_that("a table's column that is smaller coded than as a lattice stays coded"
   expect_true(sum(!compact$same & compact$lattice) >= 2L)
 })
 
+test_that("a lattice that a palette beats has no say in whether a column is coded", {
+  skip_if_not(packs_decimals())
+  scope_envvars(compression_switches)
+  set.seed(829)
+  # A hundred numbers of one decimal, one draw in ten by a key. The margin
+  # that the coding of a column has to save on its blocks allows for what
+  # a lattice took off them, which is nothing where they are palettes.
+  n <- 20000L
+  for (keys in c(100L, 400L, 1500L)) {
+    key <- sample(keys, n, TRUE)
+    numbers <- sample(5000L, 100L)
+    k <- ifelse(runif(n) < 0.9, sample(numbers, n, TRUE), numbers[1L + key %% 100L])
+    x <- data.frame(key = key, value = as_float32(k / 10))
+    after <- rws_serialize(x, "compact")
+    expect_true("palette" %in% written_blocks(after)$filter)
+    Sys.setenv(RWS_FLOAT32_LATTICE = 0)
+    expect_identical(after, rws_serialize(x, "compact"))
+    Sys.unsetenv("RWS_FLOAT32_LATTICE")
+  }
+})
+
 test_that("lattice blocks decode known codes", {
   skip_if_not(packs_decimals())
   header <- file_header(rws_serialize(1L, TRUE))

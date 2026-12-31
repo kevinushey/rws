@@ -313,6 +313,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(derived_waited) \
   X(shuffle_stopped) \
   X(palette_skipped) \
+  X(palette_rows) \
   X(patch_width_skipped) \
   X(delta_scan_skipped) \
   X(delta_groups) \
