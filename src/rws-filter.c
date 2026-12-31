@@ -2935,11 +2935,24 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
    difference, exponent, and whether the top code is reserved for NA. */
 #define DELTA_HEADER 19
 
+/* How many differences to look at between two checks of their range. A
+   constant that is a multiple of four lets GCC vectorize the reductions
+   at -O2. */
+#define DELTA_GROUP 256
+
 /* The range of any subset of differences is a lower bound on the
    range we must encode. The block header will add to this cost. */
 static bool delta_fits(size_t count, uint64_t range, size_t budget)
 {
   return range <= UINT32_MAX && DELTA_HEADER + rws_packed_size(count - 1, bits_for(range)) < budget;
+}
+
+/* Checks the range of the differences so far, after each group of them. */
+static bool group_fits(rws_diagnostics* stats, size_t count, uint64_t range, size_t budget)
+{
+  if (stats != NULL)
+    stats->values[RWS_STAT_delta_groups]++;
+  return delta_fits(count, range, budget);
 }
 
 /* Only the balanced sample requires a minimum number of pairs and
@@ -2994,17 +3007,12 @@ static inline __m128d delta_pair(const uint8_t* data)
 }
 
 /* Keep two independent reductions over four differences at a time.
-   Each group reads five integers and shares the last with the next.
-   Return the number of differences covered. */
-static size_t wide_delta_range(const uint8_t* data, size_t pairs, int64_t* low, int64_t* high)
+   Each step reads five integers and shares the last with the next. */
+static void wide_delta_range(const uint8_t* data, int64_t* low, int64_t* high)
 {
-  if (pairs < 4)
-    return 0;
-
   __m128d lo0 = _mm_set1_pd(INFINITY), lo1 = lo0;
   __m128d hi0 = _mm_set1_pd(-INFINITY), hi1 = hi0;
-  size_t i = 0;
-  for (; i + 4 <= pairs; i += 4) {
+  for (size_t i = 0; i < DELTA_GROUP; i += 4) {
     const uint8_t* p = data + 4 * i;
     __m128d a = _mm_sub_pd(delta_pair(p + 4), delta_pair(p));
     __m128d b = _mm_sub_pd(delta_pair(p + 12), delta_pair(p + 8));
@@ -3017,9 +3025,10 @@ static size_t wide_delta_range(const uint8_t* data, size_t pairs, int64_t* low, 
   double min[2], max[2];
   _mm_storeu_pd(min, _mm_min_pd(lo0, lo1));
   _mm_storeu_pd(max, _mm_max_pd(hi0, hi1));
-  *low = (int64_t) (min[0] < min[1] ? min[0] : min[1]);
-  *high = (int64_t) (max[0] > max[1] ? max[0] : max[1]);
-  return i;
+  int64_t least = (int64_t) (min[0] < min[1] ? min[0] : min[1]);
+  int64_t most = (int64_t) (max[0] > max[1] ? max[0] : max[1]);
+  *low = least < *low ? least : *low;
+  *high = most > *high ? most : *high;
 }
 
 #endif
@@ -3053,6 +3062,41 @@ static inline void delta_range(
     *low = min;
     *high = max;
   }
+}
+
+/* The range of the differences of integers without NAs. The range so far
+   can only grow, so it often shows early on that the block cannot win:
+   returns false without reading the rest of it. */
+static bool integer_deltas(
+  rws_diagnostics* stats,
+  const uint8_t* data,
+  size_t count,
+  const rws_packing* plan,
+  size_t budget,
+  int64_t* low,
+  int64_t* high
+) {
+  *low = INT64_MAX;
+  *high = INT64_MIN;
+
+  /* Consecutive groups share the integer at their boundary. */
+  size_t pairs = count - 1;
+  size_t i = 0;
+  for (; i + DELTA_GROUP <= pairs; i += DELTA_GROUP) {
+#if defined(__x86_64__) && !defined(__SSE4_2__)
+    if (plan->bits == 32)
+      wide_delta_range(data + 4 * i, low, high);
+    else
+#endif
+      delta_range(data + 4 * i, DELTA_GROUP, plan->bits < 32, low, high);
+    if (!group_fits(stats, count, (uint64_t) (*high - *low), budget))
+      return false;
+  }
+
+  if (i == pairs)
+    return true;
+  delta_range(data + 4 * i, pairs - i, false, low, high);
+  return group_fits(stats, count, (uint64_t) (*high - *low), budget);
 }
 
 /* Each offset fits in 32 bits, so unsigned subtraction gives its exact bits. */
@@ -3093,6 +3137,67 @@ static bool possible_decimal_deltas(const uint8_t* data, size_t count, size_t bu
   return false;
 }
 
+/* Leaves in 'wholes' the values at the first decimal scale that holds all
+   of them, and finds the range of their differences. Returns false once a
+   value has no scale, or the differences so far are too wide to win. */
+static bool decimal_deltas(
+  rws_diagnostics* stats,
+  const uint8_t* data,
+  size_t count,
+  size_t budget,
+  int64_t* restrict wholes,
+  unsigned* exponent,
+  int64_t* low,
+  int64_t* high
+) {
+  unsigned max = rws_exact_division() ? RWS_MAX_EXPONENT : 0;
+  *exponent = 0;
+  *low = INT64_MAX;
+  *high = INT64_MIN;
+
+  size_t done = 0;
+  while (done < count) {
+    /* The first group of differences needs one more value. */
+    size_t end = done == 0 ? DELTA_GROUP + 1 : done + DELTA_GROUP;
+    end = end < count ? end : count;
+    size_t i = done;
+    double x = 0;
+    for (; i < end; i++) {
+      memcpy(&x, data + 8 * i, 8);
+      if (!as_decimal(x, *exponent, &wholes[i]))
+        break;
+    }
+
+    /* Start again at the first larger scale that holds this value. NA,
+       a negative zero and other special doubles have none, and send the
+       block back to the ordinary encodings. */
+    if (i < end) {
+      int64_t whole;
+      do {
+        if (++*exponent > max)
+          return false;
+      } while (!as_decimal(x, *exponent, &whole));
+      *low = INT64_MAX;
+      *high = INT64_MIN;
+      done = 0;
+      continue;
+    }
+
+    /* A larger scale multiplies all of these differences, so what is too
+       wide at this one is too wide at every later one. Both operands lie
+       in [-2^53, 2^53]. */
+    for (i = done == 0 ? 1 : done; i < end; i++) {
+      int64_t diff = wholes[i] - wholes[i - 1];
+      *low = diff < *low ? diff : *low;
+      *high = diff > *high ? diff : *high;
+    }
+    if (!group_fits(stats, count, (uint64_t) (*high - *low), budget))
+      return false;
+    done = end;
+  }
+  return true;
+}
+
 size_t rws_encode_delta(
   rws_block_workspace* w,
   rws_diagnostics* stats,
@@ -3115,78 +3220,49 @@ size_t rws_encode_delta(
     return skip_trial(stats, RWS_STAT_delta_scan_skipped);
 
   unsigned exponent = 0;
+  int64_t first = 0, low = 0, high = 0;
+  bool missing = false;
   if (width == 8) {
     if (search == RWS_SAMPLE || !possible_decimal_deltas(data, count, budget))
       return skip_trial(stats, RWS_STAT_delta_scan_skipped);
 
-    /* Subtraction is on exact integers only. A special double, including
-       a negative zero, sends this block back to the ordinary encodings. */
-    for (;;) {
-      size_t i = 0;
-      for (; i < count; i++) {
-        double x;
-        memcpy(&x, data + 8 * i, 8);
-        if (!as_decimal(x, exponent, &w->wholes[i]))
-          break;
-      }
-      if (i == count)
-        break;
-      if (!rws_exact_division() || ++exponent > RWS_MAX_EXPONENT)
-        return 0;
-    }
-  }
-
-  int64_t first = 0, low = 0, high = 0;
-  bool missing = false;
-  if (width == 4 && plan && plan->n_special == 0 && count > 1) {
-    first = delta_integer(data, 0);
-    low = INT64_MAX;
-    high = INT64_MIN;
-
-    /* A fixed number of pairs lets GCC vectorize the reduction at -O2.
-       Consecutive groups share the integer at their boundary. */
-    const size_t group = 256;
-    size_t pairs = count - 1;
-    size_t i = 0;
-#if defined(__x86_64__) && !defined(__SSE4_2__)
-    if (plan->bits == 32)
-      i = wide_delta_range(data, pairs, &low, &high);
-#endif
-    for (; i + group <= pairs; i += group)
-      delta_range(data + 4 * i, group, plan->bits < 32, &low, &high);
-    delta_range(data + 4 * i, pairs - i, false, &low, &high);
-    if (!delta_fits(count, (uint64_t) (high - low), budget))
+    /* Subtraction is on exact integers only. */
+    if (!decimal_deltas(stats, data, count, budget, w->wholes, &exponent, &low, &high))
       return skip_trial(stats, RWS_STAT_delta_codes_skipped);
 
-    delta_codes(data, pairs, (uint32_t) low, w->codes);
+    first = w->wholes[0];
+    for (size_t i = 1; i < count; i++)
+      w->codes[i - 1] = (uint32_t) (w->wholes[i] - w->wholes[i - 1] - low);
+  } else if (plan && plan->n_special == 0 && count > 1) {
+    if (!integer_deltas(stats, data, count, plan, budget, &low, &high))
+      return skip_trial(stats, RWS_STAT_delta_codes_skipped);
+
+    first = delta_integer(data, 0);
+    delta_codes(data, count - 1, (uint32_t) low, w->codes);
   } else {
     for (int pass = 0; pass < 2; pass++) {
       int64_t previous = 0;
       bool any = false;
       for (size_t i = 0; i < count; i++) {
-        int64_t whole;
-        if (width == 4) {
-          int32_t value;
-          memcpy(&value, data + 4 * i, 4);
-          if (value == NA_INTEGER) {
-            if (i == 0)
-              return 0;
-            missing = true;
-            if (pass)
-              w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
-            continue;
-          }
-          whole = value;
-        } else {
-          whole = w->wholes[i];
-        }
-        if (i == 0) {
-          first = previous = whole;
+        if (!pass && i % DELTA_GROUP == 1 && i != 1 &&
+            !group_fits(stats, count, (uint64_t) (high - low) + missing, budget))
+          return skip_trial(stats, RWS_STAT_delta_codes_skipped);
+
+        int32_t value = delta_integer(data, i);
+        if (value == NA_INTEGER) {
+          if (i == 0)
+            return 0;
+          missing = true;
+          if (pass)
+            w->codes[i - 1] = code_mask(bits_for((uint64_t) (high - low) + 1));
           continue;
         }
-        /* Both operands lie in [-2^53, 2^53]. */
-        int64_t diff = whole - previous;
-        previous = whole;
+        if (i == 0) {
+          first = previous = value;
+          continue;
+        }
+        int64_t diff = value - previous;
+        previous = value;
         if (pass) {
           w->codes[i - 1] = (uint32_t) (diff - low);
         } else {
@@ -3195,7 +3271,7 @@ size_t rws_encode_delta(
           any = true;
         }
       }
-      if (!pass && !delta_fits(count, (uint64_t) (high - low) + missing, budget))
+      if (!pass && !group_fits(stats, count, (uint64_t) (high - low) + missing, budget))
         return skip_trial(stats, RWS_STAT_delta_codes_skipped);
     }
   }
@@ -3411,6 +3487,14 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
    multiplies. The next code introduces an exceptional bit pattern. */
 #define SCALES_HEADER 7
 
+/* The writer goes through a block in passes, each over every 37th value: a
+   prime that data are seldom arranged by, as they are by the 31 days of a
+   month. After any of them, a block with RWS_PATCH_LIMIT exceptions in random
+   places has shown its share of those, with a standard deviation of at most
+   16. The slack is three times that. */
+#define SCALE_PASSES 37
+#define SCALE_SLACK 48
+
 static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
@@ -3491,30 +3575,45 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
       return 0;
   }
 
-  /* Reserve up to four bytes per packed offset before the scales. */
+  /* Reserve up to four bytes per packed offset before the scales. The
+     passes make what was seen so far a sample of the whole block, which
+     gives one with too many exceptions away after a few hundred values. */
   uint8_t* scales = (uint8_t*) w->wholes + 4 * count;
   uint16_t exceptions = 0;
   int32_t min = INT32_MAX, max = INT32_MIN;
-  for (size_t i = 0; i < count; i++) {
-    int32_t digits;
-    const uint8_t* from = data + 8 * i;
-    if (decimal_digits(&w->decimals, from, &digits, &scales[i])) {
-      min = digits < min ? digits : min;
-      max = digits > max ? digits : max;
-      w->codes[i] = (uint32_t) digits;
-    } else {
-      if (exceptions == RWS_PATCH_LIMIT)
-        return 0;
-      memcpy(dest + SCALES_HEADER + 8 * exceptions++, from, 8);
-      scales[i] = RWS_SCALE_EXCEPTION;
+  for (size_t pass = 0; pass < SCALE_PASSES; pass++) {
+    size_t allowed = (pass + 1) * RWS_PATCH_LIMIT / SCALE_PASSES + SCALE_SLACK;
+    if (allowed > RWS_PATCH_LIMIT)
+      allowed = RWS_PATCH_LIMIT;
+
+    for (size_t i = pass; i < count; i += SCALE_PASSES) {
+      int32_t digits;
+      if (decimal_digits(&w->decimals, data + 8 * i, &digits, &scales[i])) {
+        min = digits < min ? digits : min;
+        max = digits > max ? digits : max;
+        w->codes[i] = (uint32_t) digits;
+      } else {
+        if (exceptions == allowed)
+          return 0;
+        exceptions++;
+        scales[i] = RWS_SCALE_EXCEPTION;
+      }
     }
   }
 
   size_t header = SCALES_HEADER + 8 * exceptions;
   if (min > max || header >= n)
     return 0;
-  for (size_t i = 0; i < count; i++)
-    w->codes[i] = scales[i] == RWS_SCALE_EXCEPTION ? 0 : w->codes[i] - (uint32_t) min;
+  uint8_t* exception = dest + SCALES_HEADER;
+  for (size_t i = 0; i < count; i++) {
+    if (scales[i] == RWS_SCALE_EXCEPTION) {
+      memcpy(exception, data + 8 * i, 8);
+      exception += 8;
+      w->codes[i] = 0;
+    } else {
+      w->codes[i] -= (uint32_t) min;
+    }
+  }
   unsigned bits = bits_for((uint64_t) ((int64_t) max - min));
   size_t packed = rws_packed_size(count, bits);
   pack_codes(w->codes, count, bits, scales - packed);

@@ -128,6 +128,96 @@ test_that("a full delta search keeps candidates missed by the sample", {
     check(replace(as.double(ids), 1024L, ids[1024L] + 0.1))
 })
 
+# The search stops at the first group of 256 differences whose range is too
+# wide, and at the first value that no decimal scale holds.
+test_that("a full delta search does not stop at a block that can still win", {
+  scope_compression_test(RWS_DELTA = 1)
+  set.seed(828)
+  steps <- sample(1:5, 32768L, TRUE)
+  # Places that a sampled pair does not reach, on both sides of a group's end.
+  at <- c(2L, 3L, 255:258, 32767:32768)
+
+  written <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    blocks <- written_blocks(bytes)
+    # The exponent follows two whole numbers of eight bytes and the width.
+    c(list(filter = blocks$filter[2]), if (blocks$filter[2] == "delta") list(
+      bits = as.integer(bytes[blocks$payload[2] + 16L]),
+      exponent = as.integer(bytes[blocks$payload[2] + 17L])
+    ))
+  }
+
+  for (i in at) {
+    # One larger step, after which the range still fits.
+    ids <- cumsum(replace(steps, i, 100L))
+    won <- list(filter = "delta", bits = 7L, exponent = 0L)
+    expect_identical(written(ids), won)
+    expect_identical(written(as.double(ids)), won)
+    expect_identical(written(replace(ids, 1000L, NA_integer_)), won)
+
+    # The only value that needs a larger scale sends the search back.
+    if (packs_decimals()) {
+      x <- as.double(cumsum(steps))
+      x[i] <- x[i] + 0.1
+      expect_identical(written(x), list(filter = "delta", bits = 6L, exponent = 1L))
+    }
+  }
+
+  # Whole amounts, then tenths, then cents send it back twice.
+  if (packs_decimals()) {
+    cents <- c(100L * sample(0:1, 300L, TRUE), 10L * sample(0:9, 300L, TRUE), sample(0:99, 32168L, TRUE))
+    expect_identical(written(cumsum(cents) / 100), list(filter = "delta", bits = 7L, exponent = 2L))
+
+    # A cent after 3,000 whole amounts goes straight to cents: 11 groups
+    # come before it, and the block has 128.
+    cents <- c(100L * sample(0:1, 3000L, TRUE), 1L, sample(0:99, 29767L, TRUE))
+    x <- cumsum(cents) / 100
+    expect_identical(written(x), list(filter = "delta", bits = 7L, exponent = 2L))
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["delta_groups"]], 11 + 128)
+  }
+})
+
+test_that("a full delta search stops at the first group that rules the block out", {
+  scope_compression_test()
+  set.seed(828)
+  check <- function(x, groups) {
+    Sys.setenv(RWS_DELTA = 0)
+    ordinary <- rws_serialize(x)
+    Sys.setenv(RWS_DELTA = 1)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_identical(stats[["delta_scan_skipped"]], 0)
+    expect_identical(stats[["delta_codes_skipped"]], 1)
+    expect_identical(stats[["delta_groups"]], groups)
+    bytes <- rws_serialize(x)
+    expect_identical(bytes, ordinary)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  }
+
+  ids <- cumsum(sample(1:5, 32768L, TRUE))
+  for (i in c(3L, 200L, 257:258, 1000L, 20000L, 32768L)) {
+    # The group of the difference between this value and the one before
+    group <- (i - 2) %/% 256 + 1
+    check(replace(ids, i, 1000000000L), group)
+    check(replace(ids, c(150L, i), c(NA, 1000000000L)), group)
+    check(replace(as.double(ids), i, 1e12), group)
+
+    # No scale holds these, so that their group is never complete.
+    for (special in c(NA, NaN, -0, Inf, 1e300))
+      check(replace(as.double(ids), i, special), group - 1)
+  }
+
+  # A block that wins has every group checked once.
+  for (n in 8192:8194) {
+    x <- ids[seq_len(n)]
+    for (won in c(list(x, replace(x, 150L, NA)), if (packs_decimals()) list(x / 10))) {
+      stats <- .Call(rws:::r_rws_diagnostics, won)
+      expect_identical(stats[["delta_blocks"]], 1)
+      expect_identical(stats[["delta_groups"]], ceiling((n - 1) / 256))
+    }
+  }
+})
+
 test_that("a small winner rules out palette indices and both patch widths", {
   scope_compression_test()
   x <- rep(0:3, 16384L)

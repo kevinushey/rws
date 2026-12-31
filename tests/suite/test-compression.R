@@ -2248,6 +2248,20 @@ test_that("integer deltas preserve signed differences and partial groups of code
     }
   }
 
+  # The minimum is in the first group and the maximum in a later one.
+  offsets <- sample(1:3, 8192L, TRUE)
+  offsets[7L] <- 0L
+  offsets[1000L] <- 4L
+  wide <- as.integer(cumsum(c(-1500000000, 350000 + offsets)))
+  for (sign in c(1L, -1L)) {
+    bytes <- rws_serialize(sign * wide)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[2], "delta")
+    codes <- packed_codes(if (sign > 0) offsets else 4L - offsets, 3)
+    expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+    expect_identical(rws_unserialize(bytes), sign * wide)
+  }
+
   # The missing value does not advance the predictor.
   expect_compressed_roundtrip(append(x, NA_integer_, after = 4096L))
   # Subtracting in 32 bits would make the two huge jumps look like

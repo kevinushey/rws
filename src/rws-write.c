@@ -650,7 +650,8 @@ static rws_layout plan_literal(
     return RWS_LAYOUT_QR;
   *size = coded != SIZE_MAX ? coded : cost;
   if (w->policy.try_masks) {
-    plan->mask = rws_plan_mask(w, data, n, v->kind, coded != SIZE_MAX ? coded : cost);
+    size_t literal = coded != SIZE_MAX ? coded - rws_planned_margin(w) : cost;
+    plan->mask = rws_plan_mask(w, data, n, v->kind, literal, coded != SIZE_MAX);
     if (plan->mask >= 0)
       return RWS_LAYOUT_MASK;
   }

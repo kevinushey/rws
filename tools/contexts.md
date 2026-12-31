@@ -280,7 +280,9 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    of it and the margin below. A column that codes in less than that has
    won, whatever the rest of its blocks take. For any other the rest is
    measured, and the column is weighed against all of its blocks. A column
-   of one block is always measured in full.
+   of one block is always measured in full. A column whose blocks take so
+   little that coding it in no bytes would not save the margin is left to
+   them before a sample is taken.
 6. When group lookup won a block and the sample chose the preceding
    row followed by a key, the writer also codes the whole column with
    that key alone, at weight four. It keeps the smaller header and
@@ -402,20 +404,29 @@ integer, so that a subnormal is not, even for a program that treats
 subnormals as zero. Rounding down makes a sum that cancels `-0`, which
 both sides make `+0`.
 
-After the trial of its values, a column of whole numbers has one more:
+After the trial of its values, a column of whole numbers has one more,
+unless the values already take less than a byte for 96 rows:
 
 1. Its steps, and its differences from each of the newest eight derived
    keys that keep them whole on the sample, are scored by the bits they
-   take on the sample of 16,384 rows with no context, plus 16 for each
-   distinct number.
-2. The best of them, once a double key has been checked on every row,
-   is estimated at its score scaled to the column. If that is not under
-   what the values take, coded or in blocks, it goes no further:
-   contexts seldom take that much off, and its trial would cost what
-   the values' did.
-3. Otherwise it is tried as the values were, and kept only if it is
-   smaller than the values coded, or than the blocks by the same
-   margin.
+   take on a sample of 2,048 rows with no context, plus 16 for each
+   distinct number. The best of them goes on, once a double key has been
+   checked on every row.
+2. It is scored again on 16,384 rows, unless the 2,048 put it at over 1.5
+   times what it may take. Fewer rows make more of learning the numbers.
+3. If that score, scaled to the column, is under what the values take,
+   coded or in blocks, by a byte for 96 rows, it is tried as the values
+   were. It is kept only if it is smaller than the values coded, or than
+   the blocks by the same margin. A column of at most 2,048 rows is tried
+   for any saving, and so is a difference where the values were not worth
+   coding. The scores have no contexts, which may do much for a
+   difference though they did nothing for the values: an arrival less its
+   schedule is the delay, which may be a column of its own.
+
+Contexts seldom take a transform far below its score with none, and a
+trial costs what the values' did, whether it saves a few bytes or most
+of the column. [What the trial costs](#what-the-trial-of-steps-costs) has
+the counts behind these limits.
 
 Differences use the derived history, which balanced and compact modes
 keep unless `RWS_DERIVED=0`. A file of differences sets bit 25 so the
@@ -618,6 +629,59 @@ smallest:
   slower save, the gate keeps 400 KB of the 429 KB they gain (93%) and
   saves in 13.5 s instead of 14.7 (main: 12.8 s). Trying in full what
   the sample puts at up to 1.25 times the values kept 416 KB in 13.8 s.
+
+### What the trial of steps costs
+
+Compact mode, the 29 workspaces and 284 data sets of installed packages
+(#822). The work is what `RWS_CONTEXT_STEPS` adds to a save, in millions
+of instructions on an M4, before (89bc4e7e) and after. It includes the
+moves of [the column order](#choosing-a-column-order) that count on a
+difference, which this did not change.
+
+| | Work | | Saved, bytes | |
+| --- | ---: | ---: | ---: | ---: |
+| | Before | After | Before | After |
+| health_survey | 806 | 434 | 1,181 | 1,181 |
+| flight_tables | 631 | 376 | 63,973 | 63,973 |
+| flights | 607 | 340 | 149,979 | 149,979 |
+| flight_models | 603 | 337 | 149,979 | 149,979 |
+| baseball | 551 | 185 | 0 | 0 |
+| census_income | 291 | 54 | 0 | 0 |
+| hospital_events | 265 | 173 | 16,303 | 16,303 |
+| commutes | 260 | 203 | 8,804 | 8,804 |
+| clinical_trial | 206 | 20 | 0 | 0 |
+| health_records | 190 | 176 | 264,146 | 264,146 |
+| email_network | 188 | 179 | 0 | 0 |
+| All 29 | 4,935 | 2,592 | 665,529 | 665,529 |
+| 284 data sets | 17,820 | 5,591 | 268,389 | 267,586 |
+
+Before, the workspaces had 478 columns of whole numbers to screen. The
+best transform of 124 was tried in full, and 30 of those beat the values.
+`health_survey` tried 38 and won 5, for 1 KB, and `baseball` tried 6 for
+nothing. The screens took as long as the trials, since each of up to nine
+candidates was scored on 16,384 rows. Now 401 are screened and 66 tried,
+and the same number win in every workspace.
+
+- **The screen.** In all 79 trials that won, on the workspaces and the
+  data sets, 2,048 rows rank first the candidate that 16,384 do.
+- **The margin.** A byte for 64 rows gives up all that `commutes` and
+  `storm_tracks` save, and makes `dplyr::storms` 1.9% larger. A byte for
+  96 rows keeps them. Of the five data sets that lose anything,
+  `Lahman::FieldingOFsplit` grows most, by 0.34%.
+- **The exception for differences.** Without it, one of 150 made-up tables
+  of planned and actual times came out 35% larger. The order of its columns
+  had been changed for a difference that was then not tried.
+- **Giving up after a few losses.** Not built. By the recorded trials,
+  stopping after three in a row that lose would take another 12% off the
+  screens and trials of the workspaces and 51% off those of the data sets,
+  and give up 1.5 KB. But it passes over whatever comes later, however
+  good: before the margin, the flights had two losers ahead of a column
+  whose differences take 340 KB less than its values.
+- **Correcting the estimate.** `email_network` still tries a column whose
+  steps are mostly rare. The estimate of its contexts is a third under
+  what it takes. Scaling that by what the counts of every row say
+  spares the trial, but also turns down steps that make sorted
+  neighbours of nodes 7 to 10% smaller.
 
 ### Tables of more than 524,288 rows
 

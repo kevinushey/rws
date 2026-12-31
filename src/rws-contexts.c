@@ -128,6 +128,7 @@ typedef struct plan {
   size_t coded; /* bytes in 'out' */
   unsigned transform;
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
+  size_t margin; /* what the planned size has on top of the bytes to write */
 } plan;
 
 struct rws_contexts {
@@ -1893,6 +1894,8 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
 static double estimate(rws_writer* w, size_t n)
 {
   rws_contexts* h = w->histories.contexts;
+  if (w->stats != NULL)
+    w->stats->context_samples++;
   size_t sampled;
   double bits = choose(h, &h->chosen, n, &sampled);
   return bits / 8 * ((double) n / (double) sampled);
@@ -2130,7 +2133,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
         made = true;
         looked_up = lookup_won(w);
         coded = code_chosen(w, n, width);
-        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + margin_over(w, m.size, n);
+        p->margin = margin_over(w, m.size, n);
+        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + p->margin;
         if (size < m.size && size < ceiling) {
           *literal = m.size;
           return size;
@@ -2156,6 +2160,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
+  p->margin = margin;
   size_t size = coded + dictionary + margin;
   return size < ceiling ? size : SIZE_MAX;
 }
@@ -2376,11 +2381,24 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
    newest derived keys of its rows that keep them exact. */
 #define DIFFERENCE_KEYS 8
 
+/* Coding a row takes as long in a trial that saves a few bytes as in one
+   that saves most of a column. So the sample has to put a transform under
+   what the column takes by a byte for this many rows, unless the column is
+   no longer than the first screen and costs little to try. plan_transform()
+   has one more exception. This is for the trial alone: what is then coded
+   has to save what margin_over() says. */
+#define GAIN_ROWS 96
+
+/* How many times its limit the screen on SCREEN_ROWS rows may put a
+   transform at that is still scored on SAMPLE_ROWS rows. Fewer rows make
+   more of learning the numbers. */
+#define SCREEN_EXCESS 1.5
+
 typedef struct candidate {
   unsigned transform;
   unsigned key;
   const rws_source* source; /* of DIFFERENCES */
-  double bits; /* in the screen, or INFINITY once ruled out */
+  bool ruled_out;
 } candidate;
 
 /* Whether each of 'n' doubles, or of those at 'rows' if that is not
@@ -2438,11 +2456,16 @@ static void transform_all(uint8_t* out, uint8_t kind, const uint8_t* x, const ca
 
 /* The bits of what 'c' makes of the 'm' rows of 'x' at 'rows', of 'n',
    coded with no context, and SCREEN_VALUE_BITS for each distinct number.
-   INFINITY if plan_numbers() would refuse the column: for more distinct
-   numbers than it takes, or for one, when the sample is every row. */
-static double screen(rws_contexts* h, uint8_t kind, const uint8_t* x, const candidate* c, const uint32_t* rows,
-                     size_t m, size_t n)
+   INFINITY if that is 'most' or more, or if plan_numbers() would refuse
+   the column: for more distinct numbers than it takes, or for one, when
+   the sample is every row. */
+static double screen(rws_writer* w, uint8_t kind, const uint8_t* x, const candidate* c, const uint32_t* rows,
+                     size_t m, size_t n, double most)
 {
+  rws_contexts* h = w->histories.contexts;
+  if (w->stats != NULL)
+    w->stats->transform_rows += m;
+
   table64* seen = &h->lookup;
   empty_table(seen);
   h->symbols = grow(h->symbols, &h->symbols_room, m, sizeof(uint32_t));
@@ -2452,7 +2475,7 @@ static double screen(rws_contexts* h, uint8_t kind, const uint8_t* x, const cand
     bool inserted = false;
     uint32_t* number = find(seen, transformed(kind, x, c, rows[j]), true, &inserted);
     if (inserted) {
-      if (distinct == limit)
+      if (distinct == limit || (double) SCREEN_VALUE_BITS * distinct >= most)
         return INFINITY;
       *number = distinct++;
     }
@@ -2464,7 +2487,28 @@ static double screen(rws_contexts* h, uint8_t kind, const uint8_t* x, const cand
   plan p = { 0 };
   p.distinct = distinct;
   coding k = coding_of(&p, 1);
-  return count_bits(h, &k, h->symbols, m, INFINITY) + (double) SCREEN_VALUE_BITS * distinct;
+  double values = (double) SCREEN_VALUE_BITS * distinct;
+  double bits = count_bits(h, &k, h->symbols, m, most - values) + values;
+  return bits < most ? bits : INFINITY;
+}
+
+/* The candidate that takes the fewest bits for the 'm' rows at 'rows', or
+   NULL if plan_numbers() would refuse them all. */
+static candidate* best_candidate(rws_writer* w, uint8_t kind, const uint8_t* data, candidate* candidates,
+                                 unsigned count, const uint32_t* rows, size_t m, size_t n, double* bits)
+{
+  candidate* best = NULL;
+  *bits = INFINITY;
+  for (unsigned j = 0; j < count; j++) {
+    if (candidates[j].ruled_out)
+      continue;
+    double b = screen(w, kind, data, &candidates[j], rows, m, n, *bits);
+    if (b < *bits) {
+      *bits = b;
+      best = &candidates[j];
+    }
+  }
+  return best;
 }
 
 /* The steps, then the differences from each derived key of 'n' rows that
@@ -2473,7 +2517,7 @@ static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, cons
                                      candidate* out)
 {
   unsigned count = 0;
-  out[count++] = (candidate) { STEPS, 0, NULL, 0 };
+  out[count++] = (candidate) { STEPS, 0, NULL, false };
 
   /* A difference needs the derived history on both sides. Setting
      RWS_VERSION_DERIVED here when the writer keeps no derived keys would
@@ -2487,7 +2531,7 @@ static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, cons
     const rws_source* key = rws_derived_key(&w->histories, found[j], n);
     if (key == NULL || (key->width == 8 && (kind == RWS_INT || !whole((const double*) key->data, rows, m))))
       continue;
-    out[count++] = (candidate) { DIFFERENCES, found[j], key, 0 };
+    out[count++] = (candidate) { DIFFERENCES, found[j], key, false };
   }
   return count;
 }
@@ -2508,56 +2552,78 @@ static void swap_kept(rws_contexts* h)
 /*
  * Whether the steps of an integer or double column, or its differences
  * from a derived key, code in less than 'best', what h->chosen takes for
- * its values or SIZE_MAX. Only the one that a sample codes in the fewest
- * bits with no context is tried in full, and only if those bits put the
- * column under what the values take. Returns the smaller size, with its
- * plan in h->chosen, and sets '*stepped' if that trial was made: it takes
- * the arrays of trim_steps(), and its plan is written from them.
+ * its values or SIZE_MAX. Only the one that SCREEN_ROWS rows code in the
+ * fewest bits with no context is tried in full, and only if the bits of
+ * SAMPLE_ROWS rows say that it is worth it. Returns the smaller size, with
+ * its plan in h->chosen, and sets '*stepped' if that trial was made: it
+ * takes the arrays of trim_steps(), and its plan is written from them.
  */
 static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, uint8_t kind,
                              size_t* literal, size_t best, bool* stepped)
 {
+  /* What the column takes without a transform, if it was measured. For
+     values that are coded that has the margin in it, and the sample's score
+     of a transform has not. Contexts will take some off that score. Without
+     this lead, flight_tables loses a difference that saves 293 KB. */
+  size_t before = best != SIZE_MAX ? best : *literal;
+  size_t gain = n > SCREEN_ROWS ? n / GAIN_ROWS : 0;
+  if (before && before <= gain)
+    return best;
+
   unsigned width = kind == RWS_INT ? 4 : 8;
   if (kind == RWS_REAL && !whole((const double*) data, NULL, n))
     return best;
 
+  size_t few = n < SCREEN_ROWS ? n : SCREEN_ROWS;
   size_t m = n < SAMPLE_ROWS ? n : SAMPLE_ROWS;
   h->screen.data = grow(h->screen.data, &h->screen.room, m, sizeof(uint32_t));
   uint32_t* rows = h->screen.data;
-  sample_rows(rows, n, m);
+  sample_rows(rows, n, few);
 
   candidate candidates[1 + DIFFERENCE_KEYS];
-  unsigned count = transform_candidates(w, kind, n, rows, m, candidates);
-  for (unsigned j = 0; j < count; j++)
-    candidates[j].bits = screen(h, kind, data, &candidates[j], rows, m, n);
+  unsigned count = transform_candidates(w, kind, n, rows, few, candidates);
 
-  /* the best of the screen whose key keeps the differences exact on every
-     row, as it does on the sample */
-  const candidate* c = NULL;
-  while (c == NULL) {
-    unsigned b = 0;
-    for (unsigned j = 1; j < count; j++) {
-      if (candidates[j].bits < candidates[b].bits)
-        b = j;
-    }
-    if (candidates[b].bits == INFINITY)
+  /* the best whose key keeps the differences exact on every row, as it
+     does on the sample */
+  candidate* c;
+  double bits;
+  for (;;) {
+    c = best_candidate(w, kind, data, candidates, count, rows, few, n, &bits);
+    if (c == NULL)
       return best;
-
-    const rws_source* key = candidates[b].source;
-    if (key != NULL && key->width == 8 && !whole((const double*) key->data, NULL, n))
-      candidates[b].bits = INFINITY;
-    else
-      c = &candidates[b];
+    if (c->source == NULL || c->source->width != 8 || whole((const double*) c->source->data, NULL, n))
+      break;
+    c->ruled_out = true;
   }
+
+  if (!*literal)
+    *literal = rws_payload_cost(w, data, n * width, width, SIZE_MAX);
+  if (best == SIZE_MAX)
+    before = *literal;
+
+  /* Contexts did nothing for these values, but can still do much for a
+     difference: an arrival less its schedule is the delay, which may be a
+     column of its own. The sample is scored without them. */
+  if (best == SIZE_MAX && c->transform == DIFFERENCES)
+    gain = 0;
 
   /* A trial costs what the values' did. Contexts seldom take a transform
      that the sample puts at what the values take, or more, below them. */
-  if (!*literal)
-    *literal = rws_payload_cost(w, data, n * width, width, SIZE_MAX);
-  if (c->bits / 8 * (double) n / (double) m >= (double) (best != SIZE_MAX ? best : *literal))
+  if (before <= gain)
+    return best;
+  double most = (double) (before - gain) * 8 / (double) n;
+  if (few < m) {
+    if (bits >= SCREEN_EXCESS * most * (double) few)
+      return best;
+    sample_rows(rows, n, m);
+    bits = screen(w, kind, data, c, rows, m, n, most * (double) m);
+  }
+  if (bits >= most * (double) m)
     return best;
 
   *stepped = true;
+  if (w->stats != NULL)
+    w->stats->transform_trials++;
   plan kept = h->chosen;
   if (best != SIZE_MAX)
     swap_kept(h);
@@ -2690,6 +2756,11 @@ static size_t code_indices(rws_writer* w, size_t n, size_t literal)
   return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
 }
 
+size_t rws_planned_margin(const rws_writer* w)
+{
+  return w->histories.contexts->chosen.margin;
+}
+
 /* Whether 'coded' bytes in place of 'literal' bytes of 'n' rows save the
    margin that a coded layout has to. */
 bool rws_context_saves(size_t coded, size_t literal, size_t n)
@@ -2717,14 +2788,24 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   number_indices(w, strings, n, table, distinct);
   rws_sample_savings saved = { 0 };
   w->prediction.sample_savings = &saved;
-  /* As in plan_numbers(), measure the blocks only as far as they have to go
-     for the coded indices to win, if the sample is right. */
   rws_contexts* h = w->histories.contexts;
   const plan* p = &h->chosen;
+  index_measure m = measure_index(w, h->symbols, n);
+
+  /* Blocks that take next to nothing leave the coded indices nothing to
+     save. Many dictionaries of a wide table are like that, and choosing
+     contexts for them takes longer than measuring them. */
+  size_t literal = index_cost(w, &m, literal_for(0, n));
+  if (m.offset == n && !rws_context_saves(0, literal + varint_size(p->rows) + varint_size(p->distinct), n)) {
+    w->prediction.sample_savings = NULL;
+    return false;
+  }
+
+  /* As in plan_numbers(), measure the blocks only as far as they have to go
+     for the coded indices to win, if the sample is right. */
   double estimated = estimate(w, n);
   size_t limit = literal_for(likely(estimated), n);
-  index_measure m = measure_index(w, h->symbols, n);
-  size_t literal = index_cost(w, &m, limit);
+  literal = index_cost(w, &m, limit);
   size_t size = SIZE_MAX;
   bool made = literal > limit;
   bool looked_up = lookup_won(w);
