@@ -1150,9 +1150,17 @@ static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
    Returns how many labels the best dictionary has, or zero for none. The
    writer's dictionary table then has an id for each string of the region:
    a label's is its index, and every other string has one of its own from
-   the number of labels up. */
+   the number of labels up.
+
+   In a grouped region most rows have the string of the row before or the
+   next new one, and take about a bit in an index of all labels. Leave that
+   to labels that are new to the stream. References to others can repeat or
+   follow the order they were written in, and then take far less than their
+   widths. 'w->chunk_certain' gets whether the estimate for a grouped region
+   is so far ahead that it needs no trial. */
 static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
 {
+  w->chunk_certain = false;
   if (n >= RWS_CHUNK_MIN_ROWS && mostly_distinct(w, strings, n))
     return 0;
 
@@ -1169,6 +1177,8 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
     rws_table_free(table);
   rws_table_reset(table, bits);
   uint32_t* freq = w->workspace.codes;
+  uint32_t last = 0;
+  size_t jumps = 0;
   for (size_t i = 0; i < n; i++) {
     bool inserted;
     uint32_t* id = rws_table_insert(table, strings[i], &inserted);
@@ -1177,6 +1187,8 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
       freq[*id] = 0;
     }
     freq[*id]++;
+    jumps += *id - last > 1;
+    last = *id;
   }
 
   /* Each repeat saves at most three bytes in the estimate below. With
@@ -1188,13 +1200,16 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
      references, since a string seen only once saves none. */
   size_t counts[4] = { table->count, 0, 0, 0 };
   size_t savings[4] = { 0 };
+  size_t fresh = 0;
   for (size_t i = 0; i < table->capacity; i++) {
     SEXP key = table->keys[i];
     if (key == NULL || freq[table->ids[i]] == 1)
       continue;
     uint32_t id;
-    if (!rws_table_get(&w->table, key, &id))
+    if (!rws_table_get(&w->table, key, &id)) {
       id = w->n_strings + table->ids[i];
+      fresh++;
+    }
     size_t bytes = key == NA_STRING ? 1 : 1 + (id >= 64) + (id >= 8192);
     size_t uses = freq[table->ids[i]];
     for (unsigned j = 1; j < 4 && uses >= (1u << j); j++) {
@@ -1217,11 +1232,17 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
       width++;
     }
     size_t cost = 32 + rws_packed_size(n, width);
+    if (j == 0 && jumps <= n / 8 && fresh > counts[1] / 2) {
+      cost = 32 + rws_packed_size(n, 1) + rws_packed_size(jumps, width);
+      w->chunk_certain = savings[0] >= 4 * cost;
+    }
     if (savings[j] > cost + best) {
       best = savings[j] - cost;
       threshold = 1u << j;
     }
   }
+  w->chunk_certain = w->chunk_certain && threshold == 1;
+
   /* The widths above are estimates. A win smaller than the framing
      allowance is too close to justify compressing the region twice. */
   if (best < 32)
@@ -1513,6 +1534,13 @@ static bool chunk_saves(
   if (index >= most)
     return false;
 
+  /* Every string is a label then, so nothing follows the indices. */
+  if (w->chunk_certain) {
+    if (cost != NULL)
+      *cost = (size_t) ((uint64_t) index * n / rows) + 32;
+    return true;
+  }
+
   uint32_t* references = w->workspace.codes;
   for (size_t i = 0; i < table->capacity; i++) {
     SEXP key = table->keys[i];
@@ -1708,7 +1736,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
     size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
     if (count != 0 && start == 0) {
-      if (!saves && !chunk_saves(w, from, rows, labels, count, NULL, NULL))
+      if (!saves && !w->chunk_certain && !chunk_saves(w, from, rows, labels, count, NULL, NULL))
         count = 0;
     }
     else if (count != 0 && !settled) {

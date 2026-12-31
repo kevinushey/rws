@@ -383,7 +383,8 @@ to beat what the others take beyond them:
    takes, for each row of the column, stands for chunks: the coded indices
    have to beat what that takes beyond the labels, by the margin. The trial
    starts with the indices, and ends there if the coded ones beat those
-   alone.
+   alone, or if the region is [grouped](large-dictionaries.md#grouped-columns)
+   and needs no trial against the strings.
 
 Each step decides a column that the others would get wrong:
 

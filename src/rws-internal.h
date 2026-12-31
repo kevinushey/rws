@@ -1470,6 +1470,7 @@ typedef struct rws_writer {
 
   rws_table dictionary; /* string to index, for one character vector */
   rws_table regions;    /* the same for a region of one; see write_chunks() */
+  bool chunk_certain;   /* see plan_chunk() */
 
   SEXP root_env;    /* written as RWS_ROOT_ENV; NULL when writing an object */
   SEXP root_object; /* the object being written; NULL when writing a workspace */
