@@ -3061,16 +3061,18 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
         if (settled)
           replays[k - 1] = SIZE_MAX;
       }
-      for (; least + rest > rival && unmeasured > k; unmeasured--) {
-        size_t scalars = rests[unmeasured - 1];
-        rests[unmeasured - 1] = least_column(work->w, work->lower + (unmeasured - 1) * rows, below, scalars);
-        rest -= scalars - rests[unmeasured - 1];
-      }
+      if (k >= LEADING_COLUMNS && replayed == 0)
+        return SIZE_MAX;
       for (; least + rest > rival && measured < k; measured++) {
         if (replays[measured] != SIZE_MAX)
           least -= replays[measured] - least_column(work->w, work->lower + measured * rows, below, replays[measured]);
       }
-      if ((k >= LEADING_COLUMNS && replayed == 0) || least + rest > rival)
+      for (; least <= rival && least + rest > rival && unmeasured > k; unmeasured--) {
+        size_t scalars = rests[unmeasured - 1];
+        rests[unmeasured - 1] = least_column(work->w, work->lower + (unmeasured - 1) * rows, below, scalars);
+        rest -= scalars - rests[unmeasured - 1];
+      }
+      if (least + rest > rival)
         return SIZE_MAX;
       if (rival != SIZE_MAX)
         work->steps_left = fmin(work->steps_left, SETTLE_RATE * (double) (rival - least - rest));

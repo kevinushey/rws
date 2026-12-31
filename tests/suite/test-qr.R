@@ -666,12 +666,15 @@ test_that("a column written as it is still pins the scalars of the next", {
   # after 0.1, which snap() takes for 0.1: too many rows for corrections.
   # What its reflection keeps on the diagonal is right all the same, and
   # pins the scalar of the second column, which least squares cannot
-  # find: the first column is zero on every sampled row.
+  # find: of the sampled rows the first column is zero on all but one, its
+  # heaviest, and there the second is not what the scalar leaves.
   n <- 60002L
   first <- numeric(n)
   first[2L * seq_len(16384L) + 2L] <- 0.1 + 2^-56
   second <- c(0, 0, fixture_keys(n - 2L) %% 101L - 50L)
   m <- fixture_householder(cbind(first, second))
+  heaviest <- which.max(abs(m[-(1:2), 1L])) + 2L
+  m[heaviest, 2L] <- m[heaviest, 2L] * (1 - 2^-30)
 
   bytes <- with_and_without_replay(m)
   expect_true(replayed_as(bytes$with, n, c(0, 1)))
@@ -834,6 +837,30 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
       scope_envvars("RWS_MATRIX_ROWS")
     }
   }
+})
+
+test_that("columns that take less as they are than their scalars leave a replay its chance", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # Rows of 60 patterns, and as many columns again of zeros below the first
+  # rows. The scalars of those would bring a replay over the dictionary.
+  set.seed(819)
+  n <- 1300L
+  k <- 30L
+  p <- 2L * k
+  x <- cbind(1, matrix(sample(0:1, 2L * p * (k - 1L), TRUE), 2L * p))
+  x <- x[c(seq_len(p), p + sample.int(p, n - p, TRUE)), ]
+  zeros <- matrix(0, n, k)
+  zeros[seq_len(p), ] <- runif(p * k)
+  zeros[row(zeros) > col(zeros) + k] <- 0
+  zeros[row(zeros) == col(zeros) + k] <- -1
+  m <- cbind(fixture_householder(x), zeros)
+
+  bytes <- with_and_without_replay(m, "balanced")
+  expect_true(has_feature(bytes$without, "matrix_rows"))
+  expect_true(has_replay(bytes$with))
+  expect_lt(length(bytes$with), 0.8 * length(bytes$without))
+  expect_true(same_bits(rws_unserialize(bytes$with), m))
 })
 
 test_that("a way of rounding that is given up counts nothing against a replay", {

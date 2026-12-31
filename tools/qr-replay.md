@@ -140,11 +140,14 @@ or what the ordinary blocks do if they take less, is then the most that
 a replay may come to. A column takes at least its scalars or, written as
 it is, its blocks. Where those and the first p rows are already too
 much, there is no search. Otherwise it ends at the first column where
-the least that the columns so far can take is over the limit: what
-neither the other way of rounding nor another choice of the scales can
-bring down, so a row that is still wrong does not count. The limit is on
-the size that the writer estimates, by which it has always chosen
-between the two, so the choice is the same as after a whole search. A
+the least that the columns can take is over the limit: for those so far,
+what neither the other way of rounding nor another choice of the scales
+can bring down, so a row that is still wrong does not count, and for
+those to come, the scalars or the blocks. The limit is on the size that
+the writer estimates, by which it has always chosen between the two, so
+to end there makes the same choice as to go on. The steps that moving
+scalars gets are another matter: they are fewer the closer the two are,
+and a replay that would come out a little smaller can be missed. A
 narrower matrix is searched in less time than its dictionary takes,
 so the replay goes first. When the replay takes less than one bit
 per row, only matrices with few different rows in the sample get a
