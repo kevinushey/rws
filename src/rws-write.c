@@ -7422,7 +7422,7 @@ static SEXP wrap_object(rws_writer* w, SEXP x, R_xlen_t index)
   /* The write starts again without what this one holds for compression,
      and the method is called again: see write_items_or_retry(). */
   PROTECT(value);
-  if (w->policy.mode != RWS_NONE && Rf_inherits(value, "rws_memory_error")) {
+  if (w->restarts && Rf_inherits(value, "rws_memory_error")) {
     SEXP stop = PROTECT(Rf_lang2(Rf_install("stop"), value));
     Rf_eval(stop, R_BaseEnv);
   }

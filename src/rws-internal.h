@@ -1410,6 +1410,7 @@ typedef struct rws_writer {
   SEXP wrapper_user;        /* what 'wrappers' was last collected from */
   SEXP wrapper_namespaces;
   SEXP wrapper_failures;    /* see rws_note_failure(), or NULL to signal errors */
+  bool restarts;            /* running out of memory starts this write again: see write_items_or_retry() */
   const char* variable;     /* the one of a workspace being written, for a message */
   unsigned wrapper_flags;   /* RWS_PACKAGE_WRAPPERS_ONLY and RWS_NO_WRAP */
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */

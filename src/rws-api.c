@@ -97,9 +97,11 @@ SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed)
    code can have lacked. */
 static void write_items_or_retry(write_call* call)
 {
+  call->writer.restarts = true;
   if (catch_error(write_items, call, "rws_memory_error") == R_NilValue)
     return;
 
+  call->writer.restarts = false;
   rws_writer_restart_file(&call->writer);
   write_items(call);
   call->retried = true;
