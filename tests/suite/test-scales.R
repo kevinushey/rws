@@ -206,7 +206,9 @@ test_that("a block with too many exceptions is given up on after a part of it", 
   distinct[seq_len(n / 32)] <- runif(n / 32)
   x <- sample(rep(distinct, 4))
   x[1L + (0:31) * 1024L] <- 2.5
-  expect_lt(compact_trials(x)[["decimal_conversions"]], length(distinct) / 4)
+  conversions <- compact_trials(x)[["decimal_conversions"]]
+  expect_gt(conversions, 1) # the sample alone needs one
+  expect_lt(conversions, length(distinct) / 4)
 })
 
 test_that("exceptions just under the limit are found wherever they are", {

@@ -20,8 +20,7 @@ misses in 32 still pass. The writer therefore goes through a block in 37
 passes over every 37th value, and gives up as soon as it has met 48 more
 exceptions than a block at the limit would have shown by then. Those
 blocks take a few hundred conversions and not some 8,000. A block that
-wins converts each value once, as it would in order, and its bytes are the
-same. A trial that would have fit can still end early if its exceptions
+wins takes as many as it would in order, and its bytes are the same. A trial that would have fit can still end early if its exceptions
 repeat every 37 values, or by chance if they come close to the limit.
 
 The writer packs the differences from the minimum digit value and
