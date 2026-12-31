@@ -1,9 +1,10 @@
 # Byte alignment and numeric prediction
 
 Balanced mode samples blocks for byte alignment and prediction.
-Compact mode runs both without a sample. Set either switch to `0`
-to disable that method in either mode. Set both to `1` for the full
-search in balanced mode. Reading needs no switches.
+Compact mode runs both full searches, that for byte alignment on fewer
+blocks. Set either switch to `0` to disable that method in either mode.
+Set both to `1` for the full search in balanced mode. Reading needs no
+switches.
 
 ```r
 Sys.setenv(RWS_ALIGN = "1", RWS_PREDICT = "1")
@@ -25,14 +26,15 @@ of the block or suggests a saving of less than one sixteenth per value.
 The writer keeps the smaller complete encoding including its header.
 This uses the existing format.
 
-Compact mode compresses all of the aligned codes, but only for a block
-that no trial before it has made smaller, and prediction and most of the
-others come before it (#825). When it came first it won 796 of 1,267
-trials over the workspaces of `tools/workspaces.R` and took only 24 KiB
-off the files, since later trials won nearly all of those blocks. The
-sample of balanced mode does not help there: it passed over the blocks
-that alignment was still best for in the end, most of which save far
-less than a sixteenth.
+Compact mode compresses all of the aligned codes, but not of a block
+that decimal and integer differences, prediction or the other trials
+before it have made an eighth smaller (#825). When alignment came first
+it won 796 of 1,267 trials over the workspaces of `tools/workspaces.R`
+and took only 24 KiB off the files, since later trials won nearly all of
+those blocks. It still comes before the lengths and values of runs,
+which often take more than the same runs aligned. The sample of balanced
+mode does not help there: with it, the files came out larger than
+without alignment.
 
 ## Prediction
 

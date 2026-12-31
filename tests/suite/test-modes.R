@@ -180,7 +180,7 @@ test_that("balanced samples byte alignment before comparing complete frames", {
   check(z, 8, align = FALSE)
 })
 
-test_that("compact aligns only blocks that no other encoding has taken", {
+test_that("compact aligns only blocks that other encodings have not made much smaller", {
   scope_compression_test()
   set.seed(531)
   x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 32768L, TRUE))
@@ -202,6 +202,40 @@ test_that("compact aligns only blocks that no other encoding has taken", {
   predicted <- compact(strides)
   expect_lt(length(predicted), length(aligned))
   expect_identical(compact_trials(strides)[["aligned_trials"]], 0)
+
+  # The lengths and values of runs shrink this block by far more than an
+  # eighth, but not by as much as alignment, which has to come first.
+  Sys.setenv(RWS_PREDICT = 0, RWS_ALIGN = 0)
+  runs <- rep(x[1:2048], each = 16L)
+  ordinary <- length(compact(runs))
+  Sys.setenv(RWS_RLE = 1)
+  lengths <- length(compact(runs))
+  expect_lt(lengths, ordinary * 7 / 8)
+  Sys.setenv(RWS_ALIGN = 1)
+  expect_lt(length(compact(runs)), lengths)
+})
+
+test_that("compact aligns by the plan of the whole block, not that of its outliers", {
+  scope_envvars(compression_switches)
+  aligned <- c(0, 0)
+  for (seed in 1:12) {
+    set.seed(seed)
+    common <- sample(0:699, 6L)
+    x <- sample(0:699, 8192L, TRUE)
+    x <- ifelse(runif(8192L) < 0.9, sample(common, 8192L, TRUE), x)
+    # The values take 10 bits but for one outlier. With it, the whole block
+    # takes 15 bits or 20, and padding 20 to 16 would cut the codes off.
+    for (i in 1:2) {
+      x[[4096]] <- c(30000, 1e6)[[i]]
+      for (values in list(as.double(x), x / 10)) {
+        bytes <- rws_serialize(values, "compact")
+        expect_true(identical(rws_unserialize(bytes), values))
+        aligned[[i]] <- aligned[[i]] + compact_trials(values)[["aligned_trials"]]
+      }
+    }
+  }
+  expect_gt(aligned[[1]], 0)
+  expect_identical(aligned[[2]], 0)
 })
 
 test_that("compact aligns decimals after trials that write over their integers", {
