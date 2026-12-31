@@ -1146,9 +1146,11 @@ static void encode(rws_writer* w, rws_contexts* h, const coding* k, uint32_t* sy
    workspace came out 3.8% larger. */
 #define SAMPLE_RUNS 8
 
-/* After the first level, only this many of the keys that did best alone
-   are tried. Which they are is found on fewer rows. */
+/* Keep at most PRUNED of the keys that did best alone. When the next
+   trial visits over half the column, send fewer keys on from the screen.
+   Keeping only three on longer columns as well grew flights by 9%. */
 #define PRUNED 6
+#define SHORT_PRUNED 3
 #define SCREEN_ROWS 2048
 
 /* A level is added only if it takes this much off the bits of the sample. */
@@ -1756,6 +1758,8 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
     start_tally(h);
     score(h, &h->screen, p, pool, n_pool, bits, true, INFINITY, model, keys, n_keys);
     n_pool = prune(pool, n_pool, bits);
+    if (n < 2 * SAMPLE_ROWS && n_pool > SHORT_PRUNED)
+      n_pool = SHORT_PRUNED;
   }
 
   struct tally* t = start_tally(h);

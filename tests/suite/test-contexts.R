@@ -1090,6 +1090,25 @@ coded_columns <- function(x) {
   .Call(rws:::r_rws_diagnostics, x)[["contexts"]]
 }
 
+test_that("the screen keeps three keys below 32,768 rows and six from there on", {
+  scope_compression_test("RWS_CONTEXTS")
+  for (n in c(32767L, 32768L)) {
+    # Only 'a' predicts 'y' over the column. Make it rank third, fourth
+    # or sixth by copying 'y' into other keys on just the eight runs of
+    # the 2,048-row screen. Only 'y' can win a context trial.
+    screen <- as.vector(outer(1:256, ((n - 256L) * 0:7) %/% 7L, "+"))
+    for (rank in c(3L, 4L, 6L)) {
+      x <- fixture_distant_context(n, 7L)
+      for (j in 2:rank)
+        x[[j]][screen] <- x$y[screen]
+
+      bytes <- rws_serialize(x, "compact")
+      expect_identical(has_contexts(bytes), rank <= 3L || n >= 32768L)
+      expect_identical(rws_unserialize(bytes), x)
+    }
+  }
+})
+
 test_that("a table of more than 524,288 rows keeps 24 of its columns as keys", {
   skip_if(under_valgrind(), "too slow")
   scope_envvars(compression_switches)
