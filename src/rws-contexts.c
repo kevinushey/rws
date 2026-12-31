@@ -126,9 +126,9 @@ typedef struct plan {
   size_t rows;
   size_t distinct;
   size_t coded; /* bytes in 'out' */
-  size_t margin; /* what the planned size has on top of the bytes to write */
   unsigned transform;
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
+  size_t margin; /* what the planned size has on top of the bytes to write */
 } plan;
 
 struct rws_contexts {

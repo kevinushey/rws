@@ -59,8 +59,8 @@ static inline bool missing(const uint8_t* p, unsigned width)
   return bits == missing_pattern(8);
 }
 
-/* Which of up to 64 elements are missing. Few columns have any, and compilers
-   make vector code of the first loop. Neither branches on an element, as
+/* Which of up to 64 elements are missing. Few columns have any. Compilers
+   make vector code of both loops, and neither branches on an element, as
    scattered gaps would have every other branch predicted wrong. */
 static inline uint64_t missing_word(const uint8_t* data, size_t n, unsigned width)
 {
@@ -70,9 +70,17 @@ static inline uint64_t missing_word(const uint8_t* data, size_t n, unsigned widt
   if (!any)
     return 0;
 
-  uint64_t word = 0;
+  uint8_t flags[64] = { 0 };
   for (size_t i = 0; i < n; i++)
-    word |= (uint64_t) missing(data + i * width, width) << i;
+    flags[i] = missing(data + i * width, width);
+
+  /* The product has the lowest bit of byte j in bit 56 + j. */
+  uint64_t word = 0;
+  for (unsigned i = 0; i < 64; i += 8) {
+    uint64_t eight;
+    memcpy(&eight, flags + i, sizeof(eight));
+    word |= (eight * UINT64_C(0x0102040810204080) >> 56) << i;
+  }
   return word;
 }
 
