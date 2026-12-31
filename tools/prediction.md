@@ -89,12 +89,25 @@ search. Of the 29 workspaces of `tools/workspaces.R`, only `commutes` has a
 triple that saves anything to speak of, 17 kB, and the shorter search finds
 it too. A triple can be missed if none of its pairs stands out.
 
-Before converting a whole block to integers, the writer samples 64 rows.
+In balanced mode the writer samples 64 rows before converting a whole
+block to integers.
 A hit means the prediction error is at most one eighth of the nonzero
 gap to a distant row. Adjacent prediction needs 48 hits and column
 differences need 24. The writer tries a separate stride only if the
 common divisor is at least 32 and neither lookup nor adjacent prediction
 has produced a smaller frame than the raw block.
+
+Compact mode already has the integers for adjacent prediction. Before
+converting two keys and compressing the differences it samples the same
+64 rows ([#836](https://github.com/kevinushey/rws/issues/836)). It asks
+whether subtracting the prediction cuts the gap to a distant row to
+one eighth of what it was. A common offset in the residuals can still
+compress well. The keys keep only the low 16 bits, so the sample measures
+gaps modulo 65,536. It needs hits on three eighths of the pairs of
+distinct, nonmissing values. With no such pair it still tries the
+difference, which can help a sparse column. A sample can miss a useful
+difference and leave a larger file. The full trial still stores every
+bit of each residual.
 
 The balanced writer reserves four recent key slots (up to 4 MiB).
 A short column still advances the history, so the reader uses the same

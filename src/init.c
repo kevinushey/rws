@@ -894,6 +894,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "plain_trials", (double) stats.plain_trials },
     { "plain_skipped", (double) stats.plain_skipped },
     { "whole_trials", (double) stats.whole_trials },
+    { "difference_trials", (double) stats.difference_trials },
     { "text_trials", (double) stats.text_trials },
     { "prefix_trials", (double) stats.prefix_trials },
     { "ordinary_trials", (double) stats.ordinary_trials },
