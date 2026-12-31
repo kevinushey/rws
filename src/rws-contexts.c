@@ -176,6 +176,8 @@ struct rws_contexts {
   size_t plain_room;
   uint32_t* plain_tree;
   size_t plain_tree_room;
+  uint32_t* after; /* one more than the first level's context after each number, or zero for none yet */
+  size_t after_room;
 
   /* the coded bytes */
   uint8_t* out;
@@ -249,6 +251,7 @@ void rws_free_contexts(rws_contexts* h)
   free(h->trees);
   free(h->plain);
   free(h->plain_tree);
+  free(h->after);
   free(h->out);
   free(h->symbols);
   free(h->values);
@@ -267,7 +270,7 @@ static size_t work_bytes(const rws_contexts* h)
 {
   return h->out_room + h->transformed_room + h->kept_out_room +
          (h->symbols_room + h->firsts_room + h->kept_firsts_room + h->plain_room + h->plain_tree_room +
-          h->sample.room + h->screen.room) * sizeof(uint32_t);
+          h->after_room + h->sample.room + h->screen.room) * sizeof(uint32_t);
 }
 
 void rws_context_space(const rws_contexts* h, size_t* released, size_t* held, bool* counts)
@@ -322,6 +325,7 @@ void rws_trim_contexts(rws_contexts* h)
   h->firsts = kept_array(h->firsts, &h->firsts_room, sizeof(uint32_t), &h->released);
   h->plain = kept_array(h->plain, &h->plain_room, sizeof(uint32_t), &h->released);
   h->plain_tree = kept_array(h->plain_tree, &h->plain_tree_room, sizeof(uint32_t), &h->released);
+  h->after = kept_array(h->after, &h->after_room, sizeof(uint32_t), &h->released);
   h->sample.data = kept_array(h->sample.data, &h->sample.room, sizeof(uint32_t), &h->released);
   h->screen.data = kept_array(h->screen.data, &h->screen.room, sizeof(uint32_t), &h->released);
 }
@@ -734,22 +738,28 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
   start_tree(h->plain_tree, alphabet);
 }
 
-/* context_for() of a key the model has no context for yet. */
-static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
+/* The index of a new context, or UINT32_MAX if there is no room for it. */
+static RWS_NOINLINE uint32_t add_context(rws_contexts* h)
 {
   if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS)
     return UINT32_MAX;
   if (h->most_contexts != 0 && h->n_contexts == h->most_contexts)
     rws_corrupt("invalid coded column");
 
-  bool inserted = false;
-  uint32_t* at = find(&h->lookup, key, true, &inserted);
-  if (inserted) {
-    h->contexts = grow(h->contexts, &h->contexts_room, h->n_contexts + 1, sizeof(context));
-    *at = (uint32_t) h->n_contexts;
-    h->contexts[h->n_contexts++] = (context) { 0 };
+  h->contexts = grow(h->contexts, &h->contexts_room, h->n_contexts + 1, sizeof(context));
+  h->contexts[h->n_contexts] = (context) { 0 };
+  return (uint32_t) h->n_contexts++;
+}
+
+/* context_for() of a key the model has no context for yet. */
+static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
+{
+  uint32_t index = add_context(h);
+  if (index != UINT32_MAX) {
+    bool inserted;
+    *find(&h->lookup, key, true, &inserted) = index;
   }
-  return *at;
+  return index;
 }
 
 /* The index of the context a key names, made if it is new, or UINT32_MAX
@@ -1140,6 +1150,15 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     fixed++;
   if (fixed < levels && (uint64_t) n * levels > RWS_CONTEXT_MAX_CONTEXTS)
     fixed = 0;
+  /* With the row before as the first level, the number in it is all that
+     names the context. The decoder cannot look for that any sooner than it
+     has the number, so it is kept by number and takes no search. */
+  bool follows = levels > 0 && k->ids[0] == NULL;
+  if (follows) {
+    h->after = grow(h->after, &h->after_room, (size_t) alphabet + 1, sizeof(uint32_t));
+    memset(h->after, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
+  }
+
   uint32_t ahead[AHEAD_ROWS][RWS_CONTEXT_LEVELS];
   uint64_t hashes[AHEAD_ROWS];
 
@@ -1154,7 +1173,15 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     /* as indices first: making a context can move the others */
     uint32_t* index = ahead[r];
     uint64_t hash = hashes[r];
-    for (unsigned j = fixed; j < levels; j++) {
+    unsigned next = fixed;
+    if (follows) {
+      hash = extend(hash, previous);
+      /* one level leaves nothing that would find it in the table */
+      if (h->after[previous] == 0)
+        h->after[previous] = (levels == 1 ? add_context(h) : context_for(h, hash)) + 1;
+      index[next++] = h->after[previous] - 1;
+    }
+    for (unsigned j = next; j < levels; j++) {
       uint64_t part = k->ids[j] ? (UINT64_C(1) << 32 | k->ids[j][i]) : previous;
       hash = extend(hash, part);
       index[j] = context_for(h, hash);
