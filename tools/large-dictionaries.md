@@ -92,7 +92,7 @@ without support for it stops at the header.
 Until [#827](https://github.com/kevinushey/rws/issues/827) both trials were
 of whole regions. In compact mode they and the estimates took about 950
 million instructions over the workspaces, to save 60 KiB. Now they take about
-300 million, to save 63 KiB. The changes:
+320 million, to save 63 KiB. The changes:
 
 - **Part of a region.** A trial of a quarter of the rows takes a third of the
   work, and decides as one of all of them does for nearly every column of the
@@ -116,7 +116,13 @@ million instructions over the workspaces, to save 60 KiB. Now they take about
   repeats nothing of the first. A region that does repeat some of it is
   still tried in full, since it can do so in any of its rows: with a quarter
   of them, a column whose second region repeats half of the first was up to
-  25% larger. No column of the workspaces has such a trial.
+  25% larger. No column of the workspaces has such a trial. This has a
+  price where the second region is new and then comes again: it has its
+  dictionary by the time a trial of its first copy turns them down for the
+  rest. One region and two copies of another take 360,190 bytes instead of
+  343,501, and with a region of `NA` between them and four copies 360,221
+  instead of 272,363. Four copies without the `NA` take 360,211 instead of
+  547,115.
 - **No estimate for keys.** Columns of strings that are nearly all different
   took more than half of the time spent on estimates.
 
