@@ -597,11 +597,18 @@ static rws_layout plan_literal(
     if ((multiplied || replay == SIZE_MAX) && rws_plan_wide(w, data, n, width, rows, &cost, replay))
       return RWS_LAYOUT_WIDE;
 
+    /* With many different rows the index alone seldom beats a QR
+       replay under one bit a row (#833). From eight columns on,
+       plan_replay() already sampled the rows and tried a dictionary
+       if there were few. */
+    bool skip = !multiplied && replay <= (rows - 1) / 8 &&
+      (n / rows >= SEARCH_MIN_COLUMNS ? !tried : !rws_few_rows(data, n, rows, width));
+
     /* One that lost to the blocks can still beat the replay: balanced
        mode asks less of a dictionary that has a rival. */
     if (dictionary)
       dictionary = plan->matrix.size < replay;
-    else if (!tried || (replay != SIZE_MAX && w->policy.try_matrix_rows == RWS_SAMPLE))
+    else if (!skip && (!tried || (replay != SIZE_MAX && w->policy.try_matrix_rows == RWS_SAMPLE)))
       dictionary = rws_plan_matrix(w, data, n, width, rows, &cost, replay, &plan->matrix);
 
     /* A fit to factors has few different rows, and a dictionary of them
