@@ -11,6 +11,14 @@
 # Of either limit, and in percent of what the codec saved when it was timed.
 reuse_rule <- list(limit = 0.5, saved_pct = 0.1, moved_pct = 10)
 
+# ARM kernels give no name, only the numbers of the maker and the model.
+linux_processor <- function(info = readLines("/proc/cpuinfo")) {
+  lines <- grep("^model name", info, value = TRUE)[1]
+  if (is.na(lines))
+    lines <- unique(grep("^CPU (implementer|variant|part)", info, value = TRUE))
+  if (length(lines)) paste(sub(".*:\\s*", "", lines), collapse = " ") else "unknown processor"
+}
+
 # Added to every measurement: what was timed and when, and where. Times from
 # two kinds of machine cannot stand in for each other.
 describe_run <- function(directory) {
@@ -26,7 +34,7 @@ describe_run <- function(directory) {
   processor <- switch(
     Sys.info()[["sysname"]],
     Darwin = system2("sysctl", c("-n", "machdep.cpu.brand_string"), stdout = TRUE),
-    Linux = sub(".*:\\s*", "", grep("^model name", readLines("/proc/cpuinfo"), value = TRUE)[1]),
+    Linux = linux_processor(),
     Windows = Sys.getenv("PROCESSOR_IDENTIFIER"),
     "unknown processor"
   )
@@ -102,7 +110,7 @@ plan_codecs <- function(previous, sizes, machine, again = character(), limits = 
       "asked for"
     } else if (nrow(old) != 1) {
       "new"
-    } else if (old$machine != machine) {
+    } else if (old$machine != machine || startsWith(machine, "unknown processor")) {
       "timed on another machine"
     } else if (old$workspaces != now$workspaces) {
       "other workspaces"

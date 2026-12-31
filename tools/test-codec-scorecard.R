@@ -476,6 +476,9 @@ local({
   stopifnot(
     identical(reasons(previous, sizes, "this"), expected),
     reasons(previous, sizes, "that")[["held"]] == "timed on another machine",
+    # two that nobody can name may well differ
+    reasons(transform(previous, machine = "unknown processor, x"), sizes, "unknown processor, x")[["held"]] ==
+      "timed on another machine",
     reasons(previous, transform(sizes, mode = "compact"), "this")[["held"]] == "new",
     reasons(previous, rbind(sizes, transform(sizes, workspace = "three")), "this")[["held"]] == "other workspaces",
     reasons(transform(previous, result = "unclear"), sizes, "this")[["held"]] == "was unclear"
@@ -547,7 +550,14 @@ local({
   stopifnot(isTRUE(all.equal(read_scorecard(dir), previous, check.attributes = FALSE)))
 
   run <- describe_run("tools")
-  stopifnot(nrow(run) == 1, grepl(" on [0-9]{4}-", run$timed), nchar(run$machine) > 10, !grepl("unknown", run$machine))
+  arm <- c("processor\t: 0", "CPU implementer\t: 0x41", "CPU variant\t: 0x3", "CPU part\t: 0xd40", "CPU revision\t: 1")
+  stopifnot(
+    nrow(run) == 1, grepl(" on [0-9]{4}-", run$timed), nchar(run$machine) > 10,
+    # the platform of R on ARM has an "unknown" of its own
+    !grepl("^(NA|unknown processor),", run$machine),
+    linux_processor(c("processor\t: 0", "model name\t: Some CPU @ 3 GHz", "model name\t: Some CPU @ 3 GHz")) == "Some CPU @ 3 GHz",
+    linux_processor(c(arm, arm)) == "0x41 0x3 0xd40", linux_processor("processor\t: 0") == "unknown processor"
+  )
   message("measured by ", run$timed, " with ", run$machine)
 })
 
