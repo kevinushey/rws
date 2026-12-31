@@ -888,7 +888,8 @@ tries the layout without that check.
 For ordered doubles such as fractional timestamps, nearby bit patterns
 often differ only in their low bits. Compact mode can treat the patterns
 as ordered integers and store the differences, or the changes in those
-differences. Each block starts afresh. The reader reverses the integer
+differences. A sample of each block says which of the two to try, if
+either. Each block starts afresh. The reader reverses the integer
 operations exactly, even for missing values and signed zero.
 
 Arrays read from netCDF files and rasters often hold doubles that are

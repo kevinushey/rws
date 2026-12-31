@@ -320,12 +320,14 @@ the whole block.
 integers, and in compact mode exact decimals
 ([delta.md](https://github.com/kevinushey/rws/blob/main/tools/delta.md)).
 **Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits to
-whole bytes so that Zstandard can match repeated values. **Prediction**
-tries four methods: adjacent values, a common stride, the first of two
-earlier columns minus the second, and a lookup keyed on earlier columns.
-Balanced mode skips blocks of fewer than 8,192 values and samples the
-rest. The reader keeps up to 20 MiB of keys from earlier columns, and up
-to 64 MiB more of columns with more than 524,288 rows
+whole bytes so that Zstandard can match repeated values. Compact mode
+tries it only on blocks that prediction and most of the other encodings
+have not made much smaller. **Prediction** tries four methods: adjacent
+values, a common stride, the first of two earlier columns minus the
+second, and a lookup keyed on earlier columns. Balanced mode skips
+blocks of fewer than 8,192 values and samples the rest. The reader keeps
+up to 20 MiB of keys from earlier columns, and up to 64 MiB more of
+columns with more than 524,288 rows
 ([prediction.md](https://github.com/kevinushey/rws/blob/main/tools/prediction.md)).
 **Decimal prediction** uses the exact integers from decimal packing. It
 tries adjacent differences when the integers fit in 32 bits and there is

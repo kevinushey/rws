@@ -189,8 +189,9 @@ then store the first price and steps of 2 and −1. It checks that
 dividing by 100 gives the original values down to the last bit.
 
 **Ordered doubles** (`RWS_ORDERED`) use the same numbering idea at full
-precision. The writer tries both the steps between keys and the changes
-in those steps.
+precision. The writer samples both the steps between keys and the
+changes in those steps. It tries the steps unless the changes take
+clearly fewer bits, or neither where both look too large.
 
     Keys               100   110   121   133   146
     Steps                     10    11    12    13
