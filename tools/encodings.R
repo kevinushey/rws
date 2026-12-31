@@ -592,6 +592,13 @@ cases <- list(
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
   case("group lookup", "compact", "aircraft", "RWS_GROUP_LOOKUP"),
   case("group lookup", "compact", "aircraft_list", "RWS_GROUP_LOOKUP"),
+  case(
+    "group lookup",
+    "compact",
+    "aircraft_list",
+    "RWS_GROUP_LOOKUP",
+    extra = c(RWS_CONTEXTS = "0")
+  ),
   case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
   case(
     "group lookup",

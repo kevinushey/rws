@@ -1,7 +1,9 @@
 # Coding columns from their contexts
 
 Compact mode can code a column of a data frame from what the columns
-before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
+before it, and the row before, make likely (#476). It tries the elements
+of other lists and the variables of an environment as well: see
+[Lists and environments](#lists-and-environments). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
 layout. Only a file that uses it sets feature bit 43, and bit 44 as well
@@ -242,7 +244,8 @@ the most that a compact save of `covid` held.
 ## What the writer tries
 
 The trial runs on a column of a data frame of at least two columns, with
-1,024 to 67,108,864 rows and at least two distinct values. It comes before
+1,024 to 67,108,864 rows and at least two distinct values, and on some
+[vectors outside one](#lists-and-environments). It comes before
 those of the one-column dictionary and of missing masks. An integer or
 double matrix of at least two rows and two columns has layouts of its own
 and skips it. A logical, integer or double column can have no more distinct
@@ -281,6 +284,13 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    won, whatever the rest of its blocks take. For any other the rest is
    measured, and the column is weighed against all of its blocks. A column
    of one block is always measured in full.
+   When the sample chose no context, the coded bytes follow from how
+   often each value comes up. The writer counts all of the rows for that,
+   and does not code a column that cannot win. The count is a lower bound:
+   on 583 columns of 1,024 to 200,000 rows, each at three weights, it was
+   never over, and from 20,000 rows on at most 1% under. It also stands in
+   for the sample's estimate where that is less, as it is for a column of
+   thousands of values, of which a sample misses many.
 6. When group lookup won a block and the sample chose the preceding
    row followed by a key, the writer also codes the whole column with
    that key alone, at weight four. It keeps the smaller header and
@@ -309,6 +319,42 @@ it anyway. So is one whose model makes more than 256 contexts for each
 coded byte, such as a rare flag that follows a few ids repeated among
 thousands that are not. A one-column dictionary or a missing mask has
 to beat the coded size, not the blocks', to be used instead.
+
+From 65,536 rows on, the writer first looks at the 16,384 rows that it
+samples. If enough of them repeat a value, it measures blocks up to a byte
+for every 64 rows. A column whose blocks end before that has nothing to
+save, and is not numbered.
+
+### Lists and environments
+
+A list of vectors can hold the columns of a table, and so can the variables
+of a workspace. The trial also runs on the elements of a list that is no
+data frame, and on the variables of an environment, where there are two or
+more. It is the same trial, with the same margin, and a reader needs
+nothing new for it. Attributes, the cells of a pairlist and the only
+element of a list are left out.
+
+Most such vectors have nothing to do with one another, and a trial can take
+as long as the rest of the write. Two things keep that down:
+
+- A vector is not numbered if the 16,384 rows looked at first repeat too
+  few values. A column of a data frame still is.
+- Once three trials in a row lost on vectors of the same length, the writer
+  passes over the next vector of that length, then 2, 4, 8 and 16 between
+  the ones it tries, until one wins. It does the same for the
+  [blocks of a vector](prediction.md#passing-over-blocks). A vector given
+  up before its sample was coded leaves the count as it is. The columns of
+  data frames are always tried and never count. The diagnostics count the
+  trials that lost as `context_lost`, the vectors passed over as
+  `context_waited`, and the columns and vectors that were counted and not
+  coded as `context_ruled_out`.
+
+One count for all lengths would have given up 4.4% of what the trial saves
+on the workspaces, most of it on a list of models where fifty residual
+vectors that lose come before those of the next model. With a count for
+each length, it gives up 0.1%. The writer remembers the last four lengths.
+
+[What this saves](#lists-and-environments-on-the-workspaces) is below.
 
 ### Many distinct values
 
@@ -488,6 +534,35 @@ Times are in milliseconds.
 | single_cell | 14,098,177 | 14,072,929 | 0.2% | 829 → 846 | 47.4 → 49.5 |
 | shakespeare | 7,114,145 | 7,108,547 | 0.1% | 484 → 483 | 79.0 → 83.4 |
 | All 29 | 167,689,036 | 161,814,843 | 3.5% | 14,225 → 20,770 | 971 → 1,691 |
+
+### Lists and environments on the workspaces
+
+Main at f31f4cb2 against this branch at 57b2b7c7, in compact mode, three
+runs each. The other 22 workspaces came out the same, and every round trip
+is identical.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| flight_models | 4,620,485 | 3,789,911 | 18.0% | 747 → 744 | 186 → 200 |
+| diamonds | 6,509,970 | 5,537,230 | 14.9% | 527 → 825 | 32.7 → 179 |
+| census_income | 1,618,365 | 1,492,713 | 7.8% | 329 → 359 | 24.2 → 34.2 |
+| shakespeare | 7,018,168 | 6,845,201 | 2.5% | 262 → 354 | 125 → 158 |
+| rna_seq | 17,116,178 | 16,884,605 | 1.4% | 275 → 347 | 186 → 228 |
+| email_network | 1,068,238 | 1,067,259 | 0.1% | 137 → 127 | 9.3 → 11.7 |
+| health_survey | 2,386,864 | 2,386,192 | 0.0% | 728 → 724 | 56.1 → 56.2 |
+| All 29 | 125,807,537 | 123,472,380 | 1.9% | 8,304 → 8,674 | 1,701 → 1,963 |
+
+Lists of 300,000 rows that contexts cannot help show what the trials cost.
+"Every trial" is a build that ran each to its end, with neither the count
+nor the lower bound:
+
+| List | Before | Every trial | After |
+| --- | ---: | ---: | ---: |
+| 10 vectors of normal draws | 35 | 50 | 38 |
+| 10 vectors of two decimals | 71 | 139 | 84 |
+| 20 vectors of 50 codes | 40 | 127 | 48 |
+| 20 vectors of 5,000 codes | 47 | 192 | 61 |
+| 20 vectors of 50 labels | 33 | 132 | 45 |
 
 ### Many distinct values on the workspaces
 
