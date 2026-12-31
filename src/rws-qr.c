@@ -1364,7 +1364,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
 /* The scalars of a column's steps are found on a sample of its rows: at
    most this many, and fewer where that many of every column would take
-   more than SAMPLE_VALUES doubles. */
+   more than SAMPLE_VALUES doubles. The heavy rows of mark_heavy_rows(),
+   at most one for each column, come on top. */
 #define SAMPLE_ROWS 30000
 #define SAMPLE_VALUES ((size_t) 1 << 19)
 
@@ -1383,8 +1384,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
    moving one scalar at a time by up to SETTLE_ULPS either way, on up to
    SETTLE_ROWS rows that still differ and as many that may not. A column
    with too many rows wrong to be replayed gets up to SETTLE_GOES goes at
-   that, each on other rows: one on five times the rows takes more steps
-   and saves no more. */
+   that, each on the rows that the last one left: one on five times the
+   rows takes more steps and saves no more. */
 #define SOLVE_ROUNDS 12
 #define SETTLE_ROUNDS 6
 #define SETTLE_ULPS 6
@@ -1392,7 +1393,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 #define SETTLE_GOES 3
 
 /* And for each byte that the moves of a column can save it, as many steps
-   as this: the corrections of the rows that are wrong or, where those are
+   as this, each time that its scalars are looked for: the corrections of the rows that are wrong or, where those are
    too many for it to be replayed, what it takes as it is. At half of this,
    fits of 60 columns took up to 12% more. Without it, most steps went to
    a few rows of columns that were replayed anyway. */
@@ -2496,13 +2497,23 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
 
   /* Rows that differ are more of a go's rows than of the sample, so a go
      can leave more of the sample wrong than it found and the next one
-     still get there: more wrong is no reason to stop. */
+     still get there: more wrong is no reason to stop. A go that moved
+     nothing is, as the next would have the same rows. */
   for (int go = 0; go < SETTLE_GOES; go++) {
+    memcpy(work->last_t, t, k * sizeof(double));
     settle(work, k, reciprocal, loops, t);
-    fewest = differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
-    if (fewest <= n / CORRECTION_SHARE || n <= SETTLE_ROWS)
+    if (memcmp(t, work->last_t, k * sizeof(double)) == 0)
+      break;
+
+    size_t wrong = differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
+    if (wrong < fewest) {
+      fewest = wrong;
+      memcpy(work->best, t, k * sizeof(double));
+    }
+    if (wrong <= n / CORRECTION_SHARE || n <= SETTLE_ROWS)
       break;
   }
+  memcpy(t, work->best, k * sizeof(double));
   work->steps_left = before - (given - work->steps_left);
   return fewest;
 }

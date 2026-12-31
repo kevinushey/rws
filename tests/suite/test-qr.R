@@ -775,6 +775,22 @@ test_that("the search for the scalars of a matrix is bounded by what they can sa
   expect_identical(qr_steps(m, "compact"), 0)
 })
 
+test_that("a few rows that a replay gets wrong are not worth a long search", {
+  skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # Least squares leaves a few rows of some columns wrong, which cost 10
+  # bytes each as corrections. Moving the scalars mends them, in 20 times
+  # the steps that are taken here.
+  n <- 2200L
+  set.seed(1)
+  x <- cbind(1, matrix(sample.int(100L, 11L * n, TRUE), n))
+  m <- fixture_householder(x * fixture_sqrt((fixture_keys(n) %% 7L + 1) / 4))
+  bytes <- rws_serialize(m, "balanced")
+  expect_true(all_replayed(bytes, n, 12L))
+  expect_true(same_bits(rws_unserialize(bytes), m))
+  expect_lt(qr_steps(m), 1e5)
+})
+
 test_that("scalars are searched for only as far as a replay can beat a dictionary of the rows", {
   skip_if_not(replays_qr())
   # the order of the elements that lookups need is not the replay's
@@ -810,6 +826,8 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
       expect_lte(steps, most[[name]] * 64 * n * 100^2)
       scope_envvars(RWS_MATRIX_ROWS = 0)
       whole <- qr_steps(m, mode)
+      # with the scales known there is no search at all, and otherwise one
+      # that what it can save may have ended before the dictionary does
       expect_gt(whole, 0)
       expect_lte(steps, whole)
       scope_envvars("RWS_MATRIX_ROWS")

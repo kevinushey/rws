@@ -104,7 +104,7 @@ no name, and no other part of the fit.
    BLAS that computes a few rows differently costs those rows. A column
    with more than one row in eight wrong is written as it is.
 
-The sample holds at most 262,144 matrix elements, or 524,288 where
+The sample spreads at most 262,144 matrix elements, or 524,288 where
 the first column below the first p rows has few different values.
 For a fit with an intercept, those values give the scales of the rows
 up to a multiplier. With few weights a smaller sample can miss the
@@ -116,8 +116,8 @@ Those rows are spread evenly over the ones that a single scale gives,
 which can leave out every row of a rare level of a factor. Its indicator
 is then zero in the sample, or a sum of the columns before it. Least
 squares has no scalar for it, and no later column of the fit can be
-replayed. So the sample also has, for each column, the row where its
-reflection weighs most. That is a row of the level. Where the scales of
+replayed. So the sample also has, on top of the spread rows, up to one
+row for each column: the one where its reflection weighs most. That is a row of the level. Where the scales of
 all of them are uncertain, which the sample otherwise leaves out, it is
 one of those: a row that weighs more than four times as much as any
 certain one. It is taken with the least of its scales, and what that is
@@ -378,14 +378,17 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   least squares gave it. The trials between the doubles of a pinned run
   take from the same budget.
 - The moves of a column are also given no more than 6,000 steps for each
-  byte that they can save
-  ([issue #819](https://github.com/kevinushey/rws/issues/819)): the
-  corrections of the rows that are wrong or, where those are too many
-  for the column to be replayed, what its ordinary blocks take. They are
-  judged on up to 1,000 rows that are wrong and as many others, and only
-  a column that would not be replayed gets a second and a third go, on
-  other rows. Before, it was one go on 5,000 of each, whatever there was
-  to save.
+  byte that they can save, each time that its scalars are looked for:
+  once, or for both ways of rounding until one is decided on
+  ([issue #819](https://github.com/kevinushey/rws/issues/819)). What
+  they can save is the corrections of the rows that are wrong or, where
+  those are too many for the column to be replayed, what its ordinary
+  blocks take. The moves are judged on up to 1,000 rows that are wrong
+  and as many others. A column that would still not be replayed gets a
+  second and a third go, on the rows that the last one left. A go can
+  leave more of the sample wrong than it found, so the best scalars of
+  all are kept. Before, it was one go on 5,000 rows of each kind,
+  whatever there was to save.
 - Ordinary fits reach the limit too
   ([issue #622](https://github.com/kevinushey/rws/issues/622)): at
   20,000 rows, weighted `lm()` fits and `glm()` fits from about 60
@@ -421,7 +424,8 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   A sample of 100,000 rows took four times that for the sample, and
   saved at most 300 bytes more on a workspace below. Where the first
   column has many values, the sample and its factorization now take at
-  most 4 MiB together ([issue #834](https://github.com/kevinushey/rws/issues/834)).
+  most 4 MiB together ([issue #834](https://github.com/kevinushey/rws/issues/834)),
+  and 5 MiB at 256 columns with the heavy rows.
 
 ## Measurements
 
