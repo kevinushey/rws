@@ -61,11 +61,10 @@ test_that("missingness masks require exact agreement and expire in insertion ord
   a <- replace(rnorm(n), first, NA_real_)
   b <- replace(rnorm(n), first, NA_real_)
   others <- replicate(8, replace(rnorm(n), runif(n) < 0.5, NA_real_), simplify = FALSE)
-  # Equal hashes from the two missing positions (1 * 31 + 70 == 2 * 31 + 39).
-  left <- replace(a, 1:100, 0)
-  right <- replace(b, 1:100, 0)
-  left[c(2, 71)] <- NA_real_
-  right[c(3, 40)] <- NA_real_
+  # As many gaps in as many runs, one row further down.
+  gaps <- replace(first, c(1, n), FALSE)
+  left <- replace(a, c(1, n), 0)
+  right <- replace(rnorm(n), c(FALSE, gaps[-n]), NA_real_)
   for (x in list(list(a, b[-1]), list(a, c(b, 1)), list(left, right), list(a),
                  c(list(a), others, list(b)), list(rep(NA, n), rep(NA_integer_, n)),
                  list(rnorm(n), rnorm(n)))) {
@@ -79,6 +78,33 @@ test_that("missingness masks require exact agreement and expire in insertion ord
   bytes <- rws_serialize(x, "compact")
   expect_true(uses_mask(bytes))
   expect_identical(rws_unserialize(bytes), x)
+})
+
+test_that("a literal much smaller than the values present takes no trial", {
+  scope_envvars(compression_switches)
+  set.seed(826)
+  n <- 65536L
+  missing <- runif(n) < 0.2
+  # as for the remainders above
+  missing[seq.int(1L, n, by = 1024L)] <- FALSE
+  source <- replace(sample.int(50000L, n, TRUE), missing, NA_integer_)
+  trials <- function(x, switch) {
+    Sys.setenv(RWS_MISSING_MASKS = switch)
+    list(blocks = compact_trials(x)[["measured_blocks"]], bytes = rws_serialize(x, "compact"))
+  }
+
+  # Prediction leaves next to nothing of the remainders. Their one block is
+  # measured to know that, and the values present are not.
+  x <- list(source, source %% 100L)
+  off <- trials(x, 0)
+  on <- trials(x, 1)
+  expect_identical(on$bytes, off$bytes)
+  expect_identical(on$blocks, off$blocks + 1)
+
+  # with enough other values, both are measured
+  at <- sample.int(n, n / 20)
+  x[[2]][at] <- ifelse(missing[at], NA, sample.int(50000L, length(at)))
+  expect_identical(trials(x, 1)$blocks, trials(x, 0)$blocks + 2)
 })
 
 test_that("sparse and clustered masks skip the dense trial", {
@@ -236,6 +262,19 @@ test_that("mask slots and dense payload lengths are checked before expansion", {
                  as.raw(slot), writeBin(rep(2L, 2048), raw()), as.raw(31))
     bytes <- with_digest(c(header, varints(length(payload)), as.raw(0), payload))
     expect_identical(rws_unserialize(bytes), c(prefix, list(b)))
+  }
+
+  # Gaps at both ends of a word of 64 rows, and in a last word that is
+  # not full: only as many values as are present fit the length.
+  n <- 4096L + 37L
+  gaps <- c(1L, 63:66, 129L, 192L, 193L, 4095:4097, n)
+  for (at in list(gaps, setdiff(seq_len(n), gaps))) {
+    first <- replace(seq_len(n), at, NA_integer_)
+    second <- replace(rev(seq_len(n)), at, NA_integer_)
+    payload <- c(as.raw(c(17, 2, 12)), varints(n), writeBin(first, raw()), as.raw(12), marker,
+                 as.raw(0), writeBin(second[!is.na(second)], raw()), as.raw(31))
+    bytes <- with_digest(c(header, varints(length(payload)), as.raw(0), payload))
+    expect_identical(rws_unserialize(bytes), list(first, second))
   }
 
   # Only mixed masks take slots. A repeated mask leaves the next slot free.

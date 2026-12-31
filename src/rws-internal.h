@@ -1128,7 +1128,8 @@ typedef struct rws_measured {
    whole: none of their bytes stay in the matrix. The blocks of the matrix's
    literal are kept meanwhile, and only one of the two is written, so the
    blocks kept can be those of the last rows alone: see
-   rws_doubt_wide_rows(). */
+   rws_doubt_wide_rows(). The values that a missing mask leaves are gathered
+   into such a buffer too, and are kept as a matrix of no rows. */
 typedef struct rws_wide_rows {
   rws_measured row;      /* the blocks of the row being measured */
   const void* data;      /* the matrix, or NULL if no blocks of it are kept to its end */
@@ -1805,6 +1806,8 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
+/* How much of the size that it returned is its margin, and not in the file. */
+size_t rws_planned_margin(const rws_writer* w);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
 /* The same for the indices of a string dictionary of 'distinct' strings,
@@ -2104,8 +2107,10 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
-/* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
-int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* The slot of a winning mask, or -1. Even a losing trial can add a mask.
+   'literal' is what the blocks take, or zero if that is not known; or what
+   the column takes 'coded' from its contexts. */
+int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal, bool coded);
 /* The reader keeps a new mask of every literal, in blocks or coded. Call
    this for one that is written, and not for a plan that is dropped. */
 void rws_keep_planned_mask(rws_writer* w);

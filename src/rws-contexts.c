@@ -126,6 +126,7 @@ typedef struct plan {
   size_t rows;
   size_t distinct;
   size_t coded; /* bytes in 'out' */
+  size_t margin; /* what the planned size has on top of the bytes to write */
   unsigned transform;
   unsigned key; /* of DIFFERENCES: the derived key, as a block names it */
 } plan;
@@ -2130,7 +2131,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
         made = true;
         looked_up = lookup_won(w);
         coded = code_chosen(w, n, width);
-        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + margin_over(w, m.size, n);
+        p->margin = margin_over(w, m.size, n);
+        size_t size = coded == SIZE_MAX ? coded : coded + dictionary + p->margin;
         if (size < m.size && size < ceiling) {
           *literal = m.size;
           return size;
@@ -2156,6 +2158,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
+  p->margin = margin;
   size_t size = coded + dictionary + margin;
   return size < ceiling ? size : SIZE_MAX;
 }
@@ -2699,6 +2702,11 @@ static size_t code_indices(rws_writer* w, size_t n, size_t literal)
   size_t size = code_under(w, n, literal, sizeof(uint32_t));
   release_model(h);
   return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
+}
+
+size_t rws_planned_margin(const rws_writer* w)
+{
+  return w->histories.contexts->chosen.margin;
 }
 
 /* Whether 'coded' bytes in place of 'literal' bytes of 'n' rows save the

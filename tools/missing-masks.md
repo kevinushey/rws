@@ -12,8 +12,9 @@ The first column uses its ordinary encoding or its
 from that literal. The first row is bit zero of the first byte. A set bit
 means the original pattern was `0x80000000` for an integer or logical, or
 `0x7ff00000000007a2` for a double. Other NaNs, including quieted NAs, stay
-in the data. The writer checks the row count, a fingerprint of the missing
-positions and every bitmap byte before reusing a mask across types.
+in the data. The writer finds the missing rows 64 at a time. It checks the
+row count, the numbers of missing values and of their runs, and every
+word of the bitmap before reusing a mask across types.
 
 Each new mixed pattern takes the next of eight slots, starting at zero
 and wrapping after seven. A previously seen mask leaves the slots alone
@@ -35,6 +36,26 @@ skips the trial for fewer than one run of missing values per 128 rows.
 In the sparse and clustered examples below, trying dense blocks saved
 less than 0.1% and added over 20 ms per save. This cutoff can miss useful
 patterns. Only the writer uses it.
+
+Two more rules leave out columns that a mask helps too little for the time
+it takes to compress the values present
+([#826](https://github.com/kevinushey/rws/issues/826)). Neither can change
+which masks have slots.
+
+- The ordinary blocks take less than one byte for each 128 of the values
+  present. A mask cannot save more than they take.
+- The column is coded from its contexts in less than a byte for each value
+  present. The contexts then mostly have its gaps as well, from a column
+  with the same ones.
+
+A larger coded column is compared with what its coding takes in the file.
+The size that chose the coding has a margin on top, which made masks win
+where they left the file larger.
+
+The number of missing positions and their runs do not say how much a mask
+saves. In the `growth_panel` workspace the positions of a column would
+take about 214 bytes, and its mask saves about 1,500: gaps among doubles
+also spoil the byte planes of the values around them.
 
 ## Measurements
 
@@ -67,8 +88,8 @@ and on, both at 2,241,788 bytes.
 The first ordinary column accounts for most of the difference between
 the shared double result and the hand-built estimate in #275. Logical
 columns save the most space but take longer to expand than ordinary
-packed values. A successful search measures both layouts and encodes the
-winner again to bound memory.
+packed values. A search measures both layouts and keeps their blocks, so
+the winner is written without compressing it again.
 
 The eight bitmaps and one temporary bitmap take at most 1,152 KiB plus
 slot metadata. The writer reuses one additional 256 KiB block. Median

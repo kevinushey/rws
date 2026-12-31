@@ -242,6 +242,40 @@ test_that("a coded column is a key for the columns after it, and a mask for the 
   expect_true(same_bits(rws_unserialize(bytes), masked))
 })
 
+test_that("a coded column keeps its coding where its missing values are those of a mask", {
+  scope_envvars(compression_switches)
+  # Contexts have the gaps for next to nothing. A mask that only had to
+  # beat the coding together with its margin made this larger (#826).
+  set.seed(826)
+  visit <- sample.int(9L, 8704L, TRUE)
+  flag <- function() replace(runif(8704L) < 0.1, visit > 6L, NA)
+  x <- data.frame(visit, a = flag(), b = flag(), c = flag())
+  bytes <- rws_serialize(x, "compact")
+  blocks <- compact_trials(x)[["measured_blocks"]]
+  expect_identical(coded_columns(x), 3)
+  Sys.setenv(RWS_MISSING_MASKS = 0)
+  expect_identical(bytes, rws_serialize(x, "compact"))
+  expect_identical(blocks, compact_trials(x)[["measured_blocks"]])
+})
+
+test_that("a coded column of many values has its gaps from a mask", {
+  scope_envvars(compression_switches)
+  # Coded, nearly every value is new, and where the gaps are is not free.
+  set.seed(826)
+  n <- 65537L
+  missing <- runif(n) < 0.7
+  x <- data.frame(
+    flag = replace(runif(n) < 0.3, missing, NA),
+    time = replace(cumsum(sample.int(4L, n, TRUE)), missing, NA)
+  )
+  bytes <- rws_serialize(x, "compact")
+  expect_true(has_feature(bytes, "missing_masks"))
+  expect_identical(rws_unserialize(bytes), x)
+  Sys.setenv(RWS_MISSING_MASKS = 0)
+  expect_identical(coded_columns(x), 1)
+  expect_lt(length(bytes), 0.9 * length(rws_serialize(x, "compact")))
+})
+
 test_that("indices that prediction leaves nothing of are not coded", {
   scope_envvars(compression_switches)
   # The labels' first uses number them as the key does, so that linear
