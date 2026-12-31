@@ -2438,7 +2438,8 @@ test_that("a large dictionary is kept only where its index is smaller than the r
 })
 
 test_that("a trial of part of a region sees the phrases of the rows before it", {
-  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
+  # Contexts take the words in fewer bytes than either.
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0", RWS_CONTEXTS = "0")
   # Words of which a share comes in phrases, after a vector that has all of
   # them, so that the column is references alone.
   set.seed(827)
@@ -2547,11 +2548,14 @@ test_that("few rows are compressed to choose a dictionary for each region", {
 
   # Subjects in much the same order at every visit, after enough strings for
   # a reference to take three bytes. The stretches that are looked at would
-  # have none of the subjects twice if they were evenly spaced.
+  # have none of the subjects twice if they were evenly spaced. Contexts
+  # would plan the dictionary once more, to compare themselves with it.
   subjects <- sample(sprintf("subject-%05d", 1:8360))
   visits <- replicate(8, subjects[apply(matrix(1:8360, 10), 2, sample)])[1:65536]
+  Sys.setenv(RWS_CONTEXTS = "0")
   expect_identical(planned(list(keys, visits)), 65536)
   expect_identical(rows(list(keys, visits)), 16384)
+  Sys.unsetenv("RWS_CONTEXTS")
 
   # A quarter of the first region. The second repeats nothing of the first,
   # and is not tried. In a data frame, the trial that puts the dictionaries

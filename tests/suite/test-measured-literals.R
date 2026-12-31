@@ -414,7 +414,8 @@ test_that("a wide matrix is written as the blocks that measuring its rows made",
 })
 
 test_that("a row dictionary is written as the blocks that measuring its index and columns made", {
-  scope_envvars(compression_switches)
+  # Contexts take the columns that share a dictionary in fewer bytes.
+  scope_envvars(compression_switches, RWS_CONTEXTS = 0)
   set.seed(1)
   n <- 70000L
   ids <- sample.int(5000L, n, TRUE)
