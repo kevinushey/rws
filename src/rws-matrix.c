@@ -731,12 +731,16 @@ static bool few_bits(rws_writer* w, const uint8_t* data, size_t n, unsigned widt
   return size * 2 < 4 * count;
 }
 
-/* Whether an index of 'bits' bits takes at least half as much again as the
-   'size' bytes of 'n' elements in ordinary blocks. Indices compress too,
-   and won with up to 1.3 times those bits (tools/matrix-rows.md). */
-static bool wide_index(unsigned bits, size_t n, size_t size)
+/* Whether ordinary blocks that take 'size' bytes for 'n' elements leave an
+   index of 'bits' bits too little to save. An index compresses too, and
+   can win with up to 1.3 times the bits that they take. The columns of a
+   matrix that has 'lost' the layouts of its own are held to what
+   promising_column() asks: see tools/matrix-rows.md. */
+static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
 {
-  return 2 * (uint64_t) bits * n > 3 * 8 * (uint64_t) size;
+  if (lost)
+    return 8 * (uint64_t) size <= (uint64_t) n * (bits + 1);
+  return 3 * 8 * (uint64_t) size < 2 * (uint64_t) n * bits;
 }
 
 /* What the blocks of a column are likely to take, or 0 if they have to be
@@ -780,6 +784,7 @@ bool rws_plan_matrix(
   unsigned width,
   size_t rows,
   size_t* cost,
+  bool lost,
   size_t rival,
   rws_matrix_plan* plan
 ) {
@@ -816,9 +821,9 @@ bool rws_plan_matrix(
      balanced mode leaves alone without the sort. A binary matrix can
      have many repeated values but very few repeated rows, and its blocks
      take far less time than its sort. Another is a column whose first
-     block takes far less than its index would, as that of one that an
-     earlier vector predicts. A single column after a losing matrix trial
-     has its literal measured already. */
+     block takes little next to its index, as that of one that an earlier
+     vector predicts. A single column after a losing matrix trial can have
+     its literal measured already. */
   size_t literal = measured ? measured : SIZE_MAX;
   size_t expected = 0;
   rws_measure blocks, *steps = NULL;
@@ -827,14 +832,14 @@ bool rws_plan_matrix(
     rws_start_measure(w, steps, data, n * width, width);
     expected = expected_literal(w, data, rows, width);
     if (!expected && !rws_measure_blocks(w, steps, steps->size) &&
-        wide_index(bits, steps->offset / width, steps->size))
+        blocks_suffice(steps->size, steps->offset / width, bits, lost))
       rws_measure_blocks(w, steps, SIZE_MAX);
     if (steps->offset >= steps->n)
       literal = *cost = steps->size;
   } else if (sample && !measured && few_bits(w, data, n, width)) {
     literal = *cost = rws_matrix_cost(w, data, n * width, width);
   }
-  if (sample && literal != SIZE_MAX && (literal * 4 < n || (steps && wide_index(bits, n, literal))))
+  if (sample && literal != SIZE_MAX && (literal * 4 < n || (steps && blocks_suffice(literal, n, bits, lost))))
     return false;
 
   /* Rows are numbered in the space of the column buffer, which is needed

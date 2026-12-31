@@ -1905,7 +1905,8 @@ typedef struct rws_matrix_plan {
 /* On entry '*cost' is the size of the ordinary blocks if an earlier
    trial measured them in full, or 0. 'rival' is the size of a layout that
    is smaller than those blocks and is written unless this one is smaller
-   still, or SIZE_MAX. */
+   still, or SIZE_MAX. 'lost' is whether the layouts of a matrix were
+   tried or turned away first, which asks more of a single column. */
 bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
@@ -1913,6 +1914,7 @@ bool rws_plan_matrix(
   unsigned width,
   size_t rows,
   size_t* cost,
+  bool lost,
   size_t rival,
   rws_matrix_plan* plan
 );

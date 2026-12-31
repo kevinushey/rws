@@ -133,19 +133,20 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
     if (mode == "balanced")
       expect_true(has_feature(wide_bytes, "matrix_column"))
 
-    # Nor does the row dictionary measure the tall matrix there, whose
-    # rows do not repeat. In compact mode it does, and the wide layout the
-    # wide matrix. Each loses, and leaves the size of the blocks for the
-    # one-column trial to compare. Blocks that cannot pack decimals take
-    # more bits, and the trial may run.
-    if (mode == "balanced") {
-      expect_true(has_feature(rws_serialize(tall, mode), "matrix_column"))
-    } else if (packs_decimals()) {
+    # The row dictionary measures the tall matrix in compact mode, and the
+    # wide layout the wide one. Each loses, and leaves the size of the
+    # blocks for the one-column trial to compare. In balanced mode the rows
+    # of the tall matrix do not repeat, and its first block says as much.
+    # Blocks that cannot pack decimals take more bits, and the trial may run.
+    if (packs_decimals()) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(tall, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
       expect_identical(rws_serialize(tall, mode), before)
-      expect_false(has_feature(wide_bytes, "matrix_column"))
+      if (mode == "balanced")
+        expect_identical(numbered_rows(tall), 0)
+      if (mode == "compact")
+        expect_false(has_feature(wide_bytes, "matrix_column"))
     }
   }
 })
