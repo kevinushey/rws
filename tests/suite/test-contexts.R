@@ -1090,12 +1090,13 @@ coded_columns <- function(x) {
   .Call(rws:::r_rws_diagnostics, x)[["contexts"]]
 }
 
-test_that("the screen keeps three keys below 32,768 rows and six from there on", {
+test_that("short columns try the best three remaining keys at each level", {
   scope_compression_test("RWS_CONTEXTS")
   for (n in c(32767L, 32768L)) {
     # Only 'a' predicts 'y' over the column. Make it rank third, fourth
     # or sixth by copying 'y' into other keys on just the eight runs of
-    # the 2,048-row screen. Only 'y' can win a context trial.
+    # the 2,048-row screen. Only starting with 'a' gets 'y' under one
+    # bit a row, even when it joins the trial at the second level.
     screen <- as.vector(outer(1:256, ((n - 256L) * 0:7) %/% 7L, "+"))
     for (rank in c(3L, 4L, 6L)) {
       x <- fixture_distant_context(n, 7L)
@@ -1103,9 +1104,20 @@ test_that("the screen keeps three keys below 32,768 rows and six from there on",
         x[[j]][screen] <- x$y[screen]
 
       bytes <- rws_serialize(x, "compact")
-      expect_identical(has_contexts(bytes), rank <= 3L || n >= 32768L)
+      size <- length(bytes) - length(rws_serialize(x[-7L], "compact"))
+      expect_identical(size < n / 8, rank <= 3L || n >= 32768L)
       expect_identical(rws_unserialize(bytes), x)
     }
+
+    # With 'a' chosen, the fourth key can supply the last bit per row.
+    x <- fixture_distant_context(n, 7L)
+    x$x1 <- x$x1 %% 2L
+    x$y <- 2L * x$a + x$x1
+    for (j in 3:4)
+      x[[j]][screen] <- x$y[screen]
+    bytes <- rws_serialize(x, "compact")
+    expect_lt(length(bytes) - length(rws_serialize(x[-7L], "compact")), n / 16)
+    expect_identical(rws_unserialize(bytes), x)
   }
 })
 

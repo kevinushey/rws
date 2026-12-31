@@ -1147,10 +1147,10 @@ static void encode(rws_writer* w, rws_contexts* h, const coding* k, uint32_t* sy
 #define SAMPLE_RUNS 8
 
 /* Keep at most PRUNED of the keys that did best alone. When the next
-   trial visits over half the column, send fewer keys on from the screen.
-   Keeping only three on longer columns as well grew flights by 9%. */
+   trial visits over half the column, try only the best SHORT_TRIALS
+   remaining keys at each level. */
 #define PRUNED 6
-#define SHORT_PRUNED 3
+#define SHORT_TRIALS 3
 #define SCREEN_ROWS 2048
 
 /* A level is added only if it takes this much off the bits of the sample. */
@@ -1753,20 +1753,21 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
   p->levels = 0;
 
   /* the first level on fewer rows, for the best few to go on with */
+  bool short_screen = false;
   if (n_pool > PRUNED && SCREEN_ROWS < s->m) {
     take_sample(h, &h->screen, n, SCREEN_ROWS, p->distinct, keys, n_keys);
     start_tally(h);
     score(h, &h->screen, p, pool, n_pool, bits, true, INFINITY, model, keys, n_keys);
     n_pool = prune(pool, n_pool, bits);
-    if (n < 2 * SAMPLE_ROWS && n_pool > SHORT_PRUNED)
-      n_pool = SHORT_PRUNED;
+    short_screen = n < 2 * SAMPLE_ROWS;
   }
 
   struct tally* t = start_tally(h);
   double best = sample_bits(h, s, p, -1, model, keys, n_keys, INFINITY);
   while (p->levels < RWS_CONTEXT_LEVELS && n_pool > 0) {
     bool ranked = p->levels == 0 && n_pool > PRUNED;
-    unsigned winner = score(h, s, p, pool, n_pool, bits, ranked, best * GAIN, model, keys, n_keys);
+    unsigned trials = short_screen && n_pool > SHORT_TRIALS ? SHORT_TRIALS : n_pool;
+    unsigned winner = score(h, s, p, pool, trials, bits, ranked, best * GAIN, model, keys, n_keys);
     double b = bits[winner];
     if (ranked) {
       n_pool = prune(pool, n_pool, bits);
@@ -1778,7 +1779,13 @@ static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
     best = b;
     take_best(t, p);
     p->picks[p->levels++] = pool[winner];
-    pool[winner] = pool[--n_pool];
+    /* Keep the order when the next key in the screen can join the
+       trial. A fourth key can say little alone and much with the first. */
+    n_pool--;
+    if (short_screen)
+      memmove(pool + winner, pool + winner + 1, (n_pool - winner) * sizeof(*pool));
+    else
+      pool[winner] = pool[n_pool];
   }
 
   /* the model's settings */
