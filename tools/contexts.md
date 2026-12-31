@@ -647,11 +647,12 @@ difference, which this did not change.
 | All 29 | 4,935 | 2,592 | 665,529 | 665,529 |
 | 284 data sets | 17,820 | 5,591 | 268,389 | 267,586 |
 
-Before, the workspaces had 436 columns of whole numbers to screen, tried
-the best transform of 116 in full, and kept 23. `health_survey` tried 36
-and kept 3, for 1 KB, and `baseball` tried 6 and kept none. The screens
-took as long as the trials, since each of up to nine candidates was scored
-on 16,384 rows. Now 57 are tried, and the same 23 kept.
+Before, the workspaces had 478 columns of whole numbers to screen. The
+best transform of 124 was tried in full, and 30 of those beat the values.
+`health_survey` tried 38 and won 5, for 1 KB, and `baseball` tried 6 for
+nothing. The screens took as long as the trials, since each of up to nine
+candidates was scored on 16,384 rows. Now 401 are screened and 66 tried,
+and the same number win in every workspace.
 
 - **The screen.** In all 79 trials that won, on the workspaces and the
   data sets, 2,048 rows rank first the candidate that 16,384 do.
@@ -662,11 +663,12 @@ on 16,384 rows. Now 57 are tried, and the same 23 kept.
 - **The exception for differences.** Without it, one of 150 made-up tables
   of planned and actual times came out 35% larger. The order of its columns
   had been changed for a difference that was then not tried.
-- **Giving up after a few losses.** Stopping after three trials in a row
-  that lose would take another 12% off the screens and trials of the
-  workspaces and 51% off those of the data sets, for 1.5 KB. But it
-  passes over whatever comes later, however good: before the margin, the
-  flights had two losers ahead of a column that saves 340 KB.
+- **Giving up after a few losses.** Not built. By the recorded trials,
+  stopping after three in a row that lose would take another 12% off the
+  screens and trials of the workspaces and 51% off those of the data sets,
+  and give up 1.5 KB. But it passes over whatever comes later, however
+  good: before the margin, the flights had two losers ahead of a column
+  whose differences take 340 KB less than its values.
 - **Correcting the estimate.** `email_network` still tries a column whose
   steps are mostly rare. The estimate of its contexts is a third under
   what it takes. Scaling that by what the counts of every row say
