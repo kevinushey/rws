@@ -142,6 +142,16 @@ test_that("ordered differences are made only where a sample of them is small", {
   expect_lt(length(passed$before), (32 - 8) / 8 * n)
   expect_true(identical(passed$before, passed$after))
 
+  # A sample that sees only even steps, of a slope that is noisy elsewhere.
+  # The noise fills four planes as it is, and spills into a fifth in the
+  # differences, so the trial is made and loses.
+  noise <- sample.int(2^31 - 1, n)
+  noise[c(sampled - 1, sampled, sampled + 1)] <- 0
+  x <- 1 + ((seq_len(n) - 1) * 2^36 + noise) * 2^-52
+  expect_identical(ordered_trials(x), 1)
+  lost <- written(x)
+  expect_true(identical(lost$before, lost$after))
+
   # The random numbers have 32 bits, and the zeros below these don't count.
   zeros <- written(sort(runif(n)))
   expect_true(has_feature(zeros$after, "ordered"))
