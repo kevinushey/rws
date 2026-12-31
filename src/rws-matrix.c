@@ -101,12 +101,14 @@ static unsigned index_bits(uint64_t distinct)
    nearly sorted order. Its repeats sit together and its blocks already
    store differences. Each kind would double its save time.
 
-   'literal' is the size of the ordinary blocks if a matrix trial measured
+   'literal' is the size of the ordinary blocks if an earlier trial measured
    them, or 0. Then also skip values whose blocks take no more bits each
    than an index into their distinct values, plus one bit for the estimate
-   of how many there are, as with prices to the cent. '*bits' is what such
-   an index is likely to take. */
-static bool promising_column(const uint8_t* data, size_t rows, unsigned width, size_t literal, unsigned* bits)
+   of how many there are, as with prices to the cent. An index often takes
+   less than that, and saves a few percent where the values themselves are
+   few. That is worth a sort to a column of a table, but not to a matrix
+   that has 'lost' one. '*bits' is what such an index is likely to take. */
+static bool promising_column(const uint8_t* data, size_t rows, unsigned width, size_t literal, bool lost, unsigned* bits)
 {
   /* Open addressing at most half full, so every distinct value counts. */
   uint32_t seen[4096] = { 0 };
@@ -144,8 +146,12 @@ static bool promising_column(const uint8_t* data, size_t rows, unsigned width, s
   /* Among values that repeat evenly, 's' samples with 'h' repeats suggest
      about s^2 / 2h distinct values. */
   uint64_t distinct = (uint64_t) sampled * sampled / (2 * hits);
-  *bits = index_bits(distinct < rows ? distinct : rows);
-  return literal == 0 || 8 * (uint64_t) literal > (uint64_t) rows * (*bits + 1);
+  if (distinct > rows)
+    distinct = rows;
+  *bits = index_bits(distinct);
+  if (literal == 0 || 8 * (uint64_t) literal > (uint64_t) rows * (*bits + 1))
+    return true;
+  return !lost && distinct <= rows / 8;
 }
 
 static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, int a, int b)
@@ -802,7 +808,7 @@ bool rws_plan_matrix(
   if (columns == 1) {
     if (sample && rival <= rows / 8)
       return false;
-    if (!promising_column(data, rows, width, measured, &bits))
+    if (!promising_column(data, rows, width, measured, lost, &bits))
       return false;
   } else {
     if (!promising(data, rows, columns, width))

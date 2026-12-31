@@ -626,7 +626,8 @@ static rws_layout plan_literal(
       return RWS_LAYOUT_MATRIX;
   }
 
-  /* balanced mode turns most matrices away before it measures them */
+  /* Before contexts, which measure the blocks of a column that no layout
+     has tried. Balanced mode turns most matrices away unmeasured. */
   bool lost = cost > 0 || (rows >= RWS_MATRIX_MIN_ROWS && n / rows <= RWS_MATRIX_MAX_COLUMNS);
   size_t coded = SIZE_MAX;
   if (column && !rows && v->kind != RWS_CPLX && v->kind != RWS_RAW)
