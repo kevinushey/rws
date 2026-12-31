@@ -19,7 +19,8 @@ replayed_size <- function(x, compress, limit = 0) {
   replayed[[2L]]
 }
 
-# The same for the rows of wide matrices: see rws_wide_rows. Also the bytes
+# The same for the rows of wide matrices and the present values of masked
+# columns: see rws_wide_rows. Also the bytes
 # written, how many of the vectors of 'x' were written as measured blocks,
 # and the most bytes of the blocks of rows that were kept at a time.
 replayed_rows <- function(x, compress, limit = 0) {
@@ -259,6 +260,52 @@ test_that("copies of a column written as its measured blocks can share a block",
   size <- length(rws_serialize(repeated, "compact"))
   scope_envvars(RWS_DEDUP_PAYLOADS = "0")
   expect_lt(size, length(rws_serialize(repeated, "compact")) / 2)
+})
+
+test_that("a masked column is written as the blocks that measuring it made", {
+  scope_envvars(compression_switches)
+  set.seed(826)
+  n <- 100000L
+  missing <- runif(n) < 0.2
+  present <- sum(!missing)
+  # more than a block of doubles, less than one of logicals, and
+  # integers that are stored as they are, whose bytes stay in no buffer
+  x <- list(
+    replace(rnorm(n), missing, NA),
+    replace(rnorm(n), missing, NA),
+    replace(sample(c(TRUE, FALSE), n, TRUE), missing, NA),
+    replace(random_integers(n), missing, NA)
+  )
+  written <- replayed_rows(x, "compact")
+  expect_true(has_feature(written$bytes, "missing_masks"))
+  expect_identical(written$size, 16 * present)
+  expect_identical(written_bytes(x, "compact"), written$bytes)
+
+  # A trial that loses leaves the literal's own blocks to be written.
+  n <- 65536L
+  missing <- missing[seq_len(n)]
+  # all present in the sample of the prediction that wins
+  missing[seq.int(1L, n, by = 1024L)] <- FALSE
+  source <- replace(sample.int(50000L, n, TRUE), missing, NA)
+  remainder <- source %% 100L
+  at <- sample.int(n, n / 20)
+  remainder[at] <- ifelse(missing[at], NA, sample.int(50000L, length(at)))
+  x <- list(source, remainder)
+  written <- replayed_rows(x, "compact")
+  expect_false(has_feature(written$bytes, "missing_masks"))
+  expect_identical(written$size, 0)
+  expect_identical(written$literal, 8 * n)
+  expect_gt(written$most, 0)
+
+  # Those of over 1 MiB of present values are made again, and take no memory.
+  for (present in 131072 + 0:1) {
+    gaps <- sample.int(3 * n, 3 * n - present)
+    x <- replicate(2, replace(rnorm(3 * n), gaps, NA), simplify = FALSE)
+    written <- replayed_rows(x, "compact")
+    expect_true(has_feature(written$bytes, "missing_masks"))
+    expect_identical(written$size, if (present == 131072) 2^20 else 0)
+    expect_identical(written$most > 0, present == 131072)
+  }
 })
 
 test_that("a wide matrix is written as the blocks that measuring its rows made", {

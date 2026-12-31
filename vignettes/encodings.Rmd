@@ -307,7 +307,9 @@ best size for the whole block.
 integers, and in compact mode exact decimals
 ([delta.md](https://github.com/kevinushey/rws/blob/main/tools/delta.md)).
 **Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits
-to whole bytes so that Zstandard can match repeated values.
+to whole bytes so that Zstandard can match repeated values. Compact mode
+tries it only on blocks that prediction and most of the other encodings
+have not made much smaller.
 **Prediction** tries four methods: adjacent values,
 a common stride, the first of two earlier columns minus the second, and
 a lookup keyed on earlier columns. Balanced mode skips blocks of fewer
