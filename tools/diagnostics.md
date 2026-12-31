@@ -75,7 +75,7 @@ after which the scans compared the range with the best encoding.
 
 With `RWS_PALETTE=1`, `palette_skipped` counts blocks too small to fit
 two values and one bit per index, and `palette_rows` counts the values read
-of the others, up to where a block is given up. With `RWS_PATCHES=1`,
+of the others, up to the one at which a block is given up. With `RWS_PATCHES=1`,
 `patch_width_skipped` counts widths ruled out by the cost of the codes and
 one exception.
 

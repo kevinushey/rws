@@ -1803,7 +1803,7 @@ static inline uint16_t index_patterns(
     w->codes[i] = (uint32_t) slots[at] - 1;
   }
   if (stats != NULL)
-    stats->values[RWS_STAT_palette_rows] += i;
+    stats->values[RWS_STAT_palette_rows] += i < rows ? i + 1 : rows;
   return i == rows ? count : 0;
 }
 

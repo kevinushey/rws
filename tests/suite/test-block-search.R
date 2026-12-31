@@ -350,6 +350,9 @@ test_that("a block is given up at the first value that makes a palette too large
   rows <- read(draw(450L))
   expect_gt(rows, 300)
   expect_lt(rows, 450)
+
+  # with room for the most entries that a palette can have
+  expect_identical(read(runif(8192L)), 2049)
 })
 
 test_that("a palette of doubles that a fixed hash puts in one slot takes as long as another", {
