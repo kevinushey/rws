@@ -1013,6 +1013,7 @@ static bool lookup_keeps(const rws_writer* w, size_t end)
 
 size_t rws_encode_prediction(
   rws_writer* w,
+  rws_diagnostics* stats,
   const uint8_t* data,
   size_t n,
   unsigned width,
@@ -1090,8 +1091,8 @@ size_t rws_encode_prediction(
 
     if (trial.difference && pair[0] &&
         (w->policy.mode != RWS_COMPACT || sample_difference(pair, start, values, count))) {
-      if (w->stats)
-        w->stats->difference_trials++;
+      if (stats)
+        stats->difference_trials++;
       diff.special = p.special;
       if (differences(pair, start, values, count, scratch, planes)) {
         best = compress_prediction(w, &diff, count * 4, best, dest, scratch);

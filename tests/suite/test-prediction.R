@@ -129,6 +129,34 @@ test_that("compact prediction skips weak differences and keeps useful ones", {
   }
 })
 
+test_that("compact differences need hits on three eighths of the gaps", {
+  scope_compression_test(on = "RWS_PREDICT")
+  set.seed(836)
+  n <- 8192L
+  b <- sample.int(1000L, n, TRUE)
+  # Eight sampled values differ from their distant partners. The
+  # other 56 pairs are zeros, correctly predicted but uninformative.
+  rows <- 1L + 128L * 0:7
+  values <- integer(n)
+  values[rows] <- seq_along(rows)
+  trials <- function(hits) {
+    a <- b
+    at <- rows[seq_len(hits)]
+    a[at] <- b[at] + values[at]
+    compact_trials(list(a, b, values))[["difference_trials"]]
+  }
+  expect_identical(trials(2L), 0)
+  expect_identical(trials(3L), 1)
+
+  # Measuring the literal against a context encoding should not
+  # count the trial a second time.
+  Sys.setenv(RWS_CONTEXTS = 1)
+  a <- sample.int(1000L, n, TRUE)
+  stats <- compact_trials(data.frame(a, b, value = a - b))
+  expect_gt(stats[["measured_blocks"]], 0)
+  expect_identical(stats[["difference_trials"]], 1)
+})
+
 test_that("a residual that would read as missing disqualifies an otherwise winning trial", {
   scope_compression_test(RWS_PREDICT = 1)
   set.seed(532)
