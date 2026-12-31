@@ -62,7 +62,8 @@ or the effect on later columns, can still make the file larger.
   active columns let six of those have the key, and can still have it
   themselves. If the key was written before, it is a reference and does
   not enter the history again. Then the active column and up to five
-  after it go ahead of the run instead, next to where the key is.
+  after it go ahead of the run instead, next to where the key is,
+  stopping before a column with over a quarter of its sample distinct.
 
 The second move used to put the active columns there every time. That
 made them older than the run's number columns, and a row map takes its

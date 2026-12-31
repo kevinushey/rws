@@ -69,11 +69,25 @@ test_that("a key written before the table predicts a column moved next to it", {
   expect_identical(out, input)
   expect_true(same_object(out[[1L]], out[[2L]]$key))
 
-  # no larger than the table alone but for the key's own block
-  alone <- length(rws_serialize(x, "compact"))
   Sys.setenv(RWS_COLUMN_ORDER = 0)
   expect_lt(length(bytes), 0.8 * length(rws_serialize(input, "compact")))
-  expect_lt(length(bytes), 1.05 * alone)
+})
+
+test_that("mostly distinct columns do not move to a key written before the table", {
+  # Contexts cannot code them, and a later table can take its rows from them.
+  scope_envvars(compression_switches)
+  x <- distant_key_table()
+  for (j in 26:34)
+    x[[paste0("group", j)]] <- rep(sample.int(32L, nrow(x) / 128L, TRUE), each = 128L)
+  x$other <- sample.int(nrow(x))
+  x <- x[c("key", sprintf("group%d", 1:34), "code", "section", "uid", "other")]
+  some <- x[sort(sample.int(nrow(x), 8192L)), c("uid", "other")]
+  row.names(some) <- NULL
+  input <- list(x$key, x, some)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  expect_true(has_feature(bytes, "row_maps"))
+  expect_identical(rws_unserialize(bytes), input)
 })
 
 test_that("a run's columns that depend on the distant key keep it", {

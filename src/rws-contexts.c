@@ -2311,32 +2311,59 @@ static size_t number_sample(rws_contexts* h, SEXP x, const uint32_t* rows, uint6
 /* A long run pushes the keys before it out of the history. Look for one
    just before the run at 'first' that takes at least one bit per row off
    the active column at 'middle' after it, even compared to the preceding
-   row. Returns how far before the run it is, or zero if there is none. */
-static unsigned distant_key(rws_writer* w, const SEXP* items, size_t n, unsigned first, unsigned middle)
-{
+   row. Returns the order that brings the two together, or none. 'data' has
+   the vectors that hold the elements of 'items'. */
+static rws_column_order distant_order(
+  rws_writer* w,
+  const SEXP* items,
+  const SEXP* data,
+  unsigned columns,
+  size_t n,
+  unsigned first,
+  unsigned middle
+) {
+  const rws_column_order none = { 0 };
   rws_contexts* h = contexts_of(&w->histories);
   uint64_t* values = rws_writer_scratch(w, SAMPLE_ROWS * (sizeof(uint64_t) + 3 * sizeof(uint32_t)));
   uint32_t* rows = (uint32_t*) (values + SAMPLE_ROWS);
   uint32_t* target = rows + SAMPLE_ROWS;
   uint32_t* previous = target + SAMPLE_ROWS;
   sample_rows(rows, n, SAMPLE_ROWS);
-  size_t count = number_sample(h, items[middle], rows, values);
+  size_t count = number_sample(h, data[middle], rows, values);
   if (!count)
-    return 0;
+    return none;
   memcpy(target, h->symbols, SAMPLE_ROWS * sizeof(uint32_t));
   double before = numbered_bits(h, target, count, NULL, n, INFINITY);
   if (before < SAMPLE_ROWS)
-    return 0;
+    return none;
   for (size_t j = 0; j < SAMPLE_ROWS; j++)
     previous[j] = j ? target[j - 1] : UINT32_MAX;
   before = fmin(before, numbered_bits(h, target, count, previous, n, before));
 
-  for (unsigned j = 1; j <= first && j <= PRUNED; j++) {
-    if (number_sample(h, items[first - j], rows, values) >= 2 &&
-        numbered_bits(h, target, count, h->symbols, n, before - SAMPLE_ROWS) + SAMPLE_ROWS < before)
-      return j;
+  unsigned distance = 1;
+  while (number_sample(h, data[first - distance], rows, values) < 2 ||
+         numbered_bits(h, target, count, h->symbols, n, before - SAMPLE_ROWS) + SAMPLE_ROWS >= before) {
+    if (distance == first || distance == PRUNED)
+      return none;
+    distance++;
   }
-  return 0;
+
+  /* Write the end of the run before all the other columns, which stay in
+     order. The 13 to 18 columns left of it let PRUNED columns after it have
+     the key, and can still have it themselves. Moving the active columns
+     instead would make them old number columns, and a later table's row map
+     has only the newest as sources (#823). */
+  unsigned key = first - distance;
+  if (!rws_column_is_reference(w, items, key, items[key]))
+    return (rws_column_order) { 0, key + RWS_CONTEXT_KEYS + 1 - PRUNED, middle };
+
+  /* But a reference does not enter the history again, so no order brings
+     such a key nearer. Move the active columns to where it is, up to one of
+     mostly distinct values, which cannot use the context model. */
+  unsigned end = middle + 1;
+  while (end < columns && end - middle < PRUNED && number_sample(h, data[end], rows, values))
+    end++;
+  return (rws_column_order) { first, middle, end };
 }
 
 /* For columns that all have plain elements, and no more of them than
@@ -2360,21 +2387,9 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
       if (!changes_often(data[i], rows))
         continue;
       if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, i, items[i])) {
-        unsigned distance = distant_key(w, data, rows, first, i);
-        unsigned key = first - distance;
-
-        /* A reference does not enter the history again, so no order brings
-           such a key nearer. The columns that it predicts go near it. */
-        if (distance && rws_column_is_reference(w, items, key, items[key]))
-          return (rws_column_order) { first, i, i + PRUNED < columns ? i + PRUNED : columns };
-
-        /* Write the end of the run before all the other columns, which stay
-           in order. The 13 to 18 columns left of it let PRUNED columns after
-           it have the key, and can still have it themselves. Moving the
-           active columns instead would make them old number columns, and a
-           later table's row map has only the newest as sources (#823). */
-        if (distance)
-          return (rws_column_order) { 0, key + RWS_CONTEXT_KEYS + 1 - PRUNED, i };
+        rws_column_order order = distant_order(w, items, data, columns, rows, first, i);
+        if (order.end)
+          return order;
       }
       first = i + 1;
     }
