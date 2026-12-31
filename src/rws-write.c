@@ -1627,11 +1627,12 @@ static inline uint32_t stream_reference(const rws_writer* w, SEXP string)
   return reference;
 }
 
-/* A hash of the references to two strings in a row. */
+/* A hash of the references to two strings in a row. Its low bits are never
+   zero, which stands for no pair. */
 static inline uint64_t hash_pair(uint32_t first, uint32_t second)
 {
   uint64_t hash = first * UINT64_C(0x9E3779B97F4A7C15);
-  return ((hash ^ (hash >> 32)) + second) * UINT64_C(0xC2B2AE3D27D4EB4F);
+  return ((hash ^ (hash >> 32)) + second) * UINT64_C(0xC2B2AE3D27D4EB4F) | 1;
 }
 
 /*

@@ -2590,6 +2590,15 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   })
   expect_identical(length(unique(near)), 1L)
 
+  # Runs of the first string of all are pairs like any others.
+  runs <- others
+  runs[1:8192] <- "zero"
+  zeros <- vapply(1:8, FUN.VALUE = 0, function(i) {
+    rows(list("zero", c(sample(labels), runs)))
+  })
+  expect_identical(zeros, rep(16384, 8))
+  expect_identical(rows(list("zero", c(runs, runs))), 16384 + 65536)
+
   # And so is one that repeats only part of the first, wherever that is.
   half <- sub("id", "or", sample(labels))
   half[1:32768] <- labels[1:32768]
