@@ -76,6 +76,15 @@ foreach(_rws_test_home IN LISTS _rws_test_homes)
   set_tests_properties("${_rws_test_name}" PROPERTIES TIMEOUT 300)
 endforeach()
 
+add_test(
+  NAME rws-r-cache
+  COMMAND
+    "${CMAKE_COMMAND}"
+    "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}/r-cache"
+    "-DR_EXECUTABLE=${R_EXECUTABLE}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-r-cache.cmake"
+)
+
 # A build directory switched from one of these to another has to find
 # everything again for the other; see cmake/FindR.cmake.
 list(LENGTH _rws_test_homes _rws_test_count)

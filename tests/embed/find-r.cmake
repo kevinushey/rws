@@ -12,6 +12,8 @@
 #         -DC_COMPILER=<compiler> -DFIRST=<R home> -DSECOND=<R home>
 #         -P find-r.cmake
 
+include("${CMAKE_CURRENT_LIST_DIR}/r-cache.cmake")
+
 # as in a shell started from the second R, whose R_HOME the first R's
 # front-end has to ignore
 set(ENV{R_HOME} "${SECOND}")
@@ -41,12 +43,16 @@ function(configure_r result)
     STRINGS "${BUILD}/CMakeCache.txt" found
     REGEX "^R_(EXECUTABLE|HOME|INCLUDE_DIR|LIBRARY):"
   )
+  # R can report an 8.3 home on Windows while CMake finds its long name.
+  # Compare the paths they resolve to, including executables and headers.
+  rws_normalize_r_paths(found "${found}")
 
   # The import library that is made for Microsoft's linker is always at
   # the same path, and what it was made from is the definitions file. One
   # made for another R stays there when this R has an import library of
   # its own.
-  list(FIND found "R_LIBRARY:FILEPATH=${BUILD}/R-import/R.lib" made)
+  get_filename_component(import "${BUILD}/R-import/R.lib" REALPATH)
+  list(FIND found "R_LIBRARY:FILEPATH=${import}" made)
   if(NOT made EQUAL -1)
     file(MD5 "${BUILD}/R-import/R.def" definitions)
     list(APPEND found "R.def:${definitions}")
