@@ -565,6 +565,11 @@ static uint32_t* find(table64* t, uint64_t key, bool insert, bool* inserted)
  * is a node of the level below it. Each holds the counts of those before it
  * in its node. The levels follow one another from the first, of one node.
  * An entry of a level is 1 << 'shift' numbers.
+ *
+ * Numbers are in order of first use, so those not used yet come after all
+ * that are. A tree starts with each number counted once, which no sum up to
+ * a number in use tells from what it was, and the first use of a number
+ * leaves the tree as it is.
  */
 
 static ALWAYS_INLINE unsigned top_shift(uint32_t room)
@@ -641,6 +646,21 @@ static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 #endif
 }
 
+/* Each number counted once. */
+static void start_tree(uint32_t* tree, uint32_t room)
+{
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    size_t size = level_size(room, shift);
+    for (size_t i = 0; i < size; i += NODE) {
+      for (uint32_t j = 0; j < NODE; j++)
+        tree[i + j] = j << shift;
+    }
+    if (shift == 0)
+      return;
+    tree += size;
+  }
+}
+
 static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at)
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
@@ -711,7 +731,7 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
   memset(h->plain, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
   size_t size = tree_size(alphabet);
   h->plain_tree = grow(h->plain_tree, &h->plain_tree_room, size, sizeof(uint32_t));
-  memset(h->plain_tree, 0, size * sizeof(uint32_t));
+  start_tree(h->plain_tree, alphabet);
 }
 
 /* context_for() of a key the model has no context for yet. */
@@ -826,9 +846,9 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
   uint32_t* tree = h->trees + h->n_trees;
   c->tree = (uint32_t) h->n_trees + 1;
   h->n_trees += size;
-  memset(tree, 0, size * sizeof(uint32_t));
+  start_tree(tree, room);
   for (uint32_t j = 0; j < c->kinds; j++)
-    tree_add_many(tree, room, j, e[j].count);
+    tree_add_many(tree, room, j, e[j].count - 1);
 }
 
 /* One more of entry 'j' of 'c', which is c->kinds for a number it has not seen. */
@@ -836,12 +856,14 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
 {
   if (j == c->kinds) {
     make_room(h, c, members, trees);
-    h->entries[c->at + j] = (entry) { symbol, 0 };
+    h->entries[c->at + j] = (entry) { symbol, 1 };
     c->kinds++;
+    c->n++;
     if (members && c->room > SMALL) {
       bool inserted;
       *find(&h->members, member_key(h, c, symbol), true, &inserted) = j;
     }
+    return;
   }
 
   h->entries[c->at + j].count++;
@@ -1234,13 +1256,12 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       count(h, x, at, symbol, members, trees);
     }
     if (lowest <= 0) {
-      if (h->plain[symbol] == 0)
-        plain_kinds++;
-      h->plain[symbol]++;
+      uint32_t seen = h->plain[symbol]++;
+      plain_n++;
+      plain_kinds += seen == 0;
       if (mode == DECODE && h->plain[symbol] > h->plain[most])
         most = symbol;
-      plain_n++;
-      if (trees)
+      if (trees && seen != 0)
         tree_add(h->plain_tree, alphabet, symbol);
     }
 
