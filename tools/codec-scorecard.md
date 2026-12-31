@@ -56,8 +56,8 @@ release wrote for good. The script lists the switches that save neither
 any mode that tries them. All percentages use the result with the switch
 off as their denominator, and the complete file, including headers and
 any changes to later decisions. This does not affect the result above.
-Group lookup and byte alignment need nothing of a reader that it would not
-have anyway, so for those two it is only about the writer.
+Byte alignment uses the same format as ordinary packing, so the decision
+affects only the writer.
 The workspaces are few, so check other data before removing anything.
 
 ## How the two sides are compared
