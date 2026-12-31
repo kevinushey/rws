@@ -2138,7 +2138,7 @@ static void try_prediction_filters(block_search* search)
     bool tried;
     trial_buffers buffers = spare_buffers(search);
     size_t current = search->best.size, budget = best_size(search);
-    size_t size = rws_encode_prediction(w, data, n, width, current, budget, buffers.block, buffers.frame, &tried);
+    size_t size = rws_encode_prediction(w, stats, data, n, width, current, budget, buffers.block, buffers.frame, &tried);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     consider_filter(search, buffers.block, size, filter, NULL);
 
