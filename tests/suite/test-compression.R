@@ -2553,9 +2553,9 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   expect_identical(planned(list(keys, visits)), 65536)
   expect_identical(rows(list(keys, visits)), 16384)
 
-  # A quarter of the first region. The second repeats nothing of the first,
-  # and is not tried. In a data frame, the trial that puts the dictionaries
-  # ahead of coded indices is not made again to write them.
+  # Seasons in the order of the players need no trial, as the estimate is far
+  # ahead. In a data frame a quarter of the first region is tried against
+  # coded indices, and not again to write it.
   seasons <- sample(1:10, 26000, TRUE)
   players <- data.frame(
     season = sequence(seasons),
@@ -2564,7 +2564,7 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   )
   expect_gt(nrow(players), 131072L)
   expect_true(has_feature(rws_serialize(players, "compact"), "chunks"))
-  expect_identical(rows(players$player), 16384)
+  expect_identical(rows(players$player), 0)
   expect_identical(rows(players), 16384)
   Sys.setenv(RWS_LARGE_DICTIONARIES = "0")
   expect_true(has_feature(rws_serialize(players, "compact"), "large_contexts"))
@@ -2572,8 +2572,11 @@ test_that("few rows are compressed to choose a dictionary for each region", {
 
   # A short region is tried with at least 4,096 of its rows.
   labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
-  few <- rep(sample(sprintf("few-%04d", 1:1000)), each = 8)
+  few <- sample(rep(sprintf("few-%04d", 1:2000), 5))
   expect_identical(rows(few), 4096)
+
+  # A second region that repeats nothing of the first is not tried.
+  expect_identical(rows(c(labels, sub("id", "no", sample(labels)))), 16384)
 
   # A region that repeats the first is tried too, all of it, and decides for
   # the rest.
@@ -2627,6 +2630,65 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   half[1:32768] <- labels[1:32768]
   expect_identical(rows(c(labels, half)), 16384 + 65536)
   expect_lt(size(c(labels, half, half)), 1.1 * size(c(labels, half)))
+})
+
+test_that("a dictionary of every label is weighed by the breaks in its index", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
+  rows <- function(x) compact_trials(x)[["dict_trial_rows"]]
+  size <- function(x, value = NA) {
+    if (is.na(value))
+      Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+    else
+      Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(bytes), x)
+    length(bytes)
+  }
+
+  # Players with a row or a few for each. Packed, the index takes more than
+  # the references do, but it only stays or goes on to the next label.
+  set.seed(827)
+  ids <- sprintf("player-%05d", sample(99999L, 30000L))
+  runs <- function(rows, n) rep(ids, 1 + rpois(length(ids), rows - 1))[seq_len(n)]
+  grouped <- runs(2.2, 32768L)
+  expect_lt(size(grouped), 0.7 * size(grouped, "0"))
+  expect_identical(rows(grouped), 0)
+
+  # Some rows can be out of place, up to a point.
+  broken <- function(share) {
+    at <- sample(length(grouped), share * length(grouped))
+    replace(grouped, at, sample(unique(grouped), length(at), TRUE))
+  }
+  few <- broken(0.02)
+  expect_lt(size(few), 0.85 * size(few, "0"))
+  many <- broken(0.2)
+  expect_identical(size(many), size(many, "0"))
+
+  # With few labels used twice, the estimate is not far enough ahead to go
+  # without a trial.
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_identical(rows(runs(1.2, 4096L)), 4096)
+
+  # The estimate for a column holds for that one alone.
+  labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_identical(rows(list(grouped, labels)), 16384)
+
+  # Orders and their lines, in the same order. References to strings that the
+  # file has in that order take little, and a dictionary has them as well.
+  keys <- replicate(6000L, paste(sample(c(0:9, letters[1:6]), 32, TRUE), collapse = ""))
+  lines <- list(keys, rep(keys, 1 + rpois(length(keys), 2)))
+  expect_identical(size(lines), size(lines, "0"))
+
+  # One label in most of the rows, and others twice, too few in a row to be
+  # worth an index of them all. Strings follow the index of just the one, so
+  # that needs a trial.
+  most <- rep("none", 65536L)
+  at <- seq(4L, by = 16L, length.out = 3500L)
+  most[at] <- most[at + 1L] <- ids[1:3500]
+  most[60001:61000] <- ids[4001:5000]
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+  expect_identical(rows(list(sprintf("other-%05d", 1:9000), "none", most)), 16384)
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {

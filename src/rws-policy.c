@@ -103,7 +103,7 @@ rws_compression_policy rws_policy_for(rws_compression mode)
   policy.try_aligned = search_method(mode, "RWS_ALIGN", RWS_SAMPLE);
   policy.try_hex = search_method(mode, "RWS_HEX", RWS_FULL) == RWS_FULL;
   policy.try_string_planes = search_method(mode, "RWS_STRING_PLANES", RWS_FULL) == RWS_FULL;
-  policy.try_chunks = search_method(mode, "RWS_LARGE_DICTIONARIES", RWS_SAMPLE);
+  policy.try_chunks = try_method(mode, "RWS_LARGE_DICTIONARIES");
   policy.try_patches = try_method(mode, "RWS_PATCHES");
   policy.try_dominant = mode == RWS_COMPACT && enabled("RWS_DOMINANT");
   policy.try_rle = mode == RWS_COMPACT && enabled("RWS_RLE");

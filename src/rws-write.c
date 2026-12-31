@@ -1153,12 +1153,14 @@ static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
    the number of labels up.
 
    In a grouped region most rows have the string of the row before or the
-   next new one, and take about a bit as an index of all labels.
-   'w->chunk_settled' gets whether the estimate for one is so far ahead that
-   no trial is needed. The indices are then in the block workspace. */
+   next new one, and take about a bit in an index of all labels. Leave that
+   to labels that are new to the stream. References to others can repeat or
+   follow the order they were written in, and then take far less than their
+   widths. 'w->chunk_certain' gets whether the estimate for a grouped region
+   is so far ahead that it needs no trial. */
 static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
 {
-  w->chunk_settled = false;
+  w->chunk_certain = false;
   if (n >= RWS_CHUNK_MIN_ROWS && mostly_distinct(w, strings, n))
     return 0;
 
@@ -1175,7 +1177,6 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
     rws_table_free(table);
   rws_table_reset(table, bits);
   uint32_t* freq = w->workspace.codes;
-  uint32_t* ids = (uint32_t*) w->workspace.work;
   uint32_t last = 0;
   size_t jumps = 0;
   for (size_t i = 0; i < n; i++) {
@@ -1188,7 +1189,6 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
     freq[*id]++;
     jumps += *id - last > 1;
     last = *id;
-    ids[i] = last;
   }
 
   /* Each repeat saves at most three bytes in the estimate below. With
@@ -1232,20 +1232,20 @@ static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labe
       width++;
     }
     size_t cost = 32 + rws_packed_size(n, width);
-    if (j == 0 && jumps <= n / 8) {
-      /* Labels that the stream has can take little as references. */
+    if (j == 0 && jumps <= n / 8 && fresh > counts[1] / 2) {
       cost = 32 + rws_packed_size(n, 1) + rws_packed_size(jumps, width);
-      w->chunk_settled = fresh > counts[1] / 2 && savings[0] >= 4 * cost;
+      w->chunk_certain = savings[0] >= 4 * cost;
     }
     if (savings[j] > cost + best) {
       best = savings[j] - cost;
       threshold = 1u << j;
     }
   }
-  w->chunk_settled = w->chunk_settled && threshold == 1;
+  w->chunk_certain = w->chunk_certain && threshold == 1;
+
   /* The widths above are estimates. A win smaller than the framing
      allowance is too close to justify compressing the region twice. */
-  if (best < 32 || (w->policy.try_chunks == RWS_SAMPLE && !w->chunk_settled))
+  if (best < 32)
     return 0;
 
   /* The ids are in first-use order, whatever the addresses. Move those of
@@ -1534,8 +1534,8 @@ static bool chunk_saves(
   if (index >= most)
     return false;
 
-  /* every string is a label, so nothing follows the indices */
-  if (before == NULL && w->chunk_settled) {
+  /* Every string is a label then, so nothing follows the indices. */
+  if (w->chunk_certain) {
     if (cost != NULL)
       *cost = (size_t) ((uint64_t) index * n / rows) + 32;
     return true;
@@ -1698,28 +1698,6 @@ static bool repeats_rows(rws_writer* w, const SEXP* before, const SEXP* strings,
   return found * 16 >= n - 1;
 }
 
-static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n);
-
-/* Whether a column can have a dictionary for each region. One whose
-   references would be written as small steps takes less that way. By default
-   balanced mode takes only grouped columns, which a sample can tell. */
-static bool tries_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n)
-{
-  if (w->policy.try_chunks == RWS_SKIP || n < RWS_CHUNK_MIN_ROWS || periodic_strings(strings, n) ||
-      ordered_references(w, strings, n))
-    return false;
-  if (w->policy.try_chunks == RWS_FULL)
-    return true;
-
-  enum { PAIRS = 1024 };
-  size_t same = 0;
-  for (size_t i = 0; i < PAIRS; i++) {
-    const SEXP* pair = strings + (size_t) ((uint64_t) (n - 1) * i / PAIRS);
-    same += pair[0] == pair[1];
-  }
-  return same >= PAIRS / 8;
-}
-
 /*
  * Only two regions of a column are tried. The first has to save for the
  * column to have dictionaries at all: 'saves' if a trial of it has found
@@ -1739,7 +1717,7 @@ static bool tries_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n)
  */
 static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t tag, bool saves)
 {
-  if (!tries_chunks(w, strings, n))
+  if (!w->policy.try_chunks || n < RWS_CHUNK_MIN_ROWS || periodic_strings(strings, n))
     return false;
 
   SEXP labels = PROTECT(Rf_allocVector(STRSXP, RWS_CHUNK_LABELS));
@@ -1757,9 +1735,8 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     const SEXP* from = strings + start;
     size_t rows = n - start > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) (n - start);
     size_t count = ordinary ? 0 : plan_chunk(w, from, rows, labels);
-    bool tried = false;
     if (count != 0 && start == 0) {
-      if (!saves && !w->chunk_settled && !chunk_saves(w, from, rows, labels, count, NULL, NULL))
+      if (!saves && !w->chunk_certain && !chunk_saves(w, from, rows, labels, count, NULL, NULL))
         count = 0;
     }
     else if (count != 0 && !settled) {
@@ -1770,7 +1747,6 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
         settled = repeats_rows(w, before, from, rows);
       }
 
-      tried = settled;
       ordinary = settled && !chunk_saves(w, from, rows, labels, count, before, NULL);
       if (ordinary)
         count = 0;
@@ -1785,10 +1761,7 @@ static bool write_chunks(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
         REPROTECT(scratch = Rf_allocVector(RAWSXP, RWS_CHUNK_ROWS * sizeof(uint32_t)), held);
         indices = (uint32_t*) RAW(scratch);
       }
-      if (w->chunk_settled && !tried)
-        memcpy(indices, w->workspace.work, rows * sizeof(uint32_t));
-      else
-        chunk_indices(&w->regions, from, rows, count, indices);
+      chunk_indices(&w->regions, from, rows, count, indices);
     }
 
     if (start == 0) {
@@ -1974,7 +1947,7 @@ static size_t chunks_cost(
   SEXP room,
   size_t most
 ) {
-  if (!tries_chunks(w, strings, n))
+  if (!w->policy.try_chunks || n < RWS_CHUNK_MIN_ROWS || periodic_strings(strings, n))
     return SIZE_MAX;
 
   size_t rows = n > RWS_CHUNK_ROWS ? RWS_CHUNK_ROWS : (size_t) n;
