@@ -213,6 +213,15 @@ test_that("blocks that keep losing to a shared dictionary are measured only now 
   # Its blocks won, so those of the next columns are measured again.
   expect_identical(waited(c(copy, x[12], lapply(x[1:2], rev))), 1 + 2 + 3)
 
+  # The blocks of one that waits are not made. It has five blocks of codes,
+  # and one of its first rows is made for what the rest may take.
+  long <- sample.int(1e6L, 5000L) + 0
+  y <- replicate(5, sample(long, 300000L, replace = TRUE), simplify = FALSE)
+  measured <- vapply(3:5, function(i) .Call(rws:::r_rws_diagnostics, y[1:i])[["blocks_measured"]], 0)
+  expect_identical(waited(y), 1)
+  expect_identical(diff(measured)[[2L]], 5 + 1)
+  expect_gt(diff(measured)[[1L]], 5 + 1)
+
   # Without a slot to share, all are measured.
   Sys.setenv(RWS_SHARED_DICTIONARIES = 0)
   expect_identical(waited(x), 0)

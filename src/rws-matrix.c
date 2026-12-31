@@ -884,9 +884,9 @@ bool rws_plan_matrix(
       slot = find_dictionary(&w->histories, column, distinct, width, 3);
   }
   if (slot >= 0) {
-    /* An index that gets no wider for a dictionary that has all of the
-       values, or most of them in balanced mode, leaves nothing for a
-       dictionary of its own to win with. */
+    /* A dictionary of its own has nothing to win with next to one that is
+       the same, and next to nothing where the index gets no wider for one
+       that has most of the values, which will do for balanced mode. */
     const rws_column_dictionary* d = &w->histories.dictionaries[slot];
     if (d->count == distinct && !memcmp(d->values, column, distinct * width)) {
       remapped = index;
@@ -899,12 +899,13 @@ bool rws_plan_matrix(
 
   /* A dictionary of most of the rows takes about what the literal does,
      whose blocks are kept as well. It seldom wins, and its blocks are then
-     made again. */
-  bool keep = distinct <= rows - rows / 4;
+     made again. Its trial still has to end the record of an earlier one:
+     the vectors of a fit are measured while the blocks of its matrix are
+     kept. */
+  const uint8_t* keep = distinct <= rows - rows / 4 ? data : NULL;
   size_t size = SIZE_MAX;
   if (!shares) {
-    if (keep)
-      rws_start_parts(w, data, n * width, rows);
+    rws_start_parts(w, keep, n * width, rows);
     size = index_blocks(w, index, rows, false);
     if (size >= literal || size >= rival)
       slot = -1;
@@ -915,8 +916,7 @@ bool rws_plan_matrix(
     }
   }
   if (slot >= 0) {
-    if (keep)
-      rws_start_parts(w, data, n * width, rows);
+    rws_start_parts(w, keep, n * width, rows);
     size_t shared = index_blocks(w, remapped, rows, false);
     if (added && shared < size)
       shared += rws_part_cost(w, extra, added * width, width);
@@ -974,7 +974,12 @@ bool rws_plan_matrix(
   plan->size = limit;
   plan->slot = slot;
   plan->added = added;
-  plan->literal = literal != SIZE_MAX && rival == SIZE_MAX ? literal : 0;
+  plan->literal = 0;
+  if (literal != SIZE_MAX && rival == SIZE_MAX) {
+    /* the blocks past those that already took more would take as much */
+    bool partial = steps && steps->offset < steps->n;
+    plan->literal = partial ? (size_t) ((uint64_t) literal * steps->n / steps->offset) : literal;
+  }
   plan->column = column;
   plan->order = order;
   plan->index = slot >= 0 ? remapped : index;

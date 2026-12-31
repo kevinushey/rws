@@ -155,7 +155,7 @@ test_that("balanced mode measures the blocks of a column in steps, and each of t
   n <- 150000L
   # An index into this many values takes what the blocks do, and the values
   # come on top. The blocks were measured to the end by then.
-  loses <- round(runif(n), 5)
+  loses <- sample.int(1e5L, n, TRUE) + 0
   for (x in list(loses, list(loses, rev(loses)), data.frame(loses, other = rnorm(n)))) {
     expect_gt(numbered_rows(x), 0)
     expect_false(has_feature(rws_serialize(x), "matrix_rows"))
@@ -361,11 +361,39 @@ test_that("a row dictionary is written as the blocks that measuring its index an
     expect_identical(written$size, 8 * 4 * n)
   }
 
-  # One that loses to its blocks keeps nothing.
-  x <- round(runif(20000L), 5)
-  expect_false(has_feature(rws_serialize(x), "matrix_rows"))
-  expect_gt(numbered_rows(x), 0)
-  expect_identical(replayed_rows_size(x, "balanced"), 0)
+  # One that loses to its blocks writes none of its own, and one with over
+  # three quarters of the rows does not even keep them.
+  for (n in c(20000L, 150000L)) {
+    x <- sample.int(1e5L, n, TRUE) + 0
+    expect_false(has_feature(rws_serialize(x), "matrix_rows"))
+    expect_gt(numbered_rows(x), 0)
+    expect_identical(replayed_rows_size(x, "balanced"), 0)
+    expect_identical(replayed_rows(x, "balanced")$most > 0, length(unique(x)) <= 0.75 * n)
+  }
+})
+
+test_that("the blocks kept for a matrix are not those of the vectors that are measured before it is written", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  n <- 10000L
+  group <- factor(sample(12L, n, TRUE))
+  formula <- y ~ group
+  # not this one, which changes as the test goes on
+  environment(formula) <- globalenv()
+  fit <- glm(formula, data = data.frame(y = sample(0:1, n, TRUE), group), family = binomial)
+  # The matrix has few rows, which a dictionary takes. What the predictors
+  # take is asked before it is settled that no replay is written: they
+  # share the dictionary of the first vector, and are of too many values
+  # for their blocks to be kept.
+  values <- rnorm(2L * n)
+  fit$linear.predictors[] <- sample(values, n, TRUE)
+  expect_gt(length(unique(fit$linear.predictors)), 0.75 * n)
+  x <- list(sample(rep(values, 2L)), fit)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_true(has_feature(bytes, "shared_dictionaries"))
+    expect_model_alike(rws_unserialize(bytes), x)
+  }
 })
 
 test_that("rows that are behind the literal they have to beat keep few of their blocks", {

@@ -1895,7 +1895,7 @@ typedef struct rws_matrix_plan {
   size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
-  size_t literal; /* what the blocks take at least, or 0 if they were passed over */
+  size_t literal; /* what the blocks take, or are likely to, or 0 if they were passed over */
   uint8_t* column;
   const int* order;
   const int* index;

@@ -2653,6 +2653,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   cost += 32 + c.shape.prefix + c.shape.suffix;
   if (cost >= text - (exact ? 0 : text / 20)) {
     rws_forget_measured(w);
+    rws_forget_parts(w);
     UNPROTECT(1);
     return false;
   }

@@ -229,8 +229,10 @@ fixed number of places, such as prices to the cent, take about 17 bits
 per element as blocks, against 17 for the index. A dictionary rarely
 saves anything there, and trying it more than doubled the time to save
 them in balanced mode. A vector, or a matrix that no layout measured,
-has no such size to compare, and tries the dictionary whenever the
-sample allows.
+has no such size to compare. Compact mode then tries the dictionary
+whenever the sample allows. Balanced mode goes by the first block, as
+[above](#when-the-trial-runs), and compares a matrix that it turned away
+unmeasured as strictly as one whose layout lost.
 
 [Column contexts](contexts.md) also measure the blocks of a column of a
 table, mostly in compact mode, whether or not they win. The comparison
@@ -378,10 +380,10 @@ need neither the merge nor a second measurement of the index.
 The writer measures the remapped index and extra values as blocks and
 allows two bytes for the reference. A wider index can cost more than
 the values it saves. The winner still has to beat the ordinary blocks
-and any competing layout. The shared form is measured first, and alone,
-where the earlier dictionary has every value, or in balanced mode where
-it has at least half of them and the index gets no wider: a dictionary of
-its own has nothing left to win with.
+and any competing layout. The shared form alone is measured where the two
+dictionaries are identical, and in balanced mode also where the earlier
+one has at least half of the values and the index gets no wider: a
+dictionary of its own then has next to nothing left to win with.
 
 Balanced mode also stops measuring the ordinary blocks of every column
 that shares a dictionary. After three in a row have lost to the same one,
