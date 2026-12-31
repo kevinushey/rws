@@ -243,7 +243,7 @@
 <span><span class="op">}</span></span>
 <span></span>
 <span><span class="va">results</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span></span>
-<span>  <span class="st">"save.image()"</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span><span class="va">save.image</span>, <span class="va">load</span><span class="op">)</span>,</span>
+<span>  <span class="st">"save.image(compress = TRUE)"</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>, <span class="va">load</span><span class="op">)</span>,</span>
 <span>  <span class="st">'rws_save(compress = "none")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"none"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span>,</span>
 <span>  <span class="st">'rws_save(compress = "fast")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"fast"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span>,</span>
 <span>  <span class="st">'rws_save(compress = "balanced")'</span> <span class="op">=</span> <span class="fu">measure</span><span class="op">(</span>\<span class="op">(</span><span class="va">path</span><span class="op">)</span> <span class="fu"><a href="reference/rws_save.html">rws_save</a></span><span class="op">(</span><span class="va">path</span>, compress <span class="op">=</span> <span class="st">"balanced"</span><span class="op">)</span>, <span class="va">rws_load</span><span class="op">)</span>,</span>
@@ -258,7 +258,7 @@
 </tr></thead>
 <tbody>
 <tr>
-<td align="left"><code><a href="https://rdrr.io/r/base/save.html" class="external-link">save.image()</a></code></td>
+<td align="left"><code>save.image(compress = TRUE)</code></td>
 <td align="right">9.439 s</td>
 <td align="right">1.286 s</td>
 <td align="right">100.12 MB</td>
