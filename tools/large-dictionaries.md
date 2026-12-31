@@ -94,7 +94,9 @@ Two things were tried and left out. Raising the 32 bytes would save next to
 nothing, as the estimate does not predict what a trial finds: it puts
 `playerID` of `Lahman::FieldingOF` at 337 bytes, where the dictionary saves
 4.4 kB, 9.9% of the table, and puts three columns that lose at 5.6 to 17 kB.
-Compressing at level 1 takes a third of the time, and favors dictionaries.
+Compressing at level 1 would take a third off the work of a trial, but it
+favors dictionaries by about 2% of the references, as much as many of them
+save.
 
 The trials see one column. The index of a dictionary is a block of
 packed integers, and it used to cut the text after it off from the text
