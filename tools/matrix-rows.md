@@ -389,11 +389,8 @@ need neither the merge nor a second measurement of the index.
 The writer measures the remapped index and extra values as blocks and
 allows two bytes for the reference. A wider index can cost more than the
 values it saves. The winner still has to beat the ordinary blocks and
-any competing layout. The shared form alone is measured where the two
-dictionaries are identical, and in balanced mode also where the earlier
-one has at least half of the values and the index gets no wider, with
-each block packed by its own range: a dictionary of its own then has
-next to nothing left to win with. The trial fits in the sort's scratch
+any competing layout. Where the two dictionaries are identical, the
+shared form alone is measured. The trial fits in the sort's scratch
 space. Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no
 dictionaries.
 

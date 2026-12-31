@@ -174,6 +174,19 @@ test_that("balanced mode measures the blocks of a column in steps, and each of t
   before <- rws_serialize(loses)
   Sys.unsetenv("RWS_MATRIX_ROWS")
   expect_true(identical(rws_serialize(loses), before))
+
+  # The second block of these packs as the first did, though it would not on
+  # its own. It is measured after the first was, and after the sort.
+  Sys.setenv(RWS_PREDICT = 0)
+  block <- 65536L
+  follows <- c(sample.int(16L, block, TRUE), sample.int(13L, block, TRUE), sample.int(1e5L, 4L * block, TRUE))
+  expect_identical(payload_blocks(follows[seq_len(block) + block])$filter, "shuffle")
+  expect_identical(numbered_rows(follows), as.numeric(length(follows)))
+  bytes <- rws_serialize(follows)
+  expect_identical(payload_blocks(follows)$filter[1:2], c("pack", "pack"))
+  expect_identical(replayed_size(follows, "balanced"), 4 * length(follows))
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  expect_true(identical(rws_serialize(follows), bytes))
 })
 
 test_that("many measured blocks are written as they were measured", {

@@ -536,16 +536,23 @@ test_that("balanced mode numbers the rows of a matrix only if they repeat or sor
   expect_identical(rws_unserialize(rws_serialize(many)), many)
 })
 
-test_that("balanced mode finds the rows that repeat at a regular distance", {
+test_that("balanced mode finds the rows that repeat however they are arranged", {
   scope_envvars(compression_switches)
   set.seed(820)
-  # Of an odd number of copies, evenly spaced rows can all be different ones
-  # of the table.
-  rows <- 65536L
-  table <- cbind(sample.int(50L, rows, TRUE), matrix(sample.int(2e9L, 3L * rows, TRUE), rows))
-  size <- function(copies) length(rws_serialize(table[rep(seq_len(rows), copies), ]))
-  expect_lt(size(5L), 2 * size(1L))
-  expect_lt(size(7L), 2.5 * size(1L))
+  for (rows in c(65536L, 458752L)) {
+    distinct <- rows / 7L
+    table <- cbind(sample.int(50L, distinct, TRUE), matrix(sample.int(2e9L, 3L * distinct, TRUE), distinct))
+    places <- list(
+      stacked = rep(seq_len(distinct), 7L),
+      in_place = rep(seq_len(distinct), each = 7L),
+      in_batches = as.vector(vapply(seq_len(distinct %/% 32L), function(i) (i - 1L) * 32L + sample(rep(1:32, 7L)), integer(7L * 32L)))
+    )
+    for (at in places) {
+      x <- table[at, ]
+      expect_identical(numbered_rows(x), as.numeric(nrow(x)))
+    }
+    expect_identical(numbered_rows(cbind(table[places$stacked, 1:3], sample.int(rows))), 0)
+  }
 })
 
 test_that("balanced mode numbers no column whose index would take more than the blocks do", {
