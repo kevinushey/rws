@@ -224,6 +224,31 @@ codec_limits <- data.frame(
   overhead_ms = c(1, 1, 1)
 )
 
+# Trials that a mode keeps at a price above its limits, because of how much
+# they save. Each has limits of its own for cost and load, a little above
+# what it was measured at, so that a slower search still fails. The reasons
+# are in codec-scorecard.md.
+codec_exceptions <- data.frame(
+  mode = "compact",
+  switch = "RWS_CONTEXTS",
+  ms_per_mib = 450,
+  load_pct = 90
+)
+
+is_exception <- function(mode, switch) {
+  paste(mode, switch) %in% paste(codec_exceptions$mode, codec_exceptions$switch)
+}
+
+# The row of 'limits' for one trial.
+limits_for <- function(mode, switch, limits = codec_limits) {
+  limit <- limits[limits$mode == mode, ]
+  if (is_exception(mode, switch)) {
+    own <- codec_exceptions[codec_exceptions$mode == mode & codec_exceptions$switch == switch, ]
+    limit[c("ms_per_mib", "load_pct")] <- own[c("ms_per_mib", "load_pct")]
+  }
+  limit
+}
+
 # Check the coverage before reducing the measurements. A missing result
 # must never look like a trial that cost nothing or never won. Returns the
 # trials with what compare_pairs() adds.
@@ -415,8 +440,7 @@ score_codec <- function(x, limits) {
 codec_scorecard <- function(trials, limits = codec_limits) {
   groups <- split(trials, list(trials$mode, trials$switch), drop = TRUE)
   scores <- lapply(groups, function(x) {
-    limit <- limits[limits$mode == x$mode[1], ]
-    score_codec(x, limit)
+    score_codec(x, limits_for(x$mode[1], x$switch[1], limits))
   })
   sort_scores(do.call(rbind, scores))
 }
@@ -490,6 +514,7 @@ codec_table <- function(scores, codecs) {
   labels <- codecs$encoding[match(scores$switch, codecs$switch)]
   bytes <- format(scores$example_bytes, big.mark = ",", scientific = FALSE, trim = TRUE)
   example <- paste0(scores$example, " ", pct(scores$example_pct), " (", bytes, " B)")
+  own <- ifelse(is_exception(scores$mode, scores$switch), " (own limits)", "")
   # see tools/codec-reuse.R
   source <- if (is.null(scores$reused)) "" else ifelse(scores$reused, paste0(", from ", scores$timed), "")
   worst <- sprintf("%s %s (%.1f ms)", scores$worst, pct(scores$worst_pct, "+"), scores$worst_ms)
@@ -499,7 +524,7 @@ codec_table <- function(scores, codecs) {
     Example = ifelse(is.na(scores$example), "—", example),
     `ms/MiB` = ifelse(is.na(scores$ms_per_mib), "—", cost),
     Load = load,
-    Result = paste0(trimws(paste(scores$result, scores$reasons)), source),
+    Result = paste0(trimws(paste(scores$result, scores$reasons)), own, source),
     Overhead = ifelse(
       scores$overhead == "slow",
       paste0(scores$slow, " slow: ", worst),

@@ -113,6 +113,37 @@ for (i in seq_len(nrow(codec_limits))) {
     at(50, 100 + limit$load_pct + 0.5 + spread)$result == "fail"
   )
 }
+
+# A trial with limits of its own is held to those instead, in that mode
+# only. Its overhead is judged like that of any other.
+for (i in seq_len(nrow(codec_exceptions))) {
+  own <- codec_exceptions[i, ]
+  limit <- codec_limits[codec_limits$mode == own$mode, ]
+  result <- function(save, load, switch = own$switch) {
+    x <- row("q", 1e9, 2^20, save, load)
+    x[c("mode", "switch")] <- list(own$mode, switch)
+    codec_scorecard(compare_pairs(x))
+  }
+  cost <- 100 + own$ms_per_mib
+  stopifnot(
+    codecs[codecs$switch == own$switch, own$mode],
+    own$ms_per_mib > limit$ms_per_mib, own$load_pct > limit$load_pct,
+    result(cost - 1, 100)$result == "pass", result(cost - 1, 100, "RWS_DELTA")$reasons == "cost",
+    result(cost + 1, 100)$result == "fail", result(cost + 1, 100)$reasons == "cost",
+    result(50, 99 + own$load_pct)$result == "pass", result(50, 99 + own$load_pct, "RWS_DELTA")$reasons == "load",
+    result(50, 101 + own$load_pct)$result == "fail", result(50, 101 + own$load_pct)$reasons == "load",
+    result(cost - 1, 100)$overhead == "slow",
+    codec_table(result(cost - 1, 100), codecs)$Result == "pass (own limits)",
+    codec_table(result(cost + 1, 100), codecs)$Result == "fail cost (own limits)",
+    codec_table(result(50, 100, "RWS_DELTA"), codecs)$Result == "pass"
+  )
+}
+stopifnot(!anyDuplicated(codec_exceptions[c("mode", "switch")]))
+for (mode in codec_modes) {
+  for (switch in codecs$switch[!is_exception(mode, codecs$switch)])
+    stopifnot(identical(limits_for(mode, switch), codec_limits[codec_limits$mode == mode, ]))
+}
+
 few <- score(row("a", 1e6, 1000, rounds = 4))
 stopifnot(
   few$result == "unclear", few$reasons == "cost, load", few$overhead == "unclear",
@@ -483,6 +514,12 @@ local({
     reasons(previous, rbind(sizes, transform(sizes, workspace = "three")), "this")[["held"]] == "other workspaces",
     reasons(transform(previous, result = "unclear"), sizes, "this")[["held"]] == "was unclear"
   )
+
+  # A trial with limits of its own is close to those, not to the mode's.
+  dear <- transform(previous[previous$switch == "held", ], mode = "compact", ms_per_mib = 200)
+  dear <- rbind(transform(dear, switch = "RWS_CONTEXTS"), transform(dear, switch = "RWS_DELTA"))
+  dear_sizes <- transform(rbind(files("RWS_CONTEXTS"), files("RWS_DELTA")), mode = "compact")
+  stopifnot(identical(reasons(dear, dear_sizes, "this"), c(RWS_CONTEXTS = "", RWS_DELTA = "close to a limit")))
 
   # The scores that hold survive a trip through the folder, with the sizes
   # of now and everything else as it was.

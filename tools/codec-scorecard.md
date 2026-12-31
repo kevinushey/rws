@@ -48,6 +48,23 @@ few percent is nothing that anyone waits for.
 
 The limits are proposals.
 
+A mode can keep a trial that costs more than this for how much it saves.
+Such a trial has limits of its own for cost and load, a little above what
+it was measured at, so that it still fails if it gets slower. The table of
+results marks it with "own limits". Its overhead is judged like that of
+any other. So far there is one:
+
+| Mode | Trial | Cost (ms/MiB) | Load |
+|:-----|:------|--------------:|-----:|
+| Compact | Column contexts | 450 | 90% |
+
+Column contexts (#821) save 7.9% of the 29 workspaces, and more than 40% of
+`flights`, `flight_models`, `flight_tables`, `clinical_trial` and
+`hospital_events`. At `3dffb1f2` on 31 December 2026, with five rounds,
+they cost 416 ms/MiB (398 to 429) and 76% on loads on a Ryzen 9 5950X, by
+cycles. On an M4 Pro, by instructions, that was 266 ms/MiB and 83%. Loads
+take that much longer because a coded column is decoded a row at a time.
+
 ### Does it save enough to be in the format?
 
 A mode can drop a trial in any release. A reader has to support what a

@@ -832,6 +832,18 @@ is written, not about which mode it belongs in.
 knitr::kable(codec_limits, col.names = c("Mode", "ms/MiB", "Load (%)", "Overhead (%)", "Overhead (ms)"))
 ```
 
+A mode can keep a trial that costs more than this for how much it saves.
+Such a trial has limits of its own for cost and load, and is marked with
+"own limits" below.
+
+```{r exceptions}
+named <- encodings$encoding[match(codec_exceptions$switch, encodings$switch)]
+knitr::kable(
+  data.frame(codec_exceptions$mode, named, codec_exceptions$ms_per_mib, codec_exceptions$load_pct),
+  col.names = c("Mode", "Encoding", "ms/MiB", "Load (%)")
+)
+```
+
 Each save with a switch off is paired with a default save right before or
 after it, in the opposite order every other run. Other work on the machine
 disturbs times by more than most trials do, so we compare the
