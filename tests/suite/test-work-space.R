@@ -132,6 +132,26 @@ test_that("the trial of a QR matrix takes 26 bytes for each row besides its samp
   }
 })
 
+test_that("a wide QR trial takes a smaller sample unless the first column has few values", {
+  skip_if_not(replays_qr())
+  scope_compression_test("RWS_QR")
+  set.seed(834)
+
+  # The first 16 rows are kept apart. Once the sample is full, an
+  # extra row takes only its 26 bytes, none in the sample or its
+  # factorization. Keep the larger sample for a fit with few weights.
+  for (weights in c(4L, 20L)) {
+    limit <- if (weights == 4L) 30000L else 262144L / 16L
+    space <- vapply(16L + limit + (-1:1), function(n) {
+      x <- cbind(1, matrix(sample.int(20L, 15L * n, TRUE), n))
+      m <- qr(x * sqrt(sample.int(weights, n, TRUE)))$qr
+      work_space(m, "balanced")[["released", "scratch"]]
+    }, numeric(1))
+    expect_gt(space[2] - space[1], 26)
+    expect_identical(space[3] - space[2], 26)
+  }
+})
+
 # The trials of the context model number the rows of a column in arrays of
 # their own, which are apart from the writer's working space: see
 # rws_trim_contexts().

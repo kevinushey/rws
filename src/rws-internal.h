@@ -364,6 +364,7 @@ typedef struct rws_diagnostics {
   size_t plain_trials;
   size_t plain_skipped; /* see sample_loses() */
   size_t whole_trials;
+  size_t difference_trials;
   size_t text_trials;
   size_t prefix_trials;
   size_t ordinary_trials; /* of blocks that can have a prefix */
@@ -2661,6 +2662,7 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t b
 size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_prediction(
   rws_writer* w,
+  rws_diagnostics* stats,
   const uint8_t* data,
   size_t n,
   unsigned width,
