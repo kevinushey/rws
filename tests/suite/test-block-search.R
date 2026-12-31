@@ -188,9 +188,9 @@ test_that("a full delta search stops at the first group that rules the block out
   }
 
   ids <- cumsum(sample(1:5, 32768L, TRUE))
-  for (i in c(3L, 200L, 1000L, 20000L, 32768L)) {
-    # A jump, and what it takes to come back, in one group
-    group <- (i - 1) %/% 256 + 1
+  for (i in c(3L, 200L, 257:258, 1000L, 20000L, 32768L)) {
+    # The group of the difference between this value and the one before
+    group <- (i - 2) %/% 256 + 1
     check(replace(ids, i, 1000000000L), group)
     check(replace(ids, c(150L, i), c(NA, 1000000000L)), group)
     check(replace(as.double(ids), i, 1e12), group)
@@ -198,6 +198,16 @@ test_that("a full delta search stops at the first group that rules the block out
     # No scale holds these, so that their group is never complete.
     for (special in c(NA, NaN, -0, Inf, 1e300))
       check(replace(as.double(ids), i, special), group - 1)
+  }
+
+  # A block that wins has every group checked once.
+  for (n in 8192:8194) {
+    x <- ids[seq_len(n)]
+    for (won in c(list(x, replace(x, 150L, NA)), if (packs_decimals()) list(x / 10))) {
+      stats <- .Call(rws:::r_rws_diagnostics, won)
+      expect_identical(stats[["delta_blocks"]], 1)
+      expect_identical(stats[["delta_groups"]], ceiling((n - 1) / 256))
+    }
   }
 })
 

@@ -3093,6 +3093,8 @@ static bool integer_deltas(
       return false;
   }
 
+  if (i == pairs)
+    return true;
   delta_range(data + 4 * i, pairs - i, false, low, high);
   return group_fits(stats, count, (uint64_t) (*high - *low), budget);
 }
@@ -3155,7 +3157,9 @@ static bool decimal_deltas(
 
   size_t done = 0;
   while (done < count) {
-    size_t end = count - done < DELTA_GROUP ? count : done + DELTA_GROUP;
+    /* The first group of differences needs one more value. */
+    size_t end = done == 0 ? DELTA_GROUP + 1 : done + DELTA_GROUP;
+    end = end < count ? end : count;
     size_t i = done;
     double x = 0;
     for (; i < end; i++) {
@@ -3240,7 +3244,7 @@ size_t rws_encode_delta(
       int64_t previous = 0;
       bool any = false;
       for (size_t i = 0; i < count; i++) {
-        if (!pass && i % DELTA_GROUP == 0 && i != 0 &&
+        if (!pass && i % DELTA_GROUP == 1 && i != 1 &&
             !group_fits(stats, count, (uint64_t) (high - low) + missing, budget))
           return skip_trial(stats, RWS_STAT_delta_codes_skipped);
 
