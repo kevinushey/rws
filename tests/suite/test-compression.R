@@ -2458,13 +2458,14 @@ test_that("a trial matches blocks of text to one another only where the writer d
   set.seed(827)
   pool <- replicate(1000L, paste(sample(c(letters, 0:9), 90L, TRUE), collapse = ""))
   x <- rep(paste0(sprintf("%06d-", 1:16384), rep_len(pool, 16384L)), each = 4L)
-  size <- function(value) {
+  size <- function(value, mode) {
     Sys.setenv(RWS_LARGE_DICTIONARIES = value)
-    bytes <- rws_serialize(x, "balanced")
+    bytes <- rws_serialize(x, mode)
     expect_identical(rws_unserialize(bytes), x)
     length(bytes)
   }
-  expect_lt(size("1"), 0.8 * size("0"))
+  expect_lt(size("1", "balanced"), 0.8 * size("0", "balanced"))
+  expect_lt(size("1", "compact"), 0.8 * size("0", "compact"))
 })
 
 test_that("a dictionary of new labels may take a little more in its trial", {

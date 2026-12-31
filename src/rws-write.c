@@ -1533,10 +1533,10 @@ static bool chunk_saves(
       references[id] = next++;
   }
 
-  /* Balanced mode matches no text at this level, so there the first trial
-     has only the rows themselves. */
+  /* Where the writer matches no block of text to the text before it, the
+     first trial does not either. */
   rws_prefix window = { room + held, 0, 0 };
-  bool matched = w->policy.text_zstd || before != NULL;
+  bool matched = w->policy.try_prefix || before != NULL;
   if (matched)
     keep_references(w, before, references, indices, start, known, &window);
   text_trial plain = { w, w->workspace.work, 0, known, matched ? &window : NULL };

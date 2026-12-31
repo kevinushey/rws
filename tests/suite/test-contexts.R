@@ -766,7 +766,10 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
   expect_true(has_feature(bytes, "chunks"))
   expect_identical(rws_unserialize(bytes), mixed)
 
+  # Each of them would be coded if there were no chunks to compare with.
   scope_envvars(RWS_LARGE_DICTIONARIES = "0")
+  for (value in list(long, twice, mixed))
+    expect_true(has_large_contexts(rws_serialize(value, "compact")))
   bytes <- with_and_without_contexts(x)
   expect_true(has_large_contexts(bytes$with))
   expect_lt(length(bytes$with), 0.7 * length(bytes$without))
