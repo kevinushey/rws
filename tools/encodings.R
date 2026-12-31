@@ -259,13 +259,6 @@ set.seed(458)
 grid <- array(round(rnorm(73 * 144 * 20, 280, 15), 2), c(73, 144, 20))
 inputs$recycled <- list(grid = grid, anomaly = sweep(grid, c(1, 2), apply(grid, c(1, 2), mean)))
 
-set.seed(16)
-plane <- sample.int(5000L, n, replace = TRUE)
-inputs$planes <- data.frame(
-  plane = plane,
-  model = sample.int(50L, 5000L, replace = TRUE)[plane]
-)
-
 set.seed(206)
 inputs$records <- lapply(seq_len(20000), function(i) list(
   id = i,
@@ -474,11 +467,6 @@ inputs$wide_thirds <- sample.int(1000000L, n, replace = TRUE) / 3
 set.seed(6)
 inputs$six_digits <- signif(rlnorm(n, 0, 4), 6)
 
-set.seed(494)
-id <- sample.int(4000L, n, replace = TRUE)
-inputs$aircraft <- data.frame(id = id, value = runif(4000L)[id])
-inputs$aircraft_list <- as.list(inputs$aircraft)
-
 # The hour with a few especially common minute marks, and four actual
 # series of closing prices with small steps.
 set.seed(531)
@@ -590,23 +578,6 @@ cases <- list(
   case("derived columns: sums", "compact", "sums", "RWS_DERIVED"),
   case("derived columns: quotients", "compact", "quotients", "RWS_DERIVED"),
   case("derived columns: recycled tables", "compact", "recycled", "RWS_DERIVED"),
-  case("group lookup", "compact", "aircraft", "RWS_GROUP_LOOKUP"),
-  case("group lookup", "compact", "aircraft_list", "RWS_GROUP_LOOKUP"),
-  case(
-    "group lookup",
-    "compact",
-    "aircraft_list",
-    "RWS_GROUP_LOOKUP",
-    extra = c(RWS_CONTEXTS = "0")
-  ),
-  case("group lookup", "compact", "planes", "RWS_GROUP_LOOKUP"),
-  case(
-    "group lookup",
-    "compact",
-    "planes",
-    "RWS_GROUP_LOOKUP",
-    extra = c(RWS_CONTEXTS = "0")
-  ),
   case("records", "balanced", "records", "RWS_RECORDS"),
   case("adjacent columns", "compact", "adjacent", "RWS_ADJACENT"),
   case("level 6 text", "compact", "code", "RWS_TEXT_ZSTD"),

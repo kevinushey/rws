@@ -303,13 +303,6 @@ void rws_remember_indices(
     key->rows = rows;
 }
 
-/* The key that the next one remembered pushes out. */
-rws_keys* rws_oldest_key(rws_key_history* history)
-{
-  unsigned slots = history->sampled ? SAMPLE_KEYS : RWS_KEY_COLUMNS;
-  return &history->keys[slots - 1];
-}
-
 void rws_forget_keys(rws_key_history* history)
 {
   for (unsigned i = 0; i < RWS_KEY_COLUMNS; i++) {
@@ -807,60 +800,6 @@ static size_t encode_lookup(
   lookup(keys, data, n / width, width, (uint32_t*) w->workspace.wholes, codes, false);
   rws_shuffle(codes, (uint8_t*) w->workspace.wholes, n, width);
   return compress_prediction(w, &p, n, best, dest, codes);
-}
-
-typedef char rws_groups_fit[(1u << 16) * sizeof(uint32_t) <= RWS_BLOCK_SIZE ? 1 : -1];
-
-/* A key with thousands of groups may have few repeats in the sample
-   even when it determines every value. Require agreement on the repeats,
-   then try ordinary lookup. The XOR residual covers all unsampled misses
-   and collisions. Reuse the packing scratch for the 16-bit key indices. */
-size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
-{
-  size_t count = n / width;
-  size_t start = w->prediction.start;
-  if (count < 4096)
-    return 0;
-
-  unsigned best = 15; /* need at least 16 repeated keys */
-  uint8_t chosen = 0;
-  uint32_t* last = NULL;
-  for (unsigned j = 0; j < RWS_KEY_COLUMNS; j++) {
-    const rws_keys* key = &w->histories.lookup.keys[j];
-    if (!keeps(key, w->prediction.group_rows, start + count))
-      continue;
-    if (!last) {
-      last = w->workspace.codes;
-      memset(last, 0, (1u << 16) * sizeof(*last));
-    }
-    /* Disjoint ranges of row numbers avoid clearing the table again. */
-    uint32_t base = j * (uint32_t) count;
-    unsigned repeats = 0;
-    for (size_t k = 0; k < 1024; k++) {
-      size_t i = k * count / 1024;
-      uint16_t group = sample_key(key, start + i);
-      uint32_t prev = last[group];
-      if (prev > base) {
-        if (word(data, prev - base - 1, width) != word(data, i, width)) {
-          repeats = 0;
-          break;
-        }
-        /* Runs already compress well. Count a repeat only on a change. */
-        repeats += group != sample_key(key, start + i - 1);
-      }
-      last[group] = base + (uint32_t) i + 1;
-    }
-    if (repeats > best) {
-      chosen = (uint8_t) (j + 1);
-      best = repeats;
-    }
-  }
-  /* The regular lookup search may already have tried this key. */
-  if (!chosen || (w->prediction.lookup[0] == chosen && !w->prediction.lookup[1]))
-    return 0;
-  uint8_t indices[3] = { chosen, 0, 0 };
-  size_t size = encode_lookup(w, data, n, width, n, indices, dest);
-  return size < n ? size : 0;
 }
 
 typedef struct {

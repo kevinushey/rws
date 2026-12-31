@@ -343,12 +343,6 @@ A 1 in the middle line says to change that bit. A 0 says to leave
 it alone. A perfect prediction gives a row of zeros. The reader can
 still restore the answer exactly when every bit of the guess is wrong.
 
-**Group lookup** (`RWS_GROUP_LOOKUP`) makes an extra search for
-reliable keys. With thousands of aircraft, a sample of flights may
-include very few repeat registrations. If the repeats agree on the
-model, that can be enough to try the lookup on the whole block.
-The rows stay in their original order.
-
 ### Recognize a calculation
 
 **Linear prediction** (`RWS_LINEAR`) uses

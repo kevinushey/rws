@@ -2467,7 +2467,6 @@ static bool same_backoff(const rws_backoff* a, const rws_backoff* b)
 static bool same_prediction(const rws_prediction* a, const rws_prediction* b)
 {
   return a->key_rows == b->key_rows &&
-         a->group_rows == b->group_rows &&
          a->column_rows == b->column_rows &&
          a->derived_rows == b->derived_rows &&
          same_backoff(&a->predict_backoff, &b->predict_backoff) &&
@@ -2778,24 +2777,11 @@ static size_t process_block(
   if (w->policy.mode == RWS_COMPACT && width == 8 && best_size(&search) > first - first / 8)
     try_alignment(&search, plan);
 
-  /* Screen the context sample before sparse blocks, runs and group
-     lookup. The final comparison includes all of these trials. */
+  /* Screen the context sample before sparse blocks and runs. The
+     final comparison includes both. */
   size_t before_sample = best_size(&search);
   if (numeric)
     try_sparse_filters(&search, runs);
-
-  /* A first prediction can activate the reader's key history for the
-     whole file. Require a 4 KiB gain over the other whole-block trials. */
-  const size_t group_gain = 4096;
-  size_t before_group = best_size(&search);
-  if (w->prediction.group_rows && rws_is_element_width(width) && search.best.size > group_gain) {
-    uint8_t* dest = candidate_buffer(&search);
-    size_t size = rws_encode_group_lookup(w, data, n, width, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
-    rws_encoding group = { dest, size, RWS_CODEC_STORED, filter };
-    if (size && block_size(n, &group, NULL) + group_gain <= before_group)
-      consider_filter(&search, dest, size, filter, NULL);
-  }
 
   /* Recycled tables come last. What they are tried against is then what
      the block takes without them, the trials above choose and remember
@@ -2863,11 +2849,8 @@ static size_t process_block(
     /* Count the savings only if they survived subdivision and
        recycled tables. */
     rws_sample_savings* savings = w->prediction.sample_savings;
-    if (savings && best_size(&search) == ordinary) {
+    if (savings && best_size(&search) == ordinary)
       savings->bytes += before_sample - ordinary;
-      if (ordinary < before_group)
-        savings->group_lookup = true;
-    }
     if (recording)
       record_block(&search);
     return best_size(&search);

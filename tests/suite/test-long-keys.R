@@ -39,10 +39,14 @@ zeros <- function(n, real = FALSE) {
   )
 }
 
-# Sixteen integers looked up by the key in slot 'id' from its row 'start'.
-looked_up <- function(id, start) {
+# A block of sixteen integers looked up by the key in slot 'id' from its row 'start'.
+lookup_block <- function(id, start) {
   payload <- c(as.raw(c(3, id, 0, 0)), writeBin(as.integer(start), raw()), raw(8), zstd_frame(raw(64)))
-  c(stored_block(as.raw(c(0x8c, 16))), as.raw(c(64, 0xc0, length(payload))), payload)
+  c(as.raw(c(64, 0xc0, length(payload))), payload)
+}
+
+looked_up <- function(id, start) {
+  c(stored_block(as.raw(c(0x8c, 16))), lookup_block(id, start))
 }
 
 # Sixteen integers that are once the key in slot 'id' from its row 'start'.
@@ -112,23 +116,19 @@ test_that("blocks past the first 524,288 rows are predicted from keys", {
   blocks <- keyed_blocks(written(list(labels, values), "balanced"), "predict", 3L)
   expect_identical(blocks$start, every(32768L))
   expect_identical(unique(blocks$key), 1L)
+})
 
-  # They are looked up themselves by the groups of a key with thousands.
-  Sys.setenv(RWS_GROUP_LOOKUP = 1)
-  group <- sample.int(3000L, n, TRUE)
-  labels <- sprintf("type%04d", group)
-  bytes <- written(list(group, labels), "compact")
-  blocks <- keyed_blocks(bytes, "predict", 3L)
-  expect_identical(blocks$start, every(65536L))
-  expect_identical(blocks$key, c(1L, rep(2L, length(blocks$key) - 1L)))
-
-  # From their second block on they have a slot, and are no key before
-  # the last of them is read, though the slot has their length by then.
-  all <- written_blocks(bytes)
-  at <- all$payload[all$filter == "predict"]
-  second <- at[as.integer(bytes[at]) == 3L][2L]
-  bytes[second + 1L] <- as.raw(1)
-  expect_error(rws_unserialize(redigest(bytes)), "unavailable prediction key")
+test_that("dictionary indices in old files can look up a key past row 524,288", {
+  # Eight full blocks of index zero, then a lookup for the last sixteen.
+  # The unfinished dictionary occupies slot one but is not yet a key.
+  n <- 524288L + 16L
+  file <- function(slot) {
+    labels <- stored_block(c(as.raw(0x9d), varints(n), as.raw(c(1, 0x0a, 0x61))))
+    indices <- rep(c(varints(262144L), as.raw(c(48, 0, 0))), 8L)
+    long_key_file(c("predict", "dictionaries"), zeros(n), c(labels, indices, lookup_block(slot, 524288L)))
+  }
+  expect_identical(rws_unserialize(file(2L)), list(integer(n), rep("a", n)))
+  expect_error(rws_unserialize(file(1L)), "unavailable prediction key")
 })
 
 test_that("a prediction key keeps its rows past 524,288 while those of the keys up to it fit in 64 MiB", {

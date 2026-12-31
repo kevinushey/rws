@@ -444,7 +444,6 @@ void rws_predict_literal(rws_writer* w, size_t rows)
 {
   rws_prediction* p = &w->prediction;
   p->key_rows = w->histories.predict ? rows : 0;
-  p->group_rows = w->policy.try_group_lookup ? rows : 0;
   p->column_rows = w->histories.transform ? rows : 0;
   p->derived_rows = w->histories.derive ? rows : 0;
 }
@@ -2146,8 +2145,6 @@ static bool write_dictionary(
     uint32_t* ids = (uint32_t*) w->buffer;
     if (w->histories.transform)
       w->prediction.column_rows = (size_t) n;
-    if (w->policy.try_group_lookup)
-      w->prediction.group_rows = (size_t) n;
     for (R_xlen_t i = 0; i < n; ) {
       size_t count = (size_t) (n - i);
       if (count > RWS_INDEX_PIECE)
@@ -2156,7 +2153,7 @@ static bool write_dictionary(
         ids[j] = table->ids[rws_table_find(table, strings[i + j])];
       /* Publish each piece after emitting it, as on read. The first
          piece shifts the slots, so choose a key again for each block. */
-      if (w->prediction.column_rows || w->prediction.group_rows)
+      if (w->prediction.column_rows)
         w->prediction.start = (size_t) i;
       w->size = count * sizeof(uint32_t);
       rws_writer_flush(w, sizeof(uint32_t));

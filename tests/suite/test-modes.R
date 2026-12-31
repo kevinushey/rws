@@ -435,7 +435,6 @@ test_that("compact enables every size optimization by default", {
   counts[1:2] <- c(1L, 511L)
   counts[c(101, 30001, 60001)] <- c(NA_integer_, -2000000000L, 2000000000L)
   key <- sample.int(4096L, 32768L, TRUE)
-  group <- sample.int(3000L, 65536L, TRUE)
   i <- sample.int(1440L, 32768L, TRUE) - 1L
   j <- sample.int(1440L, 32768L, TRUE) - 1L
   clock <- function(m) m %/% 60L * 100L + m %% 60L
@@ -471,7 +470,6 @@ test_that("compact enables every size optimization by default", {
     RWS_CHANGES = list(noise, replace(noise, noise > 0.99, NA_real_)),
     RWS_LOG = list(noise + 1, diff(log(noise + 1))),
     RWS_RADIX = list(clock(i), clock(j), as.double(i - j)),
-    RWS_GROUP_LOOKUP = list(group, noise[1:3000][group]),
     RWS_ROW_MAPS = list(frame, frame[-1L, ]),
     RWS_STRING_ROW_MAPS = list(named, named[-1L, ]),
     RWS_HEX = hex_keys(5000L),
@@ -515,8 +513,6 @@ test_that("compact enables every size optimization by default", {
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
   # and these strings are written as the numbers in them
   digits <- c("RWS_LARGE_DICTIONARIES", "RWS_STRING_DELTAS", "RWS_STRING_PLANES")
-  # and contexts take these values from their groups in fewer bytes
-  grouped <- "RWS_GROUP_LOOKUP"
   for (option in names(cases)) {
     if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
       next
@@ -524,13 +520,11 @@ test_that("compact enables every size optimization by default", {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
     if (option %in% digits)
       Sys.setenv(RWS_DIGITS = 0)
-    if (option %in% grouped)
-      Sys.setenv(RWS_CONTEXTS = 0)
     x <- cases[[option]]
     bytes <- rws_serialize(x, "compact")
     set_compression_switches("0", option)
     without <- rws_serialize(x, "compact")
-    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS", "RWS_CONTEXTS"))
+    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS"))
     expect_lt(length(bytes), length(without))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   }

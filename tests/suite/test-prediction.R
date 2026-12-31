@@ -409,6 +409,26 @@ test_that("leading constants leave key selection to the first varying block", {
   expect_identical(utils::tail(blocks$bits, 2)[1], 0)
 })
 
+test_that("compact uses contexts for keys with few sampled repeats", {
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
+  set.seed(765)
+  key <- sample.int(4000L, 65536L, TRUE)
+  for (value in list(runif(4000L)[key], sprintf("type%04d", key))) {
+    x <- list(key, value)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(has_feature(bytes, "contexts"))
+    expect_identical(rws_unserialize(bytes), x)
+
+    # Too few keys repeat in the sample for a block lookup.
+    Sys.setenv(RWS_CONTEXTS = 0)
+    blocks <- rws_serialize(x, "compact")
+    expect_false(has_feature(blocks, "predict"))
+    expect_lt(length(bytes), length(blocks))
+    expect_identical(rws_unserialize(blocks), x)
+    Sys.unsetenv("RWS_CONTEXTS")
+  }
+})
+
 test_that("lookup samples the oldest dictionary key at the first varying block", {
   scope_compression_test(on = "RWS_PREDICT")
   set.seed(536)

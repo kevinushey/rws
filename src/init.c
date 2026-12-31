@@ -920,7 +920,6 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "glm_fitted", stats.values[RWS_STAT_glm_fitted] },
     { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
     { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
-    { "single_key_trials", (double) stats.single_key_trials },
     { "transform_rows", (double) stats.transform_rows },
     { "transform_trials", (double) stats.transform_trials },
     { "scale_trials", (double) stats.scale_trials },

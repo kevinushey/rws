@@ -380,7 +380,6 @@ typedef struct rws_diagnostics {
   size_t decimal_conversions;
   size_t context_allowance;
   size_t context_samples; /* on which contexts were chosen */
-  size_t single_key_trials;
   size_t transform_rows; /* in the samples that steps and differences are screened on */
   size_t transform_trials;
   size_t scale_trials;
@@ -504,7 +503,6 @@ typedef struct rws_key_history {
 } rws_key_history;
 
 void rws_forget_keys(rws_key_history* history);
-rws_keys* rws_oldest_key(rws_key_history* history);
 
 typedef struct rws_columns rws_columns;
 size_t* rws_oldest_column_rows(rws_columns* columns);
@@ -948,7 +946,6 @@ typedef struct rws_compression_policy {
   bool try_fit;
   bool try_glm;
   bool try_masks;
-  bool try_group_lookup;
   bool try_linear;
   bool try_radix;
   bool try_derived;
@@ -1048,11 +1045,9 @@ typedef struct rws_array {
   const double* scale;  /* and divided each by */
 } rws_array;
 
-/* Only a group lookup win suggests trying a context key on its own.
-   Other block trials can also raise the sample's budget. */
+/* Savings on the blocks measured against a column's context coding. */
 typedef struct rws_sample_savings {
   size_t bytes;
-  bool group_lookup;
   /* What float32 lattices took off the blocks that would have been
      written without them: see margin_over() in rws-contexts.c. */
   size_t lattice;
@@ -1069,7 +1064,6 @@ typedef struct rws_backoff {
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
   size_t key_rows;
-  size_t group_rows;
   rws_sample_savings* sample_savings;
   size_t column_rows;
   size_t derived_rows;
@@ -2704,7 +2698,6 @@ size_t rws_encode_ordered(
   size_t budget,
   uint8_t* dest
 );
-size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_prediction(
   rws_writer* w,
   rws_diagnostics* stats,
