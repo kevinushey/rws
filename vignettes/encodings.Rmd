@@ -264,9 +264,11 @@ blocks the context trial already measured uses that cost instead.
 
 Column contexts can find the pattern in aircraft models too, so the
 script also turns contexts off to measure group lookup separately.
-With the compact defaults, group lookup saves nothing on a table of
-aircraft IDs and one random value per aircraft, nor on a plain list of
-the same columns: contexts code the values in both.
+It compares a table of aircraft IDs and one random value per aircraft
+with the same columns in a plain list. At the commit measured here, only
+the table could use column contexts, and group lookup still saved space
+on the list with the compact defaults. Contexts now code the values of
+the list too, and leave group lookup nothing to save there.
 
 ## Notes on each encoding
 
