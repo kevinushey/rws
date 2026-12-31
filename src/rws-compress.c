@@ -2053,14 +2053,6 @@ static void try_local_filters(block_search* search)
   }
 
   /* Keep the normal winner intact while testing a block-local alternative. */
-  if (w->policy.try_palette) {
-    uint8_t* dest = candidate_buffer(search);
-    size_t budget = best_size(search);
-    size_t size = rws_encode_palette(space, stats, data, n, width, budget, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
-    consider_filter(search, dest, size, filter, trial);
-  }
-
   if (w->policy.try_delta) {
     uint8_t* dest = candidate_buffer(search);
     /* Preserve the balanced sample's savings target on the payload alone. */
@@ -2226,6 +2218,23 @@ static void try_prediction_filters(block_search* search)
       savings->lattice += without - after;
     }
   }
+}
+
+/* A palette takes little to make and is given up at the first value too many
+   for it to be smaller than the winner so far. So it comes after the trials
+   whose winners leave it the least room: see tools/palette.md. */
+static void try_palette(block_search* search)
+{
+  rws_writer* w = search->writer;
+  if (!w->policy.try_palette)
+    return;
+
+  unsigned width = search->width;
+  uint8_t* dest = candidate_buffer(search);
+  size_t budget = best_size(search);
+  size_t size = rws_encode_palette(&w->workspace, search->stats, search->data, search->n, width, budget, dest);
+  unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
+  consider_filter(search, dest, size, filter, search->trial);
 }
 
 static void try_sparse_filters(block_search* search, bool runs)
@@ -2726,6 +2735,7 @@ static size_t process_block(
   if (numeric) {
     try_local_filters(&search);
     try_prediction_filters(&search);
+    try_palette(&search);
   }
 
   /* Screen the context sample before sparse blocks, runs and group

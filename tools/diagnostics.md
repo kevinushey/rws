@@ -72,7 +72,7 @@ rules out a full scan. `delta_codes_skipped` counts blocks where the full
 range rules out generating the codes.
 
 With `RWS_PALETTE=1`, `palette_skipped` counts blocks too small to fit
-even one bit per index. With `RWS_PATCHES=1`, `patch_width_skipped`
+two values and one bit per index. With `RWS_PATCHES=1`, `patch_width_skipped`
 counts widths ruled out by the cost of the codes and one exception.
 
 Balanced and compact modes also compare [string planes](string-planes.md)

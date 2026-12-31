@@ -1766,7 +1766,7 @@ void rws_unpack(
 /* A 16-bit count, distinct original patterns in first-use order, then
    fixed-width indices. The count determines the width.
    Pass a constant width so the unaligned copies and comparisons become
-   single loads and stores. The limit is a power of two. */
+   single loads and stores. */
 static inline uint16_t index_patterns(
   rws_block_workspace* w,
   const uint8_t* data,
@@ -1776,11 +1776,12 @@ static inline uint16_t index_patterns(
   unsigned limit
 )
 {
-  /* The packing scratch is idle. Store ids plus one in a half-full table. */
-  unsigned mask = 2 * limit - 1;
+  /* The packing scratch is idle. Store ids plus one in a table that is at
+     most half full. */
+  unsigned mask = (2u << bits_for(limit - 1)) - 1;
   unsigned shift = 64 - bits_for(mask);
   int64_t* slots = w->wholes;
-  memset(slots, 0, 2 * limit * sizeof(*slots));
+  memset(slots, 0, ((size_t) mask + 1) * sizeof(*slots));
   uint16_t count = 0;
   for (size_t i = 0; i < rows; i++) {
     const uint8_t* value = data + i * width;
@@ -1809,31 +1810,48 @@ static size_t skip_trial(rws_diagnostics* stats, unsigned reason)
   return 0;
 }
 
+static size_t palette_size(size_t rows, unsigned width, unsigned count)
+{
+  return sizeof(uint16_t) + (size_t) count * width + rws_packed_size(rows, bits_for(count - 1));
+}
+
+/* The most entries that a palette of less than 'room' bytes can have. Up to
+   there every count fits, so a block is given up at the first value past
+   it and not after its last row. */
+static unsigned palette_limit(size_t rows, unsigned width, size_t room)
+{
+  unsigned limit = 0;
+  for (unsigned bits = 1; (1u << bits) <= RWS_PALETTE_LIMIT; bits++) {
+    size_t indices = sizeof(uint16_t) + rws_packed_size(rows, bits);
+    if (indices >= room)
+      break;
+
+    size_t entries = (room - 1 - indices) / width;
+    if (entries > 1u << bits)
+      entries = 1u << bits;
+    if (entries > limit)
+      limit = (unsigned) entries;
+  }
+  return limit;
+}
+
 size_t rws_encode_palette(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, size_t budget, uint8_t* dest)
 {
-  /* Even without the entries, the indices must fit. Keep the hash
-     table a power of two, as index_patterns() requires. */
   size_t rows = n / width;
-  unsigned bits_max = (unsigned) (8 * budget / rows);
-  if (bits_max == 0)
+  unsigned limit = palette_limit(rows, width, budget < n ? budget : n);
+  if (limit < 2)
     return skip_trial(stats, RWS_STAT_palette_skipped);
-  unsigned limit = RWS_PALETTE_LIMIT;
-  if (bits_max < bits_for(limit - 1))
-    limit = 1u << bits_max;
 
   uint8_t* entries = dest + sizeof(uint16_t);
-  uint16_t count = width == 4 ? index_patterns(w, data, n / 4, 4, entries, limit)
-                              : index_patterns(w, data, n / 8, 8, entries, limit);
+  uint16_t count = width == 4 ? index_patterns(w, data, rows, 4, entries, limit)
+                              : index_patterns(w, data, rows, 8, entries, limit);
   if (count < 2)
     return 0;
-  unsigned bits = bits_for(count - 1);
-  size_t size = sizeof(count) + count * width + rws_packed_size(rows, bits);
-  if (size >= n || size >= budget)
-    return 0;
+
   memcpy(dest, &count, sizeof(count));
-  pack_codes(w->codes, rows, bits, entries + count * width);
-  return size;
+  pack_codes(w->codes, rows, bits_for(count - 1), entries + count * width);
+  return palette_size(rows, width, count);
 }
 
 static inline void expand_palette(

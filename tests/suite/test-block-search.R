@@ -172,6 +172,54 @@ test_that("a palette replaces packing only when the complete block is smaller", 
   check(1048576L, 3080, "palette")
 })
 
+test_that("a palette is written for any number of values that leaves the block smaller", {
+  scope_compression_test()
+  set.seed(829)
+
+  written <- function(x, palette) {
+    Sys.setenv(RWS_PALETTE = palette)
+    bytes <- rws_serialize(x)
+    expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
+    blocks <- written_blocks(bytes)
+    blocks[blocks$size == length(x) * if (is.double(x)) 8 else 4, ]
+  }
+  varint_size <- function(x) 1 + (x >= 2^7) + (x >= 2^14)
+
+  # returns whether the palette won
+  check <- function(values, rows) {
+    count <- length(values)
+    x <- sample(c(values, sample(values, rows - count, TRUE)))
+    width <- if (is.double(x)) 8 else 4
+    ordinary <- written(x, 0)
+    found <- written(x, 1)
+
+    # a count of two bytes, the values and the indices, after a header with
+    # the size of the block, the method and the size of the palette
+    size <- 2 + width * count + ceiling(rows * ceiling(log2(count)) / 8)
+    size <- varint_size(width * rows) + 1 + varint_size(size) + size
+    fits <- count <= 2048 && size < ordinary$written
+    if (fits) {
+      expect_identical(found$filter, "palette")
+      expect_identical(found$written, size)
+    } else {
+      expect_identical(found, ordinary)
+    }
+    fits
+  }
+
+  # around the powers of two, where an index takes a bit more
+  for (count in c(2L, 3L, 255:257, 511:513, 1023:1025, 2047:2049)) {
+    check(runif(count), 8192L)
+    check(sample.int(2^30, count), 8192L)
+  }
+
+  # around the count from where on the palette is the larger
+  won <- vapply(395:445, function(count) check(runif(count), 2048L), TRUE)
+  expect_true(any(won) && !all(won))
+  won <- vapply(1205:1225, function(count) check(sample.int(2^30, count), 2048L), TRUE)
+  expect_true(any(won) && !all(won))
+})
+
 test_that("a palette of doubles that a fixed hash puts in one slot takes as long as another", {
   scope_envvars(compression_switches)
   set.seed(555)
