@@ -3411,6 +3411,14 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
    multiplies. The next code introduces an exceptional bit pattern. */
 #define SCALES_HEADER 7
 
+/* The writer goes through a block in passes, each over every 37th value: a
+   prime that data are seldom arranged by, as they are by the 31 days of a
+   month. After any of them, a block with RWS_PATCH_LIMIT exceptions in random
+   places has shown its share of those, with a standard deviation of at most
+   16. The slack is three times that. */
+#define SCALE_PASSES 37
+#define SCALE_SLACK 48
+
 static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
@@ -3491,30 +3499,45 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
       return 0;
   }
 
-  /* Reserve up to four bytes per packed offset before the scales. */
+  /* Reserve up to four bytes per packed offset before the scales. The
+     passes make what was seen so far a sample of the whole block, which
+     gives one with too many exceptions away after a few hundred values. */
   uint8_t* scales = (uint8_t*) w->wholes + 4 * count;
   uint16_t exceptions = 0;
   int32_t min = INT32_MAX, max = INT32_MIN;
-  for (size_t i = 0; i < count; i++) {
-    int32_t digits;
-    const uint8_t* from = data + 8 * i;
-    if (decimal_digits(&w->decimals, from, &digits, &scales[i])) {
-      min = digits < min ? digits : min;
-      max = digits > max ? digits : max;
-      w->codes[i] = (uint32_t) digits;
-    } else {
-      if (exceptions == RWS_PATCH_LIMIT)
-        return 0;
-      memcpy(dest + SCALES_HEADER + 8 * exceptions++, from, 8);
-      scales[i] = RWS_SCALE_EXCEPTION;
+  for (size_t pass = 0; pass < SCALE_PASSES; pass++) {
+    size_t allowed = (pass + 1) * RWS_PATCH_LIMIT / SCALE_PASSES + SCALE_SLACK;
+    if (allowed > RWS_PATCH_LIMIT)
+      allowed = RWS_PATCH_LIMIT;
+
+    for (size_t i = pass; i < count; i += SCALE_PASSES) {
+      int32_t digits;
+      if (decimal_digits(&w->decimals, data + 8 * i, &digits, &scales[i])) {
+        min = digits < min ? digits : min;
+        max = digits > max ? digits : max;
+        w->codes[i] = (uint32_t) digits;
+      } else {
+        if (exceptions == allowed)
+          return 0;
+        exceptions++;
+        scales[i] = RWS_SCALE_EXCEPTION;
+      }
     }
   }
 
   size_t header = SCALES_HEADER + 8 * exceptions;
   if (min > max || header >= n)
     return 0;
-  for (size_t i = 0; i < count; i++)
-    w->codes[i] = scales[i] == RWS_SCALE_EXCEPTION ? 0 : w->codes[i] - (uint32_t) min;
+  uint8_t* exception = dest + SCALES_HEADER;
+  for (size_t i = 0; i < count; i++) {
+    if (scales[i] == RWS_SCALE_EXCEPTION) {
+      memcpy(exception, data + 8 * i, 8);
+      exception += 8;
+      w->codes[i] = 0;
+    } else {
+      w->codes[i] -= (uint32_t) min;
+    }
+  }
   unsigned bits = bits_for((uint64_t) ((int64_t) max - min));
   size_t packed = rws_packed_size(count, bits);
   pack_codes(w->codes, count, bits, scales - packed);

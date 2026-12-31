@@ -14,6 +14,16 @@ powers multiply, and negative powers divide by exact binary64 integers.
 A sample can miss a useful plan. Up to 1,024 exceptions keep their
 original bytes, including any signed zeros and NaN payloads.
 
+Blocks that pass the sample and lose mostly have too many exceptions: in
+the split values of a random forest about one in eight, where three
+misses in 32 still pass. The writer therefore goes through a block in 37
+passes over every 37th value, and gives up as soon as it has met 48 more
+exceptions than a block at the limit would have shown by then. Those
+blocks take a few hundred conversions and not some 8,000. A block that
+wins converts each value once, as it would in order, and its bytes are the
+same. A trial that would have fit can still end early if its exceptions
+repeat every 37 values, or by chance if they come close to the limit.
+
 The writer packs the differences from the minimum digit value and
 compresses these separately from the scale bytes. A trial wins only if
 the whole block, including its header and exceptions, is smaller. These
