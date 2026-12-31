@@ -718,18 +718,19 @@ cycles, the two builds in turns:
 
 | Workspace | Saved KiB | Save ms | Load ms |
 | --- | ---: | ---: | ---: |
-| `census_income` | 5,142 → 9,609 | 832 → 146 | 4 → 3 |
-| `flight_models` | 6,116 → 6,116 | 274 → 274 | 35 → 32 |
-| `flights` | 11,818 → 11,818 | 49 → 60 | 25 → 24 |
-| `baseball` | 2,522 → 2,522 | 25 → 27 | 0 → -1 |
-| `electricity` | 843 → 843 | 13 → 14 | 1 → 1 |
+| `census_income` | 5,142 → 9,622 | 827 → 168 | 4 → 4 |
+| `flight_models` | 6,116 → 6,116 | 292 → 285 | 38 → 34 |
+| `flights` | 11,818 → 11,818 | 60 → 65 | 28 → 18 |
+| `baseball` | 2,522 → 2,522 | 26 → 26 | 1 → 3 |
+| `electricity` | 843 → 843 | 13 → 14 | 2 → 2 |
 
-That is 48.7 ms for each MiB saved before and 19.2 after. These were
-measured with half of the 12,000 steps for each byte, which gives
-`census_income` a third more steps and changes nothing else in them. The
-`glm()` fit of `census_income` has a level that 5 rows have. None of them
-was sampled, so on x86-64 the 26 columns after that level's were lost,
-and the search spent all that it was given on them.
+That is 50.0 ms for each MiB saved before and 20.5 after. The `glm()`
+fit of `census_income` has a level that 5 rows have. None of them was
+sampled, so on x86-64 the 26 columns after that level's were lost, and
+the search spent all that it was given on them. On macOS arm64, where
+few columns were lost, that workspace takes 0.4% more in balanced mode
+and 0.5% more in compact, and saves in 236 ms instead of 267 and 301
+instead of 351.
 
 What it costs: a `glm()` fit of 8,000 rows to a factor of 100 levels,
 which a dictionary holds in a little less, saves in 0.15 s instead of
