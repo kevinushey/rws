@@ -133,17 +133,19 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
     if (mode == "balanced")
       expect_true(has_feature(wide_bytes, "matrix_column"))
 
-    # The row dictionary measures the tall matrix in both modes, the wide
-    # layout the wide one in compact mode. Each loses, and leaves the size
-    # of the blocks for the one-column trial to compare. Blocks that cannot
-    # pack decimals take more bits, and the trial may run.
-    if (packs_decimals()) {
+    # Nor does the row dictionary measure the tall matrix there, whose
+    # rows do not repeat. In compact mode it does, and the wide layout the
+    # wide matrix. Each loses, and leaves the size of the blocks for the
+    # one-column trial to compare. Blocks that cannot pack decimals take
+    # more bits, and the trial may run.
+    if (mode == "balanced") {
+      expect_true(has_feature(rws_serialize(tall, mode), "matrix_column"))
+    } else if (packs_decimals()) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(tall, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
       expect_identical(rws_serialize(tall, mode), before)
-      if (mode == "compact")
-        expect_false(has_feature(wide_bytes, "matrix_column"))
+      expect_false(has_feature(wide_bytes, "matrix_column"))
     }
   }
 })
@@ -448,7 +450,7 @@ test_that("a vector of sorted, few, new or packed values keeps its blocks", {
   }
 })
 
-test_that("sorting can pay even when a final predictor makes every QR row distinct", {
+test_that("sorting can pay in compact mode even when a final predictor makes every QR row distinct", {
   # both modes would replay the matrix instead
   scope_envvars(compression_switches, RWS_QR = 0)
   set.seed(18)
@@ -462,13 +464,78 @@ test_that("sorting can pay even when a final predictor makes every QR row distin
   fit <- lm(y ~ delay + airline + extra, flights)
   m <- fit$qr$qr
   expect_identical(length(unique(m[, ncol(m)])), nrow(m))
-  for (mode in c("balanced", "compact")) {
-    Sys.unsetenv("RWS_MATRIX_ROWS")
-    bytes <- rws_serialize(m, mode)
-    Sys.setenv(RWS_MATRIX_ROWS = 0)
-    expect_lt(length(bytes), length(rws_serialize(m, mode)))
-    expect_true(identical(m, rws_unserialize(bytes), num.eq = FALSE, single.NA = FALSE))
+  bytes <- rws_serialize(m, "compact")
+  expect_true(has_feature(bytes, "matrix_rows"))
+  expect_true(identical(m, rws_unserialize(bytes), num.eq = FALSE, single.NA = FALSE))
+  # balanced mode has no row to find twice, and does not number them
+  expect_false(has_feature(rws_serialize(m, "balanced"), "matrix_rows"))
+  expect_identical(numbered_rows(m), 0)
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  expect_lt(length(bytes), length(rws_serialize(m, "compact")))
+})
+
+test_that("balanced mode numbers the rows of a matrix only if a sample of whole rows repeats", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  rows <- 40000L
+  # 'distinct' rows, each of them in the matrix as often as any other
+  tall <- function(distinct) {
+    values <- matrix(rnorm(distinct * 4L), ncol = 4L)
+    values[sample(rep_len(seq_len(distinct), rows)), ]
   }
+  half <- tall(rows / 2L)
+  expect_identical(numbered_rows(half), as.numeric(rows))
+  expect_true(has_feature(rws_serialize(half), "matrix_rows"))
+
+  # The first column repeats, and a row hardly ever does. Its values are
+  # tried as a single column instead.
+  few <- tall(0.95 * rows)
+  few[, 1L] <- rnorm(50L)[sample.int(50L, rows, TRUE)]
+  expect_identical(numbered_rows(few), as.numeric(length(few)))
+  expect_identical(rws_unserialize(rws_serialize(few)), few)
+})
+
+test_that("balanced mode numbers no column whose index would take more than the blocks do", {
+  scope_envvars(compression_switches)
+  set.seed(821)
+  n <- 100000L
+  values <- rnorm(5000L)
+  x <- values[sample.int(5000L, n, TRUE)]
+  expect_identical(numbered_rows(x), as.numeric(n))
+  expect_true(has_feature(rws_serialize(x), "matrix_column"))
+
+  # the same column again but for one value, next to the first
+  y <- replace(x, 77L, 1)
+  both <- list(x, y)
+  bytes <- rws_serialize(both)
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  expect_gt(length(rws_serialize(both)), length(bytes))
+  Sys.unsetenv("RWS_MATRIX_ROWS")
+  expect_identical(rws_unserialize(bytes), both)
+  expect_identical(numbered_rows(both), as.numeric(n))
+
+  # A column can start with a block like that and go on with others: the
+  # rest of it is then measured, and it is numbered after all.
+  z <- c(rep(values[1:40], length.out = 32768L), x)
+  z[sample.int(32768L, 12000L)] <- values[sample.int(5000L, 12000L, TRUE)]
+  z[1:32768] <- sort(z[1:32768])
+  bytes <- rws_serialize(z)
+  expect_identical(numbered_rows(z), as.numeric(length(z)))
+  expect_true(has_feature(bytes, "matrix_column"))
+  expect_identical(rws_unserialize(bytes), z)
+})
+
+test_that("balanced mode tries no column dictionary next to a replay under a bit a value", {
+  scope_envvars(compression_switches)
+  set.seed(822)
+  n <- 20000L
+  d <- data.frame(a = round(rnorm(n), 2), b = round(rnorm(n), 2), y = rnorm(n))
+  fit <- lm(y ~ a + b, d)
+  m <- fit$qr$qr
+  terms <- model.matrix(fit)
+  replayed <- list(terms, fit$qr)
+  expect_true(has_feature(rws_serialize(replayed), "qr"))
+  expect_identical(numbered_rows(replayed), numbered_rows(list(terms)))
 })
 
 test_that("balanced diagnostics count only the chosen matrix layout", {
@@ -609,7 +676,10 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
   Sys.setenv(RWS_MATRIX_ROWS = 1)
   expect_identical(rws_serialize(later), ordinary)
   expect_identical(written_bytes(later, TRUE), ordinary)
-  expect_identical(.Call(rws:::r_rws_diagnostics, later), totals)
+  tried <- .Call(rws:::r_rws_diagnostics, later)
+  expect_gt(tried[["numbered_rows"]], 0)
+  written <- names(totals) != "numbered_rows"
+  expect_identical(tried[written], totals[written])
   expect_gt(totals[["lookup"]], 0)
   expect_identical(rws_unserialize(ordinary), later)
 

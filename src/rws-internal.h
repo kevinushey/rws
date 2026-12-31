@@ -330,6 +330,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(column_key_rows) \
   X(lookup_rows_skipped) \
   X(sorted_rows) \
+  X(numbered_rows) \
+  X(literal_waited) \
   X(qr_steps) \
   X(qr_lookups) \
   X(fit_effects) \
@@ -576,10 +578,23 @@ void rws_trim_contexts(rws_contexts* contexts);
    and whether the trials still have the counts of a sample. */
 void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held, bool* counts);
 
+/* How one trial has gone on the blocks of a vector: see trial_due() in
+   rws-compress.c. */
+typedef struct rws_backoff {
+  unsigned lost; /* blocks in a row that the trial compressed and lost */
+  unsigned wait; /* blocks to pass over before the next is tried */
+} rws_backoff;
+
 typedef struct rws_column_dictionary {
   uint8_t* values;
   size_t count;
   unsigned width;
+  /* writer only: how the blocks of the columns that share it have gone,
+     and the last of those that were measured, which took at least
+     'literal' bytes for its 'rows' */
+  rws_backoff blocks;
+  size_t rows;
+  size_t literal;
 } rws_column_dictionary;
 
 /* Each cache retains its own slot numbering, precision and bounds.
@@ -1044,13 +1059,6 @@ typedef struct rws_sample_savings {
   size_t lattice;
 } rws_sample_savings;
 
-/* How one trial has gone on the blocks of a vector: see trial_due() in
-   rws-compress.c. */
-typedef struct rws_backoff {
-  unsigned lost; /* blocks in a row that the trial compressed and lost */
-  unsigned wait; /* blocks to pass over before the next is tried */
-} rws_backoff;
-
 /* Active only while encoding one payload. A dictionary can advance
    the histories between blocks. Each trial sees fixed key positions. */
 typedef struct rws_prediction {
@@ -1121,19 +1129,19 @@ typedef struct rws_measured {
   size_t limit;    /* for tests: how many bytes to keep, or 0 for as many as ever */
 } rws_measured;
 
-/* The blocks of the rows of a wide matrix as rws_plan_wide() last measured
-   them all, for rws_write_wide() to write rather than make again. A row is
-   gathered into a buffer that the next one takes, so its blocks are kept
-   whole: none of their bytes stay in the matrix. The blocks of the matrix's
-   literal are kept meanwhile, and only one of the two is written, so the
-   blocks kept can be those of the last rows alone: see
-   rws_doubt_wide_rows(). */
-typedef struct rws_wide_rows {
-  rws_measured row;      /* the blocks of the row being measured */
+/* The blocks of a layout that is made of several vectors, as they were last
+   measured, to write rather than make again: the rows of a wide matrix, or
+   the index and the columns of a row dictionary. A part is gathered into a
+   buffer that the next one takes, so its blocks are kept whole: none of
+   their bytes stay in the matrix. The blocks of the matrix's literal are
+   kept meanwhile, and only one of the two is written, so the blocks kept
+   can be those of the last rows alone: see rws_doubt_parts(). */
+typedef struct rws_measured_parts {
+  rws_measured part;     /* the blocks of the part being measured */
   const void* data;      /* the matrix, or NULL if no blocks of it are kept to its end */
   size_t n;
   size_t rows;
-  size_t start;          /* the blocks are of the rows from this byte of them on */
+  size_t start;          /* the blocks are of the parts from this byte of them on */
   bool unfiltered;
   rws_features versions;
   uint8_t* bytes;
@@ -1141,7 +1149,7 @@ typedef struct rws_wide_rows {
   size_t capacity;
   size_t replayed; /* for tests: the bytes of matrices written this way */
   size_t most;     /* for tests: the most bytes of blocks kept at a time */
-} rws_wide_rows;
+} rws_measured_parts;
 
 /* An object that the writer is in the middle of, or has read and is about
    to write; see hold_in_progress(). */
@@ -1313,7 +1321,7 @@ typedef struct rws_writer {
   rws_compression_policy index_policy;
   rws_block_workspace workspace;
   rws_measured measured;
-  rws_wide_rows wide;
+  rws_measured_parts parts;
   rws_diagnostics* stats;
   uint8_t* buffer;
   size_t size;
@@ -1525,19 +1533,19 @@ void rws_compress_buffer(rws_writer* w, unsigned width);
 void rws_measure_literal(rws_writer* w, const void* data, size_t n);
 void rws_forget_measured(rws_writer* w);
 
-/* Measure the 'n' bytes at 'data', a row of the matrix 'wide' was started
-   for, as rws_payload_cost() does, and keep its blocks behind those of the
-   rows before it. */
-void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows);
-size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-/* The rows measured so far, 'done' bytes of them, are not on course to
+/* Measure the 'n' bytes at 'data', a part of a layout for the matrix that
+   'parts' was started for, as rws_payload_cost() does, and keep its blocks
+   behind those of the parts before it. */
+void rws_start_parts(rws_writer* w, const void* data, size_t n, size_t rows);
+size_t rws_part_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+/* The parts measured so far, 'done' bytes of them, are not on course to
    win. */
-void rws_doubt_wide_rows(rws_writer* w, size_t done);
+void rws_doubt_parts(rws_writer* w, size_t done);
 /* Write the blocks that were kept, if they are those of this matrix after
-   'done' bytes of its rows: 'n' is its size in bytes. Returns false if
+   'done' bytes of its parts: 'n' is its size in bytes. Returns false if
    they are not. */
-bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows, size_t done);
-void rws_forget_wide_rows(rws_writer* w);
+bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, size_t done);
+void rws_forget_parts(rws_writer* w);
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */
@@ -1833,6 +1841,7 @@ size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* siz
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 
 /* rws_payload_cost() that can stop and go on. */
+#define RWS_MEASURE_STATE 16
 typedef struct rws_measure {
   const uint8_t* data;
   size_t n;
@@ -1841,9 +1850,16 @@ typedef struct rws_measure {
   size_t size;   /* what that much takes */
   rws_prediction prediction;
   bool recording;
+  uint64_t blocks[RWS_MEASURE_STATE]; /* the block_trial of rws-compress.c for the next block */
 } rws_measure;
 
+/* trial_due() and trial_tried() for the blocks of a column that a shared
+   dictionary has to beat. */
+bool rws_literal_due(rws_writer* w, rws_backoff* b);
+void rws_literal_tried(rws_backoff* b, bool won);
+
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
+bool rws_measure_blocks(rws_writer* w, rws_measure* m, size_t limit);
 bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit);
 
 size_t rws_block_cost(
@@ -1878,6 +1894,7 @@ typedef struct rws_matrix_plan {
   size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
+  size_t literal; /* what the blocks take at least, or 0 if they were passed over */
   uint8_t* column;
   const int* order;
   const int* index;

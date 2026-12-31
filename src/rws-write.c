@@ -658,6 +658,8 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
   /* blocks that will not be written need not take memory meanwhile */
   if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
     rws_forget_measured(w);
+  if (layout != RWS_LAYOUT_MATRIX && layout != RWS_LAYOUT_WIDE)
+    rws_forget_parts(w);
 
   switch (layout) {
   case RWS_LAYOUT_SELECTION:
