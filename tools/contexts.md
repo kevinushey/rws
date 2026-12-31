@@ -56,9 +56,32 @@ or the effect on later columns, can still make the file larger.
 * A run of at least 24 columns that change little from row to row can
   push a useful key out of the history. Try the six columns before the
   run as keys for the first active column after it. Require a bit per
-  row in savings over coding it alone or given the previous row. Move
-  that column and up to five following columns ahead of the run,
-  stopping before a column with over a quarter of its sample distinct.
+  row in savings over coding it alone or given the previous row. Then
+  write the end of the run first, and all other columns after it in
+  their order. The 13 to 18 columns that stay between the key and the
+  active columns let six of those have the key, and can still have it
+  themselves.
+
+The second move used to put the active columns ahead of the run. That
+made them older than the run's number columns, and a row map takes its
+rows from the 32 newest. In `hospital_events`, the one workspace with
+such a run, a smaller table then had no column left that paid for its
+map, which cost far more time than the search (#823). In millions of
+instructions on an Apple M4, the least of five:
+
+| `hospital_events`, compact | File, bytes | Save | Load |
+| --- | ---: | ---: | ---: |
+| No move | 228,143 | 4,366 | 728 |
+| Active columns before the run | 190,985 | 4,866 | 738 |
+| End of the run first | 164,378 | 4,357 | 716 |
+
+Columns at the end of the run lose the keys before it. That matters
+where they are not attributes of a case, but fields that only some
+events fill in. In synthetic logs of 131,072 events with such a run of
+30 columns, the file was as large as with the active columns first for
+30 attributes, 0.5% larger for 30 fields, and 1.4% larger for 20
+attributes and then 10 fields. No move at all took 14 to 16% more than
+either. Putting all of the run first cost 1.5% in the second case.
 
 This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer
