@@ -337,6 +337,20 @@ rule makes one kind of difference on 587 of the 1,252 blocks that had both
 made. It keeps 99.99% of what these took off the blocks of the workspaces,
 and 98% on those of the data sets.
 
+Counting the blocks in a row that lost, as for the
+[methods above](#passing-over-blocks), did less. Of the blocks of `diamonds`
+that lost, 152 of 153 were in vectors of one or two blocks, where a count
+comes too late. The extra save time in compact mode for each MiB saved, on
+the seven workspaces of #824, by instructions on an M4 Mac:
+
+| Writer | ms/MiB |
+| --- | ---: |
+| Both differences of every block | 438 |
+| The same, with a count of the blocks that lost | 362 |
+| The same, after float32 and only where it lost | 302 |
+| The sample, before float32 | 157 |
+| The sample, after float32 and only where it lost | 93 |
+
 Floats that second differences suit come out larger than when both were
 tried on them: the squares of a sequence by 16%, and the running totals of a
 grid of temperatures by 5%. Real grids and rasters came out the same: NCEP
