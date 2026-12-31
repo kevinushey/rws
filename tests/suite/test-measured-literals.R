@@ -55,7 +55,8 @@ stored_rows <- function(rows, columns) {
 }
 
 test_that("columns that lose a context trial are written as their measured blocks", {
-  scope_envvars(compression_switches)
+  # a dictionary of the 3,000 doubles would take less than their blocks
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   set.seed(1)
   n <- 100000L
   x <- data.frame(

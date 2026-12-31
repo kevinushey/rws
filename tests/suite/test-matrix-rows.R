@@ -148,6 +148,42 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
   }
 })
 
+test_that("a column that contexts lose on tries a dictionary as a vector does", {
+  scope_envvars(compression_switches)
+  # Measured with two decimals: about 7,000 distinct values, which blocks
+  # pack into 13 bits each, as few as an index is estimated to take.
+  set.seed(1)
+  x <- data.frame(a = round(rnorm(250000L, 50, 10), 2), b = round(rnorm(250000L, 50, 10), 2))
+  for (mode in c("balanced", "compact")) {
+    Sys.setenv(RWS_CONTEXTS = 0)
+    before <- rws_serialize(x, mode)
+    expect_true(has_feature(before, "matrix_column"))
+
+    Sys.setenv(RWS_CONTEXTS = 1)
+    after <- rws_serialize(x, mode)
+    expect_false(has_feature(after, "contexts"))
+    expect_identical(after, before)
+    expect_identical(rws_unserialize(after), x)
+  }
+
+  # About 10,000 distinct values in 40,000 rows: a dictionary saves 4%
+  # here, for more time than that is worth.
+  if (packs_decimals()) {
+    set.seed(1)
+    x <- data.frame(a = round(runif(40000L), 4), b = round(runif(40000L), 4))
+    Sys.setenv(RWS_CONTEXTS = 0)
+    expect_true(has_feature(rws_serialize(x, "compact"), "matrix_column"))
+    Sys.setenv(RWS_CONTEXTS = 1)
+    after <- rws_serialize(x["a"], "compact")
+    expect_true(has_feature(after, "matrix_column")) # one column has no contexts
+    after <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(after), x)
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    expect_identical(after, rws_serialize(x, "compact"))
+    Sys.unsetenv("RWS_MATRIX_ROWS")
+  }
+})
+
 test_that("compact mode searches a dictionary's index as balanced mode does with patches and deltas", {
   scope_envvars(compression_switches)
   # The blocks that hold the index of a matrix of 65,536 rows.
