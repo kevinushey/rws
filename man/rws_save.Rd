@@ -24,7 +24,8 @@ the code page used by the Windows file APIs.}
 default. Inside a function, pass \code{envir = environment()} to save or
 load the current call's bindings, which is where base R's \code{\link[=load]{load()}}
 puts them by default. To avoid replacing existing variables, load
-into a new environment.}
+into a new environment. User-defined database environments cannot
+be saved or loaded into.}
 
 \item{compress}{One of \code{"none"} (\code{FALSE}), \code{"fast"}, \code{"balanced"} (\code{TRUE})
 or \code{"compact"}. See Compression for the trade-offs.}

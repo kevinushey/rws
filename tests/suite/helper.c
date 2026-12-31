@@ -514,9 +514,19 @@ static int database_remove(const char* name, database_table* table)
   return 0;
 }
 
+static int assignments;
+
 static SEXP database_assign(const char* name, SEXP value, database_table* table)
 {
+  assignments++;
+  if (strcmp(name, "b") == 0)
+    Rf_error("database assignment failed");
   return value;
+}
+
+static SEXP database_assignments(void)
+{
+  return Rf_ScalarInteger(assignments);
 }
 
 /* How often the database was asked for its variables, which attach() and
@@ -625,6 +635,7 @@ static const R_CallMethodDef call_methods[] = {
   { "bare_object", (DL_FUNC) &bare_object, 0 },
   { "database", (DL_FUNC) &database, 0 },
   { "database_listings", (DL_FUNC) &database_listings, 0 },
+  { "database_assignments", (DL_FUNC) &database_assignments, 0 },
   { "c_setlocale", (DL_FUNC) &c_setlocale, 1 },
   { "flush_subnormals", (DL_FUNC) &flush_subnormals, 1 },
   { "round_down", (DL_FUNC) &round_down, 1 },

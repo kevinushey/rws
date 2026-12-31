@@ -581,6 +581,10 @@ SEXP rws_load(const char* path, SEXP env, const rws_read_options* options)
   rws_require_init();
   check_path(path);
   check_env(env);
+  /* A database's assignment callback can fail after earlier bindings
+     have been committed, even on R versions with native binding APIs. */
+  if (rws_env_is_database(env) || Rf_inherits(env, "UserDefinedDatabase"))
+    rws_error("rws: cannot load into a user-defined database environment");
   return read_from(env, path, NULL, 0, options);
 }
 
