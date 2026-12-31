@@ -1193,7 +1193,14 @@ static unsigned choose_order(const uint8_t* data, size_t count, size_t most)
 /* PREDICT8 methods 4 and 5 store one byte of method followed by eight
    frames of shuffled zigzag residuals. All arithmetic wraps modulo 2^64.
    Both predictors start from zero again at the next block. */
-size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t budget, uint8_t* dest)
+size_t rws_encode_ordered(
+  rws_writer* w,
+  rws_diagnostics* stats,
+  const uint8_t* data,
+  size_t n,
+  size_t budget,
+  uint8_t* dest
+)
 {
   size_t count = n / 8;
   if (!ordered_sample(data, count))
@@ -1204,6 +1211,8 @@ size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t b
   if (order == 0)
     return 0;
 
+  if (stats)
+    stats->ordered_trials++;
   uint8_t* planes = (uint8_t*) w->workspace.wholes;
   uint64_t previous = 0, step = 0;
   for (size_t i = 0; i < n; i += 8) {

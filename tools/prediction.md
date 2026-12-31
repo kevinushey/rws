@@ -322,8 +322,8 @@ differences evenly spaced over the block:
   `runif()`, which have 32 bits.
 - One equal to an earlier one of the sample counts for nothing, as in a
   sorted column of few values.
-- Second differences are made if they take at least two bits a value less
-  than first differences, and first differences otherwise. Second ones won
+- Second differences are made if they take over two bits a value less than
+  first differences, and first differences otherwise. Second ones won
   few blocks, by little.
 - Neither is made if the estimate is more than a byte a value over the best
   encoding so far.

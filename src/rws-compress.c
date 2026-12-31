@@ -2225,7 +2225,7 @@ static void try_prediction_filters(block_search* search)
      doubles took nothing more off real floats (tools/prediction.md). */
   if (w->policy.try_ordered && search->best.filter != RWS_FILTER_FLOAT32) {
     uint8_t* dest = spare_block(&w->workspace, &search->best);
-    size_t size = rws_encode_ordered(w, data, n, best_size(search), dest);
+    size_t size = rws_encode_ordered(w, stats, data, n, best_size(search), dest);
     consider_filter(search, dest, size, RWS_FILTER_PREDICT8, search->trial);
   }
 }

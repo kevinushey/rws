@@ -99,6 +99,8 @@ test_that("ordered doubles use block-local integer differences without changing 
   }
 })
 
+ordered_trials <- function(x) unname(compact_trials(x)["ordered_trials"])
+
 test_that("ordered differences are made only where a sample of them is small", {
   scope_envvars(compression_switches)
   set.seed(824)
@@ -109,7 +111,7 @@ test_that("ordered differences are made only where a sample of them is small", {
   # Numbers from 1 to 2 have patterns that go up by one for each unit.
   steps <- function(at) {
     step <- rep(2^36 + 12345677, n - 1)
-    step[at] <- step[at] + sample.int(2^31 - 1, 64)
+    step[at] <- step[at] + 2^30 + sample.int(2^30, 64)
     1 + cumsum(c(0, step)) * 2^-52
   }
   written <- function(x) {
@@ -122,14 +124,18 @@ test_that("ordered differences are made only where a sample of them is small", {
   }
 
   # Three rows on, the odd steps are not seen, and differences win.
-  tried <- written(steps(sampled + 3))
+  x <- steps(sampled + 3)
+  expect_identical(ordered_trials(x), 1)
+  tried <- written(x)
   expect_true(has_feature(tried$after, "ordered"))
   expect_lt(length(tried$after), length(tried$before) / 2)
 
-  # The same steps where the sample sees them take 38 bits a value there,
-  # which is over a byte more than the block takes as it is.
-  passed <- written(steps(sampled))
-  expect_lt(length(passed$before), (38 - 8) / 8 * n)
+  # The same steps where the sample sees them: what each adds to the step
+  # before it takes 32 bits, over a byte more than the block does without.
+  x <- steps(sampled)
+  expect_identical(ordered_trials(x), 0)
+  passed <- written(x)
+  expect_lt(length(passed$before), (32 - 8) / 8 * n)
   expect_true(identical(passed$before, passed$after))
 
   # The random numbers have 32 bits, and the zeros below these don't count.
@@ -143,11 +149,13 @@ test_that("blocks of floats are left to float32", {
   set.seed(824)
   # Steps of whole units in the last place of a float from 1 to 2
   x <- 1 + cumsum(sample(0:200, 32768L, TRUE)) * 2^-23
+  expect_identical(ordered_trials(x), 0)
   floats <- rws_serialize(x, "compact")
   expect_true(has_feature(floats, "float32"))
   expect_false(has_feature(floats, "ordered"))
   # Differences of the doubles would have won without it.
   Sys.setenv(RWS_FLOAT32 = 0)
+  expect_identical(ordered_trials(x), 1)
   expect_true(has_feature(rws_serialize(x, "compact"), "ordered"))
 })
 
