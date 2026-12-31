@@ -180,6 +180,48 @@ test_that("balanced samples byte alignment before comparing complete frames", {
   check(z, 8, align = FALSE)
 })
 
+test_that("compact aligns only blocks that no other encoding has taken", {
+  scope_compression_test()
+  set.seed(531)
+  x <- as.double(sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 32768L, TRUE))
+  compact <- function(values) {
+    bytes <- rws_serialize(values, "compact")
+    expect_true(identical(rws_unserialize(bytes), values, num.eq = FALSE, single.NA = FALSE))
+    bytes
+  }
+
+  # Dividing by the common stride beats padding from 9 bits or more to 16.
+  strides <- x * 10
+  ordinary <- compact(strides)
+  expect_identical(compact_trials(strides)[["aligned_trials"]], 0)
+  Sys.setenv(RWS_ALIGN = 1)
+  aligned <- compact(strides)
+  expect_lt(length(aligned), length(ordinary))
+  expect_identical(compact_trials(strides)[["aligned_trials"]], 1)
+  Sys.setenv(RWS_PREDICT = 1)
+  predicted <- compact(strides)
+  expect_lt(length(predicted), length(aligned))
+  expect_identical(compact_trials(strides)[["aligned_trials"]], 0)
+})
+
+test_that("compact aligns decimals after trials that write over their integers", {
+  skip_if_not(packs_decimals())
+  scope_compression_test()
+  set.seed(531)
+  x <- sample(c(0:59, rep(c(0, 15, 30, 45), 30)), 32768L, TRUE) / 10
+
+  Sys.setenv(RWS_ALIGN = 1)
+  aligned <- rws_serialize(x, "compact")
+  Sys.setenv(RWS_ALIGN = 0)
+  expect_lt(length(aligned), length(rws_serialize(x, "compact")))
+
+  Sys.unsetenv(compression_switches)
+  bytes <- rws_serialize(x, "compact")
+  expect_identical(compact_trials(x)[["aligned_trials"]], 1)
+  expect_true(identical(bytes, aligned))
+  expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+})
+
 test_that("balanced samples related columns and skips short tables", {
   scope_compression_test()
   set.seed(235)
