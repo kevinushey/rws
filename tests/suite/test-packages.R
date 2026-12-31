@@ -965,12 +965,13 @@ test_that("a workspace of objects from many packages is saved and loaded whole",
   evalq(envir = workspace, {
     data <- sf::st_read(system.file("shape/nc.shp", package = "sf"), quiet = TRUE)
     plot <- ggplot2::ggplot(data) + ggplot2::geom_sf(ggplot2::aes(fill = AREA))
-    fit <- lm(BIR74 ~ AREA + PERIMETER, data = data)
+    fit <- lm(BIR74 ~ AREA + PERIMETER, data = data, na.action = na.fail)
     experiment <- SummarizedExperiment::SummarizedExperiment(
       assays = list(births = as.matrix(sf::st_drop_geometry(data)[c("BIR74", "BIR79")]))
     )
   })
 
+  expect_true(same_object(workspace$fit$model$AREA, workspace$data$AREA))
   for (compress in c(FALSE, TRUE)) {
     path <- tempfile()
     rws_save(path, workspace, compress = compress)
