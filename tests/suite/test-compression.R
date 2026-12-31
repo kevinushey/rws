@@ -2387,12 +2387,16 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   }
 
   # After two trials that keep a dictionary, the rest of the column goes
-  # by the estimate. The third region here has 27 labels, and 12,000
-  # strings used once that follow its indices in the order of the rows.
+  # by the estimate. The second region here has the pairs of the first in
+  # another order, which is enough of the same for a trial and too little for
+  # references to gain by it. The third has 27 labels, and 12,000 strings
+  # used once that follow its indices in the order of the rows.
   region <- function() sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
   first <- region()
+  pairs <- as.vector(matrix(first, nrow = 2)[, sample(32768)])
   tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
-  expect_identical(dictionaries(c(first, region(), tail)), 3L)
+  expect_identical(dictionaries(c(first, pairs, tail)), 3L)
+  expect_identical(compact_trials(c(first, pairs, tail))[["dict_trial_rows"]], 32768)
 
   # One repeated NA costs a byte per reference and needs zero bits
   # per index. After 32 bytes of framing the saving must be at least
@@ -2484,12 +2488,23 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
   expect_identical(rows(rep(labels, 4)), 32768)
 
+  # So is a short one, with at least 4,096 of its rows if it has as many.
+  few <- function(n) rep_len(labels[32768 + 1:128], n)
+  expect_identical(rows(c(labels, few(8192))), 16384 + 4096)
+  expect_identical(rows(c(labels, few(2048))), 16384 + 2048)
+
   # So is one that comes after a region with labels of its own.
   others <- sub("id", "no", sample(labels))
   apart <- c(labels, others, labels, labels, labels)
   expect_identical(rows(apart), 32768)
   size <- function(x) length(rws_serialize(x, "compact"))
   expect_lt(size(apart), 1.1 * size(c(labels, others, labels)))
+
+  # One that repeats the first only outside of the rows that a trial would
+  # compress is not, and leaves the trial to a region that repeats all of it.
+  outside <- c(labels[1:32768], sample(labels, 16384), labels[49153:65536])
+  expect_identical(rows(c(labels, outside)), 16384)
+  expect_lt(size(c(labels, outside, labels, labels, labels)), 1.1 * size(c(labels, outside, labels)))
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {

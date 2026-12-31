@@ -731,6 +731,15 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
   expect_true(has_feature(bytes, "dictionaries") && has_feature(bytes, "chunks")) # chunked dictionaries
   expect_identical(rws_unserialize(bytes), x)
 
+  # Every layout writes a label once, so a long one among the rows that the
+  # trial of chunks compresses says nothing about them.
+  long <- x
+  long$player[x$player == x$player[0.6 * nrow(x)]] <- strrep("a", 300000)
+  bytes <- rws_serialize(long, "compact")
+  expect_false(has_large_contexts(bytes))
+  expect_true(has_feature(bytes, "chunks"))
+  expect_identical(rws_unserialize(bytes), long)
+
   scope_envvars(RWS_LARGE_DICTIONARIES = "0")
   bytes <- with_and_without_contexts(x)
   expect_true(has_large_contexts(bytes$with))

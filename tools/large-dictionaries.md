@@ -36,9 +36,9 @@ A later region gets a second trial, with one difference: the references of
 the first region are among those that its own are compressed against. A
 region written as ordinary references gives a good deal to the next if that
 repeats it, and nothing if not. So the trial is made of the next region that
-the estimate would give a dictionary and that has at least one in 16 of its
-pairs of neighboring strings in the first region too. Regions until then go
-by the estimate. What the trial finds holds for the rest of the column, which
+the estimate would give a dictionary and that has pairs of neighboring
+strings from the first region: at least one in 16 of those in the rows that
+the trial compresses. Regions until then go by the estimate. What the trial finds holds for the rest of the column, which
 either goes on by the estimate or is written as ordinary references.
 
 The references of the first region are a model in that second trial. They
@@ -74,14 +74,15 @@ Until [#827](https://github.com/kevinushey/rws/issues/827) both trials were
 of whole regions. In compact mode they and the estimates took about 950
 million instructions over the workspaces, to save 60 KiB. The changes:
 
-- **Part of a region.** A quarter of the rows gives the same verdict as all
-  of them for all but one of the 50 or so columns tried in the workspaces
-  and the data sets of installed packages, in a third of the work. The one
-  is a column of `pharmaverseadam::adex`, at 309 bytes. An eighth of the
-  rows was too few. So was a quarter without the rows before it to match:
-  it favored dictionaries by about 3% for words, and by more for phrases,
-  where one column came out 6% larger. It had to win by a margin to make up
-  for that, which then turned down dictionaries that save.
+- **Part of a region.** A trial of a quarter of the rows takes a third of the
+  work, and decides as one of all of them does for nearly every column of the
+  workspaces and of the data sets of installed packages. The words of the
+  shakespeare workspace lose a dictionary that made it 3.5 KiB larger, and a
+  column of `pharmaverseadam::adex` loses one that saved 309 bytes. With an
+  eighth of the rows, all of this would cost another fifth less, but
+  `Lahman::People` would lose 3.7 kB of the 12.9 kB that it saves. A quarter
+  without the rows before it to match favored dictionaries by about 3% for
+  words, and by more for phrases, where one column came out 6% larger.
 - **One trial of the first region.** The baseball workspace's `playerID` had
   the same trial twice, to choose between coded indices and regional
   dictionaries, and to write the latter.
