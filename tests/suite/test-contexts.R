@@ -1252,6 +1252,16 @@ test_that("a reader decodes a coded vector as its stream says", {
   expect_identical(rws_unserialize(stream), list(key, 1:2048, expected))
 })
 
+# Every number once, and then 60,000 rows of which a third have one number,
+# which first comes up neither among the first of them nor the last.
+frequent_symbols <- function(distinct) {
+  draws <- fixture_keys(60000L)
+  labels <- draws %/% 3L %% distinct
+  labels[draws %% 3L == 0L] <- labels[[max(12L, distinct %/% 2L)]]
+  labels <- c(seq_len(distinct) - 1L, labels)
+  match(labels, unique(labels)) - 1L
+}
+
 test_that("the counts of any number of values are coded as they always were", {
   # With no context, both sides sum counts in a tree with 16 entries to a
   # node. A mistake that both make alike would still read back, so the
@@ -1269,19 +1279,41 @@ test_that("the counts of any number of values are coded as they always were", {
   path <- tempfile()
   on.exit(unlink(path))
   for (distinct in as.integer(names(digests))) {
-    # A third of the rows have one number, which first comes up neither
-    # among the first of them nor the last.
-    draws <- fixture_keys(60000L)
-    labels <- draws %/% 3L %% distinct
-    labels[draws %% 3L == 0L] <- labels[[max(12L, distinct %/% 2L)]]
-    labels <- c(seq_len(distinct) - 1L, labels)
-    symbols <- match(labels, unique(labels)) - 1L
-
+    symbols <- frequent_symbols(distinct)
     for (model in c(0L, 2L)) {
       stream <- context_stream(symbols, seq_len(distinct), levels = 0L, model = model)
       expect_true(identical(rws_unserialize(stream), symbols + 1L))
     }
     writeBin(context_bytes(symbols, distinct, 2L, 0L), path)
+    expect_identical(tools::md5sum(path)[[1L]], digests[[as.character(distinct)]])
+  }
+})
+
+test_that("the counts of a context of any number of values are coded as they always were", {
+  # The rows after the frequent number share a context, which comes to have
+  # most of the numbers. The hashes are those of the binary trees that
+  # contexts had before nodes.
+  digests <- c(
+    "17" = "230adf4280a1247c3a2c19939431595b",
+    "32" = "42841f5226ac3160f49ead2d754dbb00",
+    "33" = "c06770cced28a69c63748e1d9af0bf86",
+    "256" = "99cf297ab0fe333d4b89bb4f410bc014",
+    "257" = "87db90c7df2625ea3bb57b54a520503b",
+    "512" = "094c84e5928871029620e0b39e1dcb7c",
+    "513" = "27cc47fce59f90cab0f9ba990e3ea7db",
+    "4096" = "11453b7c85bbdae7cf6cce54516b88b7",
+    "4097" = "4e3559c1991dcbc311a987843f1b46dd",
+    "20000" = "65a3198eb5f209c75c1f1e0fe4f6eda6"
+  )
+  path <- tempfile()
+  on.exit(unlink(path))
+  for (distinct in as.integer(names(digests))) {
+    symbols <- frequent_symbols(distinct)
+    for (model in c(0L, 5L)) {
+      stream <- context_stream(symbols, seq_len(distinct), levels = 1L, model = model)
+      expect_true(identical(rws_unserialize(stream), symbols + 1L))
+    }
+    writeBin(context_bytes(symbols, distinct, 2L, 1L), path)
     expect_identical(tools::md5sum(path)[[1L]], digests[[as.character(distinct)]])
   }
 })

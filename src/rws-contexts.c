@@ -84,16 +84,12 @@ typedef struct context_key {
    is not part of the format: the counts are in the same order either way. */
 #define SMALL 16
 
-/* The counts with no context can be of millions of numbers, and each row
-   that they code finds one and adds to it. Their tree has this many entries
-   to a node, so that it takes few steps that wait for one another. Nodes of
-   32 loaded at most 4% faster. */
+/* A tree can be of the counts of millions of numbers, and each row that they
+   code finds one and adds to it. It has this many entries to a node, so that
+   it takes few steps that wait for one another. Nodes of 32 loaded at most
+   4% faster. */
 #define NODE 16
 #define NODE_SHIFT 4
-#define NODE_LEVELS 7
-
-/* a node for every number of the longest vector */
-typedef char node_levels_fit[(RWS_CONTEXT_MAX_ROWS >> (NODE_SHIFT * NODE_LEVELS)) == 0 ? 1 : -1];
 
 typedef struct context {
   uint32_t n;     /* the sum of its counts */
@@ -178,10 +174,8 @@ struct rws_contexts {
   size_t trees_room;
   uint32_t* plain; /* counts with no context, for each number */
   size_t plain_room;
-  uint32_t* plain_tree; /* the nodes of their sums, those of the leaves first */
+  uint32_t* plain_tree;
   size_t plain_tree_room;
-  size_t plain_at[NODE_LEVELS]; /* where the nodes of each level start */
-  unsigned plain_levels;
 
   /* the coded bytes */
   uint8_t* out;
@@ -563,25 +557,41 @@ static uint32_t* find(table64* t, uint64_t key, bool insert, bool* inserted)
   return &at->value;
 }
 
-/* ---- trees of counts, as in Fenwick (1994) ---- */
+/* ---- trees of counts ---- */
 
-static void tree_add(uint32_t* tree, uint32_t size, uint32_t at)
+/*
+ * A tree sums the counts of up to 'room' numbers, in levels of nodes of NODE
+ * entries. An entry of the last level is a number, and one of a level above
+ * is a node of the level below it. Each holds the counts of those before it
+ * in its node. The levels follow one another from the first, of one node.
+ * An entry of a level is 1 << 'shift' numbers.
+ */
+
+static ALWAYS_INLINE unsigned top_shift(uint32_t room)
 {
-  for (uint32_t i = at + 1; i <= size; i += i & (0 - i))
-    tree[i]++;
+  unsigned shift = 0;
+#if defined(__GNUC__) || defined(__clang__)
+  shift = (31 - (unsigned) __builtin_clz((room - 1) | 1)) / NODE_SHIFT * NODE_SHIFT;
+#else
+  while ((room - 1) >> shift >= NODE)
+    shift += NODE_SHIFT;
+#endif
+  return shift;
 }
 
-static uint64_t tree_before(const uint32_t* tree, uint32_t at)
+/* The entries of a level, those past 'room' included. */
+static ALWAYS_INLINE size_t level_size(uint32_t room, unsigned shift)
 {
-  uint64_t sum = 0;
-  for (uint32_t i = at; i > 0; i -= i & (0 - i))
-    sum += tree[i];
-  return sum;
+  return ((size_t) ((room - 1) >> shift >> NODE_SHIFT) + 1) * NODE;
 }
 
-/* ---- a tree with wide nodes ---- */
-
-/* Each entry of a node is the sum of the counts before it there. */
+static size_t tree_size(uint32_t room)
+{
+  size_t size = level_size(room, 0);
+  for (unsigned shift = top_shift(room); shift > 0; shift -= NODE_SHIFT)
+    size += level_size(room, shift);
+  return size;
+}
 
 /* Count one more of entry 'at': one more before each entry after it. */
 static ALWAYS_INLINE void node_add(uint32_t* node, uint32_t at)
@@ -631,56 +641,57 @@ static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 #endif
 }
 
-/* Nodes for the counts of 'alphabet' numbers, none counted yet. */
-static void empty_plain(rws_contexts* h, uint32_t alphabet)
+static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at)
 {
-  h->plain = grow(h->plain, &h->plain_room, (size_t) alphabet + 1, sizeof(uint32_t));
-  memset(h->plain, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
-
-  size_t size = 0;
-  size_t nodes = alphabet;
-  h->plain_levels = 0;
-  do {
-    nodes = (nodes + NODE - 1) / NODE;
-    h->plain_at[h->plain_levels++] = size;
-    size += nodes * NODE;
-  } while (nodes > 1);
-  h->plain_tree = grow(h->plain_tree, &h->plain_tree_room, size, sizeof(uint32_t));
-  memset(h->plain_tree, 0, size * sizeof(uint32_t));
-}
-
-static ALWAYS_INLINE void plain_add(rws_contexts* h, uint32_t symbol)
-{
-  uint32_t at = symbol;
-  for (unsigned level = 0; level < h->plain_levels; level++) {
-    uint32_t node = at >> NODE_SHIFT;
-    node_add(h->plain_tree + h->plain_at[level] + (size_t) node * NODE, at % NODE);
-    at = node;
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    uint32_t entry = at >> shift;
+    node_add(tree + entry / NODE * NODE, entry % NODE);
+    if (shift == 0)
+      return;
+    tree += level_size(room, shift);
   }
 }
 
-static ALWAYS_INLINE uint64_t plain_before(const rws_contexts* h, uint32_t symbol)
+/* 'n' more of 'at'. */
+static void tree_add_many(uint32_t* tree, uint32_t room, uint32_t at, uint32_t n)
+{
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    uint32_t entry = at >> shift;
+    uint32_t* node = tree + entry / NODE * NODE;
+    for (uint32_t j = entry % NODE + 1; j < NODE; j++)
+      node[j] += n;
+    if (shift == 0)
+      return;
+    tree += level_size(room, shift);
+  }
+}
+
+/* What the counts of the numbers before 'at' add up to. */
+static ALWAYS_INLINE uint64_t tree_before(const uint32_t* tree, uint32_t room, uint32_t at)
 {
   uint64_t sum = 0;
-  uint32_t at = symbol;
-  for (unsigned level = 0; level < h->plain_levels; level++) {
-    sum += h->plain_tree[h->plain_at[level] + at];
-    at >>= NODE_SHIFT;
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    sum += tree[at >> shift];
+    if (shift == 0)
+      return sum;
+    tree += level_size(room, shift);
   }
-  return sum;
 }
 
 /* The number whose counts cover 'q', which is below what they add up to,
    and in '*before' what comes before it. */
-static ALWAYS_INLINE uint32_t plain_find(const rws_contexts* h, uint64_t q, uint64_t* before)
+static ALWAYS_INLINE uint32_t tree_find(const uint32_t* tree, uint32_t room, uint64_t q, uint64_t* before)
 {
   uint32_t at = 0;
   uint32_t left = (uint32_t) q;
-  for (unsigned level = h->plain_levels; level-- > 0;) {
-    const uint32_t* node = h->plain_tree + h->plain_at[level] + (size_t) at * NODE;
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    const uint32_t* node = tree + (size_t) at * NODE;
     uint32_t j = node_find(node, left);
     left -= node[j];
     at = at * NODE + j;
+    if (shift == 0)
+      break;
+    tree += level_size(room, shift);
   }
   *before = q - left;
   return at;
@@ -696,7 +707,11 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
   empty_table(&h->lookup);
   empty_table(&h->members);
 
-  empty_plain(h, alphabet);
+  h->plain = grow(h->plain, &h->plain_room, (size_t) alphabet + 1, sizeof(uint32_t));
+  memset(h->plain, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
+  size_t size = tree_size(alphabet);
+  h->plain_tree = grow(h->plain_tree, &h->plain_tree_room, size, sizeof(uint32_t));
+  memset(h->plain_tree, 0, size * sizeof(uint32_t));
 }
 
 /* context_for() of a key the model has no context for yet. */
@@ -754,7 +769,7 @@ static uint32_t position(rws_contexts* h, const context* c, uint32_t symbol)
 static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
 {
   if (c->tree)
-    return tree_before(h->trees + c->tree - 1, j);
+    return tree_before(h->trees + c->tree - 1, c->room, j);
 
   const entry* e = h->entries + c->at;
   uint64_t sum = 0;
@@ -767,22 +782,11 @@ static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
    '*start' the sum of those before it. */
 static uint32_t covering(const rws_contexts* h, const context* c, uint64_t q, uint64_t* start)
 {
+  if (c->tree)
+    return tree_find(h->trees + c->tree - 1, c->room, q, start);
+
   uint64_t sum = 0;
   uint32_t j = 0;
-  if (c->tree) {
-    /* the room is a power of two, and the last node, all the counts, is
-       past 'q', so the search starts below it */
-    const uint32_t* tree = h->trees + c->tree - 1;
-    for (uint32_t step = c->room / 2; step > 0; step >>= 1) {
-      if (sum + tree[j + step] <= q) {
-        j += step;
-        sum += tree[j];
-      }
-    }
-    *start = sum;
-    return j;
-  }
-
   const entry* e = h->entries + c->at;
   while (j + 1 < c->kinds && sum + e[j].count <= q)
     sum += e[j++].count;
@@ -817,18 +821,14 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
     return;
 
   /* a tree over the new room, and the entries it now covers */
-  h->trees = grow(h->trees, &h->trees_room, h->n_trees + room + 1, sizeof(uint32_t));
+  size_t size = tree_size(room);
+  h->trees = grow(h->trees, &h->trees_room, h->n_trees + size, sizeof(uint32_t));
   uint32_t* tree = h->trees + h->n_trees;
   c->tree = (uint32_t) h->n_trees + 1;
-  h->n_trees += room + 1;
-  tree[0] = 0;
-  for (uint32_t i = 1; i <= room; i++)
-    tree[i] = i <= c->kinds ? e[i - 1].count : 0;
-  for (uint32_t i = 1; i <= room; i++) {
-    uint32_t parent = i + (i & (0 - i));
-    if (parent <= room)
-      tree[parent] += tree[i];
-  }
+  h->n_trees += size;
+  memset(tree, 0, size * sizeof(uint32_t));
+  for (uint32_t j = 0; j < c->kinds; j++)
+    tree_add_many(tree, room, j, e[j].count);
 }
 
 /* One more of entry 'j' of 'c', which is c->kinds for a number it has not seen. */
@@ -1099,7 +1099,8 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
      the updates of levels that did not code a number find it by value. */
   bool trees = mode != COUNT;
   bool members = mode != DECODE || k->all_levels;
-  empty_model(h, k->alphabet);
+  uint32_t alphabet = k->alphabet;
+  empty_model(h, alphabet);
   uint64_t weight = k->weight;
   unsigned shift = weight == 1 ? 0 : weight == 2 ? 1 : 2;
   uint64_t plain_n = 0;
@@ -1187,7 +1188,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     if (level == -2 && plain_n == 0) {
       level = -1;
     } else if (level == -2) {
-      uint64_t escape = plain_kinds < k->alphabet ? (uint64_t) plain_kinds + 1 : 0;
+      uint64_t escape = plain_kinds < alphabet ? (uint64_t) plain_kinds + 1 : 0;
       uint64_t counted = weight * plain_n;
       uint64_t total = counted + escape;
       if (mode == DECODE) {
@@ -1200,11 +1201,11 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
           /* The most frequent number can be that of half the rows. Looking
              there first spares those the division and the nodes, each of
              which waits for the one before. */
-          uint64_t start = plain_before(h, most);
+          uint64_t start = tree_before(h->plain_tree, alphabet, most);
           if (c->code - weight * start * unit < weight * h->plain[most] * unit)
             symbol = most;
           else
-            symbol = plain_find(h, beyond ? plain_n - 1 : (c->code / unit) >> shift, &start);
+            symbol = tree_find(h->plain_tree, alphabet, beyond ? plain_n - 1 : (c->code / unit) >> shift, &start);
           narrow_by(h, c, mode, weight * start, weight * h->plain[symbol], unit);
           level = 0;
         }
@@ -1212,7 +1213,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
         narrow(h, c, mode, counted, escape, total);
         level = -1;
       } else {
-        uint64_t start = mode == COUNT ? 0 : plain_before(h, symbol);
+        uint64_t start = mode == COUNT ? 0 : tree_before(h->plain_tree, alphabet, symbol);
         narrow(h, c, mode, weight * start, weight * h->plain[symbol], total);
         level = 0;
       }
@@ -1240,7 +1241,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
         most = symbol;
       plain_n++;
       if (trees)
-        plain_add(h, symbol);
+        tree_add(h->plain_tree, alphabet, symbol);
     }
 
     if (mode == DECODE)
