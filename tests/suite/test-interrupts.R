@@ -226,13 +226,13 @@ test_that("a trial that can take long looks for an interrupt", {
     product <- product + as.double(source[, l]) %o% factor[l, ]
   expect_gt(extra(list(source, factor, product), "RWS_PRODUCTS"), 90)
 
-  # The search for scalars spends all that it may on this matrix, which
-  # takes most of a second: see test-qr.R. It looks every few milliseconds.
+  # The search for scalars spends all that it may on a wide weighted fit,
+  # which takes most of a second: see test-qr.R. It looks every few
+  # milliseconds.
   rows <- 8192L
   columns <- 96L
-  m <- matrix(0, rows, columns)
-  diag(m) <- c(-1, rep(1, columns - 1L))
-  m[1L, 2L] <- 2^-30
+  x <- cbind(1, matrix(sample.int(1000L, rows * (columns - 1L), TRUE) / 10, rows))
+  m <- qr(x * sqrt(sample.int(7L, rows, TRUE) / 4))$qr
   local({
     scope_envvars(compression_switches, RWS_MATRIX_ROWS = "0")
     steps <- compact_trials(m)[["qr_steps"]]

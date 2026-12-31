@@ -704,22 +704,35 @@ test_that("a weighted fit is replayed after the square roots of its weights", {
 
 test_that("the search for the scalars of a matrix is bounded by its size", {
   skip_if_not(replays_qr())
+  scope_envvars(compression_switches)
+  # a column of a wide weighted fit is worth more steps than there are
+  rows <- 1280L
+  columns <- 96L
+  set.seed(819)
+  x <- cbind(1, matrix(sample.int(1000L, rows * (columns - 1L), TRUE) / 10, rows))
+  wide <- qr(x * sqrt(sample.int(7L, rows, TRUE) / 4))$qr
+  steps <- qr_steps(wide)
+  expect_gt(steps, 32 * rows * columns^2)
+  expect_lte(steps, 64 * rows * columns^2)
+})
+
+test_that("the search for the scalars of a matrix is bounded by what they can save", {
+  skip_if_not(replays_qr())
   # a dictionary of the few different rows below would end it (#676)
   scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
   # The first column replays, and every other one comes to negative
-  # zeros where the matrix has positive ones, which no scalar mends.
-  # Unbounded, the search takes hundreds of times the steps that
-  # factoring the matrix did.
+  # zeros where the matrix has positive ones, which no scalar mends. As
+  # they are, the zeros take next to nothing. Bounded by the size of the
+  # matrix alone, the search took 64 times what is allowed here (#819).
   rows <- 1280L
   columns <- 96L
   m <- matrix(0, rows, columns)
   diag(m) <- c(-1, rep(1, columns - 1L))
   m <- off_above(m)
+  bytes <- with_and_without_replay(m, "balanced")
   steps <- qr_steps(m)
   expect_gt(steps, 0)
-  expect_lte(steps, 64 * rows * columns^2)
-
-  bytes <- with_and_without_replay(m)
+  expect_lt(steps, rows * columns^2)
   expect_true(same_bits(rws_unserialize(bytes$with), m))
 
   # The matrix is mostly zeros, which its blocks take next to nothing for,
