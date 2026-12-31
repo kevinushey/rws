@@ -1067,6 +1067,40 @@ test_that("a reader decodes a coded vector as its stream says", {
   expect_identical(rws_unserialize(stream), list(key, 1:2048, expected))
 })
 
+test_that("the counts of any number of values are coded as they always were", {
+  # With no context, both sides sum counts in a tree with 16 entries to a
+  # node. A mistake that both make alike would still read back, so the
+  # hashes are those of the tree that wrote the first files with contexts.
+  digests <- c(
+    "15" = "394fd96e9322c4a7b68b9ee11131aa3b",
+    "16" = "77370c42d8217414118d9ea055651387",
+    "17" = "10d90cd42c03e521a7f635312a02d21d",
+    "256" = "8f4276835e2b44527b37db6954dbdfc4",
+    "257" = "44d801456c236ba1ee71da07b6a8442d",
+    "4096" = "764a861d555dee8b6b073de489d74510",
+    "4097" = "9682d73647ccd1f6288e359222d341dd",
+    "20000" = "5d59857d06d6fdbe856722634d8967b8"
+  )
+  path <- tempfile()
+  on.exit(unlink(path))
+  for (distinct in as.integer(names(digests))) {
+    # A third of the rows have one number, which first comes up neither
+    # among the first of them nor the last.
+    draws <- fixture_keys(60000L)
+    labels <- draws %/% 3L %% distinct
+    labels[draws %% 3L == 0L] <- labels[[max(12L, distinct %/% 2L)]]
+    labels <- c(seq_len(distinct) - 1L, labels)
+    symbols <- match(labels, unique(labels)) - 1L
+
+    for (model in c(0L, 2L)) {
+      stream <- context_stream(symbols, seq_len(distinct), levels = 0L, model = model)
+      expect_true(identical(rws_unserialize(stream), symbols + 1L))
+    }
+    writeBin(context_bytes(symbols, distinct, 2L, 0L), path)
+    expect_identical(tools::md5sum(path)[[1L]], digests[[as.character(distinct)]])
+  }
+})
+
 test_that("a reader keeps the newest 24 vectors as keys", {
   labels <- fixture_keys(1500L) %% 5L
   symbols <- match(labels, unique(labels)) - 1L

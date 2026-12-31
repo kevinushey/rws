@@ -609,7 +609,7 @@ static SEXP replay_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 7));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 8));
   size_t slots = w->table.capacity;
   w->table_at_result = SIZE_MAX;
   SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
@@ -619,6 +619,7 @@ static SEXP replay_body(void* data)
   SET_VECTOR_ELT(result, 4, Rf_ScalarReal((double) w->table_at_result));
   SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->wide.replayed));
   SET_VECTOR_ELT(result, 6, Rf_ScalarReal((double) w->wide.most));
+  SET_VECTOR_ELT(result, 7, Rf_ScalarReal((double) (w->coded_values[0].replayed + w->coded_values[1].replayed)));
   UNPROTECT(1);
   return result;
 }
@@ -633,11 +634,12 @@ static void replay_cleanup(void* data, Rboolean jump)
    it wrote as the blocks that measuring them had made, and how many bytes
    it counted as written. Also the slots in the object table after writing
    the object and when allocating the result, how many bytes of wide
-   matrices it wrote as the blocks that measuring their rows had made, and
-   the most bytes of such blocks that it kept at a time. It
-   keeps at most 'limit' bytes of blocks for a vector, or as many as
-   rws_serialize() does if that is 0. A header takes more than one byte,
-   so with a limit of 1 it makes every block again. */
+   matrices it wrote as the blocks that measuring their rows had made,
+   the most bytes of such blocks that it kept at a time, and how many bytes
+   of the distinct values of coded vectors it wrote as the blocks that
+   measuring them had made. It keeps at most 'limit' bytes of blocks for a
+   vector, or as many as rws_serialize() does if that is 0. A header takes
+   more than one byte, so with a limit of 1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
 {
   replay_call call;

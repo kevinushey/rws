@@ -37,6 +37,18 @@ replayed_rows_size <- function(x, compress, limit = 0) {
   replayed_rows(x, compress, limit)$size
 }
 
+# The same for the distinct values of coded vectors: see rws_keep_blocks().
+replayed_values_size <- function(x, limit = 0) {
+  replayed <- .Call(rws:::r_rws_replayed, x, "compact", limit)
+  again <- .Call(rws:::r_rws_replayed, x, "compact", 1)
+  expect_identical(again[[8L]], 0)
+  expect_true(identical(replayed[[1L]], again[[1L]]))
+  expect_identical(replayed[[3L]], again[[3L]])
+  expect_true(identical(replayed[[1L]], rws_serialize(x, compress = "compact")))
+  expect_identical(rws_unserialize(replayed[[1L]]), x)
+  replayed[[8L]]
+}
+
 # A matrix whose rows are each mostly one value, which the columns
 # interleave: the rows win, and are measured to the last to find that out.
 constant_rows <- function(rows, columns) {
@@ -362,4 +374,37 @@ test_that("rows that are behind the literal they have to beat keep few of their 
     expect_identical(written$size, 8 * length(x))
     expect_gt(written$most, few + row)
   }
+})
+
+test_that("the distinct values of coded vectors are written as their measured blocks", {
+  scope_envvars(compression_switches, RWS_MATRIX_ROWS = 0)
+  set.seed(851)
+  n <- 100000L
+
+  # Half of each vector is one value and the other half new ones, which no
+  # block makes smaller: they are gathered again to be written, and take
+  # several blocks. The second vector has the same rows as its contexts.
+  half <- sample(rep(c(TRUE, FALSE), n / 2L))
+  few <- function(new) {
+    x <- numeric(n)
+    x[half] <- new
+    x
+  }
+  random <- few(runif(n / 2L))
+  decimals <- few(round(rnorm(n / 2L), 4L))
+  x <- list(random, decimals)
+  distinct <- function(x) 8 * length(unique(x))
+  expect_identical(replayed_values_size(x), distinct(random) + distinct(decimals))
+
+  # the first takes more than the limit
+  expect_identical(replayed_values_size(x, limit = 1e5), distinct(decimals))
+
+  # The steps of the times are coded and not their values, and the steps of
+  # the codes are tried after their values and lose.
+  codes <- c(3L, 700L, 12L, 90000L, 41L)[sample.int(5L, n, TRUE, c(.6, .2, .1, .06, .04))]
+  times <- cumsum(c(60L, 61L, 3600L)[sample.int(3L, n, TRUE, c(.9, .08, .02))])
+  x <- list(times, codes)
+  expect_true(has_feature(rws_serialize(x, "compact"), "context_steps"))
+  size <- replayed_values_size(x)
+  expect_identical(size, 4 * (length(unique(c(times[[1L]], diff(times)))) + 5))
 })

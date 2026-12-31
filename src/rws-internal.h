@@ -1317,6 +1317,7 @@ typedef struct rws_writer {
   rws_compression_policy index_policy;
   rws_block_workspace workspace;
   rws_measured measured;
+  rws_measured coded_values[2]; /* see rws_keep_blocks() */
   rws_wide_rows wide;
   rws_diagnostics* stats;
   uint8_t* buffer;
@@ -1857,6 +1858,9 @@ typedef struct rws_measure {
    'waited' and 'lost' are the statistics that count these. */
 bool rws_trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited);
 void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost);
+
+size_t rws_keep_blocks(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width);
+void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width);
 
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
 bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit);

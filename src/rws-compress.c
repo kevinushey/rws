@@ -2954,6 +2954,47 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   return bytes + saved.recycled.cost;
 }
 
+/* What rws_matrix_blocks() writes 'data' as, with the blocks kept for
+   rws_write_kept() up to what a writer keeps between vectors. As in
+   rws_wide_row_cost(), the literal's own record stays as it is. */
+size_t rws_keep_blocks(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t limit = w->measured.limit ? w->measured.limit : KEEP_MEASURED;
+  swap_measured(&w->measured, kept);
+  w->measured.limit = limit;
+  rws_measure_literal(w, data, n);
+  size_t cost = rws_matrix_cost(w, data, n, width);
+  swap_measured(&w->measured, kept);
+  return cost;
+}
+
+/* Write 'data', which has the bytes that rws_keep_blocks() last measured
+   but can be a copy of them: a block left as it is is taken from there,
+   and is written rather than lent. */
+void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width)
+{
+  bool whole = kept->complete;
+  kept->complete = false;
+  if (!whole || kept->n != n || kept->width != width || !same_prediction(&kept->prediction, &w->prediction)) {
+    rws_matrix_blocks(w, data, n, width);
+    return;
+  }
+
+  rws_writer_progress(w, n);
+  kept->replayed += n;
+  rws_add_features(&w->versions, kept->versions);
+  pass_prefix_run(w, kept->unfiltered);
+
+  size_t start = 0;
+  for (size_t i = 0; i < kept->n_spans; i++) {
+    const rws_borrowed* span = &kept->spans[i];
+    rws_writer_write(w, kept->bytes + start, span->offset - start);
+    rws_writer_write(w, data + ((uintptr_t) span->data - (uintptr_t) kept->data), span->n);
+    start = span->offset;
+  }
+  rws_writer_write(w, kept->bytes + start, kept->size - start);
+}
+
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width)
 {
   *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false };
