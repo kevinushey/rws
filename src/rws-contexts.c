@@ -51,6 +51,12 @@
 
 #include "rws-internal.h"
 
+#if defined(__aarch64__)
+# include <arm_neon.h>
+#elif defined(__x86_64__)
+# include <emmintrin.h>
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
 # define ALWAYS_INLINE inline __attribute__((always_inline))
 #else
@@ -77,6 +83,13 @@ typedef struct context_key {
    more than a logarithm of its numbers on a row. How a number is found
    is not part of the format: the counts are in the same order either way. */
 #define SMALL 16
+
+/* A tree can be of the counts of millions of numbers, and each row that they
+   code finds one and adds to it. It has this many entries to a node, so that
+   it takes few steps that wait for one another. Nodes of 32 loaded at most
+   4% faster. */
+#define NODE 16
+#define NODE_SHIFT 4
 
 typedef struct context {
   uint32_t n;     /* the sum of its counts */
@@ -131,6 +144,16 @@ typedef struct plan {
   size_t margin; /* what the planned size has on top of the bytes to write */
 } plan;
 
+/* How the trials of the vectors of 'rows' elements outside data frames have
+   gone. A writer goes from one length to another with the parts of one model
+   and the next, and seldom comes back to one from several lengths ago. */
+typedef struct loose_trials {
+  size_t rows;
+  rws_backoff backoff;
+} loose_trials;
+
+#define LOOSE_LENGTHS 4
+
 struct rws_contexts {
   context_key keys[RWS_CONTEXT_KEYS]; /* newest first */
   unsigned kept;
@@ -153,6 +176,8 @@ struct rws_contexts {
   size_t plain_room;
   uint32_t* plain_tree;
   size_t plain_tree_room;
+  uint32_t* after; /* one more than the first level's context after each number, or zero for none yet */
+  size_t after_room;
 
   /* the coded bytes */
   uint8_t* out;
@@ -169,6 +194,7 @@ struct rws_contexts {
   sample sample;
   sample screen;
   plan chosen;
+  size_t least; /* no more than what it can code its vector to */
 
   /* writer only: the steps or differences being tried, and what the
      trial of the values kept while they are */
@@ -178,6 +204,12 @@ struct rws_contexts {
   size_t kept_out_room;
   uint32_t* kept_firsts;
   size_t kept_firsts_room;
+
+  /* writer only: see rws_loose_due() */
+  loose_trials loose[LOOSE_LENGTHS]; /* the length seen last first */
+  bool outside; /* whether the vector being written is one of those */
+  bool tried;   /* whether a sample of it was coded */
+  bool won;
 
   struct tally* tally; /* writer only: see tally_bits() */
   size_t tallied;      /* the rows of the longest column that it was for */
@@ -219,6 +251,7 @@ void rws_free_contexts(rws_contexts* h)
   free(h->trees);
   free(h->plain);
   free(h->plain_tree);
+  free(h->after);
   free(h->out);
   free(h->symbols);
   free(h->values);
@@ -237,7 +270,7 @@ static size_t work_bytes(const rws_contexts* h)
 {
   return h->out_room + h->transformed_room + h->kept_out_room +
          (h->symbols_room + h->firsts_room + h->kept_firsts_room + h->plain_room + h->plain_tree_room +
-          h->sample.room + h->screen.room) * sizeof(uint32_t);
+          h->after_room + h->sample.room + h->screen.room) * sizeof(uint32_t);
 }
 
 void rws_context_space(const rws_contexts* h, size_t* released, size_t* held, bool* counts)
@@ -292,6 +325,7 @@ void rws_trim_contexts(rws_contexts* h)
   h->firsts = kept_array(h->firsts, &h->firsts_room, sizeof(uint32_t), &h->released);
   h->plain = kept_array(h->plain, &h->plain_room, sizeof(uint32_t), &h->released);
   h->plain_tree = kept_array(h->plain_tree, &h->plain_tree_room, sizeof(uint32_t), &h->released);
+  h->after = kept_array(h->after, &h->after_room, sizeof(uint32_t), &h->released);
   h->sample.data = kept_array(h->sample.data, &h->sample.room, sizeof(uint32_t), &h->released);
   h->screen.data = kept_array(h->screen.data, &h->screen.room, sizeof(uint32_t), &h->released);
 }
@@ -527,49 +561,170 @@ static uint32_t* find(table64* t, uint64_t key, bool insert, bool* inserted)
   return &at->value;
 }
 
-/* ---- trees of counts, as in Fenwick (1994) ---- */
+/* ---- trees of counts ---- */
 
-static void tree_add(uint32_t* tree, uint32_t size, uint32_t at)
-{
-  for (uint32_t i = at + 1; i <= size; i += i & (0 - i))
-    tree[i]++;
-}
+/*
+ * A tree sums the counts of up to 'room' numbers, in levels of nodes of NODE
+ * entries. An entry of the last level is a number, and one of a level above
+ * is a node of the level below it. Each holds the counts of those before it
+ * in its node. The levels follow one another from the first, of one node.
+ * An entry of a level is 1 << 'shift' numbers.
+ *
+ * Numbers are in order of first use, so those not used yet come after all
+ * that are. A tree starts with each number counted once, which no sum up to
+ * a number in use tells from what it was, and the first use of a number
+ * leaves the tree as it is.
+ */
 
-static uint64_t tree_before(const uint32_t* tree, uint32_t at)
+static ALWAYS_INLINE unsigned top_shift(uint32_t room)
 {
-  uint64_t sum = 0;
-  for (uint32_t i = at; i > 0; i -= i & (0 - i))
-    sum += tree[i];
-  return sum;
-}
-
-/* The highest power of two no greater than 'size', or 0 for 0. */
-static uint32_t highest_power(uint32_t size)
-{
-  if (size == 0)
-    return 0;
+  unsigned shift = 0;
 #if defined(__GNUC__) || defined(__clang__)
-  return UINT32_C(1) << (31 - __builtin_clz(size));
+  shift = (31 - (unsigned) __builtin_clz((room - 1) | 1)) / NODE_SHIFT * NODE_SHIFT;
 #else
-  uint32_t power = 1;
-  while (power <= size / 2)
-    power *= 2;
-  return power;
+  while ((room - 1) >> shift >= NODE)
+    shift += NODE_SHIFT;
+#endif
+  return shift;
+}
+
+/* The entries of a level, those past 'room' included. */
+static ALWAYS_INLINE size_t level_size(uint32_t room, unsigned shift)
+{
+  return ((size_t) ((room - 1) >> shift >> NODE_SHIFT) + 1) * NODE;
+}
+
+static size_t tree_size(uint32_t room)
+{
+  size_t size = level_size(room, 0);
+  for (unsigned shift = top_shift(room); shift > 0; shift -= NODE_SHIFT)
+    size += level_size(room, shift);
+  return size;
+}
+
+/* Count one more of entry 'at': one more before each entry after it. */
+static ALWAYS_INLINE void node_add(uint32_t* node, uint32_t at)
+{
+  static const uint32_t after[2 * NODE] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+  };
+  const uint32_t* more = after + NODE - 1 - at;
+#if defined(__aarch64__)
+  for (unsigned j = 0; j < NODE; j += 4)
+    vst1q_u32(node + j, vaddq_u32(vld1q_u32(node + j), vld1q_u32(more + j)));
+#elif defined(__x86_64__)
+  for (unsigned j = 0; j < NODE; j += 4) {
+    __m128i sums = _mm_loadu_si128((const __m128i*) (node + j));
+    __m128i added = _mm_loadu_si128((const __m128i*) (more + j));
+    _mm_storeu_si128((__m128i*) (node + j), _mm_add_epi32(sums, added));
+  }
+#else
+  for (unsigned j = 0; j < NODE; j++)
+    node[j] += more[j];
 #endif
 }
 
-/* The entry whose counts cover 'q', and in '*before' what comes before it. */
-static uint32_t tree_find(const uint32_t* tree, uint32_t size, uint64_t q, uint64_t* before)
+/* The last entry with no more than 'q' before it. The first has none. */
+static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
+{
+#if defined(__aarch64__)
+  uint32x4_t most = vdupq_n_u32(q);
+  uint32x4_t low = vaddq_u32(vcleq_u32(vld1q_u32(node), most), vcleq_u32(vld1q_u32(node + 4), most));
+  uint32x4_t high = vaddq_u32(vcleq_u32(vld1q_u32(node + 8), most), vcleq_u32(vld1q_u32(node + 12), most));
+  return 0 - vaddvq_u32(vaddq_u32(low, high)) - 1;
+#elif defined(__x86_64__)
+  /* as signed numbers, which rows are few enough for */
+  __m128i most = _mm_set1_epi32((int) q);
+  __m128i sum = _mm_setzero_si128();
+  for (unsigned j = 0; j < NODE; j += 4)
+    sum = _mm_add_epi32(sum, _mm_cmpgt_epi32(_mm_loadu_si128((const __m128i*) (node + j)), most));
+  sum = _mm_add_epi32(sum, _mm_shuffle_epi32(sum, _MM_SHUFFLE(1, 0, 3, 2)));
+  sum = _mm_add_epi32(sum, _mm_shuffle_epi32(sum, _MM_SHUFFLE(2, 3, 0, 1)));
+  return (uint32_t) (NODE - 1 + _mm_cvtsi128_si32(sum));
+#else
+  uint32_t entries = 0;
+  for (unsigned j = 0; j < NODE; j++)
+    entries += node[j] <= q;
+  return entries - 1;
+#endif
+}
+
+/* Each number counted once. The sums are added up because MSVC 19.51 and
+   19.52 get 'j << shift' and 'j * step' wrong in the last entry of a node,
+   which they make 15 << 15 at any shift. The test of a coded column in
+   tests/embed fails if they do. */
+static void start_tree(uint32_t* tree, uint32_t room)
+{
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    size_t size = level_size(room, shift);
+    uint32_t step = UINT32_C(1) << shift;
+    for (size_t i = 0; i < size; i += NODE) {
+      uint32_t sum = 0;
+      for (uint32_t j = 0; j < NODE; j++) {
+        tree[i + j] = sum;
+        sum += step;
+      }
+    }
+    if (shift == 0)
+      return;
+    tree += size;
+  }
+}
+
+static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at)
+{
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    uint32_t index = at >> shift;
+    node_add(tree + index / NODE * NODE, index % NODE);
+    if (shift == 0)
+      return;
+    tree += level_size(room, shift);
+  }
+}
+
+/* 'n' more of 'at'. */
+static void tree_add_many(uint32_t* tree, uint32_t room, uint32_t at, uint32_t n)
+{
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    uint32_t index = at >> shift;
+    uint32_t* node = tree + index / NODE * NODE;
+    for (uint32_t j = index % NODE + 1; j < NODE; j++)
+      node[j] += n;
+    if (shift == 0)
+      return;
+    tree += level_size(room, shift);
+  }
+}
+
+/* What the counts of the numbers before 'at' add up to. */
+static ALWAYS_INLINE uint64_t tree_before(const uint32_t* tree, uint32_t room, uint32_t at)
+{
+  uint64_t sum = 0;
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    sum += tree[at >> shift];
+    if (shift == 0)
+      return sum;
+    tree += level_size(room, shift);
+  }
+}
+
+/* The number whose counts cover 'q', which is below what they add up to,
+   and in '*before' what comes before it. */
+static ALWAYS_INLINE uint32_t tree_find(const uint32_t* tree, uint32_t room, uint64_t q, uint64_t* before)
 {
   uint32_t at = 0;
-  uint64_t sum = 0;
-  for (uint32_t step = highest_power(size); step > 0; step >>= 1) {
-    if (at + step <= size && sum + tree[at + step] <= q) {
-      at += step;
-      sum += tree[at];
-    }
+  uint32_t left = (uint32_t) q;
+  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
+    const uint32_t* node = tree + (size_t) at * NODE;
+    uint32_t j = node_find(node, left);
+    left -= node[j];
+    at = at * NODE + j;
+    if (shift == 0)
+      break;
+    tree += level_size(room, shift);
   }
-  *before = sum;
+  *before = q - left;
   return at;
 }
 
@@ -584,27 +739,34 @@ static void empty_model(rws_contexts* h, uint32_t alphabet)
   empty_table(&h->members);
 
   h->plain = grow(h->plain, &h->plain_room, (size_t) alphabet + 1, sizeof(uint32_t));
-  h->plain_tree = grow(h->plain_tree, &h->plain_tree_room, (size_t) alphabet + 1, sizeof(uint32_t));
   memset(h->plain, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
-  memset(h->plain_tree, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
+  size_t size = tree_size(alphabet);
+  h->plain_tree = grow(h->plain_tree, &h->plain_tree_room, size, sizeof(uint32_t));
+  start_tree(h->plain_tree, alphabet);
 }
 
-/* context_for() of a key the model has no context for yet. */
-static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
+/* The index of a new context, or UINT32_MAX if there is no room for it. */
+static RWS_NOINLINE uint32_t add_context(rws_contexts* h)
 {
   if (h->n_contexts == RWS_CONTEXT_MAX_CONTEXTS)
     return UINT32_MAX;
   if (h->most_contexts != 0 && h->n_contexts == h->most_contexts)
     rws_corrupt("invalid coded column");
 
-  bool inserted = false;
-  uint32_t* at = find(&h->lookup, key, true, &inserted);
-  if (inserted) {
-    h->contexts = grow(h->contexts, &h->contexts_room, h->n_contexts + 1, sizeof(context));
-    *at = (uint32_t) h->n_contexts;
-    h->contexts[h->n_contexts++] = (context) { 0 };
+  h->contexts = grow(h->contexts, &h->contexts_room, h->n_contexts + 1, sizeof(context));
+  h->contexts[h->n_contexts] = (context) { 0 };
+  return (uint32_t) h->n_contexts++;
+}
+
+/* context_for() of a key the model has no context for yet. */
+static RWS_NOINLINE uint32_t new_context(rws_contexts* h, uint64_t key)
+{
+  uint32_t index = add_context(h);
+  if (index != UINT32_MAX) {
+    bool inserted;
+    *find(&h->lookup, key, true, &inserted) = index;
   }
-  return *at;
+  return index;
 }
 
 /* The index of the context a key names, made if it is new, or UINT32_MAX
@@ -644,7 +806,7 @@ static uint32_t position(rws_contexts* h, const context* c, uint32_t symbol)
 static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
 {
   if (c->tree)
-    return tree_before(h->trees + c->tree - 1, j);
+    return tree_before(h->trees + c->tree - 1, c->room, j);
 
   const entry* e = h->entries + c->at;
   uint64_t sum = 0;
@@ -657,22 +819,11 @@ static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
    '*start' the sum of those before it. */
 static uint32_t covering(const rws_contexts* h, const context* c, uint64_t q, uint64_t* start)
 {
+  if (c->tree)
+    return tree_find(h->trees + c->tree - 1, c->room, q, start);
+
   uint64_t sum = 0;
   uint32_t j = 0;
-  if (c->tree) {
-    /* tree_find() for a room that is a power of two: the last node, all
-       the counts, is past 'q', so the search starts below it */
-    const uint32_t* tree = h->trees + c->tree - 1;
-    for (uint32_t step = c->room / 2; step > 0; step >>= 1) {
-      if (sum + tree[j + step] <= q) {
-        j += step;
-        sum += tree[j];
-      }
-    }
-    *start = sum;
-    return j;
-  }
-
   const entry* e = h->entries + c->at;
   while (j + 1 < c->kinds && sum + e[j].count <= q)
     sum += e[j++].count;
@@ -707,18 +858,14 @@ static RWS_NOINLINE void make_room(rws_contexts* h, context* c, bool members, bo
     return;
 
   /* a tree over the new room, and the entries it now covers */
-  h->trees = grow(h->trees, &h->trees_room, h->n_trees + room + 1, sizeof(uint32_t));
+  size_t size = tree_size(room);
+  h->trees = grow(h->trees, &h->trees_room, h->n_trees + size, sizeof(uint32_t));
   uint32_t* tree = h->trees + h->n_trees;
   c->tree = (uint32_t) h->n_trees + 1;
-  h->n_trees += room + 1;
-  tree[0] = 0;
-  for (uint32_t i = 1; i <= room; i++)
-    tree[i] = i <= c->kinds ? e[i - 1].count : 0;
-  for (uint32_t i = 1; i <= room; i++) {
-    uint32_t parent = i + (i & (0 - i));
-    if (parent <= room)
-      tree[parent] += tree[i];
-  }
+  h->n_trees += size;
+  start_tree(tree, room);
+  for (uint32_t j = 0; j < c->kinds; j++)
+    tree_add_many(tree, room, j, e[j].count - 1);
 }
 
 /* One more of entry 'j' of 'c', which is c->kinds for a number it has not seen. */
@@ -726,12 +873,14 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
 {
   if (j == c->kinds) {
     make_room(h, c, members, trees);
-    h->entries[c->at + j] = (entry) { symbol, 0 };
+    h->entries[c->at + j] = (entry) { symbol, 1 };
     c->kinds++;
+    c->n++;
     if (members && c->room > SMALL) {
       bool inserted;
       *find(&h->members, member_key(h, c, symbol), true, &inserted) = j;
     }
+    return;
   }
 
   h->entries[c->at + j].count++;
@@ -831,6 +980,48 @@ static RWS_NOINLINE void carry(rws_contexts* h)
   while (++h->out[--i] == 0) {}
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+# define SHIFTS_AT_ONCE 1
+#endif
+
+/* Add digits until 'range' has no room for another. A number can take none
+   of them, one or more, whatever those before it took: a loop would have the
+   processor guess wrong for many rows. */
+static ALWAYS_INLINE void add_digits(rws_contexts* h, coder* c, int mode)
+{
+#ifdef SHIFTS_AT_ONCE
+  unsigned digits = (unsigned) __builtin_clzll(c->range | 1) / 8;
+  uint64_t next;
+  if (mode == ENCODE) {
+    if (h->out_room - h->out_size < sizeof(next))
+      h->out = grow(h->out, &h->out_room, h->out_size + sizeof(next), 1);
+    next = __builtin_bswap64(c->low);
+    memcpy(h->out + h->out_size, &next, sizeof(next));
+    h->out_size += digits;
+    c->low <<= 8 * digits;
+    c->range <<= 8 * digits;
+    return;
+  }
+  if (c->at + sizeof(next) <= c->in_size) {
+    memcpy(&next, c->in + c->at, sizeof(next));
+    next = __builtin_bswap64(next);
+    c->at += digits;
+    c->code = (c->code << (8 * digits)) | (next >> 1 >> (63 - 8 * digits));
+    c->range <<= 8 * digits;
+    return;
+  }
+#endif
+  while (c->range < DIGIT_ROOM) {
+    if (mode == ENCODE) {
+      put(h, (uint8_t) (c->low >> 56));
+      c->low <<= 8;
+    } else {
+      c->code = (c->code << 8) | take(c);
+    }
+    c->range <<= 8;
+  }
+}
+
 /* Narrow to [start, start + size) of a total whose share of the range
    is 'unit'. */
 static ALWAYS_INLINE void narrow_by(rws_contexts* h, coder* c, int mode, uint64_t start, uint64_t size, uint64_t unit)
@@ -848,16 +1039,7 @@ static ALWAYS_INLINE void narrow_by(rws_contexts* h, coder* c, int mode, uint64_
     if (c->code >= c->range)
       rws_corrupt("invalid coded column");
   }
-
-  while (c->range < DIGIT_ROOM) {
-    if (mode == ENCODE) {
-      put(h, (uint8_t) (c->low >> 56));
-      c->low <<= 8;
-    } else {
-      c->code = (c->code << 8) | take(c);
-    }
-    c->range <<= 8;
-  }
+  add_digits(h, c, mode);
 }
 
 /* Narrow to [start, start + size) of 'total'. */
@@ -881,14 +1063,14 @@ static ALWAYS_INLINE void narrow(rws_contexts* h, coder* c, int mode, uint64_t s
   narrow_by(h, c, mode, start, size, c->range / total);
 }
 
-/* Where the decoder is in a total whose share of the range is 'unit'.
-   The range can have a little left past the total, which no encoder
-   uses: a number there counts as in the last part, and narrow_by()
-   refuses it as past that. */
-static ALWAYS_INLINE uint64_t target(const coder* c, uint64_t total, uint64_t unit)
+/* Whether the decoder is past the first 'counted' of a total whose share of
+   the range is 'unit', and so at an escape. The range can have a little
+   left past the total, which no encoder uses: a number there counts as an
+   escape or, without one, as in the last part, and narrow_by() refuses it
+   as past that. This spares an escape the division that finds a number. */
+static ALWAYS_INLINE bool past(const coder* c, uint64_t counted, uint64_t unit)
 {
-  uint64_t t = c->code / unit;
-  return t < total ? t : total - 1;
+  return c->code >= counted * unit;
 }
 
 /* ---- coding a vector ---- */
@@ -956,12 +1138,14 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
      the updates of levels that did not code a number find it by value. */
   bool trees = mode != COUNT;
   bool members = mode != DECODE || k->all_levels;
-  empty_model(h, k->alphabet);
+  uint32_t alphabet = k->alphabet;
+  empty_model(h, alphabet);
   uint64_t weight = k->weight;
   unsigned shift = weight == 1 ? 0 : weight == 2 ? 1 : 2;
   uint64_t plain_n = 0;
   uint32_t plain_kinds = 0;
   uint32_t previous = 0; /* one more than the number of the row before */
+  uint32_t most = 0;     /* DECODE: the most frequent number with no context */
 
   /* The contexts of the levels before the first with the row before are
      found AHEAD_ROWS rows at a time, before those of the levels from it,
@@ -973,6 +1157,15 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     fixed++;
   if (fixed < levels && (uint64_t) n * levels > RWS_CONTEXT_MAX_CONTEXTS)
     fixed = 0;
+  /* With the row before as the first level, the number in it is all that
+     names the context. The decoder cannot look for that any sooner than it
+     has the number, so it is kept by number and takes no search. */
+  bool follows = levels > 0 && k->ids[0] == NULL;
+  if (follows) {
+    h->after = grow(h->after, &h->after_room, (size_t) alphabet + 1, sizeof(uint32_t));
+    memset(h->after, 0, ((size_t) alphabet + 1) * sizeof(uint32_t));
+  }
+
   uint32_t ahead[AHEAD_ROWS][RWS_CONTEXT_LEVELS];
   uint64_t hashes[AHEAD_ROWS];
 
@@ -987,7 +1180,15 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     /* as indices first: making a context can move the others */
     uint32_t* index = ahead[r];
     uint64_t hash = hashes[r];
-    for (unsigned j = fixed; j < levels; j++) {
+    unsigned next = fixed;
+    if (follows) {
+      hash = extend(hash, previous);
+      /* one level leaves nothing that would find it in the table */
+      if (h->after[previous] == 0)
+        h->after[previous] = (levels == 1 ? add_context(h) : context_for(h, hash)) + 1;
+      index[next++] = h->after[previous] - 1;
+    }
+    for (unsigned j = next; j < levels; j++) {
       uint64_t part = k->ids[j] ? (UINT64_C(1) << 32 | k->ids[j][i]) : previous;
       hash = extend(hash, part);
       index[j] = context_for(h, hash);
@@ -1019,13 +1220,12 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       uint32_t at;
       if (mode == DECODE) {
         uint64_t unit = c->range / total;
-        uint64_t t = target(c, total, unit);
-        if (t >= counted) {
+        if (past(c, counted, unit)) {
           narrow_by(h, c, mode, counted, escape, unit);
           continue;
         }
         uint64_t start;
-        at = covering(h, x, t >> shift, &start);
+        at = covering(h, x, (c->code / unit) >> shift, &start);
         symbol = h->entries[x->at + at].symbol;
         narrow_by(h, c, mode, weight * start, weight * h->entries[x->at + at].count, unit);
       } else {
@@ -1044,18 +1244,24 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
     if (level == -2 && plain_n == 0) {
       level = -1;
     } else if (level == -2) {
-      uint64_t escape = plain_kinds < k->alphabet ? (uint64_t) plain_kinds + 1 : 0;
+      uint64_t escape = plain_kinds < alphabet ? (uint64_t) plain_kinds + 1 : 0;
       uint64_t counted = weight * plain_n;
       uint64_t total = counted + escape;
       if (mode == DECODE) {
         uint64_t unit = c->range / total;
-        uint64_t t = target(c, total, unit);
-        if (t >= counted) {
+        bool beyond = past(c, counted, unit);
+        if (beyond && escape) {
           narrow_by(h, c, mode, counted, escape, unit);
           level = -1;
         } else {
-          uint64_t start;
-          symbol = tree_find(h->plain_tree, k->alphabet, t >> shift, &start);
+          /* The most frequent number can be that of half the rows. Looking
+             there first spares those the division and the nodes, each of
+             which waits for the one before. */
+          uint64_t start = tree_before(h->plain_tree, alphabet, most);
+          if (c->code - weight * start * unit < weight * h->plain[most] * unit)
+            symbol = most;
+          else
+            symbol = tree_find(h->plain_tree, alphabet, beyond ? plain_n - 1 : (c->code / unit) >> shift, &start);
           narrow_by(h, c, mode, weight * start, weight * h->plain[symbol], unit);
           level = 0;
         }
@@ -1063,7 +1269,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
         narrow(h, c, mode, counted, escape, total);
         level = -1;
       } else {
-        uint64_t start = mode == COUNT ? 0 : tree_before(h->plain_tree, symbol);
+        uint64_t start = mode == COUNT ? 0 : tree_before(h->plain_tree, alphabet, symbol);
         narrow(h, c, mode, weight * start, weight * h->plain[symbol], total);
         level = 0;
       }
@@ -1084,12 +1290,13 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       count(h, x, at, symbol, members, trees);
     }
     if (lowest <= 0) {
-      if (h->plain[symbol] == 0)
-        plain_kinds++;
-      h->plain[symbol]++;
+      uint32_t seen = h->plain[symbol]++;
       plain_n++;
-      if (trees)
-        tree_add(h->plain_tree, k->alphabet, symbol);
+      plain_kinds += seen == 0;
+      if (mode == DECODE && h->plain[symbol] > h->plain[most])
+        most = symbol;
+      if (trees && seen != 0)
+        tree_add(h->plain_tree, alphabet, symbol);
     }
 
     if (mode == DECODE)
@@ -1889,16 +2096,85 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
   return header_size(p) + p->coded;
 }
 
+/*
+ * No more than what code_plan() would return for h->chosen, without coding
+ * anything.
+ *
+ * A number is coded in its share of a total. With no context, the shares of a
+ * number seen 'c' times are the weight times 1, 2 and so on up to c - 1, and
+ * those of the 'distinct' escapes come to the factorial of 'distinct'. The
+ * total before row i is the weight times i and, until every number has been
+ * seen, one more than those that have. So counting the numbers is enough,
+ * but for those escapes, which are taken as what they were up to FLOOR_ROWS
+ * rows before. With contexts it would take a count for each number in each
+ * context.
+ */
+#define FLOOR_ROWS 1024
+
+static size_t least_coded(rws_writer* w, size_t n)
+{
+  rws_contexts* h = w->histories.contexts;
+  const plan* p = &h->chosen;
+  if (p->levels != 0)
+    return 0;
+
+  h->plain = grow(h->plain, &h->plain_room, p->distinct, sizeof(uint32_t));
+  uint32_t* counts = h->plain;
+  memset(counts, 0, p->distinct * sizeof(uint32_t));
+
+  double weight = (double) (1u << (p->model & MODEL_WEIGHT));
+  double nats = (double) (p->distinct - 1) * log(weight);
+  nats += lgamma((double) n) - lgamma((double) p->distinct + 1);
+  uint32_t seen = 0;
+  for (size_t start = 0; start < n;) {
+    if (start % LOOK_ROWS == 0 && start != 0)
+      rws_writer_poll(w);
+
+    size_t end = n - start < FLOOR_ROWS ? n : start + FLOOR_ROWS;
+    uint32_t before = seen;
+    size_t escapes = seen < p->distinct ? end - start : 0;
+    for (size_t i = start; i < end; i++) {
+      uint32_t number = h->symbols[i];
+      counts[number]++;
+      if (number >= seen) {
+        seen = number + 1;
+        if (seen == p->distinct)
+          escapes = i + 1 - start;
+      }
+    }
+    nats += (double) escapes * log1p(before / (weight * (double) end));
+    start = end;
+  }
+
+  /* Most numbers of a column of many share their count with others, and
+     lgamma() is slow on Windows. */
+  size_t alike[256] = { 0 };
+  for (size_t j = 0; j < p->distinct; j++) {
+    if (counts[j] < 256)
+      alike[counts[j]]++;
+    else
+      nats -= lgamma((double) counts[j]);
+  }
+  for (unsigned count = 3; count < 256; count++) {
+    if (alike[count])
+      nats -= (double) alike[count] * lgamma((double) count);
+  }
+  return nats > 0 ? (size_t) (nats / log(2) / 8) : 0;
+}
+
 /* Choose contexts for the numbers in h->symbols, of h->chosen. Returns what
-   the sample says the coded numbers take. */
+   the sample says the coded numbers take, or h->least if that is more: a
+   sample misses many of the values of a column that has thousands. */
 static double estimate(rws_writer* w, size_t n)
 {
   rws_contexts* h = w->histories.contexts;
+  h->tried = true;
   if (w->stats != NULL)
     w->stats->context_samples++;
   size_t sampled;
   double bits = choose(h, &h->chosen, n, &sampled);
-  return bits / 8 * ((double) n / (double) sampled);
+  h->least = least_coded(w, n);
+  return fmax(bits / 8 * ((double) n / (double) sampled), (double) h->least);
 }
 
 /* Whether a lookup has won a block that was measured, for which
@@ -1962,11 +2238,17 @@ static bool may_fit(rws_writer* w, double coded, size_t budget)
   return coded < (double) budget;
 }
 
-/* Choose contexts and code the numbers, if the sample says that they can
-   come under 'budget' bytes. */
-static size_t code_under(rws_writer* w, size_t n, size_t budget, unsigned width)
+/* Whether the numbers can come under 'budget' bytes with the contexts that
+   estimate() chose. Unlike may_fit(), this is never wrong about one that
+   could. */
+static bool can_fit(rws_writer* w, size_t budget)
 {
-  return may_fit(w, estimate(w, n), budget) ? code_chosen(w, n, width) : SIZE_MAX;
+  if (w->histories.contexts->least < budget)
+    return true;
+
+  if (w->stats != NULL)
+    w->stats->values[RWS_STAT_context_ruled_out]++;
+  return false;
 }
 
 /* How far the blocks of a dictionary's indices are measured: rws_measure
@@ -2063,6 +2345,13 @@ static size_t margin_over(const rws_writer* w, size_t literal, size_t n)
   return bar < literal ? literal - bar : 0;
 }
 
+/* Whether blocks of 'literal' bytes, if they were measured, take no more
+   than what coding them has to save. */
+static bool no_room(const rws_writer* w, size_t literal, size_t n)
+{
+  return literal && margin_over(w, literal, n) >= literal;
+}
+
 /* The least that blocks can take for 'coded' bytes in their place to save
    the margin, or a little more. */
 static size_t literal_for(size_t coded, size_t n)
@@ -2078,6 +2367,45 @@ static size_t likely(double coded)
   return (size_t) (coded + coded / 16) + 32;
 }
 
+/*
+ * The columns of a data frame often follow from one another. The elements of
+ * another list, and the variables of an environment, seldom do, and a trial
+ * can take as long as writing the vector does. So a trial is passed over
+ * after others on vectors of the same length have lost, as rws_trial_due()
+ * passes over the blocks of a vector: only vectors of one length can be the
+ * contexts of each other. One that was given up before a sample was coded
+ * took little time, and does not count.
+ *
+ * Returns whether to try the vector of 'n' elements that is written next.
+ * rws_loose_tried() then takes how it went.
+ */
+bool rws_loose_due(rws_writer* w, size_t n)
+{
+  if (!w->policy.try_contexts || !key_rows(n))
+    return false;
+
+  rws_contexts* h = contexts_of(&w->histories);
+  unsigned at = 0;
+  while (at < LOOSE_LENGTHS - 1 && h->loose[at].rows != n)
+    at++;
+  loose_trials trials = h->loose[at];
+  if (trials.rows != n)
+    trials = (loose_trials) { .rows = n };
+  memmove(h->loose + 1, h->loose, at * sizeof(*h->loose));
+  h->loose[0] = trials;
+  h->tried = h->won = false;
+  h->outside = rws_trial_due(&h->loose[0].backoff, w->stats, RWS_STAT_context_waited);
+  return h->outside;
+}
+
+void rws_loose_tried(rws_writer* w)
+{
+  rws_contexts* h = w->histories.contexts;
+  h->outside = false;
+  if (h->tried)
+    rws_trial_tried(&h->loose[0].backoff, h->won, w->stats, RWS_STAT_context_lost);
+}
+
 static bool worth_trying(rws_writer* w, size_t n)
 {
   if (!w->policy.try_contexts || !key_rows(n))
@@ -2085,6 +2413,25 @@ static bool worth_trying(rws_writer* w, size_t n)
 
   contexts_of(&w->histories);
   return true;
+}
+
+/* From this many rows on, a sample is looked at before all of them are. */
+#define LOOK_FIRST_ROWS (4 * (size_t) SAMPLE_ROWS)
+
+/* Whether a sample has as many rows with a value seen before as to expect
+   that number_column() gets to the end. A column that it does leaves a
+   quarter of its rows to such values. So there are as many pairs of equal
+   rows at least, and a sample of 'm' rows has m * m / 4n of them or more,
+   wherever they are. This asks for half of that. */
+static bool likely_repeats(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t m = SAMPLE_ROWS;
+  h->sample.data = grow(h->sample.data, &h->sample.room, m, sizeof(uint32_t));
+  sample_rows(h->sample.data, n, m);
+  uint8_t* values = rws_writer_scratch(w, m * width);
+  rws_gather(values, data, h->sample.data, m, width);
+  size_t repeats = m - number_values(NULL, h, values, m, width, m);
+  return (uint64_t) repeats * 8 * n >= (uint64_t) m * m;
 }
 
 /*
@@ -2100,6 +2447,26 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   p->rows = n;
   p->transform = transform;
   p->key = key;
+
+  rws_measure m;
+  bool measuring = false;
+  if (transform == VALUES && n >= LOOK_FIRST_ROWS) {
+    if (likely_repeats(w, h, data, n, width)) {
+      /* Blocks that take less than the margin leave nothing to save, and
+         numbering a long column takes longer than measuring that much. */
+      if (!*literal) {
+        measuring = true;
+        rws_start_measure(w, &m, data, n * width, width);
+        if (rws_measure_to(w, &m, literal_for(0, n)))
+          *literal = m.size;
+      }
+    } else if (h->outside) {
+      return SIZE_MAX;
+    }
+  }
+  if (no_room(w, *literal, n))
+    return SIZE_MAX;
+
   size_t most = n / DISTINCT_SHARE;
   if (transform == VALUES && n >= MANY_MIN_ROWS)
     most = n * (DISTINCT_SHARE - 1) / DISTINCT_SHARE;
@@ -2112,7 +2479,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
   rws_gather(values, numbers, h->firsts, p->distinct, width);
   rws_prediction saved = rws_suspend_prediction(w);
-  size_t dictionary = rws_matrix_cost(w, values, p->distinct * width, width);
+  size_t dictionary = rws_keep_blocks(w, &w->coded_values[transform != VALUES], values, p->distinct * width, width);
   w->prediction = saved;
 
   /* Columns that code well take well under what their blocks do. Measure
@@ -2125,8 +2492,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   size_t coded = SIZE_MAX;
   bool made = false, looked_up = false;
   if (!*literal) {
-    rws_measure m;
-    rws_start_measure(w, &m, data, n * width, width);
+    if (!measuring)
+      rws_start_measure(w, &m, data, n * width, width);
     if (!rws_measure_to(w, &m, literal_for(dictionary, n))) {
       estimated = estimate(w, n);
       if (!rws_measure_to(w, &m, literal_for(dictionary + likely(estimated), n))) {
@@ -2153,6 +2520,8 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
   if (estimated < 0)
     estimated = estimate(w, n);
   if (!may_fit(w, estimated, ceiling - dictionary))
+    return SIZE_MAX;
+  if (!made && !can_fit(w, ceiling - dictionary - margin))
     return SIZE_MAX;
   if (!made)
     coded = code_chosen(w, n, width);
@@ -2686,12 +3055,13 @@ size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned 
   w->prediction.sample_savings = &saved;
   size_t size = plan_numbers(w, h, data, data, n, width, literal, SIZE_MAX, VALUES, 0);
   bool stepped = false;
-  if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL))
+  if (w->policy.try_context_steps && (kind == RWS_INT || kind == RWS_REAL) && !no_room(w, *literal, n))
     size = plan_transform(w, h, data, n, kind, literal, size, &stepped);
   w->prediction.sample_savings = NULL;
   release_model(h);
   if (!stepped)
     trim_steps(h);
+  h->won = h->won || size != SIZE_MAX;
   return size;
 }
 
@@ -2746,7 +3116,7 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
   uint8_t* values = rws_writer_scratch(w, p->distinct * width);
   rws_gather(values, p->transform != VALUES ? h->transformed : data, h->firsts, p->distinct, width);
   rws_prediction saved = rws_suspend_prediction(w);
-  rws_matrix_blocks(w, values, p->distinct * width, width);
+  rws_write_kept(w, &w->coded_values[p->transform != VALUES], values, p->distinct * width, width);
   w->prediction = saved;
   write_coded(w);
   if (w->stats != NULL && p->transform != VALUES)
@@ -2778,9 +3148,18 @@ static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const r
 static size_t code_indices(rws_writer* w, size_t n, size_t literal)
 {
   rws_contexts* h = w->histories.contexts;
-  size_t size = code_under(w, n, literal, sizeof(uint32_t));
+  size_t margin = margin_for(literal, n);
+  if (margin >= literal)
+    return SIZE_MAX;
+
+  size_t size = SIZE_MAX;
+  if (may_fit(w, estimate(w, n), literal) && can_fit(w, literal - margin))
+    size = code_chosen(w, n, sizeof(uint32_t));
   release_model(h);
-  return size != SIZE_MAX && rws_context_saves(size, literal, n) ? size : SIZE_MAX;
+  if (size == SIZE_MAX || !rws_context_saves(size, literal, n))
+    return SIZE_MAX;
+  h->won = true;
+  return size;
 }
 
 size_t rws_planned_margin(const rws_writer* w)
@@ -2840,16 +3219,19 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
     size = code_chosen(w, n, sizeof(uint32_t));
   if (size == SIZE_MAX || !rws_context_saves(size, literal, n)) {
     literal = index_cost(w, &m, SIZE_MAX) + varint_size(p->rows) + varint_size(p->distinct);
-    if (!may_fit(w, estimated, literal))
+    size_t margin = margin_for(literal, n);
+    if (margin >= literal || !may_fit(w, estimated, literal))
       size = SIZE_MAX;
     else if (!made)
-      size = code_chosen(w, n, sizeof(uint32_t));
+      size = can_fit(w, literal - margin) ? code_chosen(w, n, sizeof(uint32_t)) : SIZE_MAX;
     else if (!looked_up)
       size = try_key_alone(w, n, sizeof(uint32_t), size);
   }
   release_model(h);
   w->prediction.sample_savings = NULL;
-  return size != SIZE_MAX && rws_context_saves(size, literal, n);
+  bool won = size != SIZE_MAX && rws_context_saves(size, literal, n);
+  h->won = h->won || won;
+  return won;
 }
 
 /* The most strings that a coded dictionary of a column of 'n' rows can

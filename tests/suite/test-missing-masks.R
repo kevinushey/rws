@@ -97,7 +97,8 @@ test_that("a run of gaps that crosses two words of a mask counts once", {
 })
 
 test_that("a literal much smaller than the values present takes no trial", {
-  scope_envvars(compression_switches)
+  # The trial of contexts would have measured the literals before this one.
+  scope_envvars(compression_switches, RWS_CONTEXTS = 0)
   set.seed(826)
   n <- 65536L
   missing <- runif(n) < 0.2

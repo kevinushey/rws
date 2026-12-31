@@ -515,6 +515,8 @@ test_that("compact enables every size optimization by default", {
   overlapping <- c("RWS_PREDICT", "RWS_MISSING_MASKS")
   # and these strings are written as the numbers in them
   digits <- c("RWS_LARGE_DICTIONARIES", "RWS_STRING_DELTAS", "RWS_STRING_PLANES")
+  # and contexts take these values from their groups in fewer bytes
+  grouped <- "RWS_GROUP_LOOKUP"
   for (option in names(cases)) {
     if (option %in% c("RWS_GRID", "RWS_DECIMAL_PREDICTION", "RWS_MISSING_TERMS") && !packs_decimals())
       next
@@ -522,11 +524,13 @@ test_that("compact enables every size optimization by default", {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
     if (option %in% digits)
       Sys.setenv(RWS_DIGITS = 0)
+    if (option %in% grouped)
+      Sys.setenv(RWS_CONTEXTS = 0)
     x <- cases[[option]]
     bytes <- rws_serialize(x, "compact")
     set_compression_switches("0", option)
     without <- rws_serialize(x, "compact")
-    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS"))
+    Sys.unsetenv(c(option, "RWS_MATRIX_ROWS", "RWS_DIGITS", "RWS_CONTEXTS"))
     expect_lt(length(bytes), length(without))
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   }

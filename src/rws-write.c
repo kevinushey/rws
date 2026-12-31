@@ -4986,6 +4986,7 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
     rws_plan_rows(w, names, items, (size_t) n);
   }
   bool table = w->policy.try_contexts && n >= 2 && is_table(owner);
+  bool loose = w->policy.try_contexts && n >= 2 && !table;
   rws_column_order order = { 0 };
   /* The reader takes an order only for a list with attributes of its own. */
   if (table && (tag & RWS_FLAG_ATTR) && w->policy.try_column_order && elements == x &&
@@ -5053,6 +5054,7 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
     if (name)
       rws_unplan_rows(w->histories.derived, (size_t) i);
     w->table_column = table || (columns && w->n_coefficients && TYPEOF(items[i]) == REALSXP);
+    w->loose_vector = loose && !w->table_column;
     filling.written = rws_is_reordered(order) ? 0 : pos;
     if (seeing != NULL)
       fit_wrote(seeing, x, i, items[i]);
@@ -5068,8 +5070,8 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
   }
   w->filling = filling.previous;
   rws_end_pins(w->histories.derived, &filling);
-  /* the trials of its columns are done with */
-  if (table || columns != NULL)
+  /* the trials of its elements are done with */
+  if (table || loose || columns != NULL)
     rws_trim_contexts(w->histories.contexts);
   if (plans != NULL)
     end_plans(w, plans);
@@ -5547,6 +5549,9 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 
     switch (binding.type) {
     case RWS_BINDING_VALUE:
+      w->loose_vector = n >= 2;
+      write_item(w, binding.value, false);
+      break;
     case RWS_BINDING_ACTIVE:
       write_item(w, binding.value, false);
       break;
@@ -5570,6 +5575,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
 
     w->in_progress = value.outer;
   }
+  rws_trim_contexts(w->histories.contexts);
 
   if (count != 0)
     UNPROTECT(3);
@@ -7518,7 +7524,9 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
 {
   /* only this item, and none written in the course of it */
   bool column = w->table_column;
+  bool loose = w->loose_vector;
   w->table_column = false;
+  w->loose_vector = false;
 
   SEXPTYPE type = TYPEOF(x);
   switch (type) {
@@ -7686,6 +7694,10 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     rws_writer_keep(w, wrapped);
   SEXP elements = wrapped != NULL ? wrapped : x;
 
+  loose = loose && (kind == RWS_LGL || kind == RWS_INT || kind == RWS_REAL || kind == RWS_STR) &&
+    rws_loose_due(w, (size_t) XLENGTH(elements));
+  column = column || loose;
+
   switch (kind) {
   case RWS_LGL:
   case RWS_INT:
@@ -7750,6 +7762,9 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
     write_native(w, x);
     break;
   }
+
+  if (loose)
+    rws_loose_tried(w);
 
   /* The vector writers are out of line so their stack frames are gone
      before another vector is written as an attribute of this one. */

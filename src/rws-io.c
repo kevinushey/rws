@@ -1224,6 +1224,10 @@ void rws_writer_close(rws_writer* w)
   free_workspace(&w->workspace);
   free(w->measured.bytes);
   free(w->measured.spans);
+  for (int i = 0; i < 2; i++) {
+    free(w->coded_values[i].bytes);
+    free(w->coded_values[i].spans);
+  }
   free(w->parts.bytes);
   free(w->parts.part.bytes);
   free(w->parts.part.spans);

@@ -1,7 +1,9 @@
 # Coding columns from their contexts
 
 Compact mode can code a column of a data frame from what the columns
-before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
+before it, and the row before, make likely (#476). It tries the elements
+of other lists and the variables of an environment as well: see
+[Lists and environments](#lists-and-environments). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
 layout. Only a file that uses it sets feature bit 43, and bit 44 as well
@@ -273,7 +275,8 @@ the most that a compact save of `covid` held.
 ## What the writer tries
 
 The trial runs on a column of a data frame of at least two columns, with
-1,024 to 67,108,864 rows and at least two distinct values. It comes before
+1,024 to 67,108,864 rows and at least two distinct values, and on some
+[vectors outside one](#lists-and-environments). It comes before
 those of the one-column dictionary and of missing masks. An integer or
 double matrix of at least two rows and two columns has layouts of its own
 and skips it. A logical, integer or double column can have no more distinct
@@ -314,6 +317,13 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    of one block is always measured in full. A column whose blocks take so
    little that coding it in no bytes would not save the margin is left to
    them before a sample is taken.
+   When the sample chose no context, the coded bytes follow from how
+   often each value comes up. The writer counts all of the rows for that,
+   and does not code a column that cannot win. The count is a lower bound:
+   on 583 columns of 1,024 to 200,000 rows, each at three weights, it was
+   never over, and from 20,000 rows on at most 1% under. It also stands in
+   for the sample's estimate where that is less, as it is for a column of
+   thousands of values, of which a sample misses many.
 6. When group lookup won a block and the sample chose the preceding
    row followed by a key, the writer also codes the whole column with
    that key alone, at weight four. It keeps the smaller header and
@@ -342,6 +352,42 @@ it anyway. So is one whose model makes more than 256 contexts for each
 coded byte, such as a rare flag that follows a few ids repeated among
 thousands that are not. A one-column dictionary or a missing mask has
 to beat the coded size, not the blocks', to be used instead.
+
+From 65,536 rows on, the writer first looks at the 16,384 rows that it
+samples. If enough of them repeat a value, it measures blocks up to a byte
+for every 64 rows. A column whose blocks end before that has nothing to
+save, and is not numbered.
+
+### Lists and environments
+
+A list of vectors can hold the columns of a table, and so can the variables
+of a workspace. The trial also runs on the elements of a list that is no
+data frame, and on the variables of an environment, where there are two or
+more. It is the same trial, with the same margin, and a reader needs
+nothing new for it. Attributes, the cells of a pairlist and the only
+element of a list are left out.
+
+Most such vectors have nothing to do with one another, and a trial can take
+as long as the rest of the write. Two things keep that down:
+
+- A vector is not numbered if the 16,384 rows looked at first repeat too
+  few values. A column of a data frame still is.
+- Once three trials in a row lost on vectors of the same length, the writer
+  passes over the next vector of that length, then 2, 4, 8 and 16 between
+  the ones it tries, until one wins. It does the same for the
+  [blocks of a vector](prediction.md#passing-over-blocks). A vector given
+  up before its sample was coded leaves the count as it is. The columns of
+  data frames are always tried and never count. The diagnostics count the
+  trials that lost as `context_lost`, the vectors passed over as
+  `context_waited`, and the columns and vectors that were counted and not
+  coded as `context_ruled_out`.
+
+One count for all lengths would have given up 4.4% of what the trial saves
+on the workspaces, most of it on a list of models where fifty residual
+vectors that lose come before those of the next model. With a count for
+each length, it gives up 0.1%. The writer remembers the last four lengths.
+
+[What this saves](#lists-and-environments-on-the-workspaces) is below.
 
 ### Many distinct values
 
@@ -537,6 +583,35 @@ Times are in milliseconds.
 | single_cell | 14,098,177 | 14,072,929 | 0.2% | 829 → 846 | 47.4 → 49.5 |
 | shakespeare | 7,114,145 | 7,108,547 | 0.1% | 484 → 483 | 79.0 → 83.4 |
 | All 29 | 167,689,036 | 161,814,843 | 3.5% | 14,225 → 20,770 | 971 → 1,691 |
+
+### Lists and environments on the workspaces
+
+Main at f31f4cb2 against this branch at b4a3f52d, in compact mode, three
+runs each. The other 22 workspaces came out the same, and every round trip
+is identical.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| flight_models | 4,620,485 | 3,789,911 | 18.0% | 846 → 819 | 189 → 220 |
+| diamonds | 6,509,970 | 5,537,230 | 14.9% | 528 → 729 | 30.7 → 125 |
+| census_income | 1,618,365 | 1,492,713 | 7.8% | 384 → 408 | 24.4 → 31.7 |
+| shakespeare | 7,018,168 | 6,845,201 | 2.5% | 240 → 320 | 103 → 129 |
+| rna_seq | 17,116,178 | 16,884,605 | 1.4% | 266 → 341 | 167 → 222 |
+| email_network | 1,068,237 | 1,067,258 | 0.1% | 120 → 123 | 10.0 → 11.9 |
+| health_survey | 2,386,864 | 2,386,192 | 0.0% | 706 → 709 | 55.4 → 52.0 |
+| All 29 | 125,807,534 | 123,472,377 | 1.9% | 8,401 → 8,567 | 1,661 → 1,835 |
+
+Lists of 300,000 rows that contexts cannot help show what the trials cost.
+"Every trial" is a build that ran each to its end, with neither the count
+nor the lower bound:
+
+| List | Before | Every trial | After |
+| --- | ---: | ---: | ---: |
+| 10 vectors of normal draws | 35 | 50 | 38 |
+| 10 vectors of two decimals | 71 | 139 | 84 |
+| 20 vectors of 50 codes | 40 | 127 | 48 |
+| 20 vectors of 5,000 codes | 47 | 192 | 61 |
+| 20 vectors of 50 labels | 33 | 132 | 45 |
 
 ### Many distinct values on the workspaces
 
@@ -815,8 +890,8 @@ cannot disagree. It now
   column is found ahead only if its rows times its levels are at most
   `RWS_CONTEXT_MAX_CONTEXTS`;
 - starts a search of a context's tree, whose room is a power of two,
-  below the top, and of the counts with no context at the highest bit
-  of their size.
+  below the top. Since then, that is a tree of
+  [wide nodes](#larger-contexts-and-the-row-before).
 
 Every coded byte is the same. Each change was worth 2 to 6 points of
 the decoder's time on the M4. The 603 columns decoded alone, from bytes
@@ -875,6 +950,80 @@ Two changes of the coded layout were measured and left:
   columns of many values seen once, such as livestock's, −8.8% to
   −34.8%, which a model that forgets old counts might get as well. How
   fast it would decode was not measured.
+
+### Counts with no context
+
+Vectors outside data frames often have thousands of values and no context.
+Each row then found its number in a binary tree of the counts, 14 steps
+deep for 10,000 values, each of which waits for the one before. That made
+diamonds, whose random forest has 100 such vectors, load in 179 ms instead
+of the 33 it took as blocks. Now
+
+- the tree has 16 counts to a node, each holding what comes before it
+  there, so 65,536 values take four steps, and each step adds to a node or
+  searches it with vector instructions. A node of 32 loaded at most 4%
+  faster;
+- the decoder first looks at the number that has come up most, which can be
+  that of half the rows, and needs no search if that is it;
+- a new number is told from the others with a product, which spares it the
+  second division;
+- the range coder moves all the bytes that a row takes or gives at once,
+  since how many there are is hard to predict.
+
+Every coded byte is the same: a test has the hashes of what the binary tree
+wrote. Nanoseconds a row, for 34,000 rows of which some share have one
+number and the rest are drawn with the chance of number `i` as `1 / i`:
+
+| Values | None | A fifth | Two fifths | Three fifths |
+| ---: | --- | --- | --- | --- |
+| 20 | 22 → 20 | 22 → 20 | 21 → 19 | 21 → 15 |
+| 300 | 33 → 27 | 34 → 27 | 33 → 24 | 32 → 18 |
+| 4,000 | 40 → 27 | 40 → 26 | 40 → 23 | 39 → 17 |
+| 8,000 | 41 → 32 | 42 → 30 | 39 → 23 | 38 → 17 |
+
+The writer also measured the distinct values of each coded vector and then
+compressed them again to write them. It now keeps up to 4 MiB of the blocks
+it measured, as it does for a literal. diamonds went from 825 to 729 ms to
+save, and from 179 to 125 ms to load.
+
+### Larger contexts, and the row before
+
+Three more changes leave every coded byte the same. Times are nanoseconds a
+row of the coder alone, on an Apple M4 Pro with Apple clang:
+
+- A context of more than 16 numbers has a tree of the same nodes as the
+  counts with no context, where it had a binary one. Over the columns of
+  flight_models with one key and 17 to 4,096 values, a row went from 35 to
+  29 to decode and from 26 to 18 to code.
+- A tree starts with every number counted once. Numbers are in order of
+  first use, so those still to come are after all that a search can reach,
+  and a number's first use changes no node. Half the rows of the child IDs
+  of a random forest are first uses.
+- Where the first level is the row before, its contexts are in an array by
+  that row's number. The decoder has the number only once it needs the
+  context, so a search of the table made each row wait. Two vectors of
+  rna_seq with 1,275,209 rows went from 42 to 35 to decode and from 19 to 15
+  to code.
+
+Whole saves and loads in compact mode, in milliseconds, the fastest of three
+to seven runs with both builds in one process, or of eight on the Ryzen:
+
+| Machine | Workspace | Save | Load |
+| --- | --- | --- | --- |
+| Apple M4 Pro | diamonds | 641 → 631 | 120 → 112 |
+| | flight_tables | 436 → 402 | 142 → 130 |
+| | flight_models | 659 → 649 | 170 → 163 |
+| | rna_seq | 303 → 299 | 185 → 174 |
+| | baseball | 340 → 332 | 80 → 76 |
+| AMD Ryzen 9 5950X, gcc 14.2 | diamonds | 900 → 890 | 166 → 154 |
+| | flight_tables | 635 → 615 | 184 → 172 |
+| | rna_seq | 455 → 450 | 236 → 238 |
+
+Two others were measured and left. Keeping the counts of the most frequent
+number out of the tree, so that its rows change no node either, took 4% off
+decoding diamonds and little or nothing off the others, for about 35 lines.
+Fetching the contexts that are found ahead into the cache changed nothing on
+the M4.
 
 ## Left out
 

@@ -2094,7 +2094,7 @@ static void try_local_filters(block_search* search)
 }
 
 /* After this many blocks in a row that a trial lost, blocks are passed
-   over: see trial_due(). */
+   over: see rws_trial_due(). */
 #define TRIAL_LOSSES 3
 
 /* the most blocks passed over between two that are tried: two to this power */
@@ -2118,7 +2118,7 @@ static void try_local_filters(block_search* search)
  * leaves as it found it: the blocks of a vector that is measured and then
  * written are tried alike.
  */
-static bool trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
+bool rws_trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
 {
   if (b->wait == 0)
     return true;
@@ -2129,7 +2129,7 @@ static bool trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
   return false;
 }
 
-static void trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost)
+void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost)
 {
   if (won) {
     b->lost = 0;
@@ -2152,7 +2152,7 @@ static void try_prediction_filters(block_search* search)
   unsigned width = search->width;
   unsigned column = width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8;
   rws_diagnostics* stats = search->stats;
-  if (w->prediction.key_rows && trial_due(&w->prediction.predict_backoff, stats, RWS_STAT_predict_waited)) {
+  if (w->prediction.key_rows && rws_trial_due(&w->prediction.predict_backoff, stats, RWS_STAT_predict_waited)) {
     bool tried;
     trial_buffers buffers = spare_buffers(search);
     size_t current = search->best.size, budget = best_size(search);
@@ -2162,9 +2162,9 @@ static void try_prediction_filters(block_search* search)
 
     bool won = size != 0 && search->best.data == buffers.block;
     if (tried)
-      trial_tried(&w->prediction.predict_backoff, won, stats, RWS_STAT_predict_lost);
+      rws_trial_tried(&w->prediction.predict_backoff, won, stats, RWS_STAT_predict_lost);
   }
-  if (w->prediction.column_rows && trial_due(&w->prediction.column_backoff, stats, RWS_STAT_column_waited)) {
+  if (w->prediction.column_rows && rws_trial_due(&w->prediction.column_backoff, stats, RWS_STAT_column_waited)) {
     bool tried;
     trial_buffers buffers = spare_buffers(search);
     size_t size = rws_encode_columns(w, data, n, width, best_size(search), buffers.block, buffers.frame, &tried);
@@ -2172,9 +2172,9 @@ static void try_prediction_filters(block_search* search)
 
     bool won = size != 0 && search->best.data == buffers.block;
     if (tried)
-      trial_tried(&w->prediction.column_backoff, won, stats, RWS_STAT_column_lost);
+      rws_trial_tried(&w->prediction.column_backoff, won, stats, RWS_STAT_column_lost);
   }
-  if (w->prediction.derived_rows && trial_due(&w->prediction.derived_backoff, stats, RWS_STAT_derived_waited)) {
+  if (w->prediction.derived_rows && rws_trial_due(&w->prediction.derived_backoff, stats, RWS_STAT_derived_waited)) {
     bool tried, tried_sum;
     uint8_t* dest = spare_block(&w->workspace, &search->best);
     size_t size = rws_encode_derived(w, data, n, width, dest, &tried);
@@ -2187,7 +2187,7 @@ static void try_prediction_filters(block_search* search)
     won = won || (size != 0 && search->best.data == dest);
 
     if (tried || tried_sum)
-      trial_tried(&w->prediction.derived_backoff, won, stats, RWS_STAT_derived_lost);
+      rws_trial_tried(&w->prediction.derived_backoff, won, stats, RWS_STAT_derived_lost);
   }
   if (w->prediction.logarithms.key) {
     uint8_t* dest = spare_block(&w->workspace, &search->best);
@@ -3004,6 +3004,47 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   }
   w->prediction = saved;
   return bytes + saved.recycled.cost;
+}
+
+/* What rws_matrix_blocks() writes 'data' as, with the blocks kept for
+   rws_write_kept() up to what a writer keeps between vectors. As in
+   rws_part_cost(), the literal's own record stays as it is. */
+size_t rws_keep_blocks(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t limit = w->measured.limit ? w->measured.limit : KEEP_MEASURED;
+  swap_measured(&w->measured, kept);
+  w->measured.limit = limit;
+  rws_measure_literal(w, data, n);
+  size_t cost = rws_matrix_cost(w, data, n, width);
+  swap_measured(&w->measured, kept);
+  return cost;
+}
+
+/* Write 'data', which has the bytes that rws_keep_blocks() last measured
+   but can be a copy of them: a block left as it is is taken from there,
+   and is written rather than lent. */
+void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width)
+{
+  bool whole = kept->complete;
+  kept->complete = false;
+  if (!whole || kept->n != n || kept->width != width || !same_prediction(&kept->prediction, &w->prediction)) {
+    rws_matrix_blocks(w, data, n, width);
+    return;
+  }
+
+  rws_writer_progress(w, n);
+  kept->replayed += n;
+  rws_add_features(&w->versions, kept->versions);
+  pass_prefix_run(w, kept->unfiltered);
+
+  size_t start = 0;
+  for (size_t i = 0; i < kept->n_spans; i++) {
+    const rws_borrowed* span = &kept->spans[i];
+    rws_writer_write(w, kept->bytes + start, span->offset - start);
+    rws_writer_write(w, data + ((uintptr_t) span->data - (uintptr_t) kept->data), span->n);
+    start = span->offset;
+  }
+  rws_writer_write(w, kept->bytes + start, kept->size - start);
 }
 
 typedef char rws_measure_holds_a_block_trial[
