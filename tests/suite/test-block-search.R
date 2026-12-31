@@ -171,27 +171,33 @@ test_that("a full delta search does not stop at a block that can still win", {
   }
 })
 
-test_that("a full delta search gives up on doubles that no scale holds or whose steps are too wide", {
+test_that("a full delta search stops at the first group that rules the block out", {
   scope_compression_test()
   set.seed(828)
-  check <- function(x) {
+  check <- function(x, groups) {
     Sys.setenv(RWS_DELTA = 0)
     ordinary <- rws_serialize(x)
     Sys.setenv(RWS_DELTA = 1)
     stats <- .Call(rws:::r_rws_diagnostics, x)
     expect_identical(stats[["delta_scan_skipped"]], 0)
     expect_identical(stats[["delta_codes_skipped"]], 1)
+    expect_identical(stats[["delta_groups"]], groups)
     bytes <- rws_serialize(x)
     expect_identical(bytes, ordinary)
     expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
   }
 
-  ids <- as.double(cumsum(sample(1:5, 32768L, TRUE)))
-  for (i in c(3L, 256:258, 32768L)) {
+  ids <- cumsum(sample(1:5, 32768L, TRUE))
+  for (i in c(3L, 200L, 1000L, 20000L, 32768L)) {
+    # A jump, and what it takes to come back, in one group
+    group <- (i - 1) %/% 256 + 1
+    check(replace(ids, i, 1000000000L), group)
+    check(replace(ids, c(150L, i), c(NA, 1000000000L)), group)
+    check(replace(as.double(ids), i, 1e12), group)
+
+    # No scale holds these, so that their group is never complete.
     for (special in c(NA, NaN, -0, Inf, 1e300))
-      check(replace(ids, i, special))
-    # up and back down again
-    check(replace(ids, i, 1e12))
+      check(replace(as.double(ids), i, special), group - 1)
   }
 })
 

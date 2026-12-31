@@ -315,6 +315,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(palette_skipped) \
   X(patch_width_skipped) \
   X(delta_scan_skipped) \
+  X(delta_groups) \
   X(delta_codes_skipped) \
   X(decimal_plans) \
   X(dict_short) \

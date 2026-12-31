@@ -2947,6 +2947,14 @@ static bool delta_fits(size_t count, uint64_t range, size_t budget)
   return range <= UINT32_MAX && DELTA_HEADER + rws_packed_size(count - 1, bits_for(range)) < budget;
 }
 
+/* Checks the range of the differences so far, after each group of them. */
+static bool group_fits(rws_diagnostics* stats, size_t count, uint64_t range, size_t budget)
+{
+  if (stats != NULL)
+    stats->values[RWS_STAT_delta_groups]++;
+  return delta_fits(count, range, budget);
+}
+
 /* Only the balanced sample requires a minimum number of pairs and
    a minimum saving. Missing values can hide differences in either mode. */
 static bool promising_deltas(const uint8_t* data, size_t count, size_t best, bool full)
@@ -3060,6 +3068,7 @@ static inline void delta_range(
    can only grow, so it often shows early on that the block cannot win:
    returns false without reading the rest of it. */
 static bool integer_deltas(
+  rws_diagnostics* stats,
   const uint8_t* data,
   size_t count,
   const rws_packing* plan,
@@ -3080,12 +3089,12 @@ static bool integer_deltas(
     else
 #endif
       delta_range(data + 4 * i, DELTA_GROUP, plan->bits < 32, low, high);
-    if (!delta_fits(count, (uint64_t) (*high - *low), budget))
+    if (!group_fits(stats, count, (uint64_t) (*high - *low), budget))
       return false;
   }
 
   delta_range(data + 4 * i, pairs - i, false, low, high);
-  return delta_fits(count, (uint64_t) (*high - *low), budget);
+  return group_fits(stats, count, (uint64_t) (*high - *low), budget);
 }
 
 /* Each offset fits in 32 bits, so unsigned subtraction gives its exact bits. */
@@ -3130,6 +3139,7 @@ static bool possible_decimal_deltas(const uint8_t* data, size_t count, size_t bu
    of them, and finds the range of their differences. Returns false once a
    value has no scale, or the differences so far are too wide to win. */
 static bool decimal_deltas(
+  rws_diagnostics* stats,
   const uint8_t* data,
   size_t count,
   size_t budget,
@@ -3177,7 +3187,7 @@ static bool decimal_deltas(
       *low = diff < *low ? diff : *low;
       *high = diff > *high ? diff : *high;
     }
-    if (!delta_fits(count, (uint64_t) (*high - *low), budget))
+    if (!group_fits(stats, count, (uint64_t) (*high - *low), budget))
       return false;
     done = end;
   }
@@ -3213,14 +3223,14 @@ size_t rws_encode_delta(
       return skip_trial(stats, RWS_STAT_delta_scan_skipped);
 
     /* Subtraction is on exact integers only. */
-    if (!decimal_deltas(data, count, budget, w->wholes, &exponent, &low, &high))
+    if (!decimal_deltas(stats, data, count, budget, w->wholes, &exponent, &low, &high))
       return skip_trial(stats, RWS_STAT_delta_codes_skipped);
 
     first = w->wholes[0];
     for (size_t i = 1; i < count; i++)
       w->codes[i - 1] = (uint32_t) (w->wholes[i] - w->wholes[i - 1] - low);
   } else if (plan && plan->n_special == 0 && count > 1) {
-    if (!integer_deltas(data, count, plan, budget, &low, &high))
+    if (!integer_deltas(stats, data, count, plan, budget, &low, &high))
       return skip_trial(stats, RWS_STAT_delta_codes_skipped);
 
     first = delta_integer(data, 0);
@@ -3230,7 +3240,8 @@ size_t rws_encode_delta(
       int64_t previous = 0;
       bool any = false;
       for (size_t i = 0; i < count; i++) {
-        if (!pass && i % DELTA_GROUP == 0 && !delta_fits(count, (uint64_t) (high - low) + missing, budget))
+        if (!pass && i % DELTA_GROUP == 0 && i != 0 &&
+            !group_fits(stats, count, (uint64_t) (high - low) + missing, budget))
           return skip_trial(stats, RWS_STAT_delta_codes_skipped);
 
         int32_t value = delta_integer(data, i);
@@ -3256,7 +3267,7 @@ size_t rws_encode_delta(
           any = true;
         }
       }
-      if (!pass && !delta_fits(count, (uint64_t) (high - low) + missing, budget))
+      if (!pass && !group_fits(stats, count, (uint64_t) (high - low) + missing, budget))
         return skip_trial(stats, RWS_STAT_delta_codes_skipped);
     }
   }
