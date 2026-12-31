@@ -69,11 +69,27 @@ writes its labels first, so the most common words get the lowest numbers,
 and references to them are shorter from then on. The allowance for new
 labels is there for that.
 
+The trials see one column. The index of a dictionary is a block of
+packed integers, and it used to cut the text after it off from the text
+before it, which a [text prefix](text-prefixes.md#blocks-with-a-filter)
+would have matched. In the github_events workspace a dictionary that
+saved 2.1 kB on its own column made a later list 64.7 kB larger
+([#432](https://github.com/kevinushey/rws/issues/432)). A prefix now
+reaches past the index, and large dictionaries make that workspace
+10.4 kB smaller where they made it 60.7 kB larger.
+
+Up to 16,384 labels cover each region of 65,536 rows. A short column uses
+one region. Rare values follow the indices in row order. An unprofitable
+first region falls back to ordinary references for the whole column.
+A file with such a dictionary sets feature bit 4, so that a reader
+without support for it stops at the header.
+
 ## What the trials cost
 
 Until [#827](https://github.com/kevinushey/rws/issues/827) both trials were
 of whole regions. In compact mode they and the estimates took about 950
-million instructions over the workspaces, to save 60 KiB. The changes:
+million instructions over the workspaces, to save 60 KiB. Now they take about
+300 million, to save 63 KiB. The changes:
 
 - **Part of a region.** A trial of a quarter of the rows takes a third of the
   work, and decides as one of all of them does for nearly every column of the
@@ -84,6 +100,11 @@ million instructions over the workspaces, to save 60 KiB. The changes:
   `Lahman::People` would lose 3.7 kB of the 12.9 kB that it saves. A quarter
   without the rows before it to match favored dictionaries by about 3% for
   words, and by more for phrases, where one column came out 6% larger.
+  What this gives up is among columns that repeat phrases of earlier strings:
+  later rows have more to match than the first ones, so their references
+  look cheaper than those of the region are. Over 144 columns made that way,
+  the files are 0.2% larger in all than with trials of whole regions, and
+  one of them is 14% larger, though none is larger than without dictionaries.
 - **One trial of the first region.** The baseball workspace's `playerID` had
   the same trial twice, to choose between coded indices and regional
   dictionaries, and to write the latter.
@@ -99,18 +120,3 @@ nothing, as the estimate does not predict what a trial finds: it puts
 Compressing at level 1 would take a third off the work of a trial, but it
 favors dictionaries by about 2% of the references, as much as many of them
 save.
-
-The trials see one column. The index of a dictionary is a block of
-packed integers, and it used to cut the text after it off from the text
-before it, which a [text prefix](text-prefixes.md#blocks-with-a-filter)
-would have matched. In the github_events workspace a dictionary that
-saved 2.1 kB on its own column made a later list 64.7 kB larger
-([#432](https://github.com/kevinushey/rws/issues/432)). A prefix now
-reaches past the index, and large dictionaries make that workspace
-10.4 kB smaller where they made it 60.7 kB larger.
-
-Up to 16,384 labels cover each region of 65,536 rows. A short column uses
-one region. Rare values follow the indices in row order. An unprofitable
-first region falls back to ordinary references for the whole column.
-A file with such a dictionary sets feature bit 4, so that a reader
-without support for it stops at the header.
