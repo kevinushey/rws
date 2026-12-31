@@ -91,7 +91,7 @@ static trial_buffers spare_buffers(const block_search* search)
  * that such a block takes.
  */
 typedef struct plane_trial {
-  const uint8_t* data; /* the block, which is where it was */
+  const uint8_t* data RWS_ADDRESS_ONLY; /* the block, which is where it was */
   unsigned raw;        /* a bit for each plane that did not compress */
 } plane_trial;
 
@@ -302,7 +302,7 @@ static bool is_constant(const uint8_t* data, size_t n, unsigned width)
  * there. See may_lose_like_before().
  */
 typedef struct pack_loss {
-  const uint8_t* data; /* the block, which is where it was */
+  const uint8_t* data RWS_ADDRESS_ONLY; /* the block, which is where it was */
   size_t size;         /* of the packed elements, compressed if that was smaller */
   size_t probe;        /* zero unless shuffling won by far; see probe_packed() */
   bool final;          /* no full block follows the one being written; see put() */

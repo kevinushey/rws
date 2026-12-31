@@ -12,14 +12,14 @@ struct rws_mask {
   size_t rows;
   size_t dense;
   size_t runs;
-  uint64_t* bits; /* the first of 64 rows is the lowest bit of a word */
+  uint64_t* bits RWS_OWNED; /* the first of 64 rows is the lowest bit of a word */
 };
 
 struct rws_masks {
   rws_mask slots[RWS_MASK_SLOTS];
   unsigned next;
   rws_mask found; /* what find_mask() did not have: its bits are in 'scratch' */
-  uint8_t* block;
+  uint8_t* block RWS_OWNED;
   uint64_t scratch[RWS_MASK_MAX_ROWS / 64];
 };
 

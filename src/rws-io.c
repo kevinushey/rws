@@ -1551,7 +1551,9 @@ void rws_reader_start_blocks(rws_reader* r)
     rws_no_memory("rws: cannot allocate memory");
 
   /* what was read ahead while reading the header is the start of the first block */
+  RWS_TRUSTED("nothing is decoded yet, so 'cur' is in the input");
   r->raw_cur = r->cur;
+  RWS_TRUSTED("and so is 'end'");
   r->raw_end = r->end;
   r->cur = r->decoded;
   r->end = r->decoded;
@@ -1604,7 +1606,7 @@ void rws_raw_read(rws_reader* r, uint8_t* data, size_t n)
   reader_read(r, data + count, n - count);
 }
 
-static void fill_from_blocks(rws_reader* r, size_t n)
+RWS_MOVES(r->decoded) static void fill_from_blocks(rws_reader* r, size_t n)
 {
   size_t available = (size_t) (r->end - r->cur);
   memmove(r->decoded, r->cur, available);
@@ -1622,7 +1624,7 @@ static void fill_from_blocks(rws_reader* r, size_t n)
 }
 
 /* Read 'n' bytes into 'data', given that nothing decoded is left to take them from. */
-static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
+RWS_MOVES(r->decoded) static void read_from_blocks(rws_reader* r, uint8_t* data, size_t n)
 {
   while (n > 0) {
     rws_block b;

@@ -756,7 +756,7 @@ static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, b
 #define REPEAT_MOST_COPIES 4 /* to make up for the one that starts in the buffer */
 
 typedef struct repeated_vector {
-  const void* data; /* borrowed from the first until a callback */
+  const void* data RWS_POINTS_INSIDE; /* borrowed from the first until a callback */
   size_t size;
   size_t alone;     /* what the first took in blocks of its own, or zero if copies keep to those */
   size_t shared;    /* what one takes in the buffer that no other joins, or zero if not known to */
@@ -807,7 +807,7 @@ static bool can_repeat(const rws_writer* w, const atomic_vector* v, bool column)
 /* The vector with the same bytes, or a new one, which none was seen of. As in
    a sampled search of the payloads, one candidate at most is compared in
    full. */
-static repeated_vector* find_repeated(rws_writer* w, const void* data, size_t size)
+RWS_LENDS_TO(w) static repeated_vector* find_repeated(rws_writer* w, const void* data, size_t size)
 {
   if (w->repeats == NULL) {
     w->repeats = calloc(1, sizeof(rws_repeats));
@@ -947,7 +947,7 @@ static void write_literal(rws_writer* w, const atomic_vector* v, bool column, bo
  * code_factor(). Of strings those are the pointers, which tell which of
  * them are the same.
  */
-static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size)
+RWS_LENDS_TO(w) static void note_fit_source(rws_writer* w, SEXP x, const void* data, size_t size)
 {
   bool inserted;
   uint32_t* at = rws_table_insert(&w->fit_sources, x, &inserted);
@@ -5409,6 +5409,7 @@ static SEXP shadowed_bindings(SEXP env, SEXP names, SEXP* visible, R_xlen_t* cou
   if (n > INT_MAX)
     rws_error("rws: too many bindings");
 
+  RWS_TRUSTED("names that R lists have no class, whose method it would call");
   SEXP first = PROTECT(Rf_match(names, names, 0));
 
   SEXP cells = R_NilValue;
@@ -5801,6 +5802,7 @@ SEXP rws_workspace_names(SEXP env)
       if (TAG(cell) == R_NilValue)
         rws_error("rws: cannot save an unnamed binding as a workspace variable");
 
+  RWS_TRUSTED("only a database runs code to list its variables");
   return R_lsInternal3(env, TRUE, TRUE);
 }
 
@@ -5921,6 +5923,7 @@ static void write_env(rws_writer* w, SEXP x, uint8_t tag)
   SEXP names = R_NilValue;
   bool cells = hash_size == 0 && needs_frame_cells(rws_frame(x, RWS_USE_ENVIRONMENTS));
   if (!cells) {
+    RWS_TRUSTED("only a database runs code to list its variables");
     names = PROTECT(R_lsInternal3(x, TRUE, FALSE));
     cells = hash_size == 0 && XLENGTH(names) > 1 && Rf_any_duplicated(names, FALSE);
   }
@@ -6980,6 +6983,7 @@ static void write_native(rws_writer* w, SEXP x)
   );
   if (callback)
     rws_release_interrupts(&w->hold);
+  RWS_TRUSTED("runs_code() found none to run, or what was lent is settled");
   R_Serialize(subject, &stream);
   rws_hold_interrupts(&w->hold);
   if (out.twin != NULL)
@@ -7856,6 +7860,7 @@ void rws_write_header(rws_writer* w, uint8_t content)
 
   /* R code, so before there is anything for it to change, and with
      interrupts held, so that none comes between its two calls */
+  RWS_TRUSTED("the header is too short to be left where it is");
   w->leaves_closures = leaves_closures();
 }
 

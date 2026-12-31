@@ -983,6 +983,7 @@ bool rws_plan_matrix(
        are free until the dictionary is gathered again below. */
     if (columns == 1 && width == 8 && distinct <= rows / 4 && w->policy.try_scales) {
       memset(column, 0, distinct * sizeof(rws_decimal));
+      RWS_TRUSTED("cleared below, before anything takes the space again");
       w->workspace.decimals = (rws_decimals) { data, index, (rws_decimal*) column, w->stats };
     }
     literal = literal_cost(w, steps, data, n, width, bound);
@@ -1106,7 +1107,10 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     rws_reader_poll(r);
   }
   if (!base && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))
+  {
+    RWS_TRUSTED("without a base, 'column' is in the vector 'scratch'");
     remember_dictionary(&r->histories, column, distinct, width);
+  }
   UNPROTECT(2);
 }
 

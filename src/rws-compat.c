@@ -588,8 +588,10 @@ void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
     for (SEXP cell = attributes; cell != R_NilValue; cell = CDR(cell)) {
       if (TAG(cell) == data_part)
         Rf_setAttrib(x, TAG(cell), CAR(cell));
-      else
+      else {
+        RWS_TRUSTED("it runs R code only for .Data");
         R_do_slot_assign(x, TAG(cell), CAR(cell));
+      }
     }
 
     if (!has_attributes(x, attributes))
@@ -615,6 +617,7 @@ void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
 
   PROTECT(klass);
   Rf_setAttrib(x, R_ClassSymbol, R_BlankScalarString);
+  RWS_TRUSTED("it runs R code only for .Data");
   R_do_slot_assign(x, R_ClassSymbol, klass);
   if (rws_map_attributes(x, class_value, NULL) != klass || !Rf_isObject(x))
     rws_lacks_internal("SET_OBJECT", RWS_USE_OBJECT_BIT);
