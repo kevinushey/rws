@@ -650,14 +650,21 @@ static ALWAYS_INLINE uint32_t node_find(const uint32_t* node, uint32_t q)
 #endif
 }
 
-/* Each number counted once. */
+/* Each number counted once. The sums are added up because MSVC 19.51 and
+   19.52 get 'j << shift' and 'j * step' wrong in the last entry of a node,
+   which they make 15 << 15 at any shift. The test of a coded column in
+   tests/embed fails if they do. */
 static void start_tree(uint32_t* tree, uint32_t room)
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
     size_t size = level_size(room, shift);
+    uint32_t step = UINT32_C(1) << shift;
     for (size_t i = 0; i < size; i += NODE) {
-      for (uint32_t j = 0; j < NODE; j++)
-        tree[i + j] = j << shift;
+      uint32_t sum = 0;
+      for (uint32_t j = 0; j < NODE; j++) {
+        tree[i + j] = sum;
+        sum += step;
+      }
     }
     if (shift == 0)
       return;
