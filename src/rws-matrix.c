@@ -280,6 +280,35 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
   }
 }
 
+/* Whether the order of a dictionary brings equal elements together in many
+   columns, though the rows differ: the rows of a fit to a factor and a
+   number are those of a level next to each other, and the same there in
+   all of the columns of the factor. By a sample, that has to spare eight
+   times the bits of an index. */
+static bool sorting_gathers(const uint8_t* data, size_t n, size_t rows, unsigned width)
+{
+  int order[2048], spare[2048];
+  size_t count = rows < 2048 ? rows : 2048;
+  for (size_t i = 0; i < count; i++)
+    order[i] = (int) (i * rows / count);
+  merge_rows(data, n, rows, width, order, count, spare);
+
+  int64_t gathered = 0;
+  int64_t enough = (int64_t) (8 * count * index_bits(rows) / (8 * width));
+  for (size_t j = 0; j < n && gathered < enough; j += rows) {
+    const uint8_t* column = data + j * width;
+    int64_t more = 0;
+    for (size_t i = 1; i < count; i++) {
+      const uint8_t* element = column + (size_t) order[i] * width;
+      more += memcmp(element, column + (size_t) order[i - 1] * width, width) == 0;
+      if (order[i] > 0)
+        more -= memcmp(element, element - width, width) == 0;
+    }
+    gathered += more > 0 ? more : 0;
+  }
+  return gathered >= enough;
+}
+
 static inline uint64_t element_bits(const uint8_t* p, unsigned width)
 {
   if (width == 4) {
@@ -757,7 +786,8 @@ static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
    earlier vector can predict them. '*slot' is that of the dictionary. */
 static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, unsigned width, int* slot)
 {
-  if (!w->policy.try_shared_dictionaries)
+  /* the sample below would be all of a shorter column */
+  if (!w->policy.try_shared_dictionaries || rows <= 2048)
     return 0;
   *slot = find_dictionary(&w->histories, data, rows, width, 24);
   if (*slot < 0)
@@ -766,7 +796,7 @@ static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, 
   if (rws_literal_due(w, &d->blocks))
     return 0;
 
-  size_t count = rows < 2048 ? rows : 2048;
+  size_t count = 2048;
   rws_prediction state = w->prediction;
   uint64_t first = (uint64_t) rws_block_cost(w, &state, data, 0, count * width, width) * rows / count;
   uint64_t last = (uint64_t) d->literal * rows / d->rows;
@@ -813,7 +843,9 @@ bool rws_plan_matrix(
   } else {
     if (!promising(data, rows, columns, width))
       return false;
-    if (sample && !rows_repeat(data, n, rows, width))
+    /* where the rows differ, a rival can take less than the index would */
+    if (sample && !rows_repeat(data, n, rows, width) &&
+        (rival <= rows * index_bits(rows) / 8 || !sorting_gathers(data, n, rows, width)))
       return false;
   }
 

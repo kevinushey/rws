@@ -222,6 +222,12 @@ test_that("blocks that keep losing to a shared dictionary are measured only now 
   expect_identical(diff(measured)[[2L]], 5 + 1)
   expect_gt(diff(measured)[[1L]], 5 + 1)
 
+  # The first rows of a short one are all of it, so it is measured.
+  pool <- rnorm(4000)
+  short <- function(n) c(list(sample(rep(pool, 5))), replicate(12, sample(pool, n, replace = TRUE), simplify = FALSE))
+  expect_gt(waited(short(2049L)), 0)
+  expect_identical(waited(short(2048L)), 0)
+
   # Without a slot to share, all are measured.
   Sys.setenv(RWS_SHARED_DICTIONARIES = 0)
   expect_identical(waited(x), 0)
