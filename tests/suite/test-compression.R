@@ -2572,6 +2572,13 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   size <- function(x) length(rws_serialize(x, "compact"))
   expect_lt(size(apart), 1.1 * size(c(labels, others, labels)))
 
+  # Or one that repeats the region before it, and not the first.
+  later <- c(labels, others, others)
+  expect_identical(rows(c(later, others, others)), 16384 + 65536)
+  expect_lt(size(c(later, others, others)), 1.1 * size(later))
+  later <- c(labels, rep(NA_character_, 65536), others, others)
+  expect_lt(size(c(later, others, others)), 1.1 * size(later))
+
   # And so is one that repeats only part of the first, wherever that is.
   half <- sub("id", "or", sample(labels))
   half[1:32768] <- labels[1:32768]

@@ -34,15 +34,17 @@ smallest of several, counts a string that fills a block at its length, and
 allows 32 bytes for the framing of a dictionary.
 
 A later region gets a second trial, of all its rows, with its references
-compressed against those of the first region. A region written as ordinary
+compressed against those of an earlier region. A region written as ordinary
 references gives a good deal to the next if that repeats it, and nothing if
 not. So the trial is made of the next region that the estimate would give a
 dictionary and where at least one in 16 pairs of neighboring strings is one
-of the first region's. Regions until then go by the estimate. What the trial
-finds holds for the rest of the column, which either goes on by the estimate
-or is written as ordinary references.
+of the first region's, or of the region's before it. Regions until then go
+by the estimate. What the trial finds holds for the rest of the column,
+which either goes on by the estimate or is written as ordinary references. A
+region that repeats only another one in between is not found, and has its
+dictionary.
 
-The references of the first region are a model in that second trial. They
+The references of the earlier region are a model in that second trial. They
 are never written, since that region has its dictionary by then,
 and regions without a dictionary or a long string may lie between the
 two. The verdict is for the regions after the second one, each of which
