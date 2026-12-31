@@ -267,14 +267,6 @@ test_that("a masked column is written as the blocks that measuring it made", {
   expect_identical(written$size, 16 * present)
   expect_identical(written_bytes(x, "compact"), written$bytes)
 
-  # Those of over 1 MiB of values are made again, and take no memory.
-  long <- replace(rnorm(3 * n), rep(missing, 3), NA)
-  long <- list(long, replace(rnorm(3 * n), is.na(long), NA))
-  written <- replayed_rows(long, "compact")
-  expect_true(has_feature(written$bytes, "missing_masks"))
-  expect_identical(written$size, 0)
-  expect_identical(written$most, 0)
-
   # A trial that loses leaves the literal's own blocks to be written.
   n <- 65536L
   missing <- missing[seq_len(n)]
@@ -290,6 +282,14 @@ test_that("a masked column is written as the blocks that measuring it made", {
   expect_identical(written$size, 0)
   expect_identical(written$literal, 8 * n)
   expect_gt(written$most, 0)
+
+  # Those of over 1 MiB of values are made again, and take no memory.
+  missing <- rep(missing, 3)
+  x <- replicate(2, replace(rnorm(3 * n), missing, NA), simplify = FALSE)
+  written <- replayed_rows(x, "compact")
+  expect_true(has_feature(written$bytes, "missing_masks"))
+  expect_identical(written$size, 0)
+  expect_identical(written$most, 0)
 })
 
 test_that("a wide matrix is written as the blocks that measuring its rows made", {

@@ -80,6 +80,22 @@ test_that("missingness masks require exact agreement and expire in insertion ord
   expect_identical(rws_unserialize(bytes), x)
 })
 
+test_that("a run of gaps that crosses two words of a mask counts once", {
+  scope_envvars(compression_switches)
+  set.seed(826)
+  # Each run is the last row of 64 and the row after it. With one for each
+  # 128 rows or more, the second column is tried.
+  runs <- 64L * seq.int(1L, 63L, by = 2L)
+  blocks <- function(runs, switch) {
+    Sys.setenv(RWS_MISSING_MASKS = switch)
+    column <- function() replace(random_integers(4096L), c(runs, runs + 1L), NA)
+    compact_trials(list(column(), column()))[["measured_blocks"]]
+  }
+  expect_identical(length(runs), 32L)
+  expect_identical(blocks(runs[-1L], 1), blocks(runs[-1L], 0))
+  expect_gt(blocks(runs, 1), blocks(runs, 0))
+})
+
 test_that("a literal much smaller than the values present takes no trial", {
   scope_envvars(compression_switches)
   set.seed(826)

@@ -241,7 +241,7 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
   unsigned width = kind == RWS_REAL ? 8 : 4;
   if (!literal)
     literal = rws_matrix_cost(w, data, n * width, width);
-  if (literal < m->dense * width / SMALL_LITERAL)
+  if (literal * SMALL_LITERAL < m->dense * width)
     return -1;
   /* A column whose contexts leave less than a byte for each value present
      mostly has its gaps from them as well. */
@@ -256,6 +256,8 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
   rws_prediction saved = rws_suspend_prediction(w);
   if (m->dense * width <= KEEP_DENSE)
     rws_start_wide_rows(w, data, m->dense * width, 0);
+  else
+    rws_forget_wide_rows(w); /* a plan that was dropped can have left some */
   size_t size = dense_blocks(w, m, data, width, masks->block, literal);
   /* Reserve the full length marker and slot, without taking credit for
      the old length. Both block totals include their headers. */
