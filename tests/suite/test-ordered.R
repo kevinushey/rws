@@ -99,6 +99,80 @@ test_that("ordered doubles use block-local integer differences without changing 
   }
 })
 
+ordered_trials <- function(x) unname(compact_trials(x)["ordered_trials"])
+
+test_that("ordered differences are made only where a sample of them is small", {
+  scope_envvars(compression_switches)
+  set.seed(824)
+  n <- 32768L
+  # The 64 rows that are sampled. The step from each to the next counts.
+  sampled <- 2 + (0:63 * (n - 2)) %/% 64
+  # Steps of 2^36 or so units in the last place, all the same but for 64.
+  # Numbers from 1 to 2 have patterns that go up by one for each unit.
+  steps <- function(at) {
+    step <- rep(2^36 + 12345677, n - 1)
+    step[at] <- step[at] + 2^30 + sample.int(2^30, 64)
+    1 + cumsum(c(0, step)) * 2^-52
+  }
+  written <- function(x) {
+    Sys.setenv(RWS_ORDERED = 0)
+    before <- rws_serialize(x, "compact")
+    Sys.unsetenv("RWS_ORDERED")
+    after <- rws_serialize(x, "compact")
+    expect_true(identical(writeBin(x, raw()), writeBin(rws_unserialize(after), raw())))
+    list(before = before, after = after)
+  }
+
+  # Three rows on, the odd steps are not seen, and differences win.
+  x <- steps(sampled + 3)
+  expect_identical(ordered_trials(x), 1)
+  tried <- written(x)
+  expect_true(has_feature(tried$after, "ordered"))
+  expect_lt(length(tried$after), length(tried$before) / 2)
+  # The step that they share counts once, not for each of the 64 rows,
+  # or second differences would look 38 bits a value smaller.
+  blocks <- written_blocks(tried$after)
+  expect_identical(tried$after[blocks$payload[blocks$filter == "predict"]], as.raw(4L))
+
+  # The same steps where the sample sees them: what each adds to the step
+  # before it takes 32 bits, over a byte more than the block does without.
+  x <- steps(sampled)
+  expect_identical(ordered_trials(x), 0)
+  passed <- written(x)
+  expect_lt(length(passed$before), (32 - 8) / 8 * n)
+  expect_true(identical(passed$before, passed$after))
+
+  # A sample that sees only even steps, of a slope that is noisy elsewhere.
+  # The noise fills four planes as it is, and spills into a fifth in the
+  # differences, so the trial is made and loses.
+  noise <- sample.int(2^31 - 1, n)
+  noise[c(sampled - 1, sampled, sampled + 1)] <- 0
+  x <- 1 + ((seq_len(n) - 1) * 2^36 + noise) * 2^-52
+  expect_identical(ordered_trials(x), 1)
+  lost <- written(x)
+  expect_true(identical(lost$before, lost$after))
+
+  # The random numbers have 32 bits, and the zeros below these don't count.
+  zeros <- written(sort(runif(n)))
+  expect_true(has_feature(zeros$after, "ordered"))
+  expect_lt(length(zeros$after), length(zeros$before))
+})
+
+test_that("blocks of floats are left to float32", {
+  scope_envvars(compression_switches)
+  set.seed(824)
+  # Steps of whole units in the last place of a float from 1 to 2
+  x <- 1 + cumsum(sample(0:200, 32768L, TRUE)) * 2^-23
+  expect_identical(ordered_trials(x), 0)
+  floats <- rws_serialize(x, "compact")
+  expect_true(has_feature(floats, "float32"))
+  expect_false(has_feature(floats, "ordered"))
+  # Differences of the doubles would have won without it.
+  Sys.setenv(RWS_FLOAT32 = 0)
+  expect_identical(ordered_trials(x), 1)
+  expect_true(has_feature(rws_serialize(x, "compact"), "ordered"))
+})
+
 test_that("ordered predictions decode known zigzag codes in little-endian planes", {
   # The keys of -1, -0, +0 and +1 are 400fffffffffffff, 7fffffffffffffff,
   # 8000000000000000 and bff0000000000000. All following keys equal +1's.
