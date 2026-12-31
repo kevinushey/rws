@@ -294,9 +294,9 @@ Set `RWS_DECIMAL_PREDICTION=0` to skip this trial.
 Compact mode also samples double blocks of at least 4 KiB that have
 no ordinary packing plan. At 32 points it compares the distance to
 the next value with the distance to a value 1/64 of a block away.
-If the neighbour is closer at least 24 times, try first and second
-differences. Set `RWS_ORDERED=0` to disable both or `RWS_ORDERED=1`
-to try the same policy in balanced mode.
+If the neighbour is closer at least 24 times, a second sample picks first
+or second differences, or neither. Set `RWS_ORDERED=0` to disable both or
+`RWS_ORDERED=1` to try the same policy in balanced mode.
 
 Flip the sign bit of nonnegative patterns and complement the negative
 ones. Differences of these keys wrap modulo 2^64. Both the previous
@@ -305,3 +305,54 @@ and 5 of PREDICT8 use a one-byte method followed by Zstandard frames
 for the eight byte planes of the zigzag codes. These methods require
 feature bit 23 only when selected. They need no earlier column and
 reuse the existing block buffers.
+
+### Which differences to try
+
+Smooth noise passes the first sample as well as a sorted column does, and
+the writer used to make both differences of each such block. A trial that
+lost took nearly as long as one that won: the high planes compress to next
+to nothing, so it went over the size to beat only in the fifth to seventh
+of its eight planes.
+
+So the second sample estimates the bits that each kind takes, from 64
+differences evenly spaced over the block:
+
+- The low planes are mostly noise. A difference counts for the bits of its
+  zigzag code, less the low bits that are zero in all 64, as in numbers from
+  `runif()`, which have 32 bits.
+- One equal to an earlier one of the sample counts for nothing, as in a
+  sorted column of few values.
+- Second differences are made if they take over two bits a value less than
+  first differences, and first differences otherwise. Second ones won
+  few blocks, by little.
+- Neither is made if the estimate is more than a byte a value over the best
+  encoding so far.
+
+A block that float32 encoded is passed over without a sample. Float32 stores
+first differences of the same values in half the bytes, so its trial comes
+first.
+
+Over the workspaces of `tools/workspaces.R` and 284 package data sets, the
+rule makes one kind of difference on 587 of the 1,252 blocks that had both
+made. It keeps 99.99% of what these took off the blocks of the workspaces,
+and 98% on those of the data sets.
+
+Counting the blocks in a row that lost, as for the
+[methods above](#passing-over-blocks), did less. Of the blocks of `diamonds`
+that lost, 152 of 153 were in vectors of one or two blocks, where a count
+comes too late. The extra instructions of compact saves and loads for each
+MiB saved, on the seven workspaces of #824 and an M4 Mac:
+
+| Writer | Billions per MiB |
+| --- | ---: |
+| Both differences of every block | 5.9 |
+| The same, with a count of the blocks that lost | 4.9 |
+| The same, after float32 and only where it lost | 4.0 |
+| The sample, before float32 | 2.0 |
+| The sample, after float32 and only where it lost | 1.2 |
+
+Floats that second differences suit come out larger than when both were
+tried on them: the squares of a sequence by 16%, and the running totals of a
+grid of temperatures by 5%. Real grids and rasters came out the same: NCEP
+air temperatures in three orders of their dimensions, in kelvin and in
+degrees Celsius, and the examples of terra.
