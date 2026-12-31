@@ -396,20 +396,29 @@ integer, so that a subnormal is not, even for a program that treats
 subnormals as zero. Rounding down makes a sum that cancels `-0`, which
 both sides make `+0`.
 
-After the trial of its values, a column of whole numbers has one more:
+After the trial of its values, a column of whole numbers has one more,
+unless the values already take less than a byte for 96 rows:
 
 1. Its steps, and its differences from each of the newest eight derived
    keys that keep them whole on the sample, are scored by the bits they
-   take on the sample of 16,384 rows with no context, plus 16 for each
-   distinct number.
-2. The best of them, once a double key has been checked on every row,
-   is estimated at its score scaled to the column. If that is not under
-   what the values take, coded or in blocks, it goes no further:
-   contexts seldom take that much off, and its trial would cost what
-   the values' did.
-3. Otherwise it is tried as the values were, and kept only if it is
-   smaller than the values coded, or than the blocks by the same
-   margin.
+   take on a sample of 2,048 rows with no context, plus 16 for each
+   distinct number. The best of them goes on, once a double key has been
+   checked on every row.
+2. It is scored again on 16,384 rows, unless the 2,048 put it at over 1.5
+   times what it may take. Fewer rows make more of learning the numbers.
+3. If that score, scaled to the column, is under what the values take,
+   coded or in blocks, by a byte for 96 rows, it is tried as the values
+   were. It is kept only if it is smaller than the values coded, or than
+   the blocks by the same margin. A column of at most 2,048 rows is tried
+   for any saving, and so is a difference where the values were not worth
+   coding. The scores have no contexts, which may do much for a
+   difference though they did nothing for the values: an arrival less its
+   schedule is the delay, which may be a column of its own.
+
+Contexts seldom take a transform far below its score with none, and a
+trial costs what the values' did, whether it saves a few bytes or most
+of the column. [What the trial costs](#what-the-trial-of-steps-costs) has
+the counts behind these limits.
 
 Differences use the derived history, which balanced and compact modes
 keep unless `RWS_DERIVED=0`. A file of differences sets bit 25 so the
