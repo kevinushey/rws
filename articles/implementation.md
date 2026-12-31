@@ -725,16 +725,18 @@ for the label limits and when the writer estimates the cost.
 
 In compact mode, a data frame column can exceed the usual label limit if
 the writer codes its indices from their contexts. The writer checks that
-the estimated cost beats ordinary references and either the cost of the
-indices as blocks or a trial of regional dictionaries.
+the estimated cost beats ordinary references and a trial of regional
+dictionaries.
 
 Compact mode can also try a larger dictionary for each region of the
-column. It compresses the first region with and without that dictionary
-and keeps the smaller result. A second trial, on the next eligible
-region, decides whether the rest of the column goes on with
-dictionaries. That trial compresses the references without a dictionary
-against those of the first trial, to model what one region written that
-way gives the next.
+column. It compresses a quarter of the first region’s rows, or 4,096 if
+that is more, with and without that dictionary. The dictionary has to
+come out smaller, or not much larger where most labels are new to the
+file. The next eligible region that repeats some of the first, or of the
+one before it, gets a second trial, which decides whether the rest of
+the column goes on with dictionaries. That trial compresses the
+references without a dictionary against those of the region that it
+repeats, to model what one region written that way gives the next.
 
 When the dictionary fits, a second pass writes the indices one block at
 a time, using the same compression as for integers. This extra pass can
