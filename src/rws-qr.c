@@ -1364,9 +1364,15 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
 /* The scalars of a column's steps are found on a sample of its rows: at
    most this many, and fewer where that many of every column would take
-   more than SAMPLE_VALUES doubles. */
+   more than SAMPLE_VALUES doubles. The heavy rows of mark_heavy_rows(),
+   at most one for each column, come on top. */
 #define SAMPLE_ROWS 30000
 #define SAMPLE_VALUES ((size_t) 1 << 19)
+
+/* The sample has the row where a column weighs most among those whose
+   scales are certain, unless another weighs this many times as much: see
+   mark_heavy_rows(). */
+#define HEAVY_SHARE 4
 
 /* Rounds of trying, for each step whose row above the diagonal leaves more
    than one scalar, up to PIN_TRIES others on either side of the one it
@@ -1376,11 +1382,25 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 
 /* Rounds of least squares on what the last round left, then rounds of
    moving one scalar at a time by up to SETTLE_ULPS either way, on up to
-   SETTLE_ROWS rows that still differ and as many that may not. */
+   SETTLE_ROWS rows that still differ and as many that may not. A column
+   with too many rows wrong to be replayed gets up to SETTLE_GOES goes at
+   that, each on the rows that the last one left: one on five times the
+   rows takes more steps and saves no more. */
 #define SOLVE_ROUNDS 12
 #define SETTLE_ROUNDS 6
 #define SETTLE_ULPS 6
-#define SETTLE_ROWS 5000
+#define SETTLE_ROWS 1000
+#define SETTLE_GOES 3
+
+/* And for each byte that moving scalars can save, as many steps as this.
+   For a column, each time that its scalars are looked for, those are the
+   corrections of the rows that are wrong or, where too many are for it to
+   be replayed, what it takes as it is. For a matrix with a rival, they are
+   what the least that a replay can take is under it. At half of this, 36
+   fits to factors of 15 to 130 levels took 12% more on x86-64, one of them
+   half as much again. Without it, most steps went to a few rows of columns
+   that were replayed anyway. */
+#define SETTLE_RATE 12000
 
 /* What moving scalars may cost a matrix, in steps on an element for each
    element of it and each of its columns, which is what factoring it took.
@@ -1794,7 +1814,8 @@ typedef struct qr_work {
   double* cross;        /* columns by columns, in a trial: see product_multiples() */
   size_t n_products;    /* how many leading columns the plan has the multiples of */
   double* high;         /* below: the greatest scale of each row; the plan's have the least until the votes are in */
-  int16_t* votes;       /* below: columns that the greatest suits better, less those the least does */
+  int16_t* votes;       /* below: columns that the greatest suits better, less those the least does.
+                           Until the trial counts them, the rows that take_sample() marks. */
 
   /* polynomial contrasts, for each factor of 'model': see find_polynomial() */
   bool computed[RWS_QR_FACTORS];       /* whether 'polynomials' has them yet */
@@ -1817,7 +1838,7 @@ typedef struct qr_work {
   double* tried_last;
 
   /* sampled rows, whose scales are certain */
-  size_t n_sample;       /* capacity until take_sample() counts the rows it can use */
+  size_t n_sample;       /* how many to spread, until take_sample() counts them and the heavy ones */
   size_t* sample;       /* their rows */
   double* sampled;      /* n_sample by columns: the QR matrix at those rows */
   double* z;            /* n_sample: the column of the model matrix */
@@ -1865,7 +1886,7 @@ static void* carve(uint8_t* base, size_t* used, size_t count, size_t size)
 static size_t work_layout(qr_work* work, uint8_t* base, bool search)
 {
   size_t columns = work->columns, below = work->below;
-  size_t sample = work->n_sample;
+  size_t sample = search ? work->n_sample + columns : 0;
   size_t settle = search ? 2 * SETTLE_ROWS : 0;
   size_t used = 0;
   work->product = carve(base, &used, work->rows, sizeof(double));
@@ -2025,6 +2046,10 @@ static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops,
 
   wrong = SIZE_MAX;
   for (int round = 0; round < SETTLE_ROUNDS && wrong > 0; round++) {
+    /* a round of which only a part can be paid for seldom mends a row */
+    if ((double) SETTLE_ULPS * (double) count * (double) k * (double) (k + 1) > work->steps_left)
+      return;
+
     size_t before = wrong;
     for (size_t j = 0; j < count; j++)
       work->state[j] = work->z[work->settle[j]];
@@ -2034,9 +2059,6 @@ static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops,
 
     for (size_t l = 0; l < k && wrong > 0; l++) {
       double steps = 2.0 * SETTLE_ULPS * (double) count * (double) (k - l);
-      if (steps > work->steps_left)
-        return;
-
       rws_writer_poll(work->w);
       work->steps_left -= steps;
       if (work->w->stats != NULL)
@@ -2396,6 +2418,13 @@ static size_t pinned_scalars(
   return wrong;
 }
 
+/* What a column takes written as it is, if that is less than 'replayed'. */
+static size_t least_column(rws_writer* w, const double* column, size_t below, size_t replayed)
+{
+  size_t raw = rws_payload_cost(w, (const uint8_t*) column, below * 8, 8, replayed);
+  return raw < replayed ? raw : replayed;
+}
+
 /*
  * The scalars of column k's steps, from 'z', the column of the model
  * matrix at the sampled rows: least squares over those rows, again on what
@@ -2462,8 +2491,38 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
   if (work->contrast && fewest > n / 2)
     return fewest;
 
-  settle(work, k, reciprocal, loops, t);
-  return differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
+  double saved = (double) (2 + sizeof(double)) * (double) fewest * (double) work->below / (double) n;
+  if (fewest > n / CORRECTION_SHARE) {
+    /* measured no further than there are steps to take for it */
+    double goes = 2.0 * SETTLE_GOES * SETTLE_ROUNDS * SETTLE_ULPS * SETTLE_ROWS * (double) k * (double) (k + 1);
+    size_t most = (size_t) (fmin(goes, work->steps_left) / SETTLE_RATE) + 1;
+    saved = (double) least_column(work->w, work->lower + k * work->rows, work->below, most);
+  }
+  double before = work->steps_left;
+  double given = fmin(before, SETTLE_RATE * saved);
+  work->steps_left = given;
+
+  /* Rows that differ are more of a go's rows than of the sample, so a go
+     can leave more of the sample wrong than it found and the next one
+     still get there: more wrong is no reason to stop. A go that moved
+     nothing is, as the next would have the same rows. */
+  for (int go = 0; go < SETTLE_GOES; go++) {
+    memcpy(work->last_t, t, k * sizeof(double));
+    settle(work, k, reciprocal, loops, t);
+    if (memcmp(t, work->last_t, k * sizeof(double)) == 0)
+      break;
+
+    size_t wrong = differing(work->z, stored, n, work->sampled, n, 0, k, t, reciprocal, loops, SIZE_MAX);
+    if (wrong < fewest) {
+      fewest = wrong;
+      memcpy(work->best, t, k * sizeof(double));
+    }
+    if (wrong <= n / CORRECTION_SHARE || n <= SETTLE_ROWS)
+      break;
+  }
+  memcpy(t, work->best, k * sizeof(double));
+  work->steps_left = before - (given - work->steps_left);
+  return fewest;
 }
 
 /*
@@ -2793,30 +2852,76 @@ static size_t corrections_size(const double* a, const double* stored, size_t bel
   return size;
 }
 
-/* Take the sampled rows and a copy of the QR matrix at them. With scales,
-   of which 'low' has the least of each row, only rows that have one
+/* Whether only one scale gives row 'i', or the matrix has no scales. */
+static bool certain_row(const qr_work* work, const double* low, size_t i)
+{
+  return low == NULL || low[i] == work->high[i];
+}
+
+/*
+ * Mark in 'votes' the rows that the sample is to have whatever else it
+ * has, at most one for each column.
+ *
+ * Where few rows have a level of a factor, what tells the step of its
+ * indicator is those rows alone. In a sample without them the columns
+ * before it span the indicator, least squares has no scalar for the step,
+ * and no column after it can be replayed. They are where the reflection of
+ * the indicator weighs most. If the scales of all of them are uncertain,
+ * one is taken with its least, as a scalar that is off by a rounding can
+ * still be settled.
+ */
+static void mark_heavy_rows(qr_work* work, const double* low)
+{
+  size_t below = work->below;
+  memset(work->votes, 0, below * sizeof(int16_t));
+  for (size_t l = 0; l < work->columns; l++) {
+    const double* v = work->lower + l * work->rows;
+    double most = 0, most_certain = 0;
+    size_t heaviest = below, row = below;
+    rws_writer_poll(work->w);
+    for (size_t i = 0; i < below; i++) {
+      double weight = fabs(v[i]);
+      if (!(weight > most_certain))
+        continue;
+      if (weight > most) {
+        most = weight;
+        heaviest = i;
+      }
+      if (certain_row(work, low, i)) {
+        most_certain = weight;
+        row = i;
+      }
+    }
+
+    if (most_certain < most / HEAVY_SHARE)
+      row = heaviest;
+    if (row < below)
+      work->votes[row] = 1;
+  }
+}
+
+/* Take the sampled rows and a copy of the QR matrix at them: the heavy
+   ones, and others spread evenly over the matrix. With scales, of which
+   'low' has the least of each row, the others are rows that have one
    candidate. */
 static bool take_sample(qr_work* work, const double* low)
 {
   size_t below = work->below, columns = work->columns;
-  size_t certain = below;
-  bool scaled = low != NULL;
-  if (scaled) {
-    certain = 0;
-    for (size_t i = 0; i < below; i++)
-      certain += low[i] == work->high[i];
-  }
+  size_t certain = 0;
+  for (size_t i = 0; i < below; i++)
+    certain += certain_row(work, low, i);
 
   size_t wanted = certain < work->n_sample ? certain : work->n_sample;
   if (wanted < 4 * columns)
     return false;
 
-  size_t count = 0, seen = 0;
-  for (size_t i = 0; i < below && count < wanted; i++) {
-    if (scaled && low[i] != work->high[i])
-      continue;
+  mark_heavy_rows(work, low);
+  size_t count = 0, seen = 0, spread = 0;
+  for (size_t i = 0; i < below; i++) {
     /* the next of 'wanted' rows spread evenly over the certain ones */
-    if ((uint64_t) seen++ * wanted / certain == count)
+    bool next = certain_row(work, low, i) && (uint64_t) seen++ * wanted / certain == spread;
+    spread += next;
+    if (next || work->votes[i] != 0)
       work->sample[count++] = i;
   }
   work->n_sample = count;
@@ -2887,13 +2992,6 @@ static bool too_many(const qr_work* work, size_t missed, size_t misses)
   return misses == SIZE_MAX ? missed > work->n_sample / CORRECTION_SHARE : misses > work->below / CORRECTION_SHARE;
 }
 
-/* What a column takes written as it is, if that is less than 'replayed'. */
-static size_t least_column(rws_writer* w, const double* column, size_t below, size_t replayed)
-{
-  size_t raw = rws_payload_cost(w, (const uint8_t*) column, below * 8, 8, replayed);
-  return raw < replayed ? raw : replayed;
-}
-
 /* The trial of rws_plan_qr(), which clears the writer's prediction and
    puts it back. 'exact' says which ways of rounding a step this machine
    replays exactly: [0] twice, [1] once. */
@@ -2923,24 +3021,33 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
      scalars. A way that this machine does not replay is never tried, as
      a reader would compute other bits from it than this writer's.
 
-     With a rival, the trial ends once the least that the columns so far
-     can take is too much. Neither starting over nor the second pass may
-     bring a column under what is counted for it. So one that no way of
-     rounding replays counts as it is, and any other for its replay with
-     every row right, less the column of the model matrix if that has yet
-     to be divided by the scales that the votes choose. Unless it is
-     'settled' that it is replayed, it can still be written as it is,
-     seldom in less. That is measured only where it can keep the trial
-     going, against the replay in 'replays', and has been for the columns
-     before 'measured'. */
+     With a rival, the trial ends once the least that the columns can take
+     is too much. Neither starting over nor the second pass may bring a
+     column under what is counted for it. So one that no way of rounding
+     replays counts as it is, and any other for its replay with every row
+     right, less the column of the model matrix if that has yet to be
+     divided by the scales that the votes choose. Unless it is 'settled'
+     that it is replayed, it can still be written as it is, seldom in
+     less. That is measured only where it can keep the trial going, against
+     the replay in 'replays', and has been for the columns before
+     'measured'. The columns to come count for their scalars, in 'rest', or
+     as they are if that is less, which has been measured from
+     'unmeasured' on. */
   const double* scale = plan->scaled ? scales : NULL;
   bool chosen = !exact[!plan->fused], settled = false;
   size_t replayed = 0, size = 0, least = 0, measured = 0;
-  size_t replays[RWS_QR_MAX_COLUMNS];
+  size_t replays[RWS_QR_MAX_COLUMNS], rests[RWS_QR_MAX_COLUMNS];
+  size_t unmeasured = columns;
+  for (size_t k = 0; k < columns; k++)
+    rests[k] = k * sizeof(double);
+
   for (bool again = true; again;) {
     again = false;
     replayed = measured = 0;
     size = least = fixed_size(columns);
+    size_t rest = 0;
+    for (size_t k = 0; k < columns; k++)
+      rest += rests[k];
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int16_t));
@@ -2950,15 +3057,25 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       if (rival != SIZE_MAX && k > 0) {
         bool raw = replays[k - 1] == SIZE_MAX;
         least += raw ? least_column(work->w, work->lower + (k - 1) * rows, below, SIZE_MAX) : replays[k - 1];
+        rest -= rests[k - 1];
         if (settled)
           replays[k - 1] = SIZE_MAX;
       }
-      for (; least > rival && measured < k; measured++) {
+      if (k >= LEADING_COLUMNS && replayed == 0)
+        return SIZE_MAX;
+      for (; least + rest > rival && measured < k; measured++) {
         if (replays[measured] != SIZE_MAX)
           least -= replays[measured] - least_column(work->w, work->lower + measured * rows, below, replays[measured]);
       }
-      if ((k >= LEADING_COLUMNS && replayed == 0) || least > rival)
+      for (; least <= rival && least + rest > rival && unmeasured > k; unmeasured--) {
+        size_t scalars = rests[unmeasured - 1];
+        rests[unmeasured - 1] = least_column(work->w, work->lower + (unmeasured - 1) * rows, below, scalars);
+        rest -= scalars - rests[unmeasured - 1];
+      }
+      if (least + rest > rival)
         return SIZE_MAX;
+      if (rival != SIZE_MAX)
+        work->steps_left = fmin(work->steps_left, SETTLE_RATE * (double) (rival - least - rest));
 
       rws_writer_poll(work->w);
 
