@@ -66,8 +66,8 @@ to 2,048 rows has at most four different rows per column (#833). With
 more, the index alone usually takes more than the replay. For the
 larger flight fit below the index took 637,002 bytes against a replay
 estimated at 7,144. An unusually regular index can still beat that
-estimate, so this can miss a smaller dictionary. The trial of the
-matrix's values as a single column is unchanged.
+estimate, so this can miss a smaller dictionary. In balanced mode the
+matrix's values are not tried as a single column either, as below.
 
 The writer sorts the rows, measures the index and dictionary blocks, and
 then measures the usual blocks only until they are the larger, so most
@@ -87,6 +87,10 @@ to pay for its time (#820):
   in another order with an index added. It wins only if that order suits
   the columns, as it did for one matrix of the rna_seq workspace, which
   now takes a dictionary of its values as a single column instead.
+- The values of a matrix next to a replay that takes under a bit for each
+  are left to the replay. In a fit to numbers and then a factor, such as
+  that of the baseball workspace, every row of the indicator columns has
+  values of its own, which can look like a column worth numbering.
 - A single column has its first block measured before the sort. If that
   takes under a quarter of the bits that an index would take, by the
   estimate under [plain vectors](#plain-vectors), the rest is measured

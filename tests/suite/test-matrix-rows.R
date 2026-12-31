@@ -526,6 +526,33 @@ test_that("balanced mode numbers no column whose index would take more than the 
   expect_identical(rws_unserialize(bytes), z)
 })
 
+test_that("balanced mode does not number the values of a matrix that a replay has in under a bit each", {
+  skip_if_not(replays_qr())
+  source("fixtures/values.R", local = TRUE)
+  scope_envvars(compression_switches)
+  n <- 6000L
+  keys <- fixture_keys(n)
+  # Two numbers and then a factor, which the replay looks up in the model
+  # frame: the indicator columns are left with values that differ by row,
+  # and that few rows share.
+  frame <- data.frame(a = keys %% 97L, b = (keys %/% 11L) %% 61L, group = factor(keys %/% 7L %% 21L))
+  indicators <- vapply(levels(frame$group)[-1L], function(g) (frame$group == g) + 0, numeric(n))
+  x <- unname(cbind(1, frame$a, frame$b, indicators))
+  p <- ncol(x)
+  qr <- structure(c(fixture_householder(x, aux = TRUE), list(pivot = seq_len(p), rank = p)), class = "qr")
+  fit <- list(rank = p, qr = qr, df.residual = n - p, model = frame)
+
+  bytes <- rws_serialize(fit)
+  expect_true(has_feature(bytes, "qr"))
+  expect_lt(length(bytes) - length(rws_serialize(frame)), length(x) / 8)
+  expect_identical(numbered_rows(fit), 0)
+  expect_identical(rws_unserialize(bytes), fit)
+
+  # without the replay, the blocks have a dictionary to beat
+  Sys.setenv(RWS_QR = 0)
+  expect_identical(numbered_rows(fit), as.numeric(length(x)))
+})
+
 test_that("balanced diagnostics count only the chosen matrix layout", {
   scope_envvars(compression_switches)
   set.seed(376)
