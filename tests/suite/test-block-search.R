@@ -168,6 +168,13 @@ test_that("a full delta search does not stop at a block that can still win", {
   if (packs_decimals()) {
     cents <- c(100L * sample(0:1, 300L, TRUE), 10L * sample(0:9, 300L, TRUE), sample(0:99, 32168L, TRUE))
     expect_identical(written(cumsum(cents) / 100), list(filter = "delta", bits = 7L, exponent = 2L))
+
+    # A cent after 3,000 whole amounts goes straight to cents: 11 groups
+    # come before it, and the block has 128.
+    cents <- c(100L * sample(0:1, 3000L, TRUE), 1L, sample(0:99, 29767L, TRUE))
+    x <- cumsum(cents) / 100
+    expect_identical(written(x), list(filter = "delta", bits = 7L, exponent = 2L))
+    expect_identical(.Call(rws:::r_rws_diagnostics, x)[["delta_groups"]], 11 + 128)
   }
 })
 
