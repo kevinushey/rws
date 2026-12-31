@@ -148,6 +148,27 @@ test_that("no block of a column is measured twice, and few of one that codes wel
   expect_lt(measured(labels(group)), 10 + 5)
 })
 
+test_that("balanced mode measures the blocks of a column in steps, and each of them once", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 150000L
+  # An index into this many values takes what the blocks do, and the values
+  # come on top. The blocks were measured to the end by then.
+  loses <- round(runif(n), 5)
+  for (x in list(loses, list(loses, rev(loses)), data.frame(loses, other = rnorm(n)))) {
+    expect_gt(numbered_rows(x), 0)
+    expect_false(has_feature(rws_serialize(x), "matrix_rows"))
+  }
+  expect_identical(replayed_size(loses, "balanced"), 8 * n)
+  expect_identical(replayed_size(list(loses, rev(loses)), "balanced"), 2 * 8 * n)
+  # with no more kept than this, every block is made again
+  expect_identical(replayed_size(loses, "balanced", limit = 1e4), 0)
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  before <- rws_serialize(loses)
+  Sys.unsetenv("RWS_MATRIX_ROWS")
+  expect_true(identical(rws_serialize(loses), before))
+})
+
 test_that("many measured blocks are written as they were measured", {
   scope_envvars(compression_switches)
   set.seed(1)

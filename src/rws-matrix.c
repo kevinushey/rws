@@ -943,7 +943,7 @@ bool rws_plan_matrix(
   /* Respect the reader's expansion bound even for exceptionally
      repetitive matrices. */
   if (!wins || limit >= literal || n * width > size * (uint64_t) RWS_MAX_EXPANSION) {
-    if (slot >= 0)
+    if (slot >= 0 && rival == SIZE_MAX)
       rws_literal_tried(&w->histories.dictionaries[slot].blocks, true);
     rws_forget_parts(w);
     return false;
