@@ -617,8 +617,8 @@ static SEXP replay_body(void* data)
   SET_VECTOR_ELT(result, 2, Rf_ScalarReal((double) w->unpolled));
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal((double) slots));
   SET_VECTOR_ELT(result, 4, Rf_ScalarReal((double) w->table_at_result));
-  SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->wide.replayed));
-  SET_VECTOR_ELT(result, 6, Rf_ScalarReal((double) w->wide.most));
+  SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->parts.replayed));
+  SET_VECTOR_ELT(result, 6, Rf_ScalarReal((double) w->parts.most));
   UNPROTECT(1);
   return result;
 }
@@ -633,11 +633,11 @@ static void replay_cleanup(void* data, Rboolean jump)
    it wrote as the blocks that measuring them had made, and how many bytes
    it counted as written. Also the slots in the object table after writing
    the object and when allocating the result, how many bytes of wide
-   matrices it wrote as the blocks that measuring their rows had made, and
-   the most bytes of such blocks that it kept at a time. It
-   keeps at most 'limit' bytes of blocks for a vector, or as many as
-   rws_serialize() does if that is 0. A header takes more than one byte,
-   so with a limit of 1 it makes every block again. */
+   matrices, row dictionaries and masked columns it wrote as the blocks
+   that measuring their parts had made, and the most bytes of such blocks
+   that it kept at a time. It keeps at most 'limit' bytes of blocks for a
+   vector, or as many as rws_serialize() does if that is 0. A header takes
+   more than one byte, so with a limit of 1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
 {
   replay_call call;
@@ -935,9 +935,13 @@ static SEXP r_rws_diagnostics(SEXP object)
   collect_diagnostics(object, RWS_BALANCED, &stats);
 
 #define RWS_STAT_ENTRY(name) { #name, stats.values[RWS_STAT_##name] },
-  const diagnostic entries[] = { RWS_DIAGNOSTICS(RWS_STAT_ENTRY) };
+  const diagnostic entries[] = {
+    RWS_DIAGNOSTICS(RWS_STAT_ENTRY)
+    /* not one of the '_blocks' that add up to those of the stream */
+    { "blocks_measured", (double) stats.measured_blocks }
+  };
 #undef RWS_STAT_ENTRY
-  return named_diagnostics(entries, RWS_STAT_COUNT);
+  return named_diagnostics(entries, RWS_STAT_COUNT + 1);
 }
 
 /* The number of contexts of 'levels', once the arguments that the two

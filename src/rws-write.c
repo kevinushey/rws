@@ -626,9 +626,9 @@ static rws_layout plan_literal(
       return RWS_LAYOUT_MATRIX;
   }
 
-  /* before contexts, which measure the blocks of a column that no layout
-     has tried */
-  bool lost = cost > 0;
+  /* Before contexts, which measure the blocks of a column that no layout
+     has tried. Balanced mode turns most matrices away unmeasured. */
+  bool lost = cost > 0 || (rows >= RWS_MATRIX_MIN_ROWS && n / rows <= RWS_MATRIX_MAX_COLUMNS);
   size_t coded = SIZE_MAX;
   if (column && !rows && v->kind != RWS_CPLX && v->kind != RWS_RAW)
     coded = rws_plan_contexts(w, data, n, width, v->kind, &cost);
@@ -669,6 +669,8 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
   /* blocks that will not be written need not take memory meanwhile */
   if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
     rws_forget_measured(w);
+  if (layout != RWS_LAYOUT_MATRIX && layout != RWS_LAYOUT_WIDE && layout != RWS_LAYOUT_MASK)
+    rws_forget_parts(w);
 
   switch (layout) {
   case RWS_LAYOUT_SELECTION:
@@ -2908,6 +2910,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
   cost += 32 + c.shape.prefix + c.shape.suffix;
   if (cost >= text - (exact ? 0 : text / 20)) {
     rws_forget_measured(w);
+    rws_forget_parts(w);
     UNPROTECT(1);
     return false;
   }

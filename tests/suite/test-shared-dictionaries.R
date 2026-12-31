@@ -165,3 +165,42 @@ test_that("a shared dictionary needs an occupied slot of the right width and val
   expect_error(rws_unserialize(stream(code = 2L)), "invalid matrix row index")
   expect_error(rws_unserialize(stream(code = 1L, count = 0)), "invalid matrix row index")
 })
+
+test_that("a column is written from earlier vectors where the blocks of others lost to a dictionary", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  n <- 200000L
+  prices <- sample.int(60000L, 3000L)
+  draw <- function() sample(prices, n, replace = TRUE)
+  draws <- replicate(4, draw(), simplify = FALSE)
+  added <- function(x) length(rws_serialize(x)) - length(rws_serialize(x[-length(x)]))
+  expect_true(has_feature(rws_serialize(draws), "shared_dictionaries"))
+
+  # One more than the difference of the two before it, which balanced mode
+  # does not see in fewer than 8,192 rows.
+  tax <- sample.int(5000L, n, replace = TRUE)
+  net <- draw()
+  x <- c(draws, list(net + tax - 1L, tax, net))
+  expect_lt(added(x), 0.05 * added(draws))
+  expect_identical(rws_unserialize(rws_serialize(x)), x)
+
+  # A copy of the last but for its first block, which says nothing of that.
+  copy <- replace(draws[[4L]], 1:65536, draw()[1:65536])
+  x <- c(draws, list(copy))
+  expect_lt(added(x), 0.5 * added(draws))
+  expect_identical(rws_unserialize(rws_serialize(x)), x)
+})
+
+test_that("a column with the values of a shared dictionary is not measured with one of its own", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  # one block of values, and one of the index
+  n <- 30000L
+  first <- sample(rep_len(rnorm(3000L), n))
+  own <- sample(rep_len(rnorm(3000L), n))
+  measured <- function(x) .Call(rws:::r_rws_diagnostics, list(first, x))[["blocks_measured"]]
+  for (try in c("", "1")) {
+    Sys.setenv(RWS_MATRIX_ROWS = try)
+    expect_identical(measured(own) - measured(sample(first)), 1)
+  }
+})

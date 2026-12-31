@@ -19,10 +19,10 @@ replayed_size <- function(x, compress, limit = 0) {
   replayed[[2L]]
 }
 
-# The same for the rows of wide matrices and the present values of masked
-# columns: see rws_wide_rows. Also the bytes
-# written, how many of the vectors of 'x' were written as measured blocks,
-# and the most bytes of the blocks of rows that were kept at a time.
+# The same for wide matrices, row dictionaries and the present values of
+# masked columns, which are written in parts: see rws_measured_parts. Also
+# the bytes written, how many of the vectors of 'x' were written as measured
+# blocks, and the most bytes of the blocks of parts that were kept at a time.
 replayed_rows <- function(x, compress, limit = 0) {
   replayed <- .Call(rws:::r_rws_replayed, x, compress, limit)
   again <- .Call(rws:::r_rws_replayed, x, compress, 1)
@@ -149,10 +149,52 @@ test_that("no block of a column is measured twice, and few of one that codes wel
   expect_lt(measured(labels(group)), 10 + 5)
 })
 
+test_that("balanced mode measures the blocks of a column in steps, and each of them once", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 150000L
+  # An index into this many values takes what the blocks do, and the values
+  # come on top. The blocks were measured to the end by then.
+  loses <- sample.int(1e5L, n, TRUE) + 0
+  for (x in list(loses, list(loses, rev(loses)), data.frame(loses, other = rnorm(n)))) {
+    expect_gt(numbered_rows(x), 0)
+    expect_false(has_feature(rws_serialize(x), "matrix_rows"))
+  }
+  expect_identical(replayed_size(loses, "balanced"), 8 * n)
+  expect_identical(replayed_size(list(loses, rev(loses)), "balanced"), 2 * 8 * n)
+  # with no more kept than this, every block is made again
+  expect_identical(replayed_size(loses, "balanced", limit = 1e4), 0)
+
+  # Five blocks of values, the first of them before the sort, three of the
+  # index and three of the dictionary.
+  measured <- function(x) .Call(rws:::r_rws_diagnostics, x)[["blocks_measured"]]
+  expect_identical(ceiling(c(8 * n, 4 * n, 8 * length(unique(loses))) / 2^18), c(5, 3, 3))
+  expect_identical(measured(loses), 5 + 3 + 3)
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  before <- rws_serialize(loses)
+  Sys.unsetenv("RWS_MATRIX_ROWS")
+  expect_true(identical(rws_serialize(loses), before))
+
+  # The second block of these packs as the first did, though it would not on
+  # its own. It is measured after the first was, and after the sort.
+  Sys.setenv(RWS_PREDICT = 0)
+  block <- 65536L
+  follows <- c(sample.int(16L, block, TRUE), sample.int(13L, block, TRUE), sample.int(1e5L, 4L * block, TRUE))
+  expect_identical(payload_blocks(follows[seq_len(block) + block])$filter, "shuffle")
+  expect_identical(numbered_rows(follows), as.numeric(length(follows)))
+  bytes <- rws_serialize(follows)
+  expect_identical(payload_blocks(follows)$filter[1:2], c("pack", "pack"))
+  expect_identical(replayed_size(follows, "balanced"), 4 * length(follows))
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  expect_true(identical(rws_serialize(follows), bytes))
+})
+
 test_that("many measured blocks are written as they were measured", {
   scope_envvars(compression_switches)
   set.seed(1)
-  x <- matrix(sample(0:1, 6 * 2^20, TRUE), ncol = 32L)
+  # a matrix of few bits whose rows repeat, so that balanced mode measures it
+  pool <- matrix(sample(0:1, 32L * 4096L, TRUE), ncol = 32L)
+  x <- pool[sample.int(4096L, 6 * 2^15, TRUE), ]
   expect_identical(replayed_size(x, "balanced"), 24 * 2^20)
 })
 
@@ -204,9 +246,11 @@ test_that("measured blocks keep their predictors, constants and features", {
   m <- matrix(rnorm(40000), 4000)
   terms <- cbind(1, a, b)[1:5000, ]
   for (mode in c("balanced", "compact")) {
-    # the matrix that qr() leaves is written from the terms instead
+    # The matrix that qr() leaves is written from the terms instead. Balanced
+    # mode measures no terms whose rows do not repeat.
+    measured <- if (mode == "compact") 8 * length(terms) else 0
     expect_identical(replayed_size(list(m, scale(m)), mode), 0)
-    expect_identical(replayed_size(list(terms, qr(terms)), mode), 8 * length(terms))
+    expect_identical(replayed_size(list(terms, qr(terms)), mode), measured)
   }
 })
 
@@ -352,6 +396,63 @@ test_that("a wide matrix is written as the blocks that measuring its rows made",
   expect_false(has_feature(rws_serialize(z, "compact"), "wide"))
   expect_identical(replayed_rows_size(z, "compact"), 0)
   expect_identical(replayed_size(z, "compact"), 8 * length(z))
+})
+
+test_that("a row dictionary is written as the blocks that measuring its index and columns made", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 70000L
+  ids <- sample.int(5000L, n, TRUE)
+  values <- matrix(rnorm(5000L * 3L), ncol = 3L)
+  for (mode in c("balanced", "compact")) {
+    for (x in list(values[ids, ], values[ids, 1L], sample.int(2^30, 5000L)[ids])) {
+      expect_true(has_feature(rws_serialize(x, mode), "matrix_rows"))
+      expect_identical(replayed_rows_size(x, mode), as.numeric(length(writeBin(as.vector(x), raw()))))
+      expect_identical(replayed_rows_size(x, mode, limit = 1e4), 0)
+    }
+
+    # Columns that share a dictionary: one with the same values, one that
+    # adds some, and one that has too many of its own to share it.
+    shared <- values[, 1L]
+    x <- list(shared[ids], shared[sample(ids)], c(shared, rnorm(300L))[sample.int(5300L, n, TRUE)], rnorm(5000L)[ids])
+    written <- replayed_rows(x, mode)
+    expect_true(has_feature(written$bytes, "shared_dictionaries"))
+    expect_identical(written$size, 8 * 4 * n)
+  }
+
+  # One that loses to its blocks writes none of its own, and one with over
+  # three quarters of the rows does not even keep them.
+  for (n in c(20000L, 150000L)) {
+    x <- sample.int(1e5L, n, TRUE) + 0
+    expect_false(has_feature(rws_serialize(x), "matrix_rows"))
+    expect_gt(numbered_rows(x), 0)
+    expect_identical(replayed_rows_size(x, "balanced"), 0)
+    expect_identical(replayed_rows(x, "balanced")$most > 0, length(unique(x)) <= 0.75 * n)
+  }
+})
+
+test_that("the blocks kept for a matrix are not those of the vectors that are measured before it is written", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  n <- 10000L
+  group <- factor(sample(12L, n, TRUE))
+  formula <- y ~ group
+  # not this one, which changes as the test goes on
+  environment(formula) <- globalenv()
+  fit <- glm(formula, data = data.frame(y = sample(0:1, n, TRUE), group), family = binomial)
+  # The matrix has few rows, which a dictionary takes. What the predictors
+  # take is asked before it is settled that no replay is written: they
+  # share the dictionary of the first vector, and are of too many values
+  # for their blocks to be kept.
+  values <- rnorm(2L * n)
+  fit$linear.predictors[] <- sample(values, n, TRUE)
+  expect_gt(length(unique(fit$linear.predictors)), 0.75 * n)
+  x <- list(sample(rep(values, 2L)), fit)
+  for (mode in c("balanced", "compact")) {
+    bytes <- rws_serialize(x, mode)
+    expect_true(has_feature(bytes, "shared_dictionaries"))
+    expect_model_alike(rws_unserialize(bytes), x)
+  }
 })
 
 test_that("rows that are behind the literal they have to beat keep few of their blocks", {

@@ -192,7 +192,7 @@ static inline size_t dense_width(
     }
     if (used == RWS_BLOCK_SIZE || (used && i + 1 == m->rows)) {
       if (limit) {
-        size += rws_wide_row_cost(w, block, used, width);
+        size += rws_part_cost(w, block, used, width);
         if (size >= limit)
           return size;
       } else {
@@ -263,16 +263,16 @@ int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, si
   }
   rws_prediction saved = rws_suspend_prediction(w);
   if (m->dense * width <= KEEP_DENSE)
-    rws_start_wide_rows(w, data, m->dense * width, 0);
+    rws_start_parts(w, data, m->dense * width, 0);
   else
-    rws_forget_wide_rows(w); /* a plan that was dropped can have left some */
+    rws_forget_parts(w); /* a plan that was dropped can have left some */
   size_t size = dense_blocks(w, m, data, width, masks->block, literal);
   /* Reserve the full length marker and slot, without taking credit for
      the old length. Both block totals include their headers. */
   bool smaller = size + RWS_VARINT_MAX + 1 < literal && n * width <= size * (uint64_t) RWS_MAX_EXPANSION;
   w->prediction = saved;
   if (!smaller)
-    rws_forget_wide_rows(w);
+    rws_forget_parts(w);
   return smaller ? slot : -1;
 }
 
@@ -291,9 +291,9 @@ void rws_write_masked(rws_writer* w, const uint8_t* data, unsigned width, int sl
   rws_put_u8(w, (uint8_t) slot);
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
-  if (!rws_replay_wide_rows(w, data, m->dense * width, 0, 0))
+  if (!rws_replay_parts(w, data, m->dense * width, 0, 0))
     dense_blocks(w, m, data, width, masks->block, 0);
-  rws_forget_wide_rows(w);
+  rws_forget_parts(w);
   rws_writer_progress(w, (m->rows - m->dense) * width);
   w->prediction = saved;
 }

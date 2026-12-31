@@ -2493,29 +2493,29 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
   return true;
 }
 
-/* ---- the rows of a wide matrix ---- */
+/* ---- the parts of a layout ---- */
 
-void rws_forget_wide_rows(rws_writer* w)
+void rws_forget_parts(rws_writer* w)
 {
-  rws_wide_rows* rows = &w->wide;
-  rows->data = NULL;
-  rows->size = 0;
-  if (rows->capacity > KEEP_MEASURED) {
-    free(rows->bytes);
-    rows->bytes = NULL;
-    rows->capacity = 0;
+  rws_measured_parts* kept = &w->parts;
+  kept->data = NULL;
+  kept->size = 0;
+  if (kept->capacity > KEEP_MEASURED) {
+    free(kept->bytes);
+    kept->bytes = NULL;
+    kept->capacity = 0;
   }
-  if (rows->row.capacity > KEEP_MEASURED) {
-    free(rows->row.bytes);
-    rows->row.bytes = NULL;
-    rows->row.capacity = 0;
+  if (kept->part.capacity > KEEP_MEASURED) {
+    free(kept->part.bytes);
+    kept->part.bytes = NULL;
+    kept->part.capacity = 0;
   }
 }
 
 /* As rws_measure_literal(): counters are of the blocks as they are made. */
-void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
+void rws_start_parts(rws_writer* w, const void* data, size_t n, size_t rows)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   kept->data = w->stats == NULL ? data : NULL;
   kept->n = n;
   kept->rows = rows;
@@ -2526,7 +2526,7 @@ void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
 }
 
 /* The record only saves time, as that of a literal does. */
-static bool keep_wide_bytes(rws_wide_rows* kept, const void* data, size_t n, size_t limit)
+static bool keep_part_bytes(rws_measured_parts* kept, const void* data, size_t n, size_t limit)
 {
   if (n > limit - kept->size)
     return false;
@@ -2555,36 +2555,36 @@ static void swap_measured(rws_measured* a, rws_measured* b)
   *b = other;
 }
 
-size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+size_t rws_part_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   if (kept->data == NULL)
     return rws_payload_cost(w, data, n, width, SIZE_MAX);
 
-  /* The row is measured as the literal of its own that it is written as,
+  /* The part is measured as the literal of its own that it is written as,
      and the blocks of the matrix's own literal stay as they are. The two
      records change places, so that the writer owns each of them once
      wherever measuring ends the write: see rws_writer_poll(). */
-  swap_measured(&w->measured, &kept->row);
-  w->measured.limit = kept->row.limit;
+  swap_measured(&w->measured, &kept->part);
+  w->measured.limit = kept->part.limit;
   w->measured.complete = false;
   w->measured.data = data;
   w->measured.n = n;
   size_t cost = rws_payload_cost(w, data, n, width, SIZE_MAX);
-  swap_measured(&w->measured, &kept->row);
+  swap_measured(&w->measured, &kept->part);
 
-  /* a block left as it is has its bytes in the row, which goes */
-  const rws_measured* m = &kept->row;
+  /* a block left as it is has its bytes in the part, which goes */
+  const rws_measured* m = &kept->part;
   size_t limit = w->measured.limit ? w->measured.limit : MAX_MEASURED;
   bool whole = m->complete;
   size_t start = 0;
   for (size_t i = 0; whole && i < m->n_spans; i++) {
     const rws_borrowed* span = &m->spans[i];
-    whole = keep_wide_bytes(kept, m->bytes + start, span->offset - start, limit) &&
-      keep_wide_bytes(kept, span->data, span->n, limit);
+    whole = keep_part_bytes(kept, m->bytes + start, span->offset - start, limit) &&
+      keep_part_bytes(kept, span->data, span->n, limit);
     start = span->offset;
   }
-  whole = whole && keep_wide_bytes(kept, m->bytes + start, m->size - start, limit);
+  whole = whole && keep_part_bytes(kept, m->bytes + start, m->size - start, limit);
   if (!whole) {
     kept->data = NULL;
     return cost;
@@ -2601,9 +2601,9 @@ size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned 
    more than a writer keeps between vectors: the blocks kept start over
    after them, and the rows before those are made again if the rows win
    after all. */
-void rws_doubt_wide_rows(rws_writer* w, size_t done)
+void rws_doubt_parts(rws_writer* w, size_t done)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   if (kept->data == NULL || kept->size <= KEEP_MEASURED)
     return;
 
@@ -2613,9 +2613,9 @@ void rws_doubt_wide_rows(rws_writer* w, size_t done)
   kept->size = 0;
 }
 
-bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows, size_t done)
+bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, size_t done)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   if (kept->data == NULL || kept->data != data || kept->n != n || kept->rows != rows || kept->start != done)
     return false;
 
@@ -2873,7 +2873,8 @@ void rws_compress_buffer(rws_writer* w, unsigned width)
 /* The blocks from '*offset' on, up to all or to more than 'limit' bytes when
    measuring. Use the same block trials when measuring a payload as when
    writing it. A trial can run while the previous metadata block is still
-   buffered. */
+   buffered. '*trial' is what the blocks before had to say, zeroed at the
+   first. */
 static size_t process_blocks(
   rws_writer* w,
   const uint8_t* bytes,
@@ -2881,10 +2882,10 @@ static size_t process_blocks(
   unsigned width,
   block_target target,
   size_t limit,
-  size_t* offset
+  size_t* offset,
+  block_trial* trial
 ) {
   size_t total = 0;
-  block_trial trial = { 0 };
   while (*offset < n) {
     size_t at = *offset;
     size_t size = n - at < RWS_BLOCK_SIZE ? n - at : RWS_BLOCK_SIZE;
@@ -2892,14 +2893,14 @@ static size_t process_blocks(
 
     /* the last full block has none to hand a trial on to, and is spared
        sampling itself for the next; many a vector is a single block */
-    trial.lost.final = n - at < 2 * RWS_BLOCK_SIZE;
+    trial->lost.final = n - at < 2 * RWS_BLOCK_SIZE;
 
     if (w->prediction.key_rows || w->prediction.column_rows || w->prediction.derived_rows)
       w->prediction.start = at / width;
 
     /* a last block that is shorter is tried every way: its size says
        nothing next to that of the others */
-    block_trial* current = size == RWS_BLOCK_SIZE ? &trial : NULL;
+    block_trial* current = size == RWS_BLOCK_SIZE ? trial : NULL;
     total += process_block(w, bytes + at, size, width, current, target);
     if (target == MEASURE_PAYLOAD && total > limit)
       break;
@@ -2916,7 +2917,8 @@ static size_t process_payload(
   size_t limit
 ) {
   size_t offset = 0;
-  return process_blocks(w, data, n, width, target, limit, &offset);
+  block_trial trial = { 0 };
+  return process_blocks(w, data, n, width, target, limit, &offset, &trial);
 }
 
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
@@ -2987,26 +2989,30 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   return bytes + saved.recycled.cost;
 }
 
+typedef char rws_measure_holds_a_block_trial[
+  sizeof(block_trial) <= RWS_MEASURE_STATE * sizeof(uint64_t) ? 1 : -1
+];
+
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width)
 {
-  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false };
+  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false, { 0 } };
   m->recording = start_recording(w, data, n, width);
   w->measured.recording = false;
 }
 
 /* Go on until everything is measured, or takes more than 'limit' bytes.
    Returns whether everything is, which is then in the same record as
-   rws_payload_cost() leaves. A block of balanced mode can follow the one
-   before it, so there everything is measured at once. */
-bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
+   rws_payload_cost() leaves. */
+bool rws_measure_blocks(rws_writer* w, rws_measure* m, size_t limit)
 {
-  if (w->policy.mode != RWS_COMPACT)
-    limit = SIZE_MAX;
   if (m->offset < m->n && m->size <= limit) {
+    block_trial trial;
+    memcpy(&trial, m->blocks, sizeof(trial));
     rws_prediction saved = w->prediction;
     w->prediction = m->prediction;
     w->measured.recording = m->recording;
-    m->size += process_blocks(w, m->data, m->n, m->width, MEASURE_PAYLOAD, limit - m->size, &m->offset);
+    m->size += process_blocks(w, m->data, m->n, m->width, MEASURE_PAYLOAD, limit - m->size, &m->offset, &trial);
+    memcpy(m->blocks, &trial, sizeof(trial));
     m->recording = w->measured.recording;
     m->prediction = w->prediction;
     w->measured.recording = false;
@@ -3015,4 +3021,10 @@ bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
       w->measured.complete = true;
   }
   return m->offset >= m->n;
+}
+
+/* The same for contexts, which weigh all the blocks in balanced mode. */
+bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
+{
+  return rws_measure_blocks(w, m, w->policy.mode == RWS_COMPACT ? limit : SIZE_MAX);
 }

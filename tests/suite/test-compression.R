@@ -2136,7 +2136,7 @@ test_that("diagnostics account for exactly the compressed stream", {
   }
 
   # The rows of a wide matrix are counted as they are written, not as they
-  # are measured: see rws_start_wide_rows().
+  # are measured: see rws_start_parts().
   scope_envvars(RWS_MATRIX_ROWS = "1")
   wide <- matrix(sample.int(30000L, 48L), 48L, 8192L)
   other <- sample.int(length(wide), length(wide) / 10L)
