@@ -207,6 +207,42 @@ them in balanced mode. A vector, or a matrix that no layout measured,
 has no such size to compare, and tries the dictionary whenever the
 sample allows.
 
+[Column contexts](contexts.md) also measure the blocks of a column of a
+table, mostly in compact mode, whether or not they win. The comparison
+above then turned down columns of a few thousand distinct values that a
+dictionary makes smaller: an index of values that are not equally likely
+takes less than its bits, and few values cost little beside it. So such a
+column also tries the dictionary where the sample suggests at most one
+distinct value for every eight rows. That leaves out prices to the cent,
+which gain nothing.
+
+These are bytes and the fastest of nine saves in compact mode, for data
+frames of six columns of 300,000 random numbers, with the writer of
+`45e608ed` and with this one, on Apple silicon with R 4.6.1.
+
+| Columns | Distinct | Before | After | Saved | Save (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal, two decimals | 7,000 | 2,929,662 | 2,718,162 | 7.2% | 58 → 69 |
+| Uniform, four decimals | 10,000 | 3,150,570 | 3,012,650 | 4.4% | 57 → 67 |
+| Whole numbers as doubles | 20,000 | 3,375,570 | 3,234,055 | 4.2% | 75 → 89 |
+| Whole numbers as doubles | 3,000 | 2,700,570 | 2,625,157 | 2.8% | 69 → 76 |
+| Prices to the cent | 100,000 | 3,825,570 | 3,825,570 | 0% | 65 → 62 |
+
+Measured columns seldom have such values. The 29 workspaces of
+`tools/workspaces.R` keep their sizes and save times. Of 152 tables of
+1,024 rows or more in installed packages, `pharmaverseadam::adeg` takes
+0.59% less and `mlogit::JapaneseFDI` 187 bytes more. Its `wage` takes a
+dictionary that is a little larger than its coded numbers were, as those
+have to win by the margin in [contexts.md](contexts.md), and loads in
+less than half the time.
+
+A looser limit costs more than it saves. With contexts off, which always
+tries the dictionary, 3,000 to 25,000 evenly spread values took at most
+310 ms for each MiB saved with eight rows for each value, and up to
+655 ms with four. 50,000 of them, which blocks pack into 16 bits, gained
+nothing either way. The limit gives up 4% on 10,000 distinct values in
+40,000 rows.
+
 A vector that takes the dictionary skips the trial of missing masks,
 which would otherwise come next. The reader records masks only for
 ordinary literals, so trying masks first would need a way to measure
