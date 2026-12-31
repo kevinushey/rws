@@ -112,6 +112,17 @@ rows that tell two scalars apart and cost whole columns. The writer
 looks for more than four different values among up to 2,048 rows of
 that column, spread over the first 524,288 below the first p.
 
+Those rows are spread evenly over the ones that a single scale gives,
+which can leave out every row of a rare level of a factor. Its indicator
+is then zero in the sample, or a sum of the columns before it. Least
+squares has no scalar for it, and no later column of the fit can be
+replayed. So the sample also has, for each column, the row where its
+reflection weighs most. That is a row of the level. Where the scales of
+all of them are uncertain, which the sample otherwise leaves out, it is
+one of those: a row that weighs more than four times as much as any
+certain one. It is taken with the least of its scales, and what that is
+off by the moves can still mend.
+
 A matrix none of whose first four columns can be replayed is given up.
 Otherwise a matrix with columns as short as a reflection's, such as one
 of small probabilities, would cost as much to rule out as it would to
@@ -363,20 +374,26 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   of k steps that no move mends costs its sampled rows times the square
   of k. The moves of a matrix are therefore given 64 steps on an element
   for each of its elements and each of its columns, 64 times what
-  factoring it took. With the search alone, the fits below spent up to
-  19 times, and the fit of 26,000 rows and 30 columns above 24. Past the
-  limit a column keeps the scalars that least squares gave it. The
-  trials between the doubles of a pinned run take from the same budget.
-  A matrix of 1,280 rows and 256 columns made so that no column after
-  the first can be replayed, and none pinned, took 13 seconds to save
-  without the limit and takes 1.6 with it, against 0.01 without the
-  trial.
+  factoring it took. Past the limit a column keeps the scalars that
+  least squares gave it. The trials between the doubles of a pinned run
+  take from the same budget.
+- The moves of a column are also given no more than 6,000 steps for each
+  byte that they can save
+  ([issue #819](https://github.com/kevinushey/rws/issues/819)): the
+  corrections of the rows that are wrong or, where those are too many
+  for the column to be replayed, what its ordinary blocks take. They are
+  judged on up to 1,000 rows that are wrong and as many others, and only
+  a column that would not be replayed gets a second and a third go, on
+  other rows. Before, it was one go on 5,000 of each, whatever there was
+  to save.
 - Ordinary fits reach the limit too
   ([issue #622](https://github.com/kevinushey/rws/issues/622)): at
   20,000 rows, weighted `lm()` fits and `glm()` fits from about 60
-  columns, and unweighted fits that OpenBLAS computed. A weighted fit of
-  250 columns that `lm()` computed in 0.7 s took 9.4 s to save, against
-  0.11 s without the trial. So the trial looks for an interrupt wherever
+  columns, and unweighted fits that OpenBLAS computed. Since issue #819
+  a weighted fit of 60 columns takes half of the limit, and one of 100
+  still reaches it. A weighted fit of 250 columns that `lm()` computed in
+  0.7 s took 9.4 s to save, against 0.11 s without the trial, and still
+  does. So the trial looks for an interrupt wherever
   the search is charged for steps, and once a column, and an interrupt
   ends the save there. Under an R whose flags rws cannot find, the trial
   runs to its end.
@@ -384,7 +401,10 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   ([issue #676](https://github.com/kevinushey/rws/issues/676)), as a
   dictionary of its rows ends the search. A fit with many columns and
   more than four different rows for each, as one with a continuous
-  predictor as well, is searched as before.
+  predictor as well, is searched as before. With the rare levels in the
+  sample, more columns of a `glm()` fit to such a factor can be replayed,
+  and the search ends later: of 8,000 rows and 100 levels, a save takes
+  0.16 s on an M4 Pro where it took 0.02, for the same bytes.
 - The size that the writer estimates for a replay takes the first p rows
   as doubles that do not pack. Those of a fit to factors do, so a
   dictionary can be written where the replay would have taken less: for
@@ -397,7 +417,7 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   one if that has the plan of a dictionary. In those measurements the
   trial took six doubles for each row, up to 8 MiB for the sample and
   its factorization, and 80 kB a column for the rows that the scalars
-  are settled on.
+  are settled on, now 16 kB.
   A sample of 100,000 rows took four times that for the sample, and
   saved at most 300 bytes more on a workspace below. Where the first
   column has many values, the sample and its factorization now take at
