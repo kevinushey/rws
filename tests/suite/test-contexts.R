@@ -254,6 +254,23 @@ test_that("indices that prediction leaves nothing of are not coded", {
   expect_identical(bytes$with, bytes$without)
 })
 
+test_that("contexts are not chosen for indices whose blocks take next to nothing", {
+  scope_envvars(compression_switches)
+  set.seed(1)
+  n <- 40000L
+  samples <- function(rare) {
+    labels <- rep("usual", n)
+    labels[sample.int(n, rare)] <- "rare"
+    x <- data.frame(key = sample.int(16L, n, TRUE), labels = labels, stringsAsFactors = FALSE)
+    compact_trials(x)[["context_samples"]]
+  }
+
+  # A coded column has to save a byte for 64 rows, or 625 bytes. The
+  # integers have a sample of their own.
+  expect_identical(samples(200L), 1)
+  expect_identical(samples(4000L), 2)
+})
+
 test_that("indices are measured piece by piece, as they are written", {
   scope_envvars(compression_switches)
   # Labels that follow a key of 32 values, which 18 long vectors and the

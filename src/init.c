@@ -900,6 +900,7 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "matcher_starts", (double) stats.matcher_starts },
     { "decimal_conversions", (double) stats.decimal_conversions },
     { "context_allowance", (double) stats.context_allowance },
+    { "context_samples", (double) stats.context_samples },
     { "dominant_bytes", stats.values[RWS_STAT_dominant_bytes] },
     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
