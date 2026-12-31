@@ -336,6 +336,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
     sys.source(file.path(tool_dir, "round-trip.R"), envir = environment())
     sys.source(file.path(tool_dir, "codec-scorecard.R"), envir = environment())
     encodings <- read_codecs(tool_dir)
+    work <- work_counter(tool_dir)
 
     # Every method and every switch on the variables of `envir`, with the
     # files in `dir`.
@@ -371,7 +372,7 @@ local(envir = attach(list(threads = params$threads, iterations = params$iteratio
         )
       }
 
-      trials <- measure_codecs(envir, dir, encodings, iterations, name, dirname(tool_dir))
+      trials <- measure_codecs(envir, dir, encodings, iterations, name, dirname(tool_dir), work)
       list(methods = dplyr::bind_rows(rows), encodings = trials)
     }
   })
@@ -608,8 +609,8 @@ corpus <- c(list(flights = flights_results), measure_workspaces(skip = "flights"
 corpus_methods <- bind_rows(lapply(corpus, `[[`, "methods"), .id = "workspace")
 trials <- bind_rows(lapply(corpus, `[[`, "encodings"), .id = "workspace")
 unavailable <- unavailable_codecs()
-measured <- codec_results(trials, encodings, names(corpus), unavailable)
-corpus_encodings <- filter(measured, switch != "control")
+trials <- check_trials(trials, encodings, names(corpus), unavailable)
+corpus_encodings <- filter(codec_results(trials), switch != "control")
 
 # One row per workspace and one column per method.
 by_workspace <- function(column, format) {
@@ -769,9 +770,9 @@ more than 1%. Both percentages use the size with the switch off.
 A dash means no workspace got smaller or larger, respectively.
 
 For files identical byte for byte, the last two columns count the
-workspaces and give their median percentage change in save time.
-Positive means slower with the switch on. The scorecard below describes
-how the times were measured. Small differences can be noise. A trial
+workspaces and give the median percentage change in the work of a save.
+Positive means more work with the switch on. The scorecard below
+describes how that was counted. Small differences can be noise. A trial
 that ran and lost and one skipped altogether count alike here.
 
 ```{r individual-encodings}
@@ -791,12 +792,12 @@ corpus_encodings |>
     above = sum(share > 0.01),
     worst = largest(workspace, -share),
     unchanged = sum(!changed),
-    time = median((save_on / save_off - 1)[!changed]),
+    time = median(save_pct[!changed]),
     .by = switch
   ) |>
-  mutate(time = if_else(is.na(time), "—", sprintf("%+.1f%%", 100 * time))) |>
+  mutate(time = if_else(is.na(time), "—", sprintf("%+.1f%%", time))) |>
   knitr::kable(
-    col.names = c("Switch", "Largest saving", "Over 1%", "Largest increase", "Unchanged", "Save time"),
+    col.names = c("Switch", "Largest saving", "Over 1%", "Largest increase", "Unchanged", "Save work"),
     align = "llrlrr"
   )
 ```
@@ -808,41 +809,58 @@ distinct values. Those cases stay separate from the workspace totals.
 
 # Codec scorecard
 
-These are proposed thresholds for including a trial in a mode. A failure
-is a reason to investigate. It does not change the writer or reader.
-We timed each setting `r if (iterations == 1) "once" else paste(iterations, "times")`
-on each of `r length(corpus)` workspaces. Use at least five runs for timing
-comparisons, preferably on an idle machine. A subset of the corpus gives
-a preliminary result only.
+The scorecard asks two questions about each trial in each mode, with
+proposed limits. An answer is a reason to investigate. It does not change
+the writer or reader. We measured each setting `r if (iterations == 1) "once" else paste(iterations, "times")`
+on each of `r length(corpus)` workspaces. Nothing passes with fewer than
+five runs. A subset of the corpus gives a preliminary result only.
 
-- **Size** requires positive net savings and either 0.1% across the whole
-  corpus or both 2% and 32 KiB on one workspace. The example shows the
-  biggest percentage saving among qualifying workspaces, if any.
-- **Cost** is the extra time for one save and one load summed across all
-  workspaces, divided by the net MiB saved. A negative cost means faster.
-- **Save** is the 95th percentile increase in save time among workspaces
-  saving less than 1%, including any that grew.
-- **Load** is the change in total load time.
+**Result.** Are the bytes worth the time they take?
+
+- **ms/MiB** is the extra time for one save and one load, summed across
+  all workspaces, for each MiB saved in all. A negative number means
+  faster. A trial with no net savings fails on size.
+- **Load** is the change in the time to load every workspace once.
+
+**Overhead.** Does the search give up soon enough where it does not help?
+This looks at each workspace that saves less than 1%, including any that
+grew. One is slow if its save takes longer by more than both limits. The
+table names the one that loses the most time. This is about how the trial
+is written, not about which mode it belongs in.
 
 ```{r limits}
-knitr::kable(codec_limits, col.names = c("Mode", "ms/MiB", "Save p95 (%)", "Load (%)"))
+knitr::kable(codec_limits, col.names = c("Mode", "ms/MiB", "Load (%)", "Overhead (%)", "Overhead (ms)"))
 ```
 
-The two default saves bracket the trials. We reverse the order every
-other run, taking the fastest save and load of each setting separately.
-Identical files share a load time. A second
-measurement with the defaults gives a control for timing noise. Treat
-failures close to that noise as inconclusive. A dash means the measure
-does not apply. We check the restored variables before scoring.
+Each save with a switch off is paired with a default save right before or
+after it, in the opposite order every other run. Other work on the machine
+disturbs times by more than most trials do, so we compare the
+`r trials$counter[1]` of the two instead, and only turn that into
+milliseconds with the time of the fastest default. The numbers are medians
+over the runs, with bounds in parentheses that hold the median with at
+least 90% confidence. A trial fails if even the favourable bound misses a
+limit. If a limit lies between the bounds the result is unclear, and more
+runs or a quieter machine may settle it. The control compares the defaults
+with themselves. We check the restored variables before scoring.
 
 ```{r scorecard, results="asis"}
-scores <- codec_scorecard(measured)
+scores <- codec_scorecard(trials)
 for (mode in codec_modes) {
-  cat("\n\n## ", mode, "\n\n", sep = "")
-  print(knitr::kable(codec_table(scores[scores$mode == mode, ], encodings)))
+  group <- scores[scores$mode == mode, ]
+  cat("\n\n## ", mode, "\n\n", control_note(group), "\n\n", sep = "")
+  print(knitr::kable(codec_table(group, encodings)))
   cat("\n\n")
 }
 ```
+
+```{r little-codecs, include=FALSE}
+little <- encodings$encoding[encodings$switch %in% little_codecs(scores)]
+```
+
+Neither question says whether an encoding earns its place in the format,
+which every later reader has to support. We ask for 0.1% of the whole
+corpus, or both 2% and 32 KiB of one workspace.
+`r if (length(little)) paste0("In every mode that tries them, these save less: ", paste(tolower(little), collapse = ", "), ".") else "Every encoding saves that in at least one mode."`
 
 # Versions and machine
 
