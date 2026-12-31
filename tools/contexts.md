@@ -74,9 +74,9 @@ instructions on an Apple M4, the least of five:
 
 | `hospital_events`, compact | File, bytes | Save | Load |
 | --- | ---: | ---: | ---: |
-| No move | 228,143 | 4,366 | 728 |
-| Active columns before the run | 190,985 | 4,866 | 738 |
-| End of the run first | 164,378 | 4,357 | 716 |
+| No move | 228,274 | 3,793 | 732 |
+| Active columns before the run | 191,116 | 4,134 | 743 |
+| End of the run first | 164,936 | 3,738 | 724 |
 
 Columns at the end of the run lose the keys before it. That matters
 where they are not attributes of a case, but fields that only some
