@@ -263,7 +263,8 @@ test_that("copies of a column written as its measured blocks can share a block",
 })
 
 test_that("a masked column is written as the blocks that measuring it made", {
-  scope_envvars(compression_switches)
+  # Contexts take the logicals in about as many bytes as a mask leaves.
+  scope_envvars(compression_switches, RWS_CONTEXTS = 0)
   set.seed(826)
   n <- 100000L
   missing <- runif(n) < 0.2
