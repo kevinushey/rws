@@ -668,8 +668,8 @@ static void start_tree(uint32_t* tree, uint32_t room)
 static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at)
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    uint32_t entry = at >> shift;
-    node_add(tree + entry / NODE * NODE, entry % NODE);
+    uint32_t index = at >> shift;
+    node_add(tree + index / NODE * NODE, index % NODE);
     if (shift == 0)
       return;
     tree += level_size(room, shift);
@@ -680,9 +680,9 @@ static ALWAYS_INLINE void tree_add(uint32_t* tree, uint32_t room, uint32_t at)
 static void tree_add_many(uint32_t* tree, uint32_t room, uint32_t at, uint32_t n)
 {
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    uint32_t entry = at >> shift;
-    uint32_t* node = tree + entry / NODE * NODE;
-    for (uint32_t j = entry % NODE + 1; j < NODE; j++)
+    uint32_t index = at >> shift;
+    uint32_t* node = tree + index / NODE * NODE;
+    for (uint32_t j = index % NODE + 1; j < NODE; j++)
       node[j] += n;
     if (shift == 0)
       return;
