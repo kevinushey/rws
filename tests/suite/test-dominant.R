@@ -76,7 +76,8 @@ test_that("the writer permits at most one exception in three", {
 
 test_that("group lookup must save 4 KiB over dominant values or runs", {
   scope_envvars(compression_switches)
-  Sys.setenv(RWS_MATRIX_ROWS = 0, RWS_RLE = 0, RWS_DOMINANT = 0)
+  # Contexts take these values from the key in fewer bytes than either.
+  Sys.setenv(RWS_CONTEXTS = 0, RWS_MATRIX_ROWS = 0, RWS_RLE = 0, RWS_DOMINANT = 0)
   set.seed(503)
   key <- sample.int(4000L, 32768L, TRUE)
   values <- numeric(4000L)

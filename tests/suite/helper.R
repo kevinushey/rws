@@ -9,6 +9,9 @@ delayedAssign("compression_switches", {
 
 compact_trials <- function(x) .Call(rws:::r_rws_compact_trials, x)
 
+# How many rows balanced mode numbers for the row dictionaries that it tries.
+numbered_rows <- function(x) .Call(rws:::r_rws_diagnostics, x)[["numbered_rows"]]
+
 # The rows of 'n' that contexts are chosen on: 16,384 in eight runs.
 sampled_rows <- function(n) {
   as.vector(outer(seq_len(2048L), ((n - 2048L) * 0:7) %/% 7L, "+"))

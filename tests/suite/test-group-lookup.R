@@ -117,7 +117,7 @@ test_that("dictionary lookup respects history eviction and reaches the last rows
 })
 
 test_that("a marginal dictionary win does not activate prediction history", {
-  scope_envvars(compression_switches, RWS_DIGITS = "0")
+  scope_envvars(compression_switches, RWS_CONTEXTS = "0", RWS_DIGITS = "0")
   # Lookup saves 3,910 bytes with three words, just short of 4 KiB.
   for (words in 3:4) {
     set.seed(761)
@@ -197,7 +197,8 @@ test_that("a group lookup win on blocks leaves room for better column contexts",
     expect_identical(rws_unserialize(bytes), x)
     if (contexts) {
       expect_true(has_feature(bytes, "contexts"))
-      expect_gt(compact_trials(x)[["context_allowance"]], 0)
+      if (is.data.frame(x))
+        expect_gt(compact_trials(x)[["context_allowance"]], 0)
     }
     length(bytes) - length(without)
   }
@@ -214,9 +215,12 @@ test_that("a group lookup win on blocks leaves room for better column contexts",
   value <- sample.int(3000L, 8000L, TRUE)[id]
   expect_identical(compare(data.frame(id, value), contexts = TRUE), 0L)
 
-  # A plain list has no column contexts at all.
+  # and for the elements of a list, which lookup is left only without them
   key <- id %% 4000L + 1L
-  expect_lt(compare(list(key, runif(4000L)[key])), 0L)
+  x <- list(key, runif(4000L)[key])
+  expect_identical(compare(x, contexts = TRUE), 0L)
+  Sys.setenv(RWS_CONTEXTS = 0)
+  expect_lt(compare(x), 0L)
 })
 
 test_that("a split that beats lookup leaves the context sample's budget alone", {

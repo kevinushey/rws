@@ -265,9 +265,10 @@ blocks the context trial already measured uses that cost instead.
 Column contexts can find the pattern in aircraft models too, so the
 script also turns contexts off to measure group lookup separately.
 It compares a table of aircraft IDs and one random value per aircraft
-with the same columns in a plain list. Only the table can use column
-contexts. Group lookup still saves space on the
-list with the compact defaults.
+with the same columns in a plain list. At the commit measured here, only
+the table could use column contexts, and group lookup still saved space
+on the list with the compact defaults. Contexts now code the values of
+the list too, and leave group lookup nothing to save there.
 
 ## Notes on each encoding
 
@@ -306,7 +307,9 @@ best size for the whole block.
 integers, and in compact mode exact decimals
 ([delta.md](https://github.com/kevinushey/rws/blob/main/tools/delta.md)).
 **Byte alignment** pads packed doubles of 5 to 7 bits or 9 to 15 bits
-to whole bytes so that Zstandard can match repeated values.
+to whole bytes so that Zstandard can match repeated values. Compact mode
+tries it only on blocks that prediction and most of the other encodings
+have not made much smaller.
 **Prediction** tries four methods: adjacent values,
 a common stride, the first of two earlier columns minus the second, and
 a lookup keyed on earlier columns. Balanced mode skips blocks of fewer
@@ -437,7 +440,9 @@ numeric columns of the same table found, at a few bytes for each column.
 
 **Column contexts** code a column of a data frame from what the columns
 before it, and the row before, make likely: a unit that usually follows
-from the test, or a flag that usually follows from the visit. The
+from the test, or a flag that usually follows from the visit. The writer
+also tries the vectors of other lists and of a workspace, and passes over
+some of them once those of the same length keep gaining nothing. The
 column's distinct values are written once. Each row is then a number,
 to which an adaptive model of counts gives fewer bits the likelier it
 is. The reader keeps the same counts as it goes, so nothing of the

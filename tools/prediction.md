@@ -1,9 +1,10 @@
 # Byte alignment and numeric prediction
 
 Balanced mode samples blocks for byte alignment and prediction.
-Compact mode runs both full searches. Set either switch to `0`
-to disable that method in either mode. Set both to `1` for the full
-search in balanced mode. Reading needs no switches.
+Compact mode runs both full searches, that for byte alignment on fewer
+blocks. Set either switch to `0` to disable that method in either mode.
+Set both to `1` for the full search in balanced mode. Reading needs no
+switches.
 
 ```r
 Sys.setenv(RWS_ALIGN = "1", RWS_PREDICT = "1")
@@ -24,6 +25,16 @@ block. It skips the trial if the sample would cover more than a quarter
 of the block or suggests a saving of less than one sixteenth per value.
 The writer keeps the smaller complete encoding including its header.
 This uses the existing format.
+
+Compact mode compresses all of the aligned codes, but not of a block
+that decimal and integer differences, prediction or the other trials
+before it have made an eighth smaller (#825). When alignment came first
+it won 796 of 1,267 trials over the workspaces of `tools/workspaces.R`
+and took only 24 KiB off the files, since later trials won nearly all of
+those blocks. It still comes before the lengths and values of runs,
+which often take more than the same runs aligned. The sample of balanced
+mode does not help there: with it, the files came out larger than
+without alignment.
 
 ## Prediction
 
@@ -78,12 +89,25 @@ search. Of the 29 workspaces of `tools/workspaces.R`, only `commutes` has a
 triple that saves anything to speak of, 17 kB, and the shorter search finds
 it too. A triple can be missed if none of its pairs stands out.
 
-Before converting a whole block to integers, the writer samples 64 rows.
+In balanced mode the writer samples 64 rows before converting a whole
+block to integers.
 A hit means the prediction error is at most one eighth of the nonzero
 gap to a distant row. Adjacent prediction needs 48 hits and column
 differences need 24. The writer tries a separate stride only if the
 common divisor is at least 32 and neither lookup nor adjacent prediction
 has produced a smaller frame than the raw block.
+
+Compact mode already has the integers for adjacent prediction. Before
+converting two keys and compressing the differences it samples the same
+64 rows ([#836](https://github.com/kevinushey/rws/issues/836)). It asks
+whether subtracting the prediction cuts the gap to a distant row to
+one eighth of what it was. A common offset in the residuals can still
+compress well. The keys keep only the low 16 bits, so the sample measures
+gaps modulo 65,536. It needs hits on three eighths of the pairs of
+distinct, nonmissing values. With no such pair it still tries the
+difference, which can help a sparse column. A sample can miss a useful
+difference and leave a larger file. The full trial still stores every
+bit of each residual.
 
 The balanced writer reserves four recent key slots (up to 4 MiB).
 A short column still advances the history, so the reader uses the same
@@ -281,9 +305,9 @@ Set `RWS_DECIMAL_PREDICTION=0` to skip this trial.
 Compact mode also samples double blocks of at least 4 KiB that have
 no ordinary packing plan. At 32 points it compares the distance to
 the next value with the distance to a value 1/64 of a block away.
-If the neighbour is closer at least 24 times, try first and second
-differences. Set `RWS_ORDERED=0` to disable both or `RWS_ORDERED=1`
-to try the same policy in balanced mode.
+If the neighbour is closer at least 24 times, a second sample picks first
+or second differences, or neither. Set `RWS_ORDERED=0` to disable both or
+`RWS_ORDERED=1` to try the same policy in balanced mode.
 
 Flip the sign bit of nonnegative patterns and complement the negative
 ones. Differences of these keys wrap modulo 2^64. Both the previous
@@ -292,3 +316,54 @@ and 5 of PREDICT8 use a one-byte method followed by Zstandard frames
 for the eight byte planes of the zigzag codes. These methods require
 feature bit 23 only when selected. They need no earlier column and
 reuse the existing block buffers.
+
+### Which differences to try
+
+Smooth noise passes the first sample as well as a sorted column does, and
+the writer used to make both differences of each such block. A trial that
+lost took nearly as long as one that won: the high planes compress to next
+to nothing, so it went over the size to beat only in the fifth to seventh
+of its eight planes.
+
+So the second sample estimates the bits that each kind takes, from 64
+differences evenly spaced over the block:
+
+- The low planes are mostly noise. A difference counts for the bits of its
+  zigzag code, less the low bits that are zero in all 64, as in numbers from
+  `runif()`, which have 32 bits.
+- One equal to an earlier one of the sample counts for nothing, as in a
+  sorted column of few values.
+- Second differences are made if they take over two bits a value less than
+  first differences, and first differences otherwise. Second ones won
+  few blocks, by little.
+- Neither is made if the estimate is more than a byte a value over the best
+  encoding so far.
+
+A block that float32 encoded is passed over without a sample. Float32 stores
+first differences of the same values in half the bytes, so its trial comes
+first.
+
+Over the workspaces of `tools/workspaces.R` and 284 package data sets, the
+rule makes one kind of difference on 587 of the 1,252 blocks that had both
+made. It keeps 99.99% of what these took off the blocks of the workspaces,
+and 98% on those of the data sets.
+
+Counting the blocks in a row that lost, as for the
+[methods above](#passing-over-blocks), did less. Of the blocks of `diamonds`
+that lost, 152 of 153 were in vectors of one or two blocks, where a count
+comes too late. The extra instructions of compact saves and loads for each
+MiB saved, on the seven workspaces of #824 and an M4 Mac:
+
+| Writer | Billions per MiB |
+| --- | ---: |
+| Both differences of every block | 5.9 |
+| The same, with a count of the blocks that lost | 4.9 |
+| The same, after float32 and only where it lost | 4.0 |
+| The sample, before float32 | 2.0 |
+| The sample, after float32 and only where it lost | 1.2 |
+
+Floats that second differences suit come out larger than when both were
+tried on them: the squares of a sequence by 16%, and the running totals of a
+grid of temperatures by 5%. Real grids and rasters came out the same: NCEP
+air temperatures in three orders of their dimensions, in kelvin and in
+degrees Celsius, and the examples of terra.

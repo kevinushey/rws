@@ -133,18 +133,57 @@ test_that("after a losing layout, values that blocks pack as tightly as an index
     if (mode == "balanced")
       expect_true(has_feature(wide_bytes, "matrix_column"))
 
-    # The row dictionary measures the tall matrix in both modes, the wide
-    # layout the wide one in compact mode. Each loses, and leaves the size
-    # of the blocks for the one-column trial to compare. Blocks that cannot
-    # pack decimals take more bits, and the trial may run.
+    # The row dictionary measures the tall matrix in compact mode, and the
+    # wide layout the wide one. Each loses, and leaves the size of the
+    # blocks for the one-column trial to compare. In balanced mode the rows
+    # of the tall matrix do not repeat, and its first block says as much.
+    # Blocks that cannot pack decimals take more bits, and the trial may run.
     if (packs_decimals()) {
       Sys.setenv(RWS_MATRIX_ROWS = 0)
       before <- rws_serialize(tall, mode)
       Sys.unsetenv("RWS_MATRIX_ROWS")
       expect_identical(rws_serialize(tall, mode), before)
+      if (mode == "balanced")
+        expect_identical(numbered_rows(tall), 0)
       if (mode == "compact")
         expect_false(has_feature(wide_bytes, "matrix_column"))
     }
+  }
+})
+
+test_that("a column that contexts lose on tries a dictionary as a vector does", {
+  scope_envvars(compression_switches)
+  # Measured with two decimals: about 7,000 distinct values, which blocks
+  # pack into 13 bits each, as few as an index is estimated to take.
+  set.seed(1)
+  x <- data.frame(a = round(rnorm(250000L, 50, 10), 2), b = round(rnorm(250000L, 50, 10), 2))
+  for (mode in c("balanced", "compact")) {
+    Sys.setenv(RWS_CONTEXTS = 0)
+    before <- rws_serialize(x, mode)
+    expect_true(has_feature(before, "matrix_column"))
+
+    Sys.setenv(RWS_CONTEXTS = 1)
+    after <- rws_serialize(x, mode)
+    expect_false(has_feature(after, "contexts"))
+    expect_identical(after, before)
+    expect_identical(rws_unserialize(after), x)
+  }
+
+  # About 10,000 distinct values in 40,000 rows: a dictionary saves 4%
+  # here, for more time than that is worth.
+  if (packs_decimals()) {
+    set.seed(1)
+    x <- data.frame(a = round(runif(40000L), 4), b = round(runif(40000L), 4))
+    Sys.setenv(RWS_CONTEXTS = 0)
+    expect_true(has_feature(rws_serialize(x, "compact"), "matrix_column"))
+    Sys.setenv(RWS_CONTEXTS = 1)
+    after <- rws_serialize(x["a"], "compact")
+    expect_true(has_feature(after, "matrix_column")) # one column has no contexts
+    after <- rws_serialize(x, "compact")
+    expect_identical(rws_unserialize(after), x)
+    Sys.setenv(RWS_MATRIX_ROWS = 0)
+    expect_identical(after, rws_serialize(x, "compact"))
+    Sys.unsetenv("RWS_MATRIX_ROWS")
   }
 })
 
@@ -471,6 +510,114 @@ test_that("sorting can pay even when a final predictor makes every QR row distin
   }
 })
 
+test_that("balanced mode numbers the rows of a matrix only if they repeat or sorting them gathers many columns", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  rows <- 40000L
+  # 'distinct' rows, each of them in the matrix as often as any other
+  tall <- function(distinct) {
+    values <- matrix(rnorm(distinct * 4L), ncol = 4L)
+    values[sample(rep_len(seq_len(distinct), rows)), ]
+  }
+  half <- tall(rows / 2L)
+  expect_identical(numbered_rows(half), as.numeric(rows))
+  expect_true(has_feature(rws_serialize(half), "matrix_rows"))
+
+  # The first columns go by one of 50 levels, and a row hardly ever repeats.
+  # Sorting then gathers the values of those columns: that of one saves too
+  # little, and the values are tried as a single column instead.
+  levels <- matrix(rnorm(50L * 4L), ncol = 4L)[sample.int(50L, rows, TRUE), ]
+  few <- cbind(levels[, 1L], tall(0.95 * rows))
+  expect_identical(numbered_rows(few), as.numeric(length(few)))
+  expect_identical(rws_unserialize(rws_serialize(few)), few)
+  many <- cbind(levels, tall(0.95 * rows))
+  expect_identical(numbered_rows(many), as.numeric(rows))
+  expect_true(has_feature(rws_serialize(many), "matrix_rows"))
+  expect_identical(rws_unserialize(rws_serialize(many)), many)
+})
+
+test_that("balanced mode finds the rows that repeat however they are arranged", {
+  scope_envvars(compression_switches)
+  set.seed(820)
+  for (distinct in 32L * c(293L, 2048L)) {
+    table <- cbind(sample.int(50L, distinct, TRUE), matrix(sample.int(2e9L, 3L * distinct, TRUE), distinct))
+    places <- list(
+      stacked = rep(seq_len(distinct), 7L),
+      in_place = rep(seq_len(distinct), each = 7L),
+      in_batches = as.vector(vapply(seq_len(distinct / 32L), function(i) (i - 1L) * 32L + sample(rep(1:32, 7L)), integer(7L * 32L)))
+    )
+    for (at in places) {
+      x <- table[at, ]
+      expect_identical(numbered_rows(x), 7 * distinct)
+    }
+    x <- cbind(table[places$stacked, 1:3], sample.int(7L * distinct))
+    expect_identical(numbered_rows(x), 0)
+  }
+})
+
+test_that("balanced mode numbers no column whose index would take more than the blocks do", {
+  scope_envvars(compression_switches)
+  set.seed(821)
+  n <- 100000L
+  values <- rnorm(5000L)
+  x <- values[sample.int(5000L, n, TRUE)]
+  expect_identical(numbered_rows(x), as.numeric(n))
+  expect_true(has_feature(rws_serialize(x), "matrix_column"))
+
+  # the same column again but for one value, next to the first
+  y <- replace(x, 77L, 1)
+  both <- list(x, y)
+  bytes <- rws_serialize(both)
+  Sys.setenv(RWS_MATRIX_ROWS = 0)
+  expect_gt(length(rws_serialize(both)), length(bytes))
+  Sys.unsetenv("RWS_MATRIX_ROWS")
+  expect_identical(rws_unserialize(bytes), both)
+  expect_identical(numbered_rows(both), as.numeric(n))
+
+  # A column can start with a block like that and go on with others: all
+  # of it is then measured before the sort, and it is numbered after all.
+  # That is 8 blocks, 4 of the index and one of its values.
+  z <- c(rep(values[1], 32768L), x, x)
+  bytes <- rws_serialize(z)
+  expect_identical(.Call(rws:::r_rws_diagnostics, z)[["blocks_measured"]], 8 + 4 + 1)
+  expect_identical(numbered_rows(z), as.numeric(length(z)))
+  expect_true(has_feature(bytes, "matrix_column"))
+  expect_identical(rws_unserialize(bytes), z)
+})
+
+test_that("balanced mode numbers neither the rows nor the values of a matrix that a replay has in next to nothing", {
+  skip_if_not(replays_qr())
+  source("fixtures/values.R", local = TRUE)
+  scope_envvars(compression_switches)
+  n <- 6000L
+  keys <- fixture_keys(n)
+  # Two numbers and then groups, which the replay looks up in the model
+  # frame: the indicator columns are left with values that differ by row,
+  # and that few rows share. The groups are strings, as R before 4.0 puts a
+  # wrapper around such a factor, which then is not looked up in.
+  frame <- data.frame(
+    a = keys %% 97L,
+    b = (keys %/% 11L) %% 61L,
+    group = sprintf("%02d", keys %/% 7L %% 21L),
+    stringsAsFactors = FALSE
+  )
+  indicators <- vapply(sort(unique(frame$group))[-1L], function(g) (frame$group == g) + 0, numeric(n))
+  x <- unname(cbind(1, frame$a, frame$b, indicators))
+  p <- ncol(x)
+  qr <- structure(c(fixture_householder(x, aux = TRUE), list(pivot = seq_len(p), rank = p)), class = "qr")
+  fit <- list(rank = p, qr = qr, df.residual = n - p, model = frame)
+
+  bytes <- rws_serialize(fit)
+  expect_true(has_feature(bytes, "qr"))
+  expect_lt(length(bytes) - length(rws_serialize(frame)), length(x) / 8)
+  expect_identical(numbered_rows(fit), 0)
+  expect_identical(rws_unserialize(bytes), fit)
+
+  # without the replay, the blocks have a dictionary to beat
+  Sys.setenv(RWS_QR = 0)
+  expect_gt(numbered_rows(fit), 0)
+})
+
 test_that("balanced diagnostics count only the chosen matrix layout", {
   scope_envvars(compression_switches)
   set.seed(376)
@@ -609,7 +756,10 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
   Sys.setenv(RWS_MATRIX_ROWS = 1)
   expect_identical(rws_serialize(later), ordinary)
   expect_identical(written_bytes(later, TRUE), ordinary)
-  expect_identical(.Call(rws:::r_rws_diagnostics, later), totals)
+  tried <- .Call(rws:::r_rws_diagnostics, later)
+  expect_gt(tried[["numbered_rows"]], 0)
+  written <- !names(totals) %in% c("numbered_rows", "blocks_measured")
+  expect_identical(tried[written], totals[written])
   expect_gt(totals[["lookup"]], 0)
   expect_identical(rws_unserialize(ordinary), later)
 

@@ -9,8 +9,11 @@ trials, set `RWS_DELTA=0`, `RWS_ALIGN=0`, `RWS_GRID=0`, `RWS_RECORDS=0`,
 Set `RWS_DELTA`, `RWS_ALIGN`, `RWS_RECORDS` or `RWS_DEDUP_PAYLOADS`
 to `1` to bypass that method's balanced sampling check. Grid detection
 always uses a sample. Set `RWS_MATRIX_ROWS=1` to try sorting even when
-ordinary blocks use less than two bits per element. The counters include
-only the chosen matrix layout.
+ordinary blocks use less than two bits per element, or when no whole
+rows repeat. The counters include only the chosen matrix layout, except
+for two of the trials themselves: `numbered_rows` is how many rows this
+one numbered, and `blocks_measured` how many blocks all trials made only
+for their size.
 
 Balanced mode also samples [numeric prediction](prediction.md).
 Set `RWS_PREDICT=0` and `RWS_DECIMAL_PREDICTION=0` to exclude both the
@@ -68,12 +71,16 @@ where the separate shuffled frames already cost more than packing and
 the writer could skip the remaining planes.
 
 With `RWS_DELTA=1`, `delta_scan_skipped` counts blocks where the sample
-rules out a full scan. `delta_codes_skipped` counts blocks where the full
-range rules out generating the codes.
+rules out a full scan. `delta_codes_skipped` counts blocks where that scan
+stopped, at a double without a decimal scale or at too wide a range, before
+generating the codes. `delta_groups` counts the groups of 256 differences
+after which the scans compared the range with the best encoding.
 
 With `RWS_PALETTE=1`, `palette_skipped` counts blocks too small to fit
-even one bit per index. With `RWS_PATCHES=1`, `patch_width_skipped`
-counts widths ruled out by the cost of the codes and one exception.
+two values and one bit per index, and `palette_rows` counts the values read
+of the others, up to the one at which a block is given up. With `RWS_PATCHES=1`,
+`patch_width_skipped` counts widths ruled out by the cost of the codes and
+one exception.
 
 Balanced and compact modes also compare [string planes](string-planes.md)
 for blocks dominated by fixed-width character vectors. To exclude this

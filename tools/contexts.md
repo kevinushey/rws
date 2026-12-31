@@ -1,7 +1,9 @@
 # Coding columns from their contexts
 
 Compact mode can code a column of a data frame from what the columns
-before it, and the row before, make likely (#476). Set `RWS_CONTEXTS=0`
+before it, and the row before, make likely (#476). It tries the elements
+of other lists and the variables of an environment as well: see
+[Lists and environments](#lists-and-environments). Set `RWS_CONTEXTS=0`
 to skip the trial, or `RWS_CONTEXTS=1` to try it in balanced mode. Fast
 and uncompressed writes skip it. The reader always recognizes the
 layout. Only a file that uses it sets feature bit 43, and bit 44 as well
@@ -56,9 +58,40 @@ or the effect on later columns, can still make the file larger.
 * A run of at least 24 columns that change little from row to row can
   push a useful key out of the history. Try the six columns before the
   run as keys for the first active column after it. Require a bit per
-  row in savings over coding it alone or given the previous row. Move
-  that column and up to five following columns ahead of the run,
+  row in savings over coding it alone or given the previous row. Then
+  write the end of the run first, and all other columns after it in
+  their order. The 13 to 18 columns that stay between the key and the
+  active columns let six of those have the key, and can still have it
+  themselves. If the key was written before, it is a reference and does
+  not enter the history again. Then the active column and up to five
+  after it go ahead of the run instead, next to where the key is,
   stopping before a column with over a quarter of its sample distinct.
+
+The second move used to put the active columns there every time. That
+made them older than the run's number columns, and a row map takes its
+rows from the 32 newest. In `hospital_events`, the one workspace with
+such a run, a smaller table then had no column left that paid for its
+map, which cost far more time than the search (#823). In millions of
+instructions on an Apple M4, the least of five:
+
+| `hospital_events`, compact | File, bytes | Save | Load |
+| --- | ---: | ---: | ---: |
+| No move | 228,274 | 3,793 | 732 |
+| Active columns before the run | 191,116 | 4,134 | 743 |
+| End of the run first | 164,936 | 3,738 | 724 |
+
+Columns at the end of the run lose the keys before it. That matters
+where they are not attributes of a case, but fields that only some
+events fill in. In synthetic logs of 131,072 events with such a run of
+30 columns, the file was as large as with the active columns first for
+30 attributes, 0.5% larger for 30 fields, and 1.4% larger for 20
+attributes and then 10 fields. No move at all took 14 to 16% more than
+either. Putting all of the run first cost 1.5% in the second case.
+
+The end of the run goes ahead of every column, not just of the key, so
+that the first columns are newer than it as well. With 12 columns of
+random doubles before the key, a table and half of its rows took 6.24 MB
+that way, and 7.86 MB with the end of the run right before the key.
 
 This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer
@@ -242,7 +275,8 @@ the most that a compact save of `covid` held.
 ## What the writer tries
 
 The trial runs on a column of a data frame of at least two columns, with
-1,024 to 67,108,864 rows and at least two distinct values. It comes before
+1,024 to 67,108,864 rows and at least two distinct values, and on some
+[vectors outside one](#lists-and-environments). It comes before
 those of the one-column dictionary and of missing masks. An integer or
 double matrix of at least two rows and two columns has layouts of its own
 and skips it. A logical, integer or double column can have no more distinct
@@ -257,11 +291,13 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    column of more distinct values than a quarter of its rows gets 2,048.
 2. It codes the sample with each key alone. With more than six keys and
    a sample of more than 2,048 rows, it first codes a separate sample of
-   2,048 rows, in eight runs spread over the column as well, and keeps
-   the six best keys for the whole sample. The rows of a sample stay the
-   same from one trial to the next, so each row keeps the number of its
-   context in the levels already chosen, and a trial looks up only the
-   level that it adds. The counts, and so the choice, are those of the
+   2,048 rows, in eight runs spread over the column as well. It keeps
+   the best six keys. Below 32,768 rows the next trial visits over
+   half the column, so it tries only the three best remaining keys at
+   each level. The fourth can still pair with the first key chosen.
+   A sample uses the same rows from one trial to the next. Each row keeps
+   its context number in the levels already chosen, so a trial looks up
+   only the level it adds. The counts, and so the choice, are those of the
    model that codes the column.
 3. It adds a level while one makes the sample's bits 0.5% smaller, to
    at most three.
@@ -278,7 +314,16 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    of it and the margin below. A column that codes in less than that has
    won, whatever the rest of its blocks take. For any other the rest is
    measured, and the column is weighed against all of its blocks. A column
-   of one block is always measured in full.
+   of one block is always measured in full. A column whose blocks take so
+   little that coding it in no bytes would not save the margin is left to
+   them before a sample is taken.
+   When the sample chose no context, the coded bytes follow from how
+   often each value comes up. The writer counts all of the rows for that,
+   and does not code a column that cannot win. The count is a lower bound:
+   on 583 columns of 1,024 to 200,000 rows, each at three weights, it was
+   never over, and from 20,000 rows on at most 1% under. It also stands in
+   for the sample's estimate where that is less, as it is for a column of
+   thousands of values, of which a sample misses many.
 6. When group lookup won a block and the sample chose the preceding
    row followed by a key, the writer also codes the whole column with
    that key alone, at weight four. It keeps the smaller header and
@@ -307,6 +352,42 @@ it anyway. So is one whose model makes more than 256 contexts for each
 coded byte, such as a rare flag that follows a few ids repeated among
 thousands that are not. A one-column dictionary or a missing mask has
 to beat the coded size, not the blocks', to be used instead.
+
+From 65,536 rows on, the writer first looks at the 16,384 rows that it
+samples. If enough of them repeat a value, it measures blocks up to a byte
+for every 64 rows. A column whose blocks end before that has nothing to
+save, and is not numbered.
+
+### Lists and environments
+
+A list of vectors can hold the columns of a table, and so can the variables
+of a workspace. The trial also runs on the elements of a list that is no
+data frame, and on the variables of an environment, where there are two or
+more. It is the same trial, with the same margin, and a reader needs
+nothing new for it. Attributes, the cells of a pairlist and the only
+element of a list are left out.
+
+Most such vectors have nothing to do with one another, and a trial can take
+as long as the rest of the write. Two things keep that down:
+
+- A vector is not numbered if the 16,384 rows looked at first repeat too
+  few values. A column of a data frame still is.
+- Once three trials in a row lost on vectors of the same length, the writer
+  passes over the next vector of that length, then 2, 4, 8 and 16 between
+  the ones it tries, until one wins. It does the same for the
+  [blocks of a vector](prediction.md#passing-over-blocks). A vector given
+  up before its sample was coded leaves the count as it is. The columns of
+  data frames are always tried and never count. The diagnostics count the
+  trials that lost as `context_lost`, the vectors passed over as
+  `context_waited`, and the columns and vectors that were counted and not
+  coded as `context_ruled_out`.
+
+One count for all lengths would have given up 4.4% of what the trial saves
+on the workspaces, most of it on a list of models where fifty residual
+vectors that lose come before those of the next model. With a count for
+each length, it gives up 0.1%. The writer remembers the last four lengths.
+
+[What this saves](#lists-and-environments-on-the-workspaces) is below.
 
 ### Many distinct values
 
@@ -341,35 +422,42 @@ to beat what the others take beyond them:
    writer matches a block of text against up to 2 MiB of the text before
    it: the trial starts from a copy of what the writer has. A table whose
    strings an earlier vector has in the same order then keeps them.
-2. If chunks are not tried, the column is coded. If they are, and the
-   coded indices also beat the indices as blocks, as a dictionary of all
-   the labels would have them, by the margin, the column is coded too.
-3. If not, the trial that `write_chunks()` makes of the column's first
-   region is made. If it finds that a dictionary does not save there,
-   no chunks would be written, and the column is coded. If it does, what
-   the region then takes, for each row of the column, stands for chunks:
-   the coded indices have to beat what that takes beyond the labels, by
-   the margin.
+2. If chunks are not tried, the column is coded. If they are, the trial
+   that `write_chunks()` makes of the column's first region is made. If it
+   finds that a dictionary does not save there, no chunks would be
+   written, and the column is coded. If it does, what the region then
+   takes, for each row of the column, stands for chunks: the coded indices
+   have to beat what that takes beyond the labels, by the margin. The trial
+   starts with the indices, and ends there if the coded ones beat those
+   alone, or if the region is [grouped](large-dictionaries.md#grouped-columns)
+   and needs no trial against the strings.
 
 Each step decides a column that the others would get wrong:
 
-- Without step 2 or 3, beating only the strings, `playerID` of the
+- Without step 2, beating only the strings, `playerID` of the
   Lahman batting table, whose rows run by player, was coded: 122,463
   bytes in the table, where chunks wrote it in 88,857, and the baseball
   workspace came out 0.7% larger.
-- Without step 3, `h_geocode` of the commutes table was left as it was:
+- With the coded indices having to beat the same indices as blocks in
+  place of step 2, `h_geocode` of the commutes table was left as it was:
   its indices came to 633,550 bytes as blocks and 603,721 coded, but
   chunks lose on it to the strings, which wrote 758,340 bytes. Coded,
   the table came to 1,090,424 bytes instead of 1,143,502.
-- With step 3 asking only whether chunks save, `w_geocode` went to
+- With step 2 asking only whether chunks save, `w_geocode` went to
   chunks too, and the commutes table came to 1,090,424 bytes instead of
   1,060,606. So did a table whose key numbers 17,220 labels as their
   first uses, at 216,171 bytes, twice what it takes coded: its indices
   take next to nothing as blocks, and chunks saved 0.7% over the
   strings.
-- Without step 2, `ENCOUNTER` of the health records' `observations` went
-  to chunks, which the trial of chunks puts ahead by its own bytes, and
-  the table came to 824,324 bytes instead of 783,416.
+
+There was one more step until
+[#827](https://github.com/kevinushey/rws/issues/827): a column whose coded
+indices beat the indices of one dictionary as blocks was coded without a
+trial of chunks. `ENCOUNTER` of the health records' `observations` needed it,
+since the trial of a whole region put chunks ahead by its own bytes, and the
+table came to 824,324 bytes instead of 783,416. The trial of part of a region
+does not. Measuring the blocks of that column and another took 2.5% of the
+time that saving the workspace does.
 
 ## Steps and differences
 
@@ -394,20 +482,29 @@ integer, so that a subnormal is not, even for a program that treats
 subnormals as zero. Rounding down makes a sum that cancels `-0`, which
 both sides make `+0`.
 
-After the trial of its values, a column of whole numbers has one more:
+After the trial of its values, a column of whole numbers has one more,
+unless the values already take less than a byte for 96 rows:
 
 1. Its steps, and its differences from each of the newest eight derived
    keys that keep them whole on the sample, are scored by the bits they
-   take on the sample of 16,384 rows with no context, plus 16 for each
-   distinct number.
-2. The best of them, once a double key has been checked on every row,
-   is estimated at its score scaled to the column. If that is not under
-   what the values take, coded or in blocks, it goes no further:
-   contexts seldom take that much off, and its trial would cost what
-   the values' did.
-3. Otherwise it is tried as the values were, and kept only if it is
-   smaller than the values coded, or than the blocks by the same
-   margin.
+   take on a sample of 2,048 rows with no context, plus 16 for each
+   distinct number. The best of them goes on, once a double key has been
+   checked on every row.
+2. It is scored again on 16,384 rows, unless the 2,048 put it at over 1.5
+   times what it may take. Fewer rows make more of learning the numbers.
+3. If that score, scaled to the column, is under what the values take,
+   coded or in blocks, by a byte for 96 rows, it is tried as the values
+   were. It is kept only if it is smaller than the values coded, or than
+   the blocks by the same margin. A column of at most 2,048 rows is tried
+   for any saving, and so is a difference where the values were not worth
+   coding. The scores have no contexts, which may do much for a
+   difference though they did nothing for the values: an arrival less its
+   schedule is the delay, which may be a column of its own.
+
+Contexts seldom take a transform far below its score with none, and a
+trial costs what the values' did, whether it saves a few bytes or most
+of the column. [What the trial costs](#what-the-trial-of-steps-costs) has
+the counts behind these limits.
 
 Differences use the derived history, which balanced and compact modes
 keep unless `RWS_DERIVED=0`. A file of differences sets bit 25 so the
@@ -486,6 +583,35 @@ Times are in milliseconds.
 | single_cell | 14,098,177 | 14,072,929 | 0.2% | 829 → 846 | 47.4 → 49.5 |
 | shakespeare | 7,114,145 | 7,108,547 | 0.1% | 484 → 483 | 79.0 → 83.4 |
 | All 29 | 167,689,036 | 161,814,843 | 3.5% | 14,225 → 20,770 | 971 → 1,691 |
+
+### Lists and environments on the workspaces
+
+Main at f31f4cb2 against this branch at b4a3f52d, in compact mode, three
+runs each. The other 22 workspaces came out the same, and every round trip
+is identical.
+
+| Workspace | Before | After | Saved | Save | Load |
+| --- | ---: | ---: | ---: | --- | --- |
+| flight_models | 4,620,485 | 3,789,911 | 18.0% | 846 → 819 | 189 → 220 |
+| diamonds | 6,509,970 | 5,537,230 | 14.9% | 528 → 729 | 30.7 → 125 |
+| census_income | 1,618,365 | 1,492,713 | 7.8% | 384 → 408 | 24.4 → 31.7 |
+| shakespeare | 7,018,168 | 6,845,201 | 2.5% | 240 → 320 | 103 → 129 |
+| rna_seq | 17,116,178 | 16,884,605 | 1.4% | 266 → 341 | 167 → 222 |
+| email_network | 1,068,237 | 1,067,258 | 0.1% | 120 → 123 | 10.0 → 11.9 |
+| health_survey | 2,386,864 | 2,386,192 | 0.0% | 706 → 709 | 55.4 → 52.0 |
+| All 29 | 125,807,534 | 123,472,377 | 1.9% | 8,401 → 8,567 | 1,661 → 1,835 |
+
+Lists of 300,000 rows that contexts cannot help show what the trials cost.
+"Every trial" is a build that ran each to its end, with neither the count
+nor the lower bound:
+
+| List | Before | Every trial | After |
+| --- | ---: | ---: | ---: |
+| 10 vectors of normal draws | 35 | 50 | 38 |
+| 10 vectors of two decimals | 71 | 139 | 84 |
+| 20 vectors of 50 codes | 40 | 127 | 48 |
+| 20 vectors of 5,000 codes | 47 | 192 | 61 |
+| 20 vectors of 50 labels | 33 | 132 | 45 |
 
 ### Many distinct values on the workspaces
 
@@ -611,6 +737,59 @@ smallest:
   saves in 13.5 s instead of 14.7 (main: 12.8 s). Trying in full what
   the sample puts at up to 1.25 times the values kept 416 KB in 13.8 s.
 
+### What the trial of steps costs
+
+Compact mode, the 29 workspaces and 284 data sets of installed packages
+(#822). The work is what `RWS_CONTEXT_STEPS` adds to a save, in millions
+of instructions on an M4, before (89bc4e7e) and after. It includes the
+moves of [the column order](#choosing-a-column-order) that count on a
+difference, which this did not change.
+
+| | Work | | Saved, bytes | |
+| --- | ---: | ---: | ---: | ---: |
+| | Before | After | Before | After |
+| health_survey | 806 | 434 | 1,181 | 1,181 |
+| flight_tables | 631 | 376 | 63,973 | 63,973 |
+| flights | 607 | 340 | 149,979 | 149,979 |
+| flight_models | 603 | 337 | 149,979 | 149,979 |
+| baseball | 551 | 185 | 0 | 0 |
+| census_income | 291 | 54 | 0 | 0 |
+| hospital_events | 265 | 173 | 16,303 | 16,303 |
+| commutes | 260 | 203 | 8,804 | 8,804 |
+| clinical_trial | 206 | 20 | 0 | 0 |
+| health_records | 190 | 176 | 264,146 | 264,146 |
+| email_network | 188 | 179 | 0 | 0 |
+| All 29 | 4,935 | 2,592 | 665,529 | 665,529 |
+| 284 data sets | 17,820 | 5,591 | 268,389 | 267,586 |
+
+Before, the workspaces had 478 columns of whole numbers to screen. The
+best transform of 124 was tried in full, and 30 of those beat the values.
+`health_survey` tried 38 and won 5, for 1 KB, and `baseball` tried 6 for
+nothing. The screens took as long as the trials, since each of up to nine
+candidates was scored on 16,384 rows. Now 401 are screened and 66 tried,
+and the same number win in every workspace.
+
+- **The screen.** In all 79 trials that won, on the workspaces and the
+  data sets, 2,048 rows rank first the candidate that 16,384 do.
+- **The margin.** A byte for 64 rows gives up all that `commutes` and
+  `storm_tracks` save, and makes `dplyr::storms` 1.9% larger. A byte for
+  96 rows keeps them. Of the five data sets that lose anything,
+  `Lahman::FieldingOFsplit` grows most, by 0.34%.
+- **The exception for differences.** Without it, one of 150 made-up tables
+  of planned and actual times came out 35% larger. The order of its columns
+  had been changed for a difference that was then not tried.
+- **Giving up after a few losses.** Not built. By the recorded trials,
+  stopping after three in a row that lose would take another 12% off the
+  screens and trials of the workspaces and 51% off those of the data sets,
+  and give up 1.5 KB. But it passes over whatever comes later, however
+  good: before the margin, the flights had two losers ahead of a column
+  whose differences take 340 KB less than its values.
+- **Correcting the estimate.** `email_network` still tries a column whose
+  steps are mostly rare. The estimate of its contexts is a third under
+  what it takes. Scaling that by what the counts of every row say
+  spares the trial, but also turns down steps that make sorted
+  neighbours of nodes 7 to 10% smaller.
+
 ### Tables of more than 524,288 rows
 
 Main at 16b66685, whose history had 48 MiB, against format 1's
@@ -711,8 +890,8 @@ cannot disagree. It now
   column is found ahead only if its rows times its levels are at most
   `RWS_CONTEXT_MAX_CONTEXTS`;
 - starts a search of a context's tree, whose room is a power of two,
-  below the top, and of the counts with no context at the highest bit
-  of their size.
+  below the top. Since then, that is a tree of
+  [wide nodes](#larger-contexts-and-the-row-before).
 
 Every coded byte is the same. Each change was worth 2 to 6 points of
 the decoder's time on the M4. The 603 columns decoded alone, from bytes
@@ -772,6 +951,80 @@ Two changes of the coded layout were measured and left:
   −34.8%, which a model that forgets old counts might get as well. How
   fast it would decode was not measured.
 
+### Counts with no context
+
+Vectors outside data frames often have thousands of values and no context.
+Each row then found its number in a binary tree of the counts, 14 steps
+deep for 10,000 values, each of which waits for the one before. That made
+diamonds, whose random forest has 100 such vectors, load in 179 ms instead
+of the 33 it took as blocks. Now
+
+- the tree has 16 counts to a node, each holding what comes before it
+  there, so 65,536 values take four steps, and each step adds to a node or
+  searches it with vector instructions. A node of 32 loaded at most 4%
+  faster;
+- the decoder first looks at the number that has come up most, which can be
+  that of half the rows, and needs no search if that is it;
+- a new number is told from the others with a product, which spares it the
+  second division;
+- the range coder moves all the bytes that a row takes or gives at once,
+  since how many there are is hard to predict.
+
+Every coded byte is the same: a test has the hashes of what the binary tree
+wrote. Nanoseconds a row, for 34,000 rows of which some share have one
+number and the rest are drawn with the chance of number `i` as `1 / i`:
+
+| Values | None | A fifth | Two fifths | Three fifths |
+| ---: | --- | --- | --- | --- |
+| 20 | 22 → 20 | 22 → 20 | 21 → 19 | 21 → 15 |
+| 300 | 33 → 27 | 34 → 27 | 33 → 24 | 32 → 18 |
+| 4,000 | 40 → 27 | 40 → 26 | 40 → 23 | 39 → 17 |
+| 8,000 | 41 → 32 | 42 → 30 | 39 → 23 | 38 → 17 |
+
+The writer also measured the distinct values of each coded vector and then
+compressed them again to write them. It now keeps up to 4 MiB of the blocks
+it measured, as it does for a literal. diamonds went from 825 to 729 ms to
+save, and from 179 to 125 ms to load.
+
+### Larger contexts, and the row before
+
+Three more changes leave every coded byte the same. Times are nanoseconds a
+row of the coder alone, on an Apple M4 Pro with Apple clang:
+
+- A context of more than 16 numbers has a tree of the same nodes as the
+  counts with no context, where it had a binary one. Over the columns of
+  flight_models with one key and 17 to 4,096 values, a row went from 35 to
+  29 to decode and from 26 to 18 to code.
+- A tree starts with every number counted once. Numbers are in order of
+  first use, so those still to come are after all that a search can reach,
+  and a number's first use changes no node. Half the rows of the child IDs
+  of a random forest are first uses.
+- Where the first level is the row before, its contexts are in an array by
+  that row's number. The decoder has the number only once it needs the
+  context, so a search of the table made each row wait. Two vectors of
+  rna_seq with 1,275,209 rows went from 42 to 35 to decode and from 19 to 15
+  to code.
+
+Whole saves and loads in compact mode, in milliseconds, the fastest of three
+to seven runs with both builds in one process, or of eight on the Ryzen:
+
+| Machine | Workspace | Save | Load |
+| --- | --- | --- | --- |
+| Apple M4 Pro | diamonds | 641 → 631 | 120 → 112 |
+| | flight_tables | 436 → 402 | 142 → 130 |
+| | flight_models | 659 → 649 | 170 → 163 |
+| | rna_seq | 303 → 299 | 185 → 174 |
+| | baseball | 340 → 332 | 80 → 76 |
+| AMD Ryzen 9 5950X, gcc 14.2 | diamonds | 900 → 890 | 166 → 154 |
+| | flight_tables | 635 → 615 | 184 → 172 |
+| | rna_seq | 455 → 450 | 236 → 238 |
+
+Two others were measured and left. Keeping the counts of the most frequent
+number out of the tree, so that its rows change no node either, took 4% off
+decoding diamonds and little or nothing off the others, for about 35 lines.
+Fetching the contexts that are found ahead into the cache changed nothing on
+the M4.
+
 ## Left out
 
 - **Keys of many values.** The sample of 16,384 rows sees few repeats
@@ -786,11 +1039,11 @@ Two changes of the coded layout were measured and left:
   its runs of 2,048 rows:
   without chunks, 8,192 labels in the same order 16 times over are
   written as strings, at 53,320 bytes, where coded they took 36,993.
-- **Chunks as their trial sees them.** The trial of chunks put chunks
-  ahead of the coded indices of `ENCOUNTER`, but the columns of
+- **Chunks as their trial sees them.** The trial of a whole region put
+  chunks ahead of the coded indices of `ENCOUNTER`, but the columns of
   `observations` up to it came to 505,785 bytes coded and 544,779 in
-  chunks. Step 2 codes it; a column that step 2 does not decide can be
-  misjudged the same way.
+  chunks. The trial of part of a region gets that column right, and can
+  misjudge another the same way.
 - **String planes.** Strings written one by one can have their block
   transposed when most of its bytes are strings of one width, which the
   trial does not try and labels never get. That can only favor the

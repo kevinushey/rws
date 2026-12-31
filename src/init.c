@@ -609,7 +609,7 @@ static SEXP replay_body(void* data)
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
 
-  SEXP result = PROTECT(Rf_allocVector(VECSXP, 7));
+  SEXP result = PROTECT(Rf_allocVector(VECSXP, 8));
   size_t slots = w->table.capacity;
   w->table_at_result = SIZE_MAX;
   SET_VECTOR_ELT(result, 0, rws_writer_commit_memory(w));
@@ -617,8 +617,9 @@ static SEXP replay_body(void* data)
   SET_VECTOR_ELT(result, 2, Rf_ScalarReal((double) w->unpolled));
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal((double) slots));
   SET_VECTOR_ELT(result, 4, Rf_ScalarReal((double) w->table_at_result));
-  SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->wide.replayed));
-  SET_VECTOR_ELT(result, 6, Rf_ScalarReal((double) w->wide.most));
+  SET_VECTOR_ELT(result, 5, Rf_ScalarReal((double) w->parts.replayed));
+  SET_VECTOR_ELT(result, 6, Rf_ScalarReal((double) w->parts.most));
+  SET_VECTOR_ELT(result, 7, Rf_ScalarReal((double) (w->coded_values[0].replayed + w->coded_values[1].replayed)));
   UNPROTECT(1);
   return result;
 }
@@ -633,11 +634,13 @@ static void replay_cleanup(void* data, Rboolean jump)
    it wrote as the blocks that measuring them had made, and how many bytes
    it counted as written. Also the slots in the object table after writing
    the object and when allocating the result, how many bytes of wide
-   matrices it wrote as the blocks that measuring their rows had made, and
-   the most bytes of such blocks that it kept at a time. It
-   keeps at most 'limit' bytes of blocks for a vector, or as many as
-   rws_serialize() does if that is 0. A header takes more than one byte,
-   so with a limit of 1 it makes every block again. */
+   matrices, row dictionaries and masked columns it wrote as the blocks
+   that measuring their parts had made, the most bytes of such blocks that
+   it kept at a time, and how many bytes of the distinct values of coded
+   vectors it wrote as the blocks that measuring them had made. It keeps at
+   most 'limit' bytes of blocks for a vector, or as many as rws_serialize()
+   does if that is 0. A header takes more than one byte, so with a limit of
+   1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
 {
   replay_call call;
@@ -894,12 +897,17 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "plain_trials", (double) stats.plain_trials },
     { "plain_skipped", (double) stats.plain_skipped },
     { "whole_trials", (double) stats.whole_trials },
+    { "difference_trials", (double) stats.difference_trials },
+    { "ordered_trials", (double) stats.ordered_trials },
     { "text_trials", (double) stats.text_trials },
     { "prefix_trials", (double) stats.prefix_trials },
     { "ordinary_trials", (double) stats.ordinary_trials },
     { "matcher_starts", (double) stats.matcher_starts },
     { "decimal_conversions", (double) stats.decimal_conversions },
+    { "dict_planned_rows", stats.values[RWS_STAT_dict_planned_rows] },
+    { "dict_trial_rows", stats.values[RWS_STAT_dict_trial_rows] },
     { "context_allowance", (double) stats.context_allowance },
+    { "context_samples", (double) stats.context_samples },
     { "dominant_bytes", stats.values[RWS_STAT_dominant_bytes] },
     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
@@ -913,7 +921,10 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
     { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
     { "single_key_trials", (double) stats.single_key_trials },
+    { "transform_rows", (double) stats.transform_rows },
+    { "transform_trials", (double) stats.transform_trials },
     { "scale_trials", (double) stats.scale_trials },
+    { "aligned_trials", (double) stats.aligned_trials },
     { "measured_blocks", (double) stats.measured_blocks },
     { "qr_steps", stats.values[RWS_STAT_qr_steps] },
     { "qr_lookups", stats.values[RWS_STAT_qr_lookups] }
@@ -927,9 +938,13 @@ static SEXP r_rws_diagnostics(SEXP object)
   collect_diagnostics(object, RWS_BALANCED, &stats);
 
 #define RWS_STAT_ENTRY(name) { #name, stats.values[RWS_STAT_##name] },
-  const diagnostic entries[] = { RWS_DIAGNOSTICS(RWS_STAT_ENTRY) };
+  const diagnostic entries[] = {
+    RWS_DIAGNOSTICS(RWS_STAT_ENTRY)
+    /* not one of the '_blocks' that add up to those of the stream */
+    { "blocks_measured", (double) stats.measured_blocks }
+  };
 #undef RWS_STAT_ENTRY
-  return named_diagnostics(entries, RWS_STAT_COUNT);
+  return named_diagnostics(entries, RWS_STAT_COUNT + 1);
 }
 
 /* The number of contexts of 'levels', once the arguments that the two

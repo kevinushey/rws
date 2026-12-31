@@ -36,6 +36,7 @@ typedef struct block_search {
   rws_packing alternative;
   bool have_alternative;
   bool grid_patches;
+  size_t without_lattice; /* the best size but for a float32 lattice: 0 if none is used, or if it is not counted */
 } block_search;
 
 static size_t best_size(const block_search* search)
@@ -1961,6 +1962,38 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
   return runs;
 }
 
+/* A little padding can give Zstandard whole bytes to match. Try only
+   if compressing already beats straight packing on this block. 'plan' is
+   the plan the search started with, and not that of its outliers. */
+static void try_alignment(block_search* search, const rws_packing* plan)
+{
+  rws_writer* w = search->writer;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  if (!w->policy.try_aligned || !plan || n < RWS_FILTER_MIN_SIZE ||
+      plan->bits < 5 || plan->bits >= 16 || plan->bits == 8 ||
+      search->best.size >= rws_packed_size(n / 8, plan->bits))
+    return;
+
+  /* rws_pack() takes the integers of the plan from wholes, which the
+     trials that run before this one in compact mode have written over.
+     Planning again gives the same plan and puts them back. */
+  rws_packing aligned = *plan;
+  if (w->policy.mode == RWS_COMPACT && !rws_pack_plan(data, n, 8, &aligned, w->workspace.wholes))
+    return;
+
+  aligned.bits = aligned.bits < 8 ? 8 : 16;
+  if (search->stats != NULL)
+    search->stats->aligned_trials++;
+  trial_buffers buffers = spare_buffers(search);
+  size_t size = compress_aligned(w, data, n, &aligned, buffers.block, buffers.frame, search->best.size);
+  rws_encoding candidate = { buffers.frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+  if (size && block_size(n, &candidate, &aligned) < best_size(search)) {
+    choose_block(search, candidate, &aligned);
+    search->plan = plan;
+  }
+}
+
 static void try_alternative_packing(block_search* search)
 {
   rws_writer* w = search->writer;
@@ -1969,20 +2002,6 @@ static void try_alternative_packing(block_search* search)
   size_t n = search->n;
   const rws_packing* plan = search->plan;
   block_trial* trial = search->trial;
-
-  /* A little padding can give Zstandard whole bytes to match. Try only
-     if compressing already beats straight packing on this block. */
-  if (w->policy.try_aligned && plan && n >= RWS_FILTER_MIN_SIZE &&
-      plan->bits >= 5 && plan->bits < 16 && plan->bits != 8 &&
-      search->best.size < rws_packed_size(n / 8, plan->bits)) {
-    rws_packing aligned = *plan;
-    aligned.bits = aligned.bits < 8 ? 8 : 16;
-    trial_buffers buffers = spare_buffers(search);
-    size_t size = compress_aligned(w, data, n, &aligned, buffers.block, buffers.frame, search->best.size);
-    rws_encoding candidate = { buffers.frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
-    if (size && block_size(n, &candidate, &aligned) < best_size(search))
-      choose_block(search, candidate, &aligned);
-  }
 
   /* The original plan's integers are still in wholes. Outlier planning
      and the block filters reuse that space. */
@@ -2053,14 +2072,6 @@ static void try_local_filters(block_search* search)
   }
 
   /* Keep the normal winner intact while testing a block-local alternative. */
-  if (w->policy.try_palette) {
-    uint8_t* dest = candidate_buffer(search);
-    size_t budget = best_size(search);
-    size_t size = rws_encode_palette(space, stats, data, n, width, budget, dest);
-    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
-    consider_filter(search, dest, size, filter, trial);
-  }
-
   if (w->policy.try_delta) {
     uint8_t* dest = candidate_buffer(search);
     /* Preserve the balanced sample's savings target on the payload alone. */
@@ -2083,7 +2094,7 @@ static void try_local_filters(block_search* search)
 }
 
 /* After this many blocks in a row that a trial lost, blocks are passed
-   over: see trial_due(). */
+   over: see rws_trial_due(). */
 #define TRIAL_LOSSES 3
 
 /* the most blocks passed over between two that are tried: two to this power */
@@ -2107,7 +2118,7 @@ static void try_local_filters(block_search* search)
  * leaves as it found it: the blocks of a vector that is measured and then
  * written are tried alike.
  */
-static bool trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
+bool rws_trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
 {
   if (b->wait == 0)
     return true;
@@ -2118,7 +2129,7 @@ static bool trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited)
   return false;
 }
 
-static void trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost)
+void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost)
 {
   if (won) {
     b->lost = 0;
@@ -2141,19 +2152,19 @@ static void try_prediction_filters(block_search* search)
   unsigned width = search->width;
   unsigned column = width == 4 ? RWS_FILTER_COLUMNS4 : RWS_FILTER_COLUMNS8;
   rws_diagnostics* stats = search->stats;
-  if (w->prediction.key_rows && trial_due(&w->prediction.predict_backoff, stats, RWS_STAT_predict_waited)) {
+  if (w->prediction.key_rows && rws_trial_due(&w->prediction.predict_backoff, stats, RWS_STAT_predict_waited)) {
     bool tried;
     trial_buffers buffers = spare_buffers(search);
     size_t current = search->best.size, budget = best_size(search);
-    size_t size = rws_encode_prediction(w, data, n, width, current, budget, buffers.block, buffers.frame, &tried);
+    size_t size = rws_encode_prediction(w, stats, data, n, width, current, budget, buffers.block, buffers.frame, &tried);
     unsigned filter = width == 4 ? RWS_FILTER_PREDICT4 : RWS_FILTER_PREDICT8;
     consider_filter(search, buffers.block, size, filter, NULL);
 
     bool won = size != 0 && search->best.data == buffers.block;
     if (tried)
-      trial_tried(&w->prediction.predict_backoff, won, stats, RWS_STAT_predict_lost);
+      rws_trial_tried(&w->prediction.predict_backoff, won, stats, RWS_STAT_predict_lost);
   }
-  if (w->prediction.column_rows && trial_due(&w->prediction.column_backoff, stats, RWS_STAT_column_waited)) {
+  if (w->prediction.column_rows && rws_trial_due(&w->prediction.column_backoff, stats, RWS_STAT_column_waited)) {
     bool tried;
     trial_buffers buffers = spare_buffers(search);
     size_t size = rws_encode_columns(w, data, n, width, best_size(search), buffers.block, buffers.frame, &tried);
@@ -2161,9 +2172,9 @@ static void try_prediction_filters(block_search* search)
 
     bool won = size != 0 && search->best.data == buffers.block;
     if (tried)
-      trial_tried(&w->prediction.column_backoff, won, stats, RWS_STAT_column_lost);
+      rws_trial_tried(&w->prediction.column_backoff, won, stats, RWS_STAT_column_lost);
   }
-  if (w->prediction.derived_rows && trial_due(&w->prediction.derived_backoff, stats, RWS_STAT_derived_waited)) {
+  if (w->prediction.derived_rows && rws_trial_due(&w->prediction.derived_backoff, stats, RWS_STAT_derived_waited)) {
     bool tried, tried_sum;
     uint8_t* dest = spare_block(&w->workspace, &search->best);
     size_t size = rws_encode_derived(w, data, n, width, dest, &tried);
@@ -2176,7 +2187,7 @@ static void try_prediction_filters(block_search* search)
     won = won || (size != 0 && search->best.data == dest);
 
     if (tried || tried_sum)
-      trial_tried(&w->prediction.derived_backoff, won, stats, RWS_STAT_derived_lost);
+      rws_trial_tried(&w->prediction.derived_backoff, won, stats, RWS_STAT_derived_lost);
   }
   if (w->prediction.logarithms.key) {
     uint8_t* dest = spare_block(&w->workspace, &search->best);
@@ -2186,12 +2197,6 @@ static void try_prediction_filters(block_search* search)
 
   if (width != 8 || search->plan != NULL)
     return;
-
-  if (w->policy.try_ordered) {
-    trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_ordered(w, data, n, best_size(search), buffers.block, buffers.frame);
-    consider_filter(search, buffers.block, size, RWS_FILTER_PREDICT8, search->trial);
-  }
 
   if (w->policy.try_float32) {
     trial_buffers buffers = spare_buffers(search);
@@ -2221,11 +2226,42 @@ static void try_prediction_filters(block_search* search)
     consider_filter(search, buffers.block, size, RWS_FILTER_FLOAT32, search->trial);
 
     size_t after = best_size(search);
-    if (savings && after < before && buffers.block[0] == RWS_FLOAT32_LATTICE) {
-      size_t without = plain && after - size + plain < before ? after - size + plain : before;
-      savings->lattice += without - after;
-    }
+    if (savings && after < before && buffers.block[0] == RWS_FLOAT32_LATTICE)
+      search->without_lattice = plain && after - size + plain < before ? after - size + plain : before;
   }
+
+  /* Float32 has the same steps in half the bytes, and differences of the
+     doubles took nothing more off real floats (tools/prediction.md). */
+  if (w->policy.try_ordered && search->best.filter != RWS_FILTER_FLOAT32) {
+    uint8_t* dest = spare_block(&w->workspace, &search->best);
+    size_t size = rws_encode_ordered(w, stats, data, n, best_size(search), dest);
+    consider_filter(search, dest, size, RWS_FILTER_PREDICT8, search->trial);
+  }
+}
+
+/* A palette takes little to make and is given up at the first value too many
+   for it to be smaller than the winner so far. So it comes after the trials
+   whose winners leave it the least room: see tools/palette.md. */
+static void try_palette(block_search* search)
+{
+  rws_writer* w = search->writer;
+  size_t without = search->without_lattice;
+  if (w->policy.try_palette) {
+    unsigned width = search->width;
+    uint8_t* dest = candidate_buffer(search);
+    /* What a lattice saves is counted from the smallest block without it,
+       which can be a palette that the lattice beats. */
+    size_t budget = without ? without : best_size(search);
+    size_t size = rws_encode_palette(&w->workspace, search->stats, search->data, search->n, width, budget, dest);
+    unsigned filter = width == 4 ? RWS_FILTER_PALETTE4 : RWS_FILTER_PALETTE8;
+    consider_filter(search, dest, size, filter, search->trial);
+
+    rws_encoding palette = { dest, size, RWS_CODEC_STORED, filter };
+    if (without && size && block_size(search->n, &palette, NULL) < without)
+      without = block_size(search->n, &palette, NULL);
+  }
+  if (without)
+    w->prediction.sample_savings->lattice += without - best_size(search);
 }
 
 static void try_sparse_filters(block_search* search, bool runs)
@@ -2473,29 +2509,29 @@ static bool replay_measured(rws_writer* w, const void* data, size_t n, unsigned 
   return true;
 }
 
-/* ---- the rows of a wide matrix ---- */
+/* ---- the parts of a layout ---- */
 
-void rws_forget_wide_rows(rws_writer* w)
+void rws_forget_parts(rws_writer* w)
 {
-  rws_wide_rows* rows = &w->wide;
-  rows->data = NULL;
-  rows->size = 0;
-  if (rows->capacity > KEEP_MEASURED) {
-    free(rows->bytes);
-    rows->bytes = NULL;
-    rows->capacity = 0;
+  rws_measured_parts* kept = &w->parts;
+  kept->data = NULL;
+  kept->size = 0;
+  if (kept->capacity > KEEP_MEASURED) {
+    free(kept->bytes);
+    kept->bytes = NULL;
+    kept->capacity = 0;
   }
-  if (rows->row.capacity > KEEP_MEASURED) {
-    free(rows->row.bytes);
-    rows->row.bytes = NULL;
-    rows->row.capacity = 0;
+  if (kept->part.capacity > KEEP_MEASURED) {
+    free(kept->part.bytes);
+    kept->part.bytes = NULL;
+    kept->part.capacity = 0;
   }
 }
 
 /* As rws_measure_literal(): counters are of the blocks as they are made. */
-void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
+void rws_start_parts(rws_writer* w, const void* data, size_t n, size_t rows)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   kept->data = w->stats == NULL ? data : NULL;
   kept->n = n;
   kept->rows = rows;
@@ -2506,7 +2542,7 @@ void rws_start_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows)
 }
 
 /* The record only saves time, as that of a literal does. */
-static bool keep_wide_bytes(rws_wide_rows* kept, const void* data, size_t n, size_t limit)
+static bool keep_part_bytes(rws_measured_parts* kept, const void* data, size_t n, size_t limit)
 {
   if (n > limit - kept->size)
     return false;
@@ -2535,36 +2571,36 @@ static void swap_measured(rws_measured* a, rws_measured* b)
   *b = other;
 }
 
-size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
+size_t rws_part_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   if (kept->data == NULL)
     return rws_payload_cost(w, data, n, width, SIZE_MAX);
 
-  /* The row is measured as the literal of its own that it is written as,
+  /* The part is measured as the literal of its own that it is written as,
      and the blocks of the matrix's own literal stay as they are. The two
      records change places, so that the writer owns each of them once
      wherever measuring ends the write: see rws_writer_poll(). */
-  swap_measured(&w->measured, &kept->row);
-  w->measured.limit = kept->row.limit;
+  swap_measured(&w->measured, &kept->part);
+  w->measured.limit = kept->part.limit;
   w->measured.complete = false;
   w->measured.data = data;
   w->measured.n = n;
   size_t cost = rws_payload_cost(w, data, n, width, SIZE_MAX);
-  swap_measured(&w->measured, &kept->row);
+  swap_measured(&w->measured, &kept->part);
 
-  /* a block left as it is has its bytes in the row, which goes */
-  const rws_measured* m = &kept->row;
+  /* a block left as it is has its bytes in the part, which goes */
+  const rws_measured* m = &kept->part;
   size_t limit = w->measured.limit ? w->measured.limit : MAX_MEASURED;
   bool whole = m->complete;
   size_t start = 0;
   for (size_t i = 0; whole && i < m->n_spans; i++) {
     const rws_borrowed* span = &m->spans[i];
-    whole = keep_wide_bytes(kept, m->bytes + start, span->offset - start, limit) &&
-      keep_wide_bytes(kept, span->data, span->n, limit);
+    whole = keep_part_bytes(kept, m->bytes + start, span->offset - start, limit) &&
+      keep_part_bytes(kept, span->data, span->n, limit);
     start = span->offset;
   }
-  whole = whole && keep_wide_bytes(kept, m->bytes + start, m->size - start, limit);
+  whole = whole && keep_part_bytes(kept, m->bytes + start, m->size - start, limit);
   if (!whole) {
     kept->data = NULL;
     return cost;
@@ -2581,9 +2617,9 @@ size_t rws_wide_row_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned 
    more than a writer keeps between vectors: the blocks kept start over
    after them, and the rows before those are made again if the rows win
    after all. */
-void rws_doubt_wide_rows(rws_writer* w, size_t done)
+void rws_doubt_parts(rws_writer* w, size_t done)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   if (kept->data == NULL || kept->size <= KEEP_MEASURED)
     return;
 
@@ -2593,9 +2629,9 @@ void rws_doubt_wide_rows(rws_writer* w, size_t done)
   kept->size = 0;
 }
 
-bool rws_replay_wide_rows(rws_writer* w, const void* data, size_t n, size_t rows, size_t done)
+bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, size_t done)
 {
-  rws_wide_rows* kept = &w->wide;
+  rws_measured_parts* kept = &w->parts;
   if (kept->data == NULL || kept->data != data || kept->n != n || kept->rows != rows || kept->start != done)
     return false;
 
@@ -2719,14 +2755,28 @@ static size_t process_block(
     .plan = plan
   };
   bool runs = try_ordinary_block(&search, eligible, text);
-  if (width == 8)
+  size_t first = best_size(&search);
+  if (width == 8) {
+    if (w->policy.mode != RWS_COMPACT)
+      try_alignment(&search, plan);
     try_alternative_packing(&search);
+  }
 
   bool numeric = rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE;
   if (numeric) {
     try_local_filters(&search);
     try_prediction_filters(&search);
+    try_palette(&search);
   }
+
+  /* The trials above take most of the blocks that alignment would make
+     smaller, and it seldom wins one back that they shrank by much. So
+     compact mode, which tries it without a sample, passes over a block
+     that they have made an eighth smaller: see tools/prediction.md. The
+     trials of sparse blocks and runs come after it, since exact runs of
+     short codes often take less aligned than as lengths and values. */
+  if (w->policy.mode == RWS_COMPACT && width == 8 && best_size(&search) > first - first / 8)
+    try_alignment(&search, plan);
 
   /* Screen the context sample before sparse blocks, runs and group
      lookup. The final comparison includes all of these trials. */
@@ -2840,7 +2890,8 @@ void rws_compress_buffer(rws_writer* w, unsigned width)
 /* The blocks from '*offset' on, up to all or to more than 'limit' bytes when
    measuring. Use the same block trials when measuring a payload as when
    writing it. A trial can run while the previous metadata block is still
-   buffered. */
+   buffered. '*trial' is what the blocks before had to say, zeroed at the
+   first. */
 static size_t process_blocks(
   rws_writer* w,
   const uint8_t* bytes,
@@ -2848,10 +2899,10 @@ static size_t process_blocks(
   unsigned width,
   block_target target,
   size_t limit,
-  size_t* offset
+  size_t* offset,
+  block_trial* trial
 ) {
   size_t total = 0;
-  block_trial trial = { 0 };
   while (*offset < n) {
     size_t at = *offset;
     size_t size = n - at < RWS_BLOCK_SIZE ? n - at : RWS_BLOCK_SIZE;
@@ -2859,14 +2910,14 @@ static size_t process_blocks(
 
     /* the last full block has none to hand a trial on to, and is spared
        sampling itself for the next; many a vector is a single block */
-    trial.lost.final = n - at < 2 * RWS_BLOCK_SIZE;
+    trial->lost.final = n - at < 2 * RWS_BLOCK_SIZE;
 
     if (w->prediction.key_rows || w->prediction.column_rows || w->prediction.derived_rows)
       w->prediction.start = at / width;
 
     /* a last block that is shorter is tried every way: its size says
        nothing next to that of the others */
-    block_trial* current = size == RWS_BLOCK_SIZE ? &trial : NULL;
+    block_trial* current = size == RWS_BLOCK_SIZE ? trial : NULL;
     total += process_block(w, bytes + at, size, width, current, target);
     if (target == MEASURE_PAYLOAD && total > limit)
       break;
@@ -2883,7 +2934,8 @@ static size_t process_payload(
   size_t limit
 ) {
   size_t offset = 0;
-  return process_blocks(w, data, n, width, target, limit, &offset);
+  block_trial trial = { 0 };
+  return process_blocks(w, data, n, width, target, limit, &offset, &trial);
 }
 
 void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
@@ -2954,26 +3006,71 @@ size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned w
   return bytes + saved.recycled.cost;
 }
 
+/* What rws_matrix_blocks() writes 'data' as, with the blocks kept for
+   rws_write_kept() up to what a writer keeps between vectors. As in
+   rws_part_cost(), the literal's own record stays as it is. */
+size_t rws_keep_blocks(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width)
+{
+  size_t limit = w->measured.limit ? w->measured.limit : KEEP_MEASURED;
+  swap_measured(&w->measured, kept);
+  w->measured.limit = limit;
+  rws_measure_literal(w, data, n);
+  size_t cost = rws_matrix_cost(w, data, n, width);
+  swap_measured(&w->measured, kept);
+  return cost;
+}
+
+/* Write 'data', which has the bytes that rws_keep_blocks() last measured
+   but can be a copy of them: a block left as it is is taken from there,
+   and is written rather than lent. */
+void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width)
+{
+  bool whole = kept->complete;
+  kept->complete = false;
+  if (!whole || kept->n != n || kept->width != width || !same_prediction(&kept->prediction, &w->prediction)) {
+    rws_matrix_blocks(w, data, n, width);
+    return;
+  }
+
+  rws_writer_progress(w, n);
+  kept->replayed += n;
+  rws_add_features(&w->versions, kept->versions);
+  pass_prefix_run(w, kept->unfiltered);
+
+  size_t start = 0;
+  for (size_t i = 0; i < kept->n_spans; i++) {
+    const rws_borrowed* span = &kept->spans[i];
+    rws_writer_write(w, kept->bytes + start, span->offset - start);
+    rws_writer_write(w, data + ((uintptr_t) span->data - (uintptr_t) kept->data), span->n);
+    start = span->offset;
+  }
+  rws_writer_write(w, kept->bytes + start, kept->size - start);
+}
+
+typedef char rws_measure_holds_a_block_trial[
+  sizeof(block_trial) <= RWS_MEASURE_STATE * sizeof(uint64_t) ? 1 : -1
+];
+
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width)
 {
-  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false };
+  *m = (rws_measure) { data, n, width, 0, w->prediction.recycled.cost, w->prediction, false, { 0 } };
   m->recording = start_recording(w, data, n, width);
   w->measured.recording = false;
 }
 
 /* Go on until everything is measured, or takes more than 'limit' bytes.
    Returns whether everything is, which is then in the same record as
-   rws_payload_cost() leaves. A block of balanced mode can follow the one
-   before it, so there everything is measured at once. */
-bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
+   rws_payload_cost() leaves. */
+bool rws_measure_blocks(rws_writer* w, rws_measure* m, size_t limit)
 {
-  if (w->policy.mode != RWS_COMPACT)
-    limit = SIZE_MAX;
   if (m->offset < m->n && m->size <= limit) {
+    block_trial trial;
+    memcpy(&trial, m->blocks, sizeof(trial));
     rws_prediction saved = w->prediction;
     w->prediction = m->prediction;
     w->measured.recording = m->recording;
-    m->size += process_blocks(w, m->data, m->n, m->width, MEASURE_PAYLOAD, limit - m->size, &m->offset);
+    m->size += process_blocks(w, m->data, m->n, m->width, MEASURE_PAYLOAD, limit - m->size, &m->offset, &trial);
+    memcpy(m->blocks, &trial, sizeof(trial));
     m->recording = w->measured.recording;
     m->prediction = w->prediction;
     w->measured.recording = false;
@@ -2982,4 +3079,10 @@ bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
       w->measured.complete = true;
   }
   return m->offset >= m->n;
+}
+
+/* The same for contexts, which weigh all the blocks in balanced mode. */
+bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit)
+{
+  return rws_measure_blocks(w, m, w->policy.mode == RWS_COMPACT ? limit : SIZE_MAX);
 }

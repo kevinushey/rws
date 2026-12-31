@@ -57,36 +57,87 @@ can miss useful dictionaries, especially with periodic rows.
 
 Balanced mode leaves a matrix alone if the usual blocks already take
 less than two bits per element. This can miss savings on correlated
-binary columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff. Compact
-mode always proceeds after the initial sample.
+binary columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff and the
+other checks of balanced mode below. Compact mode skips them too.
+
+In both modes, if a [QR replay](qr-replay.md) takes less than one bit
+per row, the writer tries a row dictionary only where the sample of up
+to 2,048 rows has at most four different rows per column (#833). With
+more, the index alone usually takes more than the replay. For the
+larger flight fit below the index took 637,002 bytes against a replay
+estimated at 7,144. An unusually regular index can still beat that
+estimate, so this can miss a smaller dictionary. In balanced mode the
+matrix's values are not tried as a single column either, as below.
 
 The writer sorts the rows, measures the index and dictionary blocks, and
 then measures the usual blocks only until they are the larger, so most
 of the literal is never encoded when the dictionary wins. It reserves up
 to 40 bytes for the marker and three counts and checks the reader's
-expansion limit. It encodes the winner again to avoid keeping either
-compressed candidate in memory.
+expansion limit. The blocks that measuring makes are kept, for the index
+and dictionary as for the literal, and the winner's are written as they
+are. Those of a dictionary with over three quarters of the rows are not
+kept, as they would take as much memory as the literal's and seldom win.
 
-Balanced mode measures the usual blocks first, in full, in two cases, and
-the dictionary then only until it is the larger. One is a matrix that may
-fall under the cutoff, which then needs no sort: four samples of the usual
-blocks, at most a sixteenth of the elements or 1,024 of them, take under
-four bits per element. The other is a dictionary of over three quarters of
-the rows, which is the literal with an index added and takes as long to
-measure. Neither test changes what is written. Where the dictionary went
-first, the literal is measured as far as the cutoff needs.
+Balanced mode also asks for a sign that the dictionary will save enough
+to pay for its time (#820):
 
-Before that, balanced mode measured the usual blocks first for every
-matrix and vector. A scratch build of `0e3a8a1` timed each part of the
-97 balanced trials in fourteen workspaces of `tools/workspaces.R`. The
-dictionary won 76 of them. The trials took 442 ms, 281 ms of it for
-literals, and the two largest flight matrices accounted for 116 ms of
-that. `tools/compare-builds.R` alternated the two writers in one process
-on Apple silicon with R 4.6.1, nine runs per workspace: balanced saves
-of flight_models took 236 ms instead of 318 and of flights 230 ms
-instead of 250, the other twelve workspaces stayed within 1.2%, and all
-fourteen took 1,665 ms instead of 1,768. The bytes were the same in
-every workspace and mode.
+- A matrix needs whole rows that repeat, in a sample of up to 2,048
+  rows: enough repeats that at most three quarters of all rows are
+  likely to be different. The sampled rows are not evenly spaced, or
+  copies of a table on top of each other could look all different. Where
+  rows hardly repeat, a dictionary is the literal in another order with
+  an index added, and that order has to suit the columns. So the sampled
+  rows are sorted, and the values that this puts next to an equal one
+  have to make up at least eight times the bits of an index. The QR
+  matrix of a fit to a factor and a number does so where no replay gives
+  it: the rows of a level come together, and with them all the columns
+  of the factor. A replay that takes less than an index would is not
+  competed with. In the workspaces and package data sets no matrix did,
+  and two of those turned away would have won: one of the rna_seq
+  workspace and `spam::USprecip`. Both now take a dictionary of their
+  values as a single column instead, in fewer bytes.
+- The values of a matrix next to a replay that takes under a bit for each
+  are left to the replay. In a fit to numbers and then a factor, such as
+  that of the baseball workspace, every row of the indicator columns has
+  values of its own, which can look like a column worth numbering.
+- A single column has its first block measured before the sort. If that
+  takes under a quarter of the bits that an index would take, by the
+  estimate under [plain vectors](#plain-vectors), the rest is measured
+  too, and the sort is skipped if all of it does. An index whose codes
+  repeat in runs compresses well below those bits: the wages of
+  `mlogit::JapaneseFDI` take 5.0 bits each as blocks and 4.6 with a
+  dictionary, whose index has codes of 12. For the values of a
+  matrix whose layouts were tried or turned away, the test is the
+  stricter one described there. Measuring stops and goes on between
+  blocks, so no block is measured twice.
+
+Three more cases have balanced mode measure the usual blocks first, in
+full, and the dictionary then only until it is the larger. One is a
+matrix that may fall under the cutoff, which then needs no sort: four
+samples of the usual blocks, at most a sixteenth of the elements or 1,024
+of them, take under four bits per element. Another is a dictionary of
+over three quarters of the rows, which is the literal with an index added
+and takes as long to measure. The last is the column whose first block
+said little of the rest. None of the three changes what is written. Where
+the dictionary went first, the literal is measured as far as the cutoff
+needs.
+
+These checks cut the time that dictionaries add to a balanced save about
+in half on the 29 workspaces of the [scorecard](codec-scorecard.md), and
+made one of them 5 KiB smaller (#820):
+
+| Balanced mode | Saved | Added time before | After |
+| --- | ---: | ---: | ---: |
+| M4 Pro, all kinds | 5,127 KiB | 176 ms (35 ms/MiB) | 85 ms (17 ms/MiB) |
+| Single columns alone | 4,833 KiB | | 72 ms (15 ms/MiB) |
+| Matrices alone | 321 KiB | | 20 ms (64 ms/MiB) |
+| Ryzen 9 5950X, all kinds | 5,049 KiB | 426 ms (87 ms/MiB) | 255 ms (52 ms/MiB) |
+
+The M4 rows are counted instructions at a fixed speed. The Ryzen was
+shared, and its rounds ranged from 31 to 66 ms/MiB after the change. A
+column of a matrix can win as either kind, so the kinds add up to more
+than the whole. Without those of matrices, `flight_models` would be 2.7%
+larger and `census_income` 1.8%.
 
 The index takes the block search of balanced mode, in compact mode
 too, with four of compact mode's further searches added back: patches
@@ -204,8 +255,46 @@ fixed number of places, such as prices to the cent, take about 17 bits
 per element as blocks, against 17 for the index. A dictionary rarely
 saves anything there, and trying it more than doubled the time to save
 them in balanced mode. A vector, or a matrix that no layout measured,
-has no such size to compare, and tries the dictionary whenever the
-sample allows.
+has no such size to compare. Compact mode then tries the dictionary
+whenever the sample allows. Balanced mode goes by the first block, as
+[above](#when-the-trial-runs), and compares a matrix that it turned away
+unmeasured as strictly as one whose layout lost.
+
+[Column contexts](contexts.md) also measure the blocks of a column of a
+table, mostly in compact mode, whether or not they win. The comparison
+above then turned down columns of a few thousand distinct values that a
+dictionary makes smaller: an index of values that are not equally likely
+takes less than its bits, and few values cost little beside it. So such a
+column also tries the dictionary where the sample suggests at most one
+distinct value for every eight rows. That leaves out prices to the cent,
+which gain nothing.
+
+These are bytes and the fastest of nine saves in compact mode, for data
+frames of six columns of 300,000 random numbers, with the writer of
+`45e608ed` and with this one, on Apple silicon with R 4.6.1.
+
+| Columns | Distinct | Before | After | Saved | Save (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal, two decimals | 7,000 | 2,929,662 | 2,718,162 | 7.2% | 58 → 69 |
+| Uniform, four decimals | 10,000 | 3,150,570 | 3,012,650 | 4.4% | 57 → 67 |
+| Whole numbers as doubles | 20,000 | 3,375,570 | 3,234,055 | 4.2% | 75 → 89 |
+| Whole numbers as doubles | 3,000 | 2,700,570 | 2,625,157 | 2.8% | 69 → 76 |
+| Prices to the cent | 100,000 | 3,825,570 | 3,825,570 | 0% | 65 → 62 |
+
+Measured columns seldom have such values. The 29 workspaces of
+`tools/workspaces.R` keep their sizes and save times. Of 152 tables of
+1,024 rows or more in installed packages, `pharmaverseadam::adeg` takes
+0.59% less and `mlogit::JapaneseFDI` 187 bytes more. Its `wage` takes a
+dictionary that is a little larger than its coded numbers were, as those
+have to win by the margin in [contexts.md](contexts.md), and loads in
+less than half the time.
+
+A looser limit costs more than it saves. With contexts off, which always
+tries the dictionary, 3,000 to 25,000 evenly spread values took at most
+310 ms for each MiB saved with eight rows for each value, and up to
+655 ms with four. 50,000 of them, which blocks pack into 16 bits, gained
+nothing either way. The limit gives up 4% on 10,000 distinct values in
+40,000 rows.
 
 A vector that takes the dictionary skips the trial of missing masks,
 which would otherwise come next. The reader records masks only for
@@ -255,8 +344,8 @@ lighter index search described above.
 
 `ggplot2::diamonds`, `nycflights13::weather` and 300,000 random doubles
 and integers kept their sizes, taking at most 1 ms longer. A winning
-trial still encodes the dictionary twice, to measure and to write it.
-That costs most where the dictionary saves least. In the forest, 39% of
+trial then encoded the dictionary twice, to measure and to write it,
+which cost most where the dictionary saves least. In the forest, 39% of
 the split values are distinct, and the dictionary saves 5% to 11% of
 each tree's split values. No sampled measure tried separated those
 vectors from fitted values: neither the share of distinct values, nor
@@ -315,10 +404,19 @@ Only this vector can use those extra values. Identical dictionaries
 need neither the merge nor a second measurement of the index.
 
 The writer measures the remapped index and extra values as blocks and
-allows two bytes for the reference. A wider index can cost more than
-the values it saves. The winner still has to beat the ordinary blocks
-and any competing layout. The trial fits in the sort's scratch space.
-Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no dictionaries.
+allows two bytes for the reference. A wider index can cost more than the
+values it saves. The winner still has to beat the ordinary blocks and
+any competing layout. Where the two dictionaries are identical, the
+shared form alone is measured. The trial fits in the sort's scratch
+space. Set `RWS_SHARED_DICTIONARIES=0` to skip it and retain no
+dictionaries.
+
+The ordinary blocks are measured as far as the dictionary even where
+those of several columns have lost to it. Passing over the next 1 to 16
+of them saved 281 million instructions on the diamonds workspace, about
+22 ms on an M4, and nothing on six others. But a column that follows from an
+earlier vector needs its blocks measured to show it, and a sample missed
+some: a difference of two columns took 145,883 bytes instead of 109 (#820).
 
 The reader keeps the same slots only when the stream sets bit 28. It
 checks the slot, element width, extension count and every index. A
