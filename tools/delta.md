@@ -36,10 +36,11 @@ that is certain, and so chooses what a full scan would:
   the first of them ends the search. It used to scan up to that value
   again for each of the ten scales.
 
-On eight workspaces this took the search from 537 to 34 million
-instructions, and the files stayed the same. A count of losses, as
+On the 29 workspaces of `tools/workspaces.R`, the search took 57 ms of all
+compact saves together before this and takes 6 ms now (M4 Mac, counted
+instructions), for the same files. A count of losses, as
 [prediction](prediction.md#passing-over-blocks) keeps, would have avoided
-only 17% of the work on thirteen workspaces: most vectors are too short to
+only 17% of the work on thirteen of them: most vectors are too short to
 lose three blocks in a row and then pass over more.
 
 ## What needs it
