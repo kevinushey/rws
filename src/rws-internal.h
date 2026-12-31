@@ -325,6 +325,8 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(dict_cost) \
   X(dict_used) \
   X(dict_chunked) \
+  X(dict_planned_rows) \
+  X(dict_trial_rows) \
   X(dict_index_estimate) \
   X(dict_reference_estimate) \
   X(predict_key_rows) \
@@ -1821,15 +1823,14 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
    then the indices. */
 bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct);
 bool rws_context_saves(size_t coded, size_t literal, size_t n);
+size_t rws_context_rival(size_t coded, size_t n);
 
 /* For a column whose dictionary would have more strings than
-   RWS_DICTIONARY_MAX: how many it can have, whether its coded indices
-   beat its references as plain strings, and what they would take as
-   blocks (#485). */
+   RWS_DICTIONARY_MAX: how many it can have, and whether its coded indices
+   beat its references as plain strings (#485). */
 size_t rws_context_labels(rws_writer* w, size_t n);
 size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
                                size_t references);
-size_t rws_planned_index_blocks(rws_writer* w);
 void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 

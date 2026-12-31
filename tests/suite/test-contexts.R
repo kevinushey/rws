@@ -878,7 +878,45 @@ test_that("a column of many labels that chunks write in fewer bytes is left to t
   expect_true(has_feature(bytes, "dictionaries") && has_feature(bytes, "chunks")) # chunked dictionaries
   expect_identical(rws_unserialize(bytes), x)
 
+  # Every layout writes a label once, so a long one among the rows that the
+  # trial of chunks compresses says nothing about them.
+  long <- x
+  long$player[x$player == x$player[0.6 * nrow(x)]] <- strrep("a", 300000)
+  bytes <- rws_serialize(long, "compact")
+  expect_false(has_large_contexts(bytes))
+  expect_true(has_feature(bytes, "chunks"))
+  expect_identical(rws_unserialize(bytes), long)
+
+  # The same goes for one in a later region, where the other labels come
+  # back as references.
+  lengths <- 6L + fixture_keys(5958L) %% 11L
+  player <- rep(sprintf("player-%05d", seq_along(lengths)), lengths)[1:65536]
+  twice <- data.frame(season = rep(sequence(lengths)[1:65536], 2), player = rep(player, 2), stringsAsFactors = FALSE)
+  twice$player[105536 + 0:5] <- strrep("a", 2^20)
+  bytes <- rws_serialize(twice, "compact")
+  expect_false(has_large_contexts(bytes))
+  expect_true(has_feature(bytes, "chunks"))
+  expect_identical(rws_unserialize(bytes), twice)
+
+  # And for strings used once, which follow the indices of their region, and
+  # which an earlier vector has so that they are references too.
+  set.seed(827)
+  once <- which(fixture_keys(nrow(x)) %% 20L == 0L)
+  others <- sprintf("only-%06d", sample(seq_along(once)))
+  mixed <- x
+  moved <- which(runif(nrow(x)) < 0.01)
+  mixed$player[moved] <- sample(x$player, length(moved))
+  mixed$player[once] <- others
+  mixed <- list(sample(others), mixed)
+  bytes <- rws_serialize(mixed, "compact")
+  expect_false(has_large_contexts(bytes))
+  expect_true(has_feature(bytes, "chunks"))
+  expect_identical(rws_unserialize(bytes), mixed)
+
+  # Each of them would be coded if there were no chunks to compare with.
   scope_envvars(RWS_LARGE_DICTIONARIES = "0")
+  for (value in list(long, twice, mixed))
+    expect_true(has_large_contexts(rws_serialize(value, "compact")))
   bytes <- with_and_without_contexts(x)
   expect_true(has_large_contexts(bytes$with))
   expect_lt(length(bytes$with), 0.7 * length(bytes$without))

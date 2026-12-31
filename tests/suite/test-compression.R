@@ -2401,17 +2401,24 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   }
 
   # After two trials that keep a dictionary, the rest of the column goes
-  # by the estimate. The third region here has 27 labels, and 12,000
-  # strings used once that follow its indices in the order of the rows.
+  # by the estimate. The second region here has the pairs of the first in
+  # another order, which is enough of the same for a trial and too little for
+  # references to gain by it. The third has 27 labels, and 12,000 strings
+  # used once that follow its indices in the order of the rows.
   region <- function() sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
   first <- region()
+  pairs <- as.vector(matrix(first, nrow = 2)[, sample(32768)])
   tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
-  expect_identical(dictionaries(c(first, region(), tail)), 3L)
+  # The last repeats the first, and is not tried any more.
+  x <- c(first, pairs, tail, first)
+  expect_identical(dictionaries(x), 4L)
+  expect_identical(compact_trials(x)[["dict_trial_rows"]], 16384 + 65536)
 
   # One repeated NA costs a byte per reference and needs zero bits
   # per index. After 32 bytes of framing the saving must be at least
   # another 32 for a third region to get a dictionary.
   two <- c(first, region())
+  expect_identical(compact_trials(two)[["dict_trial_rows"]], 16384)
   expect_identical(dictionaries(c(two, rep(NA_character_, 64))), 2L)
   expect_identical(dictionaries(c(two, rep(NA_character_, 65))), 3L)
 
@@ -2421,6 +2428,205 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   # string longer than the writer looks back.
   expect_identical(dictionaries(c(first, sprintf("%040d", 1:65536), first, first)), 1L)
   expect_identical(dictionaries(c(first[-1], strrep("b", 2^21), first, first)), 1L)
+
+  # One label in a fifth of the rows, among strings used once. That is few
+  # repeats for a dictionary, and the look at some of the rows that comes
+  # before anything else has to find enough of them.
+  rare <- sample(c(sprintf("key-%06d", 1:52000), rep("none", 13536)))
+  expect_identical(dictionaries(rare), 1L)
+  expect_lt(compact_size(rare, NA), compact_size(rare, "0"))
+})
+
+test_that("a trial of part of a region sees the phrases of the rows before it", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
+  # Words of which a share comes in phrases, after a vector that has all of
+  # them, so that the column is references alone.
+  set.seed(827)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
+  common <- 1 / (seq_along(vocabulary) + 5)^1.15
+  phrases <- matrix(sample(vocabulary, 18000L, TRUE, prob = common), nrow = 3L)
+  sizes <- function(share) {
+    text <- phrases[, sample(6000L, 43690L, TRUE, prob = 1 / (1:6000 + 5))]
+    loose <- runif(ncol(text)) >= share
+    text[, loose] <- sample(vocabulary, 3L * sum(loose), TRUE, prob = common)
+    x <- list(sample(vocabulary), as.vector(text))
+    vapply(c("1", "0"), function(value) {
+      Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+      bytes <- rws_serialize(x, "compact")
+      expect_true(identical(rws_unserialize(bytes), x))
+      length(bytes)
+    }, 0L)
+  }
+
+  few <- sizes(0.3)
+  expect_lt(few[["1"]], 0.95 * few[["0"]])
+
+  # Zstandard matches the references of the phrases, and an index would
+  # take more. Compressed on their own, a quarter of the rows hold too few
+  # of the phrases twice to show that.
+  many <- sizes(0.6)
+  expect_identical(many[["1"]], many[["0"]])
+})
+
+test_that("a trial matches blocks of text to one another only where the writer does", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0", RWS_TEXT_PREFIX = "0")
+  # Long labels that share most of their characters with one further back
+  # than a block, which balanced mode does not match them to.
+  set.seed(827)
+  pool <- replicate(1000L, paste(sample(c(letters, 0:9), 90L, TRUE), collapse = ""))
+  x <- rep(paste0(sprintf("%06d-", 1:16384), rep_len(pool, 16384L)), each = 4L)
+  size <- function(x, value, mode) {
+    Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, mode)
+    expect_identical(rws_unserialize(bytes), x)
+    length(bytes)
+  }
+  expect_lt(size(x, "1", "balanced"), 0.8 * size(x, "0", "balanced"))
+  expect_lt(size(x, "1", "compact"), 0.8 * size(x, "0", "compact"))
+
+  # Nor in the trial of a region that repeats some of the first one, whose
+  # first block alone is matched to that.
+  labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
+  second <- sub("^", "b", x)
+  second[1:13107] <- labels[1:13107]
+  x <- c(labels, second, sub("^", "c", x))
+  expect_lt(size(x, "1", "balanced"), 0.9 * size(x, "0", "balanced"))
+  expect_lt(size(x, "1", "compact"), 0.9 * size(x, "0", "compact"))
+})
+
+test_that("a dictionary of new labels may take a little more in its trial", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
+  # Words of which a share comes in pairs. The trial puts a dictionary just
+  # behind the references for both of these.
+  text <- function(vocabulary, skew, share, n) {
+    common <- 1 / (seq_along(vocabulary) + 5)^skew
+    pairs <- matrix(sample(vocabulary, 12000L, TRUE, prob = common), nrow = 2L)
+    words <- pairs[, sample(6000L, n / 2, TRUE, prob = 1 / (1:6000 + 5))]
+    loose <- runif(ncol(words)) >= share
+    words[, loose] <- sample(vocabulary, 2L * sum(loose), TRUE, prob = common)
+    as.vector(words)
+  }
+  size <- function(x, value) {
+    Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(rws_unserialize(bytes), x))
+    length(bytes)
+  }
+
+  # The words are new, and get lower numbers from a dictionary that has the
+  # most common ones first.
+  set.seed(827)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 8000L))
+  new <- text(vocabulary, 1.15, 0.28, 65536L)
+  expect_lt(size(new, "1"), 0.98 * size(new, "0"))
+
+  # How much more does not depend on how long the words are.
+  new <- text(vocabulary, 1.15, 0.6, 65536L)
+  expect_identical(size(new, "1"), size(new, "0"))
+  new[40000L] <- strrep("a", 2^22)
+  expect_identical(size(new, "1"), size(new, "0"))
+
+  # The stream has these words, so a dictionary changes nothing about their
+  # numbers. This one would make the column larger.
+  set.seed(827)
+  vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
+  known <- list(sample(vocabulary), text(vocabulary, 1, 0.62, 262144L))
+  expect_true(size(known, "1") <= size(known, "0"))
+})
+
+test_that("few rows are compressed to choose a dictionary for each region", {
+  scope_envvars(compression_switches, RWS_DIGITS = "0")
+  rows <- function(x) compact_trials(x)[["dict_trial_rows"]]
+  planned <- function(x) compact_trials(x)[["dict_planned_rows"]]
+  set.seed(827)
+
+  # Nearly every string is a new one, which a look at some of them shows.
+  keys <- sample(sprintf("key-%06d", 1:70000))
+  expect_identical(planned(keys), 0)
+  expect_identical(rows(keys), 0)
+
+  # Subjects in much the same order at every visit, after enough strings for
+  # a reference to take three bytes. The stretches that are looked at would
+  # have none of the subjects twice if they were evenly spaced.
+  subjects <- sample(sprintf("subject-%05d", 1:8360))
+  visits <- replicate(8, subjects[apply(matrix(1:8360, 10), 2, sample)])[1:65536]
+  expect_identical(planned(list(keys, visits)), 65536)
+  expect_identical(rows(list(keys, visits)), 16384)
+
+  # A quarter of the first region. The second repeats nothing of the first,
+  # and is not tried. In a data frame, the trial that puts the dictionaries
+  # ahead of coded indices is not made again to write them.
+  seasons <- sample(1:10, 26000, TRUE)
+  players <- data.frame(
+    season = sequence(seasons),
+    player = rep(sprintf("player-%05d", seq_along(seasons)), seasons),
+    stringsAsFactors = FALSE
+  )
+  expect_gt(nrow(players), 131072L)
+  expect_true(has_feature(rws_serialize(players, "compact"), "chunks"))
+  expect_identical(rows(players$player), 16384)
+  expect_identical(rows(players), 16384)
+  Sys.setenv(RWS_LARGE_DICTIONARIES = "0")
+  expect_true(has_feature(rws_serialize(players, "compact"), "large_contexts"))
+  Sys.unsetenv("RWS_LARGE_DICTIONARIES")
+
+  # A short region is tried with at least 4,096 of its rows.
+  labels <- sample(rep(sprintf("id-%05d", 1:5500), 12))[1:65536]
+  few <- rep(sample(sprintf("few-%04d", 1:1000)), each = 8)
+  expect_identical(rows(few), 4096)
+
+  # A region that repeats the first is tried too, all of it, and decides for
+  # the rest.
+  expect_identical(rows(rep(labels, 4)), 16384 + 65536)
+  expect_identical(rows(c(labels, rep_len(labels[1:128], 2048))), 16384 + 2048)
+
+  # So is one that comes after a region with labels of its own.
+  others <- sub("id", "no", sample(labels))
+  apart <- c(labels, others, labels, labels, labels)
+  expect_identical(rows(apart), 16384 + 65536)
+  size <- function(x) length(rws_serialize(x, "compact"))
+  expect_lt(size(apart), 1.1 * size(c(labels, others, labels)))
+
+  # Or one that repeats the region before it, and not the first.
+  later <- c(labels, others, others)
+  expect_identical(rows(c(later, others, others)), 16384 + 65536)
+  expect_lt(size(c(later, others, others)), 1.1 * size(later))
+  later <- c(labels, rep(NA_character_, 65536), others, others)
+  expect_lt(size(c(later, others, others)), 1.1 * size(later))
+
+  # A region near the limit of what counts as repeating is tried or not
+  # whatever the addresses of its strings are.
+  near <- vapply(letters[1:8], FUN.VALUE = 0, function(letter) {
+    first <- sub("id", letter, labels)
+    second <- sub("id", paste0(letter, "-no"), others)
+    second[1:10224] <- first[1:10224]
+    rows(c(first, second))
+  })
+  expect_identical(length(unique(near)), 1L)
+
+  # Runs of the first string of all are pairs like any others.
+  runs <- others
+  runs[1:8192] <- "zero"
+  zeros <- vapply(1:8, FUN.VALUE = 0, function(i) {
+    rows(list("zero", c(sample(labels), runs)))
+  })
+  expect_identical(zeros, rep(16384, 8))
+  expect_identical(rows(list("zero", c(runs, runs))), 16384 + 65536)
+
+  # One in 16 pairs of a short region is not rounded down: 4 of 78 are too
+  # few, and 5 are enough. These are among the last of the first region,
+  # which no others hide.
+  short <- function(pairs) {
+    c(labels[65520 + 0:pairs], rep(sprintf("last-%d", 1:3), length.out = 78 - pairs))
+  }
+  tails <- vapply(4:5, FUN.VALUE = 0, function(pairs) rows(c(labels, short(pairs))))
+  expect_identical(tails, c(16384, 16384 + 79))
+
+  # And so is one that repeats only part of the first, wherever that is.
+  half <- sub("id", "or", sample(labels))
+  half[1:32768] <- labels[1:32768]
+  expect_identical(rows(c(labels, half)), 16384 + 65536)
+  expect_lt(size(c(labels, half, half)), 1.1 * size(c(labels, half)))
 })
 
 test_that("Sparse numeric patches keep the exact bytes of exceptions", {
