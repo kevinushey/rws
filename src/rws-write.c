@@ -1111,14 +1111,16 @@ static void trim_dictionary(rws_table* table)
  *
  * A dictionary of one label has to replace a reference in one row of 24 to
  * pay for its indices, and one of more labels in more rows. So many repeats
- * leave far more than one in 64 within the stretches. Strings that share a
- * slot can hide some of them.
+ * leave far more than one in 64 within the stretches.
  */
 static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
 {
-  enum { STRETCHES = 48, SLOT_BITS = 14 };
-  uint32_t* seen = w->workspace.codes;
-  memset(seen, 0, sizeof(uint32_t) << SLOT_BITS);
+  /* A set of an eighth of RWS_CHUNK_ROWS strings is at most half full, and
+     takes half of the workspace's RWS_BLOCK_SIZE bytes. */
+  enum { STRETCHES = 48, SLOT_BITS = 14, SLOTS = 1 << SLOT_BITS };
+  const void** seen = (const void**) w->workspace.codes;
+  for (size_t i = 0; i < SLOTS; i++)
+    seen[i] = NULL;
 
   size_t width = n / STRETCHES;
   size_t rows = width / 8;
@@ -1128,10 +1130,11 @@ static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
     const SEXP* from = strings + j * width + place % (width - rows);
     for (size_t i = 0; i < rows; i++) {
       uint64_t hash = (uint64_t) (uintptr_t) from[i] * UINT64_C(0x9E3779B97F4A7C15);
-      uint32_t* slot = &seen[hash >> (64 - SLOT_BITS)];
-      uint32_t tag = (uint32_t) (hash >> 16);
-      repeats += *slot == tag;
-      *slot = tag;
+      size_t slot = hash >> (64 - SLOT_BITS);
+      while (seen[slot] != NULL && seen[slot] != from[i])
+        slot = (slot + 1) & (SLOTS - 1);
+      repeats += seen[slot] != NULL;
+      seen[slot] = from[i];
     }
   }
   return repeats < STRETCHES * rows / 64;
@@ -1414,11 +1417,11 @@ static inline uint8_t* keep_reference(
 
 /*
  * The rows before those of a trial, as ordinary references for its own to be
- * matched against: the first region of the column if 'before' is that and
- * not NULL, and the first 'n' of the region. Strings that are new there are
- * references too, as what is matched is their order. 'references' has a
- * number for each of 'indices', the ids of the region's strings, and the
- * strings of the first region are in the stream by now.
+ * matched against: those of the earlier region 'before' if that is not NULL,
+ * and the first 'n' of the region. Strings that are new there are references
+ * too, as what is matched is their order. 'references' has a number for each
+ * of 'indices', the ids of the region's strings, and the strings of an
+ * earlier region are in the stream by now.
  */
 static void keep_references(
   rws_writer* w,
@@ -1616,34 +1619,49 @@ static bool chunk_saves(
   return size < limit;
 }
 
-/* A hash of two strings in a row. */
-static inline uint64_t hash_pair(const SEXP* strings)
+/* The id that a reference to 'string' would hold in the stream so far. */
+static inline uint32_t stream_reference(const rws_writer* w, SEXP string)
 {
-  uint64_t first = (uint64_t) (uintptr_t) strings[0] * UINT64_C(0x9E3779B97F4A7C15);
-  uint64_t second = (uint64_t) (uintptr_t) strings[1];
-  return ((first ^ (first >> 32)) + second) * UINT64_C(0xC2B2AE3D27D4EB4F);
+  uint32_t reference = string == NA_STRING ? RWS_REFERENCE_NA : RWS_REFERENCE_NEW;
+  rws_table_get(&w->table, string, &reference);
+  return reference;
+}
+
+/* A hash of the references to two strings in a row. */
+static inline uint64_t hash_pair(uint32_t first, uint32_t second)
+{
+  uint64_t hash = first * UINT64_C(0x9E3779B97F4A7C15);
+  return ((hash ^ (hash >> 32)) + second) * UINT64_C(0xC2B2AE3D27D4EB4F);
 }
 
 /*
  * Whether one in 16 pairs of strings in a region of 'n' rows is also one of
- * the region 'before'. If not, its ordinary references gain nothing from
- * those of that region. Pairs that share a slot hide one another, which
- * leaves more than half of a region that repeats the other.
+ * the region 'before', which the stream has the strings of. If not, its
+ * ordinary references gain nothing from those of that region. Pairs that
+ * share a slot hide one another, which leaves more than half of a region
+ * that repeats the other. Which ones do goes by the ids of the strings, as
+ * their addresses would make the bytes depend on the session.
  */
 static bool repeats_rows(rws_writer* w, const SEXP* before, const SEXP* strings, size_t n)
 {
   enum { SLOT_BITS = 16 };
   uint32_t* seen = w->workspace.codes;
   memset(seen, 0, sizeof(uint32_t) << SLOT_BITS);
-  for (size_t i = 0; i + 1 < RWS_CHUNK_ROWS; i++) {
-    uint64_t hash = hash_pair(before + i);
+  uint32_t last = stream_reference(w, before[0]);
+  for (size_t i = 1; i < RWS_CHUNK_ROWS; i++) {
+    uint32_t next = stream_reference(w, before[i]);
+    uint64_t hash = hash_pair(last, next);
     seen[hash >> (64 - SLOT_BITS)] = (uint32_t) hash;
+    last = next;
   }
 
   size_t found = 0;
-  for (size_t i = 0; i + 1 < n; i++) {
-    uint64_t hash = hash_pair(strings + i);
+  last = stream_reference(w, strings[0]);
+  for (size_t i = 1; i < n; i++) {
+    uint32_t next = stream_reference(w, strings[i]);
+    uint64_t hash = hash_pair(last, next);
     found += seen[hash >> (64 - SLOT_BITS)] == (uint32_t) hash;
+    last = next;
   }
   return found >= n / 16;
 }

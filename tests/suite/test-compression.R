@@ -2580,6 +2580,16 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   later <- c(labels, rep(NA_character_, 65536), others, others)
   expect_lt(size(c(later, others, others)), 1.1 * size(later))
 
+  # A region near the limit of what counts as repeating is tried or not
+  # whatever the addresses of its strings are.
+  near <- vapply(letters[1:8], FUN.VALUE = 0, function(letter) {
+    first <- sub("id", letter, labels)
+    second <- sub("id", paste0(letter, "-no"), others)
+    second[1:10224] <- first[1:10224]
+    rows(c(first, second))
+  })
+  expect_identical(length(unique(near)), 1L)
+
   # And so is one that repeats only part of the first, wherever that is.
   half <- sub("id", "or", sample(labels))
   half[1:32768] <- labels[1:32768]
