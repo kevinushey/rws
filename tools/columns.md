@@ -2,9 +2,7 @@
 
 Compact mode tries linear prediction, mixed radix and derived columns by
 default, along with [alignment and numeric prediction](prediction.md).
-Balanced mode already tries derived columns. Group lookup
-(`RWS_GROUP_LOOKUP`) is an independent prediction method and stays on
-in compact mode.
+Balanced mode already tries derived columns.
 
 Set a switch to `0` to disable that method. This example adds linear
 prediction and mixed radix to balanced mode.

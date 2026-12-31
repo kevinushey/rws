@@ -237,8 +237,8 @@ After three, it passes over the next block, then 2, 4, 8 and 16 blocks
 between the blocks it tries, until a prediction wins. A block that nothing
 is compressed for, as one that the sample of balanced mode turns down,
 leaves the count as it is. The count is of the four methods together, for
-each vector. Ordered doubles, decimal prediction and repeated groups are
-tried as before. The diagnostics count the blocks that lost as
+each vector. Ordered doubles and decimal prediction are tried as
+before. The diagnostics count the blocks that lost as
 `predict_lost` and those passed over as `predict_waited`.
 
 With this and the same count for linear prediction and mixed radix, compact
@@ -253,33 +253,6 @@ or a difference to try: on the taxi table the four methods then took 17.8%
 of a compact save for 1.4% of the file, and passing over blocks took 11.8%
 off the save for 0.04% more bytes. The flights took 6.5% less time for the
 same bytes.
-
-## Repeated groups in compact mode
-
-A column joined by aircraft registration can contain the same model for
-every flight of a plane. With thousands of planes, fewer than a quarter
-of the sampled rows may repeat a registration. Compact mode tries one
-extra lookup on numeric blocks and ordinary string dictionary indices.
-This works in the original row order, with the same lookup method and
-feature bit 22.
-
-For a block of at least 4,096 values, sample 1,024 evenly spaced rows.
-Consider earlier keys of the same length. All sampled repeats of a key
-must agree on the target bits. Count a repeat only when its key differs
-from the immediately preceding row, since runs already compress well.
-Try the key with the most such repeats, at least 16. The full trial
-corrects every miss, including hash collisions and exceptions outside
-the sample. A dictionary joins the history one block at a time, so the
-writer checks key positions again for each block.
-
-Require at least 4 KiB saved against the best other whole block, including
-headers, before comparing with subdivisions. The trial reuses the writer's
-packing buffer. The first winning prediction anywhere in the file can
-activate up to 20 MiB of keys on read, and the 64 MiB of long columns,
-even for earlier columns. Set
-`RWS_GROUP_LOOKUP=0` to skip the extra trial or `RWS_PREDICT=0` to
-exclude all four prediction methods. To test the extra trial in balanced
-mode set both `RWS_GROUP_LOOKUP=1` and `RWS_PREDICT=1`.
 
 ## Decimal prediction
 

@@ -2797,7 +2797,6 @@ static void predict_column(qr_work* work)
   rws_prediction* p = &work->w->prediction;
   memset(p, 0, sizeof(*p));
   p->key_rows = work->matrix.key_rows ? work->rows : 0;
-  p->group_rows = work->matrix.group_rows ? work->rows : 0;
   p->column_rows = work->matrix.column_rows ? work->rows : 0;
   p->derived_rows = work->matrix.derived_rows ? work->rows : 0;
 }

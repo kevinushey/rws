@@ -415,18 +415,20 @@ test_that("contexts are not chosen for indices whose blocks take next to nothing
 
 test_that("indices are measured piece by piece, as they are written", {
   scope_envvars(compression_switches)
-  # Labels that follow a key of 32 values, which 18 long vectors and the
-  # column before the labels push to the oldest of the keys a lookup
-  # takes. The first block of indices finds the key there, and the
-  # second does not: the first piece of the labels pushes it out. Coded,
-  # the labels take some hundred bytes, and in blocks 41 KB.
+  # First uses give the labels the same indices as the integer key.
+  # Eight vectors and the column before the labels push that key to
+  # the last slot for linear prediction. The first piece of the labels
+  # uses it and pushes it out, leaving the second piece to be packed.
   set.seed(1)
   n <- 131072L
-  key <- sample.int(32L, n, TRUE) - 1L
-  others <- lapply(1:19, function(i) sample.int(1000L, n, TRUE))
-  table <- data.frame(other = others[[19]], labels = sprintf("lab%02d", key), stringsAsFactors = FALSE)
-  x <- c(list(key), others[1:18], list(table))
+  key <- c(0:31, sample.int(32L, n - 32L, TRUE) - 1L)
+  others <- lapply(1:9, function(i) sample.int(1000L, n, TRUE))
+  table <- data.frame(other = others[[9]], labels = sprintf("lab%02d", key), stringsAsFactors = FALSE)
+  x <- c(list(key), others[1:8], list(table))
   bytes <- with_and_without_contexts(x)
+  blocks <- written_blocks(bytes$without)
+  at <- blocks$payload[blocks$filter == "column"]
+  expect_identical(bytes$without[at + 1L], as.raw(10))
   expect_true(has_contexts(bytes$with))
   expect_lt(length(bytes$with), length(bytes$without) - 40000)
   expect_identical(rws_unserialize(bytes$with), x)

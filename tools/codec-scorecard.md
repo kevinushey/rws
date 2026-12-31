@@ -41,8 +41,8 @@ also make the cost per MiB especially sensitive to timing noise.
 A switch can include other trials that need it. Disabling payload reuse
 also disables transposes. Disabling matrix row dictionaries includes
 one-column dictionaries, their shared dictionaries and wide matrices.
-Disabling prediction includes group lookup. Disabling float32 includes
-its strides and decimals. Disabling derived columns includes missing terms, logarithms,
+Disabling float32 includes its strides and decimals. Disabling
+derived columns includes missing terms, logarithms,
 scattered changes and context differences. Disabling contexts includes steps, differences
 and column reordering. Disabling records includes adjacent columns.
 Disabling QR replay includes model matrix lookups.

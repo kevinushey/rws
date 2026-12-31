@@ -166,8 +166,6 @@ test_that("contexts keep their sample budget but have to beat the run block", {
   # over the run block, so the faster literal wins.
   Sys.unsetenv("RWS_RLE")
   expect_gt(allowance(), 0)
-  # Savings from runs alone do not justify a second context trial.
-  expect_identical(compact_trials(frame)[["single_key_trials"]], 0)
   bytes <- rws_serialize(frame, "compact")
   expect_true(has_feature(bytes, "rle"))
   expect_lt(length(coded), length(bytes))

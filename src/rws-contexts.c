@@ -293,11 +293,9 @@ static void* kept_array(void* data, size_t* room, size_t size, size_t* released)
   return NULL;
 }
 
-/* 'transformed' and 'kept_firsts' are only for the trial of a column's
-   steps or differences, and few columns get that far; 'kept_out' is also
-   where try_key_alone() sets coded bytes aside. A column whose trial tried
-   no steps is written from none of them, and gives them back rather than
-   hold them beside what the columns after it take. */
+/* Only steps and differences need these arrays. A column that tried
+   neither gives them back rather than hold them beside what the columns
+   after it take. */
 static void trim_steps(rws_contexts* h)
 {
   h->transformed = kept_array(h->transformed, &h->transformed_room, 1, &h->released);
@@ -2065,11 +2063,13 @@ static void swap_coded(rws_contexts* h)
   h->kept_out_room = out_room;
 }
 
-/* What the header and coded numbers of 'p' take, or SIZE_MAX if the
+/* Code the numbers into h->out with the contexts that estimate() chose.
+   Returns what the header and coded numbers take, or SIZE_MAX if the
    column expands too much for the reader. */
-static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
+static size_t code_chosen(rws_writer* w, size_t n, unsigned width)
 {
   rws_contexts* h = w->histories.contexts;
+  plan* p = &h->chosen;
   coding k = coding_of(p, p->model);
   for (unsigned j = 0; j < p->levels; j++)
     k.ids[j] = p->picks[j] ? key_ids(&w->histories, &h->keys[p->picks[j] - 1]) : NULL;
@@ -2097,8 +2097,7 @@ static size_t code_plan(rws_writer* w, plan* p, size_t n, unsigned width)
 }
 
 /*
- * No more than what code_plan() would return for h->chosen, without coding
- * anything.
+ * No more than what code_chosen() would return, without coding anything.
  *
  * A number is coded in its share of a total. With no context, the shares of a
  * number seen 'c' times are the weight times 1, 2 and so on up to c - 1, and
@@ -2177,58 +2176,14 @@ static double estimate(rws_writer* w, size_t n)
   return fmax(bits / 8 * ((double) n / (double) sampled), (double) h->least);
 }
 
-/* Whether a lookup has won a block that was measured, for which
-   try_key_alone() makes another trial. */
-static bool lookup_won(const rws_writer* w)
-{
-  const rws_sample_savings* savings = w->prediction.sample_savings;
-  return savings != NULL && savings->group_lookup;
-}
-
-/* 'size' is what h->chosen takes, coded into h->out. Returns that, or less
-   with another plan and its bytes in their place. */
-static size_t try_key_alone(rws_writer* w, size_t n, unsigned width, size_t size)
-{
-  rws_contexts* h = w->histories.contexts;
-  plan* p = &h->chosen;
-  /* A lookup that won a block suggests that a key alone predicts the
-     values. The sample may have picked the preceding row first, splitting
-     the same key over many contexts. Try the key on its own, with the
-     largest weight for repeats. A transform can already have bytes kept
-     for the values, and the lookup was for the values in any case. */
-  if (lookup_won(w) && p->transform == VALUES && p->levels == 2 && p->picks[0] == 0) {
-    if (w->stats)
-      w->stats->single_key_trials++;
-    plan single = *p;
-    single.picks[0] = p->picks[1];
-    single.levels = 1;
-    single.model = 2;
-    swap_coded(h);
-    size_t one = code_plan(w, &single, n, width);
-    if (one < size) {
-      *p = single;
-      return one;
-    }
-    swap_coded(h);
-  }
-  return size;
-}
-
-/* Code the numbers into h->out with the contexts that estimate() chose.
-   Returns what the header and the coded numbers take, or SIZE_MAX. */
-static size_t code_chosen(rws_writer* w, size_t n, unsigned width)
-{
-  return try_key_alone(w, n, width, code_plan(w, &w->histories.contexts->chosen, n, width));
-}
-
 /* Whether numbers that the sample says take 'coded' bytes can come under
    'budget'. */
 static bool may_fit(rws_writer* w, double coded, size_t budget)
 {
   /* With thousands of groups the sample pays for learning each one
      over far fewer rows than the column does. Screen against the blocks
-     before group lookup (#494), sparse blocks (#503, #501) and runs
-     (#505). The final comparison has to beat the actual blocks. */
+     before sparse blocks (#503, #501) and runs (#505). The final
+     comparison has to beat the actual blocks. */
   const rws_sample_savings* savings = w->prediction.sample_savings;
   if (savings) {
     budget += savings->bytes;
@@ -2266,8 +2221,6 @@ static index_measure measure_index(const rws_writer* w, const uint32_t* index, s
   index_measure m = { index, n, 0, 0, { 0 } };
   if (w->histories.transform)
     m.state.column_rows = n;
-  if (w->policy.try_group_lookup)
-    m.state.group_rows = n;
   m.state.sample_savings = w->prediction.sample_savings;
   return m;
 }
@@ -2283,12 +2236,9 @@ static void measure_piece(rws_writer* w, index_measure* m)
 /* What the indices of a dictionary take as write_dictionary() writes them
    when they are not coded, or more than 'limit': a block for each piece,
    with the writer's policy and the predictors it gives them. From the
-   second piece on, the column has pushed the oldest key out of each
-   history that remembers it, and is no key itself until its last piece.
-   A long column can also leave an earlier prediction key its first
-   RWS_KEY_ROWS rows alone, which is not measured: the blocks past those
-   can come out larger than this says. Goes on from where the call before
-   it stopped. */
+   second piece on, the indices have pushed the oldest column out of
+   the history and are no key themselves until the last piece. Goes on
+   from where the call before it stopped. */
 static size_t index_cost(rws_writer* w, index_measure* m, size_t limit)
 {
   if (m->offset == 0)
@@ -2296,25 +2246,16 @@ static size_t index_cost(rws_writer* w, index_measure* m, size_t limit)
   if (m->offset == m->n || m->size > limit)
     return m->size;
 
-  size_t* oldest[2] = {
-    w->histories.predict ? &rws_oldest_key(&w->histories.lookup)->rows : NULL,
-    m->state.column_rows ? rws_oldest_column_rows(w->histories.columns) : NULL
-  };
-  size_t rows[2] = { 0, 0 };
-  for (int j = 0; j < 2; j++) {
-    if (oldest[j] != NULL) {
-      rows[j] = *oldest[j];
-      *oldest[j] = 0;
-    }
-  }
+  size_t* oldest = m->state.column_rows ? rws_oldest_column_rows(w->histories.columns) : NULL;
+  size_t rows = oldest ? *oldest : 0;
+  if (oldest)
+    *oldest = 0;
 
   while (m->offset < m->n && m->size <= limit)
     measure_piece(w, m);
 
-  for (int j = 0; j < 2; j++) {
-    if (oldest[j] != NULL)
-      *oldest[j] = rows[j];
-  }
+  if (oldest)
+    *oldest = rows;
   return m->size;
 }
 
@@ -2490,7 +2431,7 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
      was coded is weighed against all of it. */
   double estimated = -1;
   size_t coded = SIZE_MAX;
-  bool made = false, looked_up = false;
+  bool made = false;
   if (!*literal) {
     if (!measuring)
       rws_start_measure(w, &m, data, n * width, width);
@@ -2498,7 +2439,6 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
       estimated = estimate(w, n);
       if (!rws_measure_to(w, &m, literal_for(dictionary + likely(estimated), n))) {
         made = true;
-        looked_up = lookup_won(w);
         coded = code_chosen(w, n, width);
         p->margin = margin_over(w, m.size, n);
         size_t size = coded == SIZE_MAX ? coded : coded + dictionary + p->margin;
@@ -2525,8 +2465,6 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
     return SIZE_MAX;
   if (!made)
     coded = code_chosen(w, n, width);
-  else if (!looked_up)
-    coded = try_key_alone(w, n, width, coded);
   if (coded == SIZE_MAX)
     return SIZE_MAX;
   p->margin = margin;
@@ -3214,7 +3152,6 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
   literal = index_cost(w, &m, limit);
   size_t size = SIZE_MAX;
   bool made = literal > limit;
-  bool looked_up = lookup_won(w);
   if (made)
     size = code_chosen(w, n, sizeof(uint32_t));
   if (size == SIZE_MAX || !rws_context_saves(size, literal, n)) {
@@ -3224,8 +3161,6 @@ bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, cons
       size = SIZE_MAX;
     else if (!made)
       size = can_fit(w, literal - margin) ? code_chosen(w, n, sizeof(uint32_t)) : SIZE_MAX;
-    else if (!looked_up)
-      size = try_key_alone(w, n, sizeof(uint32_t), size);
   }
   release_model(h);
   w->prediction.sample_savings = NULL;

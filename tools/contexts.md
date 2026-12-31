@@ -305,7 +305,7 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    context, on the contexts it chose.
 5. It estimates the column's coded bytes from the sample's, and if that
    could beat the column's blocks, codes the whole column. For this
-   estimate it adds back what group lookup, numeric runs, dominant values and
+   estimate it adds back what numeric runs, dominant values and
    [scattered changes](columns.md#scattered-changes) saved on the blocks.
    The sample pays for learning thousands of groups over fewer rows than
    the column does. The final comparison uses the actual cost of each
@@ -324,21 +324,6 @@ quarter of its rows, or than 524,288; see [More labels](#more-labels).
    never over, and from 20,000 rows on at most 1% under. It also stands in
    for the sample's estimate where that is less, as it is for a column of
    thousands of values, of which a sample misses many.
-6. When group lookup won a block and the sample chose the preceding
-   row followed by a key, the writer also codes the whole column with
-   that key alone, at weight four. It keeps the smaller header and
-   coded numbers. This trial is for the original values and dictionary
-   indices, since the lookup says nothing about steps or differences.
-
-For example, a home block in `commutes` always belongs to the same
-tract. At 7eea5f1 the sample picked the preceding tract first and
-`h_geocode` second for `h_tract`. The reader had to learn 115,886
-contexts, many for the same block with different preceding tracts.
-Using just the block takes 20,989 contexts and 25,461 coded bytes
-instead of 88,291. On an Apple M4 Pro the time to decode those
-indices fell from 21 ms to 4 ms. The existing reader can load either
-file. Files already written with both levels keep both until saved
-again.
 
 The coded layout is kept only if, with its distinct values, it is
 smaller than the blocks by a sixteenth of them and by a byte for every
@@ -1033,8 +1018,7 @@ the M4.
   of so many labels takes coded: `h_geocode` of the commutes table
   sampled at 280,514 bytes and coded at 603,721. A build that sampled
   every row found `h_tract` from `h_geocode`, at 25,461 bytes instead of
-  136,584, and took the table to 916,502 bytes. The extra trial after
-  group lookup now finds that key without increasing the sample.
+  136,584, and took the table to 916,502 bytes.
   The sample still misses a sequence that repeats further apart than
   its runs of 2,048 rows:
   without chunks, 8,192 labels in the same order 16 times over are
