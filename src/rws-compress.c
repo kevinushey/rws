@@ -1692,11 +1692,63 @@ static bool sample_runs(const uint8_t* data, size_t count, unsigned width)
   return varying >= 6 || changes == varying;
 }
 
+/* How many elements from the start of 'data' have the same bits. Compares
+   32 bytes at a time, as the runs that a sample finds are mostly long. */
+static inline size_t run_length(const uint8_t* data, size_t count, unsigned width)
+{
+  uint64_t value;
+  if (width == 8) {
+    memcpy(&value, data, 8);
+  } else {
+    uint32_t half;
+    memcpy(&half, data, 4);
+    value = (uint64_t) half << 32 | half;
+  }
+
+  size_t length = 1;
+  uint64_t words[4];
+  size_t step = sizeof(words) / width;
+  while (count - length >= step) {
+    memcpy(words, data + length * width, sizeof(words));
+    if ((words[0] ^ value) | (words[1] ^ value) | (words[2] ^ value) | (words[3] ^ value))
+      break;
+    length += step;
+  }
+  while (length < count && same_element(data, data + length * width, width))
+    length++;
+  return length;
+}
+
+/* Split a block into the values and the lengths of its runs, and return
+   their number, or zero if there are more than one for every three
+   elements. Call with a literal width, for loops of its own each. */
+static inline size_t split_runs(
+  const uint8_t* data,
+  size_t count,
+  unsigned width,
+  uint8_t* values,
+  uint8_t* lengths
+) {
+  size_t runs = 0;
+  for (size_t i = 0; i < count; runs++) {
+    if (runs == count / 3)
+      return 0;
+    const uint8_t* value = data + i * width;
+    uint32_t length = (uint32_t) run_length(value, count - i, width);
+    memcpy(lengths + runs * 4, &length, 4);
+    memcpy(values + runs * width, value, width);
+    i += length;
+  }
+  return runs;
+}
+
+/* 'budget' is what the block takes without runs, header included. */
 static size_t encode_runs(
   rws_writer* w,
   const uint8_t* data,
   size_t n,
   unsigned width,
+  size_t budget,
   uint8_t* dest,
   uint8_t* scratch
 ) {
@@ -1706,23 +1758,13 @@ static size_t encode_runs(
   uint8_t* values = (uint8_t*) w->workspace.wholes;
   uint8_t* lengths = values + RWS_BLOCK_SIZE / 2;
   size_t count = n / width;
-  size_t runs = 0;
-  for (size_t i = 0; i < count;) {
-    if (runs == count / 3)
-      return 0;
-    const uint8_t* value = data + i * width;
-    size_t start = i++;
-    while (i < count && same_element(value, data + i * width, width))
-      i++;
-    uint32_t length = (uint32_t) (i - start);
-    memcpy(lengths + runs * 4, &length, 4);
-    memcpy(values + runs * width, value, width);
-    runs++;
-  }
-  if (runs == 1)
+  size_t runs = width == 8 ? split_runs(data, count, 8, values, lengths) : split_runs(data, count, 4, values, lengths);
+  if (runs <= 1)
     return 0;
 
   size_t used = encode_numeric(w, lengths, runs * 4, 4, false, dest, scratch);
+  if (used >= budget)
+    return 0;
   return used + encode_numeric(w, values, runs * width, width, width == 8, dest + used, scratch);
 }
 
@@ -2251,7 +2293,7 @@ static void try_sparse_filters(block_search* search, bool runs)
      enough to pay for compressing two more streams. */
   if (runs && search->best.filter != RWS_FILTER_COLUMNS4 && search->best.filter != RWS_FILTER_COLUMNS8) {
     trial_buffers buffers = spare_buffers(search);
-    size_t size = encode_runs(w, data, n, width, buffers.block, buffers.frame);
+    size_t size = encode_runs(w, data, n, width, best_size(search), buffers.block, buffers.frame);
     unsigned filter = width == 4 ? RWS_FILTER_RLE4 : RWS_FILTER_RLE8;
     consider_filter(search, buffers.block, size, filter, NULL);
   }

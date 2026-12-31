@@ -385,8 +385,9 @@ on average, the writer tries packing and compressing the run lengths
 and the values separately. A measurement repeated 5 to 20 times, for
 example, needs just four bits for its length after subtracting five.
 Runs start over at each block boundary. Both streams and their headers
-have to beat the other encodings, including unshuffled Zstandard.
-Set `RWS_RLE=0` to skip the trial.
+have to beat the other encodings, including unshuffled Zstandard, so the
+values are not tried once the lengths alone take as much. Set `RWS_RLE=0`
+to skip the trial.
 
 ### Columns
 

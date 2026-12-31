@@ -69,6 +69,23 @@ test_that("runs compare bits and restart at each block", {
   expect_identical(writeBin(rws_unserialize(bytes), raw()), writeBin(x, raw()))
 })
 
+test_that("runs end where their elements do", {
+  scope_envvars(compression_switches, RWS_CONTEXTS = 0)
+  set.seed(830)
+  # The writer compares 32 bytes at a time. Split in the wrong place, a run
+  # would still come back, but as more runs than there are.
+  lengths <- c(sample(rep(1:40, 25L)), 1L, 2L, 7L, 8L, 9L, 1L)
+  for (values in list(sample.int(1000000L, length(lengths)), rnorm(length(lengths)))) {
+    x <- rep(values, lengths)
+    blocks <- written_blocks(bytes <- rws_serialize(x, "compact"))
+    expect_identical(blocks$filter[2L], "rle")
+    inner <- written_blocks(c(file_header(bytes), bytes[blocks$payload[2L]:length(bytes)]))
+    expect_identical(as.double(inner$size[1L]), 4 * length(lengths))
+    expect_identical(as.double(inner$size[2L]), length(values) * if (is.integer(x)) 4 else 8)
+    expect_identical(rws_unserialize(bytes), x)
+  }
+})
+
 test_that("a third as many runs as integers fits the block buffers", {
   scope_compression_test(on = "RWS_RLE")
   set.seed(505)
