@@ -2335,7 +2335,8 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
  * the first p they do. Those rows can be wrong where a BLAS rounds some
  * rows in neither way, or where a first row of the model matrix is a
  * decimal of more places than snap() found below them. The sample can then
- * miss them all.
+ * miss them all. With 'misses' NULL, accept only an exact replay on the
+ * first try, leaving the search and the kept elements alone on failure.
  */
 static size_t pinned_scalars(
   qr_work* work,
@@ -2345,7 +2346,6 @@ static size_t pinned_scalars(
   double* t,
   size_t* misses
 ) {
-  *misses = SIZE_MAX;
   if (work->n_kept[fused] < k)
     return SIZE_MAX;
 
@@ -2392,6 +2392,8 @@ static size_t pinned_scalars(
   size_t n = work->n_sample;
   size_t wrong = 0;
   if (missed > 0) {
+    if (misses == NULL)
+      return SIZE_MAX;
     wrong = differing(work->z, work->sampled + k * n, n, work->sampled, n, 0, k, t, reciprocal, loops,
                       SIZE_MAX);
     if (!chosen && wrong > 0) {
@@ -2404,7 +2406,8 @@ static size_t pinned_scalars(
     }
   }
 
-  *misses = missed;
+  if (misses != NULL)
+    *misses = missed;
   double element = kept_element(diagonal, reciprocal);
   if (work->n_kept[fused] == k) {
     work->kept[fused][k] = element;
@@ -2564,9 +2567,15 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
 static void plan_product(qr_work* work, const qr_plan* plan, size_t k)
 {
   if (work->cross != NULL) {
-    for (; work->n_products <= k; work->n_products++)
+    if (work->w->stats != NULL)
+      work->w->stats->values[RWS_STAT_qr_products]++;
+    for (; work->n_products <= k; work->n_products++) {
+      /* Catch up on any indicators that needed no product. */
+      if (work->n_products < k)
+        rws_writer_poll(work->w);
       product_multiples(work->qr, work->rows, work->columns, plan->aux, work->n_products, work->cross,
                         plan->product + work->n_products * work->columns);
+    }
   }
   product_column(work->qr, plan, k, work->product);
 }
@@ -2595,6 +2604,71 @@ static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const dou
 static const uint8_t* factor_codes(const qr_work* work, unsigned j)
 {
   return work->w->model_codes + work->model->codes + j * rws_factor_size(work->rows);
+}
+
+/*
+ * Guess an indicator without forming Q R. Step l leaves R[l,k] on row l,
+ * where its reflection is near 1 in a tall matrix. Taking the row before
+ * the step to be zero gives R[l,k] for the scalar. So below the first p
+ * rows, minus the sum of the reflections times R[l,k], diagonal included,
+ * often tells zeros from ones. Only an exact replay can confirm the guess.
+ */
+static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
+{
+  size_t n = work->n_sample;
+  if (work->model == NULL || plan->scaled || work->n_kept[plan->fused] < k || work->below < 2 * n)
+    return false;
+
+  /* Leave a gap between zeros and ones. The signs here are reversed. */
+  double* x = work->z;
+  memset(x, 0, n * sizeof(double));
+  add_columns(x, work->sampled, n, n, k + 1, work->qr + k * work->rows);
+  size_t one = n, zeros = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (fabs(x[i] + 1) < 0.25)
+      one = i;
+    else if (fabs(x[i]) < 0.25)
+      zeros++;
+    else
+      return false;
+  }
+  if (one == n || !zeros)
+    return false;
+
+  /* One factor, one level for the ones, and no level left unseen. */
+  unsigned count = work->model->count, found = count;
+  for (unsigned j = 0; j < count; j++) {
+    const uint8_t* codes = factor_codes(work, j) + work->columns;
+    uint8_t level = codes[work->sample[one]];
+    bool seen[RWS_QR_LEVELS] = { false };
+    size_t left = work->model->levels[j], i = 0;
+    for (; i < n; i++) {
+      uint8_t code = codes[work->sample[i]];
+      if ((code == level) != (x[i] < -0.5))
+        break;
+      left -= !seen[code];
+      seen[code] = true;
+    }
+    if (i < n || left > 0)
+      continue;
+    if (found != count)
+      return false;
+    found = j;
+  }
+  if (found == count)
+    return false;
+
+  const uint8_t* codes = factor_codes(work, found);
+  double* values = plan->values + k * RWS_QR_LEVELS;
+  memset(values, 0, work->model->levels[found] * sizeof(double));
+  values[codes[work->columns + work->sample[one]]] = 1;
+  look_up(work->product, codes, work->rows, values);
+  if (pinned_scalars(work, plan, k, plan->fused, t, NULL) != 0)
+    return false;
+
+  plan->source[k] = (uint8_t) found;
+  work->last_factor = found;
+  return true;
 }
 
 /* Whether each code of factor 'j' has one value in 'x', the first p rows
@@ -3079,19 +3153,24 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       rws_writer_poll(work->w);
 
       replays[k] = SIZE_MAX;
-      uint8_t kind = plan->reciprocal[k] == 0 ? RWS_QR_RAW : known_column(work, plan, k, scale);
-      if (kind == RWS_QR_RAW)
+      if (plan->reciprocal[k] == 0)
         continue;
 
-      const double* x = work->product + columns;
-      for (size_t i = 0; i < work->n_sample; i++) {
-        size_t row = work->sample[i];
-        work->z[i] = scale != NULL ? x[row] * scale[row] : x[row];
-      }
-
       double* t = plan->scalars + k * columns;
-      size_t misses;
-      size_t missed = column_scalars(work, plan, k, plan->fused, t, &misses);
+      size_t missed = 0, misses = 0;
+      uint8_t kind = RWS_QR_LOOKED_UP;
+      if (!chosen || !try_indicator(work, plan, k, t)) {
+        kind = known_column(work, plan, k, scale);
+        if (kind == RWS_QR_RAW)
+          continue;
+
+        const double* x = work->product + columns;
+        for (size_t i = 0; i < work->n_sample; i++) {
+          size_t row = work->sample[i];
+          work->z[i] = scale != NULL ? x[row] * scale[row] : x[row];
+        }
+        missed = column_scalars(work, plan, k, plan->fused, t, &misses);
+      }
       size_t other_misses = misses;
       bool fails = too_many(work, missed, misses), other_fails = fails;
       if (!chosen && k > 0) {

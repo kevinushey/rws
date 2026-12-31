@@ -83,6 +83,34 @@ test_that("the columns that stand for a factor are looked up in the model frame"
   }
 })
 
+test_that("an indicator that replays exactly needs no full column of Q R", {
+  skip_if_not(own_blas() && replays_qr())
+  scope_envvars(compression_switches)
+  fit <- with_data(lookup_data(80000L), lm(y ~ visits + price + carrier, d))
+  check <- function(lookups, products) {
+    counts <- .Call(rws:::r_rws_diagnostics, fit)
+    expect_identical(counts[["qr_lookups"]], lookups)
+    expect_identical(counts[["qr_products"]], products)
+    expect_fit_restored(rws_unserialize(rws_serialize(fit, "balanced")), fit)
+  }
+
+  # The intercept twice (once to check for weights), visits and price.
+  check(6, 4)
+
+  # Change one row outside the sample between the reference level and
+  # another. The replay must reject just that indicator.
+  carrier <- fit$model$carrier
+  levels <- fit$xlevels$carrier
+  fit$model$carrier[10L] <- if (carrier[10L] == levels[1L]) levels[2L] else levels[1L]
+  check(5, 5)
+  fit$model$carrier <- carrier
+
+  # A level seen only in the first rows is missing from the sample.
+  # The full product still finds all the lookups.
+  fit$model$carrier[1L] <- "rare"
+  check(6, 9)
+})
+
 # lookup_data() with ordered factors of 'levels' levels each, named g and the
 # number of levels, whatever contrasts the session has for them.
 ordered_data <- function(levels, n = 6000L) {

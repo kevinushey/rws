@@ -339,6 +339,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(sorted_rows) \
   X(numbered_rows) \
   X(qr_steps) \
+  X(qr_products) \
   X(qr_lookups) \
   X(fit_effects) \
   X(fit_residuals) \
