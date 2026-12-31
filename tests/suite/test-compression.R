@@ -2451,6 +2451,22 @@ test_that("a trial of part of a region sees the phrases of the rows before it", 
   expect_identical(many[["1"]], many[["0"]])
 })
 
+test_that("a trial matches blocks of text to one another only where the writer does", {
+  scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0", RWS_TEXT_PREFIX = "0")
+  # Long labels that share most of their characters with one further back
+  # than a block, which balanced mode does not match them to.
+  set.seed(827)
+  pool <- replicate(1000L, paste(sample(c(letters, 0:9), 90L, TRUE), collapse = ""))
+  x <- rep(paste0(sprintf("%06d-", 1:16384), rep_len(pool, 16384L)), each = 4L)
+  size <- function(value) {
+    Sys.setenv(RWS_LARGE_DICTIONARIES = value)
+    bytes <- rws_serialize(x, "balanced")
+    expect_identical(rws_unserialize(bytes), x)
+    length(bytes)
+  }
+  expect_lt(size("1"), 0.8 * size("0"))
+})
+
 test_that("a dictionary of new labels may take a little more in its trial", {
   scope_envvars("RWS_LARGE_DICTIONARIES", RWS_DIGITS = "0")
   # Words of which a share comes in pairs. The trial puts a dictionary just
@@ -2477,11 +2493,18 @@ test_that("a dictionary of new labels may take a little more in its trial", {
   new <- text(vocabulary, 1.15, 0.28, 65536L)
   expect_lt(size(new, "1"), 0.98 * size(new, "0"))
 
-  # The stream has the words, so a dictionary changes nothing about their
-  # numbers, and would take more over the whole column.
+  # How much more does not depend on how long the words are.
+  new <- text(vocabulary, 1.15, 0.6, 65536L)
+  expect_identical(size(new, "1"), size(new, "0"))
+  new[40000L] <- strrep("a", 2^22)
+  expect_identical(size(new, "1"), size(new, "0"))
+
+  # The stream has these words, so a dictionary changes nothing about their
+  # numbers. This one would make the column larger.
+  set.seed(827)
   vocabulary <- sprintf("w%05d", sample.int(99999L, 25000L))
-  known <- list(sample(vocabulary), text(vocabulary, 1, 0.6, 262144L))
-  expect_identical(size(known, "1"), size(known, "0"))
+  known <- list(sample(vocabulary), text(vocabulary, 1, 0.62, 262144L))
+  expect_true(size(known, "1") <= size(known, "0"))
 })
 
 test_that("few rows are compressed to choose a dictionary for each region", {

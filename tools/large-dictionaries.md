@@ -24,8 +24,9 @@ quarter of the region's rows, from the middle of the region on, or of 4,096
 rows if that is more. It makes them with that dictionary and with ordinary
 references, and compresses each. In compact mode the references are
 compressed against those of the region's rows before them, as the writer
-matches text. The dictionary is kept if it is smaller, or up to a
-thirty-second larger where most labels are new to the stream.
+matches text. The dictionary is kept if it comes out smaller. Where most
+labels are new to the stream, it may take more, by up to a twenty-fourth of
+what its indices do.
 
 This trial is a closer estimate, and still not the size that is written. It
 compresses a block of text in one or two ways where the writer keeps the

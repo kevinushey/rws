@@ -697,8 +697,8 @@ regional dictionaries.
 Compact mode can also try a larger dictionary for each region of the
 column. It compresses a quarter of the first region's rows, or 4,096 if
 that is more, with and without that dictionary. The dictionary has to
-come out smaller, or at most a thirty-second larger where most labels are
-new to the file. The next eligible region that repeats some of the first
+come out smaller, or not much larger where most labels are new to the
+file. The next eligible region that repeats some of the first
 gets a second trial, which decides whether the rest of the column goes on
 with dictionaries. That trial compresses the references without a
 dictionary against those of the first region, to model what one region

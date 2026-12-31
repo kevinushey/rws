@@ -1449,7 +1449,8 @@ static void keep_references(
  * than it is for the words of a text.
  *
  * Where most labels are new to the stream, the dictionary may take a little
- * more than the references do. It writes its labels first, so the strings
+ * more than the references do, as a share of its indices: the strings can be
+ * of any length, and are the same either way. It writes them first, so those
  * that a column uses most get the lowest numbers, and references to them are
  * shorter from then on: that made the later blocks of a text up to 2%
  * smaller. References also take more in the first rows of the region, where
@@ -1535,9 +1536,10 @@ static bool chunk_saves(
   /* Balanced mode matches no text at this level, so there the first trial
      has only the rows themselves. */
   rws_prefix window = { room + held, 0, 0 };
-  if (w->policy.text_zstd || before != NULL)
+  bool matched = w->policy.text_zstd || before != NULL;
+  if (matched)
     keep_references(w, before, references, indices, start, known, &window);
-  text_trial plain = { w, w->workspace.work, 0, known, &window };
+  text_trial plain = { w, w->workspace.work, 0, known, matched ? &window : NULL };
   plain.fast = window.size >= RWS_PREFIX_MIN_SIZE;
   for (size_t i = start; i < end; i++)
     trial_string(&plain, strings[i], references[indices[i]]);
@@ -1601,7 +1603,7 @@ static bool chunk_saves(
   size_t size = kept.size + index;
   size_t limit = plain.size;
   if (fresh > count / 2)
-    limit += limit / 32;
+    limit += index / 24;
   return size < limit;
 }
 
