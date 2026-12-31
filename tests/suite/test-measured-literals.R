@@ -283,13 +283,15 @@ test_that("a masked column is written as the blocks that measuring it made", {
   expect_identical(written$literal, 8 * n)
   expect_gt(written$most, 0)
 
-  # Those of over 1 MiB of values are made again, and take no memory.
-  missing <- rep(missing, 3)
-  x <- replicate(2, replace(rnorm(3 * n), missing, NA), simplify = FALSE)
-  written <- replayed_rows(x, "compact")
-  expect_true(has_feature(written$bytes, "missing_masks"))
-  expect_identical(written$size, 0)
-  expect_identical(written$most, 0)
+  # Those of over 1 MiB of present values are made again, and take no memory.
+  for (present in 131072 + 0:1) {
+    gaps <- sample.int(3 * n, 3 * n - present)
+    x <- replicate(2, replace(rnorm(3 * n), gaps, NA), simplify = FALSE)
+    written <- replayed_rows(x, "compact")
+    expect_true(has_feature(written$bytes, "missing_masks"))
+    expect_identical(written$size, if (present == 131072) 2^20 else 0)
+    expect_identical(written$most > 0, present == 131072)
+  }
 })
 
 test_that("a wide matrix is written as the blocks that measuring its rows made", {

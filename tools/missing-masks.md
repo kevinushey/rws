@@ -59,25 +59,25 @@ also spoil the byte planes of the values around them.
 
 ## Measurements
 
-[Issue #275](https://github.com/kevinushey/rws/issues/275) on R 4.6.1,
-macOS arm64, compact mode with the switch off and on. Times in ms are
-medians of five file writes and reads on a warm filesystem. Each case
-has ten columns of 100,000 rows unless specified. The shared mask is
+The examples of [issue #275](https://github.com/kevinushey/rws/issues/275)
+on R 4.6.1, macOS arm64, compact mode with the switch off and on. Times in
+ms are the fastest of 25 file writes and reads on a warm filesystem. Each
+case has ten columns of 100,000 rows unless specified. The shared mask is
 20% missing by default.
 
 | Columns | Bytes off | Bytes on | Save off / on | Load off / on |
 | --- | ---: | ---: | ---: | ---: |
-| Doubles | 5,839,362 | 5,708,376 | 65.90 / 92.13 | 12.38 / 4.82 |
-| Two double columns | 1,216,734 | 1,201,184 | 8.39 / 11.76 | 1.62 / 1.28 |
-| Integers, 20 values | 464,084 | 456,946 | 66.26 / 89.61 | 5.53 / 3.62 |
-| Logicals | 193,769 | 109,394 | 17.87 / 42.66 | 0.34 / 3.03 |
-| Doubles, 50% missing | 3,653,196 | 3,565,500 | 119.09 / 142.88 | 14.70 / 5.77 |
-| Doubles, 0.1% missing | 7,062,595 | 7,062,595 | 42.04 / 45.07 | 2.14 / 2.29 |
-| First 20,000 rows missing | 5,651,441 | 5,651,441 | 55.32 / 58.08 | 2.03 / 2.08 |
-| Independent masks | 6,391,908 | 6,391,908 | 66.49 / 67.87 | 5.64 / 5.64 |
-| One bit changed per mask | 5,839,497 | 5,839,497 | 65.61 / 67.69 | 12.41 / 12.40 |
-| All missing | 116 | 116 | 2.75 / 2.79 | 0.13 / 0.12 |
-| No missing values | 7,061,539 | 7,061,539 | 42.01 / 43.25 | 2.16 / 2.14 |
+| Doubles | 6,379,910 | 5,708,396 | 26.66 / 34.78 | 6.82 / 3.31 |
+| Two double columns | 1,276,120 | 1,201,523 | 5.47 / 6.66 | 1.42 / 1.07 |
+| Integers, 20 values | 604,328 | 456,935 | 14.69 / 20.09 | 1.03 / 1.36 |
+| Logicals | 193,739 | 109,401 | 14.95 / 23.85 | 0.45 / 0.81 |
+| Doubles, 50% missing | 4,223,889 | 3,599,645 | 64.27 / 71.50 | 6.66 / 2.56 |
+| Doubles, 0.1% missing | 7,062,848 | 7,062,848 | 13.53 / 13.97 | 2.90 / 2.85 |
+| First 20,000 rows missing | 5,651,793 | 5,651,793 | 26.83 / 27.15 | 2.65 / 2.61 |
+| Independent masks | 6,396,318 | 6,396,318 | 25.17 / 25.32 | 6.70 / 6.65 |
+| One bit changed per mask | 6,380,212 | 6,380,212 | 25.81 / 26.02 | 6.67 / 6.66 |
+| All missing | 136 | 136 | 1.37 / 1.34 | 0.19 / 0.18 |
+| No missing values | 7,061,959 | 7,061,959 | 13.68 / 13.97 | 2.89 / 2.92 |
 
 On `nycflights13::flights`, `arr_delay` and `air_time` share a pattern
 with one missing run per 225 rows. Trying these columns took save time
@@ -98,7 +98,9 @@ slot metadata. The writer reuses one additional 256 KiB block. Median
 peak resident memory across three fresh processes, including R, data,
 one save and one load, went from 114.4 to 114.7 MiB for shared doubles,
 125.9 to 126.1 MiB for independent masks and 118.5 to 118.9 MiB for the
-one-bit changes.
+one-bit changes. The blocks kept of the values present take at most
+2 MiB more. With them, one save of the shared doubles went from 88.2 to
+89.6 MiB.
 
 To repeat the size comparison in a fresh session, run
 
