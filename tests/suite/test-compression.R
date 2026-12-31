@@ -2404,6 +2404,7 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   # per index. After 32 bytes of framing the saving must be at least
   # another 32 for a third region to get a dictionary.
   two <- c(first, region())
+  expect_identical(compact_trials(two)[["dict_trial_rows"]], 16384)
   expect_identical(dictionaries(c(two, rep(NA_character_, 64))), 2L)
   expect_identical(dictionaries(c(two, rep(NA_character_, 65))), 3L)
 

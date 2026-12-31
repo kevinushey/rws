@@ -31,7 +31,8 @@ what its indices do.
 This trial is a closer estimate, and still not the size that is written. It
 compresses a block of text in one or two ways where the writer keeps the
 smallest of several, counts a string that fills a block at its length, and
-allows 32 bytes for the framing of a dictionary.
+allows 32 bytes for the framing of a dictionary. Nor does it see that a string
+of 2 MiB leaves later references with nothing before it to match.
 
 A later region gets a second trial, of all its rows, with its references
 compressed against those of an earlier region. A region written as ordinary
