@@ -489,12 +489,12 @@ place of every element. `RWS_FIT=0`, `RWS_GLM=0` and `RWS_QR_LOOKUPS=0`
 together keep the fit in its own order.
 
 These encodings keep a bounded history of earlier columns on both sides:
-up to 20 MiB of keys for linear prediction and mixed radix, 24 MiB for
-derived columns, extended to 48 MiB for matrix selections, products and
-predictions. A derived key counts no more than 24 MiB but keeps up to 64
-MiB of itself for what follows from it. A file that uses more than a
-derived key’s first 24 MiB sets bit 31. Derived columns can also use
-another 24 MiB of columns written through row maps.
+up to 20 MiB of keys for linear prediction and mixed radix, 256 MiB for
+derived columns, extended to 512 MiB for matrix selections, products and
+predictions. A derived key counts and keeps no more than 256 MiB. A file
+that uses more than a derived key’s first 24 MiB sets bit 31, and a
+reader keeps only that much of each key in any other file. Derived
+columns can also use another 24 MiB of columns written through row maps.
 
 Row maps keep up to 32 whole numeric columns within 256 MiB and up to
 128 character vectors with 16,777,216 elements in all. The row numbers
@@ -643,10 +643,10 @@ whose transpose has the same bytes
 **Matrix selections** store an integer or double matrix whose rows, or
 whose columns, are taken from an earlier matrix as a bitmap or index of
 them. A training set is such a selection of the data it was split from.
-The earlier matrix has to be at most 64 MiB and still in the extended
-key history, which holds the last 32 integer or double vectors of at
-least 1,024 elements within 48 MiB. On two of the benchmark’s workspaces
-they took 31% and 35% off the file
+The earlier matrix has to be at most 256 MiB and still in the extended
+key history, which holds the last 64 integer or double vectors of at
+least 1,024 elements within 512 MiB. On two of the benchmark’s
+workspaces they took 31% and 35% off the file
 ([matrix-selections.md](https://github.com/kevinushey/rws/blob/main/tools/matrix-selections.md)).
 
 **Matrix products** store a double matrix that is an earlier matrix
