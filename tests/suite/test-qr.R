@@ -779,10 +779,10 @@ test_that("a few rows that a replay gets wrong are not worth a long search", {
   skip_if_not(replays_qr())
   scope_envvars(compression_switches)
   # Least squares leaves a few rows of some columns wrong, which cost 10
-  # bytes each as corrections. Moving the scalars mends them, in 20 times
-  # the steps that are taken here.
+  # bytes each as corrections. Moving the scalars mends them, in 12 times
+  # the steps that are taken here on arm64 and 30 times on x86-64.
   n <- 2200L
-  set.seed(1)
+  set.seed(7)
   x <- cbind(1, matrix(sample.int(100L, 11L * n, TRUE), n))
   m <- fixture_householder(x * fixture_sqrt((fixture_keys(n) %% 7L + 1) / 4))
   bytes <- rws_serialize(m, "balanced")
@@ -806,14 +806,15 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
   scaled <- glm(as.formula("late ~ group", globalenv()), binomial, d)
   fits <- list(
     known = lm(y ~ group, d)$qr$qr,
-    # with a scale for each row few columns replay, and the others take
-    # more than the dictionary after a few of them
+    # with a scale for each row a few columns do not replay, and with what
+    # they take a replay comes to a little more than the dictionary
     found = scaled$qr$qr,
     # a few more, for the vectors that only a replay would give
     fit = scaled
   )
-  # of the 64 steps for each element and column
-  most <- c(known = 0, found = 0.1, fit = 0.1)
+  # of the 64 steps for each element and column, which are what a matrix
+  # that no dictionary holds in less may take
+  most <- c(known = 0, found = 0.1, fit = 0.2)
   for (name in names(fits)) {
     m <- fits[[name]]
     for (mode in c("balanced", "compact")) {
@@ -821,7 +822,7 @@ test_that("scalars are searched for only as far as a replay can beat a dictionar
       expect_true(has_feature(bytes$with, "matrix_rows"))
       expect_identical(bytes$with, bytes$without)
 
-      # the dictionary is what ends the search
+      # what a replay can save on the dictionary is what bounds the search
       steps <- qr_steps(m, mode)
       expect_lte(steps, most[[name]] * 64 * n * 100^2)
       scope_envvars(RWS_MATRIX_ROWS = 0)

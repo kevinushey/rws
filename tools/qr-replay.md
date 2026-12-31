@@ -377,18 +377,21 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   factoring it took. Past the limit a column keeps the scalars that
   least squares gave it. The trials between the doubles of a pinned run
   take from the same budget.
-- The moves of a column are also given no more than 6,000 steps for each
-  byte that they can save, each time that its scalars are looked for:
-  once, or for both ways of rounding until one is decided on
+- The moves of a column are also given no more than 12,000 steps for
+  each byte that they can save, each time that its scalars are looked
+  for: once, or for both ways of rounding until one is decided on
   ([issue #819](https://github.com/kevinushey/rws/issues/819)). What
   they can save is the corrections of the rows that are wrong or, where
   those are too many for the column to be replayed, what its ordinary
-  blocks take. The moves are judged on up to 1,000 rows that are wrong
-  and as many others. A column that would still not be replayed gets a
-  second and a third go, on the rows that the last one left. A go can
-  leave more of the sample wrong than it found, so the best scalars of
-  all are kept. Before, it was one go on 5,000 rows of each kind,
-  whatever there was to save.
+  blocks take. The moves of a matrix that a dictionary holds get no more
+  for each byte that the least a replay can take is under that
+  dictionary. That least has the scalars of the columns to come too, so
+  a trial that cannot win ends sooner. The moves are judged on up to
+  1,000 rows that are wrong and as many others. A column that would
+  still not be replayed gets a second and a third go, on the rows that
+  the last one left. A go can leave more of the sample wrong than it
+  found, so the best scalars of all are kept. Before, it was one go on
+  5,000 rows of each kind, whatever there was to save.
 - Ordinary fits reach the limit too
   ([issue #622](https://github.com/kevinushey/rws/issues/622)): at
   20,000 rows, weighted `lm()` fits and `glm()` fits from about 60
@@ -396,10 +399,10 @@ rather than return it. Hashing the 22 MB matrix of a fit took under
   a weighted fit of 60 columns takes half of the limit, and one of 100
   still reaches it. A weighted fit of 250 columns that `lm()` computed in
   0.7 s took 9.4 s to save, against 0.11 s without the trial, and still
-  does. So the trial looks for an interrupt wherever
-  the search is charged for steps, and once a column, and an interrupt
-  ends the save there. Under an R whose flags rws cannot find, the trial
-  runs to its end.
+  does. So the trial looks for an interrupt wherever the search is
+  charged for steps, and once a column, and an interrupt ends the save
+  there. Under an R whose flags rws cannot find, the trial runs to its
+  end.
 - A fit to a factor of many levels no longer reaches it
   ([issue #676](https://github.com/kevinushey/rws/issues/676)), as a
   dictionary of its rows ends the search. A fit with many columns and
@@ -703,6 +706,44 @@ less in all. Of the 29 workspaces only `diamonds` changed. It went from
 9,164,949 to 9,078,689 bytes in balanced mode and from 6,650,697 to
 6,564,398 in compact, and its save from 219 to 212 ms and from 548 to
 535.
+
+[Issue #819](https://github.com/kevinushey/rws/issues/819) had the
+heavy rows sampled and the search bounded by what it can save. What the
+replay saves in balanced mode, and what it adds to a save and a load, on
+a Ryzen 9 5950X (Windows, R 4.5.1), as the median of 12 paired runs in
+cycles, the two builds in turns:
+
+| Workspace | Saved KiB | Save ms | Load ms |
+| --- | ---: | ---: | ---: |
+| `census_income` | 5,142 → 9,609 | 832 → 146 | 4 → 3 |
+| `flight_models` | 6,116 → 6,116 | 274 → 274 | 35 → 32 |
+| `flights` | 11,818 → 11,818 | 49 → 60 | 25 → 24 |
+| `baseball` | 2,522 → 2,522 | 25 → 27 | 0 → -1 |
+| `electricity` | 843 → 843 | 13 → 14 | 1 → 1 |
+
+That is 48.7 ms for each MiB saved before and 19.2 after. These were
+measured with half of the 12,000 steps for each byte, which gives
+`census_income` a third more steps and changes nothing else in them. The
+`glm()` fit of `census_income` has a level that 5 rows have. None of them
+was sampled, so on x86-64 the 26 columns after that level's were lost,
+and the search spent all that it was given on them.
+
+What it costs: a `glm()` fit of 8,000 rows to a factor of 100 levels,
+which a dictionary holds in a little less, saves in 0.15 s instead of
+0.02 (issue #676). Most of its columns now replay, so the trial ends
+later. Of 36 random weighted `lm()` and `glm()` fits to such factors, of
+15 to 130 levels, some got larger, and in all they got smaller:
+
+| Machine | Mode | kB | Save s | Over 1% larger | Most |
+| --- | --- | ---: | ---: | ---: | ---: |
+| arm64 | balanced | 5,650 → 4,711 | 9.9 → 5.1 | 10 | 29% |
+| | compact | 5,107 → 3,901 | 10.4 → 5.4 | 12 | 35% |
+| x86-64 | balanced | 5,823 → 5,727 | 57.4 → 10.0 | 7 | 37% |
+| | compact | 5,223 → 4,789 | 58.1 → 10.4 | 9 | 56% |
+
+The x86-64 build ran under Rosetta there. With 6,000 steps for each byte
+the fits took 6,411 and 6,016 kB on it, and with 24,000 they took 5,244
+and 4,399 kB in 11.5 and 12.0 s.
 
 To compare sizes in one build, write a fit with `RWS_QR=0` and again
 without it:

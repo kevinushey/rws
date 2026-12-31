@@ -1392,12 +1392,15 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
 #define SETTLE_ROWS 1000
 #define SETTLE_GOES 3
 
-/* And for each byte that the moves of a column can save it, as many steps
-   as this, each time that its scalars are looked for: the corrections of the rows that are wrong or, where those are
-   too many for it to be replayed, what it takes as it is. At half of this,
-   fits of 60 columns took up to 12% more. Without it, most steps went to
-   a few rows of columns that were replayed anyway. */
-#define SETTLE_RATE 6000
+/* And for each byte that moving scalars can save, as many steps as this.
+   For a column, each time that its scalars are looked for, those are the
+   corrections of the rows that are wrong or, where too many are for it to
+   be replayed, what it takes as it is. For a matrix with a rival, they are
+   what the least that a replay can take is under it. At half of this, 36
+   fits to factors of 15 to 130 levels took 12% more on x86-64, one of them
+   half as much again. Without it, most steps went to a few rows of columns
+   that were replayed anyway. */
+#define SETTLE_RATE 12000
 
 /* What moving scalars may cost a matrix, in steps on an element for each
    element of it and each of its columns, which is what factoring it took.
@@ -3018,24 +3021,33 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
      scalars. A way that this machine does not replay is never tried, as
      a reader would compute other bits from it than this writer's.
 
-     With a rival, the trial ends once the least that the columns so far
-     can take is too much. Neither starting over nor the second pass may
-     bring a column under what is counted for it. So one that no way of
-     rounding replays counts as it is, and any other for its replay with
-     every row right, less the column of the model matrix if that has yet
-     to be divided by the scales that the votes choose. Unless it is
-     'settled' that it is replayed, it can still be written as it is,
-     seldom in less. That is measured only where it can keep the trial
-     going, against the replay in 'replays', and has been for the columns
-     before 'measured'. */
+     With a rival, the trial ends once the least that the columns can take
+     is too much. Neither starting over nor the second pass may bring a
+     column under what is counted for it. So one that no way of rounding
+     replays counts as it is, and any other for its replay with every row
+     right, less the column of the model matrix if that has yet to be
+     divided by the scales that the votes choose. Unless it is 'settled'
+     that it is replayed, it can still be written as it is, seldom in
+     less. That is measured only where it can keep the trial going, against
+     the replay in 'replays', and has been for the columns before
+     'measured'. The columns to come count for their scalars, in 'rest', or
+     as they are if that is less, which has been measured from
+     'unmeasured' on. */
   const double* scale = plan->scaled ? scales : NULL;
   bool chosen = !exact[!plan->fused], settled = false;
   size_t replayed = 0, size = 0, least = 0, measured = 0;
-  size_t replays[RWS_QR_MAX_COLUMNS];
+  size_t replays[RWS_QR_MAX_COLUMNS], rests[RWS_QR_MAX_COLUMNS];
+  size_t unmeasured = columns;
+  for (size_t k = 0; k < columns; k++)
+    rests[k] = k * sizeof(double);
+
   for (bool again = true; again;) {
     again = false;
     replayed = measured = 0;
     size = least = fixed_size(columns);
+    size_t rest = 0;
+    for (size_t k = 0; k < columns; k++)
+      rest += rests[k];
     memset(plan->kinds, RWS_QR_RAW, columns);
     if (plan->scaled)
       memset(work->votes, 0, below * sizeof(int16_t));
@@ -3045,15 +3057,23 @@ static size_t plan_qr(qr_plan* plan, qr_work* work, const bool exact[2], size_t 
       if (rival != SIZE_MAX && k > 0) {
         bool raw = replays[k - 1] == SIZE_MAX;
         least += raw ? least_column(work->w, work->lower + (k - 1) * rows, below, SIZE_MAX) : replays[k - 1];
+        rest -= rests[k - 1];
         if (settled)
           replays[k - 1] = SIZE_MAX;
       }
-      for (; least > rival && measured < k; measured++) {
+      for (; least + rest > rival && unmeasured > k; unmeasured--) {
+        size_t scalars = rests[unmeasured - 1];
+        rests[unmeasured - 1] = least_column(work->w, work->lower + (unmeasured - 1) * rows, below, scalars);
+        rest -= scalars - rests[unmeasured - 1];
+      }
+      for (; least + rest > rival && measured < k; measured++) {
         if (replays[measured] != SIZE_MAX)
           least -= replays[measured] - least_column(work->w, work->lower + measured * rows, below, replays[measured]);
       }
-      if ((k >= LEADING_COLUMNS && replayed == 0) || least > rival)
+      if ((k >= LEADING_COLUMNS && replayed == 0) || least + rest > rival)
         return SIZE_MAX;
+      if (rival != SIZE_MAX)
+        work->steps_left = fmin(work->steps_left, SETTLE_RATE * (double) (rival - least - rest));
 
       rws_writer_poll(work->w);
 
