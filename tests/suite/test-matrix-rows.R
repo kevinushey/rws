@@ -526,19 +526,6 @@ test_that("balanced mode numbers no column whose index would take more than the 
   expect_identical(rws_unserialize(bytes), z)
 })
 
-test_that("balanced mode tries no column dictionary next to a replay under a bit a value", {
-  scope_envvars(compression_switches)
-  set.seed(822)
-  n <- 20000L
-  d <- data.frame(a = round(rnorm(n), 2), b = round(rnorm(n), 2), y = rnorm(n))
-  fit <- lm(y ~ a + b, d)
-  m <- fit$qr$qr
-  terms <- model.matrix(fit)
-  replayed <- list(terms, fit$qr)
-  expect_true(has_feature(rws_serialize(replayed), "qr"))
-  expect_identical(numbered_rows(replayed), numbered_rows(list(terms)))
-})
-
 test_that("balanced diagnostics count only the chosen matrix layout", {
   scope_envvars(compression_switches)
   set.seed(376)

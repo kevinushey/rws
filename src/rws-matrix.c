@@ -792,16 +792,13 @@ bool rws_plan_matrix(
   if (!valid_shape(rows, columns, width))
     return false;
 
-  /* Balanced mode looks for a saving that pays for its time. The index of
-     a column with this many different values does not come under a bit a
-     row, and a dictionary of rows that hardly repeat saves only where the
-     order that it puts them in helps their columns. */
+  /* Balanced mode looks for a saving that pays for its time. A dictionary
+     of rows that hardly repeat saves only where the order that it puts
+     them in helps their columns. */
   bool sample = w->policy.try_matrix_rows == RWS_SAMPLE;
   size_t measured = *cost;
   unsigned bits = 0;
   if (columns == 1) {
-    if (sample && rival <= rows / 8)
-      return false;
     if (!promising_column(data, rows, width, measured, &bits))
       return false;
   } else {
