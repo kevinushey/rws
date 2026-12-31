@@ -1962,6 +1962,38 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
   return runs;
 }
 
+/* A little padding can give Zstandard whole bytes to match. Try only
+   if compressing already beats straight packing on this block. 'plan' is
+   the plan the search started with, and not that of its outliers. */
+static void try_alignment(block_search* search, const rws_packing* plan)
+{
+  rws_writer* w = search->writer;
+  const uint8_t* data = search->data;
+  size_t n = search->n;
+  if (!w->policy.try_aligned || !plan || n < RWS_FILTER_MIN_SIZE ||
+      plan->bits < 5 || plan->bits >= 16 || plan->bits == 8 ||
+      search->best.size >= rws_packed_size(n / 8, plan->bits))
+    return;
+
+  /* rws_pack() takes the integers of the plan from wholes, which the
+     trials that run before this one in compact mode have written over.
+     Planning again gives the same plan and puts them back. */
+  rws_packing aligned = *plan;
+  if (w->policy.mode == RWS_COMPACT && !rws_pack_plan(data, n, 8, &aligned, w->workspace.wholes))
+    return;
+
+  aligned.bits = aligned.bits < 8 ? 8 : 16;
+  if (search->stats != NULL)
+    search->stats->aligned_trials++;
+  trial_buffers buffers = spare_buffers(search);
+  size_t size = compress_aligned(w, data, n, &aligned, buffers.block, buffers.frame, search->best.size);
+  rws_encoding candidate = { buffers.frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
+  if (size && block_size(n, &candidate, &aligned) < best_size(search)) {
+    choose_block(search, candidate, &aligned);
+    search->plan = plan;
+  }
+}
+
 static void try_alternative_packing(block_search* search)
 {
   rws_writer* w = search->writer;
@@ -1970,20 +2002,6 @@ static void try_alternative_packing(block_search* search)
   size_t n = search->n;
   const rws_packing* plan = search->plan;
   block_trial* trial = search->trial;
-
-  /* A little padding can give Zstandard whole bytes to match. Try only
-     if compressing already beats straight packing on this block. */
-  if (w->policy.try_aligned && plan && n >= RWS_FILTER_MIN_SIZE &&
-      plan->bits >= 5 && plan->bits < 16 && plan->bits != 8 &&
-      search->best.size < rws_packed_size(n / 8, plan->bits)) {
-    rws_packing aligned = *plan;
-    aligned.bits = aligned.bits < 8 ? 8 : 16;
-    trial_buffers buffers = spare_buffers(search);
-    size_t size = compress_aligned(w, data, n, &aligned, buffers.block, buffers.frame, search->best.size);
-    rws_encoding candidate = { buffers.frame, size, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
-    if (size && block_size(n, &candidate, &aligned) < best_size(search))
-      choose_block(search, candidate, &aligned);
-  }
 
   /* The original plan's integers are still in wholes. Outlier planning
      and the block filters reuse that space. */
@@ -2180,12 +2198,6 @@ static void try_prediction_filters(block_search* search)
   if (width != 8 || search->plan != NULL)
     return;
 
-  if (w->policy.try_ordered) {
-    trial_buffers buffers = spare_buffers(search);
-    size_t size = rws_encode_ordered(w, data, n, best_size(search), buffers.block, buffers.frame);
-    consider_filter(search, buffers.block, size, RWS_FILTER_PREDICT8, search->trial);
-  }
-
   if (w->policy.try_float32) {
     trial_buffers buffers = spare_buffers(search);
     /* Differences won most blocks of real grids. The keys themselves won
@@ -2216,6 +2228,14 @@ static void try_prediction_filters(block_search* search)
     size_t after = best_size(search);
     if (savings && after < before && buffers.block[0] == RWS_FLOAT32_LATTICE)
       search->without_lattice = plain && after - size + plain < before ? after - size + plain : before;
+  }
+
+  /* Float32 has the same steps in half the bytes, and differences of the
+     doubles took nothing more off real floats (tools/prediction.md). */
+  if (w->policy.try_ordered && search->best.filter != RWS_FILTER_FLOAT32) {
+    uint8_t* dest = spare_block(&w->workspace, &search->best);
+    size_t size = rws_encode_ordered(w, stats, data, n, best_size(search), dest);
+    consider_filter(search, dest, size, RWS_FILTER_PREDICT8, search->trial);
   }
 }
 
@@ -2735,8 +2755,12 @@ static size_t process_block(
     .plan = plan
   };
   bool runs = try_ordinary_block(&search, eligible, text);
-  if (width == 8)
+  size_t first = best_size(&search);
+  if (width == 8) {
+    if (w->policy.mode != RWS_COMPACT)
+      try_alignment(&search, plan);
     try_alternative_packing(&search);
+  }
 
   bool numeric = rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE;
   if (numeric) {
@@ -2744,6 +2768,15 @@ static size_t process_block(
     try_prediction_filters(&search);
     try_palette(&search);
   }
+
+  /* The trials above take most of the blocks that alignment would make
+     smaller, and it seldom wins one back that they shrank by much. So
+     compact mode, which tries it without a sample, passes over a block
+     that they have made an eighth smaller: see tools/prediction.md. The
+     trials of sparse blocks and runs come after it, since exact runs of
+     short codes often take less aligned than as lengths and values. */
+  if (w->policy.mode == RWS_COMPACT && width == 8 && best_size(&search) > first - first / 8)
+    try_alignment(&search, plan);
 
   /* Screen the context sample before sparse blocks, runs and group
      lookup. The final comparison includes all of these trials. */
