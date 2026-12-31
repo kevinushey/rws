@@ -646,7 +646,7 @@ typedef struct rws_shared_copy {
 typedef struct rws_histories {
   rws_diagnostics* stats; /* writer only, or NULL */
   bool borrow;   /* writer only */
-  SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
+  SEXP lenders RWS_PLAIN; /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes copied for payloads, shorter repeats, and derived, column and context keys */
   rws_shared_copy* shared RWS_OWNED; /* the copies made since rws_share_copies() */
   unsigned n_shared;
@@ -1109,11 +1109,11 @@ typedef struct rws_string_pins {
 /* A list whose elements are being read or written, on a stack of those;
    see wrap_data() and list_in_progress(). */
 typedef struct rws_filling {
-  SEXP list;
+  SEXP list RWS_PLAIN;
   struct rws_filling* previous;
   bool ids; /* writer: its elements from here on get ids; see elements_repeated() */
   R_xlen_t written; /* writer: the elements before this one are written, if the list is written in order */
-  SEXP names; /* writer: protected column names of the table that owns the elements */
+  SEXP names RWS_PLAIN; /* writer: protected column names of the table that owns the elements */
 } rws_filling;
 
 /* The blocks of the literal being laid out as rws_payload_cost() last made
@@ -1189,13 +1189,13 @@ typedef struct rws_fit_place {
 
 /* A list that holds a fit, while its elements are written. */
 typedef struct rws_fit {
-  SEXP list;
-  SEXP parts[RWS_FIT_PARTS];    /* vectors; NULL for weights or an offset that the fit has none of */
+  SEXP list RWS_PLAIN;
+  SEXP parts[RWS_FIT_PARTS] RWS_PLAIN; /* vectors; NULL for weights or an offset that the fit has none of */
   SEXP elements[RWS_FIT_PARTS]; /* the elements that have them: the same, or wrappers of them */
   SEXP ways[RWS_FIT_PARTS];     /* the list that has the element, if that is not the fit */
   rws_fit_place places[RWS_FIT_PARTS];
-  SEXP effects;   /* the elements to write as replays, or NULL */
-  SEXP residuals;
+  SEXP effects RWS_PLAIN; /* the elements to write as replays, or NULL */
+  SEXP residuals RWS_PLAIN;
   R_xlen_t effects_at; /* where they are in the list */
   R_xlen_t residuals_at;
   size_t rows;
@@ -1244,16 +1244,16 @@ enum {
 /* A list that holds a glm() fit, while its elements are written; see
    plan_glm() in rws-write.c. */
 typedef struct rws_glm {
-  SEXP list;
+  SEXP list RWS_PLAIN;
   size_t rows;
 
   /* What its QR matrix keeps for the linear predictors and the weights
      when it is replayed: see rws_glm_multipliers() and rws_glm_weights(). */
   const double* qr;       /* the data of the matrix, or NULL */
   size_t columns;
-  struct {
+  struct rws_glm_source {
     SEXP element;         /* NULL for one that the fit lacks */
-    SEXP data;            /* the vector that has its data: the element, or the one inside a wrapper */
+    SEXP data RWS_PLAIN;  /* the vector that has its data: the element, or the one inside a wrapper */
     rws_fit_place place;
   } coefficients,         /* in the order of the model matrix */
     pivot,                /* the column of the model matrix that each column of 'qr' is */
@@ -1264,7 +1264,7 @@ typedef struct rws_glm {
   /* The vectors that the fitted values and the residuals are computed
      from, with what says that a reader has them as they are here: see
      glm_unchanged(). */
-  SEXP parts[RWS_GLM_PARTS];    /* vectors; NULL for one that nothing is computed from */
+  SEXP parts[RWS_GLM_PARTS] RWS_PLAIN; /* vectors; NULL for one that nothing is computed from */
   SEXP elements[RWS_GLM_PARTS]; /* the elements that have them: the same, or wrappers of them */
   rws_fit_place places[RWS_GLM_PARTS];
   int sending;                  /* the one whose place the list is writing now, or -1 */
@@ -1320,7 +1320,7 @@ static inline size_t rws_factor_size(size_t rows)
 }
 
 typedef struct rws_fit_source {
-  SEXP vector;
+  SEXP vector RWS_PLAIN;
   uint64_t hash;
 } rws_fit_source;
 
@@ -1446,7 +1446,7 @@ typedef struct rws_writer {
   size_t fit_hashed;
   /* Copies of the named coefficients of fits, made before the first of
      the objects is written: see rws_note_coefficients(). */
-  SEXP coefficients[RWS_PREDICTION_FITS];
+  SEXP coefficients[RWS_PREDICTION_FITS] RWS_PLAIN;
   unsigned n_coefficients;
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */
@@ -2131,7 +2131,7 @@ bool rws_plan_product(rws_writer* w, const double* data, size_t n, size_t rows, 
    to see: 'x' if it is not ALTREP, the vector inside one of R's own
    wrappers, which has the attributes that 'x' was given, and NULL
    otherwise. */
-SEXP rws_plain_data(SEXP x);
+RWS_PLAIN SEXP rws_plain_data(SEXP x);
 bool rws_own_altrep_name(const char* name, size_t size);
 bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);

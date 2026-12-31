@@ -21,9 +21,19 @@ from pathlib import Path
 
 NOTE = "rws-borrows:"
 
+# stands for the register of a value that R gives to what it calls
+UNKNOWN = "%?"
+
 # where each kind of instruction has its line: see Module.instruction()
 LINE = {"load": 4, "store": 3, "call": 4, "copy": 3, "touch": 2, "ret": 2}
 TRUSTED = "rws_trusted"
+TRUSTED_PLAIN = "rws_trusted_plain"
+ASKS_ONLY = "rws_asks_only"
+ATTRIBUTES_ASK = "rws_attributes_ask"
+KNOWN_PLAIN = "rws_known_plain"
+
+# The types of R whose objects can be ALTREP: vectors, by TYPEOF().
+VECTORS = {10, 13, 14, 15, 16, 19, 24}
 
 # The struct that lent pointers matter to, and those whose fields are the same
 # place however long the way that leads there.
@@ -53,6 +63,7 @@ class Function:
         self.key = f"{file}:{name}" if internal else name
         self.params = []  # their registers, or None for one that is no pointer
         self.result = None  # the one that a struct is returned in
+        self.line = self.last = 0  # where it starts, and ends
         self.param_names = {}
         self.param_types = {}
         self.signature = None
@@ -158,6 +169,17 @@ class DebugInfo:
                 return None
         return None
 
+    def depth(self, number):
+        """How many pointers lead to what a type points to in the end."""
+        count = 0
+        while number:
+            node = self.nodes.get(number, "")
+            if not node.startswith(("!DIDerivedType(", "!DICompositeType(tag: DW_TAG_array_type")):
+                break
+            count += "DW_TAG_pointer_type" in node
+            number = self.ref(number, "baseType")
+        return count
+
     def members(self, number):
         """Name, struct and whether it is a pointer, for each member in order."""
         listed = self.nodes.get(self.ref(number, "elements"), "")
@@ -186,6 +208,7 @@ class Module:
         self.initial = {}  # variable -> the symbols that it starts with, and the structs that it is made of
         self.types = {}
         self.structs = {}
+        self.depths = {}  # field -> how many pointers lead to what it is about
         lines = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")
         self.info = DebugInfo(lines)
         self.strings = {}
@@ -206,6 +229,8 @@ class Module:
     def name_structs(self):
         for name, number in self.info.structs.items():
             self.structs[name] = self.info.members(number)
+            for member in re.findall(r"!\d+", self.info.nodes.get(self.info.ref(number, "elements"), "")):
+                self.depths[f"{name}.{self.info.text(member, 'name')}"] = self.info.depth(self.info.ref(member, "baseType"))
         for name, (struct, kind) in self.globals.items():
             # a variable whose struct has no name lends it its own
             if struct.startswith("struct.anon") and kind in self.info.nodes:
@@ -280,6 +305,7 @@ class Module:
             path = self.info.text(self.info.ref(self.scope, "file"), "filename")
             file = os.path.basename(path.replace("\\\\", "/").replace("\\", "/")) if path else file
         function = Function(name, file, " internal " in line[: found.start()])
+        function.line = self.info.number(self.scope, "line") if self.scope else 0
         returns = re.split(r"\s+", line[: found.start()].strip())[-1]
         kinds = [p.split(" ", 1)[0] for p in parameters if p != "..."]
         function.signature = (returns, tuple(kinds))
@@ -293,6 +319,11 @@ class Module:
         for block in function.order:
             items = function.blocks[block]
             for at, item in enumerate(items):
+                if item[0] == "choice" and item[3] and any(b not in function.blocks for b in item[3]):
+                    items[at] = (*item[:3], tuple(b if b in function.blocks else "entry" for b in item[3]), item[4])
+                    if item[1] in function.defs:
+                        function.defs[item[1]] = items[at]
+            for at, item in enumerate(items):
                 if item[0] == "call" and item[2] == "@" + TRUSTED:
                     # the statement after it, up to its first call or assignment
                     last = item[4]
@@ -304,6 +335,8 @@ class Module:
                     function.trusted.append((item[4], last, item[6]))
                 if item[0] == "store" and item[4]:
                     function.stores[item[2]].append(item[1])
+                if item[0] == "ret":
+                    function.last = max(function.last, item[2])
 
     def line(self, text):
         """The line in the function itself: for code that was inlined, that of the call."""
@@ -349,31 +382,55 @@ class Module:
         elif op == "store":
             found = re.match(r"store (?:volatile |atomic )*(\S+|[\[{<].*?[\]}>]) (.+), ptr (.+?)(?:, align.*)?$", rest)
             kind, value, pointer = found.groups()
-            item = ("store", self.operand(function, value), self.operand(function, pointer), line, kind == "ptr")
+            constant = {"true": True, "1": True, "false": False, "0": False}.get(value) if kind in ("i1", "i8") else None
+            item = ("store", self.operand(function, value), self.operand(function, pointer), line, kind == "ptr", constant)
         elif op == "getelementptr":
             item = self.address(result, rest)
-        elif op == "phi" and rest.startswith("phi ptr"):
+        elif op == "phi" and rest.startswith(("phi ptr", "phi i1")):
             edges = re.findall(r"\[ (.+?), %(" + NAME + r") \]", rest)
-            values = tuple(self.operand(function, v) for v, _ in edges)
-            item = ("choice", result, values, tuple(b.strip('"') for _, b in edges))
+            values = tuple({"true": True, "false": False}.get(v, self.operand(function, v)) for v, _ in edges)
+            item = ("choice", result, values, tuple(b.strip('"') for _, b in edges), rest.startswith("phi i1"))
+        elif op in ("zext", "trunc", "freeze") or op == "xor" and rest.endswith(", true"):
+            found = re.match(r"\w+ (?:nuw |nsw |nneg )*i\d+ (" + LOCAL + ")", rest)
+            item = ("same", result, found.group(1), op == "xor") if found else None
+        elif op == "icmp":
+            found = re.match(r"icmp (eq|ne) (ptr|i\d+) (" + LOCAL + r"), (null|false|-?\d+)$", rest)
+            if found:
+                equal, number = found.group(1) == "eq", found.group(4)
+                if found.group(2) == "ptr":
+                    item = ("null", result, found.group(3), equal)
+                elif found.group(2) == "i1" or number != "0":
+                    item = ("equals", result, found.group(3), equal, int(number)) if number.lstrip("-").isdigit() else ("same", result, found.group(3), equal)
+                else:
+                    item = ("equals", result, found.group(3), equal, 0)
         elif op == "select" and " ptr " in rest:
             values = re.findall(r", ptr ([^,]+)", rest)
-            item = ("choice", result, tuple(self.operand(function, v) for v in values), None)
+            item = ("choice", result, tuple(self.operand(function, v) for v in values), None, False)
         elif op in ("call", "tail", "musttail", "notail", "invoke"):
             item = self.call(function, block, result, rest, line)
         elif op == "ret":
-            found = re.match(r"ret ptr (" + LOCAL + ")", rest)
-            item = ("ret", found.group(1) if found else None, line)
+            found = re.match(r"ret (?:\w+ )*?(ptr|i\d+) (" + LOCAL + ")", rest)
+            pointer = found and found.group(1) == "ptr"
+            item = ("ret", found.group(2) if pointer else None, line, found.group(2) if found and not pointer else None)
         elif op == "unreachable":
             item = ("unreachable",)
         elif op == "br" or op == "switch" or re.match(r"i\d+ -?\d+, label %", rest):
-            targets = re.findall(r"label %(" + NAME + ")", rest)
-            function.successors.setdefault(block, []).extend(t.strip('"') for t in targets)
+            targets = [t.strip('"') for t in re.findall(r"label %(" + NAME + ")", rest)]
+            function.successors.setdefault(block, []).extend(targets)
+            found = re.match(r"br i1 (" + LOCAL + ")", rest)
+            if found:
+                item = ("branch", found.group(1), *targets)
+            found = re.match(r"switch i\d+ (" + LOCAL + ")", rest)
+            if found:
+                item = ("switch", found.group(1), {})
+            found = re.match(r"i\d+ (-?\d+), label %", rest)
+            if found:
+                items[-1][2].setdefault(targets[0], set()).add(int(found.group(1)))
         elif op == "atomicrmw" or op == "cmpxchg":
             raise ValueError(f"{function.key}: cannot read '{text}'")
         if item:
             items.append(item)
-            if result:
+            if result and item[0] not in ("same", "null", "equals") and not (item[0] == "choice" and item[4]):
                 function.defs[result] = item
 
     def operand(self, function, text, result=None):
@@ -425,7 +482,7 @@ class Module:
             operands = [self.operand(function, t.split(" ")[-1]) if t.startswith("ptr") else None for t in texts]
             if name.startswith("llvm.ptr.annotation"):
                 self.pending_field_note(function, operands)
-                return ("choice", result, (operands[0],), None)
+                return ("choice", result, (operands[0],), None, False)
             if name.startswith(("llvm.memcpy", "llvm.memmove")):
                 return ("copy", operands[0], operands[1], line)
             if name.startswith("llvm.memset"):
@@ -445,7 +502,8 @@ class Module:
         if target.startswith("@"):
             target = "@" + bare(target)
         self.taken.update(a[1:] for a in arguments if a and a.startswith("@"))
-        reason = self.strings.get(arguments[0], "") if target == "@" + TRUSTED and arguments and arguments[0] else None
+        told = {"@" + TRUSTED: 0, "@" + TRUSTED_PLAIN: 1, "@" + ASKS_ONLY: 2, "@" + ATTRIBUTES_ASK: 2}.get(target)
+        reason = self.strings.get(arguments[told], "") if told is not None and arguments[told] else None
         return ("call", result, target, tuple(arguments), line, (returns, kinds), reason)
 
     # -- notes
@@ -487,9 +545,10 @@ def compile_module(job):
 
 class Library:
     def __init__(self, modules, effects):
-        self.effects, self.hands = effects
+        self.effects, self.hands, self.asks, self.plain = effects
         self.functions = {}
         self.structs = {}
+        self.depths = {}
         self.notes = defaultdict(set)
         self.fields = defaultdict(set)
         taken = set()
@@ -498,6 +557,7 @@ class Library:
                 self.functions.setdefault(key, function)
             for struct, members in module.structs.items():
                 self.structs.setdefault(struct, members)
+            self.depths.update(module.depths)
             for field, notes in module.fields.items():
                 self.fields[field] |= notes
             for name, notes in module.notes.items():
@@ -511,6 +571,7 @@ class Library:
                     self.into[field].add(field.rsplit(".", 1)[0] + "." + note[5:])
         self.inside = {field for field, notes in self.fields.items() if "inside" in notes}
         self.address = {field for field, notes in self.fields.items() if "address" in notes}
+        self.never = {field for field, notes in self.fields.items() if "plain" in notes}
         self.by_signature = defaultdict(set)
         self.by_name = defaultdict(list)
         for key, function in self.functions.items():
@@ -694,28 +755,29 @@ class Library:
                 if target[0] == "library":
                     count = len(self.functions[target[1]].params)
                     always, given = turns.get(index, (False, ()))
-                    given = [item[3][g] if g is not None else None for g in given] + [None] * count
+                    given = [item[3][g] if g is not None else UNKNOWN for g in given] + [UNKNOWN] * count
                     called = ("call", None, "@" + self.functions[target[1]].name, tuple(given[:count]), item[4], None, None)
                     yield target[1], called, always
 
 
 def ranks(callees):
     """A number for each function that is above those of what it calls, cycles aside."""
-    rank = {}
+    done, seen = {}, set()
     for start in callees:
-        stack = [(start, iter(sorted(callees[start])))] if start not in rank else []
-        rank.setdefault(start, None)
+        stack = []
+        if start not in seen:
+            seen.add(start)
+            stack.append((start, iter(sorted(callees[start]))))
         while stack:
             key, rest = stack[-1]
-            other = next((o for o in rest if o not in rank), None)
+            other = next((o for o in rest if o not in seen), None)
             if other is None:
-                rank[key] = len(rank)
+                done[key] = len(done)
                 stack.pop()
             else:
-                rank[other] = None
+                seen.add(other)
                 stack.append((other, iter(sorted(callees[other]))))
-    order = sorted(rank, key=lambda k: rank[k])
-    return {key: i for i, key in enumerate(order)}
+    return done
 
 
 def settle(library, visit):
@@ -1244,6 +1306,8 @@ class Loans:
                 self.store(item)
             elif kind == "address":
                 self.set(item[1], self.value(item[2]))
+            elif kind == "choice" and item[4]:
+                continue
             elif kind == "choice" and item[3]:
                 self.set(item[1], self.slots.get((item[1], ()), NOTHING))
             elif kind == "choice":
@@ -1264,7 +1328,7 @@ class Loans:
             self.slots[register, ()] = self.values.get(register, NOTHING)
         for target in self.f.successors.get(block, ()):
             for item in self.f.blocks[target]:
-                if item[0] == "choice" and item[3]:
+                if item[0] == "choice" and item[3] and not item[4]:
                     came = item[2][item[3].index(block)] if block in item[3] else None
                     self.slots[item[1], ()] = self.value(came)
         return (self.slots, self.killed, self.freed_arguments, self.swapped)
@@ -1285,7 +1349,7 @@ class Loans:
                 self.values[result] = self.taken(place, line)
 
     def store(self, item):
-        _, value, pointer, line, is_pointer = item
+        _, value, pointer, line, is_pointer, _ = item
         slot = self.p.slot(pointer)
         if slot is None:
             self.use(pointer, line, "writes through")
@@ -1444,7 +1508,7 @@ class Loans:
         return NOTHING if summary.gives else NOTHING.union(*(known(*r) for r in summary.returns))
 
     def leave(self, item):
-        _, register, line = item
+        _, register, line, _ = item
         if not self.summary.noted:
             for place in self.sets.each(self.killed & ~self.sets.anywhere):
                 if place[0][0] == "local":
@@ -1477,16 +1541,146 @@ def between_blocks(function):
     return shared
 
 
-# ---- pointers into R's vectors when R code runs ----
+# ---- R code while a writer has pointers into R's vectors ----
+
+# A value is named by how it was reached: a root, and from there the fields,
+# '[]' for an element and '*' for what a pointer has. Roots are
+#   ("parameter", index), ("local", register), ("value", register of a call or
+#   an element), ("global", name) and, for a caller, ("return",).
+# A fact is the name of an object that is known to run no code of a package
+# when it is asked for its length or its elements: it is not ALTREP.
 
 
-class Lending:
-    """Whether a writer can have something lent to it at each call that runs R code."""
+# the steps of a path that are not through memory of the library
+OF_AN_OBJECT = ("data1", "data2", "attributes")
 
+# what gives the same object each time that the same one is asked
+AGAIN = {"@rws_runtime.r_R_altrep_data1": "data1", "@rws_runtime.r_R_altrep_data2": "data2"}
+
+
+class Names:
+    def __init__(self, function):
+        self.function = function
+        self.known = {}
+        self.parameter = {p: i for i, p in enumerate(function.params) if p}
+
+    def of(self, register):
+        """The name of a value, or None for a constant."""
+        if register is None:
+            return None
+        if register[0] == "@":
+            return (("global", register[1:]), ())
+        if register not in self.known:
+            self.known[register] = (("value", register), ())  # while it is being worked out
+            self.known[register] = self.find(register)
+        return self.known[register]
+
+    def find(self, register):
+        own = (("value", register), ())
+        if register in self.parameter:
+            return (("parameter", self.parameter[register]), ())
+        item = self.function.defs.get(register)
+        if item is None:
+            return own
+        if item[0] == "alloca":
+            return (("local", register), ())
+        if item[0] == "address":
+            base = self.of(item[2])
+            moved = ("[]",) if item[4] or not item[3] else ()
+            return base and further(further(base, moved), (item[3],) if item[3] else ())
+        if item[0] == "choice" and len(item[2]) == 1:
+            return self.of(item[2][0])
+        if item[0] == "call" and item[3]:
+            asked = self.function.defs.get(item[2])
+            what = asked and asked[0] == "load" and AGAIN.get(asked[2])
+            base = self.of(item[3][0]) if what else None
+            return (base[0], base[1] + (what,)) if base else own
+        if item[0] == "load":
+            place = self.of(item[2])
+            if place is None or "[]" in place[1] or len(place[1]) > 8:
+                return own
+            if place[0][0] == "local" and not place[1]:
+                given = self.function.stores[place[0][1]]
+                if len(given) == 1 and given[0]:
+                    value = self.of(given[0])
+                    if value and value[0][0] in ("parameter", "value") and not value[1]:
+                        return value
+            return (place[0], place[1] + ("*",))
+        return own
+
+    def origin(self, name):
+        """What a variable or an element was given, where that is one thing."""
+        root, path = name
+        if root[0] == "local" and path[:1] == ("*",):
+            given = self.function.stores[root[1]]
+            source = self.of(given[0]) if len(given) == 1 else None
+        elif root[0] == "value":
+            item = self.function.defs.get(root[1])
+            source = self.of(item[2]) if item and item[0] == "load" else None
+            source = source and (source[0], source[1] + ("*",))
+            path = ("*",) + path
+        else:
+            return None
+        return source and source != name and further(source, path[1:]) or None
+
+
+def further(name, path):
+    """What a path leads to from a value. An element of an element is only another one."""
+    root, start = name
+    return (root, start + (path[1:] if start[-1:] == ("[]",) == path[:1] else path))
+
+
+NO_FACTS = frozenset()
+ANSWERS = "while a writer can have pointers into R's vectors"
+
+
+class Point:
+    """What is known where something is lent, or where nothing is."""
+
+    __slots__ = ("facts", "tests", "types", "some", "twins")
+
+    def __init__(self, facts=NO_FACTS, tests=None, types=None, some=None, twins=None):
+        self.facts = facts
+        self.tests = tests or {}  # a truth value -> the facts if it is true, and if it is false
+        self.types = types or {}  # a number -> the object that TYPEOF() gave it for
+        self.some = some or {}  # a pointer -> the facts if it is not NULL
+        self.twins = twins or {}  # a variable -> what it was given, while both are as they were
+
+    def __eq__(self, other):
+        return other is not None and all(getattr(self, n) == getattr(other, n) for n in self.__slots__)
+
+    def copy(self):
+        return Point(self.facts, dict(self.tests), dict(self.types), dict(self.some), dict(self.twins))
+
+    def forget(self, gone):
+        """Drop each fact that 'gone' is true of."""
+        self.facts = frozenset(f for f in self.facts if not gone(f))
+        self.tests = {k: tuple(s and frozenset(f for f in s if not gone(f)) for s in v) for k, v in self.tests.items()}
+        self.types = {k: name for k, name in self.types.items() if not gone(name)}
+        self.some = {k: v and frozenset(f for f in v if not gone(f)) for k, v in self.some.items() if not gone(k)}
+        self.twins = {k: v for k, v in self.twins.items() if not gone(k) and not gone(v)}
+
+
+def either(a, b):
+    """What is known where one of two facts sets holds. None is of what cannot be."""
+    return b if a is None else a if b is None else a & b
+
+
+def meet(a, b):
+    if a is None or b is None:
+        return a or b
+    tests = {k: (either(v[0], b.tests[k][0]), either(v[1], b.tests[k][1])) for k, v in a.tests.items() if k in b.tests}
+    types = {k: name for k, name in a.types.items() if b.types.get(k) == name}
+    some = {k: either(v, b.some[k]) for k, v in a.some.items() if k in b.some}
+    return Point(a.facts & b.facts, tests, types, some, {k: v for k, v in a.twins.items() if b.twins.get(k) == v})
+
+
+class Callbacks:
     def __init__(self, library, places):
         self.library = library
         self.places = places
-        self.lends, self.settles = {}, set()
+        self.names = {k: Names(f) for k, f in library.functions.items()}
+        self.lends, self.settles, self.promises = {}, set(), set()
         for name, notes in library.notes.items():
             for note in notes:
                 kind, _, text = note.partition(":")
@@ -1495,14 +1689,19 @@ class Lending:
                         self.lends[key] = self.parameter(key, text)
                     elif kind == "settles":
                         self.settles.add(key)
-        # whether something is lent once a function returns, by whether anything was before
-        self.after = {key: [False, False] for key in library.functions}
+                    elif kind == "plain":
+                        self.promises.add(key)
         self.lent = {key: set() for key in library.functions}  # parameters that it leaves with something
-        self.entered = {}  # what is called with something lent, and from where
-        self.runs_code = set()
-        self.reports = set()
+        self.writes = self.written()
+        # by whether anything is lent when a function is entered:
+        self.ends = defaultdict(lambda: {False: None, True: None})  # what holds when it returns
+        self.needs = defaultdict(dict)  # what must be no ALTREP object, and what asks it
+        self.sites = defaultdict(set)  # (line, what is wrong there)
+        self.enters = defaultdict(set)  # (function, whether anything is lent, line)
+        self.leaned = defaultdict(set)  # what is trusted that was needed
         self.used = set()
-        self.calls = {key: self.outline(function) for key, function in library.functions.items()}
+        self.reports = set()
+        self.entered = {}
 
     def parameter(self, key, name):
         index = self.library.functions[key].param_names.get(name)
@@ -1510,20 +1709,34 @@ class Lending:
             raise SystemExit(f"{key}() has no parameter '{name}', which its note names")
         return index
 
-    def outline(self, function):
-        """The calls of each block that matter here: (item, what it reaches, whether it returns)."""
-        library, result = self.library, {}
-        for name in function.order:
-            items, calls = function.blocks[name], []
-            for at, item in enumerate(items):
-                if item[0] == "ret":
-                    calls.append((item, None, True))
-                elif item[0] == "call":
-                    targets = library.calls[id(item)] + [("library", *handed) for handed in library.handed[id(item)]]
-                    if any(t[0] == "library" or t[0] == "R" and t[1] == "code" for t in targets):
-                        calls.append((item, targets, at + 1 == len(items) or items[at + 1][0] != "unreachable"))
-            result[name] = calls
-        return result
+    def written(self):
+        """The fields that each function, or what it calls, can store a pointer in."""
+        library = self.library
+        own = {}
+        for key, function in library.functions.items():
+            own[key] = fields = set()
+            for block in function.order:
+                for item in function.blocks[block]:
+                    if item[0] == "store" and item[4]:
+                        path = (self.names[key].of(item[2]) or (None, ()))[1]
+                        fields |= set(path[-1:]) - {"*", "[]"}
+                    elif item[0] in ("copy", "touch"):
+                        struct = self.places[key].struct(item[1])
+                        fields |= {f"{struct}.{m}" for m, _, pointer in library.structs.get(struct, ()) if pointer}
+
+        def visit(key):
+            before = len(own[key])
+            for block in library.functions[key].order:
+                for item in library.functions[key].blocks[block]:
+                    if item[0] == "call":
+                        for target in library.calls[id(item)]:
+                            own[key] |= own[target[1]] if target[0] == "library" else set()
+                        for other, _, _ in library.handed[id(item)]:
+                            own[key] |= own[other]
+            return len(own[key]) != before
+
+        settle(library, visit)
+        return own
 
     def holder(self, key, item, index):
         """True if an argument belongs to a writer, an index if to a parameter, or None."""
@@ -1537,129 +1750,553 @@ class Lending:
             return None
         return root[1] if root and root[0] == "parameter" else True
 
-    def effect(self, key, item, target, lent):
-        """Whether something is lent after a call."""
-        other = target[1]
-        if other in self.settles:
-            return False
-        after = self.after[other][lent] or (other in self.lends and lent)
-        for index in {self.lends[other]} if other in self.lends else self.lent[other]:
-            holder = self.holder(key, item, index)
-            if holder is True:
-                after = True
-            elif holder is not None and holder not in self.lent[key]:
-                self.lent[key].add(holder)
-                self.changed = True
-        return after
-
-    def walk(self, key, lent, visit=None):
-        """Whether something can be lent on return. 'visit' sees each call, with whether it is there."""
-        function, calls = self.library.functions[key], self.calls[key]
-        states, waiting, result = {function.order[0]: lent}, [function.order[0]], False
-
-        def block(name, lent, visit):
-            nonlocal result
-            for item, targets, returns in calls[name]:
-                if targets is None:
-                    result = result or lent
-                    continue
-                called = [t for t in targets if len(t) == 2 or t[0] != "library"]
-                if visit and returns:
-                    visit(item, called, lent)
-                after = [self.effect(key, item, t, lent) for t in called if t[0] == "library"]
-                if after:
-                    lent = any(after)
-                # then what the call was handed, in turn
-                for target in targets:
-                    if target[0] == "library" and len(target) == 4:
-                        if visit and returns:
-                            visit(item, [target], lent)
-                        after = self.effect(key, target[2], target, lent)
-                        lent = after if target[3] else lent or after
-            return lent
-
-        while waiting:
-            name = waiting.pop()
-            out = block(name, states[name], None)
-            for target in function.successors.get(name, ()):
-                if target not in states or (out and not states[target]):
-                    states[target] = out
-                    waiting.append(target)
-        if visit:
-            for name, value in states.items():
-                block(name, value, visit)
-        return result
-
-    def dangerous(self, targets):
-        return [t for t in targets if t[0] == "R" and t[1] == "code" or t[0] == "library" and t[1] in self.runs_code]
+    # -- one function, entered with something lent or with nothing
 
     def run(self):
-        library = self.library
-
-        def summarize(key):
-            self.changed = False
+        def visit(key):
+            if key in self.settles:
+                first = self.ends[key, True][False] is None
+                self.ends[key, True][False] = self.ends[key, False][False] = Point()
+                return first
+            changed = False
             for lent in (False, True):
-                if key not in self.settles and not self.after[key][lent] and self.walk(key, lent):
-                    self.after[key][lent] = self.changed = True
-            return self.changed
+                before = (dict(self.ends[key, lent]), dict(self.needs[key, lent]), set(self.lent[key]))
+                self.function(key, lent)
+                changed |= before != (self.ends[key, lent], self.needs[key, lent], self.lent[key])
+            return changed
 
-        def runs(key):
-            if key in self.runs_code or not any(
-                targets and self.dangerous(targets) for calls in self.calls[key].values() for _, targets, _ in calls
-            ):
-                return False
-            self.runs_code.add(key)
-            return True
+        settle(self.library, visit)
+        self.report()
 
-        settle(library, summarize)
-        settle(library, runs)
-
-        waiting, done, sites = sorted(library.functions), {}, set()
+    def function(self, key, lent):
+        self.key, self.f, self.n, self.start = key, self.library.functions[key], self.names[key], lent
+        self.needs[key, lent], self.sites[key, lent], self.enters[key, lent] = {}, set(), set()
+        self.leaned[key, lent] = set()
+        self.ends[key, lent] = {False: None, True: None}
+        f = self.f
+        place = {name: i for i, name in enumerate(f.order)}
+        states = {f.order[0]: {lent: Point(), not lent: None}}
+        waiting = [0]
         while waiting:
-            key = waiting.pop()
-            lent = key in self.entered
-            if done.get(key) == lent or key in self.settles or key not in self.runs_code:
+            block = f.order[heapq.heappop(waiting)]
+            for target, state in self.block(block, states[block]):
+                old = states.get(target, {False: None, True: None})
+                new = {k: meet(old[k], state[k]) for k in (False, True)}
+                if target not in states or new != old:
+                    states[target] = new
+                    if place[target] not in waiting:
+                        heapq.heappush(waiting, place[target])
+
+    def block(self, block, state):
+        """Follow a block. Yields what holds on each way out of it."""
+        self.state = {k: p and p.copy() for k, p in state.items()}
+        branch = None
+        items = self.f.blocks[block]
+        for at, item in enumerate(items):
+            kind = item[0]
+            if kind == "call":
+                if at + 1 == len(items) or items[at + 1][0] != "unreachable":
+                    self.call(item)
+            elif kind in ("branch", "switch"):
+                branch = item
+            elif kind == "ret":
+                self.leave(item)
+            elif kind in ("load", "store", "copy", "touch", "same", "null", "equals", "choice", "new"):
+                for point in self.state.values():
+                    if point is not None:
+                        getattr(self, kind)(point, item)
+        for target in dict.fromkeys(self.f.successors.get(block, ())):
+            out = {k: p and p.copy() for k, p in self.state.items()}
+            if branch and branch[0] == "switch":
+                numbers = branch[2].get(target)
+                for k, point in out.items():
+                    name = point and point.types.get(("value", branch[1]))
+                    if name and numbers and target != self.f.successors[block][0] and not numbers & VECTORS:
+                        out[k] = Point(point.facts | {name}, point.tests, point.types, point.some, point.twins)
+            elif branch and branch[2] != branch[3]:
+                test = ("value", branch[1])
+                for k, point in out.items():
+                    if point is not None and test in point.tests:
+                        facts = point.tests[test][0 if target == branch[2] else 1]
+                        out[k] = facts if facts is None else Point(point.facts | facts, point.tests, point.types, point.some, point.twins)
+            for point in out.values():
+                if point is not None:
+                    self.spread(point)
+            for item in self.f.blocks[target]:
+                if item[0] == "choice" and item[3]:
+                    self.arrive(out, item, block)
+            yield target, out
+
+    @staticmethod
+    def spread(point):
+        """What is known of one of two variables that are the same is known of the other."""
+        for one, other in point.twins.items():
+            if (one in point.facts) != (other in point.facts):
+                point.facts |= {one, other}
+
+    def arrive(self, out, item, block):
+        """What a choice between values is, where it is made by the way that led there."""
+        result, name = item[1], (("value", item[1]), ())
+        value = item[2][item[3].index(block)] if block in item[3] else None
+        for point in out.values():
+            if point is None:
                 continue
-            done[key] = lent
+            point.forget(lambda f: f[0] == name[0])
+            if value is True or value is False:
+                point.tests["value", result] = (point.facts, None) if value else (None, point.facts)
+            elif item[4]:
+                found = point.tests.get(("value", value), (NO_FACTS, NO_FACTS))
+                point.tests["value", result] = tuple(s if s is None else s | point.facts for s in found)
+            else:
+                self.give(point, name, value)
 
-            def visit(item, targets, lent, key=key):
-                dangerous = self.dangerous(targets) if lent else ()
-                trust = dangerous and library.functions[key].trust(item[4])
-                if trust:
-                    self.used.add(trust)
-                    return
-                for target in dangerous:
-                    if target[0] == "R":
-                        sites.add((key, item[4], target[2]))
-                    elif target[1] not in self.entered and target[1] not in self.settles:
-                        self.entered[target[1]] = (key, item[4])
-                        waiting.append(target[1])
+    def give(self, point, name, register):
+        """'name' now has the value of a register."""
+        source = self.n.of(register)
+        if self.plain(point, source):
+            point.facts |= {name}
+        # None if it is NULL, and so cannot fail to be
+        point.some[name] = None if source is None else point.facts | (point.some.get(source) or NO_FACTS)
+        if source:
+            size = len(source[1])
+            point.facts |= {
+                (name[0], name[1] + path[size:]) for root, path in point.facts if root == source[0] and path[:size] == source[1]
+            }
 
-            self.walk(key, lent, visit)
-        for key, line, name in sites:
-            trail, at = "", key
+    def plain(self, point, name):
+        """Whether an object is known to be no ALTREP object, or is NULL."""
+        if name is None or name in point.facts:
+            return True
+        root, path = name
+        if root[0] == "global" and path in ((), ("*",)) and root[1].startswith("rws_runtime.r_R_"):
+            return True
+        origin = self.n.origin(name)
+        if any(where and self.never(where[1]) for where in (name, origin)):
+            return True
+        return origin is not None and "[]" in origin[1] and origin in point.facts
+
+    def never(self, path):
+        """Whether a path ends with what a field that is marked RWS_PLAIN has, or has in its elements."""
+        fields = [p for p in path if p != "[]"]
+        depth = 0
+        while fields and fields[-1] == "*":
+            fields.pop()
+            depth += 1
+        return bool(fields) and fields[-1] in self.library.never and depth == self.library.depths[fields[-1]]
+
+    # -- instructions
+
+    def load(self, point, item):
+        _, result, pointer, is_pointer, _ = item
+        name = (("value", result), ())
+        if is_pointer:
+            if self.n.of(result) == name:  # an element, and another one each time
+                universal = self.plain(point, name) and self.n.origin(name) is not None
+                point.forget(lambda f: f[0] == name[0])
+                if universal:
+                    point.facts |= {name}
+        else:
+            place = self.n.of(pointer)
+            for known in (point.tests, point.types):
+                known.pop(name[0], None)
+                if place and place in known:
+                    known[name[0]] = known[place]
+
+    def store(self, point, item):
+        _, value, pointer, line, is_pointer, constant = item
+        place = self.n.of(pointer)
+        if place is None:
+            return
+        root, path = place
+        fields = [p for p in path if p != "[]"]
+        if is_pointer and fields and fields[-1] in self.library.never:
+            asked = (f"kept in {fields[-1]}, which is marked RWS_PLAIN", self.f.file, line)
+            given = self.n.of(value)
+            if given:
+                given = further(given, ("[]", "*") * (self.library.depths[fields[-1]] - 1))
+            self.need(point, given, asked, line, self.f.trust(line))
+        if not is_pointer:
+            if constant is not None:
+                point.tests[place] = (point.facts, None) if constant else (None, point.facts)
+            elif ("value", value) in point.tests:
+                point.tests[place] = tuple(s if s is None else s | point.facts for s in point.tests["value", value])
+            else:
+                point.tests.pop(place, None)
+            point.types.pop(place, None)
+            if ("value", value) in point.types:
+                point.types[place] = point.types["value", value]
+            return
+        held = path + ("*",)
+        if "[]" in path:
+            if not self.plain(point, self.n.of(value)):
+                point.forget(lambda f: f == (root, held))
+            return
+        kept, source = point.copy(), self.n.of(value)
+        fields = {p for p in path[-1:] if p != "*"}
+
+        def gone(fact):
+            return fact[0] == root and fact[1][: len(held)] == held or not fields.isdisjoint(fact[1])
+
+        point.forget(gone)
+        if self.plain(kept, source):
+            point.facts |= {(root, held)}
+        if source:
+            size = len(source[1])
+            point.facts |= {(root, held + p[size:]) for r, p in kept.facts if r == source[0] and p[:size] == source[1]}
+        if root[0] == "local":
+            some = kept.some.get(source) or NO_FACTS
+            point.some[root, held] = source and point.facts | {f for f in some if not gone(f)}
+            if source and source[0] != root:
+                point.twins[root, held] = source
+
+    def copy(self, point, item):
+        _, dest, source, _ = item
+        to, origin = self.n.of(dest), self.n.of(source)
+        struct = self.places[self.key].struct(dest) or self.places[self.key].struct(source)
+        fields = {f"{struct}.{m}" for m, _, _ in self.library.structs.get(struct, ())}
+        new = set()
+        if to and origin:
+            size = len(origin[1])
+            new = {(to[0], to[1] + p[size:]) for r, p in point.facts if r == origin[0] and p[:size] == origin[1] and len(p) > size}
+        if to:
+            point.forget(lambda f: f[0] == to[0] and f[1][: len(to[1])] == to[1] or to[0][0] != "local" and not fields.isdisjoint(f[1]))
+        point.facts |= new
+
+    def touch(self, point, item):
+        to = self.n.of(item[1])
+        if to:
+            point.forget(lambda f: f[0] == to[0] and f[1][: len(to[1])] == to[1])
+
+    def new(self, point, item):
+        point.forget(lambda f: f[0] == ("local", item[1]))
+        for test in [t for t in point.tests if t[0] == ("local", item[1])]:
+            del point.tests[test]
+
+    def same(self, point, item):
+        _, result, value, negated = item
+        found = point.tests.get(("value", value))
+        point.tests.pop(("value", result), None)
+        if found:
+            point.tests["value", result] = found[::-1] if negated else found
+        if ("value", value) in point.types:
+            point.types["value", result] = point.types["value", value]
+
+    def equals(self, point, item):
+        _, result, value, equal, number = item
+        point.tests.pop(("value", result), None)
+        name = point.types.get(("value", value))
+        if name:
+            facts = frozenset([name]) if number not in VECTORS else NO_FACTS
+            point.tests["value", result] = (facts, NO_FACTS) if equal else (NO_FACTS, facts)
+        elif number == 0 and ("value", value) in point.tests:
+            found = point.tests["value", value]
+            point.tests["value", result] = found[::-1] if equal else found
+
+    def null(self, point, item):
+        _, result, value, equal = item
+        name = self.n.of(value)
+        facts, some = frozenset([name]) if name else NO_FACTS, point.some.get(name) or NO_FACTS
+        point.tests["value", result] = (facts, some) if equal else (some, facts)
+
+    def choice(self, point, item):
+        if len(item[2]) > 1 and not item[3] and all(self.plain(point, self.n.of(v)) for v in item[2]):
+            point.facts |= {(("value", item[1]), ())}
+
+    # -- calls
+
+    def call(self, item):
+        _, result, target, arguments, line, _, _ = item
+        library = self.library
+        if target[1:] in (TRUSTED_PLAIN, ASKS_ONLY, ATTRIBUTES_ASK, KNOWN_PLAIN):
+            self.claim(item)
+            return
+        targets = library.calls[id(item)]
+        trusted = self.f.trust(line)
+        own = self.n.of(result) if result else (("value", None), ())
+        after = {False: None, True: None}
+        reached = False
+        for lent, point in self.state.items():
+            if point is None:
+                continue
+            if own == (("value", result), ()):
+                point.forget(lambda f: f[0] == own[0])
+                point.tests.pop(own[0], None)
+                point.types.pop(own[0], None)
+            for target in targets:
+                if target[0] == "library":
+                    reached = True
+                    out = self.enter(target[1], item, lent, point, own, trusted)
+                    after = {k: meet(after[k], out[k]) for k in after}
+                elif target[0] == "R":
+                    self.ask(target, item, lent, point, own, trusted)
+            if not any(t[0] == "library" for t in targets):
+                self.hand_out(point, arguments)
+                after[lent] = meet(after[lent], point)
+        self.state = after
+        for key, called, always in library.handed[id(item)]:
+            before = self.state
+            self.state = {False: None, True: None}
+            for lent, point in before.items():
+                if point is None:
+                    continue
+                out = self.enter(key, called, lent, point.copy(), None, trusted)
+                if not always:
+                    out[lent] = meet(out[lent], point)
+                self.state = {k: meet(self.state[k], out[k]) for k in out}
+
+    def hand_out(self, point, arguments):
+        """What the library does not have can write to what it is given a pointer to."""
+        given = [self.n.of(a) for a in arguments if a]
+
+        def written(fact):
+            for root, path in filter(None, given):
+                rest = fact[1][len(path):] if fact[0] == root and fact[1][: len(path)] == path else ()
+                if rest and rest[0] not in OF_AN_OBJECT:
+                    return True
+            return False
+
+        point.forget(written)
+
+    def claim(self, item):
+        """A statement about an object: see rws-borrows.h."""
+        kind, line = item[2][1:], item[4]
+        name = self.n.of(item[3][0])
+        for lent, point in self.state.items():
+            if point is None or name is None:
+                continue
+            if kind == KNOWN_PLAIN:
+                self.need(point, name, ("said to be known not to be", self.f.file, line), line, None)
+                continue
+            told = further(name, ("attributes",)) if kind == ATTRIBUTES_ASK else name
+            if self.plain(point, told):
+                continue
+            if kind == TRUSTED_PLAIN:
+                point.facts |= {told, further(told, ("[]", "*"))}
+            elif self.plain(point, self.n.of(item[3][1])):
+                point.facts |= {told}
+            else:
+                continue
+            if lent:
+                self.leaned[self.key, self.start].add((self.f.file, line, item[6]))
+            self.spread(point)
+
+    def wrong(self, line, message, trusted):
+        if trusted:
+            self.leaned[self.key, self.start].add(trusted)
+        else:
+            self.sites[self.key, self.start].add((line, message))
+
+    def ask(self, target, item, lent, point, own, trusted):
+        """A call of one of R's entry points."""
+        _, effect, name = target
+        arguments, line = item[3], item[4]
+        if lent and effect == "code":
+            self.wrong(line, f"runs R code through {name} {ANSWERS}", trusted)
+        elif lent and effect == "altrep":
+            for asked in self.library.asks.get(name, (None,)):
+                index, attributes = asked or (None, False)
+                if index is None:
+                    self.wrong(line, f"can run the code of a package through {name}, which asks what the object has, {ANSWERS}", trusted)
+                elif index < len(arguments):
+                    asked = (f"asked through {name}() {ANSWERS}", self.f.file, line)
+                    given = self.n.of(arguments[index])
+                    self.need(point, further(given, ("attributes",)) if given and attributes else given, asked, line, trusted)
+        if name in self.library.plain:
+            point.facts |= {own}
+        if name == "STRING_PTR_RO":
+            point.facts |= {(own[0], ("[]", "*"))}
+        if name == "any_attrib" and self.n.of(arguments[0]):
+            point.tests[own[0]] = (NO_FACTS, frozenset([further(self.n.of(arguments[0]), ("attributes",))]))
+        if name in ("ALTREP", "TYPEOF") and self.n.of(arguments[0]):
+            asked = self.n.of(arguments[0])
+            if name == "ALTREP":
+                point.tests[own[0]] = (NO_FACTS, frozenset([asked]))
+            else:
+                point.types[own[0]] = asked
+        if name == "Rf_protect":
+            self.give(point, own, arguments[0])
+        if name.startswith("R_set_altrep_data"):
+            point.forget(lambda f: not {"data1", "data2"}.isdisjoint(f[1]))
+
+    def need(self, point, name, asked, line, trusted):
+        """Something is asked that has to be no ALTREP object."""
+        if self.plain(point, name):
+            return
+        if trusted:
+            self.leaned[self.key, self.start].add(trusted)
+            return
+        for _ in range(6):
+            root, path = name
+            if root[0] == "parameter" and not any(p.split(".", 1)[0] in SINGLE for p in path) and len(path) <= 6:
+                self.needs[self.key, self.start].setdefault((root[1], path), asked)
+                return
+            name = self.n.origin(name)
+            if name is None:
+                break
+            if name in point.facts:
+                return
+        how, file, asked_at = asked
+        if (file, asked_at) == (self.f.file, line):
+            message = f"what may be an ALTREP object is {how}"
+        else:
+            message = f"hands over what may be an ALTREP object, which is {how}, at {file}:{asked_at}"
+        self.sites[self.key, self.start].add((line, message))
+
+    def enter(self, key, item, lent, point, own, trusted):
+        """What holds after a call of a function of the library."""
+        arguments, line = item[3], item[4]
+        given = [self.n.of(a) for a in arguments]
+        if not (trusted and lent):
+            self.enters[self.key, self.start].add((key, lent, line))
+        elif key in self.asking:
+            self.leaned[self.key, self.start].add(trusted)
+        for (index, path), asked in self.needs[key, lent].items():
+            if index < len(given) and given[index]:
+                self.need(point, further(given[index], path), asked, line, trusted)
+
+        lends = False
+        for index in {self.lends[key]} if key in self.lends else self.lent[key]:
+            holder = self.holder(self.key, item, index)
+            if holder is True:
+                lends = True
+            elif holder is not None:
+                self.lent[self.key].add(holder)
+
+        written = self.writes[key]
+        variables = {g[0] for g in given if g and g[0][0] == "local" and not g[1]}
+        base = point.copy()
+        base.forget(lambda f: not written.isdisjoint(f[1]) or f[0] in variables and f[1][:1] == ("*",))
+        for test in [t for t in base.tests if t[0] in variables]:
+            del base.tests[test]
+
+        def here(name):
+            root, path = name
+            if root == ("return",):
+                return own and (own[0], path)
+            base = given[root[1]] if root[1] < len(given) else None
+            return base and further(base, path)
+
+        out = {False: None, True: None}
+        for after, end in self.ends[key, lent].items():
+            if end is None:
+                continue
+            new = base.copy()
+            new.facts |= {n for n in map(here, end.facts) if n}
+            if own:
+                told = tuple(s if s is None else frozenset(n for n in map(here, s) if n) for s in end.tests.get("return", (NO_FACTS, NO_FACTS)))
+                if ("return",) in end.some:
+                    some = end.some["return",]
+                    new.some[own] = some and frozenset(n for n in map(here, some) if n)
+                new.tests[own[0]] = told
+            state = after or lends or key in self.lends and lent
+            out[state] = meet(out[state], new)
+        return out
+
+    def leave(self, item):
+        _, register, _, truth = item
+        end = self.ends[self.key, self.start]
+        for lent, point in self.state.items():
+            if point is None:
+                continue
+            facts = {f for f in point.facts if f[0][0] == "parameter"}
+            name = self.n.of(register) if register else None
+            if register and self.key in self.promises:
+                asked = (f"returned by {self.f.name}(), which is marked RWS_PLAIN", self.f.file, item[2])
+                self.need(point, name, asked, item[2], None)
+                facts.add((("return",), ()))
+            if register and self.plain(point, name):
+                facts.add((("return",), ()))
+            if name:
+                size = len(name[1])
+                facts |= {(("return",), p[size:]) for r, p in point.facts if r == name[0] and p[:size] == name[1]}
+            tests = {}
+            if truth and ("value", truth) in point.tests:
+                tests["return"] = tuple(
+                    s if s is None else frozenset(f for f in s | point.facts if f[0][0] == "parameter")
+                    for s in point.tests["value", truth]
+                )
+            some = {}
+            if name in point.some:
+                held = point.some[name]
+                some["return",] = held and frozenset(f for f in held if f[0][0] == "parameter")
+            end[lent] = meet(end[lent], Point(frozenset(facts), tests, None, some))
+
+    # -- everything that can be reached
+
+    @property
+    def asking(self):
+        """The functions that a trusted statement could be about."""
+        if self._asking is None:
+            library, found = self.library, set()
+
+            def visit(key):
+                if key in found:
+                    return False
+                for calls in library.functions[key].blocks.values():
+                    for item in calls:
+                        if item[0] == "call" and (
+                            any(t[0] == "R" and t[1] != "quiet" or t[0] == "library" and t[1] in found for t in library.calls[id(item)])
+                            or any(other in found for other, _, _ in library.handed[id(item)])
+                        ):
+                            found.add(key)
+                            return True
+                return False
+
+            settle(library, visit)
+            self._asking = found
+        return self._asking
+
+    _asking = None
+
+    def report(self):
+        waiting = [(key, False) for key in self.library.functions]
+        while waiting:
+            key, lent = waiting.pop()
+            for other, inside, line in self.enters[key, lent]:
+                if inside and (other, True) not in self.entered and other not in self.settles:
+                    self.entered[other, True] = (key, lent, line)
+                    waiting.append((other, True))
+        self.used = set().union(*(found for at, found in self.leaned.items() if not at[1] or at in self.entered))
+        for (key, lent), needed in list(self.needs.items()):
+            if not lent and not self.library.callers[key]:
+                function = self.library.functions[key]
+                for how, file, line in needed.values():
+                    own = file == function.file and function.line <= line <= function.last
+                    message = f"what a caller gives {function.name}() may be an ALTREP object, and is {how}"
+                    self.sites[key, lent].add((line, message) if own else (function.line, f"{message}, at {file}:{line}"))
+        for (key, lent), found in self.sites.items():
+            if lent and (key, True) not in self.entered:
+                continue
+            trail, at = "", (key, lent)
             for _ in range(8):
                 if at in self.entered:
-                    at, called = self.entered[at]
-                    caller = library.functions[at]
-                    trail += f"\n    called by {caller.name}() at {caller.file}:{called}"
-            self.reports.add((library.functions[key].file, line,
-                              f"runs R code through {name} while a writer can have pointers into R's vectors{trail}"))
+                    caller, before, line = self.entered[at]
+                    function = self.library.functions[caller]
+                    trail += f"\n    called by {function.name}() at {function.file}:{line}"
+                    at = (caller, before)
+            for line, message in found:
+                self.reports.add((self.library.functions[key].file, line, message + trail))
 
 
 # ---- putting it together ----
 
 
 def read_effects(path):
-    """What each entry point can do, and how each is known to call the functions it is handed."""
-    effects, hands = {}, {}
+    """What each entry point can do, by its name, and what else is known of some."""
+    effects, hands, asks, plain = {}, {}, {}, set()
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         words = line.split("#", 1)[0].split()
         if not words:
             continue
         kind, *names = words
-        if kind in ("code", "altrep", "quiet"):
+        if kind in ("code", "quiet"):
             effects.update((name, kind) for name in names)
+        elif kind == "altrep":
+            for name, given in re.findall(r"([\w.]+)\(([\d,*@]+)\)", " ".join(names)):
+                effects[name] = kind
+                asks[name] = tuple(None if g == "*" else (int(g.rstrip("@")), "@" in g) for g in given.split(","))
+        elif kind == "plain":
+            plain |= set(names)
         elif kind == "hands":
             turns = []
             for turn in names[1:]:
@@ -1668,11 +2305,16 @@ def read_effects(path):
             hands[names[0]] = turns
         else:
             raise SystemExit(f"{path}: unknown effect '{kind}'")
-    return effects, hands
+    return effects, hands, asks, plain
 
 
 def trusts(library):
-    return {(f.file, line, reason) for f in library.functions.values() for line, _, reason in f.trusted}
+    found = {(f.file, line, reason) for f in library.functions.values() for line, _, reason in f.trusted}
+    for f in library.functions.values():
+        for items in f.blocks.values():
+            claims = [i for i in items if i[0] == "call" and i[2][1:] in (TRUSTED_PLAIN, ASKS_ONLY, ATTRIBUTES_ASK)]
+            found |= {(f.file, i[4], i[6]) for i in claims}
+    return found
 
 
 def check(sources, flags, effects, clang="clang", stats=False):
@@ -1692,21 +2334,21 @@ def examine(modules, effects, stats=False):
     library = Library(modules, effects)
     loans = Loans(library)
     loans.run()
-    lending = Lending(library, loans.places)
-    lending.run()
+    callbacks = Callbacks(library, loans.places)
+    callbacks.run()
 
-    reports = set(library.problems) | loans.reports | lending.reports
+    reports = set(library.problems) | loans.reports | callbacks.reports
     for file, line, name in library.unknown:
         reports.add((file, line, f"{name}() calls through a pointer that nothing was found for"))
-    for trust in trusts(library) - loans.used - lending.used:
-        reports.add((trust[0], trust[1], f"nothing here needs RWS_TRUSTED(\"{trust[2]}\")"))
+    for trust in trusts(library) - loans.used - callbacks.used:
+        reports.add((trust[0], trust[1], f"nothing here needs to be trusted: \"{trust[2]}\""))
     if stats:
         blocks = sum(len(f.order) for f in library.functions.values())
         calls = [t for v in library.calls.values() for t in v if t[0] == "R"]
         print(f"{len(library.functions)} functions, {blocks} blocks, {len(calls)} calls into R")
-        print(f"{len(lending.runs_code)} functions can run R code, {len(lending.entered)} of them with something lent")
+        print(f"{len(callbacks.asking)} functions can run R code, and {sum(k in callbacks.asking for k, _ in callbacks.entered)} of them are called with something lent")
         print(f"{len(loans.owned)} fields own memory, {len(library.into)} point into it, {len(trusts(library))} calls are trusted")
-        print(f"{sum(t[1] == 'altrep' for t in calls)} calls can run the methods of an ALTREP object, which are not checked")
+        print(f"{sum(t[1] == 'altrep' for t in calls)} calls can run the methods of an ALTREP object")
     return sorted(reports)
 
 

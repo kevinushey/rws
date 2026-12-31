@@ -176,7 +176,7 @@ void rws_read_prediction(rws_reader* r, double* data, size_t n)
 
 /* ---- writer ---- */
 
-static SEXP strings_attribute(SEXP name, SEXP value, void* data)
+RWS_PLAIN static SEXP strings_attribute(SEXP name, SEXP value, void* data)
 {
   bool matches = data ? name == data : TYPEOF(name) == SYMSXP && !strcmp(CHAR(PRINTNAME(name)), "levels");
   return matches && TYPEOF(value) == STRSXP && !ALTREP(value) ? value : NULL;
@@ -188,6 +188,7 @@ static bool noted(rws_writer* w, const double* data, SEXP labels, R_xlen_t n)
 {
   for (unsigned i = 0; i < w->n_coefficients; i++) {
     SEXP beta = w->coefficients[i];
+    RWS_TRUSTED("its names are of a vector that rws_note_coefficients() made");
     if (XLENGTH(beta) == n && !memcmp(REAL(beta), data, (size_t) n * sizeof(double)) &&
         !memcmp(STRING_PTR_RO(Rf_getAttrib(beta, R_NamesSymbol)), STRING_PTR_RO(labels), (size_t) n * sizeof(SEXP)))
       return true;
@@ -210,6 +211,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
      Asking any other ALTREP list for its length would run its method. */
   SEXP list = rws_plain_elements(w, fit);
   SEXP members = rws_map_attributes(fit, strings_attribute, R_NamesSymbol);
+  RWS_TRUSTED_PLAIN(members, "strings_attribute() gives none that is ALTREP");
   if (!list || XLENGTH(list) > RWS_PRODUCT_LIST || !members || XLENGTH(members) != XLENGTH(list) ||
       rws_has_class_wrapper(w, fit, true))
     return;
@@ -223,6 +225,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
   SEXP x = VECTOR_ELT(list, at);
   SEXP values = TYPEOF(x) == REALSXP ? rws_plain_data(x) : NULL;
   SEXP labels = rws_map_attributes(x, strings_attribute, R_NamesSymbol);
+  RWS_TRUSTED_PLAIN(labels, "strings_attribute() gives none that is ALTREP");
   if (!values || !labels || rws_has_class_wrapper(w, x, true))
     return;
 
@@ -249,6 +252,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
   memcpy(REAL(beta), data, (size_t) n * sizeof(double));
   for (R_xlen_t j = 0; j < n; j++)
     SET_STRING_ELT(names, j, STRING_ELT(labels, j));
+  RWS_TRUSTED("both are new");
   Rf_setAttrib(beta, R_NamesSymbol, names);
   rws_writer_keep(w, beta);
   w->coefficients[w->n_coefficients++] = beta;
@@ -528,6 +532,7 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
       rws_table_insert(seen, string, &inserted);
       if (!inserted)
         continue;
+      RWS_TRUSTED_PLAIN(string, "the key has the strings of a vector");
       size_t length = (size_t) LENGTH(string);
       if (seen->count > RWS_DICTIONARY_MAX || length > budget || rws_string_may_change(string))
         return false;
@@ -575,7 +580,9 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
   size_t literal = SIZE_MAX;
   for (unsigned i = 0; i < w->n_coefficients; i++) {
     SEXP values = w->coefficients[i];
+    RWS_TRUSTED("rws_note_coefficients() made both");
     SEXP labels = Rf_getAttrib(values, R_NamesSymbol);
+    RWS_TRUSTED_PLAIN(labels, "as above");
     /* A level in the fit can have no rows in the new data. Leave
        unmatched terms out, and let the comparison decide. */
     p->count = 0;

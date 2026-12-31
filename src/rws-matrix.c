@@ -1106,8 +1106,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
     r->unpolled += (rows - distinct) * width;
     rws_reader_poll(r);
   }
-  if (!base && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES))
-  {
+  if (!base && n == rows && rws_has_feature(r->block_versions, RWS_VERSION_SHARED_DICTIONARIES)) {
     RWS_TRUSTED("without a base, 'column' is in the vector 'scratch'");
     remember_dictionary(&r->histories, column, distinct, width);
   }

@@ -818,6 +818,7 @@ static inline int* rws_wrapper_metadata(SEXP x)
     return NULL;
 
   SEXP metadata = R_altrep_data2(x);
+  RWS_TRUSTED_PLAIN(metadata, "callers know 'x' for a wrapper of R's own, which allocates it");
   if (TYPEOF(metadata) != INTSXP || XLENGTH(metadata) < 2)
     return NULL;
 

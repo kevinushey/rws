@@ -20,17 +20,40 @@ PRELUDE = """
 #include "rws-borrows.h"
 
 typedef struct SEXPREC* SEXP;
+struct binding { SEXP value; };
 typedef struct rws_runtime {
   int version;
   SEXP (*r_Rf_eval)(SEXP, SEXP);
   SEXP (*r_CAR)(SEXP);
   SEXP (*r_R_UnwindProtect)(SEXP (*)(void*), void*, void (*)(void*, int), void*, SEXP);
   SEXP (*r_R_novelty)(SEXP);
+  int (*r_ALTREP)(SEXP);
+  int (*r_TYPEOF)(SEXP);
+  long long (*r_XLENGTH)(SEXP);
+  SEXP (*r_STRING_ELT)(SEXP, long long);
+  const SEXP* (*r_STRING_PTR_RO)(SEXP);
+  SEXP (*r_Rf_allocVector)(int, long long);
+  SEXP (*r_Rf_protect)(SEXP);
+  SEXP (*r_R_altrep_data1)(SEXP);
+  int (*r_R_IsPackageEnv)(SEXP);
+  SEXP r_R_NilValue;
+  int (*any_attrib)(SEXP);
+  void (*describe_binding)(SEXP, SEXP, struct binding*);
 } rws_runtime;
 extern rws_runtime rws_r;
 #define Rf_eval rws_r.r_Rf_eval
 #define CAR rws_r.r_CAR
 #define R_UnwindProtect rws_r.r_R_UnwindProtect
+#define ALTREP rws_r.r_ALTREP
+#define TYPEOF rws_r.r_TYPEOF
+#define XLENGTH rws_r.r_XLENGTH
+#define STRING_ELT rws_r.r_STRING_ELT
+#define STRING_PTR_RO rws_r.r_STRING_PTR_RO
+#define Rf_allocVector rws_r.r_Rf_allocVector
+#define PROTECT rws_r.r_Rf_protect
+#define R_altrep_data1 rws_r.r_R_altrep_data1
+#define R_IsPackageEnv rws_r.r_R_IsPackageEnv
+#define R_NilValue rws_r.r_R_NilValue
 
 typedef struct table { int* keys RWS_OWNED; int* ids RWS_POINTS_INTO(keys); int size; } table;
 typedef struct rws_writer {
@@ -344,6 +367,183 @@ SEXP f(rws_writer* w, SEXP x) {
   return j.run(w, x);
 }
 """,
+    "an object that may be ALTREP": """
+void f(rws_writer* w, SEXP x) {
+  XLENGTH(x);
+  lend(w, x);
+  XLENGTH(x); //! asked through XLENGTH()
+  if (!ALTREP(x))
+    XLENGTH(x);
+  settle(w);
+  XLENGTH(x);
+}
+""",
+    "a writer that is readied for one": """
+static void ready(rws_writer* w, SEXP x) {
+  if (ALTREP(x))
+    settle(w);
+}
+void f(rws_writer* w, SEXP x, SEXP y) {
+  lend(w, x);
+  ready(w, x);
+  XLENGTH(x);
+  XLENGTH(y); //! asked through XLENGTH()
+  lend(w, x);
+  XLENGTH(x); //! asked through XLENGTH()
+}
+""",
+    "objects that cannot be, and what comes of them": """
+void f(rws_writer* w, SEXP x, SEXP y) {
+  SEXP made = PROTECT(Rf_allocVector(13, 2));
+  SEXP none = R_NilValue;
+  lend(w, x);
+  XLENGTH(made);
+  XLENGTH(none);
+  if (TYPEOF(x) == 9)
+    XLENGTH(x);
+  switch (TYPEOF(y)) {
+  case 1:
+  case 4:
+    XLENGTH(y);
+    break;
+  case 13:
+    XLENGTH(y); //! asked through XLENGTH()
+    break;
+  }
+}
+""",
+    "a function that finds out": """
+static bool ordinary(SEXP x) { return TYPEOF(x) == 13 && !ALTREP(x) && !rws_r.any_attrib(x); }
+static SEXP inside(SEXP x) {
+  if (!ALTREP(x))
+    return x;
+  SEXP data = R_altrep_data1(x);
+  if (ALTREP(data))
+    return NULL;
+  return R_altrep_data1(x);
+}
+void f(rws_writer* w, SEXP x, SEXP y) {
+  lend(w, x);
+  if (ordinary(x))
+    XLENGTH(x);
+  SEXP data = inside(y);
+  if (data != NULL)
+    XLENGTH(data);
+  XLENGTH(y); //! asked through XLENGTH()
+}
+""",
+    "a function that asks what it is handed": """
+static long long size(SEXP x) { return XLENGTH(x); }
+static long long sizes(SEXP x) { return size(x) + 1; }
+void f(rws_writer* w, SEXP x) { //! what a caller gives f() may be an ALTREP object
+  lend(w, x);
+  sizes(x);
+  sizes(CAR(x)); //! hands over what may be an ALTREP object
+  if (!ALTREP(x))
+    sizes(x);
+}
+""",
+    "the strings of a vector": """
+static long long first(const SEXP* strings) { return XLENGTH(strings[0]); }
+void f(rws_writer* w, SEXP x, const SEXP* items) { //! what a caller gives f() may be an ALTREP object
+  const SEXP* strings = STRING_PTR_RO(x);
+  lend(w, x);
+  first(strings);
+  first(strings + 1);
+  first(items);
+}
+""",
+    "a variable that is given something else": """
+void f(rws_writer* w, SEXP x, SEXP y, int n) {
+  SEXP at = NULL;
+  lend(w, x);
+  if (n)
+    at = y;
+  if (at != NULL)
+    XLENGTH(at); //! asked through XLENGTH()
+  for (int i = 0; i < n; i++) {
+    SEXP z = STRING_ELT(R_NilValue, i);
+    XLENGTH(z);
+  }
+  SEXP same = x;
+  if (ALTREP(x))
+    return;
+  XLENGTH(same);
+}
+""",
+    "a list that is asked again after something is lent": """
+static void note(rws_writer* w, SEXP x) { lend(w, x); }
+void f(rws_writer* w, SEXP list, int again) {
+  SEXP x = CAR(list);
+  lend(w, x);
+  if (ALTREP(x))
+    settle(w);
+  for (int i = 0; i < XLENGTH(x); i++) //! asked through XLENGTH()
+    note(w, STRING_ELT(x, i)); //! asked through STRING_ELT()
+  for (int i = 0;; i++) {
+    if (ALTREP(x))
+      settle(w);
+    if (i >= XLENGTH(x))
+      break;
+    note(w, STRING_ELT(x, i));
+  }
+}
+""",
+    "a struct that R fills in": """
+void f(rws_writer* w, SEXP x) {
+  struct binding b = { R_NilValue };
+  lend(w, x);
+  XLENGTH(b.value);
+  rws_r.describe_binding(x, x, &b);
+  XLENGTH(b.value); //! asked through XLENGTH()
+}
+""",
+    "fields that never have one": """
+typedef struct plan { SEXP names RWS_PLAIN; const SEXP* strings RWS_PLAIN; } plan;
+void f(rws_writer* w, plan* p, SEXP x, SEXP y) {
+  lend(w, x);
+  XLENGTH(p->names);
+  XLENGTH(p->strings[2]);
+  if (!ALTREP(x))
+    p->names = x;
+  p->names = y; //! kept in plan.names, which is marked RWS_PLAIN
+  p->strings = STRING_PTR_RO(R_NilValue);
+}
+RWS_PLAIN static SEXP given(SEXP x) { return ALTREP(x) ? NULL : x; }
+RWS_PLAIN static SEXP wrong(SEXP x) {
+  return CAR(x); //! returned by wrong(), which is marked RWS_PLAIN
+}
+void g(rws_writer* w, SEXP x) { lend(w, x); XLENGTH(given(x)); wrong(R_NilValue); }
+""",
+    "what one object asks another": """
+void f(rws_writer* w, SEXP x, SEXP y, SEXP env) {
+  lend(w, x);
+  SEXP data = R_altrep_data1(x);
+  if (ALTREP(data))
+    return;
+  RWS_ASKS_ONLY(x, data, "a wrapper asks what is in it");
+  XLENGTH(x);
+  RWS_ASKS_ONLY(y, R_altrep_data1(y), "a wrapper too"); //! nothing here needs to be trusted
+  XLENGTH(y); //! asked through XLENGTH()
+  R_IsPackageEnv(env); //! asked through R_IsPackageEnv()
+  if (!rws_r.any_attrib(env))
+    R_IsPackageEnv(env);
+  RWS_ATTRIBUTES_ASK(env, R_NilValue, "it has no name");
+  R_IsPackageEnv(env);
+}
+""",
+    "what the checker has to know, or is told": """
+void f(rws_writer* w, SEXP x, SEXP y, const SEXP* items) {
+  lend(w, x);
+  RWS_KNOWN_PLAIN(x); //! said to be known not to be
+  RWS_KNOWN_PLAIN(STRING_ELT(R_NilValue, 0));
+  RWS_TRUSTED_PLAIN(y, "the caller says so");
+  RWS_KNOWN_PLAIN(y);
+  RWS_TRUSTED_PLAIN(items, "all of them");
+  XLENGTH(items[3]);
+  RWS_TRUSTED_PLAIN(y, "again"); //! nothing here needs to be trusted
+}
+""",
     "what is trusted, and what need not be": """
 void f(rws_writer* w, SEXP x) {
   lend(w, x);
@@ -352,7 +552,7 @@ void f(rws_writer* w, SEXP x) {
   Rf_eval(x, x); //! runs R code through Rf_eval
 }
 void g(SEXP x) {
-  RWS_TRUSTED("nothing is lent"); //! nothing here needs RWS_TRUSTED("nothing is lent")
+  RWS_TRUSTED("nothing is lent"); //! nothing here needs to be trusted: "nothing is lent"
   Rf_eval(x, x);
 }
 void h(rws_writer* w) {
