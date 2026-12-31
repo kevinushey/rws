@@ -2599,6 +2599,15 @@ test_that("few rows are compressed to choose a dictionary for each region", {
   expect_identical(zeros, rep(16384, 8))
   expect_identical(rows(list("zero", c(runs, runs))), 16384 + 65536)
 
+  # One in 16 pairs of a short region is not rounded down: 4 of 78 are too
+  # few, and 5 are enough. These are among the last of the first region,
+  # which no others hide.
+  short <- function(pairs) {
+    c(labels[65520 + 0:pairs], rep(sprintf("last-%d", 1:3), length.out = 78 - pairs))
+  }
+  tails <- vapply(4:5, FUN.VALUE = 0, function(pairs) rows(c(labels, short(pairs))))
+  expect_identical(tails, c(16384, 16384 + 79))
+
   # And so is one that repeats only part of the first, wherever that is.
   half <- sub("id", "or", sample(labels))
   half[1:32768] <- labels[1:32768]

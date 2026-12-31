@@ -1664,7 +1664,7 @@ static bool repeats_rows(rws_writer* w, const SEXP* before, const SEXP* strings,
     found += seen[hash >> (64 - SLOT_BITS)] == (uint32_t) hash;
     last = next;
   }
-  return found >= n / 16;
+  return found * 16 >= n - 1;
 }
 
 /*
