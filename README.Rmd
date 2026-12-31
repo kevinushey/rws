@@ -207,7 +207,7 @@ measure <- function(save, load) {
 }
 
 results <- rbind(
-  "save.image()" = measure(save.image, load),
+  "save.image(compress = TRUE)" = measure(\(path) save.image(path, compress = TRUE), load),
   'rws_save(compress = "none")' = measure(\(path) rws_save(path, compress = "none"), rws_load),
   'rws_save(compress = "fast")' = measure(\(path) rws_save(path, compress = "fast"), rws_load),
   'rws_save(compress = "balanced")' = measure(\(path) rws_save(path, compress = "balanced"), rws_load),
@@ -228,7 +228,7 @@ knitr::kable(
   row.names = FALSE
 )
 
-base <- results["save.image()", ]
+base <- results["save.image(compress = TRUE)", ]
 balanced <- results['rws_save(compress = "balanced")', ]
 compact <- results['rws_save(compress = "compact")', ]
 ```

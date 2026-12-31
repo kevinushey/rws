@@ -257,7 +257,7 @@ measure <- function(save, load) {
 }
 
 results <- rbind(
-  "save.image()" = measure(save.image, load),
+  "save.image(compress = TRUE)" = measure(\(path) save.image(path, compress = TRUE), load),
   'rws_save(compress = "none")' = measure(\(path) rws_save(path, compress = "none"), rws_load),
   'rws_save(compress = "fast")' = measure(\(path) rws_save(path, compress = "fast"), rws_load),
   'rws_save(compress = "balanced")' = measure(\(path) rws_save(path, compress = "balanced"), rws_load),
@@ -267,7 +267,7 @@ results <- rbind(
 
 | Method                            |    Save |    Load | File size |
 |:----------------------------------|--------:|--------:|----------:|
-| `save.image()`                    | 9.439 s | 1.286 s | 100.12 MB |
+| `save.image(compress = TRUE)`     | 9.439 s | 1.286 s | 100.12 MB |
 | `rws_save(compress = "none")`     | 0.050 s | 0.041 s | 172.93 MB |
 | `rws_save(compress = "fast")`     | 0.141 s | 0.073 s |  65.15 MB |
 | `rws_save(compress = "balanced")` | 0.199 s | 0.047 s |   3.86 MB |
