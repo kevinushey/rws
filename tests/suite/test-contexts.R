@@ -590,7 +590,10 @@ test_that("a key that is whole on the sample but not on every row is not taken",
 
 test_that("steps and differences are tried in full only if a sample says that they save enough", {
   scope_envvars(compression_switches)
-  trials <- function(...) compact_trials(data.frame(...))[c("transform_rows", "transform_trials")]
+  trials <- function(...) {
+    x <- data.frame(..., stringsAsFactors = FALSE)
+    compact_trials(x)[c("transform_rows", "transform_trials")]
+  }
   counts <- function(rows, trials) c(transform_rows = rows, transform_trials = trials)
 
   n <- 50000L
@@ -621,6 +624,28 @@ test_that("steps and differences are tried in full only if a sample says that th
   short <- function(n) trials(group = group[seq_len(n)], x = x[seq_len(n)])
   expect_identical(short(2048L), counts(2048, 1))
   expect_identical(short(2049L), counts(2048 + 2049, 0))
+})
+
+test_that("a difference is tried for any saving where the values are not coded", {
+  # With no context the actual time less the planned one takes within 1%
+  # of what the actual time does. It is the delay, and takes next to
+  # nothing with that as its context.
+  scope_envvars(compression_switches)
+  set.seed(44)
+  n <- 65536L
+  flight <- sample.int(300L, n, TRUE)
+  slot <- sample.int(1200L, 300L)[flight] + 100L
+  delay <- sample(-18L:18L, n, TRUE)
+  clock <- function(x) x %/% 60L * 100L + x %% 60L
+  x <- data.frame(planned = clock(slot), delay = as.double(delay), actual = clock(slot + delay))
+  expect_identical(compact_trials(x)[["transform_trials"]], 1)
+
+  Sys.setenv(RWS_CONTEXT_STEPS = 0)
+  without <- rws_serialize(x, "compact")
+  Sys.unsetenv("RWS_CONTEXT_STEPS")
+  bytes <- rws_serialize(x, "compact")
+  expect_lt(length(bytes), 0.8 * length(without))
+  expect_true(same_bits(rws_unserialize(bytes), x))
 })
 
 test_that("a column is coded from its steps though a sample sees few of them", {

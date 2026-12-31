@@ -2556,7 +2556,10 @@ static void swap_kept(rws_contexts* h)
 static size_t plan_transform(rws_writer* w, rws_contexts* h, const uint8_t* data, size_t n, uint8_t kind,
                              size_t* literal, size_t best, bool* stepped)
 {
-  /* what the column takes without a transform, if it was measured */
+  /* What the column takes without a transform, if it was measured. For
+     values that are coded that has the margin in it, and the sample's score
+     of a transform has not. Contexts will take some off that score. Without
+     this lead, flight_tables loses a difference that saves 293 KB. */
   size_t before = best != SIZE_MAX ? best : *literal;
   size_t gain = n > SCREEN_ROWS ? n / GAIN_ROWS : 0;
   if (before && before <= gain)

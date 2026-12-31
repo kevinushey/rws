@@ -371,7 +371,7 @@ typedef struct rws_diagnostics {
   size_t decimal_conversions;
   size_t context_allowance;
   size_t single_key_trials;
-  size_t transform_rows; /* that steps and differences were screened on */
+  size_t transform_rows; /* in the samples that steps and differences are screened on */
   size_t transform_trials;
   size_t scale_trials;
   size_t measured_blocks; /* and not written */
