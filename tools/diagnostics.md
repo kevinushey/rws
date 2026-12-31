@@ -68,8 +68,9 @@ where the separate shuffled frames already cost more than packing and
 the writer could skip the remaining planes.
 
 With `RWS_DELTA=1`, `delta_scan_skipped` counts blocks where the sample
-rules out a full scan. `delta_codes_skipped` counts blocks where the full
-range rules out generating the codes.
+rules out a full scan. `delta_codes_skipped` counts blocks where that scan
+stopped, at a double without a decimal scale or at too wide a range, before
+generating the codes.
 
 With `RWS_PALETTE=1`, `palette_skipped` counts blocks too small to fit
 even one bit per index. With `RWS_PATCHES=1`, `patch_width_skipped`

@@ -128,6 +128,73 @@ test_that("a full delta search keeps candidates missed by the sample", {
     check(replace(as.double(ids), 1024L, ids[1024L] + 0.1))
 })
 
+# The search stops at the first group of 256 differences whose range is too
+# wide, and at the first value that no decimal scale holds.
+test_that("a full delta search does not stop at a block that can still win", {
+  scope_compression_test(RWS_DELTA = 1)
+  set.seed(828)
+  steps <- sample(1:5, 32768L, TRUE)
+  # Places that a sampled pair does not reach, on both sides of a group's end.
+  at <- c(2L, 3L, 255:258, 32767:32768)
+
+  written <- function(x) {
+    bytes <- rws_serialize(x, "compact")
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+    blocks <- written_blocks(bytes)
+    # The exponent follows two whole numbers of eight bytes and the width.
+    c(list(filter = blocks$filter[2]), if (blocks$filter[2] == "delta") list(
+      bits = as.integer(bytes[blocks$payload[2] + 16L]),
+      exponent = as.integer(bytes[blocks$payload[2] + 17L])
+    ))
+  }
+
+  for (i in at) {
+    # One larger step, after which the range still fits.
+    ids <- cumsum(replace(steps, i, 100L))
+    won <- list(filter = "delta", bits = 7L, exponent = 0L)
+    expect_identical(written(ids), won)
+    expect_identical(written(as.double(ids)), won)
+    expect_identical(written(replace(ids, 1000L, NA_integer_)), won)
+
+    # The only value that needs a larger scale sends the search back.
+    if (packs_decimals()) {
+      x <- as.double(cumsum(steps))
+      x[i] <- x[i] + 0.1
+      expect_identical(written(x), list(filter = "delta", bits = 6L, exponent = 1L))
+    }
+  }
+
+  # Whole amounts, then tenths, then cents send it back twice.
+  if (packs_decimals()) {
+    cents <- c(100L * sample(0:1, 300L, TRUE), 10L * sample(0:9, 300L, TRUE), sample(0:99, 32168L, TRUE))
+    expect_identical(written(cumsum(cents) / 100), list(filter = "delta", bits = 7L, exponent = 2L))
+  }
+})
+
+test_that("a full delta search gives up on doubles that no scale holds or whose steps are too wide", {
+  scope_compression_test()
+  set.seed(828)
+  check <- function(x) {
+    Sys.setenv(RWS_DELTA = 0)
+    ordinary <- rws_serialize(x)
+    Sys.setenv(RWS_DELTA = 1)
+    stats <- .Call(rws:::r_rws_diagnostics, x)
+    expect_identical(stats[["delta_scan_skipped"]], 0)
+    expect_identical(stats[["delta_codes_skipped"]], 1)
+    bytes <- rws_serialize(x)
+    expect_identical(bytes, ordinary)
+    expect_true(identical(rws_unserialize(bytes), x, num.eq = FALSE, single.NA = FALSE))
+  }
+
+  ids <- as.double(cumsum(sample(1:5, 32768L, TRUE)))
+  for (i in c(3L, 256:258, 32768L)) {
+    for (special in c(NA, NaN, -0, Inf, 1e300))
+      check(replace(ids, i, special))
+    # up and back down again
+    check(replace(ids, i, 1e12))
+  }
+})
+
 test_that("a small winner rules out palette indices and both patch widths", {
   scope_compression_test()
   x <- rep(0:3, 16384L)
