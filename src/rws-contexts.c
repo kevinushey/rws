@@ -2360,14 +2360,21 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
       if (!changes_often(data[i], rows))
         continue;
       if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, i, items[i])) {
+        unsigned distance = distant_key(w, data, rows, first, i);
+        unsigned key = first - distance;
+
+        /* A reference does not enter the history again, so no order brings
+           such a key nearer. The columns that it predicts go near it. */
+        if (distance && rws_column_is_reference(w, items, key, items[key]))
+          return (rws_column_order) { first, i, i + PRUNED < columns ? i + PRUNED : columns };
+
         /* Write the end of the run before all the other columns, which stay
            in order. The 13 to 18 columns left of it let PRUNED columns after
            it have the key, and can still have it themselves. Moving the
            active columns instead would make them old number columns, and a
            later table's row map has only the newest as sources (#823). */
-        unsigned distance = distant_key(w, data, rows, first, i);
         if (distance)
-          return (rws_column_order) { 0, first + RWS_CONTEXT_KEYS + 1 - PRUNED - distance, i };
+          return (rws_column_order) { 0, key + RWS_CONTEXT_KEYS + 1 - PRUNED, i };
       }
       first = i + 1;
     }

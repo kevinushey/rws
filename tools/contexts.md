@@ -60,9 +60,11 @@ or the effect on later columns, can still make the file larger.
   write the end of the run first, and all other columns after it in
   their order. The 13 to 18 columns that stay between the key and the
   active columns let six of those have the key, and can still have it
-  themselves.
+  themselves. If the key was written before, it is a reference and does
+  not enter the history again. Then the active column and up to five
+  after it go ahead of the run instead, next to where the key is.
 
-The second move used to put the active columns ahead of the run. That
+The second move used to put the active columns there every time. That
 made them older than the run's number columns, and a row map takes its
 rows from the 32 newest. In `hospital_events`, the one workspace with
 such a run, a smaller table then had no column left that paid for its

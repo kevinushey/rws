@@ -45,6 +45,37 @@ test_that("a distant key can explain a column across many slow-changing columns"
   expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(29, 0, 19, 25)))
 })
 
+test_that("a distant key can have other columns between it and the run", {
+  x <- distant_key_table()
+  # mostly distinct, so none of them can be a key
+  for (j in 1:5)
+    x[[paste0("noise", j)]] <- sample.int(nrow(x))
+  x <- x[c("key", sprintf("noise%d", 1:5), sprintf("group%d", 1:25), "code", "section")]
+  bytes <- check_column_order(x, 0.95)
+
+  # the key and code are then 18 apart, as without the others
+  blocks <- written_blocks(bytes)
+  expect_identical(bytes[blocks$payload[1L] + 11:14], as.raw(c(33, 0, 19, 30)))
+})
+
+test_that("a key written before the table predicts a column moved next to it", {
+  # As a reference it does not enter the history of contexts again.
+  scope_envvars(compression_switches)
+  x <- distant_key_table()
+  input <- list(x$key, x)
+  bytes <- rws_serialize(input, "compact")
+  expect_true(has_feature(bytes, "column_order"))
+  out <- rws_unserialize(bytes)
+  expect_identical(out, input)
+  expect_true(same_object(out[[1L]], out[[2L]]$key))
+
+  # no larger than the table alone but for the key's own block
+  alone <- length(rws_serialize(x, "compact"))
+  Sys.setenv(RWS_COLUMN_ORDER = 0)
+  expect_lt(length(bytes), 0.8 * length(rws_serialize(input, "compact")))
+  expect_lt(length(bytes), 1.05 * alone)
+})
+
 test_that("a run's columns that depend on the distant key keep it", {
   scope_envvars(compression_switches)
   set.seed(44)
