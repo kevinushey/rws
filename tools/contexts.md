@@ -56,9 +56,40 @@ or the effect on later columns, can still make the file larger.
 * A run of at least 24 columns that change little from row to row can
   push a useful key out of the history. Try the six columns before the
   run as keys for the first active column after it. Require a bit per
-  row in savings over coding it alone or given the previous row. Move
-  that column and up to five following columns ahead of the run,
+  row in savings over coding it alone or given the previous row. Then
+  write the end of the run first, and all other columns after it in
+  their order. The 13 to 18 columns that stay between the key and the
+  active columns let six of those have the key, and can still have it
+  themselves. If the key was written before, it is a reference and does
+  not enter the history again. Then the active column and up to five
+  after it go ahead of the run instead, next to where the key is,
   stopping before a column with over a quarter of its sample distinct.
+
+The second move used to put the active columns there every time. That
+made them older than the run's number columns, and a row map takes its
+rows from the 32 newest. In `hospital_events`, the one workspace with
+such a run, a smaller table then had no column left that paid for its
+map, which cost far more time than the search (#823). In millions of
+instructions on an Apple M4, the least of five:
+
+| `hospital_events`, compact | File, bytes | Save | Load |
+| --- | ---: | ---: | ---: |
+| No move | 228,274 | 3,793 | 732 |
+| Active columns before the run | 191,116 | 4,134 | 743 |
+| End of the run first | 164,936 | 3,738 | 724 |
+
+Columns at the end of the run lose the keys before it. That matters
+where they are not attributes of a case, but fields that only some
+events fill in. In synthetic logs of 131,072 events with such a run of
+30 columns, the file was as large as with the active columns first for
+30 attributes, 0.5% larger for 30 fields, and 1.4% larger for 20
+attributes and then 10 fields. No move at all took 14 to 16% more than
+either. Putting all of the run first cost 1.5% in the second case.
+
+The end of the run goes ahead of every column, not just of the key, so
+that the first columns are newer than it as well. With 12 columns of
+random doubles before the key, a table and half of its rows took 6.24 MB
+that way, and 7.86 MB with the end of the run right before the key.
 
 This applies to data frames of 3 to 256 equal-length logical, integer,
 double or character columns, with 16,384 to 2,097,152 rows. The writer

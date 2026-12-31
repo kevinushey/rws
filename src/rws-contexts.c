@@ -2172,39 +2172,49 @@ static size_t plan_numbers(rws_writer* w, rws_contexts* h, const uint8_t* data, 
 /* ---- choosing a column order ---- */
 
 /* Estimate the bits for a sample with the same model used to choose
-   context keys. Spread the cost of the distinct values seen over the
-   whole column. A sample made up of new symbols would look free. */
-static double order_bits(rws_contexts* h, const void* data, unsigned width, const uint32_t* key, size_t n)
+   context keys, given the numbers of its 'count' distinct values. Spread
+   the cost of those values over the whole column. A sample made up of new
+   symbols would look free. INFINITY if it is more than 'limit'. */
+static double numbered_bits(rws_contexts* h, uint32_t* numbers, size_t count, const uint32_t* key, size_t n, double limit)
 {
-  size_t count = number_values(NULL, h, data, SAMPLE_ROWS, width, SAMPLE_ROWS / DISTINCT_SHARE);
-  if (!count)
-    return INFINITY;
   coding k = { { key }, key != NULL, 2, false, (uint32_t) count };
-  return count_bits(h, &k, h->symbols, SAMPLE_ROWS, INFINITY) +
-    (double) SCREEN_VALUE_BITS * count * SAMPLE_ROWS / (double) n;
+  double values = (double) SCREEN_VALUE_BITS * count * SAMPLE_ROWS / (double) n;
+  return count_bits(h, &k, numbers, SAMPLE_ROWS, limit - values) + values;
 }
 
-/* The cost of x alone, in steps or given one of the preceding integer
-   keys. The scratch vector is overwritten for each alternative. */
-static double integer_cost(rws_contexts* h, const SEXP* items, unsigned at, size_t n, const uint32_t* rows,
-                           const uint32_t* x, uint32_t* scratch)
+static double order_bits(rws_contexts* h, const uint32_t* data, const uint32_t* key, size_t n, double limit)
 {
-  double best = order_bits(h, x, 4, NULL, n);
-  if (!isfinite(best))
+  size_t count = number_values(NULL, h, (const uint8_t*) data, SAMPLE_ROWS, 4, SAMPLE_ROWS / DISTINCT_SHARE);
+  return count ? numbered_bits(h, h->symbols, count, key, n, limit) : INFINITY;
+}
+
+/* The cost of x alone, given one of the preceding integer keys, or in
+   steps. A cost below 'enough' ends the search, as a lower one would not
+   change the answer. The scratch vector is overwritten for each
+   alternative. */
+static double integer_cost(rws_contexts* h, const SEXP* items, unsigned at, size_t n, const uint32_t* rows,
+                           const uint32_t* x, uint32_t* scratch, double enough)
+{
+  size_t count = number_values(NULL, h, (const uint8_t*) x, SAMPLE_ROWS, 4, SAMPLE_ROWS / DISTINCT_SHARE);
+  if (!count)
     return INFINITY;
-  for (size_t j = 0; j < SAMPLE_ROWS; j++)
-    scratch[j] = x[j] - (j ? x[j - 1] : 0);
-  best = fmin(best, order_bits(h, scratch, 4, NULL, n));
-  for (unsigned k = 1; k <= at && k <= PRUNED; k++) {
+  double best = numbered_bits(h, h->symbols, count, NULL, n, INFINITY);
+  for (unsigned k = 1; k <= at && k <= PRUNED && best >= enough; k++) {
     SEXP column = items[at - k];
     if (TYPEOF(column) != INTSXP)
       continue;
     const int* data = INTEGER(column);
     for (size_t j = 0; j < SAMPLE_ROWS; j++)
       scratch[j] = (uint32_t) data[rows[j]];
-    best = fmin(best, order_bits(h, x, 4, scratch, n));
+    best = fmin(best, numbered_bits(h, h->symbols, count, scratch, n, best));
   }
-  return best;
+  if (best < enough)
+    return best;
+
+  /* last, as these numbers replace those of x */
+  for (size_t j = 0; j < SAMPLE_ROWS; j++)
+    scratch[j] = x[j] - (j ? x[j - 1] : 0);
+  return fmin(best, order_bits(h, scratch, NULL, n, best));
 }
 
 /* For x, y, z where x - y is often z, compare writing y and z first
@@ -2255,17 +2265,19 @@ static bool difference_order(rws_writer* w, const SEXP* columns, const SEXP* dat
   }
 
   rws_contexts* h = contexts_of(&w->histories);
-  double after = order_bits(h, key, 4, NULL, n);
+  double after = order_bits(h, key, NULL, n, INFINITY);
   if (!isfinite(after) || after < SAMPLE_ROWS / 2)
     return false;
-  after += order_bits(h, differences, 4, key, n);
-  double first = integer_cost(h, data, at, n, rows, values, key);
-  if (!isfinite(first) || after + SAMPLE_ROWS / 2 >= first)
+  after += order_bits(h, differences, key, n, INFINITY) + SAMPLE_ROWS / 2;
+  double first = integer_cost(h, data, at, n, rows, values, key, after);
+  if (!isfinite(first) || after >= first)
     return false;
-  double second = integer_cost(h, data, at, n, rows, other, key);
-  double given = order_bits(h, other, 4, values, n);
-  given = fmin(given, order_bits(h, differences, 4, NULL, n));
-  return second + after + SAMPLE_ROWS / 2 < first + fmin(second, given);
+
+  /* What y takes without x can use up what the move saves on x. */
+  double given = order_bits(h, other, values, n, INFINITY);
+  given = fmin(given, order_bits(h, differences, NULL, n, given));
+  double most = given + first - after;
+  return integer_cost(h, data, at, n, rows, other, key, most) < most;
 }
 
 static unsigned column_width(SEXP x)
@@ -2288,7 +2300,9 @@ static bool changes_often(SEXP x, size_t n)
   return changes >= 8;
 }
 
-static void sample_column(SEXP x, const uint32_t* rows, uint64_t* values)
+/* The numbers of a sample go to h->symbols, unless too many of its values
+   are distinct for the context model. Returns how many are, or zero. */
+static size_t number_sample(rws_contexts* h, SEXP x, const uint32_t* rows, uint64_t* values)
 {
   unsigned width = column_width(x);
   const uint8_t* data = DATAPTR_RO(x);
@@ -2296,52 +2310,65 @@ static void sample_column(SEXP x, const uint32_t* rows, uint64_t* values)
     values[i] = 0;
     memcpy(values + i, data + rows[i] * width, width);
   }
+  return number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE);
 }
 
-/* A long stretch pushes the preceding keys out of the history. Look
-   for a key just before it that takes at least one bit per row off the
-   first active column after it, even compared to the preceding row. */
-static unsigned distant_key(
+/* A long run pushes the keys before it out of the history. Look for one
+   just before the run at 'first' that takes at least one bit per row off
+   the active column at 'middle' after it, even compared to the preceding
+   row. Returns the order that brings the two together, or none. 'data' has
+   the vectors that hold the elements of 'items'. */
+static rws_column_order distant_order(
   rws_writer* w,
   const SEXP* items,
+  const SEXP* data,
   unsigned columns,
   size_t n,
   unsigned first,
   unsigned middle
 ) {
+  const rws_column_order none = { 0 };
   rws_contexts* h = contexts_of(&w->histories);
-  uint64_t* target = rws_writer_scratch(w, SAMPLE_ROWS * (2 * sizeof(uint64_t) + 2 * sizeof(uint32_t)));
-  uint64_t* values = target + SAMPLE_ROWS;
+  uint64_t* values = rws_writer_scratch(w, SAMPLE_ROWS * (sizeof(uint64_t) + 3 * sizeof(uint32_t)));
   uint32_t* rows = (uint32_t*) (values + SAMPLE_ROWS);
-  uint32_t* key = rows + SAMPLE_ROWS;
+  uint32_t* target = rows + SAMPLE_ROWS;
+  uint32_t* previous = target + SAMPLE_ROWS;
   sample_rows(rows, n, SAMPLE_ROWS);
-  sample_column(items[middle], rows, target);
-  double before = order_bits(h, target, 8, NULL, n);
-  if (!isfinite(before) || before < SAMPLE_ROWS)
-    return 0;
+  size_t count = number_sample(h, data[middle], rows, values);
+  if (!count)
+    return none;
+  memcpy(target, h->symbols, SAMPLE_ROWS * sizeof(uint32_t));
+  double before = numbered_bits(h, target, count, NULL, n, INFINITY);
+  if (before < SAMPLE_ROWS)
+    return none;
   for (size_t j = 0; j < SAMPLE_ROWS; j++)
-    key[j] = j ? h->symbols[j - 1] : UINT32_MAX;
-  double previous = order_bits(h, target, 8, key, n);
-  if (previous < before)
-    before = previous;
-  for (unsigned j = 1; j <= first && j <= PRUNED; j++) {
-    sample_column(items[first - j], rows, values);
-    if (number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE) < 2)
-      continue;
-    memcpy(key, h->symbols, SAMPLE_ROWS * sizeof(uint32_t));
-    if (order_bits(h, target, 8, key, n) + SAMPLE_ROWS < before) {
-      /* Keep nearby coded fields together. Stop at a column of mostly
-         distinct values, which cannot use the context model. */
-      unsigned end = middle + 1;
-      for (; end < columns && end - middle < PRUNED; end++) {
-        sample_column(items[end], rows, values);
-        if (!number_values(NULL, h, (const uint8_t*) values, SAMPLE_ROWS, 8, SAMPLE_ROWS / DISTINCT_SHARE))
-          break;
-      }
-      return end;
-    }
+    previous[j] = j ? target[j - 1] : UINT32_MAX;
+  before = fmin(before, numbered_bits(h, target, count, previous, n, before));
+
+  unsigned distance = 1;
+  while (number_sample(h, data[first - distance], rows, values) < 2 ||
+         numbered_bits(h, target, count, h->symbols, n, before - SAMPLE_ROWS) + SAMPLE_ROWS >= before) {
+    if (distance == first || distance == PRUNED)
+      return none;
+    distance++;
   }
-  return 0;
+
+  /* Write the end of the run before all the other columns, which stay in
+     order. The 13 to 18 columns left of it let PRUNED columns after it have
+     the key, and can still have it themselves. The columns that change most
+     are then the newest, and a later table's row map can take its rows only
+     from the newest number columns (#823). */
+  unsigned key = first - distance;
+  if (!rws_column_is_reference(w, items, key, items[key]))
+    return (rws_column_order) { 0, key + RWS_CONTEXT_KEYS + 1 - PRUNED, middle };
+
+  /* But a reference does not enter the history again, so no order brings
+     such a key nearer. Move the active columns to where it is, up to one of
+     mostly distinct values, which cannot use the context model. */
+  unsigned end = middle + 1;
+  while (end < columns && end - middle < PRUNED && number_sample(h, data[end], rows, values))
+    end++;
+  return (rws_column_order) { first, middle, end };
 }
 
 /* For columns that all have plain elements, and no more of them than
@@ -2364,10 +2391,10 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
     for (unsigned i = 0; i < columns; i++) {
       if (!changes_often(data[i], rows))
         continue;
-      if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, first, items[i])) {
-        unsigned end = distant_key(w, data, columns, rows, first, i);
-        if (end)
-          return (rws_column_order) { first, i, end };
+      if (first && i - first >= RWS_CONTEXT_KEYS && !rws_column_is_reference(w, items, i, items[i])) {
+        rws_column_order order = distant_order(w, items, data, columns, rows, first, i);
+        if (order.end)
+          return order;
       }
       first = i + 1;
     }
