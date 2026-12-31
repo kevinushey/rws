@@ -58,7 +58,16 @@ can miss useful dictionaries, especially with periodic rows.
 Balanced mode leaves a matrix alone if the usual blocks already take
 less than two bits per element. This can miss savings on correlated
 binary columns. Set `RWS_MATRIX_ROWS=1` to bypass this cutoff. Compact
-mode always proceeds after the initial sample.
+mode skips the two-bit check.
+
+In both modes, if a [QR replay](qr-replay.md) takes less than one bit
+per row, the writer tries a row dictionary only where the sample of up
+to 2,048 rows has at most four different rows per column (#833). With
+more, the index alone usually takes more than the replay. For the
+larger flight fit below the index took 637,002 bytes against a replay
+estimated at 7,144. An unusually regular index can still beat that
+estimate, so this can miss a smaller dictionary. The trial of the
+matrix's values as a single column is unchanged.
 
 The writer sorts the rows, measures the index and dictionary blocks, and
 then measures the usual blocks only until they are the larger, so most
