@@ -9,17 +9,51 @@ unavailable_codecs <- function() {
   )
 }
 
+# Builds tools/cpu-work.c and returns a function that reads its counter.
+# What it counts is in the attribute "kind".
+work_counter <- function(directory) {
+  build <- tempfile("cpu-work-")
+  dir.create(build)
+  stopifnot(file.copy(file.path(directory, "cpu-work.c"), build))
+  build <- normalizePath(build, winslash = "/")
+  library <- file.path(build, paste0("cpu-work", .Platform$dynlib.ext))
+  args <- c("CMD", "SHLIB", "-o", shQuote(library), shQuote(file.path(build, "cpu-work.c")))
+  # On Windows, R CMD SHLIB leaves a tmp.def in the working directory for a
+  # moment. Processes that start together would remove each other's.
+  owd <- setwd(build)
+  on.exit(setwd(owd))
+  output <- suppressWarnings(system2(file.path(R.home("bin"), "R"), args, stdout = TRUE, stderr = TRUE))
+  if (!is.null(attr(output, "status")) || !file.exists(library))
+    stop(paste(c("could not build tools/cpu-work.c:", output), collapse = "\n"))
+
+  symbol <- getNativeSymbolInfo("cpu_work", dyn.load(library))
+  read <- function() .C(symbol, work = 0, kind = 0L)
+  kind <- read()$kind
+  if (kind == 0)
+    stop("this system does not say how much the process has computed")
+  structure(function() read()$work, kind = c("instructions", "cycles", "cpu time")[kind])
+}
+
+# The elapsed milliseconds and the work of evaluating 'code'. Start after a
+# collection, so that no trial pays for what an earlier one left behind.
+measure_call <- function(code, work) {
+  gc(FALSE)
+  before <- work()
+  start <- bench::hires_time()
+  force(code)
+  elapsed <- as.numeric(bench::hires_time() - start) * 1000
+  list(ms = elapsed, work = work() - before)
+}
+
 # Each trial starts from the defaults. In particular, setting a switch to
 # 1 can force a full search, which is not what we want to time.
-save_trial <- function(envir, mode, path, switch) {
+save_trial <- function(envir, mode, path, switch, work) {
   if (!is.na(switch)) {
     do.call(Sys.setenv, stats::setNames(list("0"), switch))
     on.exit(Sys.unsetenv(switch))
   }
-  start <- bench::hires_time()
-  rws::rws_save(path, envir = envir, compress = mode)
-  elapsed <- as.numeric(bench::hires_time() - start) * 1000
-  list(bytes = readBin(path, "raw", file.size(path)), save = elapsed)
+  used <- measure_call(rws::rws_save(path, envir = envir, compress = mode), work)
+  c(list(bytes = readBin(path, "raw", file.size(path))), used)
 }
 
 check_workspace <- function(loaded, original) {
@@ -44,18 +78,16 @@ check_workspace <- function(loaded, original) {
   }
 }
 
-load_trial <- function(path, original, check, bytes, label, failures) {
+load_trial <- function(path, original, check, bytes, label, failures, work) {
   loaded <- new.env()
   stage <- "read"
   tryCatch({
-    start <- bench::hires_time()
-    rws::rws_load(path, envir = loaded)
-    elapsed <- as.numeric(bench::hires_time() - start) * 1000
+    used <- measure_call(rws::rws_load(path, envir = loaded), work)
     if (check) {
       stage <- "comparison"
       check_workspace(loaded, original)
     }
-    elapsed
+    used
   }, error = function(error) {
     # saveRDS records the global environment by name. Keep its bindings.
     saved <- list(label = label, bytes = bytes, x = as.list(original, all.names = TRUE))
@@ -65,54 +97,99 @@ load_trial <- function(path, original, check, bytes, label, failures) {
   })
 }
 
-# One default per round, and a second default as a noise control. Reverse
-# the order on alternate rounds. Reading an identical file is the very
-# same operation, so reuse its timing and round-trip check.
-measure_codecs <- function(envir, dir, codecs, runs, workspace, failures, modes = codec_modes) {
-  path <- file.path(dir, "codecs.rws")
+# Follow or precede each trial with a default save of its own. A single
+# default for all of them would pass its noise on to every codec at once,
+# and drift between the two would count as a difference. The control is one
+# more pair, with the defaults on both sides. Reverse the order of
+# everything on alternate rounds. Reading an identical file is the very same
+# operation, so such a pair takes the control's load for both sides.
+measure_codecs <- function(envir, dir, codecs, runs, workspace, failures, work, modes = codec_modes) {
+  paths <- c(on = file.path(dir, "default.rws"), off = file.path(dir, "trial.rws"))
   unavailable <- unavailable_codecs()
   rows <- list()
   for (mode in modes) {
     switches <- setdiff(codecs$switch[codecs[[mode]]], unavailable)
     # Comparing the objects can change R's reference counts and so the
     # sharing markers. Do this once before collecting any sizes.
-    default <- save_trial(envir, mode, path, NA_character_)$bytes
-    load_trial(path, envir, TRUE, default, paste(workspace, mode, "defaults warmup"), failures)
-    default <- save_trial(envir, mode, path, NA_character_)$bytes
-    variants <- c(NA_character_, switches, NA_character_)
-    labels <- c("defaults", paste0(switches, "=0"), "control")
+    default <- save_trial(envir, mode, paths[["on"]], NA_character_, work)$bytes
+    load_trial(paths[["on"]], envir, TRUE, default, paste(workspace, mode, "defaults warmup"), failures, work)
+    default <- save_trial(envir, mode, paths[["on"]], NA_character_, work)$bytes
+
+    variants <- c(control = NA_character_, stats::setNames(switches, switches))
     for (run in seq_len(runs)) {
-      order <- seq_along(variants)
-      if (run %% 2 == 0)
-        order <- rev(order)
-      save <- load <- sizes <- numeric(length(variants))
-      changed <- logical(length(variants))
-      for (i in order) {
-        trial <- save_trial(envir, mode, path, variants[i])
-        save[i] <- trial$save
-        sizes[i] <- length(trial$bytes)
-        changed[i] <- !identical(trial$bytes, default)
-        label <- paste(workspace, mode, labels[i], "run", run)
-        if (is.na(variants[i]) && changed[i]) {
-          saved <- list(label = label, bytes = trial$bytes, default = default)
-          stop(label, " differs from the default save. Saved as ", save_round_trip(saved, failures))
+      sides <- if (run %% 2 == 1) c("on", "off") else c("off", "on")
+      pairs <- list()
+      for (name in if (run %% 2 == 1) names(variants) else rev(names(variants))) {
+        save <- load <- list()
+        for (side in sides) {
+          switch <- if (side == "on") NA_character_ else variants[[name]]
+          save[[side]] <- save_trial(envir, mode, paths[[side]], switch, work)
+          if (is.na(switch) && !identical(save[[side]]$bytes, default)) {
+            label <- paste(workspace, mode, "defaults", side, "for", name, "run", run)
+            saved <- list(label = label, bytes = save[[side]]$bytes, default = default)
+            stop(label, " differ from the default save. Saved as ", save_round_trip(saved, failures))
+          }
         }
-        if (changed[i] || is.na(variants[i]))
-          load[i] <- load_trial(path, envir, run == 1, trial$bytes, label, failures)
+
+        changed <- !identical(save$off$bytes, default)
+        if (changed || name == "control") {
+          for (side in sides) {
+            label <- paste0(workspace, " ", mode, " ", name, if (side == "off" && changed) "=0", " run ", run)
+            check <- run == 1 && side == "off"
+            load[[side]] <- load_trial(paths[[side]], envir, check, save[[side]]$bytes, label, failures, work)
+          }
+        }
+
+        without <- length(save$off$bytes)
+        size <- list(changed = changed, without = without, saved = without - length(default))
+        pairs[[name]] <- list(size = size, save = lapply(save, `[`, c("ms", "work")), load = load)
       }
-      same <- !changed & !is.na(variants)
-      load[same] <- load[1]
+
+      for (name in c(switches, "control")) {
+        pair <- pairs[[name]]
+        if (!length(pair$load))
+          pair$load <- list(on = pairs$control$load$on, off = pairs$control$load$on)
+        rows[[length(rows) + 1]] <- data.frame(
+          mode = mode,
+          switch = name,
+          run = run,
+          pair$size,
+          save_off = pair$save$off$ms,
+          save_on = pair$save$on$ms,
+          load_off = pair$load$off$ms,
+          load_on = pair$load$on$ms,
+          save_off_work = pair$save$off$work,
+          save_on_work = pair$save$on$work,
+          load_off_work = pair$load$off$work,
+          load_on_work = pair$load$on$work,
+          counter = attr(work, "kind")
+        )
+      }
+    }
+  }
+  do.call(rbind, rows)
+}
+
+# Only the sizes, from one save for each switch. Unlike times they are exact,
+# so this can run while the machine is busy. Nothing but the default is
+# loaded: measure_codecs() checks the files it times.
+size_codecs <- function(envir, dir, codecs, workspace, failures, modes = codec_modes) {
+  path <- file.path(dir, "sizes.rws")
+  save <- function(mode, switch) save_trial(envir, mode, path, switch, function() 0)$bytes
+  rows <- list()
+  for (mode in modes) {
+    # as in measure_codecs(), before collecting any sizes
+    default <- save(mode, NA_character_)
+    load_trial(path, envir, TRUE, default, paste(workspace, mode, "defaults warmup"), failures, function() 0)
+    default <- save(mode, NA_character_)
+    for (switch in setdiff(codecs$switch[codecs[[mode]]], unavailable_codecs())) {
+      bytes <- save(mode, switch)
       rows[[length(rows) + 1]] <- data.frame(
         mode = mode,
-        switch = c(switches, "control"),
-        run = run,
-        changed = changed[-1],
-        without = sizes[-1],
-        saved = sizes[-1] - sizes[1],
-        save_off = save[-1],
-        save_on = save[1],
-        load_off = load[-1],
-        load_on = load[1]
+        switch = switch,
+        changed = !identical(bytes, default),
+        without = length(bytes),
+        saved = length(bytes) - length(default)
       )
     }
   }
@@ -134,25 +211,40 @@ write_measurements <- function(path, results) {
     stop("could not save measurements to ", path)
 }
 
-# Thresholds use percentages (1 means 1%) and milliseconds per MiB.
+# What decides whether a trial belongs in a mode is the price of a MiB, in
+# milliseconds of one save and one load, and how much longer it may take to
+# load everything. The overhead of a trial on files it does little for is a
+# question of its own: see score_codec(). Percentages are as printed (1
+# means 1%).
 codec_limits <- data.frame(
   mode = codec_modes,
   ms_per_mib = c(2, 25, 250),
-  save_p95 = c(1, 3, 5),
-  load_pct = c(1, 5, 25)
+  load_pct = c(1, 5, 25),
+  overhead_pct = c(1, 3, 5),
+  overhead_ms = c(1, 1, 1)
 )
 
 # Check the coverage before reducing the measurements. A missing result
-# must never look like a trial that cost nothing or never won.
-codec_results <- function(trials, codecs, workspaces, unavailable = character()) {
+# must never look like a trial that cost nothing or never won. Returns the
+# trials with what compare_pairs() adds.
+check_trials <- function(trials, codecs, workspaces, unavailable = character()) {
+  timing <- c("save_off", "save_on", "load_off", "load_on")
+  counts <- paste0(timing, "_work")
+  absent <- setdiff(c(counts, "counter"), names(trials))
+  if (length(absent) > 0)
+    stop("the measurements have no counts of work. Measure again with this checkout.")
+
   if (anyNA(trials) || any(!is.finite(trials$run) | trials$run < 1) ||
       any(!is.finite(trials$without) | !is.finite(trials$saved)) ||
       any(trials$without <= 0 | trials$without <= trials$saved))
     stop("invalid codec measurements")
-  timing <- c("save_off", "save_on", "load_off", "load_on")
-  times <- as.matrix(trials[timing])
+  times <- as.matrix(trials[c(timing, counts)])
   if (any(!is.finite(times) | times <= 0))
     stop("invalid codec timings")
+  if (length(unique(trials$counter)) != 1)
+    stop("the measurements count different kinds of work: ", paste(unique(trials$counter), collapse = ", "))
+  if (length(unique(trials$machine)) > 1)
+    stop("the measurements are from different machines: ", paste(unique(trials$machine), collapse = ", "))
 
   keys <- c("mode", "switch", "workspace")
   expected <- lapply(codec_modes, function(mode) {
@@ -173,7 +265,6 @@ codec_results <- function(trials, codecs, workspaces, unavailable = character())
   if (nrow(trials) != nrow(expected) || !setequal(key(trials), key(expected)))
     stop("missing, duplicate or unexpected codec measurements")
 
-  # As in compare-builds.R, take the fastest save and load independently.
   # Keep file sizes exact. Even a one-byte disagreement needs investigation.
   sizes <- unique(trials[c(keys, "changed", "without", "saved")])
   if (anyDuplicated(sizes[keys]))
@@ -187,73 +278,179 @@ codec_results <- function(trials, codecs, workspaces, unavailable = character())
     stop("inconsistent default sizes")
   if (any(!sizes$changed & sizes$saved != 0) || any(sizes$changed & sizes$switch == "control"))
     stop("inconsistent byte comparisons")
-  best <- stats::aggregate(trials[timing], trials[keys], min)
-  merge(sizes, best, by = keys)
+
+  compare_pairs(trials)
 }
 
-score_codec <- function(x, limits) {
-  saved <- sum(x$saved)
-  without <- sum(x$without)
-  share <- x$saved / x$without
+# How much more each default takes than the trial it is paired with, in
+# percent and in milliseconds. Counts of work repeat far better than times,
+# so the percentage comes from those. Only the scale comes from the timer:
+# the fastest default save or load of the workspace in that mode.
+compare_pairs <- function(trials) {
+  for (direction in c("save", "load")) {
+    on <- trials[[paste0(direction, "_on")]]
+    fastest <- stats::ave(on, trials$mode, trials$workspace, FUN = min)
+    ratio <- trials[[paste0(direction, "_on_work")]] / trials[[paste0(direction, "_off_work")]]
+    trials[[paste0(direction, "_ms")]] <- fastest
+    trials[[paste0(direction, "_pct")]] <- 100 * (ratio - 1)
+    trials[[paste0(direction, "_extra")]] <- fastest * (1 - 1 / ratio)
+  }
+  trials
+}
+
+# One row for each workspace, mode and switch: its sizes, the fastest
+# default save and load, and the median change in each with the switch on.
+codec_results <- function(trials) {
+  keys <- c("mode", "switch", "workspace")
+  fixed <- unique(trials[c(keys, "changed", "without", "saved", "save_ms", "load_ms")])
+  change <- stats::aggregate(trials[c("save_pct", "load_pct")], trials[keys], stats::median)
+  merge(fixed, change, by = keys)
+}
+
+# The median over the rounds, and bounds that hold it with at least 90%
+# confidence whatever the noise looks like: two of the sorted values, which
+# with five rounds are the smallest and the largest. Fewer rounds than that
+# cannot give such bounds.
+estimate <- function(x) {
+  x <- sort(x)
+  below <- stats::qbinom(0.05, length(x), 0.5)
+  bounds <- if (below > 0) x[c(below, length(x) + 1 - below)] else c(-Inf, Inf)
+  c(middle = stats::median(x), low = bounds[[1]], high = bounds[[2]])
+}
+
+# What one switch saves in one mode. 'files' has a row for each workspace.
+score_sizes <- function(files) {
+  saved <- sum(files$saved)
+  without <- sum(files$without)
+  share <- files$saved / files$without
   general <- saved / without >= 0.001
-  specialty <- share >= 0.02 & x$saved >= 32 * 1024
-  useful <- saved > 0 && (general || any(specialty))
+  specialty <- share >= 0.02 & files$saved >= 32 * 1024
   # The strongest percentage saving need not be the one that cleared
   # the absolute threshold. Show a qualifying example when one exists.
   candidates <- if (any(specialty)) which(specialty) else seq_along(share)
   example <- candidates[which.max(share[candidates])]
-
-  save_ms <- sum(x$save_on - x$save_off)
-  load_ms <- sum(x$load_on - x$load_off)
-  extra <- save_ms + load_ms
-  cost <- if (saved > 0) extra / (saved / 2^20) else NA_real_
-  ineffective <- share < 0.01
-  overhead <- 100 * (x$save_on - x$save_off) / x$save_off
-  p95 <- if (any(ineffective))
-    unname(stats::quantile(overhead[ineffective], 0.95)) else NA_real_
-  load <- 100 * load_ms / sum(x$load_off)
-  failed <- c(
-    if (!useful) "size",
-    if (saved > 0 && cost > limits$ms_per_mib) "cost",
-    if (any(ineffective) && p95 > limits$save_p95) "save",
-    if (load > limits$load_pct) "load"
-  )
-  control <- x$switch[1] == "control"
   data.frame(
-    mode = x$mode[1],
-    switch = x$switch[1],
-    workspaces = nrow(x),
-    smaller = sum(x$saved > 0),
-    larger = sum(x$saved < 0),
+    workspaces = nrow(files),
+    smaller = sum(files$saved > 0),
+    larger = sum(files$saved < 0),
     saved_bytes = saved,
     saved_pct = 100 * saved / without,
-    general = general,
-    specialist = any(specialty),
-    example = if (share[example] > 0) x$workspace[example] else NA_character_,
+    # Too little to earn a place in the format, whatever it costs a mode.
+    little = saved <= 0 || !(general || any(specialty)),
+    example = if (share[example] > 0) files$workspace[example] else NA_character_,
     example_pct = max(0, share[example]) * 100,
-    example_bytes = max(0, x$saved[example]),
-    extra_save_ms = save_ms,
-    extra_load_ms = load_ms,
-    ineffective = sum(ineffective),
-    ms_per_mib = cost,
-    save_p95 = p95,
-    load_pct = load,
-    result = if (control) "control" else if (length(failed)) "fail" else "pass",
-    failed = if (control) "" else paste(failed, collapse = ", ")
+    example_bytes = max(0, files$saved[example])
   )
 }
 
-codec_scorecard <- function(results, limits = codec_limits) {
-  groups <- split(results, list(results$mode, results$switch), drop = TRUE)
+# 'x' has every round of one switch in one mode. Two separate questions:
+#
+# - result: are the bytes saved worth more than the time they take? Charge
+#   the extra time of one save and one load of every workspace, including
+#   losses and unchanged files. A trial fails only if it misses a limit at
+#   both bounds, and is unclear if a limit lies between them.
+# - overhead: does the search give up soon enough where it saves less than
+#   1%? A workspace is slow if every bound is over both limits. This calls
+#   for a cheaper way out of the search, whatever the result is.
+score_codec <- function(x, limits) {
+  x <- x[order(x$workspace, x$run), ]
+  files <- x[!duplicated(x$workspace), ]
+  rounds <- function(column) matrix(x[[column]], nrow(files), byrow = TRUE)
+
+  saved <- sum(files$saved)
+  save_extra <- rounds("save_extra")
+  load_extra <- rounds("load_extra")
+  extra <- estimate(colSums(save_extra) + colSums(load_extra))
+  cost <- if (saved > 0) extra / (saved / 2^20) else c(middle = NA, low = NA, high = NA)
+  load <- estimate(100 * colSums(load_extra) / colSums(files$load_ms - load_extra))
+  # The timer's own answer. One far from 'extra' says that the work counted
+  # is not what takes the time.
+  timed <- stats::median(colSums(rounds("save_on") - rounds("save_off") + rounds("load_on") - rounds("load_off")))
+
+  low <- c(cost = cost[["low"]], load = load[["low"]])
+  high <- c(cost = cost[["high"]], load = load[["high"]])
+  limit <- c(cost = limits$ms_per_mib, load = limits$load_pct)
+  failed <- names(limit)[!is.na(low) & low > limit]
+  unclear <- names(limit)[!is.na(low) & low <= limit & high > limit]
+  if (saved <= 0)
+    failed <- c("size", failed)
+
+  idle <- which(files$saved / files$without < 0.01)
+  named <- c(middle = 0, low = 0, high = 0)
+  save_pct <- rounds("save_pct")
+  pct <- vapply(idle, function(i) estimate(save_pct[i, ]), named)
+  ms <- vapply(idle, function(i) estimate(save_extra[i, ]), named)
+  slow <- pct["low", ] > limits$overhead_pct & ms["low", ] > limits$overhead_ms
+  # Without bounds nothing is known to be fast either.
+  suspect <- !slow & (pct["middle", ] > limits$overhead_pct & ms["middle", ] > limits$overhead_ms | !is.finite(pct["low", ]))
+  shown <- if (any(slow)) which(slow) else if (any(suspect)) which(suspect) else seq_along(idle)
+  worst <- shown[which.max(ms["middle", shown])]
+  control <- x$switch[1] == "control"
+
+  data.frame(
+    mode = x$mode[1],
+    switch = x$switch[1],
+    score_sizes(files),
+    extra_ms = extra[["middle"]],
+    extra_low = extra[["low"]],
+    extra_high = extra[["high"]],
+    timed_ms = timed,
+    ms_per_mib = cost[["middle"]],
+    ms_per_mib_low = cost[["low"]],
+    ms_per_mib_high = cost[["high"]],
+    load_pct = load[["middle"]],
+    load_low = load[["low"]],
+    load_high = load[["high"]],
+    result = if (control) "control" else if (length(failed)) "fail" else if (length(unclear)) "unclear" else "pass",
+    reasons = if (control) "" else paste(if (length(failed)) failed else unclear, collapse = ", "),
+    idle = length(idle),
+    overhead = if (!length(idle)) "none" else if (any(slow)) "slow" else if (any(suspect)) "unclear" else "ok",
+    slow = sum(slow),
+    worst = if (length(idle)) files$workspace[idle[worst]] else NA_character_,
+    worst_pct = if (length(idle)) pct["middle", worst] else NA_real_,
+    worst_ms = if (length(idle)) ms["middle", worst] else NA_real_
+  )
+}
+
+codec_scorecard <- function(trials, limits = codec_limits) {
+  groups <- split(trials, list(trials$mode, trials$switch), drop = TRUE)
   scores <- lapply(groups, function(x) {
     limit <- limits[limits$mode == x$mode[1], ]
     score_codec(x, limit)
   })
-  scores <- do.call(rbind, scores)
-  outcome <- match(scores$result, c("control", "pass", "fail"))
-  scores <- scores[order(match(scores$mode, limits$mode), outcome, -scores$saved_pct), ]
+  sort_scores(do.call(rbind, scores))
+}
+
+sort_scores <- function(scores) {
+  outcome <- match(scores$result, c("control", "pass", "unclear", "fail"))
+  scores <- scores[order(match(scores$mode, codec_modes), outcome, -scores$saved_pct), ]
   rownames(scores) <- NULL
   scores
+}
+
+# What the defaults cost against themselves is noise, and so is any saving
+# worth less than that. 'scores' are those of one mode.
+control_note <- function(scores, limits = codec_limits) {
+  control <- scores[scores$result == "control", ]
+  if (!is.finite(control$extra_low))
+    return("Fewer than five rounds cannot tell a difference from noise, so no codec can pass.")
+  noise <- max(abs(c(control$extra_low, control$extra_high)))
+  kib <- 1024 * noise / limits$ms_per_mib[limits$mode == control$mode]
+  note <- sprintf(
+    "The defaults differed from themselves by %.1f to %.1f ms over all workspaces. Expect no clear result for a codec that saves less than %s KiB.",
+    control$extra_low, control$extra_high, format(ceiling(kib), big.mark = ",")
+  )
+  if (control$overhead != "ok")
+    note <- paste(note, "They also differed on", control$worst, "alone. Measure again on a quieter machine.")
+  note
+}
+
+# Switches that save too little in every mode that tries them. A mode can
+# drop one at any time, but a release has to read what it wrote for good.
+little_codecs <- function(scores) {
+  scores <- scores[scores$result != "control", ]
+  little <- tapply(scores$little, scores$switch, all)
+  names(little)[little]
 }
 
 # Both the report and the standalone runner use the same catalogue.
@@ -278,23 +475,36 @@ read_codecs <- function(directory, installed = system.file("codecs.csv", package
 }
 
 codec_table <- function(scores, codecs) {
-  pct <- function(x) {
+  pct <- function(x, sign = "") {
     x[abs(x) < 0.005] <- 0
-    ifelse(is.na(x), "—", sprintf("%.2f%%", x))
+    ifelse(is.na(x), "—", sprintf(paste0("%", sign, ".2f%%"), x))
   }
-  cost <- scores$ms_per_mib
-  shown <- ifelse(abs(cost) < 100, sprintf("%.2f", cost), format(round(cost), big.mark = ",", trim = TRUE))
+  number <- function(x) {
+    ifelse(abs(x) < 100, sprintf("%.2f", x), format(round(x), big.mark = ",", trim = TRUE))
+  }
+  bounds <- function(show, middle, low, high) {
+    ifelse(is.finite(low), paste0(show(middle), " (", show(low), " to ", show(high), ")"), show(middle))
+  }
+  cost <- bounds(number, scores$ms_per_mib, scores$ms_per_mib_low, scores$ms_per_mib_high)
+  load <- bounds(pct, scores$load_pct, scores$load_low, scores$load_high)
   labels <- codecs$encoding[match(scores$switch, codecs$switch)]
   bytes <- format(scores$example_bytes, big.mark = ",", scientific = FALSE, trim = TRUE)
   example <- paste0(scores$example, " ", pct(scores$example_pct), " (", bytes, " B)")
+  # see tools/codec-reuse.R
+  source <- if (is.null(scores$reused)) "" else ifelse(scores$reused, paste0(", from ", scores$timed), "")
+  worst <- sprintf("%s %s (%.1f ms)", scores$worst, pct(scores$worst_pct, "+"), scores$worst_ms)
   data.frame(
     Encoding = ifelse(scores$result == "control", "Defaults vs. defaults", labels),
     Saved = ifelse(scores$saved_pct == 0, "0%", sprintf("%.3g%%", scores$saved_pct)),
     Example = ifelse(is.na(scores$example), "—", example),
-    `ms/MiB` = ifelse(is.na(cost), "—", shown),
-    `Save p95` = pct(scores$save_p95),
-    Load = pct(scores$load_pct),
-    Result = ifelse(scores$result == "fail", paste("Fail", scores$failed), scores$result),
+    `ms/MiB` = ifelse(is.na(scores$ms_per_mib), "—", cost),
+    Load = load,
+    Result = paste0(trimws(paste(scores$result, scores$reasons)), source),
+    Overhead = ifelse(
+      scores$overhead == "slow",
+      paste0(scores$slow, " slow: ", worst),
+      ifelse(scores$overhead == "unclear", paste0("unclear: ", worst), ifelse(scores$overhead == "none", "—", "ok"))
+    ),
     check.names = FALSE
   )
 }
