@@ -732,15 +732,15 @@ static bool few_bits(rws_writer* w, const uint8_t* data, size_t n, unsigned widt
 }
 
 /* Whether ordinary blocks that take 'size' bytes for 'n' elements leave an
-   index of 'bits' bits too little to save. An index compresses too, and
-   can win with up to 1.3 times the bits that they take. The columns of a
-   matrix that has 'lost' the layouts of its own are held to what
-   promising_column() asks: see tools/matrix-rows.md. */
+   index of 'bits' bits too little to save. An index compresses too, where
+   its codes repeat in runs, and has won with 2.4 times the bits that the
+   blocks take. The columns of a matrix that has 'lost' the layouts of its
+   own are held to what promising_column() asks: see tools/matrix-rows.md. */
 static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
 {
   if (lost)
     return 8 * (uint64_t) size <= (uint64_t) n * (bits + 1);
-  return 3 * 8 * (uint64_t) size < 2 * (uint64_t) n * bits;
+  return 4 * 8 * (uint64_t) size < (uint64_t) n * bits;
 }
 
 /* What the blocks of a column are likely to take, or 0 if they have to be
@@ -748,15 +748,15 @@ static bool blocks_suffice(size_t size, size_t n, unsigned bits, bool lost)
    to it are only measured now and then, as with any other trial that keeps
    losing. The other columns are expected to take what the last measured
    one did for a row, or what their own first rows do if that is less: an
-   earlier vector can predict them. */
-static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, unsigned width)
+   earlier vector can predict them. '*slot' is that of the dictionary. */
+static size_t expected_literal(rws_writer* w, const uint8_t* data, size_t rows, unsigned width, int* slot)
 {
   if (!w->policy.try_shared_dictionaries)
     return 0;
-  int slot = find_dictionary(&w->histories, data, rows, width, 24);
-  if (slot < 0)
+  *slot = find_dictionary(&w->histories, data, rows, width, 24);
+  if (*slot < 0)
     return 0;
-  rws_column_dictionary* d = &w->histories.dictionaries[slot];
+  rws_column_dictionary* d = &w->histories.dictionaries[*slot];
   if (rws_literal_due(w, &d->blocks))
     return 0;
 
@@ -826,11 +826,12 @@ bool rws_plan_matrix(
      its literal measured already. */
   size_t literal = measured ? measured : SIZE_MAX;
   size_t expected = 0;
+  int loses_to = -1;
   rws_measure blocks, *steps = NULL;
   if (sample && !measured && columns == 1 && rival == SIZE_MAX) {
     steps = &blocks;
     rws_start_measure(w, steps, data, n * width, width);
-    expected = expected_literal(w, data, rows, width);
+    expected = expected_literal(w, data, rows, width, &loses_to);
     if (!expected && !rws_measure_blocks(w, steps, steps->size) &&
         blocks_suffice(steps->size, steps->offset / width, bits, lost))
       rws_measure_blocks(w, steps, SIZE_MAX);
@@ -870,10 +871,11 @@ bool rws_plan_matrix(
   int* remapped = (int*) (column + rows * 8);
   uint8_t* extra = column + rows * 16;
   bool shares = false;
-  if (columns == 1 && w->policy.try_shared_dictionaries) {
+  if (columns == 1) {
     rws_gather(column, data, (const uint32_t*) order, distinct, width);
     /* a few matches such as zero and NA alone rarely pay for a wider index */
-    slot = find_dictionary(&w->histories, column, distinct, width, 3);
+    if (w->policy.try_shared_dictionaries)
+      slot = find_dictionary(&w->histories, column, distinct, width, 3);
   }
   if (slot >= 0) {
     /* An index that gets no wider for a dictionary that has all of the
@@ -901,7 +903,8 @@ bool rws_plan_matrix(
     if (size >= literal || size >= rival)
       slot = -1;
     for (size_t j = 0; j < n && size < literal && size < rival; j += rows) {
-      rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
+      if (columns > 1)
+        rws_gather(column, data + j * width, (const uint32_t*) order, distinct, width);
       size += rws_part_cost(w, column, distinct * width, width);
     }
   }
@@ -921,6 +924,10 @@ bool rws_plan_matrix(
     }
   }
   w->prediction = saved;
+
+  /* the blocks are known to lose to that dictionary and to no other */
+  if (slot != loses_to)
+    expected = 0;
 
   /* Allow for all four varints in the surrounding metadata. Masks can
      reuse the literal's cost only if it was measured in full. A rival is

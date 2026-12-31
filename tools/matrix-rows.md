@@ -90,9 +90,12 @@ to pay for its time (#820):
 - A single column next to a layout that already takes under a bit per
   element, such as a replay, is left to that layout.
 - A single column has its first block measured before the sort. If that
-  takes at most two thirds of the bits that an index would take, by the
+  takes under a quarter of the bits that an index would take, by the
   estimate under [plain vectors](#plain-vectors), the rest is measured
-  too, and the sort is skipped if all of it does. For the values of a
+  too, and the sort is skipped if all of it does. An index whose codes
+  repeat in runs compresses well below those bits: the wages of
+  `mlogit::JapaneseFDI` take 5.0 bits each as blocks and 4.6 with a
+  dictionary, whose index has codes of 12. For the values of a
   matrix whose layouts were tried or turned away, the test is the
   stricter one described there. Measuring stops and goes on between
   blocks, so no block is measured twice.

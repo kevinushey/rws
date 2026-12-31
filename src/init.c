@@ -928,9 +928,13 @@ static SEXP r_rws_diagnostics(SEXP object)
   collect_diagnostics(object, RWS_BALANCED, &stats);
 
 #define RWS_STAT_ENTRY(name) { #name, stats.values[RWS_STAT_##name] },
-  const diagnostic entries[] = { RWS_DIAGNOSTICS(RWS_STAT_ENTRY) };
+  const diagnostic entries[] = {
+    RWS_DIAGNOSTICS(RWS_STAT_ENTRY)
+    /* not one of the '_blocks' that add up to those of the stream */
+    { "blocks_measured", (double) stats.measured_blocks }
+  };
 #undef RWS_STAT_ENTRY
-  return named_diagnostics(entries, RWS_STAT_COUNT);
+  return named_diagnostics(entries, RWS_STAT_COUNT + 1);
 }
 
 /* The number of contexts of 'levels', once the arguments that the two

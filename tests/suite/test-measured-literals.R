@@ -163,6 +163,12 @@ test_that("balanced mode measures the blocks of a column in steps, and each of t
   expect_identical(replayed_size(list(loses, rev(loses)), "balanced"), 2 * 8 * n)
   # with no more kept than this, every block is made again
   expect_identical(replayed_size(loses, "balanced", limit = 1e4), 0)
+
+  # Five blocks of values, the first of them before the sort, three of the
+  # index and three of the dictionary.
+  measured <- function(x) .Call(rws:::r_rws_diagnostics, x)[["blocks_measured"]]
+  expect_identical(ceiling(c(8 * n, 4 * n, 8 * length(unique(loses))) / 2^18), c(5, 3, 3))
+  expect_identical(measured(loses), 5 + 3 + 3)
   Sys.setenv(RWS_MATRIX_ROWS = 0)
   before <- rws_serialize(loses)
   Sys.unsetenv("RWS_MATRIX_ROWS")

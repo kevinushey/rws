@@ -2140,6 +2140,9 @@ bool rws_literal_due(rws_writer* w, rws_backoff* b)
 
 void rws_literal_tried(rws_backoff* b, bool won)
 {
+  /* a literal can also be measured, and win, before its turn */
+  if (won)
+    b->wait = 0;
   trial_tried(b, won, NULL, 0);
 }
 

@@ -10,8 +10,12 @@ Set `RWS_DELTA`, `RWS_ALIGN`, `RWS_RECORDS` or `RWS_DEDUP_PAYLOADS`
 to `1` to bypass that method's balanced sampling check. Grid detection
 always uses a sample. Set `RWS_MATRIX_ROWS=1` to try sorting even when
 ordinary blocks use less than two bits per element, or when no whole
-rows repeat. The counters include
-only the chosen matrix layout.
+rows repeat. The counters include only the chosen matrix layout, except
+for three of the trials themselves: `numbered_rows` is how many rows
+this one numbered, `literal_waited` how many columns it was to pass over
+the ordinary blocks of, as those [keep
+losing](matrix-rows.md#sharing-a-dictionary-across-vectors), and
+`blocks_measured` how many blocks all trials made only for their size.
 
 Balanced mode also samples [numeric prediction](prediction.md).
 Set `RWS_PREDICT=0` and `RWS_DECIMAL_PREDICTION=0` to exclude both the

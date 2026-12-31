@@ -679,7 +679,7 @@ test_that("a losing matrix trial leaves the ordinary blocks unchanged", {
   expect_identical(written_bytes(later, TRUE), ordinary)
   tried <- .Call(rws:::r_rws_diagnostics, later)
   expect_gt(tried[["numbered_rows"]], 0)
-  written <- names(totals) != "numbered_rows"
+  written <- !names(totals) %in% c("numbered_rows", "blocks_measured")
   expect_identical(tried[written], totals[written])
   expect_gt(totals[["lookup"]], 0)
   expect_identical(rws_unserialize(ordinary), later)

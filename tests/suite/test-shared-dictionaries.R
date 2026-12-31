@@ -166,6 +166,23 @@ test_that("a shared dictionary needs an occupied slot of the right width and val
   expect_error(rws_unserialize(stream(code = 1L, count = 0)), "invalid matrix row index")
 })
 
+test_that("a column that waits but takes a dictionary of its own has its blocks measured", {
+  scope_envvars(compression_switches)
+  set.seed(821)
+  prices <- runif(50000)
+  x <- replicate(4, sample(rep(prices, 2)), simplify = FALSE)
+  # so few of the values that an index into them alone is narrower
+  few <- sample(prices[1:3000], 100000, replace = TRUE)
+  stats <- function(x) .Call(rws:::r_rws_diagnostics, x)[c("literal_waited", "blocks_measured")]
+
+  on_time <- stats(c(x[1:3], list(few))) - stats(x[1:3])
+  waits <- stats(c(x, list(few))) - stats(x)
+  expect_identical(on_time[["literal_waited"]], 0)
+  expect_identical(waits[["literal_waited"]], 1)
+  # and one more, of the first rows, for what the rest may take
+  expect_identical(waits[["blocks_measured"]], on_time[["blocks_measured"]] + 1)
+})
+
 test_that("blocks that keep losing to a shared dictionary are measured only now and then", {
   scope_envvars(compression_switches)
   set.seed(820)
@@ -192,6 +209,9 @@ test_that("blocks that keep losing to a shared dictionary are measured only now 
   expect_identical(waited(copy), 1 + 2 + 3)
   expect_lt(length(rws_serialize(copy)) - length(rws_serialize(x[1:11])), 0.1 * min(shares))
   expect_identical(rws_unserialize(rws_serialize(copy)), copy)
+
+  # Its blocks won, so those of the next columns are measured again.
+  expect_identical(waited(c(copy, x[12], lapply(x[1:2], rev))), 1 + 2 + 3)
 
   # Without a slot to share, all are measured.
   Sys.setenv(RWS_SHARED_DICTIONARIES = 0)
