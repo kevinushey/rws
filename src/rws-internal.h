@@ -315,6 +315,7 @@ void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_
   X(palette_skipped) \
   X(patch_width_skipped) \
   X(delta_scan_skipped) \
+  X(delta_groups) \
   X(delta_codes_skipped) \
   X(decimal_plans) \
   X(dict_short) \
@@ -365,14 +366,19 @@ typedef struct rws_diagnostics {
   size_t plain_skipped; /* see sample_loses() */
   size_t whole_trials;
   size_t difference_trials;
+  size_t ordered_trials;
   size_t text_trials;
   size_t prefix_trials;
   size_t ordinary_trials; /* of blocks that can have a prefix */
   size_t matcher_starts;
   size_t decimal_conversions;
   size_t context_allowance;
+  size_t context_samples; /* on which contexts were chosen */
   size_t single_key_trials;
+  size_t transform_rows; /* in the samples that steps and differences are screened on */
+  size_t transform_trials;
   size_t scale_trials;
+  size_t aligned_trials;
   size_t measured_blocks; /* and not written */
 } rws_diagnostics;
 
@@ -1124,12 +1130,13 @@ typedef struct rws_measured {
 } rws_measured;
 
 /* The blocks of a layout that is made of several vectors, as they were last
-   measured, to write rather than make again: the rows of a wide matrix, or
-   the index and the columns of a row dictionary. A part is gathered into a
-   buffer that the next one takes, so its blocks are kept whole: none of
-   their bytes stay in the matrix. The blocks of the matrix's literal are
-   kept meanwhile, and only one of the two is written, so the blocks kept
-   can be those of the last rows alone: see rws_doubt_parts(). */
+   measured, to write rather than make again: the rows of a wide matrix, the
+   index and the columns of a row dictionary, or the values that a missing
+   mask leaves, which are kept as a matrix of no rows. A part is gathered
+   into a buffer that the next one takes, so its blocks are kept whole: none
+   of their bytes stay in the vector. The blocks of its literal are kept
+   meanwhile, and only one of the two is written, so the blocks kept can be
+   those of the last rows alone: see rws_doubt_parts(). */
 typedef struct rws_measured_parts {
   rws_measured part;     /* the blocks of the part being measured */
   const void* data;      /* the matrix, or NULL if no blocks of it are kept to its end */
@@ -1806,6 +1813,8 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
    smaller than its blocks by a margin, for rws_write_contexts() to write,
    or SIZE_MAX. '*literal' is as 'cost' for rws_plan_matrix(). */
 size_t rws_plan_contexts(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t kind, size_t* literal);
+/* How much of the size that it returned is its margin, and not in the file. */
+size_t rws_planned_margin(const rws_writer* w);
 void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 
 /* The same for the indices of a string dictionary of 'distinct' strings,
@@ -2108,8 +2117,10 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
-/* The slot of a winning mask, or -1. Even a losing trial can add a mask. */
-int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal);
+/* The slot of a winning mask, or -1. Even a losing trial can add a mask.
+   'literal' is what the blocks take, or zero if that is not known; or what
+   the column takes 'coded' from its contexts. */
+int rws_plan_mask(rws_writer* w, const uint8_t* data, size_t n, uint8_t kind, size_t literal, bool coded);
 /* The reader keeps a new mask of every literal, in blocks or coded. Call
    this for one that is written, and not for a plan that is dropped. */
 void rws_keep_planned_mask(rws_writer* w);
@@ -2664,7 +2675,14 @@ size_t rws_encode_decimal_prediction(
   uint8_t* dest,
   uint8_t* scratch
 );
-size_t rws_encode_ordered(rws_writer* w, const uint8_t* data, size_t n, size_t budget, uint8_t* dest, uint8_t* scratch);
+size_t rws_encode_ordered(
+  rws_writer* w,
+  rws_diagnostics* stats,
+  const uint8_t* data,
+  size_t n,
+  size_t budget,
+  uint8_t* dest
+);
 size_t rws_encode_group_lookup(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 size_t rws_encode_prediction(
   rws_writer* w,

@@ -193,3 +193,43 @@ test_that("the scale sample reuses a repeated exception before rejecting a block
   x[1L + (0:3) * 1024L] <- pi
   expect_identical(compact_trials(x)[["decimal_conversions"]], 1)
 })
+
+test_that("a block with too many exceptions is given up on after a part of it", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  scope_compression_test(c("RWS_MATRIX_ROWS", "RWS_SCALES"))
+  set.seed(831)
+  # Each value comes back four times, so pricing the block for a dictionary
+  # counts the conversions. An eighth of the values have no short decimal,
+  # four times what a block may have, but the first sample misses none.
+  n <- 32768L
+  distinct <- signif(rlnorm(n / 4, 0, 4), 3)
+  distinct[seq_len(n / 32)] <- runif(n / 32)
+  x <- sample(rep(distinct, 4))
+  x[1L + (0:31) * 1024L] <- 2.5
+  conversions <- compact_trials(x)[["decimal_conversions"]]
+  expect_gt(conversions, 1) # the sample alone needs one
+  expect_lt(conversions, length(distinct) / 4)
+})
+
+test_that("exceptions just under the limit are found wherever they are", {
+  skip_if_not(packs_decimals(), "a build with binary64 arithmetic")
+  scope_compression_test(RWS_SCALES = 1)
+  set.seed(831)
+  n <- 32768L
+  x <- signif(rlnorm(n, 0, 4), 3)
+  sampled <- 1L + (0:31) * 1024L
+  places <- list(
+    spread = sample(setdiff(seq_len(n), sampled), 1000L),
+    first = setdiff(seq_len(1010L), sampled)[1:1000],
+    last = n - 999:0,
+    every_32nd = seq(2L, n, 32L)[1:1000]
+  )
+  for (at in places) {
+    y <- replace(x, at, runif(1000L))
+    bytes <- rws_serialize(y, "compact")
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$method[2], 0x02L)
+    expect_identical(bytes[blocks$payload[2] + 5:6], as.raw(c(0xe8, 0x03)))
+    expect_true(identical(writeBin(y, raw()), writeBin(rws_unserialize(bytes), raw())))
+  }
+})

@@ -650,7 +650,8 @@ static rws_layout plan_literal(
     return RWS_LAYOUT_QR;
   *size = coded != SIZE_MAX ? coded : cost;
   if (w->policy.try_masks) {
-    plan->mask = rws_plan_mask(w, data, n, v->kind, coded != SIZE_MAX ? coded : cost);
+    size_t literal = coded != SIZE_MAX ? coded - rws_planned_margin(w) : cost;
+    plan->mask = rws_plan_mask(w, data, n, v->kind, literal, coded != SIZE_MAX);
     if (plan->mask >= 0)
       return RWS_LAYOUT_MASK;
   }
@@ -668,7 +669,7 @@ static void write_planned(rws_writer* w, const atomic_vector* v, rws_layout layo
   /* blocks that will not be written need not take memory meanwhile */
   if (layout != RWS_LAYOUT_LITERAL || !w->measured.complete)
     rws_forget_measured(w);
-  if (layout != RWS_LAYOUT_MATRIX && layout != RWS_LAYOUT_WIDE)
+  if (layout != RWS_LAYOUT_MATRIX && layout != RWS_LAYOUT_WIDE && layout != RWS_LAYOUT_MASK)
     rws_forget_parts(w);
 
   switch (layout) {

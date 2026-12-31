@@ -633,11 +633,11 @@ static void replay_cleanup(void* data, Rboolean jump)
    it wrote as the blocks that measuring them had made, and how many bytes
    it counted as written. Also the slots in the object table after writing
    the object and when allocating the result, how many bytes of wide
-   matrices and row dictionaries it wrote as the blocks that measuring
-   their parts had made, and the most bytes of such blocks that it kept at
-   a time. It keeps at most 'limit' bytes of blocks for a vector, or as
-   many as rws_serialize() does if that is 0. A header takes more than one
-   byte, so with a limit of 1 it makes every block again. */
+   matrices, row dictionaries and masked columns it wrote as the blocks
+   that measuring their parts had made, and the most bytes of such blocks
+   that it kept at a time. It keeps at most 'limit' bytes of blocks for a
+   vector, or as many as rws_serialize() does if that is 0. A header takes
+   more than one byte, so with a limit of 1 it makes every block again. */
 static SEXP r_rws_replayed(SEXP object, SEXP compress, SEXP limit)
 {
   replay_call call;
@@ -895,12 +895,14 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "plain_skipped", (double) stats.plain_skipped },
     { "whole_trials", (double) stats.whole_trials },
     { "difference_trials", (double) stats.difference_trials },
+    { "ordered_trials", (double) stats.ordered_trials },
     { "text_trials", (double) stats.text_trials },
     { "prefix_trials", (double) stats.prefix_trials },
     { "ordinary_trials", (double) stats.ordinary_trials },
     { "matcher_starts", (double) stats.matcher_starts },
     { "decimal_conversions", (double) stats.decimal_conversions },
     { "context_allowance", (double) stats.context_allowance },
+    { "context_samples", (double) stats.context_samples },
     { "dominant_bytes", stats.values[RWS_STAT_dominant_bytes] },
     { "dominant_blocks", stats.values[RWS_STAT_dominant_blocks] },
     { "rle_bytes", stats.values[RWS_STAT_rle_bytes] },
@@ -914,7 +916,10 @@ static SEXP r_rws_compact_trials(SEXP object)
     { "glm_residuals", stats.values[RWS_STAT_glm_residuals] },
     { "glm_corrections", stats.values[RWS_STAT_glm_corrections] },
     { "single_key_trials", (double) stats.single_key_trials },
+    { "transform_rows", (double) stats.transform_rows },
+    { "transform_trials", (double) stats.transform_trials },
     { "scale_trials", (double) stats.scale_trials },
+    { "aligned_trials", (double) stats.aligned_trials },
     { "measured_blocks", (double) stats.measured_blocks },
     { "qr_steps", stats.values[RWS_STAT_qr_steps] },
     { "qr_lookups", stats.values[RWS_STAT_qr_lookups] }

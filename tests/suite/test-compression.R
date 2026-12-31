@@ -2136,7 +2136,7 @@ test_that("diagnostics account for exactly the compressed stream", {
   }
 
   # The rows of a wide matrix are counted as they are written, not as they
-  # are measured: see rws_start_wide_rows().
+  # are measured: see rws_start_parts().
   scope_envvars(RWS_MATRIX_ROWS = "1")
   wide <- matrix(sample.int(30000L, 48L), 48L, 8192L)
   other <- sample.int(length(wide), length(wide) / 10L)
@@ -2246,6 +2246,20 @@ test_that("integer deltas preserve signed differences and partial groups of code
       expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
       expect_identical(rws_unserialize(bytes), sign * wide)
     }
+  }
+
+  # The minimum is in the first group and the maximum in a later one.
+  offsets <- sample(1:3, 8192L, TRUE)
+  offsets[7L] <- 0L
+  offsets[1000L] <- 4L
+  wide <- as.integer(cumsum(c(-1500000000, 350000 + offsets)))
+  for (sign in c(1L, -1L)) {
+    bytes <- rws_serialize(sign * wide)
+    blocks <- written_blocks(bytes)
+    expect_identical(blocks$filter[2], "delta")
+    codes <- packed_codes(if (sign > 0) offsets else 4L - offsets, 3)
+    expect_identical(bytes[blocks$payload[2] + 18L + seq_along(codes)], codes)
+    expect_identical(rws_unserialize(bytes), sign * wide)
   }
 
   # The missing value does not advance the predictor.
