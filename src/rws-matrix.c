@@ -889,9 +889,14 @@ bool rws_plan_matrix(
     }
   }
 
+  /* A dictionary of most of the rows takes about what the literal does,
+     whose blocks are kept as well. It seldom wins, and its blocks are then
+     made again. */
+  bool keep = distinct <= rows - rows / 4;
   size_t size = SIZE_MAX;
   if (!shares) {
-    rws_start_parts(w, data, n * width, rows);
+    if (keep)
+      rws_start_parts(w, data, n * width, rows);
     size = index_blocks(w, index, rows, false);
     if (size >= literal || size >= rival)
       slot = -1;
@@ -901,7 +906,8 @@ bool rws_plan_matrix(
     }
   }
   if (slot >= 0) {
-    rws_start_parts(w, data, n * width, rows);
+    if (keep)
+      rws_start_parts(w, data, n * width, rows);
     size_t shared = index_blocks(w, remapped, rows, false);
     if (added && shared < size)
       shared += rws_part_cost(w, extra, added * width, width);

@@ -75,7 +75,8 @@ of the literal is never encoded when the dictionary wins. It reserves up
 to 40 bytes for the marker and three counts and checks the reader's
 expansion limit. The blocks that measuring makes are kept, for the index
 and dictionary as for the literal, and the winner's are written as they
-are.
+are. Those of a dictionary with over three quarters of the rows are not
+kept, as they would take as much memory as the literal's and seldom win.
 
 Balanced mode also asks for a sign that the dictionary will save enough
 to pay for its time (#820):
