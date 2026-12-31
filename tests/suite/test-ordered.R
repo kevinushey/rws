@@ -129,6 +129,10 @@ test_that("ordered differences are made only where a sample of them is small", {
   tried <- written(x)
   expect_true(has_feature(tried$after, "ordered"))
   expect_lt(length(tried$after), length(tried$before) / 2)
+  # The step that they share counts once, not for each of the 64 rows,
+  # or second differences would look 38 bits a value smaller.
+  blocks <- written_blocks(tried$after)
+  expect_identical(tried$after[blocks$payload[blocks$filter == "predict"]], as.raw(4L))
 
   # The same steps where the sample sees them: what each adds to the step
   # before it takes 32 bits, over a byte more than the block does without.
