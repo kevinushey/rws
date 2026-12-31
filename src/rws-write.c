@@ -1307,8 +1307,10 @@ static void trial_flush(text_trial* trial)
        three regions. What is before the first block stands for those. */
     if (trial->w->policy.try_prefix)
       rws_keep_prefix(window, space->work, n);
-    else
+    else {
       trial->window = NULL;
+      trial->fast = false;
+    }
   }
 
   trial->size += found;

@@ -2395,8 +2395,10 @@ test_that("a large dictionary is kept only where its index is smaller than the r
   first <- region()
   pairs <- as.vector(matrix(first, nrow = 2)[, sample(32768)])
   tail <- sample(c(sample(c(letters, NA_character_), 53000, TRUE), sprintf("rare-%05d", 1:12000)))
-  expect_identical(dictionaries(c(first, pairs, tail)), 3L)
-  expect_identical(compact_trials(c(first, pairs, tail))[["dict_trial_rows"]], 16384 + 65536)
+  # The last repeats the first, and is not tried any more.
+  x <- c(first, pairs, tail, first)
+  expect_identical(dictionaries(x), 4L)
+  expect_identical(compact_trials(x)[["dict_trial_rows"]], 16384 + 65536)
 
   # One repeated NA costs a byte per reference and needs zero bits
   # per index. After 32 bytes of framing the saving must be at least
