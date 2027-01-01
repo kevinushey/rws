@@ -1351,6 +1351,7 @@ typedef struct rws_writer {
   /* What 'file' gathers its writes in, or NULL if it writes each as it
      comes; see rws_writer_open_file(). */
   char* file_buffer RWS_OWNED;
+  size_t file_size; /* bytes sent to the file, saturating at SIZE_MAX */
 
   /* What has gone to 'file' after the header; see RWS_DIGEST_SIZE. */
   rws_hash* hash RWS_OWNED;
@@ -1385,7 +1386,7 @@ typedef struct rws_writer {
   bool loose_vector; /* or an element of another list, or a variable */
   rws_text_history text;
   uint8_t* output RWS_OWNED RWS_HAS(output_capacity); /* the blocks written so far, when writing to memory */
-  size_t output_size; /* bytes emitted, excluding spans still borrowed */
+  size_t output_size RWS_AT_MOST(output_capacity); /* bytes buffered, excluding spans still borrowed */
   size_t output_capacity;
 
   /* When writing to memory: the payloads that were left where they are, or
@@ -1394,7 +1395,7 @@ typedef struct rws_writer {
   rws_borrowed* borrowed RWS_OWNED RWS_HAS(borrowed_capacity);
   size_t n_borrowed RWS_AT_MOST(borrowed_capacity);
   size_t borrowed_capacity;
-  uint64_t borrowed_size; /* of them all */
+  uint64_t borrowed_size RWS_AT_MOST(R_XLEN_T_MAX); /* of them all */
 
   /* Working space for the trial of a layout; see rws_writer_scratch(). */
   void* scratch RWS_OWNED RWS_HAS(scratch_capacity);
@@ -1443,7 +1444,7 @@ typedef struct rws_writer {
      'fit_sources', and the XXH64 of what it went out with for the first
      'fit_hashed' of them: see note_fit_source(). */
   rws_table fit_sources;
-  rws_fit_source* fit_kept RWS_OWNED;
+  rws_fit_source* fit_kept RWS_OWNED RWS_HAS(fit_kept_capacity);
   size_t fit_kept_capacity;
   size_t fit_hashed;
   /* Copies of the named coefficients of fits, made before the first of
@@ -1577,7 +1578,7 @@ RWS_SETTLES(w) void rws_writer_before_callback(rws_writer* w);
    left the writer is the least that the input will be. */
 static inline bool rws_can_expand(const rws_writer* w, uint64_t bytes)
 {
-  uint64_t emitted = (uint64_t) w->output_size + w->borrowed_size;
+  uint64_t emitted = w->file != NULL ? w->file_size : (uint64_t) w->output_size + w->borrowed_size;
   return emitted >= UINT64_MAX / RWS_MAX_EXPANSION || bytes <= emitted * RWS_MAX_EXPANSION;
 }
 
@@ -1703,7 +1704,8 @@ RWS_LENDS_TO(w) static inline void rws_writer_track(rws_writer* w, SEXP key)
   rws_pins_add(&w->pinned_objects, key);
 }
 
-/* Make room for 'n' more bytes in the buffer; 'n' is at most the buffer capacity. */
+/* Make room for 'n' more bytes. Only an uncompressed writer to memory
+   can grow the buffer. A streaming writer flushes it instead. */
 RWS_REQUIRES((w->file == 0 && w->blocks == 0) || n <= w->capacity)
 RWS_ENSURES(w->size <= w->capacity && n <= w->capacity - w->size)
 void rws_writer_reserve(rws_writer* w, size_t n);
@@ -2403,8 +2405,19 @@ bool rws_raw_fill(rws_reader* r, size_t n);
 RWS_TAKES(data, n) void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 RWS_GHOST(__attribute__((const))) unsigned rws_filter_width(unsigned filter);
+
+/* Only selected encodings have method bytes. A declined trial and
+   a constant bit-packed block can both have zero length. */
+#define RWS_HAS_PREDICTION_TAG(e) \
+  ((e->filter != RWS_FILTER_PREDICT4 && e->filter != RWS_FILTER_PREDICT8) || e->size >= 1)
+#define RWS_HAS_COLUMN_TAG(e, n) \
+  ((e->filter != RWS_FILTER_COLUMNS4 && e->filter != RWS_FILTER_COLUMNS8) || e->size >= n)
+
 RWS_REQUIRES(best->codec != RWS_CODEC_RECORDS || best->size >= 1)
 RWS_REQUIRES(best->filter != RWS_FILTER_PATCHES8 || best->size >= 9)
+RWS_REQUIRES(best->filter != RWS_FILTER_FLOAT32 || best->size >= 1)
+RWS_REQUIRES(RWS_HAS_PREDICTION_TAG(best))
+RWS_REQUIRES(RWS_HAS_COLUMN_TAG(best, 4))
 rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan);
 RWS_TAKES(header, RWS_BLOCK_HEADER_MAX) RWS_RETURNS_AT_MOST(RWS_BLOCK_HEADER_MAX)
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
@@ -2417,7 +2430,11 @@ RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + 
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 RWS_REQUIRES(b->codec != RWS_CODEC_RECORDS || r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
+RWS_REQUIRES(RWS_HAS_PREDICTION_TAG(chosen))
+RWS_REQUIRES(RWS_HAS_COLUMN_TAG(chosen, 1))
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
+#undef RWS_HAS_PREDICTION_TAG
+#undef RWS_HAS_COLUMN_TAG
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);

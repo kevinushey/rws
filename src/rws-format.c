@@ -213,6 +213,16 @@ unsigned rws_filter_width(unsigned filter)
   return filters[filter].width;
 }
 
+static bool column_filter(unsigned filter)
+{
+  return filter == RWS_FILTER_COLUMNS4 || filter == RWS_FILTER_COLUMNS8;
+}
+
+static bool prediction_filter(unsigned filter)
+{
+  return filter == RWS_FILTER_PREDICT4 || filter == RWS_FILTER_PREDICT8;
+}
+
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size)
 {
   const filter_info* info = &filters[chosen->filter];
@@ -228,9 +238,9 @@ void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size
       count = (counters) COUNTERS(plain);
   } else if (info->layout == PACKED && chosen->codec == RWS_CODEC_ZSTD) {
     count = (counters) COUNTERS(repacked);
-  } else if (info->version == RWS_VERSION_COLUMNS) {
+  } else if (column_filter(chosen->filter)) {
     stats->values[rws_column_stat(chosen->data[0])]++;
-  } else if (info->version == RWS_VERSION_PREDICT) {
+  } else if (prediction_filter(chosen->filter)) {
     stats->values[rws_prediction_stat(chosen->data[0])]++;
   }
 
@@ -266,23 +276,25 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     break;
   }
 
-  rws_feature version = filters[best->filter].version;
-  if (version == RWS_VERSION_COLUMNS && best->data[0] >= RWS_DERIVED_FIRST)
+  unsigned filter = best->filter;
+  rws_feature version = filters[filter].version;
+  bool derived = column_filter(filter) && best->data[0] >= RWS_DERIVED_FIRST;
+  if (derived)
     version = RWS_VERSION_DERIVED;
-  if (version == RWS_VERSION_PREDICT && best->data[0] >= RWS_ORDERED_FIRST)
+  if (prediction_filter(filter) && best->data[0] >= RWS_ORDERED_FIRST)
     version = best->data[0] == RWS_DECIMAL_PREDICTION ? RWS_VERSION_DECIMAL_PREDICTION : RWS_VERSION_ORDERED;
   if (version != 0)
     rws_add_feature(&needed, version);
 
-  if ((best->filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
-      (best->filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
+  if ((filter == RWS_FILTER_PACK8 && plan->exponent > RWS_MAX_EXPONENT) ||
+      (filter == RWS_FILTER_PATCHES8 && best->data[8] > RWS_MAX_EXPONENT))
     rws_add_feature(&needed, RWS_VERSION_GRID);
-  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
+  if (filter == RWS_FILTER_FLOAT32 && best->data[0] == RWS_FLOAT32_STRIDE)
     rws_add_feature(&needed, RWS_VERSION_FLOAT32_STRIDES);
-  if (version == RWS_VERSION_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
+  if (filter == RWS_FILTER_FLOAT32 && best->data[0] == RWS_FLOAT32_LATTICE)
     rws_add_feature(&needed, RWS_VERSION_FLOAT32_LATTICE);
 
-  if (version == RWS_VERSION_DERIVED) {
+  if (derived) {
     RWS_BOUND(best->size >= 4);
     uint8_t method = best->data[0] & RWS_DERIVED_METHOD;
     bool sum = method >= RWS_SUMS_FIRST && method < RWS_RECYCLED_FIRST;

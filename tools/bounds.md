@@ -103,6 +103,16 @@ checks that every trip around the loop shifts out at least seven bits
 and that the value has enough bits left to go around again. This bounds
 the number of bytes written even when clang moves the loop test.
 
+The checker measures space for an array in whole elements. It divides
+the bytes left by the element size before comparing with a proposed count.
+Multiplying the count by the size first could let a wrapped product pass.
+This applies at calls, at pointer field assignments and at returns.
+
+Clang can test for either of two adjacent filter tags by masking off the
+low bit. It can also subtract the end of a range and compare unsigned.
+The prover relates both tests to the original tag, so that a minimum
+length for a range of tags applies to the corresponding metadata reads.
+
 Each function that other sources can call, or that has a note, is looked at
 by itself. Other functions are looked at where they are called, and need no
 notes unless clang leaves them as they are. The signature and notes of a
@@ -162,6 +172,8 @@ this build, and what comes after a line that is reported.
 
 ## What it takes for granted
 
+- No object exceeds 2^60 bytes. The largest possible element count is
+  that many bytes divided by the size of one element.
 - A pointer to anything but bytes that has no note is to one object.
 - A function that is not given a struct does not change it, and one that is
   given a pointer to `const` does not write through it.
@@ -186,19 +198,27 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 proves
-14,487 of the library's 16,847 checks by itself. Either prover proves
-305 more. Of the 2,055 left, 451 are on memory of unknown size.
+14,498 of the library's 16,868 checks by itself. Either prover proves
+332 more. Of the 2,038 left, 445 are on memory of unknown size.
 
 | Source | Checks | Unproved | Of unknown size |
 |---|---:|---:|---:|
-| `rws-io.c` | 952 | 26 | 6 |
-| `rws-format.c` | 301 | 7 | 0 |
+| `rws-io.c` | 962 | 13 | 4 |
+| `rws-format.c` | 299 | 1 | 0 |
 | `rws-decompress.c` | 390 | 0 | 0 |
 
-The open checks in `rws-io.c` are on paths, writer buffer growth and
-the spans the writer borrows until commit. In `rws-format.c` the checker
-still needs the minimum length of each encoding that carries metadata
-and a proof that a packed block fits its decoded size.
+The writer counts bytes sent to a file separately from bytes in memory.
+When filling borrowed spans from the end, it checks their offsets and
+remaining lengths. The checker proves that the copies fit, including
+when the writer shrinks the source buffer during commit. Ten open checks
+in `rws-io.c` concern paths. The others concern the fit source table,
+the room left after flushing a writer, and the space for the final header.
+
+In `rws-format.c` the remaining check is whether a packed block fits
+its decoded size. The metadata reads now have minimum lengths for the
+encodings that need them. The calls to `rws_account_method()` and
+`rws_block_version()` in `rws-compress.c` still have to establish those
+lengths for the selected encoding.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
 has all of its notes. Nothing is left of its 390 tests. That takes for

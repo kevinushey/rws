@@ -970,8 +970,8 @@ RWS_LENDS_TO(w) static void note_fit_source(rws_writer* w, SEXP x, const void* d
     rws_fit_source* kept = realloc(w->fit_kept, capacity * sizeof(rws_fit_source));
     if (kept == NULL)
       rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (capacity * sizeof(rws_fit_source)));
-    w->fit_kept = kept;
     w->fit_kept_capacity = capacity;
+    w->fit_kept = kept;
   }
   w->fit_kept[*at] = (rws_fit_source) { x, 0 };
 }

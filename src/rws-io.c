@@ -501,12 +501,16 @@ void rws_writer_open_memory(rws_writer* w)
 /* Make room for 'n' bytes after the 'size' bytes in use. */
 static void grow(uint8_t** buffer, size_t* capacity, size_t size, size_t n)
 {
-  if (*capacity - size >= n)
+  if (n > SIZE_MAX - size)
+    rws_no_memory("rws: the buffer would be too large");
+
+  size_t needed = size + n;
+  if (*capacity >= needed)
     return;
 
   size_t grown = *capacity * 2;
-  if (grown < size + n)
-    grown = size + n;
+  if (grown < needed)
+    grown = needed;
 
   uint8_t* data = realloc(*buffer, grown);
   if (data == NULL)
@@ -534,12 +538,12 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
 
   /* The header is hashed at the end, once its bitmap is final. */
   size_t header = 0;
-  if (w->output_size < RWS_HEADER_SIZE)
-    header = RWS_HEADER_SIZE - w->output_size < n ? RWS_HEADER_SIZE - w->output_size : n;
+  if (w->file_size < RWS_HEADER_SIZE)
+    header = RWS_HEADER_SIZE - w->file_size < n ? RWS_HEADER_SIZE - w->file_size : n;
   rws_hash_update(w->hash, (const uint8_t*) data + header, n - header);
 
   /* Keep a lower bound even on hosts where a file can exceed SIZE_MAX. */
-  w->output_size = n > SIZE_MAX - w->output_size ? SIZE_MAX : w->output_size + n;
+  w->file_size = n > SIZE_MAX - w->file_size ? SIZE_MAX : w->file_size + n;
 }
 
 /*
@@ -547,7 +551,7 @@ void rws_writer_write(rws_writer* w, const void* data, size_t n)
  * That is not a given, as it is for what a buffer holds: the same data can
  * be borrowed over and over, and is nowhere in memory a second time.
  */
-static void check_result_size(const rws_writer* w, size_t n)
+static void check_result_size(const rws_writer* w, uint64_t n)
 {
   if (n > (uint64_t) R_XLEN_T_MAX - w->borrowed_size)
     rws_error("rws: the result is too large for a raw vector");
@@ -639,22 +643,55 @@ void rws_writer_borrow(rws_writer* w, const void* data, size_t n)
   w->borrowed_size += n;
 }
 
-/* Make room in place, moving only what followed the first span. */
-static void finish_borrowed(rws_writer* w, uint8_t** buffer, size_t* capacity, size_t* size)
+/* The offsets are in order of insertion. Both ways of filling in the
+   spans go backwards, taking 'n' out of the bytes still to be placed. */
+static void check_span(size_t offset, size_t end, size_t n, size_t left)
 {
-  check_result_size(w, *size);
-  grow(buffer, capacity, *size, (size_t) w->borrowed_size);
+  if (offset > end || n > left)
+    rws_error("rws: internal error: inconsistent borrowed span");
+}
 
-  size_t end = *size;
-  *size += (size_t) w->borrowed_size;
-  while (w->n_borrowed) {
-    const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
-    uint8_t* from = *buffer + span->offset;
-    memmove(from + w->borrowed_size, from, end - span->offset);
-    w->borrowed_size -= span->n;
-    memcpy(from + w->borrowed_size, span->data, span->n);
-    end = span->offset;
+static void check_spans_done(size_t left)
+{
+  if (left != 0)
+    rws_error("rws: internal error: inconsistent borrowed size");
+}
+
+/* Make room in place, moving only what followed the first span. */
+static void finish_borrowed(rws_writer* w)
+{
+  size_t end = w->blocks ? w->output_size : w->size;
+  check_result_size(w, end);
+  size_t left = (size_t) w->borrowed_size;
+  uint8_t* bytes;
+  if (w->blocks) {
+    grow(&w->output, &w->output_capacity, end, left);
+    w->output_size = end + left;
+    bytes = w->output;
+  } else {
+    grow(&w->buffer, &w->capacity, end, left);
+    w->size = end + left;
+    bytes = w->buffer;
   }
+
+  /* Each span follows the buffered bytes up to its offset. Moving
+     backwards leaves the earlier spans and those bytes to place. */
+  RWS_GHOST(size_t total = end + left;)
+  RWS_BOUND(total <= RWS_ROOM(bytes));
+  while (w->n_borrowed) {
+    RWS_BOUND(end <= total && left <= total - end);
+    const rws_borrowed* span = &w->borrowed[--w->n_borrowed];
+    size_t offset = span->offset;
+    size_t n = span->n;
+    check_span(offset, end, n, left);
+    const void* data = span->data;
+    memmove(bytes + offset + left, bytes + offset, end - offset);
+    left -= n;
+    memcpy(bytes + offset + left, data, n);
+    end = offset;
+  }
+  check_spans_done(left);
+  w->borrowed_size = 0;
 }
 
 void rws_pins_grow(rws_pins* pins)
@@ -847,13 +884,8 @@ void rws_writer_before_callback(rws_writer* w)
   }
   rws_snapshot_repeats(w);
 
-  if (w->n_borrowed != 0) {
-    /* Match the offsets recorded by rws_writer_borrow(). */
-    if (w->blocks)
-      finish_borrowed(w, &w->output, &w->output_capacity, &w->output_size);
-    else
-      finish_borrowed(w, &w->buffer, &w->capacity, &w->size);
-  }
+  if (w->n_borrowed != 0)
+    finish_borrowed(w);
 }
 
 void rws_writer_poll(rws_writer* w)
@@ -972,6 +1004,7 @@ void rws_writer_reserve(rws_writer* w, size_t n)
 }
 
 /* Stable payloads may be borrowed until commit. */
+RWS_TAKES(data, n)
 static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool stable)
 {
   if (n == 0)
@@ -979,8 +1012,10 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
 
   /* Data that would fill the buffer bypasses it. So do elements that are
      worth filtering, since a block is filtered as a whole. */
-  bool direct = n >= w->capacity || (w->blocks && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE);
-  if (direct && writer_streams(w)) {
+  bool blocks = w->blocks;
+  bool streams = writer_streams(w);
+  bool direct = n >= w->capacity || (blocks && rws_is_element_width(width) && n >= RWS_FILTER_MIN_SIZE);
+  if (streams && direct) {
     rws_writer_flush(w, 1);
     if (!w->blocks) {
       /* straight to the file, without a copy */
@@ -993,10 +1028,11 @@ static void put(rws_writer* w, const void* data, size_t n, unsigned width, bool 
   }
 
   rws_writer_reserve(w, n);
-  memcpy(w->buffer + w->size, data, n);
+  uint8_t* dest = w->buffer + w->size;
+  w->size += n;
+  memcpy(dest, data, n);
   if (stable)
     w->payload_bytes += n;
-  w->size += n;
 }
 
 void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind)
@@ -1106,41 +1142,68 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
 
 /* Cut off what a buffer holds past the 'size' bytes in use, if that is
    enough for the system to get it back. */
-static void release_tail(uint8_t** buffer, size_t* capacity, size_t size)
+RWS_TAKES(buffer, size) RWS_RETURNS(size)
+static uint8_t* release_tail(uint8_t* buffer, size_t* capacity, size_t size)
 {
   if (size == 0 || *capacity - size < RWS_RELEASE_SIZE)
-    return;
+    return buffer;
 
   /* it is still there, and as large, if this fails */
-  uint8_t* data = realloc(*buffer, size);
-  if (data == NULL)
-    return;
+  uint8_t* data = realloc(buffer, size);
+  if (data == NULL) {
+    RWS_TRUSTED("realloc() freed nothing if it returned NULL");
+    return buffer;
+  }
 
-  *buffer = data;
   *capacity = size;
+  return data;
+}
+
+/* Copy the buffered bytes between consecutive spans. As each chunk is
+   copied, the writer can release that part of the source. */
+RWS_TAKES(out, end) RWS_TAKES(source, end) RWS_REQUIRES(start <= end) RWS_RETURNS(start)
+static uint8_t* copy_buffered(rws_writer* w, uint8_t* out, uint8_t* source, size_t start, size_t end)
+{
+  bool blocks = w->blocks;
+  uint8_t** buffer = blocks ? &w->output : &w->buffer;
+  size_t* capacity = blocks ? &w->output_capacity : &w->capacity;
+  size_t* size = blocks ? &w->output_size : &w->size;
+  while (end > start) {
+    size_t n = end - start < RWS_RELEASE_SIZE ? end - start : RWS_RELEASE_SIZE;
+    RWS_BOUND(end <= RWS_ROOM(source));
+    end -= n;
+    *size = end;
+    memcpy(out + end, source + end, n);
+    if (*capacity - end > w->kept_at_result)
+      w->kept_at_result = *capacity - end;
+    source = release_tail(source, capacity, end);
+    *buffer = source;
+  }
+  return source;
 }
 
 SEXP rws_writer_commit_memory(rws_writer* w)
 {
-  uint8_t** buffer = &w->buffer;
-  size_t* capacity = &w->capacity;
-  size_t* size = &w->size;
-  if (w->blocks) {
+  bool blocks = w->blocks;
+  if (blocks)
     rws_writer_flush(w, 1);
-    buffer = &w->output;
-    capacity = &w->output_capacity;
-    size = &w->output_size;
-  }
 
-  rws_encode_header(*buffer, w);
-  check_result_size(w, *size + RWS_DIGEST_SIZE);
+  uint8_t** buffer = blocks ? &w->output : &w->buffer;
+  size_t* capacity = blocks ? &w->output_capacity : &w->capacity;
+  size_t buffered = blocks ? w->output_size : w->size;
+  uint8_t* data = blocks ? w->output : w->buffer;
+  RWS_BOUND(buffered <= RWS_ROOM(data));
+  rws_encode_header(data, w);
+  check_result_size(w, (uint64_t) buffered + RWS_DIGEST_SIZE);
 
   /* All object and string references have been written. Give back their
      table before allocating the result. The pins and the vectors that
      supply borrowed spans stay alive until rws_writer_close(). */
   rws_table_free(&w->table);
-  release_tail(buffer, capacity, *size);
-  size_t stream_size = *size + (size_t) w->borrowed_size;
+  data = release_tail(data, capacity, buffered);
+  *buffer = data;
+  size_t stream_size = buffered + (size_t) w->borrowed_size;
+  RWS_BOUND(stream_size <= R_XLEN_T_MAX - RWS_DIGEST_SIZE);
   w->table_at_result = w->table.capacity;
   SEXP bytes = Rf_allocVector(RAWSXP, (R_xlen_t) (stream_size + RWS_DIGEST_SIZE));
 
@@ -1148,28 +1211,25 @@ SEXP rws_writer_commit_memory(rws_writer* w)
      buffer can be as large as the result, whose memory is only taken as it
      is written to. Copy from the end, where the buffer can let go of what
      has been copied, so that the two never take much more than one. */
-  uint8_t* out = RAW(bytes) + stream_size;
-  size_t spans = w->n_borrowed;
-  while (spans > 0 || *size > 0) {
-    size_t start = spans > 0 ? w->borrowed[spans - 1].offset : 0;
-    if (spans > 0 && start == *size) {
-      const rws_borrowed* span = &w->borrowed[--spans];
-      out -= span->n;
-      memcpy(out, span->data, span->n);
-      continue;
-    }
-
-    size_t n = *size - start < RWS_RELEASE_SIZE ? *size - start : RWS_RELEASE_SIZE;
-    *size -= n;
-    out -= n;
-    memcpy(out, *buffer + *size, n);
-
-    if (*capacity - *size > w->kept_at_result)
-      w->kept_at_result = *capacity - *size;
-    release_tail(buffer, capacity, *size);
+  uint8_t* raw = RAW(bytes);
+  size_t left = (size_t) w->borrowed_size;
+  const rws_borrowed* borrowed = w->borrowed;
+  for (size_t i = w->n_borrowed; i > 0; i--) {
+    RWS_BOUND(buffered <= stream_size && left <= stream_size - buffered);
+    const rws_borrowed* span = &borrowed[i - 1];
+    size_t offset = span->offset;
+    size_t n = span->n;
+    const void* from = span->data;
+    check_span(offset, buffered, n, left);
+    data = copy_buffered(w, raw + left, data, offset, buffered);
+    left -= n;
+    memcpy(raw + offset + left, from, n);
+    buffered = offset;
   }
+  check_spans_done(left);
+  copy_buffered(w, raw, data, 0, buffered);
 
-  uint64_t digest = rws_hash_stream(RAW(bytes), stream_size, RWS_HEADER_SIZE);
+  uint64_t digest = rws_hash_stream(raw, stream_size, RWS_HEADER_SIZE);
   memcpy(RAW(bytes) + stream_size, &digest, sizeof(digest));
   return bytes;
 }

@@ -1328,6 +1328,27 @@ test_that("the raw result keeps references and borrowed spans after a large stri
   }
 })
 
+test_that("growing the span table keeps borrowed bytes in order", {
+  scope_envvars(compression_switches)
+  set.seed(741)
+  # The first allocation holds 16 spans. Leave some bytes in the buffer
+  # between spans, and finish once with a span and once with a tail.
+  spans <- lapply(1:33, function(i) random_raw(4096L + i))
+  for (n in c(16L, 17L, 33L)) {
+    x <- spans[seq_len(n)]
+    total <- sum(as.double(lengths(x)))
+    x[[2L]] <- list(random_raw(4095L), x[[2L]])
+    expect_identical(borrowed_size(x, "none"), total)
+    for (mode in c("none", "fast")) {
+      for (object in list(x, c(x, list("end")))) {
+        bytes <- rws_serialize(object, mode)
+        expect_true(identical(bytes, written_bytes(object, mode)))
+        expect_identical(rws_unserialize(bytes), object)
+      }
+    }
+  }
+})
+
 test_that("the output lets go of its bytes as they are copied into the raw result", {
   scope_envvars(compression_switches)
   set.seed(742)
