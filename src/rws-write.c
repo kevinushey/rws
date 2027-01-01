@@ -5812,6 +5812,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
   ranked_name* ranks = (ranked_name*) RAW(space);
   /* the lists that could hold a product and have yet to be moved */
   R_xlen_t* holders = (R_xlen_t*) (ranks + n);
+  RWS_EACH_BELOW(holders, n);
   R_xlen_t n_holders = 0;
   bool any = false;
   for (R_xlen_t i = 0; i < n; i++) {
