@@ -167,6 +167,7 @@ class Source:
             bare(m[1]): i for i, line in enumerate(self.lines)
             if line.startswith("define ") and (m := re.search("(" + SYMBOL + r")\(", line))
         }
+        self.writes = {}  # (callee, argument, struct) -> fields possibly changed, or None
         self.reach = False  # whether each test is one that can fail, to see that it is come to
         self.signatures = {}  # of a function: (name, type) of each parameter, and what it returns
         self.sizeless = set()  # the tests of a size that nothing says
@@ -1229,10 +1230,13 @@ class Body:
         """The fields that a call leaves as they are, and what each has before it.
 
         Keep the fields of a struct the function cannot write to. For one
-        it can write to, keep fixed fields except those it initializes."""
+        it can write to, keep fixed fields except those it initializes,
+        and fields no use in the callee or its helpers can change."""
         if name is None or name == "free" or name.startswith("rws.") or self.line == 0 and not pointers:
             return []
-        given = {self.same(p) for _, p in pointers}
+        given = defaultdict(list)
+        for arg, p in pointers:
+            given[self.same(p)].append(arg)
         borrowed = set()
         for _, p in pointers:
             if place := self.field_of(self.same(p)):
@@ -1243,12 +1247,26 @@ class Body:
         for base, struct in self.structs_here():
             if base in returned:
                 continue  # the call constructs a new struct here
+            # Infer only fields that size buffers, across every alias.
+            preserved = self.dimensions[struct].copy()
             _, listed = self.s.types.of(struct)
+            for arg in given.get(base, ()):
+                if not preserved:
+                    break
+                key = name, arg, struct
+                if key not in self.s.writes:
+                    writes = set()
+                    known = name in self.s.definitions and self.trace_writes(name, arg, struct, writes)
+                    self.s.writes[key] = writes if known else None
+                if self.s.writes[key] is None:
+                    preserved.clear()
+                    break
+                preserved.difference_update(listed[i][0] for i in self.s.writes[key])
             for i, (field, _) in enumerate(listed):
                 if (base, field) in initialized or (base, struct, i) in borrowed:
                     continue
                 notes = self.s.notes["field"].get(f"{struct.removeprefix('struct.')}.{field}", ())
-                if "fixed" in notes or base not in given and field in self.used.get(struct, ()):
+                if "fixed" in notes or (base not in given or field in preserved) and field in self.used.get(struct, ()):
                     kind = members(self.s.bodies["%" + struct])[i]
                     if kind == "ptr" or re.fullmatch(r"i\d+", kind):
                         address = self.new(f"getelementptr %{struct}, ptr {base}, i32 0, i32 {i}")
@@ -1263,7 +1281,7 @@ class Body:
     def structs_here(self):
         """The structs that the function has a pointer to as a parameter, or has itself."""
         if self.here is None:
-            self.here, self.used = [], defaultdict(set)
+            self.here, self.used, self.dimensions = [], defaultdict(set), defaultdict(set)
             for register, (_, number) in self.parameter_names().items():
                 pointee = self.s.types.pointee(number)
                 if pointee and pointee[1] and register not in self.steady:
@@ -1277,10 +1295,15 @@ class Body:
                     self.used[found.group(1)].add(self.s.types.of(found.group(1))[1][int(found.group(2))][0])
             for struct, fields in self.used.items():
                 # along with what the notes on those say that there is as much as
-                for field in sorted(fields):
+                referenced = fields.copy()
+                listed = {n for n, _ in self.s.types.of(struct)[1]}
+                for field, _ in self.s.types.of(struct)[1]:
                     for note in self.s.notes["field"].get(f"{struct.removeprefix('struct.')}.{field}", ()):
                         if note.startswith(("has:", "until:")):
-                            fields |= set(re.findall(r"[A-Za-z_]\w*", note.partition(":")[2])) & {n for n, _ in self.s.types.of(struct)[1]}
+                            words = set(re.findall(r"[A-Za-z_]\w*", note.partition(":")[2])) & listed
+                            if field in referenced:
+                                fields.update(words)
+                            self.dimensions[struct].update(words)
             self.here = [(r, s) for r, s in self.here if any(n.startswith(s.removeprefix("struct.") + ".") for n in self.s.notes["field"])]
         return self.here
 
@@ -1325,11 +1348,22 @@ class Body:
         struct = self.s.types.struct(number)
         index = next(i for i, (f, _) in enumerate(self.s.types.of(struct)[1]) if f == field)
         arg = next(i for i, p in enumerate(self.params) if p.split()[-1] == reg)
+        writes = set()
+        return self.trace_writes(self.name, arg, struct, writes, field) and index not in writes
+
+    def trace_writes(self, name, arg, struct, writes, field=None):
+        """Collect the fields possibly written, giving up if the pointer escapes."""
         member = re.compile(r"getelementptr inbounds (?:nuw )?%(struct\.[-\w.]+), ptr (" + LOCAL + r"), i32 0, i32 (\d+)$")
         store = re.compile(r"store ptr (" + LOCAL + r"), ptr (" + LOCAL + "),")
-        # Each step is a member (struct, index), a pointer slot (None)
-        # or the type of a different member whose address was taken.
-        calls, checked = [(self.name, arg, ((struct, index),))], set()
+        def read_only(v, expr):
+            if expr.startswith("call void @llvm.memcpy."):
+                args = split_arguments(expr[expr.index("(") + 1:expr.rindex(")")])
+                return args[0].split()[-1] != v and args[1].split()[-1] == v
+            return expr.startswith("load ") and f", ptr {v}," in expr
+
+        # A step is a struct and optionally the member holding the pointer,
+        # a local slot (None), or the type and index of an addressed field.
+        calls, checked = [(name, arg, (("struct", struct, None),))], set()
         while calls:
             name, arg, path = calls.pop()
             if (name, arg, path) in checked:
@@ -1381,21 +1415,26 @@ class Body:
                             slot = member.match(dest)
                             if not slot or len(path) != 1 or not defs.get(slot[2], "").startswith(f"alloca %{slot[1]},"):
                                 return False
-                            todo.append((slot[2], path + ((slot[1], int(slot[3])),)))
+                            todo.append((slot[2], path + (("struct", slot[1], int(slot[3])),)))
                         continue
-                    if isinstance(path[-1], str):
+                    if len(path[-1]) == 2:
+                        kind, index = path[-1]
                         if expr.startswith("call ptr @llvm.ptr.annotation."):
                             todo.append((r, path))
-                        elif not self.within_member(path[-1], v, expr, member):
+                        elif read_only(v, expr) or (
+                            expr.startswith("getelementptr ") and uses[r] and all(read_only(r, use) for _, use in uses[r])
+                        ):
+                            continue
+                        elif not self.within_member(kind, v, expr, member):
                             return False
+                        else:
+                            writes.add(index)
                         continue
                     if m := member.match(expr):
-                        ty, target = path[-1]
+                        _, ty, target = path[-1]
                         if m[2] != v or m[1] != ty:
                             return False
                         if int(m[3]) == target:
-                            if len(path) == 1:
-                                return False
                             todo.append((r, path[:-1] + (None,)))
                         elif len(path) == 1:
                             i = int(m[3])
@@ -1407,7 +1446,7 @@ class Body:
                             if pointee and pointee[1] and self.s.types.struct(other) == ty:
                                 return False
                             kind = members(self.s.bodies["%" + ty])[i]
-                            todo.append((r, (kind,)))
+                            todo.append((r, ((kind, i),)))
                         continue
                     if len(path) == 2:
                         def zeroes(s, ptr):
@@ -1434,7 +1473,7 @@ class Body:
                                 return False
                             p, actual = listed[j]
                             if self.s.types.struct(actual) != struct or not (
-                                self.s.types.constant(actual) or f"preserves:{p}.{field}" in self.s.function_notes(callee)
+                                self.s.types.constant(actual) or field and f"preserves:{p}.{field}" in self.s.function_notes(callee)
                             ):
                                 return False
                     if not passed:

@@ -49,6 +49,7 @@ pub(crate) struct Output {
     trace: bool,
     passed: BTreeSet<String>,
     tables: BTreeSet<String>,
+    writes: Map<(String, usize, String), Option<Set<usize>>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]

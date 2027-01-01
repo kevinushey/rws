@@ -8,9 +8,9 @@ use super::*;
 // pointer saved in a local struct goes through one extra member.
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum Step<'a> {
-    Member(&'a str, usize),
+    Member(&'a str, Option<usize>),
     Slot,
-    Other(&'a str),
+    Other(&'a str, usize),
 }
 
 // Only the two constant indices of a direct member access. A cast to a
@@ -22,6 +22,22 @@ fn member(expr: &str) -> Option<(&str, &str, usize)> {
     .captures(expr)?
     .extract();
     Some((ty, base, index.parse().ok()?))
+}
+
+// A source address can feed a load or a copy, including after an
+// array subscript. Neither changes the object being followed.
+fn read_only(v: &str, expr: &str) -> bool {
+    if expr.starts_with("load ") {
+        return expr.contains(&format!(", ptr {v},"));
+    }
+    if expr.starts_with("call void @llvm.memcpy.") {
+        let Ok((_, begin, end)) = function(expr) else {
+            return false;
+        };
+        let mut args = crate::ir::split_arguments(&expr[begin..end]).map(last);
+        return args.next() != Some(v) && args.next() == Some(v);
+    }
+    false
 }
 
 impl Body<'_> {
@@ -59,7 +75,6 @@ impl Body<'_> {
     }
 
     fn trace_field(&self, text: &str) -> Option<()> {
-        use Step::*;
         let (param, field) = text.split_once('.')?;
         let (&reg, (_, ty)) = self.names.iter().find(|(_, p)| p.0 == param)?;
         let arg = self.params.iter().position(|p| last(p) == reg)?;
@@ -69,8 +84,39 @@ impl Body<'_> {
             .fields(&ty.structure)
             .iter()
             .position(|p| p.0 == field)?;
-        let root = Member(ty.structure.as_str(), index);
-        let mut calls = vec![(self.name, arg, vec![root])];
+        let writes = self.trace_writes(self.name, arg, &ty.structure, Some(field))?;
+        (!writes.contains(&index)).then_some(())
+    }
+
+    // Trace a visible callee once per struct argument, not once per field
+    // at each call. An escape or unrecognized use leaves every field open.
+    pub(super) fn writes(
+        &mut self,
+        name: &str,
+        arg: usize,
+        structure: &str,
+    ) -> Option<&Set<usize>> {
+        if !self.module.definitions.contains_key(name) {
+            return None;
+        }
+        let key = (name.to_owned(), arg, structure.to_owned());
+        if !self.output.writes.contains_key(&key) {
+            let result = self.trace_writes(name, arg, structure, None);
+            self.output.writes.insert(key.clone(), result);
+        }
+        self.output.writes[&key].as_ref()
+    }
+
+    fn trace_writes(
+        &self,
+        name: &str,
+        arg: usize,
+        structure: &str,
+        field: Option<&str>,
+    ) -> Option<Set<usize>> {
+        use Step::*;
+        let mut writes = Set::default();
+        let mut calls = vec![(name, arg, vec![Member(structure, None)])];
         let mut checked = Set::default();
         while let Some((name, arg, path)) = calls.pop() {
             if !checked.insert((name, arg, path.clone())) {
@@ -145,18 +191,26 @@ impl Body<'_> {
                             {
                                 return None;
                             }
-                            next.push(Member(ty, index));
+                            next.push(Member(ty, Some(index)));
                             todo.push((obj, next));
                         }
                         continue;
                     }
-                    if let Other(kind) = step {
+                    if let Other(kind, index) = step {
                         // Taking &p->first is not enough to prove that a
                         // byte copy or a cast stays within that member.
                         if expr.starts_with("call ptr @llvm.ptr.annotation.") {
                             todo.push((r, path.clone()));
+                        } else if read_only(v, expr)
+                            || expr.starts_with("getelementptr ")
+                                && uses.get(r).is_some_and(|refs| {
+                                    refs.iter().all(|(_, use_)| read_only(r, use_))
+                                })
+                        {
+                            continue;
                         } else {
                             self.within_member(kind, v, expr)?;
+                            writes.insert(index);
                         }
                         continue;
                     }
@@ -167,10 +221,7 @@ impl Body<'_> {
                         if base != v || structure != expected {
                             return None;
                         }
-                        if i == target {
-                            if path.len() == 1 {
-                                return None;
-                            }
+                        if Some(i) == target {
                             let mut next = path.clone();
                             *next.last_mut()? = Slot;
                             todo.push((r, next));
@@ -180,7 +231,7 @@ impl Body<'_> {
                                 return None;
                             }
                             let kind = self.member(structure, i).ok()?;
-                            todo.push((r, vec![Other(kind)]));
+                            todo.push((r, vec![Other(kind, i)]));
                         }
                         continue;
                     }
@@ -217,11 +268,11 @@ impl Body<'_> {
                                 return None;
                             }
                             let (p, actual) = &sig.params[i];
-                            if actual.structure != ty.structure
+                            if actual.structure != structure
                                 || !(actual.constant
-                                    || self
-                                        .notes(callee)
-                                        .contains(&format!("preserves:{p}.{field}")))
+                                    || field.is_some_and(|f| {
+                                        self.notes(callee).contains(&format!("preserves:{p}.{f}"))
+                                    }))
                             {
                                 return None;
                             }
@@ -233,6 +284,6 @@ impl Body<'_> {
                 }
             }
         }
-        Some(())
+        Some(writes)
     }
 }

@@ -480,7 +480,8 @@ impl Body<'_> {
         }
         for (structure, used) in &mut self.used {
             let listed = self.module.info.fields(structure);
-            for name in used.clone() {
+            let referenced = used.clone();
+            for &(name, _) in listed {
                 if let Some(notes) = self.lib.fields.get(&format!(
                     "{}.{name}",
                     structure.trim_start_matches("struct.")
@@ -491,7 +492,13 @@ impl Body<'_> {
                         {
                             for word in rx!(r"[A-Za-z_]\w*").find_iter(text) {
                                 if listed.iter().any(|f| f.0 == word.as_str()) {
-                                    used.insert(word.as_str().into());
+                                    if referenced.contains(name) {
+                                        used.insert(word.as_str().into());
+                                    }
+                                    self.dimensions
+                                        .entry(structure.clone())
+                                        .or_default()
+                                        .insert(word.as_str().into());
                                 }
                             }
                         }

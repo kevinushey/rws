@@ -482,7 +482,10 @@ impl Body<'_> {
         {
             return Ok(vec![]);
         }
-        let given: Set<_> = pointers.iter().map(|p| self.same(p.1)).collect();
+        let mut given: Map<_, Vec<_>> = Map::default();
+        for &(arg, ptr) in pointers {
+            given.entry(self.same(ptr)).or_default().push(arg);
+        }
         // grow(&w->buffer, &w->capacity, ...) can change those fields
         // even though it never receives w itself.
         let mut borrowed = Set::default();
@@ -501,6 +504,24 @@ impl Body<'_> {
             if returned.contains(&base) {
                 continue;
             }
+            // For a writable argument infer just the fields that size
+            // buffers. Every occurrence of the object must preserve them.
+            let mut preserved = self.dimensions.get(&structure).cloned().unwrap_or_default();
+            if let Some(args) = given.get(&base) {
+                let fields = self.module.info.fields(&structure);
+                for &arg in args {
+                    if preserved.is_empty() {
+                        break;
+                    }
+                    let Some(writes) = self.writes(name, arg, &structure) else {
+                        preserved.clear();
+                        break;
+                    };
+                    for &i in writes {
+                        preserved.remove(fields[i].0);
+                    }
+                }
+            }
             for (i, &(field, _)) in self.module.info.fields(&structure).iter().enumerate() {
                 if initialized.contains(&(base.clone(), field.to_owned()))
                     || borrowed.contains(&(base.clone(), structure.clone(), i))
@@ -509,7 +530,7 @@ impl Body<'_> {
                 }
                 let used = self.used.get(&structure).is_some_and(|s| s.contains(field));
                 if self.field_notes(&structure, field).contains("fixed")
-                    || !given.contains(&base) && used
+                    || used && (!given.contains_key(&base) || preserved.contains(field))
                 {
                     let kind = self.member(&structure, i)?;
                     if kind == "ptr" || rx!(r"^i\d+$").is_match(kind) {
