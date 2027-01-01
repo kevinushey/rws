@@ -11,6 +11,7 @@
 /* Follow the text with a block, which rws_match_text() can then compress. */
 void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n)
 {
+  RWS_BOUND(text->size <= text->end);
   if (text->bytes == NULL) {
     text->bytes = malloc(RWS_TEXT_HISTORY_SIZE);
     if (text->bytes == NULL)
@@ -52,6 +53,7 @@ static uint64_t hash_mark(const uint8_t* bytes)
  * places in a row, which would not miss it, in 64 parts of the block. Text
  * from further back can leave a mark too, which costs a trial at most.
  */
+RWS_REQUIRES(n >= 2 * MARK_SIZE && n <= text->end && length <= text->end - n)
 static bool repeats_text(rws_text_history* text, size_t length, size_t n)
 {
   if (text->marks == NULL) {

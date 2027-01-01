@@ -582,18 +582,18 @@ typedef struct rws_row_map {
 typedef struct rws_derived {
   rws_source keys[RWS_EXTENDED_KEYS];
   size_t used;
-  unsigned kept;    /* all keys for matrices and predictions */
-  unsigned count;   /* prefix available to older predictors */
+  unsigned kept RWS_AT_MOST(RWS_EXTENDED_KEYS);    /* all keys for matrices and predictions */
+  unsigned count RWS_AT_MOST(RWS_DERIVED_KEYS);   /* prefix available to older predictors */
   rws_row_map map;
   rws_source sources[RWS_ROW_KEYS]; /* whole numeric columns */
   size_t sources_used;
-  unsigned sources_kept;
+  unsigned sources_kept RWS_AT_MOST(RWS_ROW_KEYS);
   rws_source mapped[RWS_MAPPED_KEYS]; /* columns written through a row map */
   size_t mapped_used;
-  unsigned mapped_kept;
+  unsigned mapped_kept RWS_AT_MOST(RWS_MAPPED_KEYS);
   rws_source strings[RWS_STRING_KEYS]; /* character vectors, as pointers to their strings */
   size_t strings_used;
-  unsigned strings_kept;
+  unsigned strings_kept RWS_AT_MOST(RWS_STRING_KEYS);
   size_t stored; /* the age of the next key */
   const void* pin_scope; /* the rws_filling of the list holding the pin */
 } rws_derived;
@@ -708,6 +708,7 @@ static inline bool rws_names_mapped(unsigned key)
   return key >= RWS_MAPPED_FIRST && key < RWS_MAPPED_FIRST + RWS_MAPPED_KEYS;
 }
 
+RWS_TAKES(found, RWS_DERIVED_CANDIDATES) RWS_RETURNS_AT_MOST(RWS_DERIVED_CANDIDATES)
 unsigned rws_derived_keys(const rws_histories* histories, size_t rows, unsigned* found);
 /* The key that a block names 'key', if it has and keeps 'rows' elements,
    or NULL. */
@@ -926,9 +927,10 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 /* What a reader's rws_prefix will hold, as the writer keeps it: in one
    piece, so that its tables of the text stay good from block to block. */
 typedef struct rws_text_history {
-  uint8_t* bytes RWS_OWNED; /* RWS_TEXT_HISTORY_SIZE of them */
-  size_t end;     /* the text ends here, */
-  size_t size;    /* and is this long, at most RWS_PREFIX_SIZE */
+  uint8_t* bytes RWS_OWNED RWS_HAS(RWS_TEXT_HISTORY_SIZE); /* RWS_TEXT_HISTORY_SIZE of them */
+  size_t end RWS_AT_MOST(RWS_TEXT_HISTORY_SIZE);     /* the text ends here, */
+  /* rws_keep_text() adds a block to the size before it cuts it down */
+  size_t size RWS_AT_MOST(RWS_PREFIX_SIZE + RWS_BLOCK_SIZE) RWS_WHERE(size <= end);    /* and is this long, at most RWS_PREFIX_SIZE */
   rws_zstd_matcher* matcher RWS_OWNED;
 
   /* The last block that was encoded both with a prefix and without: see
@@ -940,15 +942,17 @@ typedef struct rws_text_history {
   size_t passed;        /* the bytes of text since */
 
   /* What repeats_text() has seen of the text, up to 'marked'. */
-  uint32_t* marks RWS_OWNED;
-  size_t marked;
+  uint32_t* marks RWS_OWNED RWS_HAS(1 << 17); /* 1 << MARK_BITS of them: see rws-text.c */
+  size_t marked RWS_AT_MOST(RWS_TEXT_HISTORY_SIZE);
 } rws_text_history;
 
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE) RWS_TAKES(data, n)
 void rws_keep_text(rws_text_history* text, const uint8_t* data, size_t n);
 void rws_forget_win(rws_text_history* text);
 void rws_end_text(rws_text_history* text);
 bool rws_text_goes_on(const rws_text_history* text);
 bool rws_text_matches_as_before(const rws_text_history* text, size_t n, size_t size);
+RWS_REQUIRES(n >= RWS_PREFIX_MIN_SIZE && n <= text->end && length <= text->end - n)
 bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary);
 void rws_text_compared(rws_text_history* text, size_t n, size_t size, bool won);
 RWS_RETURNS_AT_MOST(capacity)
@@ -1080,7 +1084,7 @@ typedef struct rws_log_plan {
 /* What a writer knows of an array besides its elements. */
 typedef struct rws_array {
   size_t extents[RWS_RECYCLED_EXTENTS];
-  unsigned n_extents;
+  unsigned n_extents RWS_AT_MOST(RWS_RECYCLED_EXTENTS);
   const double* center; /* what scale() says it subtracted from each column, or NULL */
   const double* scale;  /* and divided each by */
 } rws_array;
@@ -1803,8 +1807,13 @@ typedef struct rws_digits {
   char affix[2 * RWS_DIGITS_AFFIX_MAX]; /* the prefix, then the suffix */
 } rws_digits;
 
+RWS_TAKES(strings, n) RWS_TAKES(wide, 1) RWS_REQUIRES(n >= 1 && n <= RWS_DIGITS_ROWS)
+RWS_ENSURES_IF_TRUE(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
 bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* wide);
+RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
 bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, uint64_t* value);
+RWS_REQUIRES(shape->width <= RWS_DIGITS_MAX && value < 1000000000000000)
+RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
 SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
 double rws_digits_steps(const uint8_t* data, size_t n, bool real);
 
@@ -2098,6 +2107,7 @@ bool rws_exp_exact(void);
 enum { RWS_LOG_NATURAL = 1, RWS_LOG_1P, RWS_LOG_2, RWS_LOG_10 };
 /* The logarithms of 'n' doubles, which can be written over them. They are
    not finite for an argument without one, or that is subnormal. */
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 void rws_logarithms(unsigned function, const double* x, double* y, size_t n);
 /* Whether they, and the difference of two, are here and now what they are
    everywhere. */
@@ -2836,7 +2846,9 @@ RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
 RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
+RWS_TAKES(tried, 1)
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
+RWS_TAKES(id, 1)
 const uint8_t* rws_change_key(
   const rws_writer* w,
   const uint8_t* data,
@@ -2848,23 +2860,27 @@ const uint8_t* rws_change_key(
 RWS_TAKES(dest, n) RWS_TAKES(key, n) RWS_REQUIRES(r->work_room >= bytes && n <= RWS_BLOCK_SIZE)
 RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
+RWS_TAKES(x, rows) RWS_TAKES(out, rows)
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
 RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
+RWS_TAKES(tried, 1)
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
 RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+RWS_TAKES(data, n)
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
 RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
+RWS_TAKES(coded, 8)
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);

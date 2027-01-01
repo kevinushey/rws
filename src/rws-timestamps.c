@@ -14,6 +14,7 @@ static const int months[2][13] = {
 };
 
 /* An invalid pair must be outside the range of every field. */
+RWS_TAKES(p, 2)
 static int pair(const char* p)
 {
   unsigned a = p[0] - '0', b = p[1] - '0';
@@ -29,6 +30,7 @@ bool rws_timestamp(SEXP string, int* seconds)
   if (LENGTH(string) != 19 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
+  RWS_TRUSTED_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string), "a string of R's ends with a zero byte after its LENGTH() bytes");
   if (s[4] != '-' || s[7] != '-' || s[10] != ' ' || s[13] != ':' || s[16] != ':')
     return false;
 
@@ -71,6 +73,7 @@ bool rws_date(SEXP string, rws_day* day)
   if (LENGTH(string) != 10 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
+  RWS_TRUSTED_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string), "a string of R's ends with a zero byte after its LENGTH() bytes");
   if (s[4] != '-' || s[7] != '-')
     return false;
 
