@@ -22,8 +22,7 @@ type Facts = Vec<Ways>;
 type Atoms = BTreeSet<Atom>;
 type Values = Map<Atom, Poly>;
 
-// Match the search limits and the order in bounds_proof.py. Exceeding
-// any of these limits leaves an obligation open.
+// Exceeding any of these limits leaves an obligation open.
 const ROUNDS: usize = 4;
 const WORK: usize = 1000;
 const CASES: usize = 24;

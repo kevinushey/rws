@@ -2,9 +2,9 @@
 #define RWS_BOUNDS_H
 
 /*
- * What tools/bounds.py is told about how much memory there is. It checks
- * that no read or write goes past what a pointer was given. See
- * tools/bounds.md.
+ * What the checker in tools/bounds-proof is told about how much memory
+ * there is. It checks that no read or write goes past what a pointer was
+ * given. See tools/bounds.md.
  *
  * All of these are empty in a build. Only the checker defines
  * RWS_CHECK_BOUNDS, and it only works with clang. A number in a note is

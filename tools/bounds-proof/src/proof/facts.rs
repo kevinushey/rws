@@ -464,9 +464,9 @@ impl<'a> Proof<'a> {
                     left.push(remaining);
                 }
             }
-            // Python commits a pass only if it settles a group. Even if
-            // some alternatives were eliminated, retain the previous set
-            // when the number of open groups did not change.
+            // A pass counts only if it settles a group. Even if some
+            // alternatives were eliminated, retain the previous set when
+            // the number of open groups did not change.
             if left.len() == open.len() {
                 break;
             }
