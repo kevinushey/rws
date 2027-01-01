@@ -4315,6 +4315,7 @@ static double fit_distance(fit_search* s, const double* t, double limit)
 RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static double fit_left(const fit_search* s, const double* t, size_t i, double own)
 {
+  RWS_BOUND(s->k <= s->n);
   const double* v = s->columns + i;
   double x = s->start[i];
   if (s->back && own != 0)
@@ -4332,6 +4333,7 @@ static double fit_left(const fit_search* s, const double* t, size_t i, double ow
 RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static bool fit_reaches(const fit_search* s, const double* t, size_t i, int64_t key, bool past)
 {
+  RWS_BOUND(s->k <= s->n);
   double left = fit_left(s, t, i, from_ordinal(key));
   return past ? left > s->stored[i] : left >= s->stored[i];
 }
@@ -4379,6 +4381,7 @@ static int64_t fit_bound(const fit_search* s, const double* t, size_t i, int64_t
 RWS_TAKES(t, s->k) RWS_REQUIRES(i < s->k)
 static bool fit_run(const fit_search* s, const double* t, size_t i, int64_t* first, int64_t* last)
 {
+  RWS_BOUND(s->k <= s->n);
   double center = s->stored[i] * s->roots[i] - s->start[i];
   for (size_t j = 0; j < i; j++)
     center -= t[j] * s->columns[j * s->n + i];
