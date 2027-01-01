@@ -311,7 +311,8 @@ impl<'a> Code<'a> {
                 }
                 names.insert(reg.to_owned());
                 names.extend(op.args.iter().map(|s| s.to_string()));
-                if matches!(op.op, "and" | "urem") {
+                // A phi's is what it is a multiple of, at the head of a loop.
+                if matches!(op.op, "and" | "urem" | "phi") {
                     names.insert(format!("/{reg}"));
                 }
                 code.defs.insert(reg, op);

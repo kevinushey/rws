@@ -61,9 +61,6 @@ impl<'a> Proof<'a> {
         if let Some(rows) = self.layers.iter().rev().find_map(|l| l.stays.get(head)) {
             return rows.clone();
         }
-        if depth > DEPTH || self.supposed.len() >= LOOPS || self.late {
-            return vec![];
-        }
         let c = self.code;
         let info = &c.loops[head];
         let phis: Vec<_> = c.blocks[head]
@@ -74,6 +71,11 @@ impl<'a> Proof<'a> {
             .collect();
         if phis.is_empty() {
             return vec![];
+        }
+        // These need no search, and so no limit on it.
+        let fixed = self.multiples(head, &phis);
+        if depth > DEPTH || self.supposed.len() >= LOOPS || self.late {
+            return fixed;
         }
         let enter: Vec<_> = c.blocks[head]
             .incoming
@@ -122,23 +124,9 @@ impl<'a> Proof<'a> {
                 .collect();
             proof.reaches_one(&ways, before, head)
         };
-        self.suppose(head, &[], under);
+        self.suppose(head, &[], &fixed, under);
         let limit = self.shift_limit(head, &phis, turns);
-        // A rotated loop tests the values it continues with. At such a
-        // test, the value each back edge gives a phi is that phi's next.
-        let mut moved = Moved::default();
-        for &r in &phis {
-            let op = &c.defs[r];
-            let v = op.incoming_value(info.back[0]);
-            if info.back.iter().all(|b| op.incoming_value(b) == v)
-                && c.home.get(v).is_some_and(|b| info.inside.contains(b))
-            {
-                moved.entry(v).or_insert(c.atom(r));
-            }
-        }
-        for r in &phis {
-            moved.remove(r);
-        }
+        let moved = self.moved(head, &phis);
         let mut candidates: Facts = self
             .tries(head, &enter, &phis, turns, !limit.is_empty(), &moved)
             .into_iter()
@@ -156,7 +144,7 @@ impl<'a> Proof<'a> {
                     break;
                 }
                 self.work = WORK;
-                self.suppose(head, &[], under);
+                self.suppose(head, &[], &fixed, under);
                 // The first pass may have retained just the direct
                 // guards. Keep them if a retry finds different bounds.
                 proved = std::mem::replace(&mut candidates, guesses.clone());
@@ -171,7 +159,7 @@ impl<'a> Proof<'a> {
             candidates.retain(|p| check(self, p, &enter, false));
             // Removing an assumption may invalidate another candidate.
             while !candidates.is_empty() {
-                self.suppose(head, &candidates, under);
+                self.suppose(head, &candidates, &fixed, under);
                 for &r in &differences {
                     self.value(r, 64, 1);
                 }
@@ -192,6 +180,7 @@ impl<'a> Proof<'a> {
         if let Some(rows) = self.doubling(head, &enter) {
             candidates.extend(rows.into_iter().map(|p| vec![vec![p]]));
         }
+        candidates.extend(fixed);
         self.layers.truncate(under);
         self.work = work;
         self.busy = busy;
@@ -264,10 +253,149 @@ impl<'a> Proof<'a> {
             .map_or(r, |op| op.args[0])
     }
 
-    fn suppose(&mut self, head: &'a str, candidates: &[Ways], under: usize) {
+    // A rotated loop tests the values it continues with. At such a
+    // test, the value each back edge gives a phi is that phi's next.
+    fn moved(&self, head: &str, phis: &[&'a str]) -> Moved<'a> {
+        let c = self.code;
+        let info = &c.loops[head];
+        let mut moved = Moved::default();
+        for &r in phis {
+            let op = &c.defs[r];
+            let v = op.incoming_value(info.back[0]);
+            if info.back.iter().all(|b| op.incoming_value(b) == v)
+                && c.home.get(v).is_some_and(|b| info.inside.contains(b))
+            {
+                moved.entry(v).or_insert(c.atom(r));
+            }
+        }
+        for r in phis {
+            moved.remove(r);
+        }
+        moved
+    }
+
+    fn suppose(&mut self, head: &'a str, candidates: &[Ways], fixed: &[Ways], under: usize) {
         self.layers.truncate(under);
         self.layers.push(Layer::default());
-        self.supposed.insert(head, candidates.to_vec());
+        self.supposed
+            .insert(head, [candidates, fixed].concat());
+    }
+
+    // The power of two that a value is certainly a multiple of, as a
+    // count of low bits that are zero. Sums, products and shifts keep
+    // multiples of 2^k when they wrap, since 2^k divides 2^bits, and a
+    // value cut to fewer than k bits is zero.
+    fn low_zeros(&self, r: &str, known: &Map<&str, u32>, depth: usize) -> u32 {
+        const ALL: u32 = 64;
+        if let Ok(n) = r.parse::<i128>() {
+            return if n == 0 { ALL } else { n.trailing_zeros() };
+        }
+        if let Some(&k) = known.get(r) {
+            return k;
+        }
+        let Some(op) = self.code.defs.get(r).filter(|_| depth < 8) else {
+            return 0;
+        };
+        let of = |i: usize| self.low_zeros(op.args[i], known, depth + 1);
+        let by = || op.args[1].parse::<u32>().ok();
+        match op.op {
+            "zext" | "sext" | "trunc" | "freeze" => of(0),
+            "add" | "sub" | "or" | "xor" => of(0).min(of(1)),
+            "and" => of(0).max(of(1)),
+            "mul" => (of(0) + of(1)).min(ALL),
+            "shl" => by().map_or(0, |n| (of(0) + n).min(ALL)),
+            "lshr" | "ashr" => by().map_or(0, |n| of(0).saturating_sub(n)),
+            "select" => of(1).min(of(2)),
+            "phi" => op
+                .incoming()
+                .map(|(v, _)| self.low_zeros(v, known, depth + 1))
+                .min()
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    // A counter that starts at a multiple of 2^k and only has
+    // multiples of it added is one each time: `used += 4`, set back to
+    // zero at 4096. With that, used != 4096 and used <= 4096 leave
+    // used <= 4092. The multiple is the largest that the values the
+    // phis start with allow and that every way back keeps, given that
+    // all the phis have theirs.
+    //
+    // Only a counter that the loop tests for being equal to something
+    // gets this. Elsewhere it would be one more equality for the search
+    // to carry, and the solver would write each product of the counter
+    // in terms of the quotient, which nothing else is known about.
+    fn multiples(&mut self, head: &'a str, phis: &[&'a str]) -> Facts {
+        if let Some(found) = self.multiples.get(head) {
+            return found.clone();
+        }
+        let c = self.code;
+        let info = &c.loops[head];
+        // What the tests for equality in the loop are worked out from,
+        // as far as the head of the loop or a few steps.
+        let mut tested = Set::default();
+        let mut from: Vec<(&str, usize)> = info
+            .inside
+            .iter()
+            .flat_map(|b| &c.blocks[b].defs)
+            .filter(|r| c.defs[*r].op == "icmp" && matches!(c.defs[*r].args[0], "eq" | "ne"))
+            .map(|&r| (r, 0))
+            .collect();
+        // A switch is such a test of each of its values.
+        for b in &info.inside {
+            if let End::Switch { value, .. } = c.blocks[b].end {
+                from.push((value, 0));
+            }
+        }
+        while let Some((r, depth)) = from.pop() {
+            let inside = c.home.get(r).is_some_and(|b| info.inside.contains(b));
+            if !inside || !tested.insert(r) || phis.contains(&r) || depth == 6 {
+                continue;
+            }
+            from.extend(c.defs[r].args.iter().map(|&v| (v, depth + 1)));
+        }
+        let none = Map::default();
+        let mut known: Map<&str, u32> = Map::default();
+        for &r in phis {
+            let start = c.defs[r]
+                .incoming()
+                .filter(|(_, b)| !info.back.contains(b))
+                .map(|(v, _)| self.low_zeros(v, &none, 0))
+                .min()
+                .unwrap_or(0);
+            known.insert(r, start);
+        }
+        loop {
+            let mut next = known.clone();
+            for &r in phis {
+                let kept = c.defs[r]
+                    .incoming()
+                    .filter(|(_, b)| info.back.contains(b))
+                    .map(|(v, _)| self.low_zeros(v, &known, 0))
+                    .min()
+                    .unwrap_or(0);
+                next.insert(r, kept.min(known[r]));
+            }
+            if next == known {
+                break;
+            }
+            known = next;
+        }
+
+        let mut found = Facts::new();
+        for &r in phis {
+            // A value that is always zero says nothing new this way.
+            let k = known[r];
+            if k == 0 || k >= c.defs[r].bits.min(63) || !tested.contains(r) {
+                continue;
+            }
+            let quotient = var(c.atom(&format!("/{r}")));
+            let exact = var(c.atom(r)).minus(&quotient.times(&Poly::constant(Int::pow2(k))));
+            found.push(vec![vec![exact.neg(), exact]]);
+        }
+        self.multiples.insert(head, found.clone());
+        found
     }
 
     // A decrement can wrap on exit while remaining exact on the
