@@ -288,7 +288,11 @@ impl<'a> Body<'a> {
         }
         for note in notes {
             if let Some(text) = note.strip_prefix("preserves:") {
-                let before = self.expression(text, Lookup::Parameters, false)?;
+                let before = if self.untouched(text) {
+                    None
+                } else {
+                    Some(self.expression(text, Lookup::Parameters, false)?)
+                };
                 self.incoming.insert(text.to_owned(), before);
             }
             if let Some(text) = note.strip_prefix("requires:") {
@@ -354,8 +358,12 @@ impl<'a> Body<'a> {
                 continue;
             };
             if kind == "preserves" {
-                let after = self.expression(text, Lookup::Parameters, false)?;
-                let ok = self.emit(format!("icmp eq i64 {after}, {}", self.incoming[text]));
+                let ok = if let Some(before) = self.incoming[text].clone() {
+                    let after = self.expression(text, Lookup::Parameters, false)?;
+                    self.emit(format!("icmp eq i64 {after}, {before}"))
+                } else {
+                    "true".into()
+                };
                 self.claim(
                     &ok,
                     &format!("returns after changing {text}, and so reaches"),

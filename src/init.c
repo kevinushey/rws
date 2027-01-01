@@ -357,14 +357,12 @@ static SEXP r_rws_restore_internals(SEXP names)
 }
 
 typedef struct polled_call {
-  rws_writer writer; /* first, for count_poll() */
+  rws_writer writer;
+  rws_poll poll;
   SEXP object;
   const char* path; /* NULL to serialize to memory */
-  double at;
   bool suspend;
   unsigned char suspended;
-  double polls;
-  double held;
   double counted;
   double kept;
   bool left;
@@ -381,12 +379,11 @@ static void note_interrupt(void)
 #endif
 }
 
-static void count_poll(rws_writer* w)
+static void count_poll(rws_poll* poll)
 {
-  polled_call* call = (polled_call*) w;
-  call->polls++;
-  call->held += *rws_r.interrupts_suspended != 0;
-  if (call->polls == call->at)
+  poll->polls++;
+  poll->held += *rws_r.interrupts_suspended != 0;
+  if (poll->polls == poll->at)
     note_interrupt();
 }
 
@@ -402,9 +399,9 @@ static SEXP polled_body(void* data)
   else
     rws_writer_open_memory(w);
 
-  w->on_poll = count_poll;
+  w->poll = &call->poll;
   rws_write_header(w, RWS_CONTENT_OBJECT);
-  if (call->at == 0)
+  if (call->poll.at == 0)
     note_interrupt();
   rws_write_object(w, call->object);
   rws_put_u8(w, RWS_END);
@@ -457,7 +454,8 @@ static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP su
   memset(&call, 0, sizeof(call));
   call.object = object;
   call.path = path == R_NilValue ? NULL : as_path(path);
-  call.at = Rf_asReal(at);
+  call.poll.count = count_poll;
+  call.poll.at = Rf_asReal(at);
   call.suspend = Rf_asLogical(suspend) == TRUE;
   call.suspended = *rws_r.interrupts_suspended;
   call.bytes = R_NilValue;
@@ -469,8 +467,8 @@ static SEXP r_rws_polled(SEXP object, SEXP path, SEXP compress, SEXP at, SEXP su
 
   SEXP result = PROTECT(Rf_allocVector(VECSXP, 6));
   SET_VECTOR_ELT(result, 0, call.bytes);
-  SET_VECTOR_ELT(result, 1, Rf_ScalarReal(call.polls));
-  SET_VECTOR_ELT(result, 2, Rf_ScalarReal(call.held));
+  SET_VECTOR_ELT(result, 1, Rf_ScalarReal(call.poll.polls));
+  SET_VECTOR_ELT(result, 2, Rf_ScalarReal(call.poll.held));
   SET_VECTOR_ELT(result, 3, Rf_ScalarReal(call.counted));
   SET_VECTOR_ELT(result, 4, Rf_ScalarLogical(call.left));
   SET_VECTOR_ELT(result, 5, Rf_ScalarReal(call.kept));

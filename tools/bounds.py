@@ -148,6 +148,10 @@ class Source:
             if found:
                 self.globals[found.group(1)] = first_type(found.group(2))
         self.internal = {bare(m.group(1)) for line in self.lines if line.startswith("define internal") and (m := re.search("(" + SYMBOL + r")\(", line))}
+        self.definitions = {
+            bare(m[1]): i for i, line in enumerate(self.lines)
+            if line.startswith("define ") and (m := re.search("(" + SYMBOL + r")\(", line))
+        }
         self.reach = False  # whether each test is one that can fail, to see that it is come to
         self.signatures = {}  # of a function: (name, type) of each parameter, and what it returns
         self.sizeless = set()  # the tests of a size that nothing says
@@ -239,7 +243,7 @@ class Body:
         self.unknowns = set()
         self.here, self.used = None, {}  # the structs that the function can reach, and their fields that it uses
         self.steady = {}  # a parameter whose struct stays as it is -> a copy of it
-        self.incoming = {}  # values of fields the function preserves
+        self.incoming = {}  # entry value, or None if the field is proved untouched
         self.initializes = set()  # (parameter register, fixed field) this function may set
         self.paired = None  # next store of a count, the pointer field and its value
         self.started = {}  # (struct, its type, the field where it ends) -> what its start was set to
@@ -608,7 +612,7 @@ class Body:
         for note in sorted(function):
             if note.startswith("preserves:"):
                 text = note.partition(":")[2]
-                self.incoming[text] = self.expression(text, lambda path: self.parameter(path, names), False)
+                self.incoming[text] = None if self.field_untouched(text, names) else self.expression(text, lambda path: self.parameter(path, names), False)
             if note.startswith("requires:"):
                 self.assume(self.expression(note[9:], lambda path: self.parameter(path, names)))
         self.accessed = set()
@@ -1236,6 +1240,157 @@ class Body:
         pointee = self.s.types.pointee(returned)
         return pointee[0] if pointee else 1
 
+    def within_member(self, kind, v, expr, member):
+        """A use of a sibling must stay within that member."""
+        if expr.startswith(f"load {kind}, ptr {v},"):
+            return True
+        if expr.startswith("store "):
+            return expr.startswith(f"store {kind} ") and expr.split(", ")[1] == f"ptr {v}"
+        if not kind.startswith("%"):
+            return False
+        if m := member.match(expr):
+            return m[1] == kind[1:] and m[2] == v
+        found = re.search("(" + SYMBOL + r")\(", expr)
+        if not expr.startswith("call ") or not found:
+            return False
+        args = split_arguments(expr[found.end():closing(expr, found.end() - 1)])
+        listed, _ = self.s.signature(bare(found[1]))
+        if not listed:
+            return False
+        passed = False
+        for i, a in enumerate(args):
+            if a.split()[-1] == v:
+                j = i + len(listed) - len(args)
+                if j < 0 or not a.startswith("ptr ") or self.s.types.struct(listed[j][1]) != kind[1:]:
+                    return False
+                passed = True
+        return passed
+
+    def field_untouched(self, text, names):
+        """Follow a struct pointer before Clang folds its field addresses into byte offsets.
+        An unknown use leaves the usual entry/return comparison in place.
+        """
+        param, field = text.split(".")
+        reg, number = next((r, t) for r, (n, t) in names.items() if n == param)
+        struct = self.s.types.struct(number)
+        index = next(i for i, (f, _) in enumerate(self.s.types.of(struct)[1]) if f == field)
+        arg = next(i for i, p in enumerate(self.params) if p.split()[-1] == reg)
+        member = re.compile(r"getelementptr inbounds (?:nuw )?%(struct\.[-\w.]+), ptr (" + LOCAL + r"), i32 0, i32 (\d+)$")
+        store = re.compile(r"store ptr (" + LOCAL + r"), ptr (" + LOCAL + "),")
+        # Each step is a member (struct, index), a pointer slot (None)
+        # or the type of a different member whose address was taken.
+        calls, checked = [(self.name, arg, ((struct, index),))], set()
+        while calls:
+            name, arg, path = calls.pop()
+            if (name, arg, path) in checked:
+                continue
+            checked.add((name, arg, path))
+            start = self.s.definitions[name]
+            head = self.s.lines[start]
+            at = re.search(SYMBOL + r"\(", head).end()
+            params = split_arguments(head[at:closing(head, at - 1)])
+            if arg >= len(params) or not re.fullmatch(LOCAL, params[arg].split()[-1]):
+                return False
+            uses, defs = defaultdict(list), {}
+            for i in range(start + 1, len(self.s.lines)):
+                line = self.s.lines[i].strip()
+                if line == "}":
+                    break
+                if line.startswith(("#", "call void @llvm.lifetime.")):
+                    continue
+                r, _, expr = line.partition(", !dbg")[0].partition(" = ")
+                if not expr:
+                    r, expr = "", r
+                defs[r] = expr
+                for v in re.findall(LOCAL, expr):
+                    uses[v].append((r, expr))
+
+            todo, seen = [(params[arg].split()[-1], path)], set()
+            while todo:
+                v, path = todo.pop()
+                if (v, path) in seen:
+                    continue
+                seen.add((v, path))
+                for r, expr in uses[v]:
+                    if expr.startswith("icmp "):
+                        continue
+                    if path[-1] is None:
+                        if expr.startswith("store ptr ") and expr.split(", ")[1] == f"ptr {v}":
+                            continue
+                        if expr.startswith(f"load ptr, ptr {v},"):
+                            todo.append((r, path[:-1]))
+                            continue
+                        return False
+                    if (m := store.match(expr)) and m[1] == v:
+                        if len(path) > 2:
+                            return False
+                        dest = defs.get(m[2], "")
+                        if dest.startswith("alloca ptr,"):
+                            todo.append((m[2], path + (None,)))
+                        else:
+                            slot = member.match(dest)
+                            if not slot or len(path) != 1 or not defs.get(slot[2], "").startswith(f"alloca %{slot[1]},"):
+                                return False
+                            todo.append((slot[2], path + ((slot[1], int(slot[3])),)))
+                        continue
+                    if isinstance(path[-1], str):
+                        if expr.startswith("call ptr @llvm.ptr.annotation."):
+                            todo.append((r, path))
+                        elif not self.within_member(path[-1], v, expr, member):
+                            return False
+                        continue
+                    if m := member.match(expr):
+                        ty, target = path[-1]
+                        if m[2] != v or m[1] != ty:
+                            return False
+                        if int(m[3]) == target:
+                            if len(path) == 1:
+                                return False
+                            todo.append((r, path[:-1] + (None,)))
+                        elif len(path) == 1:
+                            i = int(m[3])
+                            _, fields = self.s.types.of(ty)
+                            if i >= len(fields):
+                                return False
+                            other = fields[i][1]
+                            pointee = self.s.types.pointee(other)
+                            if pointee and pointee[1] and self.s.types.struct(other) == ty:
+                                return False
+                            kind = members(self.s.bodies["%" + ty])[i]
+                            todo.append((r, (kind,)))
+                        continue
+                    if len(path) == 2:
+                        def zeroes(s, ptr):
+                            return s.startswith("call void @llvm.memset.") and f" {ptr}, i8 0," in s
+                        if zeroes(expr, v) or (expr.startswith(f"getelementptr i8, ptr {v}, ") and all(zeroes(s, r) for _, s in uses[r])):
+                            continue
+                    found = re.search("(" + SYMBOL + r")\(", expr)
+                    if not expr.startswith("call ") or not found:
+                        return False
+                    callee = bare(found[1])
+                    args = split_arguments(expr[found.end():closing(expr, found.end() - 1)])
+                    passed = False
+                    for j, a in enumerate(args):
+                        if a.split()[-1] != v:
+                            continue
+                        if not a.startswith("ptr "):
+                            return False
+                        passed = True
+                        if callee in self.s.definitions:
+                            calls.append((callee, j, path))
+                        else:
+                            listed, _ = self.s.signature(callee)
+                            if len(path) != 1 or not listed or len(args) != len(listed):
+                                return False
+                            p, actual = listed[j]
+                            if self.s.types.struct(actual) != struct or not (
+                                self.s.types.constant(actual) or f"preserves:{p}.{field}" in self.s.function_notes(callee)
+                            ):
+                                return False
+                    if not passed:
+                        return False
+        return True
+
     def result_limit(self, kind, value, text, lookup, minimum):
         if kind not in ("i8", "i16", "i32", "i64") or not value:
             raise ValueError("a return bound needs an integer result")
@@ -1251,9 +1406,13 @@ class Body:
         for note in sorted(self.s.function_notes(self.name)):
             kind, _, text = note.partition(":")
             if kind == "preserves":
-                names = self.parameter_names()
-                after = self.expression(text, lambda path: self.parameter(path, names), False)
-                self.claim(self.new(f"icmp eq i64 {after}, {self.incoming[text]}"), f"returns after changing {text}, and so reaches", self.line)
+                before = self.incoming[text]
+                ok = "true"
+                if before is not None:
+                    names = self.parameter_names()
+                    after = self.expression(text, lambda path: self.parameter(path, names), False)
+                    ok = self.new(f"icmp eq i64 {after}, {before}")
+                self.claim(ok, f"returns after changing {text}, and so reaches", self.line)
                 continue
             if kind in ("limit", "minimum"):
                 names = self.parameter_names()

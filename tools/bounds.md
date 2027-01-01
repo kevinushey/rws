@@ -158,6 +158,20 @@ checker defers the length check until each tag is set, provided no call
 or read of a member intervenes. A subsequent change to the length must
 also satisfy the notes on those tags.
 
+For `RWS_PRESERVES()` the checker first follows the struct pointer in
+the unoptimized IR. It can follow local pointer slots, a pointer in a
+local helper struct and direct calls in the same source. Calls into
+other sources need a matching field contract or a pointer to `const`.
+If no use can change the field, that settles the check. Otherwise the
+checker compares its value on entry and at every normal return. This
+also covers a function that changes the field and restores it.
+
+For `RWS_TABLE_BOUND()` the checker verifies the index and evaluates the
+claim on each row of the original initializer. Ordinary lookups see a
+constant array of the same type with unknown contents and the checked
+relation at the given index. This keeps clang from folding tests on two
+fields into unrelated tests on the index.
+
 The outer reader starts with `work_room` zero. If the header says there
 are blocks, `rws_reader_start_blocks()` sets it. Both that function and
 `rws_read_header()`, which calls it, have `RWS_INITIALIZES(r, work_room)`.
@@ -188,6 +202,8 @@ this build, and what comes after a line that is reported.
 - A function that is not given a struct does not change it, and one that is
   given a pointer to `const` does not write through it.
 - A struct that a function is given lies in no buffer that it writes to.
+  Typed accesses to a nested struct stay within that member. A pointer
+  loaded from an unrelated member does not alias the enclosing struct.
 - R's vectors are as long as `XLENGTH()` says each time. For ordinary
   vector types `Rf_allocVector()` returns the requested length, and
   `PROTECT()` returns the same object.
@@ -209,15 +225,19 @@ what a function of R's or of the C library is given is large enough.
 
 ## Where it stands
 
-In January 2027, with `--stats --seconds inf`, Apple clang 21 proves
-14,676 of the library's 17,047 checks by itself. Either prover proves
-343 more. Of the 2,028 left, 445 are on memory of unknown size.
+In January 2027, with `--stats --seconds inf`, the checker and Apple
+clang 21 settle 14,689 of the library's 17,059 checks before the
+integer prover runs. Either prover proves 343 more. Of the 2,027
+left, 445 are on memory of unknown size. Homebrew clang 23.1.8 leaves
+2,101 open across the library, including 483 of unknown size.
+
+The per-file counts below use Apple clang 21.
 
 | Source | Checks | Unproved | Of unknown size |
 |---|---:|---:|---:|
-| `rws-io.c` | 965 | 12 | 4 |
+| `rws-io.c` | 969 | 12 | 4 |
 | `rws-format.c` | 302 | 0 | 0 |
-| `rws-compress.c` | 1,565 | 140 | 17 |
+| `rws-compress.c` | 1,565 | 139 | 17 |
 | `rws-decompress.c` | 390 | 0 | 0 |
 
 The writer counts bytes sent to a file separately from bytes in memory.
@@ -227,16 +247,17 @@ when the writer shrinks the source buffer during commit. Ten open checks
 in `rws-io.c` concern paths. The others concern the fit source table
 and the space for the final header.
 
-`rws_writer_reserve()` has room after a flush if both ways of flushing
-preserve the input buffer's capacity. The checker proves this for
-`rws_writer_write()`. It still has to prove it for `rws_compress_buffer()`
-across the call to `process_block()`.
+Both `rws_writer_write()` and `rws_compress_buffer()` preserve the
+input buffer's capacity, so `rws_writer_reserve()` has room after a
+flush. The compression proof follows the writer through `process_block()`
+and the local `block_search`. The interrupt test hook only receives
+its own counters.
 
-In `rws-format.c` every packed entry in the filter table has an element
+Apple clang 21 and Homebrew clang 23.1.8 both leave zero open checks
+in `rws-format.c`. The checker verifies that every filter's version
+fits in the feature bitmap and that every packed entry has an element
 width of at least four bytes. With at most 32 bits per code, even rounding
 the packed length up to a whole byte leaves it within the decoded size.
-This proof depends on the IR that clang produces. Homebrew clang 23.1.8
-leaves seven checks open in this file, including the packed length.
 
 The codec and filter fields of `rws_encoding` now say how many bytes
 must be present for `rws_account_method()` and `rws_block_version()`.

@@ -1326,6 +1326,14 @@ typedef struct rws_fit_source {
   uint64_t hash;
 } rws_fit_source;
 
+/* The interrupt tests count polls without access to the writer. */
+typedef struct rws_poll {
+  void (*count)(struct rws_poll*);
+  double at;
+  double polls;
+  double held;
+} rws_poll;
+
 typedef struct rws_writer {
   rws_compression_policy policy;
   /* What blocks of a dictionary's index are searched with; see
@@ -1362,7 +1370,7 @@ typedef struct rws_writer {
 
   rws_interrupt_hold hold; /* from the header until the writer closes, but for R code that is not its own */
   size_t unpolled; /* bytes in blocks since the last call of R_CheckUserInterrupt(): see rws_writer_look() */
-  void (*on_poll)(struct rws_writer* w); /* for tests, or NULL */
+  rws_poll* poll; /* for tests, or NULL */
 
   /* The initial header is known before writing any content. Features
      accumulate in flags and versions until the final block is flushed. */
@@ -1546,6 +1554,7 @@ static inline bool rws_writer_borrows(const rws_writer* w, size_t n)
 /* Block encoders hand bytes and stable spans back to the transport. */
 RWS_PRESERVES(w, capacity)
 RWS_TAKES(data, n) void rws_writer_write(rws_writer* w, const void* data, size_t n);
+RWS_PRESERVES(w, capacity)
 RWS_LENDS_TO(w) RWS_TAKES(data, n) void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
 void rws_note_record(rws_writer* w, size_t n, unsigned kind);
 RWS_PRESERVES(w, capacity) void rws_compress_buffer(rws_writer* w, unsigned width);
@@ -1597,6 +1606,7 @@ void rws_snapshot_repeats(rws_writer* w);
  * raised: the writer has to own what memory there is, or it leaks. Without
  * an interrupt it runs no R code and costs next to nothing.
  */
+RWS_PRESERVES(w, capacity)
 void rws_writer_poll(rws_writer* w);
 
 /* Called between two vectors, for an R whose interrupt flags rws cannot
@@ -2695,6 +2705,7 @@ static inline size_t rws_frame_room(size_t best, size_t header)
   return rws_trial_room(best, RWS_BLOCK_SIZE) - header;
 }
 
+RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(16)
 size_t rws_encode_columns(
   rws_writer* w,
@@ -2709,6 +2720,7 @@ size_t rws_encode_columns(
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_column_stat(unsigned method);
 
+RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 const uint8_t* rws_change_key(
@@ -2723,11 +2735,14 @@ RWS_TAKES(dest, n) RWS_TAKES(key, n) RWS_REQUIRES(r->work_room >= bytes && n <= 
 RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
+RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
+RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
+RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
@@ -2737,6 +2752,7 @@ SEXP rws_read_recycled(rws_reader* r, uint64_t* length);
 RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+RWS_PRESERVES(w, capacity)
 size_t rws_encode_decimal_prediction(
   rws_writer* w,
   const uint8_t* data,
@@ -2745,6 +2761,7 @@ size_t rws_encode_decimal_prediction(
   uint8_t* dest,
   uint8_t* scratch
 );
+RWS_PRESERVES(w, capacity)
 size_t rws_encode_ordered(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -2753,6 +2770,7 @@ size_t rws_encode_ordered(
   size_t budget,
   uint8_t* dest
 );
+RWS_PRESERVES(w, capacity)
 size_t rws_encode_prediction(
   rws_writer* w,
   rws_diagnostics* stats,

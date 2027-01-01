@@ -4,6 +4,7 @@ mod calls;
 mod fields;
 mod notes;
 mod pointers;
+mod preserve;
 use super::*;
 
 type Definitions<'a> = IndexMap<&'a str, (&'a str, String)>;
@@ -33,7 +34,8 @@ pub(super) struct Body<'a> {
     each: IndexMap<String, String>,
     steady: Map<String, String>,
     initializes: Set<FieldKey>,
-    incoming: Map<String, String>,
+    // None when tracing uses has already proved the field untouched.
+    incoming: Map<String, Option<String>>,
     started: Map<Start, (Bounds, String)>,
     paired: Option<(usize, String, String)>,
     here: Vec<FieldKey>,

@@ -890,8 +890,8 @@ void rws_writer_before_callback(rws_writer* w)
 
 void rws_writer_poll(rws_writer* w)
 {
-  if (w->on_poll != NULL)
-    w->on_poll(w);
+  if (w->poll != NULL)
+    w->poll->count(w->poll);
   if (!rws_interrupt_held(&w->hold))
     return;
 

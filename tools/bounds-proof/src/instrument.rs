@@ -46,6 +46,7 @@ pub(crate) struct Module<'a> {
     info: DebugInfo<'a>,
     bodies: Map<&'a str, &'a str>,
     globals: Map<&'a str, &'a str>,
+    definitions: Map<&'a str, usize>,
     internal: Set<&'a str>,
     inline: Set<&'a str>,
 }
@@ -94,10 +95,11 @@ impl<'a> Module<'a> {
             lines,
             bodies: Map::default(),
             globals: Map::default(),
+            definitions: Map::default(),
             internal: Set::default(),
             inline: Set::default(),
         };
-        for &line in &m.lines {
+        for (i, &line) in m.lines.iter().enumerate() {
             if line.starts_with('%') {
                 if let Some((name, body)) = line.split_once(" = type ") {
                     m.bodies.insert(name, body);
@@ -109,8 +111,12 @@ impl<'a> Module<'a> {
                     let (_, [symbol, ty]) = c.extract();
                     m.globals.insert(symbol, first_type(ty));
                 }
-            } else if line.starts_with("define internal") {
-                m.internal.insert(function(line)?.0);
+            } else if line.starts_with("define ") {
+                let name = function(line)?.0;
+                m.definitions.insert(name, i);
+                if line.starts_with("define internal") {
+                    m.internal.insert(name);
+                }
             } else if line.contains("alwaysinline") {
                 if let Some((id, _)) = line
                     .strip_prefix("attributes #")
