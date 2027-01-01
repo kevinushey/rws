@@ -2384,15 +2384,14 @@ RWS_MOVES(r->buffer) RWS_ENSURES_IF_TRUE(r->raw_end - r->raw_cur >= n)
 bool rws_raw_fill(rws_reader* r, size_t n);
 RWS_TAKES(data, n) void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
-unsigned rws_filter_width(unsigned filter);
+RWS_GHOST(__attribute__((const))) unsigned rws_filter_width(unsigned filter);
 rws_features rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
-RWS_ENSURES(b->filter == RWS_FILTER_NONE || b->width == 4 || b->width == 8)
+RWS_ENSURES(b->codec == RWS_CODEC_STORED || b->stored_size > 0)
 void rws_read_block_header(rws_reader* r, rws_block* b);
 /* What is decompressed into the work area has to fit there, along with what
    unpacking reads past it. Only a block that is in no other can need all of it. */
-RWS_TAKES(dest, b->size) RWS_STEADY(b)
-RWS_REQUIRES(b->filter == RWS_FILTER_NONE || b->width == 4 || b->width == 8)
+RWS_TAKES(dest, b->size) RWS_STEADY(b) RWS_REQUIRES(b->codec == RWS_CODEC_STORED || b->stored_size > 0)
 RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + RWS_PACK_SLACK)
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);

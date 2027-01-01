@@ -374,7 +374,7 @@ static void read_packing(rws_reader* r, rws_block* b)
      value of an element */
   if (packing->n_special > (uint64_t) 1 << packing->bits)
     rws_corrupt("invalid packing");
-  if (packing->n_special > b->size / b->width)
+  if (packing->n_special > b->size / rws_filter_width(b->filter))
     rws_corrupt("invalid packing");
 
   packing->exponent = 0;
@@ -446,9 +446,8 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
       (!rws_has_feature(r->block_versions, RWS_VERSION_PREFIX) || b->filter != RWS_FILTER_NONE || !r->prefix.size))
     rws_corrupt("invalid text prefix");
 
-  /* An unassigned tag has no entry, and so no width. */
-  b->width = info->width;
-  if (b->filter != RWS_FILTER_NONE && b->width != 4 && b->width != 8)
+  /* An unassigned tag has no entry. */
+  if (info->width == 0)
     rws_corrupt("unknown block filter");
 
   /* Any one of the features whose blocks have the filter will do here. The
@@ -461,12 +460,12 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
               rws_has_feature(r->block_versions, RWS_VERSION_DECIMAL_PREDICTION);
   if (!allowed)
     rws_corrupt("unknown block filter");
-  if (b->size % b->width != 0)
+  if (b->size % info->width != 0)
     rws_corrupt("invalid block");
 
   if (info->layout == PACKED) {
     read_packing(r, b);
-    b->filtered_size = rws_packed_size(b->size / b->width, b->packing.bits);
+    b->filtered_size = rws_packed_size(b->size / info->width, b->packing.bits);
   }
 
   if (info->layout == SIZED) {

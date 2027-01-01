@@ -1546,6 +1546,7 @@ void rws_reader_start_blocks(rws_reader* r)
 {
   /* rws_reader_fill() decodes whole blocks behind what is left of the last one */
   r->decoded = malloc(RWS_INPUT_BUFFER_SIZE + RWS_BLOCK_SIZE);
+  RWS_GHOST(r->work_room = RWS_BLOCK_SIZE + RWS_PACK_SLACK;)
   r->work = malloc(RWS_BLOCK_SIZE + RWS_PACK_SLACK);
   r->codes = malloc(RWS_BLOCK_SIZE);
   r->decoder = rws_zstd_decoder_create();
@@ -1621,7 +1622,7 @@ RWS_MOVES(r->decoded) static void fill_from_blocks(rws_reader* r, size_t n)
     rws_read_block_data(r, &b, r->decoded + available);
 
     available += b.size;
-    r->cur = r->decoded;
+    RWS_TRUSTED_BOUND(r->cur == r->decoded, "reading a block leaves 'cur' as it is");
     r->end = r->decoded + available;
   }
 }
