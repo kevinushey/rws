@@ -288,6 +288,13 @@ impl<'a> Body<'a> {
         if self.root(address) == Some(address) || address.starts_with('@') {
             return;
         }
+        // A field accessed in the entry block is reached on every path
+        // to a subsequent call, so its struct parameter cannot be null.
+        if self.block.is_empty() {
+            if let Some((base, _, _)) = self.field_of(address) {
+                self.accessed.insert(self.same(&base));
+            }
+        }
         let size = Self::bytes(kind);
         if !self.one(address, &size) {
             let at = self.bounds(address);

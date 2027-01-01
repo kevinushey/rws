@@ -251,7 +251,11 @@ impl Body<'_> {
             .filter(|p| !read.contains(&p.0))
             .collect();
         let saved = self.unchanged(name, &args, &writable, &initialized)?;
-        if read.is_empty() {
+        if name == "Rf_protect" && args.len() == 1 && args[0].starts_with("ptr ") {
+            // PROTECT returns the very same vector, with the same length.
+            self.out
+                .push(line.replacen(text, &text.replacen("ptr ", "ptr returned ", 1), 1));
+        } else if read.is_empty() {
             self.out.push(line.into());
         } else {
             let marked = args
@@ -283,6 +287,10 @@ impl Body<'_> {
                         }
                         self.assume(ok);
                     }
+                    "limit" => {
+                        let ok = self.result_limit(last(prefix.trim_end()), r, text, lookup)?;
+                        self.assume(ok);
+                    }
                     "returns" => {
                         let n = self.expression(text, lookup, true)?;
                         self.at_most(&n, MOST);
@@ -293,12 +301,46 @@ impl Body<'_> {
                 }
             }
         }
+        // fread counts complete elements, even when an element has more
+        // than one byte. readlinkat counts bytes and can also return -1.
+        if !r.is_empty() && args.len() == 4 && last(prefix.trim_end()) == "i64" {
+            let limit = match name {
+                "fread" => Some(2),
+                "readlinkat" => Some(3),
+                _ => None,
+            };
+            if let Some(arg) = limit.filter(|&i| args[i].starts_with("i64 ")) {
+                let mut ok = self.emit(format!("icmp ule i64 {r}, {}", last(args[arg])));
+                if name == "readlinkat" {
+                    let error = self.emit(format!("icmp eq i64 {r}, -1"));
+                    ok = self.emit(format!("or i1 {error}, {ok}"));
+                }
+                self.assume(ok);
+            }
+        }
         if r.is_empty() || self.size.contains_key(r) || !rx!(r"\bptr\b").is_match(prefix) {
             return Ok(());
+        }
+        // R allocates these vector types with exactly the requested
+        // length. See rws-r.h.
+        if name == "Rf_allocVector"
+            && args.len() == 2
+            && args[1].starts_with("i64 ")
+            && matches!(
+                last(args[0]),
+                "10" | "13" | "14" | "15" | "16" | "19" | "20" | "24"
+            )
+        {
+            let n = self.length(&format!("ptr {r}"));
+            let ok = self.emit(format!("icmp eq i64 {n}, {}", last(args[1])));
+            self.assume(ok);
         }
         let at = if let Some(bytes) = elements(name) {
             let n = self.length(args[0]);
             range(self.times(n, bytes, false))
+        } else if matches!(name, "__error" | "__errno_location" | "_errno") && args.is_empty() {
+            // errno is a single C int on the supported targets.
+            range("4")
         } else if matches!(name, "malloc" | "realloc" | "calloc") {
             let n = if name == "calloc" {
                 self.emit(format!("mul i64 {}, {}", last(args[0]), last(args[1])))
@@ -334,6 +376,14 @@ impl Body<'_> {
             return Ok(vec![]);
         }
         let given: Set<_> = pointers.iter().map(|p| self.same(p.1)).collect();
+        // grow(&w->buffer, &w->capacity, ...) can change those fields
+        // even though it never receives w itself.
+        let mut borrowed = Set::default();
+        for &(_, ptr) in pointers {
+            if let Some((base, ty, index)) = self.field_of(&self.same(ptr)) {
+                borrowed.insert((self.same(&base), ty, index));
+            }
+        }
         let returned: Set<_> = pointers
             .iter()
             .filter(|p| args[p.0].contains("sret("))
@@ -345,7 +395,9 @@ impl Body<'_> {
                 continue;
             }
             for (i, &(field, _)) in self.module.info.fields(&structure).iter().enumerate() {
-                if initialized.contains(&(base.clone(), field.to_owned())) {
+                if initialized.contains(&(base.clone(), field.to_owned()))
+                    || borrowed.contains(&(base.clone(), structure.clone(), i))
+                {
                     continue;
                 }
                 let used = self.used.get(&structure).is_some_and(|s| s.contains(field));
@@ -354,9 +406,21 @@ impl Body<'_> {
                 {
                     let kind = self.member(&structure, i)?;
                     if kind == "ptr" || rx!(r"^i\d+$").is_match(kind) {
-                        let address = self.emit(format!(
+                        let mut address = self.emit(format!(
                             "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
                         ));
+                        // Saving a field cannot make an optional parameter
+                        // non-null on a path that never dereferences it.
+                        if self.names.contains_key(base.as_str()) && !self.accessed.contains(&base)
+                        {
+                            ensure!(
+                                kind == "ptr" || kind[1..].parse::<u32>()? <= 64,
+                                "field too wide to save"
+                            );
+                            let null = self.emit(format!("icmp eq ptr {base}, null"));
+                            address = self
+                                .emit(format!("select i1 {null}, ptr @rws.absent, ptr {address}"));
+                        }
                         let before = self.emit(format!("load {kind}, ptr {address}"));
                         saved.push(format!("  store {kind} {before}, ptr {address}"));
                     }

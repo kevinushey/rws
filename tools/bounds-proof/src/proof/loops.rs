@@ -77,7 +77,6 @@ impl<'a> Proof<'a> {
             .filter(|b| !info.back.contains(b))
             .collect();
         let turns = c.atom(&format!("#{head}"));
-        let mut candidates = self.tries(head, &enter, &phis, turns);
         let differences: Vec<_> = c
             .order
             .iter()
@@ -106,6 +105,8 @@ impl<'a> Proof<'a> {
             proof.reaches(&p.replace(&values), before, head)
         };
         self.suppose(head, &[], under);
+        let limit = self.shift_limit(head, &phis, turns);
+        let mut candidates = self.tries(head, &enter, &phis, turns, !limit.is_empty());
         candidates.retain(|p| !self.late && enter.iter().all(|&b| after(self, p, b, false)));
         // Removing an assumption may invalidate another candidate.
         while !candidates.is_empty() {
@@ -120,6 +121,7 @@ impl<'a> Proof<'a> {
             }
         }
 
+        candidates.extend(limit);
         self.layers.truncate(under);
         self.work = work;
         self.busy = busy;
@@ -147,7 +149,57 @@ impl<'a> Proof<'a> {
         self.impossible(&asked, &facts, before, 2)
     }
 
-    fn tries(&self, head: &str, enter: &[&str], phis: &[&str], turns: Atom) -> Rows {
+    // A logical shift on every back edge loses at least 'step' bits
+    // each turn. If taking the edge requires the old value to be at
+    // least 2^k, only ceil((bits - k) / step) edges are possible.
+    // A rotated varint loop tests two groups of bits instead of one.
+    fn shift_limit(&mut self, head: &'a str, phis: &[&str], turns: Atom) -> Rows {
+        let c = self.code;
+        let back = &c.loops[head].back;
+        for &r in phis {
+            let phi = &c.defs[r];
+            let mut step = phi.bits;
+            for &b in back {
+                let shift = c.defs.get(phi.incoming_value(b)).and_then(|op| {
+                    if op.op != "lshr" || op.args[0] != r {
+                        return None;
+                    }
+                    op.args[1].parse::<u32>().ok().filter(|&n| n < phi.bits)
+                });
+                step = step.min(shift.unwrap_or(0));
+                if step == 0 {
+                    break;
+                }
+            }
+            if step == 0 || step == phi.bits {
+                continue;
+            }
+            for k in [2 * step, step, 0] {
+                if k < phi.bits {
+                    let guard = var(c.atom(r)).minus(&Poly::constant(Int::pow2(k)));
+                    if back.iter().all(|&b| self.reaches(&guard, b, head)) {
+                        let n = (phi.bits - k).div_ceil(step);
+                        let left = num(n.into()).minus(&var(turns));
+                        // At turn n the guard must be false, even if
+                        // the next bounds check precedes the back edge.
+                        // Earlier the extra 2^bits makes this vacuous.
+                        let last = left.scale(&Int::pow2(phi.bits)).minus(&guard).offset(-1);
+                        return vec![left, last];
+                    }
+                }
+            }
+        }
+        vec![]
+    }
+
+    fn tries(
+        &self,
+        head: &str,
+        enter: &[&str],
+        phis: &[&str],
+        turns: Atom,
+        use_turns: bool,
+    ) -> Rows {
         let c = self.code;
         let info = &c.loops[head];
         let mut names: Atoms = phis.iter().map(|r| c.atom(r)).collect();
@@ -189,7 +241,7 @@ impl<'a> Proof<'a> {
                 .iter()
                 .all(|p| *p == by[0] && p.atoms().all(|x| !names.contains(&x) && !inside(x)))
             {
-                if enter.len() == 1 && starts[&a].is_zero() && by[0] == num(1) {
+                if !use_turns && enter.len() == 1 && starts[&a].is_zero() && by[0] == num(1) {
                     counts = itself;
                 }
                 steps.insert(a, by[0].clone());

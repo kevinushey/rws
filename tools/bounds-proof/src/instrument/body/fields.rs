@@ -12,7 +12,7 @@ fn field(rest: &str) -> Option<(&str, &str, usize)> {
 }
 
 impl Body<'_> {
-    fn field_of(&self, address: &str) -> Option<(String, String, usize)> {
+    pub(super) fn field_of(&self, address: &str) -> Option<(String, String, usize)> {
         let mut ptr = address;
         for _ in 0..4 {
             let (op, rest) = self.def(ptr);
@@ -64,6 +64,37 @@ impl Body<'_> {
         }
     }
 
+    // A count can be bounded by another count, itself bounded by the
+    // capacity. Follow those fields on a load, never while checking a
+    // proposed assignment. A cycle adds no further facts.
+    fn limits(&mut self, base: &str, structure: &str, field: &str, value: String) -> Result<()> {
+        let mut todo = vec![(field, value)];
+        let mut seen = Set::default();
+        while let Some((field, value)) = todo.pop() {
+            if !seen.insert(field) {
+                continue;
+            }
+            for note in self.field_notes(structure, field) {
+                let Some(text) = note.strip_prefix("most:") else {
+                    continue;
+                };
+                let scope = Lookup::Field {
+                    base,
+                    structure,
+                    field,
+                    change: None,
+                };
+                let most = self.expression(text, scope, true)?;
+                let ok = self.emit(format!("icmp ule i64 {value}, {most}"));
+                self.assume(ok);
+                if !self.field_notes(structure, text).is_empty() {
+                    todo.push((text, most));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn load(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
         let (_, [kind, address]) =
             rx!(r"^(?:volatile |atomic )*([\[{<].*?[\]}>]|\S+), ptr (.+?)(?:, align.*)?$")
@@ -76,19 +107,13 @@ impl Body<'_> {
             if rx!(r"^i\d+$").is_match(kind) {
                 if let Some((base, structure, i)) = self.field_of(address) {
                     if let Some(&(field, _)) = self.module.info.fields(&structure).get(i) {
-                        for note in self.field_notes(&structure, field) {
-                            if let Some(text) = note.strip_prefix("most:") {
-                                let scope = Lookup::Field {
-                                    base: &base,
-                                    structure: &structure,
-                                    field,
-                                    change: None,
-                                };
-                                let most = self.expression(text, scope, true)?;
-                                let n = self.wide(kind, r, false);
-                                let ok = self.emit(format!("icmp ule i64 {n}, {most}"));
-                                self.assume(ok);
-                            }
+                        if self
+                            .field_notes(&structure, field)
+                            .iter()
+                            .any(|s| s.starts_with("most:"))
+                        {
+                            let value = self.wide(kind, r, false);
+                            self.limits(&base, &structure, field, value)?;
                         }
                     }
                 }
@@ -210,6 +235,49 @@ impl Body<'_> {
         false
     }
 
+    // A positional initializer such as { data, size } stores the pointer
+    // before its length. Defer its check to the very next store, only
+    // allowing address calculations and loads of local scalars in between.
+    fn next_count(&self, base: &str, structure: &str, field: &str) -> Option<usize> {
+        for (index, line) in self.lines.iter().enumerate().skip(self.index + 1) {
+            let (_, op, rest) = parts(line)?;
+            match op {
+                "getelementptr" => continue,
+                "load" => {
+                    let ptr = rx!(r", ptr (%[-\w.]+)").captures(rest)?;
+                    if self.def(&ptr[1]).0 != "alloca" {
+                        return None;
+                    }
+                }
+                "store" => {
+                    let rest = clean(rest);
+                    let (_, _, address) = pointers::store_parts(&rest).ok()?;
+                    let (object, ty, i) = self.field_of(address)?;
+                    return (object == base
+                        && ty == structure
+                        && self.module.info.fields(&ty).get(i)?.0 == field)
+                        .then_some(index);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn check_pointer(&mut self, field: &str, ptr: &str, n: String, ty: &Type) -> Result<()> {
+        let size = self.times(n, ty.bytes.context("has requires a pointer")?, false);
+        let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+        let at = self.bounds(ptr);
+        let need = self.emit(format!("select i1 {null}, i64 0, i64 {size}"));
+        self.test(
+            at,
+            &need,
+            &format!("sets {field} to less than its note says, or"),
+            None,
+        );
+        Ok(())
+    }
+
     fn set_field(
         &mut self,
         kind: &str,
@@ -261,17 +329,12 @@ impl Body<'_> {
                     );
                 }
                 "has" if value != "null" => {
-                    let n = self.expression(text, read, true)?;
-                    let size = self.times(n, ty.bytes.context("has requires a pointer")?, false);
-                    let null = self.emit(format!("icmp eq ptr {value}, null"));
-                    let at = self.bounds(value);
-                    let need = self.emit(format!("select i1 {null}, i64 0, i64 {size}"));
-                    self.test(
-                        at,
-                        &need,
-                        &format!("sets {field} to less than its note says, or"),
-                        None,
-                    );
+                    if let Some(i) = self.next_count(base, structure, text) {
+                        self.paired = Some((i, field.into(), value.into()));
+                    } else {
+                        let n = self.expression(text, read, true)?;
+                        self.check_pointer(field, value, n, ty)?;
+                    }
                 }
                 "until" => {
                     let at = self.bounds(value);
@@ -287,13 +350,25 @@ impl Body<'_> {
                 _ => (),
             }
         }
-        for &(other, _) in listed {
+        for (other, other_ty) in listed {
+            let other = *other;
             for note in self.field_notes(structure, other) {
                 let Some((what, text)) = note.split_once(':') else {
                     continue;
                 };
                 let mentions = || rx!(r"\w+").find_iter(text).any(|m| m.as_str() == field);
                 match what {
+                    "has"
+                        if text == field
+                            && self
+                                .paired
+                                .as_ref()
+                                .is_some_and(|(i, name, _)| *i == self.index && other == name) =>
+                    {
+                        let (_, _, ptr) = self.paired.take().unwrap();
+                        let n = self.wide(kind, value, false);
+                        self.check_pointer(other, &ptr, n, other_ty)?;
+                    }
                     "has" if mentions() && !self.later(base, structure, other) => {
                         let old = self.expression(text, read, true)?;
                         let new = self.expression(text, changed, true)?;

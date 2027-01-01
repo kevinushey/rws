@@ -1035,7 +1035,6 @@ class Proof:
         enter = [b for b in self.code.into[head] if b not in back]
         # how many times the loop was gone through, which is no register
         turns = "#" + head
-        tries = self.tries(head, inside, back, enter, phis, turns)
 
         def after(p, before, suppose):
             """A constraint on the registers as they are once 'before' has gone on to the head."""
@@ -1049,6 +1048,8 @@ class Proof:
         busy, self.busy, met, self.met = self.busy, set(), self.met, set()
         under = len(self.layers)
         self.suppose(head, [], under)
+        limit = self.shift_limit(head, back, phis, turns)
+        tries = self.tries(head, inside, back, enter, phis, turns, bool(limit))
         tries = [p for p in tries if all(self.reaches(after(p, b, False), b, head) for b in enter)]
         # what does not hold with all of them supposed does not with fewer of them either
         while tries:
@@ -1057,6 +1058,7 @@ class Proof:
             if len(kept) == len(tries):
                 break
             tries = kept
+        tries.extend(limit)
         del self.layers[under:]
         self.left_to_do, self.busy, self.met = before_, busy, met
         del self.supposed[head]
@@ -1082,7 +1084,27 @@ class Proof:
         asked = [[[plus(number(-1), goal, -1)]], self.edge(before, head, 1)]
         return self.impossible(asked, self.facts(before, 1), before, 2)
 
-    def tries(self, head, inside, back, enter, phis, turns):
+    def shift_limit(self, head, back, phis, turns):
+        """Each back edge loses at least step bits and needs at least k + 1 bits left."""
+        for r, bits, edges in phis:
+            step = bits
+            for b in back:
+                op, _, _, args = self.read(self.code.defs.get(edges[b], ""))
+                if op != "lshr" or args[0] != r or not args[1].isdigit() or not 0 < int(args[1]) < bits:
+                    break
+                step = min(step, int(args[1]))
+            else:
+                for k in (2 * step, step, 0):
+                    if k < bits and all(self.reaches({(r,): 1, (): -(1 << k)}, b, head) for b in back):
+                        n = (bits - k + step - 1) // step
+                        left = {(): n, (turns,): -1}
+                        # At turn n the guard must be false. Earlier the
+                        # extra 2^bits makes this constraint vacuous.
+                        last = plus({(r,): -1, (): (1 << k) - 1}, left, 1 << bits)
+                        return [left, last]
+        return []
+
+    def tries(self, head, inside, back, enter, phis, turns, use_turns):
         """What could hold at the head of a loop, to be looked into."""
         names = {r for r, _, _ in phis} | {turns}
         fixed = lambda p: all(a not in names and self.code.home.get(a) not in inside for a in atoms(p))
@@ -1106,7 +1128,7 @@ class Proof:
         by_turns = {}  # a register that goes on by so much each time, by how many times that was
         counts = {(turns,): 1}
         for r, step in steps.items():
-            if len(enter) == 1 and not starts[r][0] and step == number(1):
+            if not use_turns and len(enter) == 1 and not starts[r][0] and step == number(1):
                 counts = {(r,): 1}  # which says how many times that was itself
         for r, step in steps.items():
             if len(enter) == 1:

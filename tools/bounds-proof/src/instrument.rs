@@ -212,8 +212,12 @@ impl<'a> Module<'a> {
                 out.text.push('\n');
             }
         }
+        // A save through a null parameter uses this private slot.
+        // An alloca here makes clang split each save into branches,
+        // multiplying the paths to consider in reachability mode.
         out.text.push_str(
-            r#"declare i64 @rws.unknown() nounwind willreturn memory(inaccessiblemem: readwrite)
+            r#"@rws.absent = private global i64 0, align 8
+declare i64 @rws.unknown() nounwind willreturn memory(inaccessiblemem: readwrite)
 declare i1 @rws.maybe() nounwind willreturn memory(inaccessiblemem: readwrite)
 declare i64 @rws.xlength(ptr) memory(none) nounwind willreturn
 "#,

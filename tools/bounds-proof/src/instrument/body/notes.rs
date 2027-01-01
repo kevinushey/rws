@@ -91,6 +91,13 @@ impl<'a> Body<'a> {
 
     fn lookup(&mut self, scope: Lookup, path: &[String]) -> Result<String> {
         let name = path[0].as_str();
+        if path.len() == 1 && name.starts_with("rws_constant_") {
+            ensure!(
+                self.module.globals.get(format!("@{name}").as_str()) == Some(&"i64"),
+                "missing bounds constant {name}"
+            );
+            return Ok(self.emit(format!("load i64, ptr @{name}")));
+        }
         match scope {
             Lookup::Parameters => {
                 ensure!(path.len() <= 2, "a note goes through more than one struct");
@@ -303,11 +310,39 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    pub(super) fn result_limit(
+        &mut self,
+        kind: &str,
+        value: &str,
+        text: &str,
+        scope: Lookup,
+    ) -> Result<String> {
+        ensure!(
+            matches!(kind, "i8" | "i16" | "i32" | "i64") && !value.is_empty(),
+            "RWS_RETURNS_AT_MOST needs an integer result"
+        );
+        // Use the actual bit width even for negative LLVM literals such
+        // as i32 -1, which is UINT_MAX in the unsigned return type.
+        let n = if kind == "i64" {
+            value.to_owned()
+        } else {
+            self.emit(format!("zext {kind} {value} to i64"))
+        };
+        let limit = self.expression(text, scope, false)?;
+        Ok(self.emit(format!("icmp ule i64 {n}, {limit}")))
+    }
+
     pub(super) fn ret(&mut self, line: &str, rest: &str) -> Result<()> {
         for note in self.notes(self.name) {
             let Some((kind, text)) = note.split_once(':') else {
                 continue;
             };
+            if kind == "limit" {
+                let ok =
+                    self.result_limit(first_type(rest), last(rest), text, Lookup::Parameters)?;
+                self.claim(&ok, "returns more than its note says, and so reaches");
+                continue;
+            }
             if !matches!(kind, "returns" | "iftrue" | "ensures") {
                 continue;
             }

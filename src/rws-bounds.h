@@ -16,8 +16,14 @@
 # define RWS_BOUNDS_NOTE(text) __attribute__((annotate("rws-bounds:" text)))
 # define RWS_BOUNDS_TEXT(x) #x
 
+/* Have clang evaluate a constant that a note cannot spell, such as a size
+   made from an enum. Declare it in the header with the note. */
+# define RWS_CONSTANT(name) static const uint64_t rws_constant_##name __attribute__((used)) = (name);
+# define RWS_VALUE(name) rws_constant_##name
+
 /* Of a field that is a pointer: it is to this many of what it points to, or
-   is NULL. Whoever sets both sets the number first. */
+   is NULL. Set the number first, except in a { pointer, count }
+   initializer where the count immediately follows the pointer. */
 # define RWS_HAS(n) RWS_BOUNDS_NOTE("has:" RWS_BOUNDS_TEXT(n))
 
 /* Of a field that is a pointer: what it is to ends where 'field' of the same
@@ -49,6 +55,9 @@
 /* Of a function: what it returns is to this many, or is NULL. */
 # define RWS_RETURNS(n) RWS_BOUNDS_NOTE("returns:" RWS_BOUNDS_TEXT(n))
 
+/* Of a function returning an unsigned count, including a byte length. */
+# define RWS_RETURNS_AT_MOST(n) RWS_BOUNDS_NOTE("limit:" RWS_BOUNDS_TEXT(n))
+
 /* Of a function: this is so once it has returned, and only if it returned
    true for the second. */
 # define RWS_ENSURES(claim) RWS_BOUNDS_NOTE("ensures:" RWS_BOUNDS_TEXT(claim))
@@ -78,6 +87,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 
 #else
 
+# define RWS_CONSTANT(name)
 # define RWS_HAS(n)
 # define RWS_UNTIL(field)
 # define RWS_AT_MOST(n)
@@ -87,6 +97,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_REQUIRES(claim)
 # define RWS_STEADY(p)
 # define RWS_RETURNS(n)
+# define RWS_RETURNS_AT_MOST(n)
 # define RWS_ENSURES(claim)
 # define RWS_ENSURES_IF_TRUE(claim)
 # define RWS_GHOST(...)

@@ -10,3 +10,5 @@ facts what takes more than one fact
 elements each element of an array, and what a call only reads
 blocks what a block within a block takes
 pointers what a statement says, and pointers in an array
+io buffer contracts, field updates and lengths returned by I/O and R calls
+shift loops consuming a fixed number of bits at a time
