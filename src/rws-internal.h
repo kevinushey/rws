@@ -488,8 +488,8 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
 }
 
 typedef struct rws_payload {
-  const void* data RWS_POINTS_INTO(snapshot);
-  uint8_t* snapshot RWS_OWNED; /* owned until eviction */
+  const void* data RWS_POINTS_INTO(snapshot) RWS_HAS(size);
+  uint8_t* snapshot RWS_OWNED RWS_HAS(size); /* owned until eviction */
   size_t size;
   uint64_t hash;
   uint8_t kind;
@@ -662,7 +662,7 @@ typedef struct rws_column_dictionary {
 typedef struct rws_shared_copy {
   const void* lent RWS_ADDRESS_ONLY;
   size_t bytes;
-  void* copy;
+  void* copy RWS_HAS(bytes);
 } rws_shared_copy;
 
 /* The most copies that one pass over the histories makes with
@@ -675,8 +675,8 @@ typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders RWS_PLAIN; /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes copied for payloads, shorter repeats, and derived, column and context keys */
-  rws_shared_copy* shared RWS_OWNED; /* the copies made since rws_share_copies() */
-  unsigned n_shared;
+  rws_shared_copy* shared RWS_OWNED RWS_HAS(RWS_SHARED_COPIES); /* the copies made since rws_share_copies() */
+  unsigned n_shared RWS_AT_MOST(RWS_SHARED_COPIES);
   bool sharing; /* between rws_share_copies() and rws_copies_made() */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
@@ -736,6 +736,7 @@ void rws_release_lender(rws_histories* histories, unsigned* lender);
  */
 void rws_share_copies(rws_histories* histories);
 void rws_copies_made(rws_histories* histories);
+RWS_TAKES(lent, bytes) RWS_RETURNS(bytes)
 RWS_GIVES void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 RWS_GIVES RWS_RETURNS(bytes) void* rws_own_copy(size_t bytes);
@@ -800,7 +801,7 @@ void rws_remember_dictionary_indices(
   size_t start,
   size_t count
 );
-void rws_remember_literal(
+RWS_TAKES(data, size) void rws_remember_literal(
   rws_histories* histories,
   uint8_t tag,
   const void* data,
@@ -1596,7 +1597,7 @@ RWS_TAKES(data, n) void rws_writer_write(rws_writer* w, const void* data, size_t
 RWS_PRESERVES(w, capacity)
 RWS_LENDS_TO(w) RWS_TAKES(data, n) void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
 void rws_note_record(rws_writer* w, size_t n, unsigned kind);
-RWS_PRESERVES(w, capacity) void rws_compress_buffer(rws_writer* w, unsigned width);
+RWS_PRESERVES(w, capacity) RWS_REQUIRES(w->size <= RWS_BLOCK_SIZE) void rws_compress_buffer(rws_writer* w, unsigned width);
 void rws_measure_literal(rws_writer* w, const void* data, size_t n);
 void rws_forget_measured(rws_writer* w);
 
@@ -1604,7 +1605,7 @@ void rws_forget_measured(rws_writer* w);
    'parts' was started for, as rws_payload_cost() does, and keep its blocks
    behind those of the parts before it. */
 void rws_start_parts(rws_writer* w, const void* data, size_t n, size_t rows);
-size_t rws_part_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+RWS_TAKES(data, n) size_t rws_part_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
 /* The parts measured so far, 'done' bytes of them, are not on course to
    win. */
 void rws_doubt_parts(rws_writer* w, size_t done);
@@ -1613,7 +1614,7 @@ void rws_doubt_parts(rws_writer* w, size_t done);
    they are not. */
 bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, size_t done);
 void rws_forget_parts(rws_writer* w);
-void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
+RWS_TAKES(data, n) void rws_compress_payload(rws_writer* w, const void* data, size_t n, unsigned width, bool stable);
 
 /* Write what follows as blocks. What has been written so far, the header, is not part of one. */
 void rws_writer_start_blocks(rws_writer* w);
@@ -1922,21 +1923,21 @@ size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, con
 void rws_write_context_header(rws_writer* w);
 const uint32_t* rws_write_context_indices(rws_writer* w);
 
-void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
-void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
-size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
+RWS_TAKES(data, n) void rws_matrix_blocks(rws_writer* w, const uint8_t* data, size_t n, unsigned width);
+RWS_TAKES(data, n) void rws_binary_blocks(rws_writer* w, const uint8_t* data, size_t n);
+RWS_TAKES(data, n) size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limit);
 /* What the record streams of a block of the buffer take, or 0 where the
    block is left as it is; 'stream' and 'size' by RWS_RECORD_MAP and the
    rest. Call it after another cost of this write, which readies the space. */
 RWS_CONSTANT(RWS_RECORD_PARTS)
 RWS_TAKES(stream, RWS_VALUE(RWS_RECORD_PARTS)) RWS_TAKES(size, RWS_VALUE(RWS_RECORD_PARTS))
 size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* size, size_t n);
-size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
+RWS_TAKES(data, n) size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 
 /* rws_payload_cost() that can stop and go on. */
 #define RWS_MEASURE_STATE 16
 typedef struct rws_measure {
-  const uint8_t* data;
+  const uint8_t* data RWS_HAS(n);
   size_t n;
   unsigned width;
   size_t offset; /* how far it has come */
@@ -1953,14 +1954,17 @@ bool rws_trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited);
 RWS_REQUIRES(lost < RWS_VALUE(RWS_STAT_COUNT))
 void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost);
 
+RWS_TAKES(data, n)
 size_t rws_keep_blocks(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width);
 RWS_TAKES(data, n)
 void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width);
 
+RWS_TAKES(data, n)
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);
 bool rws_measure_blocks(rws_writer* w, rws_measure* m, size_t limit);
 bool rws_measure_to(rws_writer* w, rws_measure* m, size_t limit);
 
+RWS_TAKES(data, offset + n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 size_t rws_block_cost(
   rws_writer* w,
   rws_prediction* state,

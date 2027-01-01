@@ -116,6 +116,7 @@ static void snapshot_payload(rws_histories* histories, rws_payload* entry)
 /* A writer borrows the same bytes as rws_put_payload(), whichever search
    it makes. A reader holds the decoded vector until before_handover().
    A skipped literal still takes a slot, but has no bytes to compare. */
+RWS_TAKES(data, size) RWS_REQUIRES(size <= RWS_PAYLOAD_BUDGET)
 RWS_LENDS_TO(histories) static void remember_payload(
   rws_histories* histories,
   uint8_t kind,

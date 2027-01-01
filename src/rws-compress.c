@@ -644,7 +644,7 @@ static bool try_plain_frame(const uint8_t* data, size_t n, unsigned width, size_
  * as any regular steps can fall in with a period of the block, or miss it.
  * Only the last place of each hash is kept, so some repeats go unnoticed.
  */
-RWS_TAKES(data, count * width) RWS_REQUIRES(count >= 2 && count <= RWS_BLOCK_SIZE)
+RWS_TAKES(data, count * width) RWS_REQUIRES(count >= 3 && count <= RWS_BLOCK_SIZE)
 RWS_REQUIRES(width == 4 || width == 8)
 static bool repeats_sequences(const uint8_t* data, size_t count, unsigned width)
 {
@@ -1059,6 +1059,12 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind)
   records->end = w->size;
 }
 
+/* Why the buffer has the bytes that an entry of the map says. */
+#define RWS_RECORD_MAPPED "rws_note_record() put the gap and the length of each record in the map as it found them in the buffer"
+
+/* Why a stream has room for what the map says goes there. */
+#define RWS_RECORD_GATHERED "rws_note_record() added the length of each record to the size of its stream, and the gaps are the rest of the block"
+
 /* Require a saving of at least one byte per integer, or five per
    double, before paying for the map and a second compression pass. */
 RWS_TAKES(sample, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
@@ -1085,6 +1091,7 @@ static bool promising_records(rws_writer* w, size_t bytes)
   const uint8_t* src = w->buffer;
   for (size_t i = 0; i < records->count && used < n; i++) {
     uint32_t entry = records->map[i];
+    RWS_TRUSTED_BOUND(RWS_ROOM(src) >= (entry >> 12) + (entry & RWS_RECORD_LENGTH_MASK), RWS_RECORD_MAPPED);
     src += entry >> 12;
     size_t length = entry & RWS_RECORD_LENGTH_MASK;
     size_t take = length < n - used ? length : n - used;
@@ -1130,6 +1137,7 @@ static size_t adjacent_stride(const rws_writer* w, size_t n)
     uint32_t entry = records->map[i];
     if ((entry & 3) + RWS_RECORD_LOGICAL != RWS_RECORD_INTEGER || (entry & RWS_RECORD_LENGTH_MASK) != stride)
       return 0;
+    RWS_TRUSTED_BOUND(RWS_ROOM(src) >= (entry >> 12) + stride, RWS_RECORD_MAPPED);
     src += entry >> 12;
     if (previous) {
       size_t row = i * step % rows;
@@ -1224,6 +1232,7 @@ static size_t encode_streams(
       memcpy(out + used + prefix, child.data, child.size);
     }
     used += prefix + child.size;
+    RWS_BOUND(used < n);
   }
 
   if (out != NULL)
@@ -1306,6 +1315,9 @@ static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
     size_t gap = entry >> 12;
     size_t length = entry & RWS_RECORD_LENGTH_MASK;
     unsigned i = (entry & 3) + RWS_RECORD_LOGICAL;
+    RWS_TRUSTED_BOUND(RWS_ROOM(src) >= gap + length, RWS_RECORD_MAPPED);
+    RWS_TRUSTED_BOUND(RWS_ROOM(next[RWS_RECORD_BYTES]) >= gap, RWS_RECORD_GATHERED);
+    RWS_TRUSTED_BOUND(RWS_ROOM(next[i]) >= length, RWS_RECORD_GATHERED);
     memcpy(next[RWS_RECORD_BYTES], src, gap);
     next[RWS_RECORD_BYTES] += gap;
     src += gap;
@@ -1313,6 +1325,8 @@ static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
     next[i] += length;
     src += length;
   }
+  RWS_TRUSTED_BOUND(RWS_ROOM(src) >= n - records->end, RWS_RECORD_MAPPED);
+  RWS_TRUSTED_BOUND(RWS_ROOM(next[RWS_RECORD_BYTES]) >= n - records->end, RWS_RECORD_GATHERED);
   memcpy(next[RWS_RECORD_BYTES], src, n - records->end);
 
   return encode_streams(w, stream, size, n, stride, records->encoded, stats);
@@ -1774,6 +1788,7 @@ static bool sample_runs(const uint8_t* data, size_t count, unsigned width)
 
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
 RWS_REQUIRES(n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
+RWS_RETURNS_AT_MOST(RWS_BLOCK_SIZE)
 static size_t encode_runs(
   rws_writer* w,
   const uint8_t* data,
@@ -1790,6 +1805,7 @@ static size_t encode_runs(
   size_t count = n / width;
   size_t runs = 0;
   for (size_t i = 0; i < count;) {
+    RWS_BOUND(runs <= count / 3);
     if (runs == count / 3)
       return 0;
     const uint8_t* value = data + i * width;
@@ -2777,7 +2793,7 @@ bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, si
  * whatever they are. A change between the samples can leave blocks
  * larger than they need be until the next trial.
  */
-RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_TAKES(data, n) RWS_TAKES(trial, 1) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)
 static size_t process_block(
   rws_writer* w,
@@ -2792,6 +2808,7 @@ static size_t process_block(
   bool stable = target == EMIT_STABLE;
   bool recording = !emit && w->measured.recording;
   rws_diagnostics* stats = emit ? w->stats : NULL;
+  RWS_BOUND(emit || stats == NULL);
   if (emit) {
     rws_writer_progress(w, n);
   } else {
@@ -2839,6 +2856,7 @@ static size_t process_block(
   const rws_packing* plan = NULL;
   if (rws_is_element_width(width) && rws_pack_plan(data, n, width, &packing, space->wholes))
     plan = &packing;
+  RWS_BOUND(plan == NULL || width == 4 || width == 8);
 
   if (stats != NULL && rws_is_element_width(width)) {
     if (plan == NULL)
@@ -2985,6 +3003,7 @@ void rws_compress_buffer(rws_writer* w, unsigned width)
    writing it. A trial can run while the previous metadata block is still
    buffered. '*trial' is what the blocks before had to say, zeroed at the
    first. */
+RWS_TAKES(bytes, n) RWS_TAKES(trial, 1)
 static size_t process_blocks(
   rws_writer* w,
   const uint8_t* bytes,
@@ -3018,6 +3037,7 @@ static size_t process_blocks(
   return total;
 }
 
+RWS_TAKES(data, n)
 static size_t process_payload(
   rws_writer* w,
   const void* data,
