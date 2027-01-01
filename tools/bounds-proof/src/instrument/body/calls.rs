@@ -13,6 +13,17 @@ fn elements(name: &str) -> Option<u64> {
     })
 }
 
+// Pointer constants such as getelementptr and inttoptr can span multiple tokens.
+pub(super) fn argument_value(arg: &str) -> &str {
+    if !arg.starts_with("ptr ") {
+        return last(arg);
+    }
+    let attrs = rx!(
+        r"^ptr (?:(?:noundef|nonnull|align \d+|noalias|readonly|writable|dead_on_unwind|captures\(\w+\)|sret\(.+?\)|byval\(.+?\)) )*"
+    );
+    &arg[attrs.find(arg).map_or(0, |m| m.end())..]
+}
+
 fn position(sig: &Signature, name: &str, count: usize) -> Result<(usize, usize)> {
     let i = sig
         .params
@@ -143,14 +154,11 @@ impl Body<'_> {
                 .unwrap_or_default()
         };
         let name = name.as_str();
-        let attrs = rx!(
-            r"^ptr (?:(?:noundef|nonnull|align \d+|noalias|readonly|writable|dead_on_unwind|captures\(\w+\)|sret\(.+?\)|byval\(.+?\)) )*"
-        );
         let pointers: Vec<_> = args
             .iter()
             .enumerate()
             .filter(|(_, a)| a.starts_with("ptr"))
-            .map(|(i, a)| (i, &a[attrs.find(a).map_or(0, |m| m.end())..]))
+            .map(|(i, a)| (i, argument_value(a)))
             .collect();
         if name.starts_with("llvm.ptr.annotation") {
             let ptr = pointers[0].1;
@@ -279,9 +287,7 @@ impl Body<'_> {
                 let (pos, i) = position(sig, param, args.len())?;
                 let n = self.expression(text, lookup, false)?;
                 let width = sig.params[pos].1.bytes.unwrap_or(1);
-                let ptr = args[i]
-                    .find("getelementptr")
-                    .map_or_else(|| last(args[i]), |at| &args[i][at..]);
+                let ptr = argument_value(args[i]);
                 if n != "0" && ptr != "null" && !(n == "1" && self.one(ptr, &width.to_string())) {
                     let null = self.emit(format!("icmp eq ptr {ptr}, null"));
                     self.trace_pointer(ptr);

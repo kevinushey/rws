@@ -137,13 +137,11 @@ impl<'a> Body<'a> {
                     )
                     .context("missing argument")?;
                 let ty = &sig.params[i].1;
+                let value = calls::argument_value(arg);
                 if path.len() == 1 {
-                    let value = arg
-                        .find("getelementptr")
-                        .map_or_else(|| last(arg), |at| &arg[at..]);
                     Ok(self.wide(first_type(arg), value, ty.signed))
                 } else {
-                    self.read_field(last(arg), &ty.structure, path.last().unwrap())
+                    self.read_field(value, &ty.structure, path.last().unwrap())
                 }
             }
             Lookup::Field {

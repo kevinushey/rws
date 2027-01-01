@@ -62,6 +62,13 @@ def first_type(text):
     return text
 
 
+def argument_value(arg):
+    """Keep multi-token pointer constants such as getelementptr and inttoptr intact."""
+    if arg.startswith("ptr "):
+        return re.sub(r"^ptr (?:(?:noundef|nonnull|align \d+|noalias|readonly|writable|dead_on_unwind|captures\(\w+\)|sret\(.+?\)|byval\(.+?\)) )*", "", arg)
+    return arg.split(" ")[-1]
+
+
 def members(body):
     """The types of the fields of a struct."""
     return split_arguments(re.fullmatch(r"<?\{(.*)\}>?", body.strip()).group(1))
@@ -662,7 +669,7 @@ class Body:
         def lookup(path):
             index = [n for n, _ in listed].index(path[0]) + (len(arguments) - len(listed))
             arg = arguments[index]
-            kind, value = arg.split(" ")[0], arg[arg.index("getelementptr"):] if "getelementptr" in arg else arg.split(" ")[-1]
+            kind, value = arg.split(" ")[0], argument_value(arg)
             if len(path) == 1:
                 return self.wide(kind, value, self.s.types.signed(listed[index - len(arguments) + len(listed)][1]))
             return self.read_field(value, self.s.types.struct(listed[index - len(arguments) + len(listed)][1]), path[-1])
@@ -1057,7 +1064,7 @@ class Body:
         target = at.group(1)
         arguments = split_arguments(rest[at.end():closing(rest, at.end() - 1)])
         name = bare(target) if target.startswith("@") else self.names.get(target)
-        pointers = [(i, re.sub(r"^ptr (?:(?:noundef|nonnull|align \d+|noalias|readonly|writable|dead_on_unwind|captures\(\w+\)|sret\(.+?\)|byval\(.+?\)) )*", "", a)) for i, a in enumerate(arguments) if a.startswith("ptr")]
+        pointers = [(i, argument_value(a)) for i, a in enumerate(arguments) if a.startswith("ptr")]
         if name and name.startswith("llvm.ptr.annotation"):
             self.out.append(f"  {result} = getelementptr i8, ptr {pointers[0][1]}, i64 0")
             self.size[result] = self.where(pointers[0][1])
@@ -1129,7 +1136,7 @@ class Body:
                 pointee = self.s.types.pointee(listed[position][1])
                 width = pointee[0] if pointee else 1
                 size = self.expression(text, lookup, False)
-                pointer = arguments[index].split(" ")[-1] if "getelementptr" not in arguments[index] else re.search(r"getelementptr.*", arguments[index]).group(0)
+                pointer = argument_value(arguments[index])
                 if size != "0" and pointer != "null" and not (size == "1" and self.one(pointer, str(width))):
                     null = self.new(f"icmp eq ptr {pointer}, null")
                     self.test(self.where(pointer), size, f"gives {name}() less than it takes of '{parameter}', or", self.line, null, width)
