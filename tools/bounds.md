@@ -42,7 +42,8 @@ Windows, 21 and 23 on macOS and 22 on Linux. It is not part of CI.
 
 Each function that other sources can call, or that has a note, is looked at
 by itself. Other functions are looked at where they are called, and need no
-notes unless clang leaves them as they are.
+notes unless clang leaves them as they are. The signature and notes of a
+static function apply only in the source that defines it.
 
 ## The notes
 
@@ -54,6 +55,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_UNTIL(field)` | what the field points to ends where `field` points |
 | `RWS_AT_MOST(n)` | the field is never more than `n` |
 | `RWS_FIXED` | the field is not changed once the struct was made |
+| `RWS_INITIALIZES(p, field)` | the function may set the fixed field `p->field` while it is zero |
 | `RWS_TAKES(p, n)` | the function is given `n` elements at `p`, or `NULL` |
 | `RWS_REQUIRES(claim)` | this is so when the function is called |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
@@ -70,6 +72,13 @@ function requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
+
+The outer reader starts with `work_room` zero. If the header says there
+are blocks, `rws_reader_start_blocks()` sets it. Both that function and
+`rws_read_header()`, which calls it, have `RWS_INITIALIZES(r, work_room)`.
+The field must be zero at the call and at the assignment. Other calls
+preserve the fixed value. A function returning a new struct by value
+sets its own fields, as `inner_reader()` does.
 
 Notes are not a reason to write code in another way. Where a loop is not
 proved, say with `RWS_BOUND()` what holds each time around it. A ghost that
@@ -104,13 +113,13 @@ what a function of R's or of the C library is given is large enough.
 
 ## Where it stands
 
-In December 2026, of 16,749 tests in the library, clang proves 14,419 by
-itself, and `bounds_proof.py` 209 more. Of the 2,121 that are left, 556 are
+In December 2026, of 16,550 tests in the library, Apple clang 21 proves
+14,175 by itself, and `bounds_proof.py` 223 more. Of the 2,152 left, 556 are
 of memory that nothing says the size of. Most of the others need notes as
 well.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
-has all of its notes: nothing is left of its 381 tests. That takes for
+has all of its notes. Nothing is left of its 385 tests. That takes for
 granted 14 claims with `RWS_TRUSTED_BOUND()`, and what the notes say of
 functions in other files. The second is checked there, and a few of those have
 no notes yet.

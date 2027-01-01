@@ -145,11 +145,21 @@ class Source:
                 self.globals[found.group(1)] = first_type(found.group(2))
         self.internal = {bare(m.group(1)) for line in self.lines if line.startswith("define internal") and (m := re.search("(" + SYMBOL + r")\(", line))}
         self.reach = False  # whether each test is one that can fail, to see that it is come to
-        self.signatures, self.returned = {}, {}  # of a function: (name, type) of each parameter, and what it returns
+        self.signatures = {}  # of a function: (name, type) of each parameter, and what it returns
         self.sizeless = set()  # the tests of a size that nothing says
         self.passed = set()  # globals that hand sizes to a function, or back
 
     # -- notes
+
+    def key(self, name):
+        """An internal function belongs to this source, even if defined in a header."""
+        return f"{self.file}:{name}" if name in self.internal else name
+
+    def function_notes(self, name):
+        return self.notes["function"].get(self.key(name), ())
+
+    def signature(self, name):
+        return self.signatures.get(self.key(name), (None, None))
 
     def read_notes(self):
         for line in self.lines:
@@ -157,7 +167,7 @@ class Source:
                 for name, text in re.findall(r"\{ ptr (" + SYMBOL + r"), ptr (" + SYMBOL + ")", line):
                     note = self.strings.get(text, "")
                     if note.startswith(NOTE):
-                        self.found["function"][bare(name)].add(note[len(NOTE):])
+                        self.found["function"][self.key(bare(name))].add(note[len(NOTE):])
         fields = {}
         for line in self.lines:
             found = re.match(r"\s+(" + LOCAL + r") = getelementptr inbounds (?:nuw )?(%[-\w.\"]+), ptr " + LOCAL + r", i32 0, i32 (\d+)", line)
@@ -216,6 +226,7 @@ class Body:
         self.unknowns = set()
         self.here, self.used = None, {}  # the structs that the function can reach, and their fields that it uses
         self.steady = {}  # a parameter whose struct stays as it is -> a copy of it
+        self.initializes = set()  # (parameter register, fixed field) this function may set
         self.started = {}  # (struct, its type, the field where it ends) -> what its start was set to
         self.single = {}  # a pointer that only its type says something of -> the bytes of one of those
         self.each = {}  # a local variable whose elements are all below something -> the type of one
@@ -233,6 +244,7 @@ class Body:
         kinds = re.findall(r"!\d+|null", self.s.info.nodes.get(listed, "")[1:]) if listed else []
         self.kinds = kinds[1:]
         self.arguments = {i: p.split(" ")[-1] for i, p in enumerate(self.params)}
+        self.return_storage = next((self.arguments[i] for i, p in enumerate(self.params) if "sret(" in p), None)
         self.out = []
         self.ends = {}  # block -> the one that it ends in, once it was cut
         self.looks()
@@ -491,7 +503,7 @@ class Body:
         head = ATTACHED.sub("", self.head)
         groups = re.findall(r" #(\d+)", head)
         always = any(line.startswith(f"attributes #{g} = ") and "alwaysinline" in line for g in groups for line in self.s.lines)
-        if not always and (self.name not in self.s.internal or self.s.notes["function"].get(self.name)):
+        if not always and (self.name not in self.s.internal or self.s.function_notes(self.name)):
             # looked at by itself, and not in each place that calls it
             at = closing(head, re.search("(" + SYMBOL + r")\(", head).end() - 1) + 1
             head = head[:at] + re.sub(r"^((?: (?:local_)?unnamed_addr)?)", r"\1 noinline", head[at:])
@@ -530,7 +542,14 @@ class Body:
     def enter(self):
         # an array or a struct that is handed over in memory has no place of its own in the C
         names = self.parameter_names()
-        function = self.s.notes["function"].get(self.name, ())
+        function = self.s.function_notes(self.name)
+        for parameter, field in self.initializers(function):
+            register, number = next(((r, t) for r, (n, t) in names.items() if n == parameter), (None, None))
+            struct = self.s.info.pointee(number) if number else None
+            notes = self.s.notes["field"].get(f"{struct}.{field}", ())
+            if "fixed" not in notes or self.s.types.constant(number) or f"steady:{parameter}" in function:
+                raise SystemExit(f"{self.file}: {self.name}(): cannot initialize {parameter}->{field}")
+            self.initializes.add((register, field))
         for register, (name, number) in names.items():
             if f"steady:{name}" in function:
                 kind, copy = "%" + self.s.types.struct(number), beside(register, "steady")
@@ -571,14 +590,21 @@ class Body:
         for i, member in enumerate(members(body)):
             self.copy(member, *(self.new(f"getelementptr {kind}, ptr {p}, i32 0, i32 {i}") for p in (source, to)))
 
+    @staticmethod
+    def initializers(notes):
+        """The parameters and fixed fields that a function may initialize."""
+        for note in notes:
+            if note.startswith("initializes:"):
+                yield note.partition(":")[2].split(".")
+
     def takes(self, name):
         """(parameter, number) of what the notes on a function say of what it is given."""
-        found = [n.partition(":")[2].partition("=") for n in sorted(self.s.notes["function"].get(name, ())) if n.startswith("takes:")]
+        found = [n.partition(":")[2].partition("=") for n in sorted(self.s.function_notes(name)) if n.startswith("takes:")]
         return [(n.strip(), text) for n, _, text in found]
 
     def given(self, name, arguments):
         """What looks up a parameter of a function in the arguments of a call."""
-        listed = self.s.signatures.get(name)
+        listed, _ = self.s.signature(name)
         if listed is None:
             raise SystemExit(f"{self.file}:{self.line}: the parameters of {name}() are not known, which has a note")
 
@@ -589,7 +615,7 @@ class Body:
                 return self.wide(kind, value, self.s.types.signed(listed[index - len(arguments) + len(listed)][1]))
             return self.read_field(value, self.s.types.struct(listed[index - len(arguments) + len(listed)][1]), path[-1])
 
-        return lookup, dict(listed)
+        return lookup, listed
 
     def parameter_names(self):
         """Register of a parameter -> (its name, its type)."""
@@ -779,8 +805,10 @@ class Body:
         read = lambda path: self.read_field(base, struct, path[0])
         for note in self.s.notes["field"].get(f"{name}.{field}", ()):
             what, _, text = note.partition(":")
-            if what == "fixed" and self.root(base) is None and not any("sret(" in p and p.endswith(" " + self.same(base)) for p in self.params):
-                self.claim("false", f"changes {field}, which is fixed, and so reaches", self.line)
+            if what == "fixed" and self.root(base) is None and self.same(base) != self.return_storage:
+                allowed = (self.same(base), field) in self.initializes
+                unset = self.new(f"icmp eq i64 {read([field])}, 0") if allowed else "false"
+                self.claim(unset, f"changes {field}, which is fixed, and so reaches", self.line)
             if what == "most":
                 most = self.expression(text, read)
                 self.claim(self.new(f"icmp ule i64 {self.wide(kind, value)}, {most}"), f"sets {field} to more than its note says, and so reaches", self.line)
@@ -790,17 +818,17 @@ class Body:
                 self.test(self.where(value), self.new(f"select i1 {null}, i64 0, i64 {size}"), f"sets {field} to less than its note says, or", self.line)
             elif what == "until":
                 self.started[self.same(base), struct, text] = self.where(value), value
-                if not self.later(text):
+                if not self.later(base, struct, text):
                     self.test(self.where(value), "0", f"moves {field} past its end, to", self.line)
         for other, _ in listed:
             for note in self.s.notes["field"].get(f"{name}.{other}", ()):
                 what, _, text = note.partition(":")
-                if what == "has" and re.search(rf"\b{field}\b", text) and not self.later(other):
+                if what == "has" and re.search(rf"\b{field}\b", text) and not self.later(base, struct, other):
                     old, each = self.expression(text, read), self.s.types.pointee(dict(listed)[other])[0]
                     new = self.expression(text, lambda path: self.wide(kind, value) if path[0] == field else read(path))
                     empty = self.new(f"icmp eq i64 {read([other])}, 0")
                     self.claim(self.new(f"select i1 {empty}, i1 true, i1 {self.new(f'icmp ule i64 {new}, {old}')}"), f"says that {other} has more than it had, and so reaches", self.line)
-                if what == "most" and other != field and re.search(rf"\b{field}\b", text) and not self.later(other):
+                if what == "most" and other != field and re.search(rf"\b{field}\b", text) and not self.later(base, struct, other):
                     new = self.expression(text, lambda path: self.wide(kind, value) if path[0] == field else read(path))
                     self.claim(self.new(f"icmp ule i64 {read([other])}, {new}"), f"sets {field} so that {other} is more than its note says, and so reaches", self.line)
                 if what == "until" and text == field:
@@ -819,16 +847,17 @@ class Body:
             register = self.stored[address][0]
         return register
 
-    def later(self, field):
-        """Whether a field is set further down in the same block."""
+    def later(self, base, struct, field):
+        """Whether this field of the same object is set further down in the same block."""
+        base = self.same(base)
+        _, listed = self.s.types.of(struct)
         for line in self.lines[self.index + 1:]:
             if re.match(r'([-\w.$"]+):', line):
                 break
             found = re.match(r"\s+store .*, ptr (" + LOCAL + ")", line)
             if found:
                 place = self.field_of(found.group(1))
-                if place:
-                    _, listed = self.s.types.of(place[1])
+                if place and place[1] == struct and self.same(place[0]) == base:
                     if place[2] < len(listed) and listed[place[2]][0] == field:
                         return True
         return False
@@ -929,16 +958,25 @@ class Body:
             for i, pointer in pointers:
                 for part, number in zip("on", self.where(pointer)):
                     self.out.append(f"  store i64 {number}, ptr @{self.hand(name, i, part)}")
-        notes = sorted(self.s.notes["function"].get(name, ()))
+        notes = sorted(self.s.function_notes(name))
+        initialized = set()
         if notes:
-            lookup, kinds = self.given(name, arguments)
-            names = [n for n, _ in self.s.signatures[name]]
+            lookup, listed = self.given(name, arguments)
+            names = [n for n, _ in listed]
+            for parameter, field in self.initializers(notes):
+                index = names.index(parameter) + len(arguments) - len(names)
+                base = self.same(dict(pointers)[index])
+                initialized.add((base, field))
+                # Callers rely on us to preserve fixed fields of our parameters.
+                if base != self.return_storage and base in self.arguments.values() and (base, field) not in self.initializes:
+                    self.claim("false", f"lets {name}() change {field}, which is fixed, and so reaches", self.line)
             for note in notes:
                 if note.startswith("requires:"):
                     self.claim(self.expression(note[9:], lookup, False), f"calls {name}() where what it requires is not so, and so reaches", self.line)
             for parameter, text in self.takes(name):
-                index = names.index(parameter) + len(arguments) - len(names)
-                pointee = self.s.types.pointee(kinds[parameter])
+                position = names.index(parameter)
+                index = position + len(arguments) - len(names)
+                pointee = self.s.types.pointee(listed[position][1])
                 size = self.times(self.expression(text, lookup, False), pointee[0] if pointee else 1)
                 pointer = arguments[index].split(" ")[-1] if "getelementptr" not in arguments[index] else re.search(r"getelementptr.*", arguments[index]).group(0)
                 if size != "0" and pointer != "null" and not self.one(pointer, size):
@@ -951,11 +989,11 @@ class Body:
             self.out.append(f"  {result} = " + (f"add i64 {length}, 0" if kind == "i64" else f"trunc i64 {length} to i32"))
             return
         read = self.only_read(arguments, name)
-        kept = self.unchanged(name, [p for i, p in pointers if i not in read])
+        kept = self.unchanged(name, arguments, [(i, p) for i, p in pointers if i not in read], initialized)
         self.out.append(self.untouched(line, rest[at.end():closing(rest, at.end() - 1)], arguments, read))
-        for base, struct, field, kind, before in kept:
+        for address, kind, before in kept:
             # put back, and not taken to be equal: what was never set is equal to nothing
-            self.out.append(f"  store {kind} {before}, ptr {self.address_of(base, struct, field)}")
+            self.out.append(f"  store {kind} {before}, ptr {address}")
         for note in notes:
             kind, _, text = note.partition(":")
             if kind == "ensures":
@@ -984,8 +1022,10 @@ class Body:
 
     def only_read(self, arguments, name):
         """The numbers of the arguments that are pointers to const, which a call is taken not to write to, and those to what it says is steady."""
-        listed = self.s.signatures.get(name) or ()
-        steady = {note[7:] for note in self.s.notes["function"].get(name, ()) if note.startswith("steady:")}
+        listed, _ = self.s.signature(name)
+        if not listed:
+            return set()
+        steady = {note[7:] for note in self.s.function_notes(name) if note.startswith("steady:")}
         return {len(arguments) - len(listed) + i for i, (parameter, kind) in enumerate(listed) if self.s.types.constant(kind) or parameter in steady}
 
     def untouched(self, line, text, arguments, read):
@@ -994,23 +1034,29 @@ class Body:
             return line
         return line.replace(text, ", ".join("ptr readonly nocapture " + a[4:] if i in read and a.startswith("ptr ") else a for i, a in enumerate(arguments)), 1)
 
-    def unchanged(self, name, pointers):
+    def unchanged(self, name, arguments, pointers, initialized):
         """The fields that a call leaves as they are, and what each has before it.
 
-        Those of a struct that the function is not given to write to, and of one
-        that it is those that are fixed."""
+        Keep the fields of a struct the function cannot write to. For one
+        it can write to, keep fixed fields except those it initializes."""
         if name is None or name == "free" or name.startswith("rws.") or self.line == 0 and not pointers:
             return []
-        given = {self.same(p) for p in pointers}
+        given = {self.same(p) for _, p in pointers}
+        returned = {self.same(p) for i, p in pointers if "sret(" in arguments[i]}
         result = []
         for base, struct in self.structs_here():
+            if base in returned:
+                continue  # the call constructs a new struct here
             _, listed = self.s.types.of(struct)
-            for field, _ in listed:
+            for i, (field, _) in enumerate(listed):
+                if (base, field) in initialized:
+                    continue
                 notes = self.s.notes["field"].get(f"{struct.removeprefix('struct.')}.{field}", ())
                 if "fixed" in notes or base not in given and field in self.used.get(struct, ()):
-                    kind = members(self.s.bodies["%" + struct])[[n for n, _ in listed].index(field)]
+                    kind = members(self.s.bodies["%" + struct])[i]
                     if kind == "ptr" or re.fullmatch(r"i\d+", kind):
-                        result.append((base, struct, field, kind, self.raw_field(base, struct, field)))
+                        address = self.new(f"getelementptr %{struct}, ptr {base}, i32 0, i32 {i}")
+                        result.append((address, kind, self.new(f"load {kind}, ptr {address}")))
         return result
 
     def structs_here(self):
@@ -1037,22 +1083,14 @@ class Body:
             self.here = [(r, s) for r, s in self.here if any(n.startswith(s.removeprefix("struct.") + ".") for n in self.s.notes["field"])]
         return self.here
 
-    def raw_field(self, base, struct, name):
-        """A field as it is in memory."""
-        kind = members(self.s.bodies["%" + struct])[[n for n, _ in self.s.types.of(struct)[1]].index(name)]
-        return self.new(f"load {kind}, ptr {self.address_of(base, struct, name)}")
-
-    def address_of(self, base, struct, name):
-        index = [n for n, _ in self.s.types.of(struct)[1]].index(name)
-        return self.new(f"getelementptr %{struct}, ptr {base}, i32 0, i32 {index}")
-
     def back(self, name):
         """The bytes of each of what a function returns a pointer to."""
-        pointee = self.s.types.pointee(self.s.returned.get(name))
+        _, returned = self.s.signature(name)
+        pointee = self.s.types.pointee(returned)
         return pointee[0] if pointee else 1
 
     def on_ret(self, line, result, rest):
-        for note in sorted(self.s.notes["function"].get(self.name, ())):
+        for note in sorted(self.s.function_notes(self.name)):
             kind, _, text = note.partition(":")
             if kind not in ("ensures", "iftrue", "returns"):
                 continue
@@ -1085,7 +1123,7 @@ def signatures(source):
         for variable in re.findall(r"!\d+", info.nodes.get(re.search(r"retainedNodes: (!\d+)", node).group(1), "")):
             if info.number(variable, "arg"):
                 listed.append((info.number(variable, "arg"), info.text(variable, "name"), describe(source, info.ref(variable, "type"))))
-        found[name] = [(n, kind) for _, n, kind in sorted(listed)], describe(source, kinds[0]) if kinds else None
+        found[source.key(name)] = [(n, kind) for _, n, kind in sorted(listed)], describe(source, kinds[0]) if kinds else None
     return found
 
 
@@ -1127,11 +1165,23 @@ def look(job):
     return source.read_notes(), signatures(source)
 
 
+def collect(sources):
+    """The notes and signatures that each source can use."""
+    notes = {"field": defaultdict(set), "function": defaultdict(set)}
+    known = {}
+    for own, functions in sources:
+        known.update(functions)
+        for kind, found in own.items():
+            for name, texts in found.items():
+                notes[kind][name] |= texts
+    return notes, known
+
+
 def test(job):
     """The tests of a source, those that clang left, those of no known size, and the functions with what it left."""
     clang, path, file, notes, known, reach, quick = job
     source = Source(path, file, notes)
-    source.signatures, source.returned = {n: p for n, (p, _) in known.items()}, {n: r for n, (_, r) in known.items()}
+    source.signatures = known
     source.reach = reach
     path += ".reach.ll" if reach else ".tests.ll"
     Path(path).write_text(source.instrument(), encoding="utf-8")
@@ -1165,13 +1215,7 @@ def main():
         directory = options.keep or directory
         paths = {s: os.path.join(directory, s.stem + ".ll") for s in [*sources, bundled]}
         list(pool.map(compile_source, [(options.clang, s, flags, paths[s]) for s in paths]))
-        notes = {"field": defaultdict(set), "function": defaultdict(set)}
-        known = {}
-        for own, functions in pool.map(look, [(paths[s], s.name) for s in paths]):
-            known.update(functions)
-            for kind, found in own.items():
-                for name, texts in found.items():
-                    notes[kind][name] |= texts
+        notes, known = collect(pool.map(look, [(paths[s], s.name) for s in paths]))
 
         sources = [s for s in sources if options.only in s.name]
         tested = list(pool.map(test, [(options.clang, paths[s], s.name, notes, known, options.reach, options.quick) for s in sources]))

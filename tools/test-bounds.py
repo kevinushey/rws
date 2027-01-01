@@ -1,9 +1,9 @@
 """Tests of bounds.py and bounds_proof.py. Run from the repository root, with
 clang on PATH.
 
-Each case is some C. A line that ends in '//!' has to be reported, and no
-other may be. Then each test that was put in is made one that can fail, and
-all have to be reported: one that is not would be "proved" only because
+Each case has one or more C sources. Only lines that end in '//!' should be
+reported. Then each test that was put in is made one that can fail. All
+have to be reported, since a missing one would be "proved" only because
 the checker takes it that nothing comes there. CLANG can name another clang.
 """
 
@@ -106,6 +106,59 @@ RWS_TAKES(p, 64) void f7(room* r, const head* h, uint8_t* p) { change(r); memset
 int f8(size_t n) { room r; if (n < 4) return 0; r.n = n; r.at = malloc(n); other(r.at); return r.at ? r.at[3] : 0; }
 int f9(size_t n) { room r; r.used = 9; other(NULL); int a[4] = { 0 }; return n < 5 ? a[n] : (int) r.used; } //!
 """,
+    "a field fixed once it has been set": """
+typedef struct space { size_t room RWS_FIXED; size_t extra RWS_FIXED; uint8_t* data RWS_HAS(room); } space;
+RWS_INITIALIZES(s, room) RWS_ENSURES(s->room == 8)
+void start(space* s) { s->room = 8; s->data = malloc(8); }
+RWS_INITIALIZES(s, room)
+void short_space(space* s) { s->room = 8;
+  s->data = malloc(7); } //!
+void overwrite(space* s) { s->room = 8; s->data = NULL; } //!
+RWS_INITIALIZES(s, room)
+void twice(space* s) { s->room = 8; s->data = NULL;
+  s->room = 4; } //!
+RWS_INITIALIZES(s, room) void other_field(space* s) { s->extra = 1; } //!
+RWS_INITIALIZES(s, room) void other_object(space* s, space* t) { t->room = 8; t->data = NULL; } //!
+void changed(space* s);
+void kept(space* s) { if (s->room != 8) return; changed(s); RWS_BOUND(s->room == 8); }
+RWS_INITIALIZES(s, room) void forward(space* s) { start(s); RWS_BOUND(s->room == 8); }
+RWS_REQUIRES(s->room == 0) void undeclared(space* s) { start(s); } //!
+void fresh(void) { space s = { 0 }; start(&s); RWS_BOUND(s.room == 8); }
+void again(void) { space s = { 0 }; start(&s); start(&s); } //!
+static space make_space(void) { space s = { 0 }; start(&s); return s; }
+void returned(void) { space s = make_space(); RWS_BOUND(s.room == 8); }
+void wrong_return(void) { space s = make_space(); RWS_BOUND(s.room == 0); } //!
+""",
+    "functions of the same name in different sources": {
+        "first.c": """
+typedef struct counter { unsigned used RWS_AT_MOST(8); } counter;
+static __attribute__((noinline)) void reset(counter* p) { p->used = 0; }
+void changed(counter* p) { if (p->used == 1) { reset(p); RWS_BOUND(p->used == 1); } } //!
+RWS_REQUIRES(n == 1) static unsigned scale(unsigned n) { return n; }
+unsigned one(void) { return scale(1); }
+unsigned wrong(void) { return scale(2); } //!
+RWS_REQUIRES(n == 3) unsigned shared(unsigned n) { return n; }
+""",
+        "second.c": """
+static __attribute__((noinline)) unsigned reset(const unsigned* p) { return *p; }
+unsigned read_value(const unsigned* p) { return reset(p); }
+static unsigned scale(unsigned n) { return 2 * n; }
+unsigned two(void) { return scale(2); }
+extern unsigned shared(unsigned n);
+unsigned three(void) { return shared(3); }
+unsigned four(void) { return shared(4); } //!
+""",
+    },
+    "paired assignments have to be to the same struct": """
+typedef struct span { size_t n; size_t used; uint8_t* data RWS_HAS(n); } span;
+typedef struct window { size_t limit; size_t used RWS_AT_MOST(limit); } window;
+typedef struct input { const uint8_t* cur RWS_UNTIL(end); const uint8_t* end; } input;
+void first(window* a, window* b) { a->limit = 0; b->used = 0; } //!
+void second(window* a, span* b) { a->limit = 0; b->used = 0; } //!
+void together(window* a) { window* alias = a; a->limit = 0; alias->used = 0; }
+void grow(span* a, span* b) { a->n += 1; b->data = NULL; } //!
+void advance(input* a, input* b) { a->cur++; b->end = b->cur; } //!
+""",
     "what clang writes that is easy to misread": """
 typedef struct pair { int a; int b; } pair;
 int g1(unsigned i) { pair few[3]; pair* p = i < 3 ? (few[i].a = 1, few) : NULL; return p ? p[0].a : 0; }
@@ -198,32 +251,42 @@ READINGS = {
 }
 
 
-def look(path, reach, clang, directory):
-    notes, known = bounds.look((path, "case.c"))
-    checks, left, _, bodies = bounds.test((clang, path, "case.c", notes, known, reach, False))
+def look(clang, path, file, notes, known, reach):
+    checks, left, _, bodies = bounds.test((clang, path, file, notes, known, reach, False))
     return checks, set().union(*(bounds.prove((body, left, float("inf"))) for body in bodies))
 
 
 def run(case):
-    name, code = case
+    name, sources = case
+    if isinstance(sources, str):
+        sources = {"case.c": sources}
     root = Path(__file__).resolve().parent.parent
     clang = os.environ.get("CLANG", "clang")
+    problems, wrong = [], 0
     with TemporaryDirectory() as directory:
         prelude = Path(directory) / "prelude.h"
         prelude.write_text(PRELUDE, encoding="utf-8")
-        source = Path(directory) / "case.c"
-        source.write_text(code, encoding="utf-8")
-        path = os.path.join(directory, "case.ll")
-        bounds.compile_source((clang, source, ["-std=gnu99", f"-I{root / 'src'}", "-include", str(prelude)], path))
-        checks, left = look(path, False, clang, directory)
-        all_, reached = look(path, True, clang, directory)
-    lines = code.split("\n")
-    expected = {i for i, line in enumerate(lines, 1) if line.endswith("//!")}
-    found = {checks[i][1] for i in left if checks[i][0] == "case.c"}
-    problems = [f"not reported: {lines[i - 1]}" for i in sorted(expected - found)]
-    problems += [f"reported: {lines[i - 1]}" for i in sorted(found - expected)]
-    problems += [f"taken to be never come to: {lines[all_[i][1] - 1]}" for i in range(len(all_)) if i not in reached and all_[i][0] == "case.c"]
-    return name, problems, len(expected), len(lines) - len(expected)
+        flags = ["-std=gnu99", f"-I{root / 'src'}", "-include", str(prelude)]
+        paths = {}
+        for file, code in sources.items():
+            source = Path(directory) / file
+            source.write_text(code, encoding="utf-8")
+            paths[file] = str(source.with_suffix(".ll"))
+            bounds.compile_source((clang, source, flags, paths[file]))
+        notes, known = bounds.collect(bounds.look((path, file)) for file, path in paths.items())
+        for file, path in paths.items():
+            checks, left = look(clang, path, file, notes, known, False)
+            all_, reached = look(clang, path, file, notes, known, True)
+            lines = sources[file].split("\n")
+            expected = {i for i, line in enumerate(lines, 1) if line.endswith("//!")}
+            wrong += len(expected)
+            found = {checks[i][1] for i in left if checks[i][0] == file}
+            problems += [f"{file}:{i}: not reported: {lines[i - 1]}" for i in sorted(expected - found)]
+            problems += [f"{file}:{i}: reported: {lines[i - 1]}" for i in sorted(found - expected)]
+            for i, (where, line, _, _) in enumerate(all_):
+                if i not in reached and where == file:
+                    problems.append(f"{file}:{line}: taken to be never come to: {lines[line - 1]}")
+    return name, problems, wrong
 
 
 def main():
@@ -235,7 +298,7 @@ def main():
         if found != expected:
             print(f"  {found}")
     with ThreadPoolExecutor(4) as pool:
-        for name, problems, wrong, _ in pool.map(run, CASES.items()):
+        for name, problems, wrong in pool.map(run, CASES.items()):
             failed += bool(problems)
             print(f"{'FAILED' if problems else 'ok'}: {name}, {wrong} mistakes")
             for problem in problems:

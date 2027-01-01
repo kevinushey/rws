@@ -38,6 +38,10 @@
 /* Of a function: this is so when it is called. Whoever calls it sees to that. */
 # define RWS_REQUIRES(claim) RWS_BOUNDS_NOTE("requires:" RWS_BOUNDS_TEXT(claim))
 
+/* Of a function that can set a fixed number, directly or through a call.
+   Zero means it has not been set yet. */
+# define RWS_INITIALIZES(p, field) RWS_REQUIRES(p->field == 0) RWS_BOUNDS_NOTE("initializes:" #p "." #field)
+
 /* Of a function: nothing changes the struct that 'p', a parameter, is to while
    the function runs. It may not change it itself. */
 # define RWS_STEADY(p) RWS_BOUNDS_NOTE("steady:" #p)
@@ -78,6 +82,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_UNTIL(field)
 # define RWS_AT_MOST(n)
 # define RWS_FIXED
+# define RWS_INITIALIZES(p, field)
 # define RWS_TAKES(p, n)
 # define RWS_REQUIRES(claim)
 # define RWS_STEADY(p)

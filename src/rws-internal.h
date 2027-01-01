@@ -2394,6 +2394,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b);
 RWS_TAKES(dest, b->size) RWS_STEADY(b) RWS_REQUIRES(b->codec == RWS_CODEC_STORED || b->stored_size > 0)
 RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + RWS_PACK_SLACK)
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
+RWS_REQUIRES(b->codec != RWS_CODEC_RECORDS || r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
 unsigned rws_prediction_stat(unsigned method);
@@ -2421,6 +2422,8 @@ void rws_reader_open_memory(rws_reader* r, const void* data, size_t size);
 void rws_reader_init_tables(rws_reader* r);
 
 /* Read what follows the header, which has just been read, as blocks. */
+RWS_INITIALIZES(r, work_room)
+RWS_ENSURES(r->work_room == RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_reader_start_blocks(rws_reader* r);
 void rws_reader_close(rws_reader* r);
 
@@ -2597,7 +2600,7 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
    with RWS_HEADER_ENCODING in 'flags' the name of its encoding, which goes
    to r->encoding. */
 void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions);
-uint8_t rws_read_header(rws_reader* r);
+RWS_INITIALIZES(r, work_room) uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
 /* A workspace is read in full and the end marker checked before any of
    it is assigned to the environment it is loaded into. */

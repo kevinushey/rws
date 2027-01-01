@@ -178,6 +178,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
       (replacements.size != width && replacements.size != exceptions * width) ||
       replacements.stored_size != (size_t) (child.raw_end - child.raw_cur))
     rws_corrupt("invalid exception values");
+  RWS_BOUND(replacements.filtered_size + RWS_PACK_SLACK <= n);
   rws_read_block_data(&child, &replacements, values);
 
   /* A gap counts unchanged elements after the previous exception.
@@ -366,7 +367,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 
 /* Reverse the gathering before any item is read. Nested blocks use only
    the original filters. Give them a bounded input and no feature bits. */
-RWS_TAKES(dest, b->size) RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE) RWS_STEADY(b)
+RWS_TAKES(dest, b->size) RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK) RWS_STEADY(b)
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   if (!rws_raw_fill(r, b->stored_size))
@@ -409,6 +410,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
     }
     RWS_GHOST(size_t next = i == RWS_RECORD_MAP ? total : total + part.size;)
     RWS_BOUND(next <= b->size);
+    RWS_BOUND(part.filtered_size <= part.size);
     uint8_t* data = i == RWS_RECORD_MAP ? r->records : r->records + RWS_BLOCK_SIZE + total;
     rws_read_block_data(&child, &part, data);
     stream[i] = data;
