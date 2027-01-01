@@ -383,6 +383,7 @@ static size_t distinct_rows(const uint8_t* data, size_t n, size_t rows, unsigned
 {
   uint64_t hashes[SAMPLE_ROWS] = { 0 };
   uint32_t seen[2 * SAMPLE_ROWS] = { 0 };
+  RWS_EACH_BELOW(seen, SAMPLE_ROWS + 1);
   for (size_t j = 0; j < n; j += rows) {
     for (size_t i = 0; i < count; i++) {
       uint64_t k = element_bits(data + (j + (size_t) at[i]) * width, width);
@@ -450,6 +451,7 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
   size_t slots = (size_t) 1 << bits;
   uint64_t* hashes = (uint64_t*) scratch;
   uint32_t* table = (uint32_t*) (hashes + rows);
+  RWS_EACH_BELOW(table, rows + 1);
 
   /* A loop for each literal width: clang has turned a copy of 'width'
      bytes in a loop into a call to memcpy() for each element. */

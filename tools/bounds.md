@@ -177,6 +177,17 @@ and use the same shift value. A left shift by a constant `k` gives
 at most the unsigned index times `2^k`. Bits lost to wraparound can
 only reduce the result.
 
+The matrix dictionary starts with two slots and doubles the capacity
+until it reaches twice the row count. The checker proves the initial
+capacity fits. Each doubling starts below the target, so the table
+never needs more than four slots per row. For a table of `2^k` slots,
+the high `k` bits of the hash give an index below the capacity.
+
+When a conditional expression chooses a sum or difference, the
+operation may wrap where clang first evaluates it. The prover tries
+both results on the selected path. In `tally_levels()`, for example,
+the path that uses `levels - 1` requires at least one level.
+
 For a matrix offset such as `column * rows + row`, the unsigned
 product cannot exceed the full mathematical product. With two unsigned
 operands of width `k`, a wrapping sum loses `2^k` and a wrapping
@@ -215,7 +226,9 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
 | `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |
-| `RWS_EACH_BELOW(p, n)` | each element that is set or read through the variable `p` is less than `n` |
+| `RWS_EACH_BELOW(p, n)` | each element accessed through a local array or a pointer set once is less than `n` |
+| `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n` |
+| `RWS_TAKES_BELOW(p, n)` | each element the helper reads or writes through `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
 | `RWS_BOUND(claim)` | this is so; in a loop, each time that the code comes here |
 | `RWS_ROOM(p)` | within one of these claims: the bytes that there are at `p` |
@@ -226,6 +239,21 @@ function requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
+
+For example, `keep_references()` takes `n` indices. The length note
+`RWS_TAKES(indices, n)` checks how many indices it may read. The
+separate `RWS_TAKES_BELOW(indices, RWS_CHUNK_ROWS)` checks whether the
+values can index the reference array. The checker verifies stores through
+the caller's local pointer and uses the bound on reads.
+The store of a dictionary ID in `chunk_saves()` still needs a proof.
+
+Element bounds use unsigned comparisons. A helper taking a pointer to
+`const` can accept a tighter bound. A helper that can also write needs
+the same bound as its caller. Both need the same element width. The
+checker follows subscripts through nested arrays and local pointers set
+once. If two paths give different bounds, it uses neither on a read
+and reports a write. It also reports unsupported uses such as changing
+the width of the elements or passing the array to an unknown writer.
 
 A Boolean or a pointer can select when a requirement applies. For
 example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
@@ -311,8 +339,10 @@ this build, and what comes after a line that is reported.
   sets a pointer and its number sets the number first. The checker also
   handles `{ pointer, count }` when the next store sets that pointer's
   count in the same object.
-- Nothing but the variable that `RWS_EACH_BELOW()` names is used to set those
-  elements, and each of them was set before it is read.
+- Each element with a bound is set before it is read. Writes go through
+  the annotated field or local variable and the pointers derived from
+  it. Unrelated aliases, including byte views of an enclosing object,
+  do not change those elements.
 
 It does not look at null pointers, memory that was never set, or whether
 what a function of R's or of the C library is given is large enough.
@@ -320,14 +350,14 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-16,579 of the library's 18,700 checks. Either integer prover settles
-another 1,011, leaving 1,110 open. With Homebrew clang 23.1.8 the
-corresponding counts are 16,633, 946 and 1,121. Both leave 113 open
+16,612 of the library's 18,722 checks. Either integer prover settles
+another 1,022, leaving 1,088 open. With Homebrew clang 23.1.8 the
+corresponding counts are 16,666, 955 and 1,101. Both leave 113 open
 checks on memory of unknown size.
 
-With `--audit` another 365 checks open on Apple clang and 345 on
-Homebrew clang. That leaves 1,475 and 1,466 open, respectively, or
-92.11% and 92.16% proved. The last two columns include both ordinary
+With `--audit` another 341 checks open on Apple clang and 323 on
+Homebrew clang. That leaves 1,429 and 1,424 open, respectively, or
+92.37% and 92.39% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
@@ -336,7 +366,7 @@ open checks and conditional checks.
 | `rws-columns.c` | 394 | 34 | 33 | 38 | 37 |
 | `rws-compat.c` | 294 | 14 | 14 | 21 | 20 |
 | `rws-compress.c` | 1,861 | 55 | 54 | 62 | 60 |
-| `rws-contexts.c` | 1,697 | 133 | 135 | 184 | 179 |
+| `rws-contexts.c` | 1,707 | 126 | 130 | 165 | 164 |
 | `rws-decompress.c` | 429 | 0 | 1 | 0 | 1 |
 | `rws-derived.c` | 803 | 61 | 59 | 77 | 74 |
 | `rws-digits.c` | 46 | 16 | 16 | 20 | 20 |
@@ -349,19 +379,19 @@ open checks and conditional checks.
 | `rws-io.c` | 971 | 0 | 0 | 0 | 0 |
 | `rws-log.c` | 90 | 8 | 8 | 11 | 11 |
 | `rws-masks.c` | 126 | 12 | 12 | 12 | 12 |
-| `rws-matrix.c` | 375 | 50 | 49 | 59 | 59 |
+| `rws-matrix.c` | 379 | 43 | 42 | 44 | 44 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
 | `rws-predict.c` | 533 | 35 | 34 | 41 | 39 |
 | `rws-predictions.c` | 495 | 28 | 28 | 45 | 43 |
 | `rws-product.c` | 241 | 14 | 14 | 16 | 16 |
-| `rws-qr.c` | 2,219 | 177 | 173 | 267 | 259 |
+| `rws-qr.c` | 2,219 | 176 | 172 | 265 | 257 |
 | `rws-read.c` | 1,540 | 65 | 70 | 98 | 103 |
 | `rws-rows.c` | 522 | 44 | 45 | 55 | 56 |
 | `rws-table.c` | 40 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 82 | 7 | 7 | 7 | 7 |
 | `rws-timestamps.c` | 55 | 11 | 11 | 13 | 13 |
 | `rws-wrappers.c` | 187 | 2 | 2 | 4 | 4 |
-| `rws-write.c` | 3,506 | 228 | 229 | 295 | 295 |
+| `rws-write.c` | 3,514 | 221 | 222 | 285 | 285 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
@@ -373,9 +403,10 @@ that the table has slots.
 
 The context model tracks the space for its symbols, entries, trees
 and coded bytes. The column planner also gives the lengths of the
-samples used to score a model. Six open checks in `rws-contexts.c`
-still lack a size. The remaining work includes bounding the indices
-into the per-level arrays in `run_levels()` and `tally_levels()`.
+samples used to score a model. The tally records the bounds on its
+chosen levels, context numbers and pair numbers. Some assignments of
+new numbers still need proofs. Six open checks in `rws-contexts.c`
+still lack a size.
 
 The QR plan and workspace give the size of each slice in rows,
 columns or samples. The layout measures the scratch space first and

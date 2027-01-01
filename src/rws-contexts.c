@@ -1615,8 +1615,8 @@ static void take_sample(rws_contexts* h, sample* s, size_t n, size_t m, size_t d
 typedef char tally_shift_fits[TALLY_SLOTS == (size_t) 1 << (64 - TALLY_SHIFT) ? 1 : -1];
 
 typedef struct tally_level {
-  uint32_t contexts[TALLY_ROWS]; /* for each row */
-  uint32_t pairs[TALLY_ROWS];
+  uint32_t contexts[TALLY_ROWS] RWS_ELEMENTS_BELOW(TALLY_ROWS + 1); /* for each row */
+  uint32_t pairs[TALLY_ROWS] RWS_ELEMENTS_BELOW(TALLY_ROWS);
   uint32_t n_contexts RWS_AT_MOST(TALLY_ROWS + 1);
   uint32_t n_pairs RWS_AT_MOST(TALLY_ROWS);
 } tally_level;
@@ -1632,7 +1632,7 @@ typedef struct pairing {
 
 struct tally {
   tally_level levels[RWS_CONTEXT_LEVELS + 2]; /* and one on trial, and the best so far */
-  unsigned chosen[RWS_CONTEXT_LEVELS]; /* where each chosen level is */
+  unsigned chosen[RWS_CONTEXT_LEVELS] RWS_ELEMENTS_BELOW(RWS_CONTEXT_LEVELS + 2); /* where each chosen level is */
   unsigned trial RWS_AT_MOST(RWS_CONTEXT_LEVELS + 1);
   unsigned best RWS_AT_MOST(RWS_CONTEXT_LEVELS + 1);
 
@@ -1759,6 +1759,8 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
     uint32_t symbol = symbols[i];
     uint32_t contexts[RWS_CONTEXT_LEVELS];
     uint32_t pairs[RWS_CONTEXT_LEVELS];
+    RWS_EACH_BELOW(contexts, TALLY_ROWS + 1);
+    RWS_EACH_BELOW(pairs, TALLY_ROWS);
     for (unsigned j = 0; j < known; j++) {
       contexts[j] = at[j]->contexts[i];
       pairs[j] = at[j]->pairs[i];

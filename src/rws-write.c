@@ -1168,7 +1168,7 @@ static bool mostly_distinct(rws_writer* w, const SEXP* strings, size_t n)
    follow the order they were written in, and then take far less than their
    widths. 'w->chunk_certain' gets whether the estimate for a grouped region
    is so far ahead that it needs no trial. */
-RWS_TAKES(strings, n)
+RWS_TAKES(strings, n) RWS_REQUIRES(n <= RWS_CHUNK_ROWS) RWS_RETURNS_AT_MOST(n)
 static size_t plan_chunk(rws_writer* w, const SEXP* strings, size_t n, SEXP labels)
 {
   w->chunk_certain = false;
@@ -1460,6 +1460,7 @@ static inline uint8_t* keep_reference(
  * earlier region are in the stream by now.
  */
 RWS_TAKES(before, RWS_CHUNK_ROWS) RWS_TAKES(indices, n)
+RWS_TAKES(references, RWS_CHUNK_ROWS) RWS_TAKES_BELOW(indices, RWS_CHUNK_ROWS)
 static void keep_references(
   rws_writer* w,
   const SEXP* before,
@@ -1511,7 +1512,7 @@ static void keep_references(
  * writing each of its strings once.
  */
 RWS_TAKES(strings, n) RWS_TAKES(before, RWS_CHUNK_ROWS)
-RWS_REQUIRES(n <= RWS_CHUNK_ROWS)
+RWS_REQUIRES(count <= n && n <= RWS_CHUNK_ROWS)
 static bool chunk_saves(
   rws_writer* w,
   const SEXP* strings,
@@ -1529,6 +1530,7 @@ static bool chunk_saves(
   bool matched = w->policy.try_prefix || before != NULL;
   uint8_t* room = rws_writer_scratch(w, held + (matched ? RWS_TEXT_HISTORY_SIZE : 0));
   uint32_t* indices = (uint32_t*) room;
+  RWS_EACH_BELOW(indices, RWS_CHUNK_ROWS);
   uint32_t* written = indices + end;
 
   const rws_table* table = &w->regions;
