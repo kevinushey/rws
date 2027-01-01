@@ -77,6 +77,12 @@ impl<'a> Body<'a> {
             .enumerate()
             .find(|(_, f)| f.0 == name)
             .with_context(|| format!("unknown field {structure}.{name}"))?;
+        if let Some(value) = self
+            .lengths
+            .get(&(self.same(base), structure.to_owned(), i))
+        {
+            return Ok(value.clone());
+        }
         let kind = self.member(structure, i)?;
         let address = self.emit(format!(
             "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
@@ -252,6 +258,8 @@ impl<'a> Body<'a> {
                 self.steady.insert(r.into(), copy);
             }
         }
+        self.structs_here();
+        self.entry_lengths()?;
         for var in self.each.keys() {
             ensure!(
                 !var.is_empty()

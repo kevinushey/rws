@@ -111,6 +111,13 @@ impl Body<'_> {
         if kind != "ptr" {
             if rx!(r"^i\d+$").is_match(kind) {
                 if let Some((base, structure, i)) = self.field_of(address) {
+                    if rest.starts_with("i64, ") {
+                        if let Some(before) =
+                            self.lengths.get(&(self.same(&base), structure.clone(), i))
+                        {
+                            *self.out.last_mut().unwrap() = format!("  {r} = add i64 {before}, 0");
+                        }
+                    }
                     if let Some(&(field, _)) = self.module.info.fields(&structure).get(i) {
                         if self
                             .field_notes(&structure, field)

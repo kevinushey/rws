@@ -108,3 +108,54 @@ void overwritten(matrix* m, size_t* values)
   overwrite(m, values);
   RWS_BOUND(rows == m->rows); //!
 }
+
+typedef struct sample {
+  size_t room;
+  size_t n RWS_AT_MOST(room);
+  size_t used;
+  double* column RWS_HAS(room);
+} sample;
+
+void visit(sample* s)
+{
+  s->used++;
+}
+
+/* A copy on just one path to the loop used to hide its capacity. */
+RWS_TAKES(other, s->n)
+void fill(sample* s, const double* other)
+{
+  size_t n = s->n;
+  if (s->used && n) {
+    memcpy(s->column, other, n * sizeof(double));
+    visit(s);
+  }
+  for (size_t i = 0; i < n; i++)
+    s->column[i] = 1;
+  s->column[s->room] = 2; //!
+}
+
+void optional(sample* s)
+{
+  if (!s) {
+    RWS_BOUND(s != NULL); //!
+    return;
+  }
+  if (s->room)
+    s->column[0] = 1;
+}
+
+void shorten(sample* s)
+{
+  s->n = 0;
+  s->room = 0;
+}
+
+void after_shorten(sample* s)
+{
+  size_t n = s->n;
+  if (n) {
+    shorten(s);
+    s->column[n - 1] = 1; //!
+  }
+}

@@ -259,6 +259,7 @@ class Body:
         self.unknowns = set()
         self.indirect = {}  # sizes of struct arguments supplied as pointers to copies
         self.here, self.used = None, {}  # the structs that the function can reach, and their fields that it uses
+        self.lengths = {}  # size_t fields no use of the parameter can change
         self.steady = {}  # a parameter whose struct stays as it is -> a copy of it
         self.incoming = {}  # entry value, or None if the field is proved untouched
         self.initializes = set()  # (parameter register, fixed field) this function may set
@@ -508,6 +509,8 @@ class Body:
         """A field of a struct as a number, for a note."""
         _, listed = self.s.types.of(struct)
         index = [n for n, _ in listed].index(name)
+        if value := self.lengths.get((self.same(base), struct, index)):
+            return value
         kind = members(self.s.bodies["%" + struct])[index]
         address = self.new(f"getelementptr {'%' + struct}, ptr {base}, i32 0, i32 {index}")
         value = self.new(f"load {kind}, ptr {address}")
@@ -609,6 +612,7 @@ class Body:
                 self.out.append(f"  {copy} = alloca {kind}")
                 self.copy(kind, register, copy)
                 self.steady[register] = copy
+        self.entry_lengths()
         for variable in self.each:
             if variable is None or not self.kept(variable) or len(self.stored[variable]) != 1:
                 raise SystemExit(f"{self.file}: {self.name}(): RWS_EACH_BELOW() is for a local variable that is set once")
@@ -805,6 +809,10 @@ class Body:
         self.reach(address, kind, "reads")
         self.out.append(line)
         if kind != "ptr":
+            if rest.startswith("i64, ") and (place := self.field_of(address)):
+                base, struct, i = place
+                if before := self.lengths.get((self.same(base), struct, i)):
+                    self.out[-1] = f"  {result} = add i64 {before}, 0"
             self.limits(result, kind, address)
             variable = self.variable(address)
             if variable in self.each:
@@ -1253,15 +1261,11 @@ class Body:
             for arg in given.get(base, ()):
                 if not preserved:
                     break
-                key = name, arg, struct
-                if key not in self.s.writes:
-                    writes = set()
-                    known = name in self.s.definitions and self.trace_writes(name, arg, struct, writes)
-                    self.s.writes[key] = writes if known else None
-                if self.s.writes[key] is None:
+                writes = self.writes(name, arg, struct)
+                if writes is None:
                     preserved.clear()
                     break
-                preserved.difference_update(listed[i][0] for i in self.s.writes[key])
+                preserved.difference_update(listed[i][0] for i in writes)
             for i, (field, _) in enumerate(listed):
                 if (base, field) in initialized or (base, struct, i) in borrowed:
                     continue
@@ -1338,6 +1342,37 @@ class Body:
                     return False
                 passed = True
         return passed
+
+    def writes(self, name, arg, struct):
+        key = name, arg, struct
+        if key not in self.s.writes:
+            writes = set()
+            known = name in self.s.definitions and self.trace_writes(name, arg, struct, writes)
+            self.s.writes[key] = writes if known else None
+        return self.s.writes[key]
+
+    def entry_lengths(self):
+        """A copy or an indirect store can hide an unchanged dimension at a join."""
+        here = dict(self.structs_here())
+        names = self.parameter_names()
+        for arg, param in enumerate(self.params):
+            if not param.startswith("ptr ") or "sret(" in param:
+                continue
+            reg = param.split()[-1]
+            struct = here.get(reg)
+            if not struct or not self.dimensions[struct] or self.s.types.constant(names[reg][1]):
+                continue
+            writes = self.writes(self.name, arg, struct)
+            if writes is None:
+                continue
+            kinds = members(self.s.bodies["%" + struct])
+            for i, (name, _) in enumerate(self.s.types.of(struct)[1]):
+                if i in writes or name not in self.dimensions[struct] or name not in self.used[struct] or kinds[i] != "i64":
+                    continue
+                field = self.new(f"getelementptr %{struct}, ptr {reg}, i32 0, i32 {i}")
+                null = self.new(f"icmp eq ptr {reg}, null")
+                at = self.new(f"select i1 {null}, ptr @rws.absent, ptr {field}")
+                self.lengths[reg, struct, i] = self.new(f"load i64, ptr {at}")
 
     def field_untouched(self, text, names):
         """Follow a struct pointer before Clang folds its field addresses into byte offsets.

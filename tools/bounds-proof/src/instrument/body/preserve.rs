@@ -41,6 +41,52 @@ fn read_only(v: &str, expr: &str) -> bool {
 }
 
 impl Body<'_> {
+    // An indirect store or copy can obscure the size on one path to a
+    // join. Keep a parameter's size_t fields in SSA when all uses in
+    // this function and its helpers leave those dimensions unchanged.
+    pub(super) fn entry_lengths(&mut self) -> Result<()> {
+        for arg in 0..self.params.len() {
+            let param = self.params[arg];
+            if !param.starts_with("ptr ") || param.contains("sret(") {
+                continue;
+            }
+            let reg = last(param);
+            let Some((_, ty)) = self.names.get(reg) else {
+                continue;
+            };
+            let structure = ty.structure.clone();
+            let Some(dimensions) = self.dimensions.get(&structure).cloned() else {
+                continue;
+            };
+            if ty.constant || self.steady.contains_key(reg) || !ty.composite {
+                continue;
+            }
+            let Some(writes) = self.writes(self.name, arg, &structure).cloned() else {
+                continue;
+            };
+            let fields = self.module.info.fields(&structure);
+            for (i, &(name, _)) in fields.iter().enumerate() {
+                if writes.contains(&i)
+                    || !dimensions.contains(name)
+                    || !self.used[&structure].contains(name)
+                    || self.member(&structure, i)? != "i64"
+                {
+                    continue;
+                }
+                // Optional parameters need not be dereferenced on every path.
+                let field = self.emit(format!(
+                    "getelementptr %{structure}, ptr {reg}, i32 0, i32 {i}"
+                ));
+                let null = self.emit(format!("icmp eq ptr {reg}, null"));
+                let at = self.emit(format!("select i1 {null}, ptr @rws.absent, ptr {field}"));
+                let value = self.emit(format!("load i64, ptr {at}"));
+                self.lengths
+                    .insert((reg.into(), structure.clone(), i), value);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn untouched(&self, text: &str) -> bool {
         self.trace_field(text).is_some()
     }

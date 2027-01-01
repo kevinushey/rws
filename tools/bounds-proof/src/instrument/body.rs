@@ -42,6 +42,7 @@ pub(super) struct Body<'a> {
     accessed: Set<String>,
     used: Map<String, Set<String>>,
     dimensions: Map<String, Set<String>>,
+    lengths: Map<(String, String, usize), String>,
     rooms: Vec<(String, String)>,
     block: String,
     ends: Map<String, String>,
@@ -131,6 +132,7 @@ impl<'a> Body<'a> {
             accessed: Set::default(),
             used: Map::default(),
             dimensions: Map::default(),
+            lengths: Map::default(),
             rooms: vec![],
             block: String::new(),
             ends: Map::default(),
@@ -147,7 +149,6 @@ impl<'a> Body<'a> {
             if first && line.starts_with(char::is_whitespace) {
                 first = false;
                 b.enter()?;
-                b.structs_here();
             }
             b.instruction(line).with_context(|| {
                 format!(
