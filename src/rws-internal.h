@@ -219,9 +219,9 @@ static inline size_t rws_table_find(const rws_table* table, SEXP key)
   }
 }
 
-void rws_table_free(rws_table* table);
-RWS_ENSURES(table->capacity > 0) void rws_table_reset(rws_table* table, int bits);
-RWS_ENSURES(table->capacity > 0) void rws_table_grow(rws_table* table);
+RWS_ENSURES(table->count == 0) void rws_table_free(rws_table* table);
+RWS_ENSURES(table->capacity > 0 && table->count == 0) void rws_table_reset(rws_table* table, int bits);
+RWS_ENSURES(table->capacity > 0) RWS_PRESERVES(table, count) void rws_table_grow(rws_table* table);
 bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
 
 /* The slots from which a table is let fill further: 12 MiB of them. */

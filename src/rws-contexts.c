@@ -1625,8 +1625,8 @@ typedef struct tally_level {
    otherwise by open addressing. An id below 'base' is left from an earlier
    trial. */
 typedef struct pairing {
-  uint32_t base;
-  uint32_t ids[TALLY_SLOTS];
+  uint32_t base RWS_AT_MOST(0xffffffffu - TALLY_ROWS);
+  uint32_t ids[TALLY_SLOTS] RWS_IDS_BELOW(base, TALLY_ROWS);
   uint64_t keys[TALLY_SLOTS];
 } pairing;
 
@@ -1638,7 +1638,7 @@ struct tally {
 
   /* the ids of each key of the sample, numbered from zero */
   uint32_t parts[RWS_CONTEXT_KEYS + 1][TALLY_ROWS];
-  uint32_t n_parts[RWS_CONTEXT_KEYS + 1]; /* zero until they are */
+  uint32_t n_parts[RWS_CONTEXT_KEYS + 1] RWS_ELEMENTS_BELOW(TALLY_ROWS + 2); /* zero until they are */
 
   pairing contexts;
   pairing pairs;
@@ -1674,6 +1674,7 @@ static ALWAYS_INLINE uint32_t pair_number(pairing* p, uint32_t a, uint32_t b, ui
       at = (at + 1) & (TALLY_SLOTS - 1);
     p->keys[at] = key;
   }
+  RWS_BOUND(*next < TALLY_ROWS);
   if (p->ids[at] < p->base)
     p->ids[at] = p->base + (*next)++;
   return p->ids[at] - p->base;
@@ -1688,7 +1689,7 @@ static uint32_t pair_width(uint64_t as, uint64_t bs)
 /* Number the ids of key 'place' of the sample, counting from one, or of
    the row before for zero. 'ids' are the key's. */
 RWS_TAKES(symbols, m) RWS_TAKES(ids, m) RWS_RETURNS(m)
-RWS_REQUIRES(m <= TALLY_ROWS && place <= RWS_CONTEXT_KEYS)
+RWS_REQUIRES(m <= TALLY_ROWS && place <= RWS_CONTEXT_KEYS && alphabet <= TALLY_ROWS)
 static const uint32_t* number_parts(struct tally* t, unsigned place, const uint32_t* ids, const uint32_t* symbols,
                                     size_t m, uint32_t alphabet)
 {
@@ -1716,7 +1717,7 @@ static const uint32_t* number_parts(struct tally* t, unsigned place, const uint3
    which is on trial if 'parts' is not NULL, and is then numbered here. */
 RWS_TAKES(at, levels) RWS_TAKES(symbols, m) RWS_TAKES(parts, m)
 RWS_REQUIRES(levels <= RWS_CONTEXT_LEVELS && (parts == 0 || levels > 0))
-RWS_REQUIRES(m <= TALLY_ROWS && alphabet <= TALLY_ROWS)
+RWS_REQUIRES(m <= TALLY_ROWS && alphabet <= TALLY_ROWS && n_parts <= TALLY_ROWS + 1)
 static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbols, size_t m, uint32_t alphabet,
                                          tally_level* const* at, unsigned levels, const uint32_t* parts,
                                          uint32_t n_parts, unsigned model, double limit)
@@ -1729,6 +1730,7 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
   memset(t->plain, 0, alphabet * sizeof(uint32_t));
 
   unsigned known = parts != NULL ? levels - 1 : levels;
+  RWS_BOUND(known <= levels);
   for (unsigned j = 0; j < known; j++) {
     memset(t->n[j], 0, at[j]->n_contexts * sizeof(uint32_t));
     memset(t->kinds[j], 0, at[j]->n_contexts * sizeof(uint32_t));
@@ -1737,6 +1739,7 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
 
   /* A context of the first level is a part. One of a later level is a
      context of the level before it and a part. */
+  RWS_BOUND(parts == NULL || known < levels);
   tally_level* tried = parts != NULL ? at[known] : NULL;
   const uint32_t* below = known > 0 ? at[known - 1]->contexts : NULL;
   uint32_t n_contexts = 0, n_pairs = 0;
@@ -1757,6 +1760,8 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
 
   for (size_t i = 0; i < m; i++) {
     uint32_t symbol = symbols[i];
+    RWS_BOUND(n_pairs <= i);
+    RWS_BOUND(below == NULL || n_contexts <= i);
     uint32_t contexts[RWS_CONTEXT_LEVELS];
     uint32_t pairs[RWS_CONTEXT_LEVELS];
     RWS_EACH_BELOW(contexts, TALLY_ROWS + 1);
@@ -1766,6 +1771,7 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
       pairs[j] = at[j]->pairs[i];
     }
     if (parts != NULL) {
+      RWS_BOUND(known < RWS_CONTEXT_LEVELS);
       uint32_t x = parts[i];
       if (below != NULL) {
         uint32_t seen = n_contexts;
@@ -1775,6 +1781,7 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
       }
       uint32_t seen = n_pairs;
       uint32_t y = pair_number(&t->pairs, x, symbol, symbol_width, &n_pairs);
+      RWS_BOUND(y < TALLY_ROWS);
       if (y == seen)
         t->counts[known][y] = 0;
       tried->contexts[i] = contexts[known] = x;
@@ -1830,7 +1837,7 @@ static ALWAYS_INLINE double tally_levels(struct tally* t, const uint32_t* symbol
    trial, as constants. */
 RWS_TAKES(at, levels) RWS_TAKES(symbols, m) RWS_TAKES(parts, m)
 RWS_REQUIRES(levels <= RWS_CONTEXT_LEVELS && (parts == 0 || levels > 0))
-RWS_REQUIRES(m <= TALLY_ROWS && alphabet <= TALLY_ROWS)
+RWS_REQUIRES(m <= TALLY_ROWS && alphabet <= TALLY_ROWS && n_parts <= TALLY_ROWS + 1)
 static RWS_NOINLINE double tally_bits(struct tally* t, const uint32_t* symbols, size_t m, uint32_t alphabet,
                                       tally_level* const* at, unsigned levels, const uint32_t* parts,
                                       uint32_t n_parts, unsigned model, double limit)

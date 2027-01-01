@@ -2637,11 +2637,11 @@ typedef struct digits_column {
   rws_digits shape;
   bool repeat;
   bool real;         /* the numbers are doubles, not integers */
-  void* numbers;     /* of an R vector */
+  void* numbers RWS_HAS(n * (4 + 4 * real)); /* of an R vector */
   unsigned longest;  /* number of digits */
   uint32_t* ids RWS_HAS(n); /* both NULL unless strings repeat */
   uint32_t* first RWS_HAS(n);
-  uint32_t distinct;
+  uint32_t distinct RWS_AT_MOST(n);
 } digits_column;
 
 /* Whether a sample has enough different strings that are not in the
@@ -2686,6 +2686,7 @@ static SEXP allocate_numbers(const digits_column* c)
   return Rf_allocVector(c->real ? REALSXP : INTSXP, c->n);
 }
 
+RWS_REQUIRES(i < c->n)
 static void put_number(const digits_column* c, R_xlen_t i, uint64_t value, bool missing)
 {
   if (!c->real) {
@@ -2777,7 +2778,7 @@ static uint32_t trial_reference(const text_trial* trial, SEXP string)
 /* About what 'n' strings take written out, from four blocks of them spread
    evenly, or from all of them if they fill no more: '*exact'. They are
    the column's, or those that 'rows' has if it is not NULL. */
-RWS_TAKES(rows, n)
+RWS_TAKES(rows, n) RWS_REQUIRES(n <= c->n)
 static size_t text_cost(rws_writer* w, const digits_column* c, const uint32_t* rows, size_t n, bool* exact)
 {
   text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };

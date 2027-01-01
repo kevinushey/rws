@@ -177,6 +177,15 @@ and use the same shift value. A left shift by a constant `k` gives
 at most the unsigned index times `2^k`. Bits lost to wraparound can
 only reduce the result.
 
+A lookup can assign a new number on just one path through several
+nested branches. The prover follows each incoming value back to the
+same loop counter. If all paths keep its value or add one, the result
+is at most the old counter plus one, even for wrapping arithmetic.
+The induction step can then compare the number of assigned IDs with
+the number of rows visited. If the loop proof runs out of work without
+keeping any invariants, it retries once with a small allowance per
+candidate. It checks the entry and every back edge again.
+
 The matrix dictionary starts with two slots and doubles the capacity
 until it reaches twice the row count. The checker proves the initial
 capacity fits. Each doubling starts below the target, so the table
@@ -228,6 +237,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |
 | `RWS_EACH_BELOW(p, n)` | each element accessed through a local array or a pointer set once is less than `n` |
 | `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n` |
+| `RWS_IDS_BELOW(base, n)` | each ID in an inline array of `uint32_t` is below `base + n`, with a positive constant span |
 | `RWS_TAKES_BELOW(p, n)` | each element the helper reads or writes through `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
 | `RWS_BOUND(claim)` | this is so; in a loop, each time that the code comes here |
@@ -254,6 +264,13 @@ checker follows subscripts through nested arrays and local pointers set
 once. If two paths give different bounds, it uses neither on a read
 and reports a write. It also reports unsupported uses such as changing
 the width of the elements or passing the array to an unknown writer.
+
+The context tally keeps IDs from previous trials. An ID below the
+current base belongs to an earlier trial. For `RWS_IDS_BELOW(base, n)`,
+the checker loads the current base at each access, including accesses
+through a saved pointer. Raising the base preserves the upper bound.
+Lowering it requires an immediately preceding zero fill of the whole
+array. The checker compares both the destination and the byte count.
 
 A Boolean or a pointer can select when a requirement applies. For
 example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
@@ -323,7 +340,8 @@ this build, and what comes after a line that is reported.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
 - R's vectors are as long as `XLENGTH()` says each time. For ordinary
-  vector types `Rf_allocVector()` returns the requested length, and
+  vector types `Rf_allocVector()` returns the requested length. This includes
+  a choice between two ordinary types, such as integers and doubles.
   `PROTECT()` returns the same object. The checker recognizes R API calls
   through the runtime table by member index or by the byte offsets in
   clang's debug information.
@@ -350,14 +368,14 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-16,612 of the library's 18,722 checks. Either integer prover settles
-another 1,022, leaving 1,088 open. With Homebrew clang 23.1.8 the
-corresponding counts are 16,666, 955 and 1,101. Both leave 113 open
+16,638 of the library's 18,752 checks. Either integer prover settles
+another 1,055, leaving 1,059 open. With Homebrew clang 23.1.8 the
+corresponding counts are 16,697, 986 and 1,069. Both leave 106 open
 checks on memory of unknown size.
 
-With `--audit` another 341 checks open on Apple clang and 323 on
-Homebrew clang. That leaves 1,429 and 1,424 open, respectively, or
-92.37% and 92.39% proved. The last two columns include both ordinary
+With `--audit` another 336 checks open on Apple clang and 317 on
+Homebrew clang. That leaves 1,395 and 1,386 open, respectively, or
+92.56% and 92.61% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
@@ -366,9 +384,9 @@ open checks and conditional checks.
 | `rws-columns.c` | 394 | 34 | 33 | 38 | 37 |
 | `rws-compat.c` | 294 | 14 | 14 | 21 | 20 |
 | `rws-compress.c` | 1,861 | 55 | 54 | 62 | 60 |
-| `rws-contexts.c` | 1,707 | 126 | 130 | 165 | 164 |
+| `rws-contexts.c` | 1,722 | 122 | 123 | 157 | 153 |
 | `rws-decompress.c` | 429 | 0 | 1 | 0 | 1 |
-| `rws-derived.c` | 803 | 61 | 59 | 77 | 74 |
+| `rws-derived.c` | 803 | 60 | 58 | 76 | 73 |
 | `rws-digits.c` | 46 | 16 | 16 | 20 | 20 |
 | `rws-errors.c` | 54 | 2 | 2 | 4 | 4 |
 | `rws-exp.c` | 25 | 4 | 4 | 4 | 4 |
@@ -381,31 +399,35 @@ open checks and conditional checks.
 | `rws-masks.c` | 126 | 12 | 12 | 12 | 12 |
 | `rws-matrix.c` | 379 | 43 | 42 | 44 | 44 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
-| `rws-predict.c` | 533 | 35 | 34 | 41 | 39 |
+| `rws-predict.c` | 533 | 34 | 33 | 41 | 38 |
 | `rws-predictions.c` | 495 | 28 | 28 | 45 | 43 |
 | `rws-product.c` | 241 | 14 | 14 | 16 | 16 |
-| `rws-qr.c` | 2,219 | 176 | 172 | 265 | 257 |
+| `rws-qr.c` | 2,219 | 165 | 161 | 254 | 246 |
 | `rws-read.c` | 1,540 | 65 | 70 | 98 | 103 |
 | `rws-rows.c` | 522 | 44 | 45 | 55 | 56 |
-| `rws-table.c` | 40 | 0 | 0 | 0 | 0 |
+| `rws-table.c` | 43 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 82 | 7 | 7 | 7 | 7 |
 | `rws-timestamps.c` | 55 | 11 | 11 | 13 | 13 |
 | `rws-wrappers.c` | 187 | 2 | 2 | 4 | 4 |
-| `rws-write.c` | 3,514 | 221 | 222 | 285 | 285 |
+| `rws-write.c` | 3,526 | 209 | 210 | 271 | 271 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
 fits in `size_t`. The context table starts with ten hash bits for
 1,024 slots and takes one more bit on each doubling. The checker
 verifies the initial probe and the wrap to the start of the table.
+It also checks that resetting a pointer table clears its count and
+that resizing preserves the count.
 Some callers of `probe()` and `rws_table_find()` still have to show
 that the table has slots.
 
 The context model tracks the space for its symbols, entries, trees
 and coded bytes. The column planner also gives the lengths of the
 samples used to score a model. The tally records the bounds on its
-chosen levels, context numbers and pair numbers. Some assignments of
-new numbers still need proofs. Six open checks in `rws-contexts.c`
+chosen levels, context numbers and pair numbers. A new pair takes
+the next number and an existing pair reuses its number relative to
+the current base. The direct slot calculation and some assignments
+of context numbers still need proofs. Six open checks in `rws-contexts.c`
 still lack a size.
 
 The QR plan and workspace give the size of each slice in rows,
@@ -419,7 +441,10 @@ The matrix planner gives the sizes of the row order, index and scratch
 arrays. The prediction and column codecs give the space each takes in
 the shared work buffers. The reader tracks the capacities of its object
 and reachability stacks. The writer tracks the lengths of digit columns,
-repeated vectors and fit lists.
+repeated vectors and fit lists. The digit writer bounds the number of
+distinct strings by the row count and sizes the number buffer at four
+or eight bytes per row. The initial allocation and the increment of
+the distinct count still need proofs.
 
 The writer counts bytes sent to a file separately from bytes in memory.
 When filling borrowed spans from the end, it checks their offsets and

@@ -4,7 +4,7 @@
 
 #define RWS_TABLE_INITIAL_BITS 10
 
-RWS_ENSURES(table->capacity > 0)
+RWS_ENSURES(table->capacity > 0) RWS_PRESERVES(table, count)
 static void resize_table(rws_table* table, unsigned shift)
 {
   size_t capacity = rws_slot_capacity(shift, sizeof(SEXP) + sizeof(uint32_t));
