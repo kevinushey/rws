@@ -617,6 +617,12 @@ class Proof:
         """The same facts, without the ways that the others leave no room for."""
         certain = [ways[0] for ways in facts if len(ways) == 1]
         open_ = [ways for ways in facts if len(ways) > 1]
+        for ways in open_:
+            # what a number is at least, or at most, in each of the ways
+            for sign in (1, -1):
+                bounds = [{m[0]: -p.get((), 0) for p in way for m, c in p.items() if len(m) == 1 and c == sign and set(p) <= {m, ()}} for way in ways]
+                for a in sorted(set.intersection(*map(set, bounds))):
+                    certain.append([plus({(a,): sign}, number(-min(b[a] for b in bounds)))])
         for _ in range(3):
             left = []
             for ways in open_:
@@ -919,6 +925,21 @@ class Proof:
                     left.add(n)
         return left
 
+    def differences(self, asked, facts):
+        """What differences are that may wrap for all that is known where they are made, but do not here."""
+        certain = [p for ways in facts if len(ways) == 1 for p in ways[0]]
+        result = []
+        for a in sorted({a for way in [*asked, certain] for p in way for a in atoms(p)}):
+            found = re.match(r"sub (?:nsw )?i64 (\S+), (\S+)$", self.code.defs.get(a, ""))
+            if not found:
+                continue
+            p, q = (self.value(o, 64) for o in found.groups())
+            exact = plus(p, q, -1)
+            near = [f for f in certain if atoms(f) & (atoms(p) | atoms(q))]
+            if contradicts([*near, plus(number(-1), exact, -1)]):
+                result.append([[plus({(a,): 1}, exact, -1), plus(exact, {(a,): 1}, -1)]])
+        return result
+
     def never(self, name):
         """Whether nothing ever comes to a block."""
         if name == self.code.first:
@@ -929,7 +950,8 @@ class Proof:
             self.busy.clear()
             self.left_to_do = WORK
             ways = self.edge(before, name)
-            if not self.impossible([ways], self.facts(before), before, 0):
+            facts = self.facts(before)
+            if not self.impossible([ways], facts + self.differences(ways, facts), before, 0):
                 return False
         return True
 

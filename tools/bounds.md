@@ -92,7 +92,7 @@ itself. Of the 2,370 that are left, 603 are of memory that nothing says the
 size of. Most of the others need notes as well.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
-has any. Of its 331 tests 50 are left, and a few functions that it calls have
+has any. Of its 331 tests 41 are left, and a few functions that it calls have
 none yet. None of what is left was found to be a mistake, and none of it was
 shown not to be one. The notes that it needs next are on what
 `rws_read_block_header()` leaves in a block, and on the streams of
