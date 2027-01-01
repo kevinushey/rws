@@ -1,0 +1,23 @@
+
+RWS_TAKES(p, n) RWS_REQUIRES(width == 4 || width == 8) void j1(uint8_t* p, size_t n, unsigned width) { for (size_t i = 0; i < n / width; i++) if (width == 8) memset(p + i * 8, 0, 8); else memset(p + i * 4, 0, 4); }
+RWS_TAKES(p, n) RWS_REQUIRES(width == 4 || width == 8) void j2(uint8_t* p, size_t n, unsigned width) { for (size_t i = 0; i < n / width; i++) if (width == 4) memset(p + i * 8, 0, 8); else memset(p + i * 4, 0, 4); } //!
+void j3(uint8_t* p, unsigned width) { if (width == 4 || width == 8) j1(NULL, 0, width); }
+void j4(uint8_t* p, unsigned width) { if (width == 4 || width == 6) j1(NULL, 0, width); } //!
+RWS_TAKES(p, n) RWS_TAKES(q, m) void j5(uint8_t* p, size_t n, const uint8_t* q, size_t m) { size_t at = 0; for (size_t i = 0; i < m; i++) { bool k = q[i] & 1; size_t size = k ? 38 : 34; if (n - at < size) return; if (k) memset(p + at, 0, 38); else memset(p + at, 1, 34); at += size; } }
+RWS_TAKES(p, n) RWS_TAKES(q, m) void j6(uint8_t* p, size_t n, const uint8_t* q, size_t m) { size_t at = 0; for (size_t i = 0; i < m; i++) { bool k = q[i] & 1; size_t size = k ? 38 : 34; if (n - at < size) return; if (!k) memset(p + at, 0, 38); else memset(p + at, 1, 34); at += size; } } //!
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) RWS_REQUIRES(width == 4 || width == 8) void j7(uint8_t* p, size_t n, size_t size, unsigned width) { size_t runs = size / 4; if (size % 4 || runs > n / width / 3) return; memset(p + 2 * size, 0, runs * width); }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) RWS_REQUIRES(width == 4 || width == 8) void j8(uint8_t* p, size_t n, size_t size, unsigned width) { size_t runs = size / 4; if (size % 4 || runs > n / width / 2) return; memset(p + 2 * size, 0, runs * width); } //!
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j9(uint8_t* p, size_t n, size_t size) { size_t rows = size / 4; if (size != n || size % 4) return; memset(p, 0, rows * 4); if (rows) memset(p + size - 4, 0, 4); }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j10(uint8_t* p, size_t n, size_t size) { size_t rows = size / 4; if (size != n || size % 2) return; memset(p, 0, rows * 4 + size % 4); if (rows) memset(p + rows * 4, 0, 1); } //!
+RWS_TAKES(p, n) RWS_TAKES(q, n) RWS_REQUIRES(stride > 0) void j11(const uint8_t* p, size_t n, unsigned stride, uint8_t* q) { size_t rows = n / stride, rest = n % stride; for (size_t j = 0; j < stride; j++) { const uint8_t* plane = p + j * rows + (j < rest ? j : rest); for (size_t i = 0; i < rows; i++) q[i * stride + j] = plane[i]; } }
+RWS_TAKES(p, n) RWS_TAKES(q, n) RWS_REQUIRES(stride > 0) void j12(const uint8_t* p, size_t n, unsigned stride, uint8_t* q) { size_t rows = n / stride, rest = n % stride; for (size_t j = 0; j < stride; j++) { const uint8_t* plane = p + j * rows + (j < rest ? j : rest) + 1; for (size_t i = 0; i < rows; i++) q[i * stride + j] = plane[i]; } } //!
+static bool fits(size_t size, unsigned kind, size_t room) { return kind <= 2 && (kind == 0 || size > 1) && size + 8 <= room; }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j13(uint8_t* p, size_t n, size_t size, unsigned kind) { uint8_t a[3]; if (size > n || !fits(size, kind, n)) return; memset(p + size, 0, 8); a[kind] = 1; sink(a); }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j14(uint8_t* p, size_t n, size_t size, unsigned kind) { uint8_t a[2]; if (size > n || !fits(size, kind, n)) return; memset(p + size, 0, 8); a[kind] = 1; sink(a); } //!
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j15(uint8_t* p, size_t n, size_t size, unsigned kind) { if (size > n || !fits(size, kind, n)) return; memset(p + size, 0, 9); } //!
+RWS_TAKES(p, n) RWS_TAKES(q, 6) void j16(uint8_t* p, size_t n, const uint8_t* q) { size_t total = 0; for (unsigned i = 0; i < 6; i++) { size_t size = q[i]; if (!size) continue; uint8_t* to = NULL; if (i) { if (size > n - total) return; to = p + total; total += size; } sink(to); if (to) memset(to, 0, size); } }
+RWS_TAKES(p, n) RWS_TAKES(q, 6) void j17(uint8_t* p, size_t n, const uint8_t* q) { size_t total = 0; for (unsigned i = 0; i < 6; i++) { size_t size = q[i]; if (!size) continue; uint8_t* to = NULL; if (i) { if (size > n - total) return; to = p + total; } total += size; sink(to); if (to) memset(to, 0, size); } } //!
+RWS_TAKES(p, n) void j18(uint8_t* p, size_t n, size_t k) { if (k < n) memset(p + 1, 0, n - k - 1); }
+RWS_TAKES(p, n) void j19(uint8_t* p, size_t n, size_t k) { if (k <= n) memset(p + 1, 0, n - k - 1); } //!
+RWS_TAKES(p, n) void j20(uint8_t* p, size_t n, unsigned width) { if (width == 8) for (size_t i = 0; i < n / width; i++) memset(p + i * 8, 0, 8); }
+RWS_TAKES(p, n) void j21(uint8_t* p, size_t n, unsigned width) { if (width == 8) for (size_t i = 0; i < n / 8; i++) { memset(p + i * width, 0, 8); width++; } } //!

@@ -1207,7 +1207,7 @@ def build_prover():
     """Build once before starting the pool. Cargo knows where the executable is."""
     manifest = Path(__file__).resolve().parent / "bounds-proof" / "Cargo.toml"
     command = [
-        "cargo", "build", "--release", "--locked", "--quiet",
+        "cargo", "build", "--release", "--locked", "--quiet", "--bin", "bounds-proof",
         "--message-format=json-render-diagnostics", "--manifest-path", str(manifest),
     ]
     messages = subprocess.check_output(command, text=True).splitlines()
@@ -1308,7 +1308,7 @@ def main():
         for source, (checks, left, sizeless, _), mine in zip(sources, tested, open_):
             if options.reach:
                 # a test that cannot fail even so is one that nothing comes to
-                for i in set(range(len(checks))) - mine:
+                for i in sorted(set(range(len(checks))) - mine):
                     print("{}:{}: {}() has what is taken to be never come to: {}".format(*checks[i]))
                 continue
             total["tests"] += len(checks)

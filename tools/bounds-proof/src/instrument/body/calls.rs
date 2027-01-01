@@ -1,0 +1,368 @@
+//! Propagate pointer sizes across calls. Internal functions use private
+//! globals to pass offsets and sizes in both directions.
+use super::*;
+use notes::{initializers, takes, Lookup};
+
+fn elements(name: &str) -> Option<u64> {
+    Some(match name {
+        "INTEGER" | "INTEGER_RO" | "LOGICAL" | "LOGICAL_RO" => 4,
+        "REAL" | "REAL_RO" | "STRING_PTR_RO" | "STRING_PTR" | "VECTOR_PTR_RO" => 8,
+        "COMPLEX" | "COMPLEX_RO" => 16,
+        "RAW" | "RAW_RO" => 1,
+        _ => return None,
+    })
+}
+
+fn position(sig: &Signature, name: &str, count: usize) -> Result<(usize, usize)> {
+    let i = sig
+        .params
+        .iter()
+        .position(|p| p.0 == name)
+        .with_context(|| format!("unknown parameter {name}"))?;
+    Ok((
+        i,
+        (count + i)
+            .checked_sub(sig.params.len())
+            .context("missing argument")?,
+    ))
+}
+
+impl Body<'_> {
+    fn hand(&mut self, name: &str, index: &str, part: &str) -> String {
+        let key = format!("rws.hand.{name}.{index}.{part}");
+        self.output.passed.insert(key.clone());
+        key
+    }
+
+    pub(super) fn pass(&mut self, name: &str, index: &str, ptr: &str) {
+        for (part, n) in ["o", "n"].into_iter().zip(self.bounds(ptr)) {
+            let slot = self.hand(name, index, part);
+            self.out.push(format!("  store i64 {n}, ptr @{slot}"));
+        }
+    }
+
+    pub(super) fn receive(&mut self, name: &str, index: &str) -> Bounds {
+        ["o", "n"].map(|part| {
+            let slot = self.hand(name, index, part);
+            self.emit(format!("load i64, ptr @{slot}"))
+        })
+    }
+
+    fn length(&mut self, arg: &str) -> String {
+        let n = self.emit(format!("call i64 @rws.xlength({arg})"));
+        self.at_most(&n, 1 << 52);
+        n
+    }
+
+    pub(super) fn call(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
+        let Some(found) = rx!(r#"(@(?:"[^"]*"|[-\w.$?]+)|%[-\w.]+)\("#).captures(rest) else {
+            self.out.push(line.into());
+            return Ok(());
+        };
+        let target = found.get(1).unwrap();
+        let prefix = &rest[..target.start()];
+        if prefix.contains(" asm ") {
+            self.out.push(line.into());
+            return Ok(());
+        }
+        let end = crate::ir::closing(rest, target.end()).context("unbalanced call")?;
+        let text = &rest[target.end() + 1..end];
+        let args: Vec<_> = crate::ir::split_arguments(text).collect();
+        let name = if target.as_str().starts_with('@') {
+            bare(target.as_str()).to_owned()
+        } else {
+            self.runtime
+                .get(target.as_str())
+                .cloned()
+                .unwrap_or_default()
+        };
+        let name = name.as_str();
+        let attrs = rx!(
+            r"^ptr (?:(?:noundef|nonnull|align \d+|noalias|readonly|writable|dead_on_unwind|captures\(\w+\)|sret\(.+?\)|byval\(.+?\)) )*"
+        );
+        let pointers: Vec<_> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.starts_with("ptr"))
+            .map(|(i, a)| (i, &a[attrs.find(a).map_or(0, |m| m.end())..]))
+            .collect();
+        if name.starts_with("llvm.ptr.annotation") {
+            let ptr = pointers[0].1;
+            self.out
+                .push(format!("  {r} = getelementptr i8, ptr {ptr}, i64 0"));
+            let at = self.bounds(ptr);
+            self.size.insert(r.into(), at);
+            return Ok(());
+        }
+        if name.starts_with("llvm.var.annotation") || name.starts_with("llvm.lifetime.") {
+            return Ok(());
+        }
+        if name.starts_with("llvm.") {
+            if ["llvm.memcpy", "llvm.memmove", "llvm.memset"]
+                .iter()
+                .any(|s| name.starts_with(s))
+            {
+                let size = last(args[2]);
+                for (i, p) in pointers {
+                    if size != "0" && !self.one(p, size) {
+                        let at = self.bounds(p);
+                        self.test(at, size, if i == 0 { "writes" } else { "reads" }, None);
+                    }
+                    if i == 0 && self.arrays.contains(p) {
+                        for part in ["o", "n"] {
+                            self.out.push(line.replacen(
+                                &format!("{p},"),
+                                &format!("{},", beside(p, part)),
+                                1,
+                            ));
+                        }
+                    }
+                }
+            }
+            self.out.push(line.into());
+            return Ok(());
+        }
+        match name {
+            "rws_room" => {
+                let [offset, extent] = self.bounds(pointers[0].1);
+                self.out.push(format!("  {r} = sub i64 {extent}, {offset}"));
+                let inside = self.emit(format!("icmp ule i64 {offset}, {extent}"));
+                self.rooms.push((self.block.clone(), inside));
+                return Ok(());
+            }
+            "rws_bound" | "rws_trusted_bound" => {
+                let mut so = last(args[0]).to_owned();
+                for (block, inside) in std::mem::take(&mut self.rooms) {
+                    ensure!(
+                        block == self.block,
+                        "RWS_ROOM() with && or ||, which takes a note of its own"
+                    );
+                    so = self.emit(format!("and i1 {so}, {inside}"));
+                }
+                if name == "rws_trusted_bound" {
+                    self.assume(so);
+                } else {
+                    self.claim(&so, "says what may not be so, and so reaches");
+                }
+                return Ok(());
+            }
+            "rws_each_below" => {
+                let kept = beside(
+                    self.variable(pointers[0].1)
+                        .context("missing local variable")?,
+                    "each",
+                );
+                let most = last(args[1]);
+                let before = self.emit(format!("load i64, ptr {kept}"));
+                let ok = self.emit(format!("icmp uge i64 {most}, {before}"));
+                self.claim(&ok, "says less of each element than it did, and so reaches");
+                self.out.push(format!("  store i64 {most}, ptr {kept}"));
+                return Ok(());
+            }
+            _ => (),
+        }
+        if self.module.internal.contains(name) {
+            for &(i, ptr) in &pointers {
+                self.pass(name, &i.to_string(), ptr);
+            }
+        }
+        let notes = self.notes(name);
+        let mut initialized = Set::default();
+        let sig = self.signature(name);
+        if !notes.is_empty() {
+            let sig = sig.with_context(|| {
+                format!("the parameters of {name}() are not known, which has a note")
+            })?;
+            let lookup = Lookup::Call(sig, &args);
+            for (param, field) in initializers(notes) {
+                let (_, i) = position(sig, param, args.len())?;
+                let ptr = pointers
+                    .iter()
+                    .find(|p| p.0 == i)
+                    .context("initializer requires a pointer")?
+                    .1;
+                let base = self.same(ptr);
+                let key = (base.clone(), field.into());
+                if self.return_storage != Some(base.as_str())
+                    && self.params.iter().any(|p| last(p) == base)
+                    && !self.initializes.contains(&key)
+                {
+                    self.claim(
+                        "false",
+                        &format!("lets {name}() change {field}, which is fixed, and so reaches"),
+                    );
+                }
+                initialized.insert(key);
+            }
+            for note in notes {
+                if let Some(text) = note.strip_prefix("requires:") {
+                    let ok = self.expression(text, lookup, false)?;
+                    self.claim(
+                        &ok,
+                        &format!("calls {name}() where what it requires is not so, and so reaches"),
+                    );
+                }
+            }
+            for (param, text) in takes(notes) {
+                let (pos, i) = position(sig, param, args.len())?;
+                let n = self.expression(text, lookup, false)?;
+                let size = self.times(n, sig.params[pos].1.bytes.unwrap_or(1), false);
+                let ptr = args[i]
+                    .find("getelementptr")
+                    .map_or_else(|| last(args[i]), |at| &args[i][at..]);
+                if size != "0" && ptr != "null" && !self.one(ptr, &size) {
+                    let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+                    let at = self.bounds(ptr);
+                    self.test(
+                        at,
+                        &size,
+                        &format!("gives {name}() less than it takes of '{param}', or"),
+                        Some(&null),
+                    );
+                }
+            }
+        }
+        if matches!(name, "XLENGTH" | "LENGTH" | "Rf_xlength" | "Rf_length") && !r.is_empty() {
+            let n = self.length(args[0]);
+            let ty = rx!(r"\b(i32|i64)\b")
+                .find_iter(prefix)
+                .last()
+                .context("unknown length type")?
+                .as_str();
+            self.out.push(if ty == "i64" {
+                format!("  {r} = add i64 {n}, 0")
+            } else {
+                format!("  {r} = trunc i64 {n} to i32")
+            });
+            return Ok(());
+        }
+        let mut read = Set::default();
+        if let Some(sig) = sig {
+            for (i, (param, ty)) in sig.params.iter().enumerate() {
+                if ty.constant || notes.contains(&format!("steady:{param}")) {
+                    if let Some(j) = (args.len() + i).checked_sub(sig.params.len()) {
+                        read.insert(j);
+                    }
+                }
+            }
+        }
+        let writable: Vec<_> = pointers
+            .into_iter()
+            .filter(|p| !read.contains(&p.0))
+            .collect();
+        let saved = self.unchanged(name, &args, &writable, &initialized)?;
+        if read.is_empty() {
+            self.out.push(line.into());
+        } else {
+            let marked = args
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    if let Some(ptr) = a.strip_prefix("ptr ").filter(|_| read.contains(&i)) {
+                        format!("ptr readonly nocapture {ptr}")
+                    } else {
+                        a.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.out.push(line.replacen(text, &marked, 1));
+        }
+        self.out.extend(saved);
+        if let Some(sig) = sig {
+            let lookup = Lookup::Call(sig, &args);
+            for note in notes {
+                let Some((kind, text)) = note.split_once(':') else {
+                    continue;
+                };
+                match kind {
+                    "ensures" | "iftrue" => {
+                        let mut ok = self.expression(text, lookup, true)?;
+                        if kind == "iftrue" {
+                            ok = self.emit(format!("select i1 {r}, i1 {ok}, i1 true"));
+                        }
+                        self.assume(ok);
+                    }
+                    "returns" => {
+                        let n = self.expression(text, lookup, true)?;
+                        self.at_most(&n, MOST);
+                        let at = range(self.times(n, self.back(name), true));
+                        self.size.insert(r.into(), at);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        if r.is_empty() || self.size.contains_key(r) || !rx!(r"\bptr\b").is_match(prefix) {
+            return Ok(());
+        }
+        let at = if let Some(bytes) = elements(name) {
+            let n = self.length(args[0]);
+            range(self.times(n, bytes, false))
+        } else if matches!(name, "malloc" | "realloc" | "calloc") {
+            let n = if name == "calloc" {
+                self.emit(format!("mul i64 {}, {}", last(args[0]), last(args[1])))
+            } else {
+                last(args[usize::from(name == "realloc")]).to_owned()
+            };
+            self.at_most(&n, MOST);
+            range(n)
+        } else if self.module.internal.contains(name) {
+            self.receive(name, "back")
+        } else {
+            range(self.unknown())
+        };
+        self.size.insert(r.into(), at);
+        Ok(())
+    }
+
+    // Save fields of structs the callee cannot write, and fixed fields
+    // of structs it can write, except the ones it initializes. Restore
+    // the values explicitly after the call, including uninitialized ones.
+    fn unchanged(
+        &mut self,
+        name: &str,
+        args: &[&str],
+        pointers: &[(usize, &str)],
+        initialized: &Set<FieldKey>,
+    ) -> Result<Vec<String>> {
+        if name.is_empty()
+            || name == "free"
+            || name.starts_with("rws.")
+            || self.line == 0 && pointers.is_empty()
+        {
+            return Ok(vec![]);
+        }
+        let given: Set<_> = pointers.iter().map(|p| self.same(p.1)).collect();
+        let returned: Set<_> = pointers
+            .iter()
+            .filter(|p| args[p.0].contains("sret("))
+            .map(|p| self.same(p.1))
+            .collect();
+        let mut saved = vec![];
+        for (base, structure) in self.here.clone() {
+            if returned.contains(&base) {
+                continue;
+            }
+            for (i, &(field, _)) in self.module.info.fields(&structure).iter().enumerate() {
+                if initialized.contains(&(base.clone(), field.to_owned())) {
+                    continue;
+                }
+                let used = self.used.get(&structure).is_some_and(|s| s.contains(field));
+                if self.field_notes(&structure, field).contains("fixed")
+                    || !given.contains(&base) && used
+                {
+                    let kind = self.member(&structure, i)?;
+                    if kind == "ptr" || rx!(r"^i\d+$").is_match(kind) {
+                        let address = self.emit(format!(
+                            "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
+                        ));
+                        let before = self.emit(format!("load {kind}, ptr {address}"));
+                        saved.push(format!("  store {kind} {before}, ptr {address}"));
+                    }
+                }
+            }
+        }
+        Ok(saved)
+    }
+}

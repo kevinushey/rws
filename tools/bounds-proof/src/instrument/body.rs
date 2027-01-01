@@ -1,0 +1,369 @@
+//! Instrument one function. Each pointer has an offset and an object size,
+//! both in bytes. For local pointer slots we track the pair in shadow slots.
+mod calls;
+mod fields;
+mod notes;
+mod pointers;
+use super::*;
+
+type Definitions<'a> = IndexMap<&'a str, (&'a str, String)>;
+type FieldKey = (String, String);
+type Start = (String, String, String);
+
+pub(super) struct Body<'a> {
+    module: &'a Module<'a>,
+    lib: &'a Library,
+    output: &'a mut Output,
+    reach: bool,
+    file: String,
+    name: &'a str,
+    lines: &'a [&'a str],
+    params: Vec<&'a str>,
+    names: IndexMap<&'a str, (&'a str, Type)>,
+    return_storage: Option<&'a str>,
+    defs: Definitions<'a>,
+    stored: Map<String, Vec<String>>,
+    escapes: Set<String>,
+    arrays: Set<String>,
+    moving: Map<String, bool>,
+    size: Map<String, Bounds>,
+    runtime: Map<String, String>,
+    unknowns: Set<String>,
+    single: Map<String, u64>,
+    each: IndexMap<String, String>,
+    steady: Map<String, String>,
+    initializes: Set<FieldKey>,
+    started: Map<Start, (Bounds, String)>,
+    here: Vec<FieldKey>,
+    used: Map<String, Set<String>>,
+    rooms: Vec<(String, String)>,
+    block: String,
+    ends: Map<String, String>,
+    index: usize,
+    line: usize,
+    count: usize,
+    out: Vec<String>,
+}
+
+fn beside(register: &str, part: &str) -> String {
+    format!("%rws.{part}.{}", bare(register))
+}
+fn last(text: &str) -> &str {
+    text.rsplit(' ').next().unwrap()
+}
+fn parts(line: &str) -> Option<(&str, &str, &str)> {
+    let m = rx!(r"^\s+(?:(%[-\w.]+) = )?(\w+) ?(.*)").captures(line)?;
+    Some((
+        m.get(1).map_or("", |v| v.as_str()),
+        m.get(2)?.as_str(),
+        m.get(3)?.as_str(),
+    ))
+}
+fn label(line: &str) -> Option<&str> {
+    rx!(r#"^([-\w.$"]+):"#)
+        .captures(line)?
+        .get(1)
+        .map(|m| m.as_str())
+}
+fn range(n: impl Into<String>) -> Bounds {
+    ["0".into(), n.into()]
+}
+
+impl<'a> Body<'a> {
+    pub(super) fn write(
+        module: &'a Module<'a>,
+        lib: &'a Library,
+        output: &'a mut Output,
+        reach: bool,
+        head: &'a str,
+        lines: &'a [&'a str],
+    ) -> Result<()> {
+        let (name, begin, end) = function(head)?;
+        let params: Vec<_> = crate::ir::split_arguments(&head[begin..end])
+            .filter(|p| *p != "...")
+            .collect();
+        let scope = metadata::debug_id(&head[end..]);
+        let info = &module.info;
+        let path = info.get(info.get(scope, "file"), "filename");
+        let file = if path.is_empty() {
+            module.file.to_owned()
+        } else {
+            path.replace("\\5C", "/")
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let return_storage = params.iter().find(|p| p.contains("sret(")).map(|p| last(p));
+        let mut b = Self {
+            module,
+            lib,
+            output,
+            reach,
+            file,
+            name,
+            lines,
+            params,
+            return_storage,
+            names: IndexMap::new(),
+            defs: IndexMap::new(),
+            stored: Map::default(),
+            escapes: Set::default(),
+            arrays: Set::default(),
+            moving: Map::default(),
+            size: Map::default(),
+            runtime: Map::default(),
+            unknowns: Set::default(),
+            single: Map::default(),
+            each: IndexMap::new(),
+            steady: Map::default(),
+            initializes: Set::default(),
+            started: Map::default(),
+            here: vec![],
+            used: Map::default(),
+            rooms: vec![],
+            block: String::new(),
+            ends: Map::default(),
+            index: 0,
+            line: 0,
+            count: 0,
+            out: vec![],
+        };
+        b.inspect()?;
+        b.header(head)?;
+        let mut first = true;
+        for (i, &line) in lines.iter().enumerate() {
+            b.index = i;
+            if first && line.starts_with(char::is_whitespace) {
+                first = false;
+                b.enter()?;
+                b.structs_here();
+            }
+            b.instruction(line).with_context(|| {
+                format!(
+                    "{}:{}: {}(): cannot read '{}'",
+                    b.file,
+                    b.line,
+                    name,
+                    line.trim()
+                )
+            })?;
+        }
+        b.finish();
+        Ok(())
+    }
+
+    fn header(&mut self, head: &str) -> Result<()> {
+        let mut head = clean(head).into_owned();
+        let inline = rx!(r" #(\d+)")
+            .captures_iter(&head)
+            .any(|c| self.module.inline.contains(&c[1]));
+        if !inline
+            && (!self.module.internal.contains(self.name) || !self.notes(self.name).is_empty())
+        {
+            let at = function(&head)?.2 + 1;
+            let suffix = &head[at..];
+            let skip = rx!(r"^ (?:local_)?unnamed_addr")
+                .find(suffix)
+                .map_or(0, |m| m.end());
+            head.insert_str(at + skip, " noinline");
+        }
+        let structs: Set<_> = self
+            .names
+            .iter()
+            .filter_map(|(&r, (_, ty))| ty.composite.then_some(r))
+            .collect();
+        if !structs.is_empty() {
+            head = rx!(r"\bptr ((?:\w+(?:\(\d+\))? )*(%[-\w.]+))([,)])")
+                .replace_all(&head, |c: &regex::Captures| {
+                    if structs.contains(&c[2]) && !c[1].starts_with("noalias") {
+                        format!("ptr noalias {}{}", &c[1], &c[3])
+                    } else {
+                        c[0].to_owned()
+                    }
+                })
+                .into_owned();
+        }
+        self.out.push(head);
+        Ok(())
+    }
+
+    // Pointer phi inputs can refer to later blocks. Fill them in now,
+    // and redirect all phi edges to the last split of each predecessor.
+    fn finish(&mut self) {
+        if let Some(end) = self.ends.remove("") {
+            let numbered = self.params.iter().all(|p| rx!(r"%\d+$").is_match(p));
+            let first = if numbered {
+                self.params.len().to_string()
+            } else {
+                String::new()
+            };
+            self.ends.insert(first, end);
+        }
+        for line in &self.out {
+            if line.contains(" = phi ") {
+                let sizes = rx!(r"<([01]) ([^>]+)>").replace_all(line, |c: &regex::Captures| {
+                    self.size
+                        .get(&c[2])
+                        .map_or_else(|| "0".into(), |s| s[usize::from(&c[1] == "1")].clone())
+                });
+                let edges = rx!(r#"(\[ (?:[^\[\]]|\[[^\[\]]*\])+, )%([-\w.$"]*) \]"#).replace_all(
+                    &sizes,
+                    |c: &regex::Captures| {
+                        if let Some(end) = self.ends.get(&c[2]) {
+                            format!("{}%{end} ]", &c[1])
+                        } else {
+                            c[0].to_owned()
+                        }
+                    },
+                );
+                self.output.text.push_str(&edges);
+            } else {
+                self.output.text.push_str(line);
+            }
+            self.output.text.push('\n');
+        }
+        self.output.text.push_str("}\n");
+    }
+
+    fn instruction(&mut self, raw: &str) -> Result<()> {
+        if raw.trim().is_empty() || raw.trim_start().starts_with("#dbg") {
+            return Ok(());
+        }
+        if let Some(name) = label(raw) {
+            self.block = name.to_owned();
+            self.out.push(raw.to_owned());
+            return Ok(());
+        }
+        self.line = self.module.info.line(raw);
+        let line = clean(raw);
+        let Some((r, op, rest)) = parts(&line) else {
+            self.out.push(line.into_owned());
+            return Ok(());
+        };
+        if !self.each.is_empty() {
+            self.check_each(op, rest);
+        }
+        match op {
+            "alloca" => self.alloca(&line, r, rest),
+            "load" => self.load(&line, r, rest)?,
+            "store" => self.store(&line, rest)?,
+            "getelementptr" => self.gep(&line, r, rest)?,
+            "phi" => self.phi(&line, r, rest),
+            "select" => self.select(&line, r, rest),
+            "call" => self.call(&line, r, rest)?,
+            "ret" => self.ret(&line, rest)?,
+            _ => self.out.push(line.into_owned()),
+        }
+        Ok(())
+    }
+
+    fn named(&mut self, name: &str, text: impl std::fmt::Display) -> String {
+        self.count += 1;
+        let r = format!("%rws.{name}.{}", self.count);
+        self.out.push(format!("  {r} = {text}"));
+        r
+    }
+
+    fn emit(&mut self, text: impl std::fmt::Display) -> String {
+        self.named("v", text)
+    }
+
+    fn wide(&mut self, kind: &str, value: &str, signed: bool) -> String {
+        if kind == "i64" || !value.starts_with('%') {
+            return value.to_owned();
+        }
+        let op = if signed { "sext" } else { "zext" };
+        self.emit(format!("{op} {kind} {value} to i64"))
+    }
+
+    fn times(&mut self, value: String, by: u64, nuw: bool) -> String {
+        if by == 1 {
+            return value;
+        }
+        if let Ok(x) = value.parse::<num_bigint::BigInt>() {
+            return (x * by).to_string();
+        }
+        let flags = if nuw { "nuw " } else { "" };
+        self.emit(format!("mul {flags}i64 {value}, {by}"))
+    }
+
+    fn plus(&mut self, a: String, b: String) -> String {
+        if a == "0" {
+            b
+        } else if b == "0" {
+            a
+        } else {
+            self.emit(format!("add i64 {a}, {b}"))
+        }
+    }
+
+    fn bytes(kind: &str) -> String {
+        match kind {
+            "ptr" | "double" => "8".into(),
+            "float" => "4".into(),
+            _ => {
+                if let Some(n) = kind.strip_prefix('i').and_then(|n| n.parse::<usize>().ok()) {
+                    n.div_ceil(8).to_string()
+                } else {
+                    format!("ptrtoint (ptr getelementptr ({kind}, ptr null, i32 1) to i64)")
+                }
+            }
+        }
+    }
+
+    fn assume(&mut self, condition: String) {
+        self.out
+            .push(format!("  call void @llvm.assume(i1 {condition})"));
+    }
+
+    fn at_most(&mut self, value: &str, most: u64) {
+        if value.starts_with('%') {
+            let condition = self.emit(format!("icmp ule i64 {value}, {most}"));
+            self.assume(condition);
+        }
+    }
+
+    fn unknown(&mut self) -> String {
+        let r = self.named("unknown", "call i64 @rws.unknown()");
+        self.unknowns.insert(r.clone());
+        r
+    }
+
+    fn test(&mut self, [offset, extent]: Bounds, size: &str, what: &str, null: Option<&str>) {
+        let inside = self.emit(format!("icmp ule i64 {offset}, {extent}"));
+        let left = self.emit(format!("sub i64 {extent}, {offset}"));
+        let enough = self.emit(format!("icmp ule i64 {size}, {left}"));
+        let mut both = self.emit(format!("select i1 {inside}, i1 {enough}, i1 false"));
+        if let Some(null) = null {
+            both = self.emit(format!("select i1 {null}, i1 true, i1 {both}"));
+        }
+        if self.unknowns.contains(&extent) {
+            self.output.sizeless.insert(self.output.checks.len());
+        }
+        self.claim(&both, what);
+    }
+
+    fn claim(&mut self, condition: &str, what: &str) {
+        let n = self.output.checks.len();
+        self.output.checks.push(Check {
+            file: self.file.clone(),
+            line: self.line,
+            function: self.name.into(),
+            what: what.into(),
+        });
+        let both = if self.reach {
+            self.emit("call i1 @rws.maybe()")
+        } else {
+            condition.to_owned()
+        };
+        self.out.push(format!(
+            r#"  br i1 {both}, label %rws.ok.{n}, label %rws.bad.{n}
+rws.bad.{n}:
+  call void @rws.unproved.{n}()
+  unreachable
+rws.ok.{n}:"#
+        ));
+        self.ends.insert(self.block.clone(), format!("rws.ok.{n}"));
+    }
+}

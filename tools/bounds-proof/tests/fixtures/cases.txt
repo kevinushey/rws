@@ -1,0 +1,12 @@
+basic what clang proves, and what nothing can
+loops the loops that the library has
+notes what the notes say
+preserved a struct that a call leaves as it is
+fixed a field fixed once it has been set
+scope functions of the same name in different sources
+pairs paired assignments have to be to the same struct
+ir what clang writes that is easy to misread
+facts what takes more than one fact
+elements each element of an array, and what a call only reads
+blocks what a block within a block takes
+pointers what a statement says, and pointers in an array

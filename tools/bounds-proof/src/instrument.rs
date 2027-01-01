@@ -1,0 +1,236 @@
+//! Annotate unoptimized LLVM with bounds checks before asking Clang and
+//! the prover to remove the checks that cannot fail.
+mod body;
+mod expression;
+mod metadata;
+
+use crate::ir::clean;
+use anyhow::{bail, ensure, Context, Result};
+use indexmap::IndexMap;
+use metadata::{tag, DebugInfo, Signature, Type};
+use rustc_hash::{FxHashMap as Map, FxHashSet as Set};
+use std::collections::BTreeSet;
+
+const NOTE: &str = "rws-bounds:";
+const MOST: u64 = 1 << 60;
+type Notes = BTreeSet<String>;
+type Bounds = [String; 2];
+
+#[derive(Default)]
+pub(crate) struct Library {
+    functions: Map<String, Notes>,
+    fields: Map<String, Notes>,
+    signatures: Map<String, Signature>,
+}
+
+#[derive(Default)]
+pub(crate) struct Output {
+    pub text: String,
+    pub checks: Vec<Check>,
+    pub sizeless: Set<usize>,
+    passed: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Check {
+    pub file: String,
+    pub line: usize,
+    pub function: String,
+    pub what: String,
+}
+
+pub(crate) struct Module<'a> {
+    file: &'a str,
+    lines: Vec<&'a str>,
+    info: DebugInfo<'a>,
+    bodies: Map<&'a str, &'a str>,
+    globals: Map<&'a str, &'a str>,
+    internal: Set<&'a str>,
+    inline: Set<&'a str>,
+}
+
+fn bare(name: &str) -> &str {
+    name[1..].trim_matches('"')
+}
+
+fn first_type(text: &str) -> &str {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            ' ' | ',' if depth == 0 => return &text[..i],
+            _ => (),
+        }
+    }
+    text
+}
+
+fn members(body: &str) -> Result<Vec<&str>> {
+    let body = body.trim().trim_start_matches('<').trim_end_matches('>');
+    let inner = body
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .with_context(|| format!("expected a struct, got {body}"))?;
+    Ok(crate::ir::split_arguments(inner).collect())
+}
+
+fn function(line: &str) -> Result<(&str, usize, usize)> {
+    let found = rx!(r#"(@(?:"[^"]*"|[-\w.$?]+))\("#)
+        .captures(line)
+        .context("missing function name")?;
+    let name = found.get(1).unwrap();
+    let end = crate::ir::closing(line, name.end()).context("unbalanced parameter list")?;
+    Ok((bare(name.as_str()), name.end() + 1, end))
+}
+
+impl<'a> Module<'a> {
+    pub fn new(file: &'a str, text: &'a str) -> Result<Self> {
+        let lines: Vec<_> = text.split('\n').collect();
+        let mut m = Self {
+            file,
+            info: DebugInfo::new(&lines),
+            lines,
+            bodies: Map::default(),
+            globals: Map::default(),
+            internal: Set::default(),
+            inline: Set::default(),
+        };
+        for &line in &m.lines {
+            if line.starts_with('%') {
+                if let Some((name, body)) = line.split_once(" = type ") {
+                    m.bodies.insert(name, body);
+                }
+            } else if line.starts_with('@') {
+                if let Some(c) = rx!(r#"^(@(?:"[^"]*"|[-\w.$?]+)) = .*?\b(?:global|constant) (.*)"#)
+                    .captures(line)
+                {
+                    let (_, [symbol, ty]) = c.extract();
+                    m.globals.insert(symbol, first_type(ty));
+                }
+            } else if line.starts_with("define internal") {
+                m.internal.insert(function(line)?.0);
+            } else if line.contains("alwaysinline") {
+                if let Some((id, _)) = line
+                    .strip_prefix("attributes #")
+                    .and_then(|x| x.split_once(" = "))
+                {
+                    m.inline.insert(id);
+                }
+            }
+        }
+        Ok(m)
+    }
+
+    // Internal functions, including ones defined in a header, belong
+    // only to the translation unit that defines them.
+    fn key(&self, name: &str) -> String {
+        if self.internal.contains(name) {
+            format!("{}:{name}", self.file)
+        } else {
+            name.to_owned()
+        }
+    }
+
+    pub fn collect(&self, lib: &mut Library) {
+        for (name, sig) in self.info.signatures() {
+            lib.signatures.insert(self.key(name), sig);
+        }
+        let mut strings = Map::default();
+        for &line in &self.lines {
+            if !line.starts_with('@') || !line.contains(NOTE) {
+                continue;
+            }
+            if let Some((name, rest)) = line.split_once(" = ") {
+                if let Some(c) = rx!(r#"constant \[\d+ x i8\] c"(.*?)""#).captures(rest) {
+                    let decoded =
+                        rx!(r"\\([0-9A-F]{2})").replace_all(&c[1], |m: &regex::Captures| {
+                            char::from(u8::from_str_radix(&m[1], 16).unwrap()).to_string()
+                        });
+                    if let Some(note) = decoded.trim_end_matches('\0').strip_prefix(NOTE) {
+                        strings.insert(name, note.to_owned());
+                    }
+                }
+            }
+        }
+        let gep = rx!(
+            r#"^\s+(%[-\w.]+) = getelementptr inbounds (?:nuw )?%([-\w."]+), ptr %[-\w.]+, i32 0, i32 (\d+)"#
+        );
+        let annotation = rx!(
+            r#"^\s+(%[-\w.]+) = call ptr @llvm\.ptr\.annotation\.p0\.p0\(ptr (%[-\w.]+), ptr (@(?:"[^"]*"|[-\w.$?]+))"#
+        );
+        let mut fields = Map::default();
+        for &line in &self.lines {
+            if line.starts_with("@llvm.global.annotations") {
+                for c in rx!(r#"\{ ptr (@(?:"[^"]*"|[-\w.$?]+)), ptr (@(?:"[^"]*"|[-\w.$?]+))"#)
+                    .captures_iter(line)
+                {
+                    if let Some(note) = strings.get(&c[2]) {
+                        lib.functions
+                            .entry(self.key(bare(&c[1])))
+                            .or_default()
+                            .insert(note.clone());
+                    }
+                }
+            } else if line.starts_with("define ") {
+                fields.clear();
+            } else if line.contains(" = getelementptr inbounds") {
+                if let Some(c) = gep.captures(line) {
+                    let (_, [r, structure, index]) = c.extract();
+                    if let Some((name, _)) = self
+                        .info
+                        .fields(structure)
+                        .get(index.parse::<usize>().unwrap())
+                    {
+                        fields.insert(r, format!("{}.{name}", tag(structure)));
+                    }
+                }
+            } else if line.contains("@llvm.ptr.annotation.") {
+                if let Some(c) = annotation.captures(line) {
+                    let (_, [r, base, symbol]) = c.extract();
+                    if let Some(field) = fields.get(base).cloned() {
+                        fields.insert(r, field.clone());
+                        if let Some(note) = strings.get(symbol) {
+                            lib.fields.entry(field).or_default().insert(note.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn instrument(&self, lib: &Library, reach: bool) -> Result<Output> {
+        let mut out = Output::default();
+        let mut lines = self.lines.iter().copied();
+        while let Some(line) = lines.next() {
+            if line.starts_with("define ") {
+                let body: Vec<_> = lines.by_ref().take_while(|s| *s != "}").collect();
+                body::Body::write(self, lib, &mut out, reach, line, &body)
+                    .with_context(|| format!("{}: {}", self.file, line))?;
+            } else if !line.starts_with('!') {
+                out.text.push_str(&clean(line));
+                out.text.push('\n');
+            }
+        }
+        out.text.push_str(
+            r#"declare i64 @rws.unknown() nounwind willreturn memory(inaccessiblemem: readwrite)
+declare i1 @rws.maybe() nounwind willreturn memory(inaccessiblemem: readwrite)
+declare i64 @rws.xlength(ptr) memory(none) nounwind willreturn
+"#,
+        );
+        if !out.text.contains("declare void @llvm.assume(") {
+            out.text.push_str("declare void @llvm.assume(i1 noundef)\n");
+        }
+        for name in &out.passed {
+            out.text
+                .push_str(&format!("@{name} = internal global i64 0\n"));
+        }
+        for i in 0..out.checks.len() {
+            out.text.push_str(&format!(
+                "declare void @rws.unproved.{i}() noreturn nounwind cold\n"
+            ));
+        }
+        out.text.pop();
+        Ok(out)
+    }
+}

@@ -1,0 +1,126 @@
+use anyhow::{ensure, Context, Result};
+use bounds_proof::driver::{self, Compiler, Options, Report};
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+// Keep the small cases in IR so Clang cannot simplify the instructions
+// under test before the prover sees them.
+#[test]
+fn alternatives_and_range_attributes() {
+    let asked = FxHashSet::from_iter([1]);
+    for body in [
+        include_str!("fixtures/alternatives.ll"),
+        include_str!("fixtures/range.ll"),
+    ] {
+        let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1]), "{body}");
+    }
+}
+
+fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {
+    let mut count = 0;
+    let mut errors = vec![];
+    for file in normal.files {
+        let text = fs::read_to_string(dir.join(&file.name))?;
+        let expected: BTreeSet<_> = text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.ends_with("//!"))
+            .map(|(i, _)| i + 1)
+            .collect();
+        count += expected.len();
+        let found: BTreeSet<_> = file
+            .left
+            .iter()
+            .map(|&i| &file.checks[i])
+            .filter(|c| c.file == file.name)
+            .map(|c| c.line)
+            .collect();
+        for i in expected.difference(&found) {
+            errors.push(format!("{}:{i}: not reported", file.name));
+        }
+        for i in found.difference(&expected) {
+            errors.push(format!("{}:{i}: reported", file.name));
+        }
+    }
+    // If a deliberately fallible check is proved, the earlier proof may
+    // depend on contradictory assumptions.
+    for file in reach.files {
+        for (i, c) in file.checks.iter().enumerate() {
+            if c.file == file.name && !file.left.contains(&i) {
+                errors.push(format!(
+                    "{}:{}: unreachable check in {}()",
+                    c.file, c.line, c.function
+                ));
+            }
+        }
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(count)
+}
+
+fn run(compiler: &Compiler, dir: &Path) -> Result<usize> {
+    let mut paths: Vec<_> = fs::read_dir(dir)?
+        .map(|f| f.map(|e| e.path()))
+        .collect::<std::io::Result<_>>()?;
+    paths.retain(|p| p.extension().is_some_and(|s| s == "c"));
+    paths.sort();
+    ensure!(!paths.is_empty(), "no C fixtures under {}", dir.display());
+    let flags = vec![
+        "-std=gnu99".into(),
+        format!("-I{}", driver::root().join("src").display()),
+        "-include".into(),
+        dir.parent()
+            .unwrap()
+            .join("prelude.h")
+            .display()
+            .to_string(),
+    ];
+    let work = tempfile::tempdir()?;
+    let sources = compiler.compile(&paths, &flags, work.path())?;
+    let check = |reach| {
+        compiler.check(
+            &sources,
+            &Options {
+                reach,
+                seconds: f64::INFINITY,
+                ..Default::default()
+            },
+        )
+    };
+    check_lines(dir, check(false)?, check(true)?)
+}
+
+#[test]
+fn library_regressions() -> Result<()> {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let compiler = Compiler::new(
+        std::env::var_os("CLANG")
+            .unwrap_or_else(|| "clang".into())
+            .into(),
+    )?;
+    let cases: Vec<_> = include_str!("fixtures/cases.txt").lines().collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .stack_size(16 << 20)
+        .build()?;
+    let outcomes: Vec<_> = pool.install(|| {
+        cases
+            .par_iter()
+            .map(|line| {
+                let (folder, name) = line.split_once(' ').unwrap();
+                run(&compiler, &fixtures.join(folder))
+                    .map(|count| (name, count))
+                    .with_context(|| name.to_owned())
+            })
+            .collect()
+    });
+    for outcome in outcomes {
+        let (name, wrong) = outcome?;
+        println!("ok: {name}, {wrong} mistakes");
+    }
+    Ok(())
+}

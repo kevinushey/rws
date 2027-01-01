@@ -1,0 +1,340 @@
+//! Resolve a note in the scope of a definition, call, or struct field.
+use super::*;
+use expression::Expr;
+
+#[derive(Clone, Copy)]
+pub(super) enum Lookup<'a> {
+    Parameters,
+    Call(&'a Signature, &'a [&'a str]),
+    Field {
+        base: &'a str,
+        structure: &'a str,
+        field: &'a str,
+        change: Option<(&'a str, &'a str)>,
+    },
+}
+
+pub(super) fn initializers(notes: &Notes) -> impl Iterator<Item = (&str, &str)> {
+    notes
+        .iter()
+        .filter_map(|s| s.strip_prefix("initializes:"))
+        .map(|s| s.split_once('.').unwrap_or((s, "")))
+}
+pub(super) fn takes(notes: &Notes) -> impl Iterator<Item = (&str, &str)> {
+    notes
+        .iter()
+        .filter_map(|s| s.strip_prefix("takes:"))
+        .map(|s| {
+            let (name, text) = s.split_once('=').unwrap_or((s, ""));
+            (name.trim(), text)
+        })
+}
+
+static EMPTY: Notes = Notes::new();
+impl<'a> Body<'a> {
+    pub(super) fn notes(&self, name: &str) -> &'a Notes {
+        self.lib
+            .functions
+            .get(&self.module.key(name))
+            .unwrap_or(&EMPTY)
+    }
+
+    pub(super) fn field_notes(&self, structure: &str, field: &str) -> &'a Notes {
+        self.lib
+            .fields
+            .get(&format!("{}.{field}", tag(structure)))
+            .unwrap_or(&EMPTY)
+    }
+
+    pub(super) fn signature(&self, name: &str) -> Option<&'a Signature> {
+        self.lib.signatures.get(&self.module.key(name))
+    }
+
+    pub(super) fn back(&self, name: &str) -> u64 {
+        self.signature(name)
+            .and_then(|s| s.result.bytes)
+            .unwrap_or(1)
+    }
+
+    pub(super) fn member(&self, structure: &str, index: usize) -> Result<&'a str> {
+        let body = self
+            .module
+            .bodies
+            .get(format!("%{structure}").as_str())
+            .with_context(|| format!("missing body for {structure}"))?;
+        members(body)?
+            .get(index)
+            .copied()
+            .with_context(|| format!("missing field {index} of {structure}"))
+    }
+
+    pub(super) fn read_field(&mut self, base: &str, structure: &str, name: &str) -> Result<String> {
+        let (i, (_, ty)) = self
+            .module
+            .info
+            .fields(structure)
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.0 == name)
+            .with_context(|| format!("unknown field {structure}.{name}"))?;
+        let kind = self.member(structure, i)?;
+        let address = self.emit(format!(
+            "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
+        ));
+        let value = self.emit(format!("load {kind}, ptr {address}"));
+        Ok(if kind == "ptr" {
+            self.emit(format!("ptrtoint ptr {value} to i64"))
+        } else {
+            self.wide(kind, &value, ty.signed)
+        })
+    }
+
+    fn lookup(&mut self, scope: Lookup, path: &[String]) -> Result<String> {
+        let name = path[0].as_str();
+        match scope {
+            Lookup::Parameters => {
+                ensure!(path.len() <= 2, "a note goes through more than one struct");
+                let (&r, (_, ty)) = self
+                    .names
+                    .iter()
+                    .find(|(_, p)| p.0 == name)
+                    .with_context(|| format!("unknown parameter {name}"))?;
+                let ty = ty.clone();
+                let kind = first_type(
+                    self.params
+                        .iter()
+                        .find(|p| last(p) == r)
+                        .context("missing parameter type")?,
+                );
+                if path.len() == 1 {
+                    Ok(self.wide(kind, r, ty.signed))
+                } else {
+                    self.read_field(r, &ty.structure, &path[1])
+                }
+            }
+            Lookup::Call(sig, args) => {
+                let i = sig
+                    .params
+                    .iter()
+                    .position(|p| p.0 == name)
+                    .with_context(|| format!("unknown argument {name}"))?;
+                let arg = args
+                    .get(
+                        (args.len() + i)
+                            .checked_sub(sig.params.len())
+                            .context("missing argument")?,
+                    )
+                    .context("missing argument")?;
+                let ty = &sig.params[i].1;
+                if path.len() == 1 {
+                    Ok(self.wide(first_type(arg), last(arg), ty.signed))
+                } else {
+                    self.read_field(last(arg), &ty.structure, path.last().unwrap())
+                }
+            }
+            Lookup::Field {
+                base,
+                structure,
+                field,
+                change,
+            } => {
+                if let Some((kind, value)) = change.filter(|_| field == name) {
+                    return Ok(self.wide(kind, value, false));
+                }
+                self.read_field(base, structure, name)
+            }
+        }
+    }
+
+    pub(super) fn expression(&mut self, text: &str, scope: Lookup, there: bool) -> Result<String> {
+        let expr =
+            expression::parse(text).with_context(|| format!("cannot read the note '{text}'"))?;
+        self.emit_expr(&expr, scope, there)
+    }
+
+    fn emit_expr(&mut self, expr: &Expr, scope: Lookup, there: bool) -> Result<String> {
+        match expr {
+            Expr::Number(n) => Ok(n.clone()),
+            Expr::Name(path) => self.lookup(scope, path),
+            Expr::Binary(op, x, y) => {
+                let a = self.emit_expr(x, scope, there)?;
+                let b = self.emit_expr(y, scope, there)?;
+                Ok(match *op {
+                    "and" | "or" => self.emit(format!("{op} i1 {a}, {b}")),
+                    "eq" | "ne" | "ult" | "ule" | "ugt" | "uge" => {
+                        self.emit(format!("icmp {op} i64 {a}, {b}"))
+                    }
+                    _ => {
+                        if let Some(value) = expression::fold(op, &a, &b)? {
+                            return Ok(value);
+                        }
+                        let flags = if there && matches!(*op, "add" | "mul" | "shl") {
+                            " nuw"
+                        } else {
+                            ""
+                        };
+                        self.emit(format!("{op}{flags} i64 {a}, {b}"))
+                    }
+                })
+            }
+        }
+    }
+
+    pub(super) fn sized<'b>(
+        &mut self,
+        r: &str,
+        notes: impl IntoIterator<Item = &'b str>,
+        ty: &Type,
+        scope: Lookup,
+    ) -> Result<Bounds> {
+        for note in notes {
+            if let Some(text) = note.strip_prefix("until:") {
+                let Lookup::Field {
+                    base,
+                    structure,
+                    field,
+                    ..
+                } = scope
+                else {
+                    bail!("until requires a field")
+                };
+                let end = self.read_field(base, structure, text)?;
+                let start = self.read_field(base, structure, field)?;
+                let ordered = self.emit(format!("icmp uge i64 {end}, {start}"));
+                self.assume(ordered);
+                return Ok(range(self.emit(format!("sub nuw i64 {end}, {start}"))));
+            }
+            if let Some(text) = note.strip_prefix("has:") {
+                let n = self.expression(text, scope, true)?;
+                self.at_most(&n, MOST);
+                return Ok(range(self.times(n, ty.bytes.unwrap_or(1), true)));
+            }
+        }
+        if let Some(bytes) = ty.bytes.filter(|&n| n > 1) {
+            self.single.insert(r.into(), bytes);
+        }
+        Ok(range(self.unknown()))
+    }
+
+    pub(super) fn enter(&mut self) -> Result<()> {
+        let notes = self.notes(self.name);
+        for (param, field) in initializers(notes) {
+            let Some((&r, (_, ty))) = self.names.iter().find(|(_, p)| p.0 == param) else {
+                bail!("cannot initialize {param}->{field}")
+            };
+            ensure!(
+                self.field_notes(&ty.structure, field).contains("fixed")
+                    && !ty.constant
+                    && !notes.contains(&format!("steady:{param}")),
+                "cannot initialize {param}->{field}"
+            );
+            self.initializes.insert((r.to_owned(), field.to_owned()));
+        }
+        for (r, (name, ty)) in self.names.clone() {
+            if notes.contains(&format!("steady:{name}")) {
+                let kind = format!("%{}", ty.structure);
+                let copy = beside(r, "steady");
+                self.out.push(format!("  {copy} = alloca {kind}"));
+                self.copy(&kind, r, &copy)?;
+                self.steady.insert(r.into(), copy);
+            }
+        }
+        for var in self.each.keys() {
+            ensure!(
+                !var.is_empty()
+                    && self.kept(var)
+                    && self.stored.get(var).is_some_and(|v| v.len() == 1),
+                "RWS_EACH_BELOW() is for a local variable that is set once"
+            );
+            let slot = beside(var, "each");
+            self.out.push(format!("  {slot} = alloca i64"));
+            self.out.push(format!("  store i64 0, ptr {slot}"));
+        }
+        for i in 0..self.params.len() {
+            let param = self.params[i];
+            if !param.starts_with("ptr") {
+                continue;
+            }
+            let r = last(param);
+            let (name, ty) = self.names.get(r).cloned().unwrap_or_default();
+            let sizes: Vec<_> = takes(notes)
+                .filter(|&(p, _)| p == name)
+                .map(|(_, s)| format!("has:{s}"))
+                .collect();
+            let at = if let Some(c) = rx!(r"\b(?:sret|byval)\((.+?)\)(?: |$)").captures(param) {
+                range(Self::bytes(&c[1]))
+            } else {
+                let size =
+                    self.sized(r, sizes.iter().map(String::as_str), &ty, Lookup::Parameters)?;
+                if sizes.is_empty() && self.module.internal.contains(self.name) {
+                    self.receive(self.name, &i.to_string())
+                } else {
+                    size
+                }
+            };
+            self.size.insert(r.into(), at);
+        }
+        for note in notes {
+            if let Some(text) = note.strip_prefix("requires:") {
+                let cond = self.expression(text, Lookup::Parameters, true)?;
+                self.assume(cond);
+            }
+        }
+        Ok(())
+    }
+
+    // Copy members individually so padding cannot hide the fields from Clang.
+    fn copy(&mut self, kind: &str, from: &str, to: &str) -> Result<()> {
+        if let Some(body) = self
+            .module
+            .bodies
+            .get(kind)
+            .filter(|s| s.starts_with('{') || s.starts_with("<{"))
+        {
+            for (i, member) in members(body)?.into_iter().enumerate() {
+                let [s, d] = [from, to]
+                    .map(|p| self.emit(format!("getelementptr {kind}, ptr {p}, i32 0, i32 {i}")));
+                self.copy(member, &s, &d)?;
+            }
+        } else {
+            let v = self.emit(format!("load {kind}, ptr {from}"));
+            self.out.push(format!("  store {kind} {v}, ptr {to}"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn ret(&mut self, line: &str, rest: &str) -> Result<()> {
+        for note in self.notes(self.name) {
+            let Some((kind, text)) = note.split_once(':') else {
+                continue;
+            };
+            if !matches!(kind, "returns" | "iftrue" | "ensures") {
+                continue;
+            }
+            let mut said = self.expression(text, Lookup::Parameters, true)?;
+            if kind == "returns" {
+                let size = self.times(said, self.back(self.name), false);
+                let ptr = rest
+                    .strip_prefix("ptr ")
+                    .context("expected pointer return")?;
+                let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+                let at = self.bounds(ptr);
+                let need = self.emit(format!("select i1 {null}, i64 0, i64 {size}"));
+                self.test(at, &need, "returns less than it says, or", None);
+            } else {
+                if kind == "iftrue" {
+                    said = self.emit(format!("select i1 {}, i1 {said}, i1 true", last(rest)));
+                }
+                self.claim(&said, "returns where what it ensures is not so, of");
+            }
+        }
+        if let Some(ptr) = rest
+            .strip_prefix("ptr ")
+            .filter(|_| self.module.internal.contains(self.name))
+        {
+            self.pass(self.name, "back", ptr);
+        }
+        self.out.push(line.into());
+        Ok(())
+    }
+}

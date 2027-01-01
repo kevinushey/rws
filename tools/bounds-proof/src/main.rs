@@ -1,20 +1,6 @@
-//! The proof stage of tools/bounds.py.
-mod integer;
-mod ir;
-mod poly;
-mod proof;
-mod solver;
-
-use rustc_hash::FxHashSet;
-use std::collections::BTreeSet;
+//! Persistent proof worker used by the Python reference driver.
+use bounds_proof::unproved;
 use std::io::{self, BufRead, Write};
-
-fn unproved(body: &str, asked: &FxHashSet<usize>, seconds: f64) -> BTreeSet<usize> {
-    let text = ir::clean(body);
-    let entry = ir::entry_label(&text);
-    let code = ir::Code::new(&text, &entry);
-    proof::Proof::new(&code).unproved(asked, seconds)
-}
 
 // Each request is "byte-count seconds [test ...]\n" followed by one
 // LLVM function. Reply explicitly even when every test was proved so
@@ -50,6 +36,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustc_hash::FxHashSet;
+    use std::collections::BTreeSet;
 
     const BODY: &str = r#"define void @example(i64 %x) {
 entry:

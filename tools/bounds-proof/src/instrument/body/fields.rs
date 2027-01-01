@@ -1,0 +1,390 @@
+//! Check loads and stores, including relationships between two fields
+//! and the element-wise limits on local arrays.
+use super::*;
+use notes::Lookup;
+
+fn field(rest: &str) -> Option<(&str, &str, usize)> {
+    let (_, [structure, base, index]) =
+        rx!(r#"^inbounds (?:nuw )?%([-\w."]+), ptr (%[-\w.]+), i32 0, i32 (\d+)"#)
+            .captures(rest)?
+            .extract();
+    Some((base, structure, index.parse().ok()?))
+}
+
+impl Body<'_> {
+    fn field_of(&self, address: &str) -> Option<(String, String, usize)> {
+        let mut ptr = address;
+        for _ in 0..4 {
+            let (op, rest) = self.def(ptr);
+            if op == "call" && rest.contains("@llvm.ptr.annotation") {
+                ptr = rx!(r"\(ptr (%[-\w.]+)").captures(rest)?.get(1)?.as_str();
+                continue;
+            }
+            if op == "getelementptr" {
+                let (base, structure, index) = field(rest)?;
+                return Some((base.into(), structure.into(), index));
+            }
+            break;
+        }
+        None
+    }
+
+    pub(super) fn check_each(&mut self, op: &str, rest: &str) {
+        if rest.contains("@rws_each_below(") || matches!(op, "icmp" | "ptrtoint") {
+            return;
+        }
+        for r in rx!(r"%[-\w.]+").find_iter(rest).map(|m| m.as_str()) {
+            let Some(var) = self
+                .variable(r)
+                .filter(|v| self.each.contains_key(*v))
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let access = match op {
+                "load" | "store" => {
+                    rx!(r"^(i\d+)(?: [^,]+)?, ptr (%[-\w.]+)(?:, align.*)?$").captures(rest)
+                }
+                "getelementptr" => {
+                    rx!(r"^(?:inbounds |nuw |nusw )*(i\d+), ptr (%[-\w.]+), i\d+ [-%\w.]+$")
+                        .captures(rest)
+                }
+                _ => None,
+            };
+            if let Some(c) = access
+                .filter(|c| &c[2] == r && (self.each[&var].is_empty() || self.each[&var] == c[1]))
+            {
+                self.each.insert(var, c[1].into());
+            } else {
+                self.claim(
+                    "false",
+                    "uses what has a note on each element other than by element, and so reaches",
+                );
+            }
+        }
+    }
+
+    pub(super) fn load(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
+        let (_, [kind, address]) =
+            rx!(r"^(?:volatile |atomic )*([\[{<].*?[\]}>]|\S+), ptr (.+?)(?:, align.*)?$")
+                .captures(rest)
+                .context("unsupported load")?
+                .extract();
+        self.access(address, kind, "reads");
+        self.out.push(line.into());
+        if kind != "ptr" {
+            if rx!(r"^i\d+$").is_match(kind) {
+                if let Some((base, structure, i)) = self.field_of(address) {
+                    if let Some(&(field, _)) = self.module.info.fields(&structure).get(i) {
+                        for note in self.field_notes(&structure, field) {
+                            if let Some(text) = note.strip_prefix("most:") {
+                                let scope = Lookup::Field {
+                                    base: &base,
+                                    structure: &structure,
+                                    field,
+                                    change: None,
+                                };
+                                let most = self.expression(text, scope, true)?;
+                                let n = self.wide(kind, r, false);
+                                let ok = self.emit(format!("icmp ule i64 {n}, {most}"));
+                                self.assume(ok);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(var) = self
+                .variable(address)
+                .filter(|v| self.each.contains_key(*v))
+            {
+                let most = self.emit(format!("load i64, ptr {}", beside(var, "each")));
+                let unset = self.emit(format!("icmp eq i64 {most}, 0"));
+                let value = self.wide(kind, r, false);
+                let under = self.emit(format!("icmp ult i64 {value}, {most}"));
+                let ok = self.emit(format!("select i1 {unset}, i1 true, i1 {under}"));
+                self.assume(ok);
+            }
+            return Ok(());
+        }
+        if self.kept(address) {
+            let at = ["o", "n"].map(|part| {
+                let slot = self.keeps(address, part);
+                self.emit(format!("load i64, ptr {slot}"))
+            });
+            self.size.insert(r.into(), at);
+            return Ok(());
+        }
+        let api = rx!(r"@rws_r, i32 0, i32 (\d+)");
+        if let Some(c) = api
+            .captures(address)
+            .or_else(|| api.captures(self.def(address).1))
+        {
+            let field = self
+                .module
+                .info
+                .fields("struct.rws_runtime")
+                .get(c[1].parse::<usize>()?)
+                .context("unknown R API field")?
+                .0;
+            self.runtime
+                .insert(r.into(), field.trim_start_matches("r_").into());
+            return Ok(());
+        }
+        if let Some((base, structure, i)) = self.field_of(address) {
+            if let Some((field, ty)) = self.module.info.fields(&structure).get(i) {
+                let scope = Lookup::Field {
+                    base: &base,
+                    structure: &structure,
+                    field,
+                    change: None,
+                };
+                let notes = self.field_notes(&structure, field);
+                let at = self.sized(r, notes.iter().map(String::as_str), ty, scope)?;
+                self.size.insert(r.into(), at);
+                return Ok(());
+            }
+        }
+        let at = range(self.unknown());
+        self.size.insert(r.into(), at);
+        Ok(())
+    }
+
+    pub(super) fn store(&mut self, line: &str, rest: &str) -> Result<()> {
+        let (kind, value, address) = pointers::store_parts(rest)?;
+        self.access(address, kind, "writes");
+        if let Some(var) = self
+            .variable(address)
+            .filter(|v| self.each.contains_key(*v))
+        {
+            let most = self.emit(format!("load i64, ptr {}", beside(var, "each")));
+            let n = self.wide(kind, value, false);
+            let under = self.emit(format!("icmp ult i64 {n}, {most}"));
+            self.claim(
+                &under,
+                "sets an element to more than the note on each says, and so reaches",
+            );
+        }
+        if let Some((base, structure, index)) = self.field_of(address) {
+            self.set_field(kind, value, &base, &structure, index)?;
+        }
+        self.out.push(match self.steady.get(value) {
+            Some(copy) => {
+                line.replacen(&format!("ptr {value}, ptr"), &format!("ptr {copy}, ptr"), 1)
+            }
+            None => line.to_owned(),
+        });
+        if kind == "ptr" && self.kept(address) {
+            for (part, n) in ["o", "n"].into_iter().zip(self.bounds(value)) {
+                let slot = self.keeps(address, part);
+                self.out.push(format!("  store i64 {n}, ptr {slot}"));
+            }
+        }
+        Ok(())
+    }
+
+    // Paired writes count only if they refer to the same object within
+    // this block. A write to the same field of a different object cannot
+    // discharge the obligation.
+    fn later(&self, base: &str, structure: &str, field: &str) -> bool {
+        let base = self.same(base);
+        for line in &self.lines[self.index + 1..] {
+            if label(line).is_some() {
+                break;
+            }
+            if let Some(c) = rx!(r"^\s+store .*, ptr (%[-\w.]+)").captures(line) {
+                if let Some((object, ty, index)) = self.field_of(&c[1]) {
+                    if ty == structure
+                        && self.same(&object) == base
+                        && self
+                            .module
+                            .info
+                            .fields(&ty)
+                            .get(index)
+                            .is_some_and(|f| f.0 == field)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn set_field(
+        &mut self,
+        kind: &str,
+        value: &str,
+        base: &str,
+        structure: &str,
+        index: usize,
+    ) -> Result<()> {
+        let listed = self.module.info.fields(structure);
+        let Some((field, ty)) = listed.get(index) else {
+            return Ok(());
+        };
+        let field = *field;
+        let read = Lookup::Field {
+            base,
+            structure,
+            field,
+            change: None,
+        };
+        let changed = Lookup::Field {
+            base,
+            structure,
+            field,
+            change: Some((kind, value)),
+        };
+        let object = self.same(base);
+        for note in self.field_notes(structure, field) {
+            let (what, text) = note.split_once(':').unwrap_or((note, ""));
+            match what {
+                "fixed" if self.root(base).is_none() && self.return_storage != Some(&object) => {
+                    let unset = if self.initializes.contains(&(object.clone(), field.into())) {
+                        let old = self.read_field(base, structure, field)?;
+                        self.emit(format!("icmp eq i64 {old}, 0"))
+                    } else {
+                        "false".into()
+                    };
+                    self.claim(
+                        &unset,
+                        &format!("changes {field}, which is fixed, and so reaches"),
+                    );
+                }
+                "most" => {
+                    let most = self.expression(text, read, true)?;
+                    let n = self.wide(kind, value, false);
+                    let ok = self.emit(format!("icmp ule i64 {n}, {most}"));
+                    self.claim(
+                        &ok,
+                        &format!("sets {field} to more than its note says, and so reaches"),
+                    );
+                }
+                "has" if value != "null" => {
+                    let n = self.expression(text, read, true)?;
+                    let size = self.times(n, ty.bytes.context("has requires a pointer")?, false);
+                    let null = self.emit(format!("icmp eq ptr {value}, null"));
+                    let at = self.bounds(value);
+                    let need = self.emit(format!("select i1 {null}, i64 0, i64 {size}"));
+                    self.test(
+                        at,
+                        &need,
+                        &format!("sets {field} to less than its note says, or"),
+                        None,
+                    );
+                }
+                "until" => {
+                    let at = self.bounds(value);
+                    self.started.insert(
+                        (object.clone(), structure.into(), text.into()),
+                        (at, value.into()),
+                    );
+                    if !self.later(base, structure, text) {
+                        let at = self.bounds(value);
+                        self.test(at, "0", &format!("moves {field} past its end, to"), None);
+                    }
+                }
+                _ => (),
+            }
+        }
+        for &(other, _) in listed {
+            for note in self.field_notes(structure, other) {
+                let Some((what, text)) = note.split_once(':') else {
+                    continue;
+                };
+                let mentions = || rx!(r"\w+").find_iter(text).any(|m| m.as_str() == field);
+                match what {
+                    "has" if mentions() && !self.later(base, structure, other) => {
+                        let old = self.expression(text, read, true)?;
+                        let new = self.expression(text, changed, true)?;
+                        let addr = self.read_field(base, structure, other)?;
+                        let empty = self.emit(format!("icmp eq i64 {addr}, 0"));
+                        let fits = self.emit(format!("icmp ule i64 {new}, {old}"));
+                        let ok = self.emit(format!("select i1 {empty}, i1 true, i1 {fits}"));
+                        self.claim(
+                            &ok,
+                            &format!("says that {other} has more than it had, and so reaches"),
+                        );
+                    }
+                    "most"
+                        if other != field && mentions() && !self.later(base, structure, other) =>
+                    {
+                        let n = self.expression(text, changed, true)?;
+                        let x = self.read_field(base, structure, other)?;
+                        let ok = self.emit(format!("icmp ule i64 {x}, {n}"));
+                        self.claim(&ok,&format!("sets {field} so that {other} is more than its note says, and so reaches"));
+                    }
+                    "until" if text == field => {
+                        let key = (object.clone(), structure.into(), field.into());
+                        let (start, at) = if let Some((at, ptr)) = self.started.get(&key).cloned() {
+                            (self.emit(format!("ptrtoint ptr {ptr} to i64")), at)
+                        } else {
+                            let start = self.read_field(base, structure, other)?;
+                            let end = self.read_field(base, structure, field)?;
+                            let extent = self.emit(format!("sub nuw i64 {end}, {start}"));
+                            (start, range(extent))
+                        };
+                        let end = self.emit(format!("ptrtoint ptr {value} to i64"));
+                        let size = self.emit(format!("sub i64 {end}, {start}"));
+                        self.test(at, &size, &format!("moves the end of {other} to"), None);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn structs_here(&mut self) {
+        for (&r, (_, ty)) in &self.names {
+            if ty.composite && !self.steady.contains_key(r) {
+                self.here.push((r.into(), ty.structure.clone()));
+            }
+        }
+        for (&r, (op, rest)) in &self.defs {
+            match *op {
+                "alloca" => {
+                    if let Some(c) = rx!(r#"^%("?struct\.[-\w.]+"?)"#).captures(rest) {
+                        self.here.push((r.into(), c[1].into()));
+                    }
+                }
+                "getelementptr" => {
+                    if let Some((_, structure, i)) = field(rest) {
+                        if let Some((name, _)) = self.module.info.fields(structure).get(i) {
+                            self.used
+                                .entry(structure.into())
+                                .or_default()
+                                .insert((*name).into());
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        for (structure, used) in &mut self.used {
+            let listed = self.module.info.fields(structure);
+            for name in used.clone() {
+                if let Some(notes) = self.lib.fields.get(&format!(
+                    "{}.{name}",
+                    structure.trim_start_matches("struct.")
+                )) {
+                    for s in notes {
+                        if let Some(text) =
+                            s.strip_prefix("has:").or_else(|| s.strip_prefix("until:"))
+                        {
+                            for word in rx!(r"[A-Za-z_]\w*").find_iter(text) {
+                                if listed.iter().any(|f| f.0 == word.as_str()) {
+                                    used.insert(word.as_str().into());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.here.retain(|(_, s)| {
+            let prefix = format!("{}.", s.trim_start_matches("struct."));
+            self.lib.fields.keys().any(|k| k.starts_with(&prefix))
+        });
+    }
+}

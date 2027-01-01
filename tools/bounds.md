@@ -1,82 +1,93 @@
 # Checking that accesses stay in bounds
 
-`tools/bounds.py` looks for reads and writes that can go past the memory
-that a pointer was given. It is a first version, and **the sources do not
-pass it yet**: see "Where it stands". `tools/borrows.md` is about the other
-checker, of pointers that are used for too long.
+The bounds checker looks for reads and writes that can go past the
+memory a pointer was given. **The library still has unproved checks.**
+See [Where it stands](#where-it-stands) for the current totals.
+[The borrows checker](borrows.md) checks how long pointers are used.
 
 ## Running it
 
-From the repository root, with clang on the path:
+With Cargo and clang on the path, run these commands from the repository
+root. The Rust checker and its regression tests run without Python.
 
 ```sh
-python tools/bounds.py --quick --stats
-python tools/bounds.py --only rws-decompress --stats
-python tools/test-bounds.py
+cd tools/bounds-proof
+cargo run --release --locked -- --only rws-decompress --stats
+cargo run --release --locked -- --stats
+cargo test --release --locked
 ```
 
-The first shows what clang cannot prove by itself. The second adds the
-proofs of `bounds_proof.py` for one file. The third checks small cases
-against the expected reports. These commands need only Python and clang.
-The Python tests pass with clang 20 on Windows, 21 and 23 on macOS and 22
-on Linux. The checker is not part of CI.
+The first command checks one file. The second checks the whole library.
+The checker exits with status 1 when it reports unproved checks and 2
+on a command-line or compilation error. It runs separately from the R
+package build and CI.
 
-The checker distributes functions across a pool of processes. Each prover
-has 30 seconds per function by default. The `--seconds` option changes
-this limit. When time runs out, any remaining checks count as unproved.
+- `--only` matches part of a file name. Notes from all files are still
+  available to the selected sources.
+- `--quick` stops after clang. Otherwise the Rust prover takes up the
+  remaining checks, with up to 30 seconds per function. Use `--seconds`
+  to change the limit or `--seconds inf` to remove it. Checks that time
+  runs out on count as unproved.
+- `--reach` looks for [unreachable checks](#whether-a-proof-means-anything).
+- `--keep DIR` keeps the original, instrumented and optimized LLVM IR.
+- Set `CLANG` or pass `--clang` to select the compiler. Pass additional
+  C compiler flags as a single string with `--flags`.
 
-### Using the Rust prover
+### Regression tests and Python reference
 
-With Cargo on the path, run the following from the repository root.
+Both suites read the same C and LLVM cases in
+[`tools/bounds-proof/tests/fixtures`](bounds-proof/tests/fixtures).
+Each entry in `cases.txt` names a directory of C files compiled together.
+Mark each line that should be reported with `//!` at the end. The tests
+also run every case in reachability mode. The direct LLVM cases cover
+instructions that clang could simplify away in the C tests.
+
+The original Python checker is available from the repository root.
 
 ```sh
-python tools/bounds.py --prover rust --stats
+python tools/test-bounds.py
+python tools/bounds.py --only rws-decompress --stats
 python tools/test-bounds.py --prover compare
 python tools/bounds.py --prover compare --seconds inf --stats
-python tools/bounds.py --prover compare --seconds inf --reach
-cargo test --locked --manifest-path tools/bounds-proof/Cargo.toml
 ```
 
-`--prover rust` builds the release executable in `tools/bounds-proof`
-with the locked dependencies. Each worker reuses one executable and sends
-it one LLVM function at a time. The Rust crate is independent of the R
-package build. The default, `--prover python`, runs the original Python
-implementation. With `--quick`, clang does all the work.
-
-`--prover compare` gives both provers the same IR and checks the exact
-set of unproved test numbers in each function before combining the
-results. A mismatch stops the run and lists the function and differing
-numbers. Use `--seconds inf` so a timeout in the slower prover cannot
-cause a difference. The regression tests already do this. A normal
-library report still exits with status 1 if there are unproved checks.
+The first two commands need only Python and clang. The Python driver
+also accepts `--prover rust` to use a persistent Rust worker per process.
+With `--prover compare` it sends both provers the same IR and checks the
+exact set of unproved test numbers for each function. Use `--seconds inf`
+so a timeout in one prover cannot cause a mismatch. To compare the two
+drivers as well, run the native and Python commands with the same flags
+and compare their reports and the `*.ll.tests.ll` files in separate
+`--keep` directories.
 
 ### Timing the checker
 
-Run these commands separately, repeating each a few times and comparing
-the medians. Use the same clang and machine for both.
+From the repository root, use the same clang for each run.
 
 ```sh
-python tools/bounds.py --prover python --seconds inf --timings --stats
+cargo run --release --locked --manifest-path tools/bounds-proof/Cargo.toml -- --seconds inf --timings --stats
+python tools/bounds.py --seconds inf --timings --stats
 python tools/bounds.py --prover rust --seconds inf --timings --stats
 ```
 
-The timings go to standard error. The proof time includes distributing
-functions, starting Rust workers when used, and collecting results. The
-total also includes compiling, instrumenting and optimizing the library
-and writing the report. Both are wall times and exclude the Cargo build.
+The timings go to standard error. Proof time includes distributing
+functions and collecting results. Total time also includes compiling,
+instrumenting and optimizing the library and writing the report. Both
+are wall times and exclude the Cargo build.
 
-On an arm64 Mac with Apple clang 21, Python 3.15.3 and Rust 1.89.0, three
-runs per prover with ten workers gave these medians. All six reports
-were identical. Clang left checks in 345 functions for the provers.
+On an arm64 Mac with Apple clang 21, Python 3.15.3 and Rust 1.89.0,
+three runs per configuration with ten workers gave the following medians.
+All reports were identical. Clang left checks in 345 functions.
 
-| Stage | Python | Rust | Speedup |
-|---|---:|---:|---:|
-| Proofs | 30.37 s | 3.82 s | 7.96× |
-| Whole checker | 35.74 s | 9.31 s | 3.84× |
+| Driver | Prover | Proof time | Total time |
+|---|---|---:|---:|
+| Python | Python | 30.37 s | 35.74 s |
+| Python | Rust | 3.82 s | 9.31 s |
+| Rust | Rust | 4.36 s | 7.89 s |
 
 ## How it works
 
-1. Clang writes the LLVM IR of a source without optimizing it. The script
+1. Clang writes the LLVM IR of a source without optimizing it. The checker
    gives each pointer two numbers, how far it is into its object and how
    large that is, and puts a test ahead of each access.
 2. Clang optimizes that. A test that it can prove is gone afterwards.

@@ -25,7 +25,17 @@ pub fn entry_label(text: &str) -> String {
         .find(head)
         .expect("missing function name")
         .end();
-    let params = &head[start..];
+    let end = closing(head, start - 1).expect("unbalanced LLVM parameters");
+    head[start..end]
+        .split(',')
+        .filter(|s| rx!(r"%\d+$").is_match(s))
+        .count()
+        .to_string()
+}
+
+pub(crate) fn closing(text: &str, open: usize) -> Option<usize> {
+    let start = open + 1;
+    let params = &text[start..];
     let (mut depth, mut quoted) = (1, false);
     for (i, c) in params.char_indices() {
         match c {
@@ -34,17 +44,13 @@ pub fn entry_label(text: &str) -> String {
             ')' if !quoted => {
                 depth -= 1;
                 if depth == 0 {
-                    return params[..i]
-                        .split(',')
-                        .filter(|s| rx!(r"%\d+$").is_match(s))
-                        .count()
-                        .to_string();
+                    return Some(start + i);
                 }
             }
             _ => {}
         }
     }
-    panic!("unbalanced LLVM parameters")
+    None
 }
 
 fn bits(s: &str) -> u32 {
@@ -68,11 +74,11 @@ fn size_of(kind: &str) -> Option<u64> {
 
 // LLVM arguments can contain attributes such as range(i64 0, 100).
 // As in borrows.split_arguments, split only at top-level commas.
-fn arguments(parts: &str) -> Vec<&str> {
+pub(crate) fn split_arguments(parts: &str) -> impl Iterator<Item = &str> {
     let mut depth = 0;
     let mut quoted = false;
     parts
-        .split(|c| {
+        .split(move |c| {
             match c {
                 '"' => quoted = !quoted,
                 _ if quoted => (),
@@ -83,8 +89,8 @@ fn arguments(parts: &str) -> Vec<&str> {
             }
             false
         })
-        .map(|part| part.trim().rsplit(' ').next().unwrap())
-        .collect()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 #[derive(Debug)]
@@ -167,7 +173,9 @@ impl<'a> Op<'a> {
             let (_, [ty, op, parts]) = c.extract();
             node.op = op;
             node.bits = bits(ty);
-            node.args = arguments(parts);
+            node.args = split_arguments(parts)
+                .map(|part| part.rsplit(' ').next().unwrap())
+                .collect();
         } else if let Some(c) = comparison.captures(text) {
             node.op = "icmp";
             node.flags = c.get(1).map_or("", |s| s.as_str());

@@ -1,0 +1,385 @@
+//! Track offsets through pointer arithmetic, phi nodes, and local
+//! storage. A slot gets shadow storage only when its address cannot escape.
+use super::*;
+
+pub(super) fn address(rest: &str) -> Result<(&str, &str, &str)> {
+    let c = rx!(
+        r#"^(?:inbounds |nuw |nusw |inrange\([^)]*\) )*\(?([\[{<].*?[\]}>]|[^,]+), ptr (%[-\w.]+|@(?:"[^"]*"|[-\w.$?]+)|null|getelementptr .*\))((?:, i\d+ [-%\w.]+)*)\)?$"#
+    )
+        .captures(rest).context("unsupported getelementptr")?;
+    Ok(c.extract::<3>().1.into())
+}
+
+pub(super) fn store_parts(rest: &str) -> Result<(&str, &str, &str)> {
+    let (_, [kind, value, to]) =
+        rx!(r"^(?:volatile |atomic )*([\[{<].*?[\]}>]|\S+) (.+), ptr (.+?)(?:, align.*)?$")
+            .captures(rest)
+            .context("unsupported store")?
+            .extract();
+    Ok((kind, value, to))
+}
+
+fn loaded(rest: &str) -> Option<&str> {
+    rx!(r", ptr (.+?)(?:, align.*)?$")
+        .captures(rest)?
+        .get(1)
+        .map(|s| s.as_str())
+}
+
+fn base(rest: &str) -> Option<&str> {
+    rx!(r", ptr (%[-\w.]+)")
+        .captures(rest)?
+        .get(1)
+        .map(|s| s.as_str())
+}
+
+impl<'a> Body<'a> {
+    pub(super) fn inspect(&mut self) -> Result<()> {
+        let mut saved = Map::default();
+        for &line in self.lines {
+            if let Some(c) = rx!(r"^\s+store \S+ (%[-\w.]+), ptr (%[-\w.]+)").captures(line) {
+                let (_, [value, ptr]) = c.extract();
+                if self.params.iter().any(|arg| last(arg) == value) {
+                    saved.entry(ptr).or_insert(value);
+                }
+            }
+            if let Some(c) = rx!(r"#dbg_declare\(ptr (%[-\w.]+), (!\d+)").captures(line) {
+                let (_, [ptr, var]) = c.extract();
+                let info = &self.module.info;
+                if info.number(var, "arg") != 0 {
+                    let r = saved.get(ptr).copied().unwrap_or(ptr);
+                    self.names.insert(
+                        r,
+                        (info.get(var, "name"), info.describe(info.get(var, "type"))),
+                    );
+                }
+            }
+            let Some((result, op, rest)) = parts(line) else {
+                continue;
+            };
+            let rest = clean(rest);
+            if !result.is_empty() {
+                self.defs.insert(result, (op, rest.to_string()));
+            }
+            if op == "store" {
+                let (ty, value, to) = store_parts(&rest)?;
+                if ty == "ptr" {
+                    self.stored
+                        .entry(to.to_owned())
+                        .or_default()
+                        .push(value.to_owned());
+                    if let Some(root) = self.root(value).map(str::to_owned) {
+                        self.escapes.insert(root);
+                    }
+                }
+            } else if matches!(op, "call" | "tail" | "ret" | "phi" | "select")
+                && !rest.contains("@llvm.")
+            {
+                for c in rx!(r"ptr [^%@,()]*(%[-\w.]+)").captures_iter(&rest) {
+                    if let Some(root) = self.root(&c[1]).map(str::to_owned) {
+                        self.escapes.insert(root);
+                    }
+                }
+                if let Some(c) =
+                    rx!(r"@rws_each_below\(ptr (?:noundef )?(%[-\w.]+)").captures(&rest)
+                {
+                    let var = self.variable(&c[1]).unwrap_or("").to_owned();
+                    self.each.entry(var).or_default();
+                }
+            }
+        }
+        for (&r, (op, rest)) in &self.defs {
+            if *op == "alloca" && rx!(r"^\[\d+ x ptr\]").is_match(rest) && !self.escapes.contains(r)
+            {
+                self.arrays.insert(r.into());
+            }
+        }
+        if self.arrays.is_empty() {
+            return Ok(());
+        }
+        for &line in self.lines {
+            let (ptr, init) = if let Some(c) =
+                rx!(r"@llvm\.mem\w+\.[\w.]+\(ptr [^%@,()]*(%[-\w.]+), (.*)\)").captures(line)
+            {
+                let (_, [ptr, init]) = c.extract();
+                (ptr, init)
+            } else if !line.trim_start().starts_with("store ptr ") {
+                let Some(c) = rx!(r"^\s+store \S+ .+, ptr (%[-\w.]+)").captures(line) else {
+                    continue;
+                };
+                (c.get(1).unwrap().as_str(), "")
+            } else {
+                continue;
+            };
+            let Some(array) = self
+                .root(ptr)
+                .filter(|a| self.arrays.contains(*a))
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let count = self.defs[array.as_str()].1[1..]
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse::<usize>()?;
+            if ptr != array || !init.starts_with(&format!("i8 0, i64 {},", 8 * count)) {
+                self.arrays.remove(&array);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn def(&self, r: &str) -> (&str, &str) {
+        self.defs
+            .get(r)
+            .map_or(("", ""), |(op, rest)| (*op, rest.as_str()))
+    }
+
+    pub(super) fn root<'b>(&'b self, mut register: &'b str) -> Option<&'b str> {
+        for _ in 0..60 {
+            let (op, rest) = self.def(register);
+            match op {
+                "alloca" => return Some(register),
+                "getelementptr" => register = base(rest)?,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    pub(super) fn variable(&self, register: &str) -> Option<&str> {
+        let (mut op, mut rest) = self.def(register);
+        for _ in 0..60 {
+            if !matches!(op, "getelementptr" | "load") {
+                return None;
+            }
+            let r = base(rest)?;
+            if op == "load" {
+                return (self.def(r).0 == "alloca").then_some(r);
+            }
+            (op, rest) = self.def(r);
+        }
+        None
+    }
+
+    fn moved(&mut self, r: &str) -> Result<bool> {
+        if let Some(&m) = self.moving.get(r) {
+            return Ok(m);
+        }
+        self.moving.insert(r.into(), false);
+        let Some((op, rest)) = self.defs.get(r).cloned() else {
+            return Ok(false);
+        };
+        let mut moved = false;
+        match op {
+            "getelementptr" => {
+                let (_, base, steps) = address(&rest)?;
+                let first = steps.split(", ").nth(1).context("missing pointer index")?;
+                moved = last(first) != "0" || self.moved(base)?;
+            }
+            "load" => {
+                if let Some(values) = loaded(&rest).and_then(|a| self.stored.get(a)).cloned() {
+                    for value in values {
+                        if self.moved(&value)? {
+                            moved = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            "phi" | "select" => {
+                for m in rx!(r"%[-\w.]+").find_iter(&rest) {
+                    if self.defs.contains_key(m.as_str()) && self.moved(m.as_str())? {
+                        moved = true;
+                        break;
+                    }
+                }
+            }
+            _ => (),
+        }
+        self.moving.insert(r.into(), moved);
+        Ok(moved)
+    }
+
+    pub(super) fn kept(&self, address: &str) -> bool {
+        let (op, rest) = self.def(address);
+        op == "alloca" && rest.starts_with("ptr") && !self.escapes.contains(address)
+            || self.root(address).is_some_and(|a| self.arrays.contains(a))
+    }
+
+    pub(super) fn keeps(&mut self, address: &str, part: &str) -> String {
+        let Some(array) = self.root(address).filter(|a| self.arrays.contains(*a)) else {
+            return beside(address, part);
+        };
+        let slot = beside(array, part);
+        let [offset, _] = self.bounds(address);
+        self.emit(format!("getelementptr i8, ptr {slot}, i64 {offset}"))
+    }
+
+    pub(super) fn same(&self, register: &str) -> String {
+        let mut r = register;
+        for _ in 0..20 {
+            let ("load", rest) = self.def(r) else { break };
+            let Some(address) = loaded(rest).filter(|p| self.kept(p)) else {
+                break;
+            };
+            let Some([value]) = self.stored.get(address).map(Vec::as_slice) else {
+                break;
+            };
+            r = value;
+        }
+        r.to_owned()
+    }
+
+    pub(super) fn one(&self, pointer: &str, size: &str) -> bool {
+        let mut r = pointer;
+        for _ in 0..20 {
+            if let Some(&bytes) = self.single.get(r) {
+                return size.parse::<u64>().is_ok_and(|n| n <= bytes);
+            }
+            let ("load", rest) = self.def(r) else { break };
+            let Some(address) = loaded(rest).filter(|p| self.kept(p)) else {
+                break;
+            };
+            let Some(values) = self.stored.get(address) else {
+                break;
+            };
+            if !values.iter().all(|v| v == &values[0]) {
+                break;
+            }
+            r = &values[0];
+        }
+        false
+    }
+
+    fn global(&mut self, symbol: &str) -> String {
+        match self.module.globals.get(symbol) {
+            Some(kind) => Self::bytes(kind),
+            None => self.unknown(),
+        }
+    }
+
+    pub(super) fn bounds(&mut self, operand: &str) -> Bounds {
+        let operand = operand.trim();
+        if let Some(at) = self.size.get(operand) {
+            return at.clone();
+        }
+        if matches!(operand, "null" | "undef" | "poison") {
+            return range("0");
+        }
+        if operand.starts_with('@') {
+            return range(self.global(operand));
+        }
+        if let Some(rest) = operand.strip_prefix("getelementptr ") {
+            if let Ok((_, base, _)) = address(rest) {
+                if base.starts_with('@') {
+                    let offset = self.emit(format!(
+                        "sub i64 ptrtoint (ptr {operand} to i64), ptrtoint (ptr {base} to i64)"
+                    ));
+                    return [offset, self.global(base)];
+                }
+            }
+        }
+        range(self.unknown())
+    }
+
+    pub(super) fn access(&mut self, address: &str, kind: &str, what: &str) {
+        if self.root(address) == Some(address) || address.starts_with('@') {
+            return;
+        }
+        let size = Self::bytes(kind);
+        if !self.one(address, &size) {
+            let at = self.bounds(address);
+            self.test(at, &size, what, None);
+        }
+    }
+
+    pub(super) fn alloca(&mut self, line: &str, r: &str, rest: &str) {
+        self.out.push(line.into());
+        let kind = first_type(rest);
+        self.size.insert(r.into(), range(Self::bytes(kind)));
+        if kind == "ptr" && !self.escapes.contains(r) || self.arrays.contains(r) {
+            for part in ["o", "n"] {
+                self.out.push(format!(
+                    "  {} = alloca {}",
+                    beside(r, part),
+                    kind.replace("ptr", "i64")
+                ));
+            }
+        }
+    }
+
+    pub(super) fn gep(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
+        self.out.push(line.into());
+        let (mut kind, base, steps) = address(rest)?;
+        let [mut offset, mut extent] = self.bounds(base);
+        for (i, index) in steps.split(", ").skip(1).enumerate() {
+            let (ty, x) = index.split_once(' ').context("missing pointer index")?;
+            if i != 0 && !kind.starts_with('[') {
+                if self.moved(base)? {
+                    self.test(
+                        [offset, extent],
+                        &Self::bytes(kind),
+                        "takes a field of",
+                        None,
+                    );
+                }
+                let body = self.module.bodies.get(kind).copied().unwrap_or(kind);
+                kind = *members(body)?
+                    .get(x.parse::<usize>()?)
+                    .context("unknown field")?;
+                offset = "0".into();
+                extent = Self::bytes(kind);
+                continue;
+            }
+            if i != 0 {
+                kind = kind
+                    .strip_suffix(']')
+                    .and_then(|s| s.split_once(" x "))
+                    .context("invalid array type")?
+                    .1;
+            }
+            let value = self.wide(ty, x, true);
+            if i == 0 && value == "0" {
+                continue;
+            }
+            let size = Self::bytes(kind);
+            let by = if let Ok(n) = size.parse() {
+                self.times(value, n, false)
+            } else {
+                self.emit(format!("mul i64 {value}, {size}"))
+            };
+            offset = self.plus(offset, by);
+        }
+        self.size.insert(r.into(), [offset, extent]);
+        Ok(())
+    }
+
+    pub(super) fn phi(&mut self, line: &str, r: &str, rest: &str) {
+        self.out.push(line.into());
+        if rest.starts_with("ptr") {
+            let names = [beside(r, "phi.o"), beside(r, "phi.n")];
+            for (part, name) in names.iter().enumerate() {
+                let values: Vec<_> = rx!(r#"\[ (.+?), (%[-\w."]+) \]"#)
+                    .captures_iter(rest)
+                    .map(|c| format!("[ <{part} {}>, {} ]", &c[1], &c[2]))
+                    .collect();
+                self.out
+                    .push(format!("  {name} = phi i64 {}", values.join(", ")));
+            }
+            self.size.insert(r.into(), names);
+        }
+    }
+
+    pub(super) fn select(&mut self, line: &str, r: &str, rest: &str) {
+        self.out.push(line.into());
+        if let Some(c) = rx!(r"^(i1 \S+), ptr (.+), ptr (.+)$").captures(rest) {
+            let [o1, n1] = self.bounds(&c[2]);
+            let [o2, n2] = self.bounds(&c[3]);
+            let at = self.emit(format!("select {}, i64 {o1}, i64 {o2}", &c[1]));
+            let n = self.emit(format!("select {}, i64 {n1}, i64 {n2}", &c[1]));
+            self.size.insert(r.into(), [at, n]);
+        }
+    }
+}
