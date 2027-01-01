@@ -180,6 +180,22 @@ fn adjacent_tags() {
     assert_eq!(left, BTreeSet::from([1, 3]));
 }
 
+// Twelve counters make 132 candidates from pairs alone. The bound on
+// the thirteenth comes from the test inside the loop.
+#[test]
+fn crowded_loop() {
+    let asked = FxHashSet::from_iter([1]);
+    let body = include_str!("fixtures/crowded.ll");
+    assert!(bounds_proof::unproved(body, &asked, f64::INFINITY).is_empty());
+    for changed in [
+        body.replace("icmp ult i64 %k, %n", "icmp ule i64 %k, %n"),
+        body.replace("add i64 %k, 1", "add i64 %k, 2"),
+    ] {
+        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1]));
+    }
+}
+
 fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {
     let mut count = 0;
     let mut errors = vec![];

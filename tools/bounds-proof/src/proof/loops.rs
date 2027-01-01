@@ -397,22 +397,6 @@ impl<'a> Proof<'a> {
                     by_turns.insert(a, value);
                 }
             }
-            for &r in phis {
-                for &s in phis {
-                    if r >= s {
-                        continue;
-                    }
-                    let (a, b) = (c.atom(r), c.atom(s));
-                    let x = var(a).minus(&starts[&a]);
-                    let y = var(b).minus(&starts[&b]);
-                    let line = match (steps.get(&a), steps.get(&b)) {
-                        (Some(i), Some(j)) => j.times(&x).minus(&i.times(&y)),
-                        _ => x.minus(&y),
-                    };
-                    add(line.clone());
-                    add(line.neg());
-                }
-            }
         }
         // Prefer simple loop tests before trying their precise offsets.
         let mut exact = vec![];
@@ -450,6 +434,26 @@ impl<'a> Proof<'a> {
                         add(q.clone());
                         add(q.offset(-1));
                     }
+                }
+            }
+        }
+        // The loop's own tests come before the pairs. Their number grows
+        // with the square of the phis, and would otherwise fill the list.
+        if enter.len() == 1 {
+            for &r in phis {
+                for &s in phis {
+                    if r >= s {
+                        continue;
+                    }
+                    let (a, b) = (c.atom(r), c.atom(s));
+                    let x = var(a).minus(&starts[&a]);
+                    let y = var(b).minus(&starts[&b]);
+                    let line = match (steps.get(&a), steps.get(&b)) {
+                        (Some(i), Some(j)) => j.times(&x).minus(&i.times(&y)),
+                        _ => x.minus(&y),
+                    };
+                    add(line.clone());
+                    add(line.neg());
                 }
             }
         }
