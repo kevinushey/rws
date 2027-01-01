@@ -9,17 +9,17 @@
  * matrix layouts all leave the slots alone.
  */
 struct rws_mask {
-  size_t rows;
+  size_t rows RWS_AT_MOST(RWS_MASK_MAX_ROWS);
   size_t dense;
   size_t runs;
-  uint64_t* bits RWS_OWNED; /* the first of 64 rows is the lowest bit of a word */
+  uint64_t* bits RWS_OWNED RWS_HAS((rows + 63) / 64); /* the first of 64 rows is the lowest bit of a word */
 };
 
 struct rws_masks {
   rws_mask slots[RWS_MASK_SLOTS];
-  unsigned next;
+  unsigned next RWS_AT_MOST(RWS_MASK_SLOTS - 1);
   rws_mask found; /* what find_mask() did not have: its bits are in 'scratch' */
-  uint8_t* block RWS_OWNED;
+  uint8_t* block RWS_OWNED RWS_HAS(RWS_BLOCK_SIZE);
   uint64_t scratch[RWS_MASK_MAX_ROWS / 64];
 };
 
