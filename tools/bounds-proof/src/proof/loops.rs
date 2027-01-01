@@ -615,6 +615,42 @@ impl<'a> Proof<'a> {
         found
     }
 
+    // The least and the most that one turn adds to a phi whose next
+    // value is chosen among several, each the phi and a constant.
+    fn step_range(&self, head: &str, r: &str) -> Option<(Int, Int)> {
+        let c = self.code;
+        let info = &c.loops[head];
+        let ins = &c.defs[r];
+        let itself = var(c.atom(r));
+        let mut from: Vec<&str> = info.back.iter().map(|b| ins.incoming_value(b)).collect();
+        let mut seen = Set::default();
+        let mut range: Option<(Int, Int)> = None;
+        while let Some(v) = from.pop() {
+            if !seen.insert(v) {
+                continue;
+            }
+            if seen.len() > 8 {
+                return None;
+            }
+            let chosen = c.defs.get(v).filter(|_| {
+                v != r && c.home.get(v).is_some_and(|b| info.inside.contains(b) && *b != head)
+            });
+            match chosen {
+                Some(op) if op.op == "phi" => from.extend(op.incoming().map(|(x, _)| x)),
+                Some(op) if op.op == "select" => from.extend([op.args[1], op.args[2]]),
+                _ => {
+                    let by = self.guess(v, ins.bits, &[], &Moved::default()).minus(&itself);
+                    let n = by.value()?.clone();
+                    range = Some(match range {
+                        None => (n.clone(), n),
+                        Some((low, high)) => (low.min(n.clone()), high.max(n)),
+                    });
+                }
+            }
+        }
+        range.filter(|(low, high)| low != high)
+    }
+
     // A logical shift on every back edge loses at least 'step' bits
     // each turn. If taking the edge requires the old value to be at
     // least 2^k, only ceil((bits - k) / step) edges are possible.
@@ -692,6 +728,7 @@ impl<'a> Proof<'a> {
         let none = Moved::default();
         let mut starts = Values::default();
         let mut steps = Values::default();
+        let mut ranges = vec![];
         let mut counts = var(turns);
         for &r in phis {
             let a = c.atom(r);
@@ -713,6 +750,8 @@ impl<'a> Proof<'a> {
                     counts = itself;
                 }
                 steps.insert(a, by[0].clone());
+            } else if let Some(range) = self.step_range(head, r) {
+                ranges.push((a, range));
             }
         }
         let mut by_turns = Values::default();
@@ -772,6 +811,16 @@ impl<'a> Proof<'a> {
                         add(q.offset(-1));
                     }
                 }
+            }
+        }
+        // A counter that goes up by one of several constants is between
+        // the least and the most of them each time: a count of what was
+        // kept is at most the number of turns.
+        if enter.len() == 1 {
+            for (a, (low, high)) in ranges {
+                let gone = var(a).minus(&starts[&a]);
+                add(gone.minus(&counts.times(&Poly::constant(low))));
+                add(counts.times(&Poly::constant(high)).minus(&gone));
             }
         }
         // The loop's own tests come before the pairs. Their number grows
