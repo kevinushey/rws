@@ -273,7 +273,9 @@ impl Body<'_> {
                     let rest = clean(rest);
                     let (_, _, address) = pointers::store_parts(&rest).ok()?;
                     let (object, ty, i) = self.field_of(address)?;
-                    if object != base || ty != structure {
+                    // Consecutive assignments can each reload the struct
+                    // pointer from the same single-assignment local.
+                    if ty != structure || self.same(&object) != self.same(base) {
                         return None;
                     }
                     if self.module.info.fields(&ty).get(i)?.0 == field {

@@ -44,6 +44,39 @@ void valid_tag(space* s)
   s->tag = 7;
 }
 
+void reset_tag(space* s)
+{
+  s->size = 0;
+  s->tag = 0;
+}
+
+void reset_alias(space* s)
+{
+  space* alias = s;
+  s->size = 0;
+  alias->tag = 0;
+}
+
+void wrong_object(space* s, space* other)
+{
+  s->size = 0; //!
+  other->tag = 0;
+}
+
+void bad_pair(space* s)
+{
+  s->size = 0;
+  s->tag = 7; //!
+}
+
+unsigned read_between(space* s)
+{
+  s->size = 0; //!
+  unsigned old = s->tag;
+  s->tag = 0;
+  return old;
+}
+
 void check_tag(const space* s)
 {
   if (s->tag == 7) {

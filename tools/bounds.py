@@ -902,7 +902,9 @@ class Body:
                 continue
             store = re.match(r"\s+store .*, ptr (" + LOCAL + ")", line)
             place = store and self.field_of(store[1])
-            if not place or place[:2] != (base, struct) or place[2] >= len(listed):
+            if not place or place[1] != struct or place[2] >= len(listed):
+                break
+            if self.same(place[0]) != self.same(base):
                 break
             if listed[place[2]][0] == field:
                 return i
