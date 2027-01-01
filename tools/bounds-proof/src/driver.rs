@@ -46,6 +46,13 @@ pub struct Source {
     text: String,
 }
 
+impl Source {
+    // The Zstandard wrapper supplies signatures, but its body is never checked.
+    fn checked(&self) -> bool {
+        self.name != "rws-zstd.c"
+    }
+}
+
 #[derive(Clone)]
 pub struct FileReport {
     pub name: String,
@@ -288,14 +295,12 @@ impl<'a> Study<'a> {
         baseline: Option<&Report>,
         pending: Option<&Map<String, Set<usize>>>,
     ) -> Result<Report> {
-        // The Zstandard wrapper contributes signatures only. Even with
-        // --only, collect contracts from all sources before filtering.
         let tested = self
             .modules
             .par_iter()
             .zip(self.sources)
             .filter(|(_, s)| {
-                s.name != "rws-zstd.c"
+                s.checked()
                     && s.name.contains(options.only)
                     && pending.is_none_or(|p| p.contains_key(&s.name))
             })

@@ -21,7 +21,11 @@ fn discovery_and_audit() -> Result<()> {
             .to_string(),
     ];
     let work = tempfile::tempdir()?;
-    let files = [case.join("buffers.c"), case.join("caller.c")];
+    let files = [
+        case.join("buffers.c"),
+        case.join("caller.c"),
+        case.join("rws-zstd.c"),
+    ];
     let sources = compiler.compile(&files, &flags, work.path())?;
     let options = Options {
         seconds: f64::INFINITY,
@@ -81,6 +85,8 @@ fn discovery_and_audit() -> Result<()> {
     assert_eq!((trial.closed, trial.added, trial.net()), (1, 1, 0));
     assert_eq!(find("samples.values RWS_HAS(count)").net(), 1);
     assert_eq!(find("allocate() RWS_RETURNS(bytes)").net(), 1);
+    assert!(groups.iter().any(|g| g.name == "unchecked() result"));
+    assert!(!trials.iter().any(|t| t.note.contains("unchecked")));
     assert!(!trials.iter().any(|t| t.note.contains("prefix")));
     assert!(trials.windows(2).all(|pair| pair[0].net() >= pair[1].net()));
     Ok(())

@@ -130,6 +130,15 @@ impl Compiler {
             ..*options
         };
         let mut base = study.check(&study.library, &all, None)?;
+        // A return contract needs a definition where we can check it.
+        // A signature alone would let a trial assume the guessed length.
+        let definitions: Set<_> = study
+            .modules
+            .iter()
+            .zip(sources)
+            .filter(|(_, s)| s.checked())
+            .flat_map(|(module, _)| module.defined_functions())
+            .collect();
         let mut counts = BTreeMap::new();
         for (s, module) in sources.iter().zip(&study.modules) {
             if !s.name.contains(options.only) {
@@ -140,6 +149,9 @@ impl Compiler {
             };
             for id in f.left.union(&f.conditional) {
                 if let Some(origin) = f.origins.get(id) {
+                    if matches!(origin, Origin::Result(key) if !definitions.contains(key)) {
+                        continue;
+                    }
                     for (i, candidate) in origin
                         .candidates(&study.library, module)
                         .into_iter()

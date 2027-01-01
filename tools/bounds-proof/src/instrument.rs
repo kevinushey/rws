@@ -158,6 +158,10 @@ impl<'a> Module<'a> {
         }
     }
 
+    pub fn defined_functions(&self) -> impl Iterator<Item = String> + '_ {
+        self.definitions.keys().map(|name| self.key(name))
+    }
+
     pub fn collect(&self, lib: &mut Library) {
         for (name, sig) in self.info.signatures() {
             lib.signatures.insert(self.key(name), sig);

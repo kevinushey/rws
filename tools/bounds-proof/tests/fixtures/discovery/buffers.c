@@ -45,3 +45,13 @@ void row(uint8_t* p, size_t i, size_t stride)
 {
   p[i * stride + 1] = 0;
 }
+
+uint8_t* unchecked(size_t bytes);
+
+void via_wrapper(size_t n)
+{
+  uint8_t* p = unchecked(n);
+  if (p && n)
+    p[n - 1] = 0;
+  sink(p);
+}
