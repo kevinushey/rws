@@ -187,7 +187,11 @@ impl<'a> Op<'a> {
         } else if let Some(c) = other.captures(text) {
             node.bits = bits(c.iter().skip(1).flatten().next().unwrap().as_str());
         }
-        if let Some(c) = rx!(r"\brange\(i\d+ (-?\d+), (-?\d+)\)").captures(text) {
+        // Only a range before the callee describes the result. Arguments
+        // can have their own ranges, even on a call returning i1.
+        let result =
+            rx!(r"^(?:tail |musttail |notail )?call (?:\w+ )*range\(i\d+ (-?\d+), (-?\d+)\)");
+        if let Some(c) = result.captures(text) {
             if let (Ok(l), Ok(h)) = (c[1].parse(), c[2].parse()) {
                 if 0 <= l && l < h {
                     node.range = Some((l, h));

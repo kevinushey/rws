@@ -92,6 +92,10 @@ def main():
         found = prove((body, {1}, float("inf")))
         failed += found != {1}
         print(f"{'ok' if found == {1} else 'FAILED'}: {name}")
+    ranges = (FIXTURES / "call-range.ll").read_text(encoding="utf-8")
+    found = prove((ranges, {1, 2}, float("inf")))
+    failed += found != {1}
+    print(f"{'ok' if found == {1} else 'FAILED'}: separate call result and argument ranges")
     guards = (FIXTURES / "guards.ll").read_text(encoding="utf-8")
     found = prove((guards, {1, 2}, float("inf")))
     failed += found != {1}

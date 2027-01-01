@@ -21,6 +21,14 @@ fn alternatives_and_range_attributes() {
 }
 
 #[test]
+fn call_result_and_argument_ranges() {
+    let asked = FxHashSet::from_iter([1, 2]);
+    let body = include_str!("fixtures/call-range.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([1]));
+}
+
+#[test]
 fn conditional_capacity() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/guards.ll");

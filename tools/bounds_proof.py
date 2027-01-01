@@ -643,7 +643,8 @@ class Proof:
                 a, b = constant(of(1)), constant(of(2))
                 if a is not None and b is not None:
                     result += [plus(itself, number(-min(a, b))), plus(number(max(a, b)), itself, -1)]
-        found = re.search(r"\brange\(i\d+ (-?\d+), (-?\d+)\)", text)
+        # Only a range before the callee describes the result. Arguments can have their own ranges.
+        found = re.match(r"(?:tail |musttail |notail )?call (?:\w+ )*range\(i\d+ (-?\d+), (-?\d+)\)", text)
         if found and 0 <= int(found.group(1)) < int(found.group(2)):
             result += [plus(itself, number(-int(found.group(1)))), plus(number(int(found.group(2)) - 1), itself, -1)]
         return result
