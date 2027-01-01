@@ -123,6 +123,29 @@ test_that("searching compiled constants stops at the C stack limit", {
   expect_match(result, "C stack")
 })
 
+test_that("a list that drops an element does not hide a reference to the global environment", {
+  # all of the global environment is saved
+  skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)
+
+  x <- forgetful_list(global_fn(function() value))
+  f <- compiler::cmpfun(as.function(list(call("quote", x)), envir = globalenv()))
+  assign("f", f, globalenv())
+  file <- tempfile()
+  on.exit({
+    rm(f, envir = globalenv())
+    unlink(file)
+  })
+
+  start_forgetting(x)
+  rws_save(file, globalenv())
+  target <- new.env()
+  rws_load(file, target)
+
+  # The search for the reference finds it in the second element, and the
+  # expression goes out for R to compile where it is loaded.
+  expect_false(is_compiled(target$f))
+})
+
 test_that("a function in an attribute of an ALTREP vector goes where the global environment is loaded", {
   # all of the global environment is saved
   skip_if_not(length(setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")) == 0L)

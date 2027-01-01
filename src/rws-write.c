@@ -276,8 +276,12 @@ static bool readable_dim(SEXP dim)
   if (!ALTREP(dim))
     return true;
 
-  return rws_altrep_class_package(dim) == Rf_install("base") &&
-         rws_altrep_class_name(dim) == Rf_install("compact_intseq");
+  if (rws_altrep_class_package(dim) != Rf_install("base") ||
+      rws_altrep_class_name(dim) != Rf_install("compact_intseq"))
+    return false;
+
+  RWS_TRUSTED_PLAIN(dim, "R's own sequences run no code of a package");
+  return true;
 }
 
 static uint32_t matrix_rows(SEXP dim, size_t n)
@@ -2072,6 +2076,7 @@ static bool write_dictionary(
       order[table->ids[i]] = table->keys[i];
   }
 
+  RWS_TRUSTED_PLAIN(order, "they are the strings of the vector");
   if (use && (n < 4096 || distinct > (size_t) n / 16))
     use = dictionary_saves(w, strings, n, labels);
 
@@ -2598,7 +2603,7 @@ static bool write_dates(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t 
  * from, in order of first use, and 'ids' its position there for each row.
  */
 typedef struct digits_column {
-  const SEXP* strings;
+  const SEXP* strings RWS_PLAIN;
   R_xlen_t n;
   rws_digits shape;
   bool repeat;
@@ -3248,6 +3253,7 @@ static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
     if ((type != INTSXP && type != REALSXP && type != STRSXP && type != LGLSXP) || rws_plain_elements(w, x) == NULL)
       return false;
     R_xlen_t rows = XLENGTH(x);
+    RWS_TRUSTED("the first was let in before the others are compared with it");
     if (rows < RWS_CONTEXT_SAMPLE_ROWS || rows > RWS_ORDER_MAX_ROWS || rows != XLENGTH(items[0]))
       return false;
     if (rws_has_attributes(x) && (rws_has_class_wrapper(w, x, true) || rws_map_attributes(x, complex_attribute, NULL)))
@@ -3478,6 +3484,7 @@ static bool fit_unchanged(rws_writer* w, const rws_fit* fit, SEXP x)
       return false;
   }
 
+  RWS_TRUSTED_PLAIN(x, "it is one of the two that fit_vector() let in");
   return fit->callbacks == w->callbacks ||
     rws_fit_hash(x) == (x == fit->residuals ? fit->residuals_hash : fit->effects_hash);
 }
@@ -3872,6 +3879,7 @@ static bool can_spare(rws_writer* w, const double* const vectors[2], unsigned ki
   /* An element before the matrix can have had it, or a copy of it. */
   SEXP element = VECTOR_ELT(fit->list, fit->at[kind]);
   SEXP data = ALTREP(element) ? R_altrep_data1(element) : element;
+  RWS_TRUSTED_PLAIN(data, "glm_held() gave its elements, so that it is what fit_source() let in");
   return !fit_written(w, element) && !rws_column_is_reference(w, NULL, 0, data);
 }
 
@@ -4001,6 +4009,7 @@ static void glm_qr(rws_writer* w, SEXP qr, R_xlen_t at, rws_glm* fit)
     return;
 
   /* lm.fit() names the columns of a pivoted matrix, which wraps it */
+  RWS_TRUSTED_PLAIN(qr, "fit_names() gave its names");
   SEXP matrix = VECTOR_ELT(qr, at_matrix);
   SEXP inside = TYPEOF(matrix) == REALSXP ? rws_plain_elements(w, matrix) : NULL;
   SEXP dim = inside != NULL ? rws_map_attributes(matrix, find_attribute, R_DimSymbol) : NULL;
@@ -4368,6 +4377,7 @@ static RWS_NOINLINE bool plan_model(
       rws_has_class_wrapper(w, frame, true))
     return false;
 
+  RWS_TRUSTED_PLAIN(qr, "fit_names() gave its names");
   SEXP matrix = VECTOR_ELT(qr, at_matrix);
   SEXP elements = TYPEOF(matrix) == REALSXP ? rws_plain_elements(w, matrix) : NULL;
   if (elements == NULL)
@@ -4672,6 +4682,7 @@ static bool partition_shape(
       small_bytes += PARTITION_ITEM_HEADER + length * sizeof(int);
   }
 
+  RWS_TRUSTED_PLAIN(items, "all are row_numbers()");
   if (rows < RWS_PARTITION_MIN_ROWS || rows > INT_MAX || (size_t) n > rows)
     return false;
   if (growable != 0 && growable != (size_t) n)
@@ -4987,8 +4998,10 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
   rws_column_order order = { 0 };
   /* The reader takes an order only for a list with attributes of its own. */
   if (table && (tag & RWS_FLAG_ATTR) && w->policy.try_column_order && elements == x &&
-      !ALTREP(x) && (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n))
+      !ALTREP(x) && (tag & RWS_KIND_MASK) == RWS_LIST && orderable(w, items, n)) {
+    RWS_TRUSTED_PLAIN(items, "orderable() lets in none that would run code");
     order = rws_plan_column_order(w, items, (unsigned) n, (size_t) XLENGTH(items[0]));
+  }
 
   /* a reader takes another order only for a list with attributes */
   list_plans* plans = NULL;
@@ -5062,6 +5075,7 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
     looked_up = write_value(w, items[i], filling.ids, name);
     /* Its attributes can run code, as labels that R has yet to make of
        numbers do. An id then holds it, and what it went out with. */
+    RWS_TRUSTED_PLAIN(factor, "is_factor() lets in none that is ALTREP");
     if (factor != NULL && (callbacks == w->callbacks || (fit_written(w, factor) && factor_kept(w, factor))))
       code_factor(w, framing, i, factor);
   }
@@ -5289,8 +5303,10 @@ static SEXP bound_value(SEXP sym, SEXP env)
    running R code; or NULL. */
 static SEXP namespace_spec(SEXP env)
 {
-  if (env == R_BaseNamespace)
+  if (env == R_BaseNamespace) {
+    RWS_TRUSTED("the spec of the base namespace is R's own");
     return R_NamespaceEnvSpec(env);
+  }
 
   SEXP info = bound_value(R_NamespaceEnvSymbol, env);
   if (info == NULL || TYPEOF(info) != ENVSXP)
@@ -5323,8 +5339,10 @@ static bool is_namespace(rws_writer* w, SEXP env)
 /* R_IsPackageEnv() can inspect the elements of the name attribute. */
 static bool is_package_env(rws_writer* w, SEXP env)
 {
-  if (rws_has_attributes(env))
-    inspect_attribute(w, env, Rf_install("name"));
+  if (rws_has_attributes(env)) {
+    SEXP name = inspect_attribute(w, env, Rf_install("name"));
+    RWS_ATTRIBUTES_ASK(env, name, "R_IsPackageEnv() asks no other");
+  }
   return R_IsPackageEnv(env);
 }
 
@@ -5490,6 +5508,7 @@ static void write_bindings(rws_writer* w, SEXP env, SEXP names, bool reverse)
     SEXP sym = Rf_installTrChar(STRING_ELT(names, pos));
     SEXP source = env;
     if (count != 0 && VECTOR_ELT(cells, pos) != R_NilValue) {
+      RWS_TRUSTED_PLAIN(visible, "shadowed_bindings() allocates it with the cells");
       SEXP head = VECTOR_ELT(visible, pos);
       if (head == R_NilValue) {
         source = probe;
@@ -5743,6 +5762,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     if (rws_has_class_wrapper(w, ranks[j].value, true))
       continue;
     /* too large for a source: see write_atomic() */
+    RWS_TRUSTED("long_matrix() lets in none that is ALTREP");
     if ((uint64_t) XLENGTH(ranks[j].value) * (TYPEOF(ranks[j].value) == INTSXP ? 4 : 8) > RWS_DERIVED_BUDGET)
       continue;
 
@@ -5754,6 +5774,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
     R_xlen_t left = 0;
     for (R_xlen_t k = 0; k < n_holders; k++) {
       R_xlen_t i = holders[k];
+      RWS_TRUSTED("holds_long_matrix() lets in none that is ALTREP");
       if (!holds_product(w, ranks[i].value, rows, terms, &steps)) {
         holders[left++] = i;
         continue;
@@ -5782,6 +5803,7 @@ static SEXP tables_first(rws_writer* w, SEXP env, SEXP names)
    the table that finds them does not come back. */
 static void refuse_database(SEXP env, bool by_class)
 {
+  RWS_TRUSTED("the class is only asked before the first object is written");
   if (rws_env_is_database(env) || (by_class && Rf_inherits(env, "UserDefinedDatabase")))
     rws_error("rws: cannot save a user-defined database environment");
 }
@@ -5828,6 +5850,7 @@ void rws_write_workspace(rws_writer* w, SEXP env)
 {
   SEXP names = PROTECT(rws_workspace_names(env));
   names = PROTECT(tables_first(w, env, names));
+  RWS_TRUSTED_PLAIN(names, "they are the same names, or a new vector of them");
   if (w->policy.try_predictions)
     note_fits(w, env, names);
   write_bindings(w, env, names, false);
@@ -5850,6 +5873,7 @@ static bool needs_frame_cells(SEXP frame)
 static void write_frame_cells(rws_writer* w, SEXP frame)
 {
   w->flags |= RWS_HEADER_FRAME_CELLS;
+  RWS_TRUSTED_PLAIN(frame, "it is a pairlist");
   R_xlen_t remaining = Rf_xlength(frame);
   rws_put_varint(w, (uint64_t) remaining);
   SEXP probe = PROTECT(binding_probe(w, RWS_USE_FRAME_CELLS));
@@ -6018,6 +6042,7 @@ static bool is_wrapper(rws_writer* w, SEXP x, SEXPTYPE type)
 
   SEXP wrapped = R_altrep_data1(x);
   before_altrep_access(w, wrapped);
+  RWS_ASKS_ONLY(x, wrapped, "R's own wrappers ask the vector inside them");
   return (SEXPTYPE) TYPEOF(wrapped) == type && XLENGTH(wrapped) == XLENGTH(x);
 }
 
@@ -6223,11 +6248,11 @@ static void write_wrapper(rws_writer* w, SEXP x, uint8_t tag)
 /* ---- objects written with R's own serialization ---- */
 
 typedef struct native_output {
-  SEXP bytes;
+  SEXP bytes RWS_PLAIN;
   PROTECT_INDEX bytes_index;
   size_t size;
 
-  SEXP hooks;
+  SEXP hooks RWS_PLAIN;
   PROTECT_INDEX hooks_index;
   R_xlen_t n_hooks;
 
@@ -6391,12 +6416,15 @@ static bool search_for_root(rws_writer* w, SEXP x)
     }
     case VECSXP:
     case EXPRSXP:
-      before_altrep_access(w, x);
-      for (R_xlen_t i = 0; i < XLENGTH(x); i++) {
+      /* Each time around: the search goes by where the elements are, and
+         a list of a package's can drop one when it is asked for the next. */
+      for (R_xlen_t i = 0;; i++) {
+        before_altrep_access(w, x);
+        if (i >= XLENGTH(x))
+          return false;
         if (refers_to_root(w, VECTOR_ELT(x, i)))
           return true;
       }
-      return false;
     default:
       return false;
     }
@@ -6655,8 +6683,10 @@ static SEXP native_subject(rws_writer* w, SEXP x, native_output* out)
 
   /* the one bit of the gp field, which R's serialization writes, that R
      gives an ALTREP vector; Rf_asS4() copies one that looks shared */
-  if (Rf_isS4(x))
+  if (Rf_isS4(x)) {
+    RWS_TRUSTED("nothing else has the twin yet, so that it is not copied");
     Rf_asS4(twin, TRUE, 0);
+  }
 
   if ((Rf_isObject(twin) != 0) != object || (Rf_isS4(twin) != 0) != (Rf_isS4(x) != 0)) {
     rws_map_attributes(twin, drop_stand_in, handle);
@@ -6749,12 +6779,14 @@ static bool env_runs_code(SEXP env)
     SEXP spec = bound_value(R_SpecSymbol, info);
     if (spec != NULL && ALTREP(spec))
       return true;
+    RWS_KNOWN_PLAIN(spec);
   }
 
   SEXP name = rws_has_attributes(env) ? rws_map_attributes(env, find_attribute, Rf_install("name")) : NULL;
   if (name != NULL && ALTREP(name))
     return true;
 
+  RWS_ATTRIBUTES_ASK(env, name, "R_IsPackageEnv() asks no other");
   return R_IsPackageEnv(env);
 }
 
@@ -7147,6 +7179,7 @@ static uint8_t classify(rws_writer* w, SEXP x, SEXPTYPE type)
   if (ALTREP(x))
     return is_wrapper(w, x, type) ? RWS_WRAP : RWS_NATIVE;
 
+  RWS_KNOWN_PLAIN(x);
   return vector_kind(type);
 }
 
@@ -7273,6 +7306,7 @@ static bool holds_values(SEXP x, int* budget)
     SEXP wrapped;
     if (!known_altrep(x, &wrapped) || (wrapped != NULL && !holds_values(wrapped, budget)))
       return false;
+    RWS_TRUSTED_PLAIN(x, "known_altrep() knows no list, and nothing else is asked below");
   }
 
   if (rws_has_attributes(x) && rws_map_attributes(x, attribute_holds_more, budget) != NULL)
@@ -7368,10 +7402,13 @@ static R_xlen_t class_index(rws_writer* w, SEXP classes)
   if (classes == NULL || TYPEOF(classes) != STRSXP)
     return -1;
 
+  RWS_TRUSTED("the list is what rws_collect_wrappers() made, and so are its names");
   SEXP names = Rf_getAttrib(w->wrappers, R_NamesSymbol);
+  RWS_TRUSTED_PLAIN(names, "as above");
   for (R_xlen_t i = 0; i < XLENGTH(classes); i++) {
     SEXP name = STRING_ELT(classes, i);
     for (R_xlen_t j = 0; j < XLENGTH(names); j++) {
+      RWS_TRUSTED("two strings are compared");
       if (R_compute_identical(name, STRING_ELT(names, j), 0))
         return j;
     }
@@ -7466,6 +7503,7 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
       return false;
   }
 
+  RWS_TRUSTED("the list is what rws_collect_wrappers() made, and so are its names");
   SEXP name = STRING_ELT(Rf_getAttrib(w->wrappers, R_NamesSymbol), index);
   uint32_t id;
   if (rws_table_get(&w->custom, x, &id)) {
@@ -7478,7 +7516,9 @@ static RWS_NOINLINE bool write_custom(rws_writer* w, SEXP x)
   }
   rws_writer_track(w, x);
 
+  RWS_TRUSTED("so are the lists in it, and the vector in each that names a package");
   SEXP package = VECTOR_ELT(VECTOR_ELT(w->wrappers, index), RWS_WRAPPER_PACKAGE);
+  RWS_TRUSTED_PLAIN(package, "as above");
   if ((w->wrapper_flags & RWS_PACKAGE_WRAPPERS_ONLY) && CHAR(STRING_ELT(package, 0))[0] == '\0')
     rws_error("rws: wrapper for class '%s' comes from the 'rws' option", CHAR(name));
 
@@ -7696,7 +7736,11 @@ static RWS_NOINLINE bool write_held(rws_writer* w, SEXP x, bool force_shared, ui
   /* Keep only detachable data, as in write_wrapper_data(). */
   if (wrapped != NULL && (expanded != NULL || !rws_wrapper_data_locked(x)))
     rws_writer_keep(w, wrapped);
-  SEXP elements = wrapped != NULL ? wrapped : x;
+  SEXP elements = wrapped;
+  if (elements == NULL) {
+    RWS_TRUSTED_PLAIN(x, "classify() gives the kind of a vector only to one that is not ALTREP");
+    elements = x;
+  }
 
   loose = loose && (kind == RWS_LGL || kind == RWS_INT || kind == RWS_REAL || kind == RWS_STR) &&
     rws_loose_due(w, (size_t) XLENGTH(elements));

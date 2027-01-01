@@ -37,18 +37,33 @@ code  parts.get_var parts.get_var_ex parts.find_var_in_frame3
 
 # ---- altrep ----
 
-altrep  LENGTH XLENGTH Rf_xlength DATAPTR_RO
-altrep  LOGICAL INTEGER INTEGER_ELT REAL COMPLEX RAW STRING_ELT STRING_PTR_RO VECTOR_ELT
-altrep  SET_STRING_ELT SET_VECTOR_ELT
-altrep  Rf_shallow_duplicate R_compute_identical Rf_any_duplicated R_orderVector1
-altrep  Rf_getAttrib Rf_setAttrib Rf_inherits Rf_asComplex Rf_isNumeric
-altrep  R_IsNamespaceEnv R_NamespaceEnvSpec R_IsPackageEnv R_PackageEnvName
-altrep  try_wrap
+# which argument each asks, counted from zero, with '@' if that is one of its
+# attributes, or '*' for something else that it leads to
+
+altrep  LENGTH(0) XLENGTH(0) Rf_xlength(0) DATAPTR_RO(0)
+altrep  LOGICAL(0) INTEGER(0) INTEGER_ELT(0) REAL(0) COMPLEX(0) RAW(0)
+altrep  STRING_ELT(0) STRING_PTR_RO(0) VECTOR_ELT(0) SET_STRING_ELT(0) SET_VECTOR_ELT(0)
+altrep  Rf_asComplex(0) Rf_any_duplicated(0) R_orderVector1(2)
+altrep  Rf_shallow_duplicate(0) Rf_asS4(0) try_wrap(0)
+altrep  Rf_getAttrib(*)            # the length of row names, or of the dim ahead of names
+altrep  Rf_setAttrib(*)            # the value, and the dim ahead of names
+altrep  Rf_inherits(*) Rf_isNumeric(*)     # the class
+altrep  R_compute_identical(*)
+altrep  R_IsNamespaceEnv(*) R_NamespaceEnvSpec(*)     # the spec
+altrep  R_IsPackageEnv(0@) R_PackageEnvName(0@)       # the name, an attribute
+
+# What never returns an ALTREP object: it allocates an ordinary one, or
+# returns a string, a symbol or a cell.
+plain  Rf_allocVector Rf_ScalarLogical Rf_ScalarInteger Rf_ScalarString Rf_mkString
+plain  Rf_mkCharLenCE STRING_ELT Rf_install Rf_installTrChar PRINTNAME
+plain  Rf_cons Rf_lcons Rf_lang1 Rf_lang2 Rf_lang3 Rf_lang4 CDR CDDR
+plain  R_MakeExternalPtr R_MakeWeakRef Rf_allocS4Object ALTREP_CLASS
+plain  R_lsInternal3 Rf_match hashtab alloc_sexp new_env new_environment
 
 # ---- quiet ----
 
 quiet  TYPEOF MARK_NOT_MUTABLE Rf_GetOption1 SHALLOW_DUPLICATE_ATTRIB Rf_type2char
-quiet  Rf_isFunction Rf_isVectorAtomic Rf_isS4 Rf_isObject Rf_asS4 Rf_allocS4Object
+quiet  Rf_isFunction Rf_isVectorAtomic Rf_isS4 Rf_isObject Rf_allocS4Object
 quiet  Rf_protect Rf_unprotect R_ProtectWithIndex R_Reprotect R_PreserveObject R_ReleaseObject
 quiet  Rf_allocVector Rf_ScalarLogical Rf_ScalarInteger Rf_ScalarString Rf_mkString
 quiet  R_CHAR Rf_translateChar Rf_getCharCE Rf_mkCharLenCE Rf_install Rf_installTrChar PRINTNAME

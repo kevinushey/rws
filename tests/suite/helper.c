@@ -342,6 +342,88 @@ static SEXP counting_list(SEXP list, SEXP class)
 }
 
 /*
+ * An ALTREP list that lets go of its first element once it has given it, the
+ * next time that it is asked for its length, and makes its second where the
+ * first one was. Whatever goes by the address of an object then takes one for
+ * the other, unless it holds what it was given. A method for an element would
+ * not do, as R collects no garbage while one runs. The list keeps both until
+ * start_forgetting(), as R's compiler looks at them too.
+ */
+#if R_VERSION >= R_Version(4, 3, 0)
+static R_altrep_class_t forgetful_list_class;
+
+enum { KEEPS, WAITS, GAVE, FORGOT };
+
+static R_xlen_t forgetful_list_length(SEXP x)
+{
+  int* stage = INTEGER(R_altrep_data2(x));
+  if (*stage != GAVE)
+    return 2;
+
+  *stage = FORGOT;
+  SEXP elements = R_altrep_data1(x);
+  uintptr_t first = (uintptr_t) VECTOR_ELT(elements, 0);
+  SET_VECTOR_ELT(elements, 0, R_NilValue);
+  R_gc();
+
+  SEXP cells = PROTECT(Rf_cons(R_NilValue, R_NilValue));
+  for (int i = 0; i < 200000; i++) {
+    SETCDR(cells, Rf_cons(R_NilValue, CDR(cells)));
+    if ((uintptr_t) CDR(cells) == first)
+      break;
+  }
+
+  SEXP second = CDR(cells);
+  SETCDR(second, R_NilValue);
+  SETCAR(second, CAR(VECTOR_ELT(elements, 1)));
+  SET_VECTOR_ELT(elements, 1, second);
+  UNPROTECT(1);
+  return 2;
+}
+
+static SEXP forgetful_list_elt(SEXP x, R_xlen_t i)
+{
+  int* stage = INTEGER(R_altrep_data2(x));
+  if (i == 0 && *stage == WAITS)
+    *stage = GAVE;
+  return VECTOR_ELT(R_altrep_data1(x), i);
+}
+
+static void init_forgetful_list_class(DllInfo* dll)
+{
+  forgetful_list_class = R_make_altlist_class("forgetful_list", CLASS_PACKAGE, dll);
+
+  R_set_altrep_Length_method(forgetful_list_class, forgetful_list_length);
+  R_set_altlist_Elt_method(forgetful_list_class, forgetful_list_elt);
+}
+#endif
+
+/* A list of an external pointer and of a cell with 'value', or NULL from an R that has no such lists. */
+static SEXP forgetful_list(SEXP value)
+{
+#if R_VERSION >= R_Version(4, 3, 0)
+  SEXP elements = PROTECT(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(elements, 0, R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
+  SET_VECTOR_ELT(elements, 1, Rf_cons(value, R_NilValue));
+  SEXP stage = PROTECT(Rf_ScalarInteger(KEEPS));
+  SEXP x = R_new_altrep(forgetful_list_class, elements, stage);
+  UNPROTECT(2);
+
+  return x;
+#else
+  return R_NilValue;
+#endif
+}
+
+static SEXP start_forgetting(SEXP x)
+{
+#if R_VERSION >= R_Version(4, 3, 0)
+  INTEGER(R_altrep_data2(x))[0] = WAITS;
+#endif
+  return R_NilValue;
+}
+
+/*
  * An ALTREP integer vector that has R's serialization write what format()
  * makes of it, and so what the class attribute of the vector says: its
  * elements in base 16 for the class "hexmode", which is what its
@@ -619,6 +701,8 @@ static const R_CallMethodDef call_methods[] = {
   { "changing_when_written", (DL_FUNC) &changing_when_written, 2 },
   { "replacing_when_written", (DL_FUNC) &replacing_when_written, 3 },
   { "counting_list", (DL_FUNC) &counting_list, 2 },
+  { "forgetful_list", (DL_FUNC) &forgetful_list, 1 },
+  { "start_forgetting", (DL_FUNC) &start_forgetting, 1 },
   { "formatted_state", (DL_FUNC) &formatted_state, 3 },
   { "same_object", (DL_FUNC) &same_object, 2 },
   { "is_altrep", (DL_FUNC) &is_altrep, 1 },
@@ -656,5 +740,6 @@ attribute_visible void R_init_rwstests(DllInfo* dll)
   init_formatted_state_class(dll);
 #if R_VERSION >= R_Version(4, 3, 0)
   init_counting_list_class(dll);
+  init_forgetful_list_class(dll);
 #endif
 }

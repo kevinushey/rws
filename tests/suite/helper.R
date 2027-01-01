@@ -280,6 +280,19 @@ counting_list <- function(x, class) {
   out
 }
 
+# An ALTREP list of an external pointer and a cell with 'value' that, once
+# start_forgetting() is called, drops the one when it is asked for the other.
+forgetful_list <- function(value) {
+  out <- .Call(native_routines()$forgetful_list, value)
+  if (is.null(out))
+    skip("this R has no ALTREP lists")
+  out
+}
+
+start_forgetting <- function(x) {
+  invisible(.Call(native_routines()$start_forgetting, x))
+}
+
 length_calls <- function(x) {
   altrep_data2(x)[[1L]]
 }

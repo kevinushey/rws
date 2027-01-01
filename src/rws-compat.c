@@ -581,14 +581,17 @@ void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
     data_part = Rf_install(".Data");
 
   if (rws_r.set_attrib != NULL) {
-    if (object && !Rf_isObject(x))
+    if (object && !Rf_isObject(x)) {
+      RWS_TRUSTED("a class asks its value, which is R's own");
       Rf_setAttrib(x, R_ClassSymbol, R_BlankScalarString);
+    }
     rws_r.set_attrib(x, attributes);
   } else {
     for (SEXP cell = attributes; cell != R_NilValue; cell = CDR(cell)) {
-      if (TAG(cell) == data_part)
+      if (TAG(cell) == data_part) {
+        RWS_TRUSTED("a writer attaches stand-ins, which are external pointers");
         Rf_setAttrib(x, TAG(cell), CAR(cell));
-      else {
+      } else {
         RWS_TRUSTED("it runs R code only for .Data");
         R_do_slot_assign(x, TAG(cell), CAR(cell));
       }
@@ -616,6 +619,7 @@ void rws_attach_without_internals(SEXP x, SEXP attributes, bool object)
     rws_lacks_internal("SET_OBJECT", RWS_USE_OBJECT_BIT);
 
   PROTECT(klass);
+  RWS_TRUSTED("a class asks its value, which is R's own");
   Rf_setAttrib(x, R_ClassSymbol, R_BlankScalarString);
   RWS_TRUSTED("it runs R code only for .Data");
   R_do_slot_assign(x, R_ClassSymbol, klass);

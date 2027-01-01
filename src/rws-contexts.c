@@ -2688,6 +2688,7 @@ rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigne
   SEXP data[RWS_ORDER_MAX_COLUMNS];
   for (unsigned i = 0; i < columns; i++)
     data[i] = rws_plain_elements(w, items[i]);
+  RWS_TRUSTED_PLAIN(data, "they are what holds the elements, and not ALTREP");
 
   if (w->policy.try_context_steps && w->histories.derive) {
     for (unsigned i = 0; i + 2 < columns; i++) {

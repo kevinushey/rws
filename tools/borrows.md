@@ -12,9 +12,15 @@ library:
    first.
 
 The second is the rule that 7bb50b96, 421f5b18, cfdc003a and 8f3751e8
-restored where it had been broken. On the sources before 7bb50b96 the
-checker reports the seven calls that the commit replaced, and on those
-after it none of them.
+restored where it had been broken. It covers more than calls of R code:
+asking an ALTREP vector for its length or elements can run the code of the
+package that it is from.
+
+On the sources before 7bb50b96 the checker reports the seven calls that
+the commit replaced, and on those after it none of them. Before cfdc003a it
+reports ten lines that it does not after it. In the sources of December 2026
+it found one place that had been missed: `search_for_root()` readied the
+writer for a list before it went through it, and not for each element.
 
 ## Running it
 
@@ -51,6 +57,11 @@ need any.
 | `RWS_MOVES(place)` | the function fills the place again without freeing it |
 | `RWS_SWAPS(a, b)` | the memory of the two changes hands |
 | `RWS_GIVES` | what the function returns is the caller's |
+| `RWS_PLAIN` | the field has no ALTREP object, or the function returns none; both are checked |
+| `RWS_KNOWN_PLAIN(x)` | the checker has to know that `x` is not ALTREP |
+| `RWS_ASKS_ONLY(x, y, why)` | asking `x` asks nothing but `y`, as a wrapper does |
+| `RWS_ATTRIBUTES_ASK(x, y, why)` | the same for what R asks of the attributes of `x` |
+| `RWS_TRUSTED_PLAIN(x, why)` | asking `x` runs no code, for a reason the checker cannot see |
 | `RWS_TRUSTED(why)` | the next statement is safe, for a reason the checker cannot see |
 
 A field that is freed without `RWS_OWNED` is reported, and so is one
@@ -58,8 +69,27 @@ that has it and is never freed, a field that keeps a pointer into what
 another owns without saying so, and an `RWS_TRUSTED()` that nothing
 needs. The notes cannot fall behind the code without a report.
 
-`tools/borrows-r.txt` says what each of R's entry points can do. One that
-is called and is not listed is reported.
+`tools/borrows-r.txt` says what each of R's entry points can do, and which
+of its arguments it asks. One that is called and is not listed is reported.
+
+## ALTREP objects
+
+An object may be asked where it is known not to be ALTREP, or where nothing
+is lent. The checker follows what the code finds out: `ALTREP(x)`, a type
+that is no vector's, what R allocates, and what a function returns or tells
+of its arguments. After `before_altrep_access(w, x)` either `x` is not
+ALTREP or nothing is lent, and that is enough until something is lent again.
+
+A function that asks what it is given passes the condition on to those that
+call it. The report is then where the object comes from.
+
+Where something is trusted because another function sees to it, put
+`RWS_KNOWN_PLAIN()` in that one, as `classify()` has it for `write_held()`.
+A reason that covers more than it has to can hide the very mistake that it
+is about. To see that none does, take out each test of `ALTREP()` in turn in
+a copy of the sources: of the 63, the checker reports 46. Of the others, four
+are in the reader, four are of what is known already, two are made again in
+the same condition, six only choose what to write, and one is trusted.
 
 ## Reading a report
 
@@ -80,9 +110,9 @@ reviewer has to be able to check it, as the checker does not.
 
 A clean run is no proof. It leaves out:
 
-- **ALTREP methods.** Asking an ALTREP vector for its length or elements
-  can run the code of a package, which is what 421f5b18 and cfdc003a were
-  about. `--stats` counts the calls that could.
+- **A check that is made in a callback.** What `rws_map_attributes()` returns
+  is not followed from the function that it is handed. Before cfdc003a, that
+  is where 421f5b18 readied the writer.
 - **Garbage collection**, and so whether an object is protected.
 - **Bounds**, null pointers, and memory that was never set.
 - **What a reader hands over**: that `before_handover()` comes before
