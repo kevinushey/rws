@@ -107,17 +107,38 @@ impl<'a> Proof<'a> {
         self.suppose(head, &[], under);
         let limit = self.shift_limit(head, &phis, turns);
         let mut candidates = self.tries(head, &enter, &phis, turns, !limit.is_empty());
-        candidates.retain(|p| !self.late && enter.iter().all(|&b| after(self, p, b, false)));
-        // Removing an assumption may invalidate another candidate.
-        while !candidates.is_empty() {
-            self.suppose(head, &candidates, under);
-            for &r in &differences {
-                self.value(r, 64, 1);
+        // A single speculative relationship can exhaust the budget
+        // before we even try the induction variable. If that happens,
+        // start over with a small allowance for each candidate.
+        let guesses = candidates.clone();
+        for allowance in [WORK, 16] {
+            if allowance != WORK {
+                if self.work != 0 || self.late || !candidates.is_empty() {
+                    break;
+                }
+                self.work = WORK;
+                self.suppose(head, &[], under);
+                candidates.clone_from(&guesses);
             }
-            let n = candidates.len();
-            candidates.retain(|p| !self.late && info.back.iter().all(|&b| after(self, p, b, true)));
-            if n == candidates.len() {
-                break;
+            let check = |proof: &mut Self, p: &Poly, edges: &[&'a str], step| {
+                let reserved = proof.work.saturating_sub(allowance);
+                proof.work -= reserved;
+                let ok = !proof.late && edges.iter().all(|&b| after(proof, p, b, step));
+                proof.work += reserved;
+                ok
+            };
+            candidates.retain(|p| check(self, p, &enter, false));
+            // Removing an assumption may invalidate another candidate.
+            while !candidates.is_empty() {
+                self.suppose(head, &candidates, under);
+                for &r in &differences {
+                    self.value(r, 64, 1);
+                }
+                let n = candidates.len();
+                candidates.retain(|p| check(self, p, &info.back, true));
+                if n == candidates.len() {
+                    break;
+                }
             }
         }
 

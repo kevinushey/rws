@@ -601,6 +601,37 @@ class Proof:
                 self.note(("around", register), found)
         return found
 
+    def counter(self, register):
+        """Every path keeps the same loop counter or adds one to it."""
+        todo, seen, base = [register], set(), None
+        while todo:
+            r = todo.pop()
+            if r in seen:
+                continue
+            seen.add(r)
+            if len(seen) > 32 or r not in self.code.home:
+                return
+            op, _, _, parts = self.read(self.code.defs[r])
+            if op == "phi" and self.code.home[r] in self.code.loops:
+                if base is not None and base != r:
+                    return
+                base = r
+            elif op == "phi":
+                todo.extend(x for x, _ in parts)
+            elif op == "select":
+                todo.extend(parts[1:])
+            elif op == "add" and parts[1] == "1":
+                if base is not None and base != parts[0]:
+                    return
+                base = parts[0]
+            else:
+                return
+        if base is None or base == register or not self.code.defs.get(base, "").startswith("phi "):
+            return
+        head = self.code.home[base]
+        if head in self.code.loops and all(self.code.home[r] in self.code.above and self.code.leads(head, self.code.home[r]) for r in seen):
+            return base
+
     def bounds(self, register):
         text = self.code.defs.get(register)
         itself = {(register,): 1}
@@ -667,6 +698,8 @@ class Proof:
                 a, b = constant(of(1)), constant(of(2))
                 if a is not None and b is not None:
                     result += [plus(itself, number(-min(a, b))), plus(number(max(a, b)), itself, -1)]
+        if op in ("phi", "select") and (base := self.counter(register)):
+            result.append(plus(plus({(base,): 1}, number(1)), itself, -1))
         # Reuse the loop's power of two in byte counts and hash slots.
         if op in ("shl", "lshr") and parts[1].startswith("%"):
             shift = self.unextended(parts[1])
@@ -1158,14 +1191,30 @@ class Proof:
         self.suppose(head, [], under)
         limit = self.shift_limit(head, back, phis, turns)
         tries = self.tries(head, inside, back, enter, phis, turns, bool(limit))
-        tries = [p for p in tries if all(self.reaches(after(p, b, False), b, head) for b in enter)]
-        # what does not hold with all of them supposed does not with fewer of them either
-        while tries:
-            self.suppose(head, tries, under, differences)
-            kept = [p for p in tries if all(self.reaches(after(p, b, True), b, head) for b in back)]
-            if len(kept) == len(tries):
-                break
-            tries = kept
+        def check(p, edges, step, allowance):
+            reserved = max(0, self.left_to_do - allowance)
+            self.left_to_do -= reserved
+            ok = all(self.reaches(after(p, b, step), b, head) for b in edges)
+            self.left_to_do += reserved
+            return ok
+
+        # If one guess used up the loop's whole budget, try again
+        # limiting how much each individual guess can spend.
+        guesses = tries
+        for allowance in (WORK, 16):
+            if allowance != WORK:
+                if self.left_to_do or tries:
+                    break
+                self.left_to_do = WORK
+                self.suppose(head, [], under)
+            tries = [p for p in guesses if check(p, enter, False, allowance)]
+            # Removing an assumption may invalidate another candidate.
+            while tries:
+                self.suppose(head, tries, under, differences)
+                kept = [p for p in tries if check(p, back, True, allowance)]
+                if len(kept) == len(tries):
+                    break
+                tries = kept
         tries.extend(limit)
         tries.extend(self.doubling(head, enter, back))
         del self.layers[under:]

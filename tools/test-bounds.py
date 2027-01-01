@@ -120,6 +120,13 @@ def main():
     found = prove((selected, {1, 2, 3, 4}, float("inf")))
     failed += found != {3, 4}
     print(f"{'ok' if found == {3, 4} else 'FAILED'}: conditional decrement")
+    counter = (FIXTURES / "counter.ll").read_text(encoding="utf-8")
+    valid = not prove((counter, {1, 2}, float("inf")))
+    for changed in (counter.replace("add i32 %count, 1", "add i32 %count, 2"),
+                    counter.replace("i32 %seen, i32 %count", "i32 %seen, i32 65537")):
+        valid &= prove((changed, {1, 2}, float("inf"))) == {1, 2}
+    failed += not valid
+    print(f"{'ok' if valid else 'FAILED'}: nested counter")
     capacity = (FIXTURES / "capacity.ll").read_text(encoding="utf-8")
     found = prove((capacity, {1, 2, 3, 4}, float("inf")))
     valid = found == {3, 4}

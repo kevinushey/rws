@@ -196,6 +196,50 @@ impl<'a> Proof<'a> {
         found
     }
 
+    // A lookup can advance a counter on just one of several nested
+    // paths. Follow the joins without splitting every path. All leaves
+    // must use the same iteration's counter, with at most one increment.
+    fn counter(&self, r: &'a str) -> Option<&'a str> {
+        let c = self.code;
+        let mut todo = vec![r];
+        let mut seen = Set::default();
+        let mut base = None;
+        while let Some(v) = todo.pop() {
+            if !seen.insert(v) {
+                continue;
+            }
+            if seen.len() > 32 {
+                return None;
+            }
+            let ins = c.defs.get(v)?;
+            let old = match ins.op {
+                "phi" if c.loops.contains_key(c.home[v]) => v,
+                "phi" => {
+                    todo.extend(ins.incoming().map(|(x, _)| x));
+                    continue;
+                }
+                "select" => {
+                    todo.extend_from_slice(&ins.args[1..]);
+                    continue;
+                }
+                "add" if ins.args[1] == "1" => ins.args[0],
+                _ => return None,
+            };
+            if base.replace(old).is_some_and(|other| other != old) {
+                return None;
+            }
+        }
+        let base = base?;
+        let head = *c.home.get(base)?;
+        (base != r
+            && c.defs[base].op == "phi"
+            && c.loops.contains_key(head)
+            && seen
+                .iter()
+                .all(|v| c.above.contains_key(c.home[v]) && c.leads(head, c.home[v])))
+        .then_some(base)
+    }
+
     fn bounds(&mut self, r: &'a str) -> Rows {
         let c = self.code;
         let itself = var(c.atom(r));
@@ -317,6 +361,12 @@ impl<'a> Proof<'a> {
                 }
             }
             _ => (),
+        }
+        // Unsigned wrap can only make the result smaller.
+        if matches!(op, "phi" | "select") {
+            if let Some(base) = self.counter(r) {
+                out.push(var(c.atom(base)).offset(1).minus(&itself));
+            }
         }
         // Reuse the capacity in a byte count or the high bits of a hash.
         // Clang may widen the exponent after computing width - exponent.

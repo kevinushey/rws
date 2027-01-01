@@ -77,6 +77,23 @@ fn conditional_decrement() {
 }
 
 #[test]
+fn nested_counter() {
+    // The two extra counters and their guards exhaust an unrestricted
+    // search before it tests count <= row. The retry must check every
+    // branch again, including the two invalid updates below.
+    let asked = FxHashSet::from_iter(1..=2);
+    let body = include_str!("fixtures/counter.ll");
+    assert!(bounds_proof::unproved(body, &asked, f64::INFINITY).is_empty());
+    for changed in [
+        body.replace("add i32 %count, 1", "add i32 %count, 2"),
+        body.replace("i32 %seen, i32 %count", "i32 %seen, i32 65537"),
+    ] {
+        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1, 2]));
+    }
+}
+
+#[test]
 fn doubling_table() {
     let asked = FxHashSet::from_iter(1..=4);
     let body = include_str!("fixtures/capacity.ll");
