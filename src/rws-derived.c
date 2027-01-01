@@ -508,6 +508,7 @@ static uint64_t later_row(const plan* p, uint64_t i)
 
 /* The differences of the logarithms of a key, at most RUN of them. A run
    shares the logarithms that two of its rows take. */
+RWS_TAKES(y, n)
 static void difference(const plan* p, const source* key, size_t at, size_t n, double* y)
 {
   double before[RUN];
@@ -546,6 +547,7 @@ static void difference(const plan* p, const source* key, size_t at, size_t n, do
 /* The predictions for 'n' rows from 'from' on, counted within the block,
    which are not finite where the plan has none. Prediction and restoration
    use the same operation. */
+RWS_TAKES(y, n)
 static void predict(const plan* p, const source* key, size_t from, size_t n, double* y)
 {
   size_t at = p->start + from;
@@ -625,6 +627,8 @@ static uint64_t prediction_bits(double y, unsigned width, uint64_t fill)
 /* Between targets and corrections, which without a fill is the same
    operation both ways. Both buffers may be unaligned. No floating-point
    operation touches the target bits. */
+RWS_TAKES(input, count * width) RWS_TAKES(output, count * width)
+RWS_REQUIRES(width == 4 || width == 8)
 static void apply(
   const plan* p,
   const source* key,
@@ -670,6 +674,7 @@ static void apply(
 
 /* The commonest target where there is no prediction. A block that would
    gain nothing by a fill has none, so that earlier readers take it. */
+RWS_TAKES(data, count * width) RWS_REQUIRES(width == 4 || width == 8)
 static unsigned choose_fill(const plan* p, const source* key, const uint8_t* data, size_t count, unsigned width)
 {
   const uint64_t na = width == 4 ? NA_INT_BITS : NA_BITS;
@@ -981,6 +986,8 @@ static size_t header_size(const plan* p)
 }
 
 RWS_RETURNS_ZERO_OR_AT_LEAST(HEADER)
+RWS_TAKES(data, n) RWS_TAKES(dest, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
 static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   const source* key = resolve(w->histories.derived, p->key);
@@ -1454,6 +1461,8 @@ typedef struct layout {
 /* Every run of consecutive dimensions but all of them, smallest table
    first: a table over the first dimension also passes as a larger one
    over the first two. Each entry has at least four members. */
+RWS_TAKES(found, RWS_RECYCLED_EXTENTS * (RWS_RECYCLED_EXTENTS + 1) / 2)
+RWS_REQUIRES(shape->n_extents <= RWS_RECYCLED_EXTENTS)
 static unsigned layouts(const rws_array* shape, size_t n, layout* found)
 {
   unsigned count = 0;

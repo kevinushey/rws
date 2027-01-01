@@ -502,10 +502,10 @@ typedef struct rws_payloads {
   bool sampled; /* compare nine words of each payload, and one candidate in full */
   bool transposes_only; /* reader can skip non-matrix snapshots */
   size_t used;
-  unsigned count;
-  unsigned next;
+  unsigned count RWS_AT_MOST(RWS_PAYLOAD_SLOTS);
+  unsigned next RWS_AT_MOST(RWS_PAYLOAD_SLOTS - 1);
   unsigned pending; /* newest entries still borrowed, including skipped slots */
-  rws_payload* slots RWS_OWNED;
+  rws_payload* slots RWS_OWNED RWS_HAS(RWS_PAYLOAD_SLOTS);
 } rws_payloads;
 
 static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
@@ -569,7 +569,8 @@ typedef struct rws_source {
 #define RWS_PREDICTION_FITS 16
 
 typedef struct rws_row_map {
-  uint32_t* index RWS_OWNED;
+  RWS_GHOST(size_t index_room;)
+  uint32_t* index RWS_OWNED RWS_HAS(index_room);
   size_t rows;
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
@@ -1253,14 +1254,18 @@ typedef struct rws_fit {
  * once a vector has taken it. See rws-glm.c.
  */
 typedef struct rws_kept_qr {
-  double* product RWS_OWNED; /* 'rows' doubles */
-  double* scales RWS_OWNED; /* 'rows' - 'columns' doubles */
-  size_t rows, columns;
+  double* product RWS_OWNED RWS_HAS(rows);
+  double* scales RWS_OWNED RWS_HAS(rows - columns);
+  size_t rows;
+  size_t columns RWS_AT_MOST(rows);
   const double* owner RWS_ADDRESS_ONLY; /* writer: the matrix that they were kept from */
 } rws_kept_qr;
 
 /* Makes room for what is asked of the two, and frees what was kept. */
+RWS_REQUIRES(columns <= rows)
+RWS_ENSURES(kept->rows == rows && kept->columns == columns)
 void rws_keep_qr(rws_kept_qr* kept, size_t rows, size_t columns, bool product, bool scales);
+RWS_ENSURES(kept->rows == 0 && kept->columns == 0 && kept->product == 0 && kept->scales == 0)
 void rws_free_kept_qr(rws_kept_qr* kept);
 
 /* The elements of a list that the fitted values and the residuals of a
@@ -1335,7 +1340,7 @@ typedef struct rws_model {
   bool sending; /* the fit is writing that element */
   size_t rows;
   size_t codes; /* where they start in the writer's 'model_codes': see rws_factor_size() */
-  unsigned count;                   /* the columns that went out as they were coded */
+  unsigned count RWS_AT_MOST(RWS_QR_FACTORS); /* the columns that went out as they were coded */
   uint32_t columns[RWS_QR_FACTORS]; /* which of the frame each is */
   uint32_t levels[RWS_QR_FACTORS];  /* how many different values it has */
   bool polynomial[RWS_QR_FACTORS];  /* whether contr.poly() can have made its contrasts */
@@ -1463,7 +1468,7 @@ typedef struct rws_writer {
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
   rws_fit* fit;                      /* the innermost of them that holds a fit to replay */
-  double* fit_scalars RWS_OWNED; /* what rws_plan_fit() left of every fit in 'fit', outermost first */
+  double* fit_scalars RWS_OWNED RWS_HAS(fit_scalars_capacity); /* outermost fit first */
   size_t n_fit_scalars;
   size_t fit_scalars_capacity;
   uint64_t callbacks;                /* how often rws_writer_before_callback() has run */
@@ -1486,12 +1491,12 @@ typedef struct rws_writer {
   /* Copies of the named coefficients of fits, made before the first of
      the objects is written: see rws_note_coefficients(). */
   SEXP coefficients[RWS_PREDICTION_FITS] RWS_PLAIN;
-  unsigned n_coefficients;
+  unsigned n_coefficients RWS_AT_MOST(RWS_PREDICTION_FITS);
   SEXP fit_qr_name; /* the string that R keeps of the name "qr" */
   SEXP glm_eta_name; /* and of "linear.predictors" */
   rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
   rws_model* model;                  /* and that holds a QR matrix after its model frame */
-  uint8_t* model_codes RWS_OWNED; /* those of every fit in 'model', outermost first */
+  uint8_t* model_codes RWS_OWNED RWS_HAS(model_codes_capacity); /* outermost fit first */
   size_t n_model_codes;
   size_t model_codes_capacity;
   rws_kept_qr kept_qr;               /* what a reader has kept at this point of the stream */
@@ -1745,7 +1750,6 @@ RWS_LENDS_TO(w) static inline void rws_writer_track(rws_writer* w, SEXP key)
 
 /* Make room for 'n' more bytes. Only an uncompressed writer to memory
    can grow the buffer. A streaming writer flushes it instead. */
-RWS_REQUIRES((w->file == 0 && w->blocks == 0) || n <= w->capacity)
 RWS_ENSURES(w->size <= w->capacity && n <= w->capacity - w->size)
 void rws_writer_reserve(rws_writer* w, size_t n);
 RWS_TAKES(data, n) void rws_put_bytes(rws_writer* w, const void* data, size_t n);
@@ -1805,6 +1809,7 @@ double rws_digits_steps(const uint8_t* data, size_t n, bool real);
 SEXP rws_plain_elements(rws_writer* w, SEXP x);
 SEXP rws_row_column(rws_writer* w, SEXP x);
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
+RWS_TAKES(items, n)
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
 bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n, unsigned width);
 bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strings, size_t n, unsigned* slot);
@@ -1966,15 +1971,15 @@ bool rws_plan_wide(
 void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
 
 typedef struct rws_matrix_plan {
-  size_t rows;
-  size_t distinct;
+  size_t rows RWS_AT_MOST(RWS_MATRIX_MAX_ROWS);
+  size_t distinct RWS_AT_MOST(rows);
   size_t sorted;
   size_t size; /* of the marker, the values and the index, or a little more */
   int slot; /* shared dictionary, or -1 */
   size_t added;
-  uint8_t* column;
-  const int* order;
-  const int* index;
+  uint8_t* column RWS_HAS(rows * 24);
+  const int* order RWS_HAS(rows);
+  const int* index RWS_HAS(rows);
   const uint8_t* extra;
 } rws_matrix_plan;
 
@@ -1984,6 +1989,7 @@ typedef struct rws_matrix_plan {
    smaller than the blocks and is written unless this one is smaller
    still, or SIZE_MAX. 'lost' is whether the layouts of a matrix were
    tried or turned away first, which asks more of a single column. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
 bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
@@ -1995,24 +2001,33 @@ bool rws_plan_matrix(
   size_t rival,
   rws_matrix_plan* plan
 );
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
 void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned width, const rws_matrix_plan* plan);
 
 /* Whether a sample of the rows of a matrix has at most four different ones
    for each column, as that of a fit to factors does. Says no of one that
    rws_plan_matrix() does not take. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
 bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width);
 
+#define RWS_QR_SHAPE \
+  RWS_REQUIRES(0 < rows) RWS_REQUIRES(n / rows >= 1 && n / rows <= RWS_QR_MAX_COLUMNS && n / rows < rows)
+
 /* Whether a matrix has the shape of one that is replayed. */
+RWS_ENSURES_IF_TRUE(columns >= 2 && columns <= RWS_QR_MAX_COLUMNS && columns < rows)
 bool rws_qr_fits(size_t rows, size_t columns);
 /* Number the different values of 'x', 'n' integers, logicals or strings, in
    the order that it first has them, and put the number of each element in
    'codes'. Returns how many there are, or zero for more than
    RWS_QR_LEVELS. */
+RWS_TAKES(codes, n) RWS_RETURNS_AT_MOST(RWS_QR_LEVELS)
 size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes);
 
 /* Whether this can be a QR matrix, which rules out most others within a
    few rows. The two below are for a matrix that passed, with no other
    matrix asked about in between. */
+RWS_TAKES(qr, n) RWS_REQUIRES(rows > 0)
+RWS_ENSURES_IF_TRUE(n / rows >= 2 && n / rows <= RWS_QR_MAX_COLUMNS && n / rows < rows)
 bool rws_begin_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /* The least that rws_plan_qr() can come to, worked out only as far as it
@@ -2026,13 +2041,16 @@ size_t rws_least_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size
    they were measured in full. The search for the scalars, which can take
    seconds, ends once the replay is sure to take more than 'rival': a larger
    size than that may still be returned. */
+RWS_TAKES(qr, n) RWS_QR_SHAPE
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival, size_t* cost);
+RWS_TAKES(qr, n) RWS_QR_SHAPE
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 /* Keep for the glm() fit being written what the replay that rws_plan_qr()
    last found would keep, without writing it: rws_plan_glm() then answers
    for its vectors. The caller frees it again, as a reader has none of it
    yet, and puts back what 'kept_aside' then has. Returns false if there is
    nothing to keep, and has then left that and the scratch space alone. */
+RWS_TAKES(qr, n) RWS_QR_SHAPE
 bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /*
@@ -2052,6 +2070,7 @@ unsigned rws_plan_fit(rws_writer* w, rws_fit* fit, const double* effects, const 
 size_t rws_fit_taken(const rws_fit* fit);
 /* The bytes that rws_write_fit() writes. */
 size_t rws_fit_size(const rws_writer* w, const rws_fit* fit, bool residuals);
+RWS_TAKES(data, n)
 void rws_write_fit(rws_writer* w, const rws_fit* fit, bool residuals, const double* data, size_t n);
 void rws_put_fit_place(rws_writer* w, const rws_fit_place* place);
 
@@ -2088,11 +2107,14 @@ bool rws_logarithms_exact(void);
  * residuals, that a reader has what they are computed from: see
  * glm_unchanged().
  */
+RWS_TAKES(data, n)
 size_t rws_plan_glm(rws_writer* w, rws_glm* fit, const double* data, size_t n);
+RWS_TAKES(data, n)
 void rws_write_glm(rws_writer* w, rws_glm* fit, const double* data, size_t n);
 /* Whether one of the link functions that a reader has gives most of the
    leading elements of 'data', the fitted values of 'fit' or with
    'residuals' its residuals, from the parts of 'fit'. */
+RWS_TAKES(data, fit->rows)
 bool rws_glm_has_link(const rws_glm* fit, bool residuals, const double* data);
 /* The multipliers of the columns of the QR matrix 'qr' if it is the one
    of the fit being written and its linear predictors may be their
@@ -2120,6 +2142,7 @@ rws_qr_machine rws_qr_test_machine(rws_qr_machine machine);
    AVX here, and now. */
 bool rws_qr_takes_avx(void);
 /* fma(x[i], y[i], z[i]) as the fused steps compute it, into 'out'. */
+RWS_TAKES(x, n) RWS_TAKES(y, n) RWS_TAKES(z, n) RWS_TAKES(out, n)
 void rws_qr_fma(const double* x, const double* y, const double* z, double* out, size_t n);
 
 /*
@@ -2154,6 +2177,8 @@ typedef struct rws_product {
  * computed, where the steps or a division do not round here and now as a
  * file says they do: see rws_qr_exact().
  */
+RWS_TAKES(work, RWS_PRODUCT_WORK)
+RWS_REQUIRES(first <= m->rows && count <= m->rows - first)
 bool rws_product_rows(const rws_product* m, size_t first, size_t count, double* out, size_t stride, double* work);
 
 /* What rws_plan_product() found: the terms of the product, which point
@@ -2192,7 +2217,9 @@ bool rws_has_class_wrapper(rws_writer* w, SEXP x, bool unknown);
 void rws_write_product(rws_writer* w, const rws_product_plan* plan, const double* data, size_t n);
 bool rws_string_may_change(SEXP string);
 void rws_note_coefficients(rws_writer* w, SEXP fit);
+RWS_TAKES(data, n)
 bool rws_plan_prediction(rws_writer* w, const double* data, size_t n);
+RWS_TAKES(data, n)
 void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
@@ -2215,18 +2242,23 @@ static inline void rws_put_u8(rws_writer* w, uint8_t value)
 }
 
 /* Write 'value' as a varint at 'p', where there is room for RWS_VARINT_MAX
-   bytes. Returns where it ends. */
-static inline uint8_t* rws_encode_varint(uint8_t* p, uint64_t value)
+   bytes. Return the number written, or the end pointer below. */
+RWS_TAKES(p, RWS_VARINT_MAX) RWS_RETURNS_AT_MOST(RWS_VARINT_MAX)
+static inline size_t rws_write_varint(uint8_t* p, uint64_t value)
 {
-  RWS_GHOST(uint8_t* start = p;)
+  uint8_t* start = p;
   while (value >= 0x80) {
     *p++ = (uint8_t) (value | 0x80);
     value >>= 7;
   }
   *p++ = (uint8_t) value;
-  RWS_BOUND((size_t) (p - start) <= RWS_VARINT_MAX);
+  return (size_t) (p - start);
+}
 
-  return p;
+RWS_TAKES(p, RWS_VARINT_MAX)
+static inline uint8_t* rws_encode_varint(uint8_t* p, uint64_t value)
+{
+  return p + rws_write_varint(p, value);
 }
 
 static inline void rws_put_varint(rws_writer* w, uint64_t value)
@@ -2464,7 +2496,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b);
    unpacking reads past it. Only a block that is in no other can need all of it. */
 RWS_TAKES(dest, b->size) RWS_STEADY(b) RWS_REQUIRES(b->codec == RWS_CODEC_STORED || b->stored_size > 0)
 RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + RWS_PACK_SLACK)
-RWS_REQUIRES(b->filter != RWS_FILTER_FLOAT32 || r->work_room >= b->size)
+RWS_REQUIRES(b->filter < RWS_FILTER_FLOAT32 || b->filter > RWS_FILTER_COLUMNS8 || r->work_room >= b->size)
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 RWS_REQUIRES(b->codec != RWS_CODEC_RECORDS || r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
@@ -2474,15 +2506,19 @@ RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
+RWS_TAKES(data, n) RWS_QR_SHAPE
 void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows);
+RWS_TAKES(data, n)
 void rws_read_fit(rws_reader* r, double* data, size_t n);
 /* The element of the list being read that a place leads to. */
 SEXP rws_fit_part(rws_reader* r);
 /* The length of a vector of a glm() fit, after RWS_GLM_MARKER, and the
    vector itself. */
 uint64_t rws_glm_shape(rws_reader* r);
+RWS_TAKES(data, n)
 void rws_read_glm(rws_reader* r, double* data, size_t n);
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask);
 void rws_read_masked(rws_reader* r, uint8_t* data, const rws_mask* mask, unsigned width);
@@ -2641,6 +2677,7 @@ typedef struct rws_product_shape {
 
 size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape);
 void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shape);
+RWS_TAKES(data, n)
 void rws_read_prediction(rws_reader* r, double* data, size_t n);
 
 /* What comes in place of the length of a vector coded from its contexts. */
@@ -2769,6 +2806,8 @@ static inline size_t rws_frame_room(size_t best, size_t header)
 
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(16)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_columns(
   rws_writer* w,
   const uint8_t* data,
@@ -2779,11 +2818,16 @@ size_t rws_encode_columns(
   uint8_t* scratch,
   bool* tried
 );
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= n && r->work_room >= bytes + RWS_PACK_SLACK)
+RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_column_stat(unsigned method);
 
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 const uint8_t* rws_change_key(
   const rws_writer* w,
@@ -2799,22 +2843,32 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(8)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= n && r->work_room >= bytes + RWS_PACK_SLACK)
 RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 RWS_PRESERVES(w, capacity)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 size_t rws_encode_decimal_prediction(
   rws_writer* w,
   const uint8_t* data,
@@ -2824,6 +2878,8 @@ size_t rws_encode_decimal_prediction(
   uint8_t* scratch
 );
 RWS_PRESERVES(w, capacity)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
 size_t rws_encode_ordered(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -2833,6 +2889,8 @@ size_t rws_encode_ordered(
   uint8_t* dest
 );
 RWS_PRESERVES(w, capacity)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_prediction(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -2845,6 +2903,9 @@ size_t rws_encode_prediction(
   uint8_t* scratch,
   bool* tried
 );
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= n && r->work_room >= bytes + RWS_PACK_SLACK)
+RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 #endif /* RWS_INTERNAL_H */

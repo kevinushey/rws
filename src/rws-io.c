@@ -1019,7 +1019,8 @@ void rws_writer_reserve(rws_writer* w, size_t n)
     return;
 
   if (writer_streams(w)) {
-    RWS_BOUND(n <= w->capacity);
+    if (RWS_UNLIKELY(n > w->capacity))
+      rws_error("rws: internal error: write exceeds stream buffer size");
     flush_buffer(w, 1);
   } else {
     grow(&w->buffer, &w->capacity, w->size, n);

@@ -159,6 +159,7 @@ typedef struct glm_source {
 } glm_source;
 
 /* Elements 'from' to 'from' + 'count' - 1 of the vector, into 'out'. */
+RWS_TAKES(out, count)
 GLM_APART
 static void compute(const glm_source* s, size_t from, size_t count, double* out)
 {
@@ -220,6 +221,7 @@ static inline bool same_double(double computed, double stored)
 
 /* How many of the first 'n' elements of 'data' are not what is computed,
    giving up once that is more than 'limit'. */
+RWS_TAKES(data, n)
 static size_t differing(const glm_source* s, const double* data, size_t n, size_t limit)
 {
   double computed[CHUNK];
@@ -341,6 +343,7 @@ void rws_read_glm(rws_reader* r, double* data, size_t n)
 
 /* The link function that gives the most of the leading elements, or
    RWS_LINKS if none gives most of them. */
+RWS_TAKES(data, n)
 static unsigned find_link(glm_source* s, const double* data, size_t n)
 {
   size_t sample = n < LINK_SAMPLE ? n : LINK_SAMPLE;
@@ -387,6 +390,7 @@ bool rws_glm_has_link(const rws_glm* fit, bool residuals, const double* data)
 
 /* What computes 'data', the element that the list of 'fit' is writing,
    from what a reader has by then, or false. */
+RWS_TAKES(data, n)
 static bool find_source(rws_writer* w, const rws_glm* fit, const double* data, size_t n, glm_source* s)
 {
   if (n != fit->rows)
@@ -418,6 +422,7 @@ static bool find_source(rws_writer* w, const rws_glm* fit, const double* data, s
 /* How many elements of 'data' are not what is computed, and in 'size' the
    bytes of the record that corrects them. Gives up once they are more
    than 'limit'. */
+RWS_TAKES(data, n)
 static size_t corrections(const glm_source* s, const double* data, size_t n, size_t limit, size_t* size)
 {
   uint8_t bytes[RWS_VARINT_MAX];

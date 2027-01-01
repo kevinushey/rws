@@ -465,10 +465,10 @@ static void finish_literal(rws_writer* w)
 }
 
 typedef struct atomic_vector {
-  const void* data;
   size_t n;
   size_t size; /* bytes, including both halves of complex elements */
-  unsigned width; /* for block compression */
+  const void* data RWS_HAS(size);
+  unsigned width RWS_WHERE(n * width <= size); /* for block compression */
   uint8_t kind;
   uint32_t rows;
   const rws_fit* fit; /* the list that this is the effects or the residuals of, or NULL */
@@ -506,6 +506,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
  * whether it beats the ordinary blocks. Its plan is then in the working
  * space, and the search takes another.
  */
+RWS_TAKES(data, 8 * n) RWS_REQUIRES(rows > 0)
 static size_t plan_replay(
   rws_writer* w,
   const void* data,
@@ -984,6 +985,7 @@ RWS_LENDS_TO(w) static void note_fit_source(rws_writer* w, SEXP x, const void* d
  */
 /* Whether the data went out as a literal, whose storage later blocks can
    borrow, and not as a reference to an earlier payload. */
+RWS_REQUIRES(width <= element_size)
 static RWS_NOINLINE bool write_atomic(
   rws_writer* w,
   SEXP x,
@@ -1067,7 +1069,7 @@ static RWS_NOINLINE bool write_atomic(
       if (sources)
         w->histories.extended_keys = true;
       bool selects = sources && w->policy.try_selections;
-      atomic_vector vector = { data, (size_t) n, size, width, kind, rows, NULL, false, NULL };
+      atomic_vector vector = { (size_t) n, size, data, width, kind, rows, NULL, false, NULL };
       rws_fit* fit = w->fit;
       if (fit != NULL && fit->writing == x && elements == x && fit_unchanged(w, fit, x)) {
         vector.fit = fit;
@@ -2202,6 +2204,7 @@ static bool write_dictionary(
  * the actual id. There are RWS_VARINT_MAX bytes at 'out'. Only the
  * bytes up to the pointer returned here are kept.
  */
+RWS_TAKES(out, RWS_VARINT_MAX)
 static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t count)
 {
   if (count <= 64) {
@@ -2230,6 +2233,7 @@ static inline uint8_t* encode_reference(uint8_t* out, uint32_t id, uint32_t coun
 
 /* Sample pairs across the vector. Small nonzero steps distinguish an
    ordered subset from shuffled ids and runs of the same string. */
+RWS_TAKES(strings, n)
 static bool ordered_references(rws_writer* w, const SEXP* strings, R_xlen_t n)
 {
   if (!w->policy.try_string_deltas || n < 1024 || w->n_strings < 1024)
@@ -2938,7 +2942,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
 
   uint8_t kind = c.real ? RWS_REAL : RWS_INT;
   unsigned width = c.real ? sizeof(double) : sizeof(int);
-  atomic_vector v = { c.numbers, (size_t) n, (size_t) n * width, width, kind, 0, NULL, false, NULL };
+  atomic_vector v = { (size_t) n, (size_t) n * width, c.numbers, width, kind, 0, NULL, false, NULL };
   uint64_t hash = 0;
   bool track = rws_tracks_payload(&w->histories.payloads, v.size);
   bool hit = track && find_payload(&w->histories.payloads, kind, v.data, v.size, &hash) >= 0;
@@ -3531,8 +3535,8 @@ static double* fit_scalars(rws_writer* w, size_t count)
     double* scalars = realloc(w->fit_scalars, needed * sizeof(double));
     if (scalars == NULL)
       rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) (needed * sizeof(double)));
-    w->fit_scalars = scalars;
     w->fit_scalars_capacity = needed;
+    w->fit_scalars = scalars;
   }
   return w->fit_scalars + w->n_fit_scalars;
 }
@@ -3837,7 +3841,7 @@ static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
 /* What the 'n' doubles of a vector of a fit take if nothing computes them. */
 static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
 {
-  atomic_vector v = { data, n, n * sizeof(double), sizeof(double), RWS_REAL, 0, NULL, false, NULL };
+  atomic_vector v = { n, n * sizeof(double), data, sizeof(double), RWS_REAL, 0, NULL, false, NULL };
   literal_plan plan;
   size_t size;
   rws_prediction saved = rws_suspend_prediction(w);
@@ -4334,8 +4338,8 @@ static void code_factor(rws_writer* w, rws_model* model, R_xlen_t at, SEXP x)
     uint8_t* codes = realloc(w->model_codes, needed);
     if (codes == NULL)
       rws_no_memory("rws: cannot allocate a buffer of %.0f bytes", (double) needed);
-    w->model_codes = codes;
     w->model_codes_capacity = needed;
+    w->model_codes = codes;
   }
 
   uint8_t* codes = w->model_codes + used;
@@ -4660,6 +4664,7 @@ static bool row_numbers(SEXP x)
  * every row number is in the list once. dplyr gives all the empty groups
  * of a table one vector, so this most often ends at the second.
  */
+RWS_TAKES(items, n)
 static bool distinct_empty(rws_writer* w, const SEXP* items, R_xlen_t n, size_t empty)
 {
   if (empty < 2)
@@ -4695,6 +4700,7 @@ static bool distinct_empty(rws_writer* w, const SEXP* items, R_xlen_t n, size_t 
 /* Whether the elements of a list can be row numbers, by all but the
    numbers, and are 'allowance' rows at most. 'ids' is whether each takes
    an id whatever its references. */
+RWS_TAKES(items, n)
 static bool partition_shape(
   rws_writer* w,
   const SEXP* items,
@@ -4763,6 +4769,7 @@ static bool partition_shape(
 
 /* The group of each row, from one, if the elements are the rows of their
    groups; NULL if they are not. The result is protected. */
+RWS_TAKES(items, n)
 static SEXP partition_groups(rws_writer* w, const SEXP* items, R_xlen_t n, size_t rows)
 {
   SEXP groups = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t) rows));
@@ -4866,6 +4873,7 @@ static size_t buffered_cost(rws_writer* w, partition_block* block, size_t limit)
  * remains. Out of line, to keep the block off the stack frame of
  * write_list(): see list_plans.
  */
+RWS_TAKES(items, n)
 static RWS_NOINLINE bool partition_saves(
   rws_writer* w,
   const SEXP* items,

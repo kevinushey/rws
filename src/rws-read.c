@@ -939,6 +939,7 @@ static uint64_t read_atomic_shape(
 
 /* Row maps and payload references have their own history rules. Every
    other nonempty layout contributes one literal in original order. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(n > 0)
 static void read_atomic_data(
   rws_reader* r,
   const atomic_shape* shape,

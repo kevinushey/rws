@@ -16,6 +16,7 @@
  * arrays and 24 bytes a row to number the rows in, which then hold one
  * column. The reader needs one index array and one column.
  */
+RWS_ENSURES_IF_TRUE(rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS && columns >= 1)
 static bool valid_shape(uint64_t rows, uint64_t columns, unsigned width)
 {
   return rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS &&
@@ -171,6 +172,8 @@ static int compare_rows(const uint8_t* data, size_t n, size_t rows, unsigned wid
 /* A stable radix sort of keys and their ids, skipping any digit that every
    key shares, such as the high bits of small integers. Returns whichever
    of 'ids' and 'spare_ids' then holds the ids in key order. */
+RWS_TAKES(keys, count) RWS_TAKES(ids, count) RWS_TAKES(spare_keys, count) RWS_TAKES(spare_ids, count)
+RWS_REQUIRES(count >= 1 && count <= RWS_MATRIX_MAX_ROWS) RWS_RETURNS(count)
 static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned width,
                            uint64_t* spare_keys, uint32_t* spare_ids)
 {
@@ -211,6 +214,9 @@ static uint32_t* sort_keys(uint64_t* keys, uint32_t* ids, size_t count, unsigned
    fixed hash would make the table quadratic, so give up once probes past
    the first slot average eight a row, and return 0 to leave the rows to
    merge_rows(). Model fits and sampled values average under one. */
+RWS_TAKES(data, rows * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
+RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
+RWS_RETURNS_AT_MOST(rows)
 static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -261,6 +267,7 @@ static size_t index_column(const uint8_t* data, size_t rows, unsigned width,
 
 /* Sort 'count' row numbers of a matrix lexicographically, using 'spare'
    as scratch. */
+RWS_TAKES(order, count) RWS_TAKES(spare, count) RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
 static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                        int* order, size_t count, int* spare)
 {
@@ -287,6 +294,7 @@ static void merge_rows(const uint8_t* data, size_t n, size_t rows, unsigned widt
    can miss all the rows that repeat at some distance. Matrices of as many
    rows get the same sample. Every step below maps the numbers up to 'mask'
    to each other, so counting through them comes to each row once. */
+RWS_TAKES(at, SAMPLE_ROWS) RWS_RETURNS_AT_MOST(SAMPLE_ROWS)
 static size_t sample_rows(int* at, size_t rows)
 {
   size_t count = rows < SAMPLE_ROWS ? rows : SAMPLE_ROWS;
@@ -348,6 +356,7 @@ static inline uint64_t element_bits(const uint8_t* p, unsigned width)
   return bits;
 }
 
+RWS_TAKES(hashes, rows) RWS_TAKES(column, rows * width)
 static inline void hash_column(uint64_t* hashes, const uint8_t* column, size_t rows, unsigned width)
 {
   for (size_t i = 0; i < rows; i++) {
@@ -358,6 +367,7 @@ static inline void hash_column(uint64_t* hashes, const uint8_t* column, size_t r
 
 /* Whether each row has the same element in this column as the row that
    'first' names for it. */
+RWS_TAKES(first, rows) RWS_TAKES(column, rows * width)
 static inline bool same_column(const uint8_t* column, const int* first, size_t rows, unsigned width)
 {
   uint64_t differ = 0;
@@ -368,6 +378,7 @@ static inline bool same_column(const uint8_t* column, const int* first, size_t r
 
 /* How many different rows there are among the 'count' of up to SAMPLE_ROWS
    that 'at' names. Rows that share a hash count as one. */
+RWS_TAKES(at, count) RWS_REQUIRES(count <= SAMPLE_ROWS)
 static size_t distinct_rows(const uint8_t* data, size_t n, size_t rows, unsigned width, const int* at, size_t count)
 {
   uint64_t hashes[SAMPLE_ROWS] = { 0 };
@@ -427,6 +438,9 @@ static bool rows_repeat(const uint8_t* data, size_t n, size_t rows, unsigned wid
    first row. Rows that share a hash but differ, or probes past the first
    slot that average eight a row, return 0 to leave the rows to
    merge_rows(). */
+RWS_TAKES(data, n * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
+RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
+RWS_RETURNS_AT_MOST(rows)
 static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned width,
                            int* order, int* index, uint8_t* scratch)
 {
@@ -488,6 +502,9 @@ static size_t index_matrix(const uint8_t* data, size_t n, size_t rows, unsigned 
    also needs 'scratch'; see index_column() and index_matrix(). 'sorted'
    gets the number of rows merge-sorted, which diagnostics count for a
    dictionary that is written. */
+RWS_TAKES(data, n * width) RWS_TAKES(order, rows) RWS_TAKES(index, rows) RWS_TAKES(scratch, 24 * rows)
+RWS_REQUIRES(rows >= 1 && rows <= RWS_MATRIX_MAX_ROWS) RWS_REQUIRES(width == 4 || width == 8)
+RWS_RETURNS_AT_MOST(rows)
 static size_t index_rows(const uint8_t* data, size_t n, size_t rows, unsigned width,
                          int* order, int* index, uint8_t* scratch, size_t* sorted)
 {
@@ -616,6 +633,7 @@ static size_t wide_blocks(
 /* Row fragments and temporary indices cannot use the original vector's
    predictor dimensions or its lookup decisions. */
 /* Measure or write the blocks of a dictionary's index. */
+RWS_TAKES(index, rows)
 static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool emit)
 {
   rws_compression_policy policy = w->policy;

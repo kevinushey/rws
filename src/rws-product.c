@@ -189,6 +189,7 @@ void rws_read_product(rws_reader* r, double* data, const rws_product_shape* shap
 
 /* A NaN that a replay gives has whatever sign and payload the processor
    makes, so it is never taken for the one that was stored. */
+RWS_TAKES(replayed, n) RWS_TAKES(stored, n)
 static bool same_doubles(const double* replayed, const double* stored, size_t n)
 {
   if (memcmp(replayed, stored, n * sizeof(double)) != 0)
@@ -243,6 +244,7 @@ static bool same_rows(
    A list that is ALTREP could run code to show its elements, and so could
    such an element, unless it is a wrapper of R's: princomp() returns its
    loadings in one. */
+RWS_TAKES(found, limit) RWS_RETURNS_AT_MOST(limit)
 static unsigned siblings(rws_writer* w, const double* data, size_t n, const double** found, unsigned limit)
 {
   if (w->filling == NULL || ALTREP(w->filling->list) || XLENGTH(w->filling->list) > RWS_PRODUCT_LIST)
@@ -277,6 +279,7 @@ typedef struct candidate {
  * rotation is written just before its scores, and is a key unless it is
  * too short for one. A square matrix can be its own factor.
  */
+RWS_TAKES(found, FACTOR_TRIES) RWS_RETURNS_AT_MOST(FACTOR_TRIES)
 static unsigned factors(
   rws_writer* w,
   const rws_source* source,

@@ -324,7 +324,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing)
 {
   const filter_info* info = &filters[chosen->filter];
-  size_t length = (size_t) (rws_encode_varint(header, n) - header);
+  size_t length = rws_write_varint(header, n);
   header[length++] = info->method ? info->method : (uint8_t) (chosen->codec | chosen->filter << 4);
 
   if (info->layout == PACKED) {
@@ -334,7 +334,7 @@ size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* ch
 
     uint64_t base = (uint64_t) packing->base;
     uint64_t code = (base << 1) ^ (packing->base < 0 ? UINT64_MAX : 0);
-    length = (size_t) (rws_encode_varint(header + length, code) - header);
+    length += rws_write_varint(header + length, code);
 
     if (chosen->filter == RWS_FILTER_PACK8) {
       memcpy(header + length, packing->special, packing->n_special * sizeof(uint64_t));
@@ -343,7 +343,7 @@ size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* ch
   }
 
   if (chosen->codec != RWS_CODEC_STORED || info->layout == SIZED)
-    length = (size_t) (rws_encode_varint(header + length, chosen->size) - header);
+    length += rws_write_varint(header + length, chosen->size);
 
   return length;
 }

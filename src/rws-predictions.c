@@ -47,10 +47,12 @@ typedef struct term {
 typedef struct linear {
   term terms[MAX_TERMS];
   double beta[MAX_TERMS];
-  unsigned count;
+  unsigned count RWS_AT_MOST(MAX_TERMS);
   bool fused;
 } linear;
 
+RWS_TAKES(out, count) RWS_TAKES(work, RWS_PRODUCT_WORK + count * p->count)
+RWS_REQUIRES(count <= BAND)
 static bool band(
   const linear* p,
   const rws_derived* h,
@@ -145,9 +147,10 @@ void rws_read_prediction(rws_reader* r, double* data, size_t n)
   SEXP plan = PROTECT(Rf_allocVector(RAWSXP, sizeof(linear)));
   linear* p = (linear*) RAW(plan);
   unsigned fused = rws_get_u8(r);
-  p->count = rws_get_u8(r);
-  if (fused > 1 || !p->count || p->count > MAX_TERMS)
+  unsigned terms = rws_get_u8(r);
+  if (fused > 1 || !terms || terms > MAX_TERMS)
     rws_corrupt("invalid linear prediction header");
+  p->count = terms;
   p->fused = fused != 0;
   bool source = false;
   for (unsigned j = 0; j < p->count; j++) {
@@ -543,6 +546,7 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
   return true;
 }
 
+RWS_TAKES(data, n) RWS_REQUIRES(n >= 16)
 static bool matches(rws_writer* w, const linear* p, const double* data, size_t n)
 {
   double* out = rws_writer_scratch(w, (RWS_PRODUCT_WORK + BAND * (1 + p->count)) * sizeof(double));
