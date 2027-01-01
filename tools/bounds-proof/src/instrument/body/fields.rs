@@ -14,7 +14,7 @@ fn field(rest: &str) -> Option<(&str, &str, usize)> {
 impl Body<'_> {
     pub(super) fn field_of(&self, address: &str) -> Option<(String, String, usize)> {
         let mut ptr = address;
-        for _ in 0..4 {
+        loop {
             let (op, rest) = self.def(ptr);
             if op == "call" && rest.contains("@llvm.ptr.annotation") {
                 ptr = rx!(r"\(ptr (%[-\w.]+)").captures(rest)?.get(1)?.as_str();
@@ -75,14 +75,19 @@ impl Body<'_> {
                 continue;
             }
             for note in self.field_notes(structure, field) {
-                let Some(text) = note.strip_prefix("most:") else {
-                    continue;
-                };
                 let scope = Lookup::Field {
                     base,
                     structure,
                     field,
-                    change: None,
+                    change: Some(("i64", &value)),
+                };
+                if let Some(text) = note.strip_prefix("where:") {
+                    let holds = self.expression(text, scope, false)?;
+                    self.assume(holds);
+                    continue;
+                }
+                let Some(text) = note.strip_prefix("most:") else {
+                    continue;
                 };
                 let most = self.expression(text, scope, true)?;
                 let ok = self.emit(format!("icmp ule i64 {value}, {most}"));
@@ -110,7 +115,7 @@ impl Body<'_> {
                         if self
                             .field_notes(&structure, field)
                             .iter()
-                            .any(|s| s.starts_with("most:"))
+                            .any(|s| s.starts_with("most:") || s.starts_with("where:"))
                         {
                             let value = self.wide(kind, r, false);
                             self.limits(&base, &structure, field, value)?;
@@ -238,11 +243,14 @@ impl Body<'_> {
     // A positional initializer such as { data, size } stores the pointer
     // before its length. Defer its check to the very next store, only
     // allowing address calculations and loads of local scalars in between.
-    fn next_count(&self, base: &str, structure: &str, field: &str) -> Option<usize> {
+    // A tag can follow other fields of that same initializer, but
+    // an intervening call or read of a member can observe the object.
+    fn next_store(&self, base: &str, structure: &str, field: &str, tag: bool) -> Option<usize> {
         for (index, line) in self.lines.iter().enumerate().skip(self.index + 1) {
             let (_, op, rest) = parts(line)?;
             match op {
                 "getelementptr" => continue,
+                "call" if tag && rest.contains("@llvm.ptr.annotation") => continue,
                 "load" => {
                     let ptr = rx!(r", ptr (%[-\w.]+)").captures(rest)?;
                     if self.def(&ptr[1]).0 != "alloca" {
@@ -253,10 +261,15 @@ impl Body<'_> {
                     let rest = clean(rest);
                     let (_, _, address) = pointers::store_parts(&rest).ok()?;
                     let (object, ty, i) = self.field_of(address)?;
-                    return (object == base
-                        && ty == structure
-                        && self.module.info.fields(&ty).get(i)?.0 == field)
-                        .then_some(index);
+                    if object != base || ty != structure {
+                        return None;
+                    }
+                    if self.module.info.fields(&ty).get(i)?.0 == field {
+                        return Some(index);
+                    }
+                    if !tag {
+                        return None;
+                    }
                 }
                 _ => return None,
             }
@@ -330,7 +343,7 @@ impl Body<'_> {
                     );
                 }
                 "has" if value != "null" => {
-                    if let Some(i) = self.next_count(base, structure, text) {
+                    if let Some(i) = self.next_store(base, structure, text, false) {
                         self.paired = Some((i, field.into(), value.into()));
                     } else {
                         let n = self.expression(text, read, true)?;
@@ -359,6 +372,19 @@ impl Body<'_> {
                 };
                 let mentions = || rx!(r"\w+").find_iter(text).any(|m| m.as_str() == field);
                 match what {
+                    "where"
+                        if other == field
+                            || mentions()
+                                && self.next_store(base, structure, other, true).is_none() =>
+                    {
+                        let ok = self.expression(text, changed, false)?;
+                        self.claim(
+                            &ok,
+                            &format!(
+                                "sets {field} contrary to the note on {other}, and so reaches"
+                            ),
+                        );
+                    }
                     "has"
                         if text == field
                             && self

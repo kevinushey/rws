@@ -118,6 +118,22 @@ impl<'a> Proof<'a> {
         let mut near: Vec<_> = open.iter().copied().filter(|w| touches(w, about)).collect();
         near.sort_by_key(|w| (!touches(w, &first), w.len()));
         near.truncate(5);
+        // A conditional bound may be the only alternative mentioning
+        // the size. Look for the branch that establishes its guard too.
+        if near.len() == 1 && open.len() > 1 {
+            let guard = near[0]
+                .iter()
+                .flatten()
+                .flat_map(Poly::atoms)
+                .filter(|a| !about.contains(a))
+                .collect();
+            near.extend(
+                open.iter()
+                    .copied()
+                    .filter(|w| !touches(w, about) && touches(w, &guard))
+                    .take(4),
+            );
+        }
         // Try each disjunction separately before taking pairs. The order
         // matters because each solver query consumes part of the budget.
         let singles = near.iter().map(|&w| (w, None));

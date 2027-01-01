@@ -33,6 +33,10 @@
 /* Of a field that is a number: it is never more than this. */
 # define RWS_AT_MOST(n) RWS_BOUNDS_NOTE("most:" RWS_BOUNDS_TEXT(n))
 
+/* A relation between unsigned fields. Set the other fields before the
+   one carrying the note. Changing any of them must keep it true. */
+# define RWS_WHERE(claim) RWS_BOUNDS_NOTE("where:" RWS_BOUNDS_TEXT(claim))
+
 /* Of a field: whoever makes the struct sets it, and nothing that is given the
    struct changes it after that. */
 # define RWS_FIXED RWS_BOUNDS_NOTE("fixed")
@@ -48,6 +52,9 @@
    Zero means it has not been set yet. */
 # define RWS_INITIALIZES(p, field) RWS_REQUIRES(p->field == 0) RWS_BOUNDS_NOTE("initializes:" #p "." #field)
 
+/* The given field has its incoming value on every normal return. */
+# define RWS_PRESERVES(p, field) RWS_BOUNDS_NOTE("preserves:" #p "." #field)
+
 /* Of a function: nothing changes the struct that 'p', a parameter, is to while
    the function runs. It may not change it itself. */
 # define RWS_STEADY(p) RWS_BOUNDS_NOTE("steady:" #p)
@@ -57,6 +64,9 @@
 
 /* Of a function returning an unsigned count, including a byte length. */
 # define RWS_RETURNS_AT_MOST(n) RWS_BOUNDS_NOTE("limit:" RWS_BOUNDS_TEXT(n))
+
+/* A trial returns zero when declined. Any result it keeps has at least n. */
+# define RWS_RETURNS_ZERO_OR_AT_LEAST(n) RWS_BOUNDS_NOTE("minimum:" RWS_BOUNDS_TEXT(n))
 
 /* Of a function: this is so once it has returned, and only if it returned
    true for the second. */
@@ -71,6 +81,11 @@
    is written through it is less than this, and so is each that is read. */
 void rws_each_below(const void* p, size_t n);
 # define RWS_EACH_BELOW(p, n) rws_each_below(p, n)
+
+/* Check a relation on the fields of every entry of a constant table
+   and use it at the given index, which must also be in range. */
+void rws_table_bound(const void* entry, const char* claim);
+# define RWS_TABLE_BOUND(table, i, claim) rws_table_bound(&(table)[i], RWS_BOUNDS_TEXT(claim))
 
 /* A statement: this is so. It is checked, and then used. In a loop, it is
    what to look for as holding each time. */
@@ -91,17 +106,21 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_HAS(n)
 # define RWS_UNTIL(field)
 # define RWS_AT_MOST(n)
+# define RWS_WHERE(claim)
 # define RWS_FIXED
 # define RWS_INITIALIZES(p, field)
 # define RWS_TAKES(p, n)
 # define RWS_REQUIRES(claim)
+# define RWS_PRESERVES(p, field)
 # define RWS_STEADY(p)
 # define RWS_RETURNS(n)
 # define RWS_RETURNS_AT_MOST(n)
+# define RWS_RETURNS_ZERO_OR_AT_LEAST(n)
 # define RWS_ENSURES(claim)
 # define RWS_ENSURES_IF_TRUE(claim)
 # define RWS_GHOST(...)
 # define RWS_EACH_BELOW(p, n) ((void) 0)
+# define RWS_TABLE_BOUND(table, i, claim) ((void) 0)
 # define RWS_BOUND(claim) ((void) 0)
 # define RWS_TRUSTED_BOUND(claim, why) ((void) 0)
 

@@ -287,6 +287,10 @@ impl<'a> Body<'a> {
             self.size.insert(r.into(), at);
         }
         for note in notes {
+            if let Some(text) = note.strip_prefix("preserves:") {
+                let before = self.expression(text, Lookup::Parameters, false)?;
+                self.incoming.insert(text.to_owned(), before);
+            }
             if let Some(text) = note.strip_prefix("requires:") {
                 let cond = self.expression(text, Lookup::Parameters, true)?;
                 self.assume(cond);
@@ -321,10 +325,11 @@ impl<'a> Body<'a> {
         value: &str,
         text: &str,
         scope: Lookup,
+        minimum: bool,
     ) -> Result<String> {
         ensure!(
             matches!(kind, "i8" | "i16" | "i32" | "i64") && !value.is_empty(),
-            "RWS_RETURNS_AT_MOST needs an integer result"
+            "a return bound needs an integer result"
         );
         // Use the actual bit width even for negative LLVM literals such
         // as i32 -1, which is UINT_MAX in the unsigned return type.
@@ -334,7 +339,13 @@ impl<'a> Body<'a> {
             self.emit(format!("zext {kind} {value} to i64"))
         };
         let limit = self.expression(text, scope, false)?;
-        Ok(self.emit(format!("icmp ule i64 {n}, {limit}")))
+        if minimum {
+            let zero = self.emit(format!("icmp eq i64 {n}, 0"));
+            let enough = self.emit(format!("icmp uge i64 {n}, {limit}"));
+            Ok(self.emit(format!("or i1 {zero}, {enough}")))
+        } else {
+            Ok(self.emit(format!("icmp ule i64 {n}, {limit}")))
+        }
     }
 
     pub(super) fn ret(&mut self, line: &str, rest: &str) -> Result<()> {
@@ -342,10 +353,30 @@ impl<'a> Body<'a> {
             let Some((kind, text)) = note.split_once(':') else {
                 continue;
             };
-            if kind == "limit" {
-                let ok =
-                    self.result_limit(first_type(rest), last(rest), text, Lookup::Parameters)?;
-                self.claim(&ok, "returns more than its note says, and so reaches");
+            if kind == "preserves" {
+                let after = self.expression(text, Lookup::Parameters, false)?;
+                let ok = self.emit(format!("icmp eq i64 {after}, {}", self.incoming[text]));
+                self.claim(
+                    &ok,
+                    &format!("returns after changing {text}, and so reaches"),
+                );
+                continue;
+            }
+            if matches!(kind, "limit" | "minimum") {
+                let minimum = kind == "minimum";
+                let ok = self.result_limit(
+                    first_type(rest),
+                    last(rest),
+                    text,
+                    Lookup::Parameters,
+                    minimum,
+                )?;
+                let what = if minimum {
+                    "returns a nonzero size below its minimum, and so reaches"
+                } else {
+                    "returns more than its note says, and so reaches"
+                };
+                self.claim(&ok, what);
                 continue;
             }
             if !matches!(kind, "returns" | "iftrue" | "ensures") {

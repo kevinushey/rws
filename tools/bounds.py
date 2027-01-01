@@ -233,6 +233,7 @@ class Body:
         self.unknowns = set()
         self.here, self.used = None, {}  # the structs that the function can reach, and their fields that it uses
         self.steady = {}  # a parameter whose struct stays as it is -> a copy of it
+        self.incoming = {}  # values of fields the function preserves
         self.initializes = set()  # (parameter register, fixed field) this function may set
         self.paired = None  # next store of a count, the pointer field and its value
         self.started = {}  # (struct, its type, the field where it ends) -> what its start was set to
@@ -341,7 +342,9 @@ class Body:
 
     def wide(self, kind, value, signed=False):
         """A number as one of 64 bits."""
-        if kind == "i64" or not value.startswith("%"):
+        # An unsigned tag of 255 can be written as i8 -1.
+        literal = not signed and kind.startswith("i") and value.startswith("-")
+        if kind == "i64" or not value.startswith("%") and not literal:
             return value
         return self.new(f"{'sext' if signed else 'zext'} {kind} {value} to i64")
 
@@ -597,6 +600,9 @@ class Body:
             else:
                 self.size[register] = self.sized(register, (), number, None)
         for note in sorted(function):
+            if note.startswith("preserves:"):
+                text = note.partition(":")[2]
+                self.incoming[text] = self.expression(text, lambda path: self.parameter(path, names), False)
             if note.startswith("requires:"):
                 self.assume(self.expression(note[9:], lambda path: self.parameter(path, names)))
         self.accessed = set()
@@ -774,7 +780,7 @@ class Body:
 
     def field_of(self, address):
         """The struct and field that an address is of: (base, struct, index)."""
-        for _ in range(4):
+        while True:
             op, rest = self.defs.get(address, ("", ""))
             if op == "call" and "@llvm.ptr.annotation" in rest:
                 address = re.search(r"\(ptr (" + LOCAL + ")", rest).group(1)
@@ -792,12 +798,12 @@ class Body:
         return self.sized(result, notes, number, lambda path: self.read_field(base, struct, path[0] or name.split(".")[1])) if number else None
 
     def limits(self, result, kind, address):
-        """What a note says that a number in a field is at most."""
+        """Relations and upper bounds that hold when loading a field."""
         place = self.field_of(address) if re.fullmatch(r"i\d+", kind) else None
         if place:
             base, struct, index = place
             name, notes, _ = self.field_note(struct, index, None, base)
-            if not any(note.startswith("most:") for note in notes):
+            if not any(note.startswith(("most:", "where:")) for note in notes):
                 return
             todo, seen = [(name, self.wide(kind, result))], set()
             while todo:
@@ -806,6 +812,9 @@ class Body:
                     continue
                 seen.add(field)
                 for note in sorted(self.s.notes["field"].get(field, ())):
+                    if note.startswith("where:"):
+                        read = lambda path: value if path[0] == field.split(".")[-1] else self.read_field(base, struct, path[0])
+                        self.assume(self.expression(note[6:], read, False))
                     if note.startswith("most:"):
                         most = self.expression(note[5:], lambda path: self.read_field(base, struct, path[0]))
                         self.assume(self.new(f"icmp ule i64 {value}, {most}"))
@@ -828,21 +837,26 @@ class Body:
             for part, number in zip("on", self.where(value)):
                 self.out.append(f"  store i64 {number}, ptr {self.keeps(address, part)}")
 
-    def next_count(self, base, struct, field):
-        """The next store, if it sets the length in a { data, size } initializer."""
+    def next_store(self, base, struct, field, tag=False):
+        """A pointer's count comes next. A tag can follow other stores in the same initializer."""
         _, listed = self.s.types.of(struct)
         for i in range(self.index + 1, len(self.lines)):
             line = self.lines[i]
             if re.match(r"\s+" + LOCAL + " = getelementptr ", line):
+                continue
+            if tag and "@llvm.ptr.annotation" in line:
                 continue
             load = re.match(r"\s+" + LOCAL + r" = load .*, ptr (" + LOCAL + ")", line)
             if load and self.defs.get(load[1], ("",))[0] == "alloca":
                 continue
             store = re.match(r"\s+store .*, ptr (" + LOCAL + ")", line)
             place = store and self.field_of(store[1])
-            if place and place[:2] == (base, struct) and place[2] < len(listed) and listed[place[2]][0] == field:
+            if not place or place[:2] != (base, struct) or place[2] >= len(listed):
+                break
+            if listed[place[2]][0] == field:
                 return i
-            break
+            if not tag:
+                break
         return None
 
     def check_pointer(self, field, value, n, number):
@@ -857,7 +871,7 @@ class Body:
             return
         field = listed[index][0]
         read = lambda path: self.read_field(base, struct, path[0])
-        for note in self.s.notes["field"].get(f"{name}.{field}", ()):
+        for note in sorted(self.s.notes["field"].get(f"{name}.{field}", ())):
             what, _, text = note.partition(":")
             if what == "fixed" and self.root(base) is None and self.same(base) != self.return_storage:
                 allowed = (self.same(base), field) in self.initializes
@@ -867,7 +881,7 @@ class Body:
                 most = self.expression(text, read)
                 self.claim(self.new(f"icmp ule i64 {self.wide(kind, value)}, {most}"), f"sets {field} to more than its note says, and so reaches", self.line)
             elif what == "has" and value != "null":
-                at = self.next_count(base, struct, text)
+                at = self.next_store(base, struct, text)
                 if at is not None:
                     self.paired = (at, field, value)
                 else:
@@ -877,8 +891,11 @@ class Body:
                 if not self.later(base, struct, text):
                     self.test(self.where(value), "0", f"moves {field} past its end, to", self.line)
         for other, _ in listed:
-            for note in self.s.notes["field"].get(f"{name}.{other}", ()):
+            for note in sorted(self.s.notes["field"].get(f"{name}.{other}", ())):
                 what, _, text = note.partition(":")
+                if what == "where" and (other == field or (re.search(rf"\b{field}\b", text) and self.next_store(base, struct, other, tag=True) is None)):
+                    ok = self.expression(text, lambda path: self.wide(kind, value) if path[0] == field else read(path), False)
+                    self.claim(ok, f"sets {field} contrary to the note on {other}, and so reaches", self.line)
                 if what == "has" and text == field and self.paired and self.paired[:2] == (self.index, other):
                     self.check_pointer(other, self.paired[2], self.wide(kind, value), dict(listed)[other])
                     self.paired = None
@@ -964,6 +981,29 @@ class Body:
             one, other = self.where(found.group(2)), self.where(found.group(3))
             self.size[result] = tuple(self.new(f"select {found.group(1)}, i64 {a}, i64 {b}") for a, b in zip(one, other))
 
+    def table_bound(self, ptr, text):
+        """Check every constant row and the index before using the relation at that index."""
+        op, rest = self.defs.get(ptr, ("", ""))
+        found = re.fullmatch(r" inbounds (?:nuw )?\[(\d+) x %(struct\.[-\w.]+)\], ptr (@[-\w.]+), i64 0, i64 (%[-\w.]+)", rest)
+        if op != "getelementptr" or not found:
+            raise ValueError("expected an indexed struct table")
+        n, struct, table, index = found.groups()
+        if not any(line.startswith(f"{table} = ") and f" constant [{n} x " in line for line in self.s.lines):
+            raise ValueError("expected a constant table")
+
+        def relation(base):
+            return self.expression(self.s.strings[text], lambda path: self.read_field(base, struct, path[0]), False)
+
+        inside = self.new(f"icmp ult i64 {index}, {n}")
+        self.claim(inside, "indexes past the end of a table, and so reaches", self.line)
+        valid = "true"
+        for i in range(int(n)):
+            row = self.new(f"getelementptr %{struct}, ptr {table}, i64 {i}")
+            valid = self.new(f"and i1 {valid}, {relation(row)}")
+        self.claim(valid, "says what may not hold for every table entry, and so reaches", self.line)
+        if not self.s.reach:
+            self.assume(relation(ptr))
+
     def on_call(self, line, result, rest):
         at = re.search("(" + SYMBOL + "|" + LOCAL + r")\(", rest)
         if not at or " asm " in rest[: at.start()]:
@@ -989,6 +1029,8 @@ class Body:
                         self.out += [line.replace(f"{pointer},", f"{beside(pointer, part)},", 1) for part in "on"]
             self.out.append(line)
             return
+        if name == "rws_table_bound":
+            return self.table_bound(pointers[0][1], pointers[1][1])
         if name == "rws_room":
             offset, extent = self.where(pointers[0][1])
             self.out.append(f"  {result} = sub i64 {extent}, {offset}")
@@ -1019,6 +1061,7 @@ class Body:
                     self.out.append(f"  store i64 {number}, ptr @{self.hand(name, i, part)}")
         notes = sorted(self.s.function_notes(name))
         initialized = set()
+        incoming = {}
         if notes:
             lookup, listed = self.given(name, arguments)
             names = [n for n, _ in listed]
@@ -1030,6 +1073,9 @@ class Body:
                 if base != self.return_storage and base in self.arguments.values() and (base, field) not in self.initializes:
                     self.claim("false", f"lets {name}() change {field}, which is fixed, and so reaches", self.line)
             for note in notes:
+                if note.startswith("preserves:"):
+                    text = note.partition(":")[2]
+                    incoming[text] = self.expression(text, lookup, False)
                 if note.startswith("requires:"):
                     self.claim(self.expression(note[9:], lookup, False), f"calls {name}() where what it requires is not so, and so reaches", self.line)
             for parameter, text in self.takes(name):
@@ -1060,12 +1106,15 @@ class Body:
             self.out.append(f"  store {kind} {before}, ptr {address}")
         for note in notes:
             kind, _, text = note.partition(":")
-            if kind == "ensures":
+            if kind == "preserves":
+                after = self.expression(text, lookup, False)
+                self.assume(self.new(f"icmp eq i64 {after}, {incoming[text]}"))
+            elif kind == "ensures":
                 self.assume(self.expression(text, lookup))
             elif kind == "iftrue":
                 self.assume(self.new(f"select i1 {result}, i1 {self.expression(text, lookup)}, i1 true"))
-            elif kind == "limit":
-                self.assume(self.result_limit(rest[:at.start()].split()[-1], result, text, lookup))
+            elif kind in ("limit", "minimum"):
+                self.assume(self.result_limit(rest[:at.start()].split()[-1], result, text, lookup, kind == "minimum"))
             elif kind == "returns":
                 width = self.back(name)
                 self.size[result] = "0", self.times(self.at_most(self.expression(text, lookup), MOST // width), width, "nuw ")
@@ -1180,20 +1229,30 @@ class Body:
         pointee = self.s.types.pointee(returned)
         return pointee[0] if pointee else 1
 
-    def result_limit(self, kind, value, text, lookup):
+    def result_limit(self, kind, value, text, lookup, minimum):
         if kind not in ("i8", "i16", "i32", "i64") or not value:
-            raise ValueError("RWS_RETURNS_AT_MOST needs an integer result")
+            raise ValueError("a return bound needs an integer result")
         n = value if kind == "i64" else self.new(f"zext {kind} {value} to i64")
         limit = self.expression(text, lookup, False)
+        if minimum:
+            zero = self.new(f"icmp eq i64 {n}, 0")
+            enough = self.new(f"icmp uge i64 {n}, {limit}")
+            return self.new(f"or i1 {zero}, {enough}")
         return self.new(f"icmp ule i64 {n}, {limit}")
 
     def on_ret(self, line, result, rest):
         for note in sorted(self.s.function_notes(self.name)):
             kind, _, text = note.partition(":")
-            if kind == "limit":
+            if kind == "preserves":
                 names = self.parameter_names()
-                ok = self.result_limit(first_type(rest), rest.split()[-1], text, lambda path: self.parameter(path, names))
-                self.claim(ok, "returns more than its note says, and so reaches", self.line)
+                after = self.expression(text, lambda path: self.parameter(path, names), False)
+                self.claim(self.new(f"icmp eq i64 {after}, {self.incoming[text]}"), f"returns after changing {text}, and so reaches", self.line)
+                continue
+            if kind in ("limit", "minimum"):
+                names = self.parameter_names()
+                ok = self.result_limit(first_type(rest), rest.split()[-1], text, lambda path: self.parameter(path, names), kind == "minimum")
+                what = "returns a nonzero size below its minimum, and so reaches" if kind == "minimum" else "returns more than its note says, and so reaches"
+                self.claim(ok, what, self.line)
                 continue
             if kind not in ("ensures", "iftrue", "returns"):
                 continue

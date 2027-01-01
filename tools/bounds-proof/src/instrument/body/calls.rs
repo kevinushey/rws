@@ -54,6 +54,69 @@ impl Body<'_> {
         n
     }
 
+    // Let Clang fold each concrete row of a constant table. A claim
+    // on one indexed entry needs both the universal check and the index.
+    fn table_bound(&mut self, ptr: &str, text: &str) -> Result<()> {
+        let (op, rest) = self.def(ptr);
+        let rest = rest.to_owned();
+        ensure!(op == "getelementptr", "expected an indexed table");
+        let (_, [n, ty, table, index]) = rx!(
+            r"^inbounds (?:nuw )?\[(\d+) x %(struct\.[-\w.]+)\], ptr (@[-\w.]+), i64 0, i64 (%[-\w.]+)$"
+        )
+        .captures(&rest)
+        .context("expected an indexed struct table")?
+        .extract();
+        let n = n.parse::<usize>()?;
+        let symbol = format!("{table} = ");
+        let array = format!(" constant [{n} x ");
+        ensure!(
+            self.module
+                .lines
+                .iter()
+                .any(|l| l.starts_with(&symbol) && l.contains(&array)),
+            "expected a constant table"
+        );
+        let symbol = format!("{text} = ");
+        let claim = self
+            .module
+            .lines
+            .iter()
+            .find(|l| l.starts_with(&symbol))
+            .and_then(|l| l.split_once(" c\""))
+            .and_then(|(_, s)| s.split_once("\\00\""))
+            .context("expected a table relation")?
+            .0;
+        let inside = self.emit(format!("icmp ult i64 {index}, {n}"));
+        self.claim(&inside, "indexes past the end of a table, and so reaches");
+        let relation = |s: &mut Self, base: &str| {
+            s.expression(
+                claim,
+                Lookup::Field {
+                    base,
+                    structure: ty,
+                    field: "",
+                    change: None,
+                },
+                false,
+            )
+        };
+        let mut all = "true".to_owned();
+        for i in 0..n {
+            let row = self.emit(format!("getelementptr %{ty}, ptr {table}, i64 {i}"));
+            let ok = relation(self, &row)?;
+            all = self.emit(format!("and i1 {all}, {ok}"));
+        }
+        self.claim(
+            &all,
+            "says what may not hold for every table entry, and so reaches",
+        );
+        if !self.reach {
+            let ok = relation(self, ptr)?;
+            self.assume(ok);
+        }
+        Ok(())
+    }
+
     pub(super) fn call(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
         let Some(found) = rx!(r#"(@(?:"[^"]*"|[-\w.$?]+)|%[-\w.]+)\("#).captures(rest) else {
             self.out.push(line.into());
@@ -123,6 +186,7 @@ impl Body<'_> {
             return Ok(());
         }
         match name {
+            "rws_table_bound" => return self.table_bound(pointers[0].1, pointers[1].1),
             "rws_room" => {
                 let [offset, extent] = self.bounds(pointers[0].1);
                 self.out.push(format!("  {r} = sub i64 {extent}, {offset}"));
@@ -168,6 +232,7 @@ impl Body<'_> {
         }
         let notes = self.notes(name);
         let mut initialized = Set::default();
+        let mut incoming = Map::default();
         let sig = self.signature(name);
         if !notes.is_empty() {
             let sig = sig.with_context(|| {
@@ -195,6 +260,9 @@ impl Body<'_> {
                 initialized.insert(key);
             }
             for note in notes {
+                if let Some(text) = note.strip_prefix("preserves:") {
+                    incoming.insert(text, self.expression(text, lookup, false)?);
+                }
                 if let Some(text) = note.strip_prefix("requires:") {
                     let ok = self.expression(text, lookup, false)?;
                     self.claim(
@@ -281,6 +349,11 @@ impl Body<'_> {
                     continue;
                 };
                 match kind {
+                    "preserves" => {
+                        let after = self.expression(text, lookup, false)?;
+                        let ok = self.emit(format!("icmp eq i64 {after}, {}", incoming[text]));
+                        self.assume(ok);
+                    }
                     "ensures" | "iftrue" => {
                         let mut ok = self.expression(text, lookup, true)?;
                         if kind == "iftrue" {
@@ -288,8 +361,14 @@ impl Body<'_> {
                         }
                         self.assume(ok);
                     }
-                    "limit" => {
-                        let ok = self.result_limit(last(prefix.trim_end()), r, text, lookup)?;
+                    "limit" | "minimum" => {
+                        let ok = self.result_limit(
+                            last(prefix.trim_end()),
+                            r,
+                            text,
+                            lookup,
+                            kind == "minimum",
+                        )?;
                         self.assume(ok);
                     }
                     "returns" => {

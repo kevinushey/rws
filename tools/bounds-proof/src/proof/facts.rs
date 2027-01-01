@@ -53,8 +53,20 @@ impl<'a> Proof<'a> {
         };
         let p = &ins.args;
         // Clang may test a boolean with either trunc to i1 or a
-        // comparison of its low bit to zero. Reuse the truncation
-        // when both read the same register on this path.
+        // comparison of its low bit to zero. Use the same bit for
+        // both tests on this path, whichever one comes first.
+        if ins.op == "trunc" && ins.dest == 1 && p[0].starts_with('%') {
+            for (&other, op) in &c.defs {
+                if op.op == "and"
+                    && op.args[0] == p[0]
+                    && op.args[1] == "1"
+                    && c.leads(c.home[other], c.home[r])
+                {
+                    let bit = var(c.atom(other));
+                    return vec![vec![if truth { bit.offset(-1) } else { bit.neg() }]];
+                }
+            }
+        }
         if ins.op == "icmp" && matches!(p[0], "eq" | "ne") && p[2] == "0" {
             if let Some(mask) = c
                 .defs

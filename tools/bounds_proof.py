@@ -648,6 +648,12 @@ class Proof:
 
     def ways(self, register, truth, depth):
         text = self.code.defs.get(register, "")
+        # Match a branch on a flag with a dominating test of its low bit.
+        if trunc := re.fullmatch(r"trunc (?:nuw |nsw )*i\d+ (%\S+) to i1", text):
+            for other, expr in self.code.defs.items():
+                if (expr.startswith("and ") and expr.endswith(" " + trunc[1] + ", 1")
+                        and self.code.leads(self.code.home[other], self.code.home[register])):
+                    return [[{(other,): 1, (): -1}]] if truth else [[{(other,): -1}]]
         # A test of the low bit can use an earlier truncation to i1.
         if test := re.fullmatch(r"icmp (?:samesign )?(eq|ne) i\d+ (%\S+), 0", text):
             mask = re.fullmatch(r"and i\d+ (%\S+), 1", self.code.defs.get(test[2], ""))
@@ -895,6 +901,10 @@ class Proof:
         first = {a for p in asked for a in atoms(p)}
         near = [w for w in open_ if any(atoms(p) & about for g in w for p in g)]
         near = sorted(near, key=lambda w: (not any(atoms(p) & first for g in w for p in g), len(w)))[:5]
+        # A branch can establish the guard of the only conditional bound.
+        if len(near) == 1 and len(open_) > 1:
+            guard = {a for g in near[0] for p in g for a in atoms(p)} - about
+            near += [w for w in open_ if w is not near[0] and any(atoms(p) & guard for g in w for p in g)][:4]
         for count in (1, 2):
             for picked in combinations(near, count):
                 size = 1

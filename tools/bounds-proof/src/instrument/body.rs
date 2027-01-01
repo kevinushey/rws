@@ -33,6 +33,7 @@ pub(super) struct Body<'a> {
     each: IndexMap<String, String>,
     steady: Map<String, String>,
     initializes: Set<FieldKey>,
+    incoming: Map<String, String>,
     started: Map<Start, (Bounds, String)>,
     paired: Option<(usize, String, String)>,
     here: Vec<FieldKey>,
@@ -120,6 +121,7 @@ impl<'a> Body<'a> {
             each: IndexMap::new(),
             steady: Map::default(),
             initializes: Set::default(),
+            incoming: Map::default(),
             started: Map::default(),
             paired: None,
             here: vec![],
@@ -274,7 +276,10 @@ impl<'a> Body<'a> {
     }
 
     fn wide(&mut self, kind: &str, value: &str, signed: bool) -> String {
-        if kind == "i64" || !value.starts_with('%') {
+        // LLVM prints e.g. UINT8_MAX as i8 -1. A comparison with a
+        // tag of 255 must see the value in the field's own width.
+        let literal = !signed && kind.starts_with('i') && value.starts_with('-');
+        if kind == "i64" || !value.starts_with('%') && !literal {
             return value.to_owned();
         }
         let op = if signed { "sext" } else { "zext" };
