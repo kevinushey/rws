@@ -1195,7 +1195,8 @@ class Summary:
 
 
 # What a pointer can lead into the memory of. Each is
-#   ("place", place, line taken, None or how it was lost), or
+#   ("place", place, line taken, None or how it was lost),
+#   ("detached", (place, line replaced), line taken, None or how it was lost), or
 #   ("argument", index, places freed so far, None or how it was lost).
 NOTHING = frozenset()
 
@@ -1367,6 +1368,8 @@ class Loans:
                 self.report(line, f"{how} {self.describe(loan)}")
             elif loan[0] == "argument":
                 self.note(self.summary.late, loan[1], loan[2] | mask, line)
+            elif loan[0] == "detached":
+                continue  # a change to the field now affects its replacement
             elif mask and self.sets.meets(loan[1], mask):
                 self.report(line, f"{how} {self.describe((*loan[:3], (line, by)))}")
             elif self.left(loan[1]):
@@ -1394,25 +1397,34 @@ class Loans:
         lost, by = loan[3]
         if loan[0] == "argument":
             return f"an argument that {by} freed on line {lost}"
-        return f"a pointer into {shown(loan[1])}, taken on line {loan[2]}, after {by} on line {lost}"
+        place = loan[1][0] if loan[0] == "detached" else loan[1]
+        return f"a pointer into {shown(place)}, taken on line {loan[2]}, after {by} on line {lost}"
 
-    def kill(self, mask, line, by):
+    def kill(self, mask, line, by, detached=None):
         """What the places of a set owned is no longer there."""
         if not mask:
             return
         self.killed |= mask
         meets, how = self.sets.meets, (line, by)
+
+        # Freeing a saved pointer invalidates callers' loans into the
+        # original allocation, but leaves the replacement alone here.
+        def affected(loan):
+            if detached is not None:
+                return loan[0] == "detached" and loan[1] == detached
+            return loan[0] == "place" and meets(loan[1], mask)
+
         if self.f.trust(line):
             held = (loan for values in (self.slots, self.values) for value in values.values() for loan in value)
-            if any(loan[0] == "place" and loan[3] is None and meets(loan[1], mask) for loan in held):
+            if any(loan[3] is None and affected(loan) for loan in held):
                 self.trusts(line)
             return
 
         def lost(loan):
             if loan[0] in ("address", "gone"):
                 return loan
-            if loan[0] == "place":
-                return (*loan[:3], how) if loan[3] is None and meets(loan[1], mask) else loan
+            if loan[0] in ("place", "detached"):
+                return (*loan[:3], how) if loan[3] is None and affected(loan) else loan
             return loan if loan[2] | mask == loan[2] else ("argument", loan[1], loan[2] | mask, loan[3])
 
         self.change(lost)
@@ -1425,17 +1437,21 @@ class Loans:
         for values in (self.slots, self.values):
             for name, value in values.items():
                 if value:
-                    values[name] = together(NOTHING, frozenset(map(function, value)) - {None})
+                    values[name] = together(NOTHING, frozenset(map(function, value)))
 
     def free(self, register, line, by):
         """Free what a pointer leads to."""
         value = [loan for loan in self.value(register) if loan[0] != "address"]
         item = self.f.defs.get(register)
         for loan in value:
-            if loan[0] == "place":
-                if loan[1][1]:
-                    self.freed.setdefault(loan[1][1][-1], (self.f.file, line))
-                self.kill(self.sets.bit(loan[1]), line, by)
+            if loan[0] in ("place", "detached"):
+                detached = loan[1] if loan[0] == "detached" else None
+                place = detached[0] if detached else loan[1]
+                if place[1]:
+                    self.freed.setdefault(place[1][-1], (self.f.file, line))
+                self.kill(self.sets.bit(place), line, by, detached)
+                if detached:
+                    continue
                 if len(value) == 1 and item and item[0] == "load" and self.p.of(item[2]) == loan[1] and not self.p.indexed(item[2]):
                     self.leave_gone(loan[1], line, by)
             else:
@@ -1520,7 +1536,7 @@ class Loans:
             value = [loan for loan in value if loan[1] not in leads]
         for loan in value:
             what = loan[1]
-            if loan[0] == "gone":
+            if loan[0] in ("gone", "detached"):
                 continue
             if path and loan[0] == "place" and self.related(path[-1], what):
                 continue
@@ -1585,12 +1601,16 @@ class Loans:
                     self.slots[item[1], ()] = self.value(came)
         return (self.slots, self.killed, self.freed_arguments, self.swapped, self.filled)
 
+    def stored(self, slot):
+        """Loans in a local field, including stores to the whole object."""
+        return together(self.slots.get(slot, NOTHING), self.slots.get((slot[0], None), NOTHING))
+
     def load(self, item):
         _, result, pointer, is_pointer, line = item
         slot = self.p.slot(pointer)
         if slot is not None:
             if is_pointer:
-                self.set(result, together(self.slots.get(slot, NOTHING), self.slots.get((slot[0], None), NOTHING)))
+                self.set(result, self.stored(slot))
             return
         self.use(pointer, line, "reads through")
         if is_pointer and pointer is not None and pointer[0] != "@":
@@ -1606,7 +1626,7 @@ class Loans:
         if slot is None:
             self.use(pointer, line, "writes through")
             if is_pointer:
-                self.let_go(pointer)
+                self.let_go(pointer, line)
                 self.fill(pointer)
                 self.keep(self.value(value), pointer, line)
         elif is_pointer:
@@ -1615,13 +1635,21 @@ class Loans:
                 new = frozenset((*loan[:3], None) for loan in new)
             self.slots[slot] = together(self.slots.get(slot, NOTHING), new) if self.p.moved(pointer) else new
 
-    def let_go(self, pointer):
+    def let_go(self, pointer, line):
         """A field gets another pointer, so what it had is for whoever has that now."""
         place = self.p.of(pointer)
         if not place[1] or place[1][-1] not in self.owned or self.p.moved(pointer) or self.summary.noted:
             return
         places = self.through(place)
-        self.change(lambda l: None if l[0] == "place" and l[1] in places and l[3] is None else l)
+
+        # Keep the old allocation identifiable until it is freed.
+        # Two fields (e.g. keys and IDs) may point into the same one.
+        def detach(loan):
+            if loan[0] == "place" and loan[1] in places and loan[3] is None:
+                return ("detached", (loan[1], line), loan[2], None)
+            return loan
+
+        self.change(detach)
 
     def copy(self, item):
         _, dest, source, line = item
@@ -1755,7 +1783,17 @@ class Loans:
                     else ("argument", loan[1], loan[2] | lost, loan[3] or (how if gone else None)) if loan[0] == "argument" else loan
                     for loan in (given[what] if what < len(given) else NOTHING)
                 )
-            return frozenset(("place", place, line, how if gone else None) for place in self.places_of(what, item))
+            places = self.places_of(what, item)
+            result = frozenset(("place", place, line, how if gone else None) for place in places)
+            # A helper can return a slice of a pointer passed in a local
+            # struct. Follow the field back to the loan stored there.
+            for root, path in places:
+                if root and root[0] == "local":
+                    loans = self.stored((root[1], path))
+                    if gone:
+                        loans = frozenset((*loan[:3], loan[3] or how) for loan in loans)
+                    result = together(result, loans)
+            return result
 
         for (kind, what), index, path, gone, mask in summary.keeps:
             if index >= len(arguments):

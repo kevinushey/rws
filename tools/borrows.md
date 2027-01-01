@@ -115,6 +115,18 @@ call it. The report is then where the object comes from.
 Where something is trusted because another function sees to it, put
 `RWS_KNOWN_PLAIN()` in that one, as `classify()` has it for `write_held()`.
 
+## Replacing an allocation
+
+When a function saves the old pointer before replacing an owned field,
+the checker tracks the old allocation separately until it is freed.
+For example, growing a table copies the old keys and IDs into the new
+table before freeing the old keys. At that point the caller's pointers
+to the old IDs expire. Pointers into the new table stay valid.
+
+A helper can return a slice of a buffer passed in a local struct. The
+checker follows the field back to its original buffer. This lets it
+recognize the slices of writer scratch space in a QR workspace.
+
 ## Whether it would see a mistake
 
 A reason that covers more than it has to can hide the very mistake that it
