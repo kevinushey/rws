@@ -108,6 +108,10 @@ def main():
     found = prove((shift, {1, 2, 3, 4}, float("inf")))
     failed += found != {2, 3, 4}
     print(f"{'ok' if found == {2, 3, 4} else 'FAILED'}: upper bound from a variable shift")
+    wrapping = (FIXTURES / "wrapping.ll").read_text(encoding="utf-8")
+    found = prove((wrapping, {1, 2, 3}, float("inf")))
+    failed += found != {2, 3}
+    print(f"{'ok' if found == {2, 3} else 'FAILED'}: upper bound for a wrapping left shift")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}

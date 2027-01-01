@@ -211,6 +211,15 @@ impl<'a> Proof<'a> {
         let mut out = vec![maximum(bits).minus(&itself)];
         let mut of = |i: usize| self.value(p[i], ins.bits, 0);
         match op {
+            "shl" => {
+                // Bits lost to wrapping can only reduce the unsigned product.
+                if let Some(n) = Int::unsigned(p[1], bits)
+                    .and_then(|x| x.as_u32())
+                    .filter(|n| *n < bits)
+                {
+                    out.push(of(0).scale(&Int::pow2(n)).minus(&itself));
+                }
+            }
             "udiv" | "lshr" => {
                 let by = if op == "udiv" {
                     Some(of(1))

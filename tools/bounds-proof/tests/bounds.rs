@@ -53,6 +53,14 @@ fn variable_shift_mask() {
 }
 
 #[test]
+fn wrapping_left_shift() {
+    let asked = FxHashSet::from_iter(1..=3);
+    let body = include_str!("fixtures/wrapping.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([2, 3]));
+}
+
+#[test]
 fn subtract_scaled_index() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/stride.ll");

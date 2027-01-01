@@ -613,7 +613,12 @@ class Proof:
         def of(i, width=None):
             return self.value(parts[i], width or self.bits(kind))
 
-        if op in ("udiv", "lshr", "urem", "and", "umin", "umax", "trunc", "or", "select", "usub.sat", "uadd.sat"):
+        if op == "shl":
+            # Bits lost to wrapping can only reduce the unsigned product.
+            shift = whole(parts[1], bits)
+            if shift is not None and shift < bits:
+                result.append(plus(times(of(0), number(1 << shift)), itself, -1))
+        elif op in ("udiv", "lshr", "urem", "and", "umin", "umax", "trunc", "or", "select", "usub.sat", "uadd.sat"):
             if op == "udiv" or op == "lshr" and whole(parts[1], bits) is not None:
                 by = of(1) if op == "udiv" else number(1 << whole(parts[1], bits))
                 whole_part = times(itself, by)
