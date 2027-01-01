@@ -127,7 +127,9 @@ impl Origin {
                 )
             }
         };
-        if pointer.bytes.is_none() || pointer.composite {
+        // A struct parameter is usually a single reader or writer, but
+        // fields often point to a whole array of entries or table slots.
+        if pointer.bytes.is_none() || (pointer.composite && !matches!(self, Self::Field(..))) {
             return vec![];
         }
         let mut sizes: Vec<_> = sizes
@@ -145,7 +147,7 @@ impl Origin {
                         | "room"
                         | "bound"
                 ) || n == format!("n_{name}")
-                    || ["size", "length", "count", "capacity"]
+                    || ["size", "length", "count", "capacity", "room"]
                         .iter()
                         .any(|suffix| n == format!("{name}_{suffix}"))
             })

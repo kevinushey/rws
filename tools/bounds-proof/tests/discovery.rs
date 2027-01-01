@@ -83,7 +83,10 @@ fn discovery_and_audit() -> Result<()> {
     };
     let trial = find("fill() RWS_TAKES(dest, n)");
     assert_eq!((trial.closed, trial.added, trial.net()), (1, 1, 0));
+    assert_eq!(find("table.slots RWS_HAS(capacity)").net(), 1);
     assert_eq!(find("samples.values RWS_HAS(count)").net(), 1);
+    // The name fits, but nothing relates the actual index to this capacity.
+    assert_eq!(find("samples.values RWS_HAS(values_room)").net(), 0);
     assert_eq!(find("allocate() RWS_RETURNS(bytes)").net(), 1);
     assert!(groups.iter().any(|g| g.name == "unchecked() result"));
     assert!(!trials.iter().any(|t| t.note.contains("unchecked")));
