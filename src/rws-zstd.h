@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rws-bounds.h"
+
 /*
  * XXH64 with seed 0, from the copy of xxHash that Zstandard bundles. A
  * stream's digest covers what follows its header before the header
@@ -81,6 +83,7 @@ size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capac
  * valid compression of that many. The input can be one frame or several,
  * one after another. Each has to have data, and to give the size of it.
  */
+RWS_TAKES(source, source_size) RWS_TAKES(dest, n)
 bool rws_zstd_decompress(rws_zstd_decoder* decoder, const void* source, size_t source_size, void* dest, size_t n);
 
 /* As above, using the preceding bytes as a raw dictionary. */
@@ -129,6 +132,7 @@ size_t rws_zstd_match(
   size_t capacity
 );
 
+RWS_TAKES(source, size) RWS_TAKES(prefix, length) RWS_TAKES(dest, n)
 bool rws_zstd_unprefix(
   rws_zstd_decoder* decoder,
   const void* source,

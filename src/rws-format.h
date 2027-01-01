@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rws-bounds.h"
+
 /*
  * File layout
  * -----------
@@ -996,9 +998,9 @@ typedef struct rws_encoding {
 } rws_encoding;
 
 typedef struct rws_block {
-  size_t size;          /* decoded */
-  size_t filtered_size; /* what the codec was given */
-  size_t stored_size;
+  size_t size RWS_AT_MOST(RWS_BLOCK_SIZE); /* decoded */
+  size_t filtered_size RWS_AT_MOST(size); /* what the codec was given */
+  size_t stored_size RWS_AT_MOST(filtered_size);
   unsigned codec;
   unsigned filter;
   rws_packing packing;

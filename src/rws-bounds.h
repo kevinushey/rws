@@ -1,0 +1,78 @@
+#ifndef RWS_BOUNDS_H
+#define RWS_BOUNDS_H
+
+/*
+ * What tools/bounds.py is told about how much memory there is. It checks
+ * that no read or write goes past what a pointer was given. See
+ * tools/bounds.md.
+ *
+ * All of these are empty in a build. Only the checker defines
+ * RWS_CHECK_BOUNDS, and it only works with clang. A number in a note is
+ * made of whole numbers, of fields of the same struct or of parameters and
+ * their fields, with + - * / << and >>. It is taken not to overflow.
+ */
+#ifdef RWS_CHECK_BOUNDS
+
+# define RWS_BOUNDS_NOTE(text) __attribute__((annotate("rws-bounds:" text)))
+# define RWS_BOUNDS_TEXT(x) #x
+
+/* Of a field that is a pointer: it is to this many of what it points to, or
+   is NULL. Whoever sets both sets the number first. */
+# define RWS_HAS(n) RWS_BOUNDS_NOTE("has:" RWS_BOUNDS_TEXT(n))
+
+/* Of a field that is a pointer: what it is to ends where 'field' of the same
+   struct points. Whoever sets both sets that one last. */
+# define RWS_UNTIL(field) RWS_BOUNDS_NOTE("until:" #field)
+
+/* Of a field that is a number: it is never more than this. */
+# define RWS_AT_MOST(n) RWS_BOUNDS_NOTE("most:" RWS_BOUNDS_TEXT(n))
+
+/* Of a field: whoever makes the struct sets it, and nothing that is given the
+   struct changes it after that. */
+# define RWS_FIXED RWS_BOUNDS_NOTE("fixed")
+
+/* Of a function: 'p' is to this many of what it points to, or to bytes if it
+   does not say. Whoever calls it sees to that. */
+# define RWS_TAKES(p, n) RWS_BOUNDS_NOTE("takes:" #p "=" RWS_BOUNDS_TEXT(n))
+
+/* Of a function: this is so when it is called. Whoever calls it sees to that. */
+# define RWS_REQUIRES(claim) RWS_BOUNDS_NOTE("requires:" RWS_BOUNDS_TEXT(claim))
+
+/* Of a function: nothing changes the struct that 'p', a parameter, is to while
+   the function runs. It may not change it itself. */
+# define RWS_STEADY(p) RWS_BOUNDS_NOTE("steady:" #p)
+
+/* Of a function: what it returns is to this many, or is NULL. */
+# define RWS_RETURNS(n) RWS_BOUNDS_NOTE("returns:" RWS_BOUNDS_TEXT(n))
+
+/* Of a function: this is so once it has returned, and only if it returned
+   true for the second. */
+# define RWS_ENSURES(claim) RWS_BOUNDS_NOTE("ensures:" RWS_BOUNDS_TEXT(claim))
+# define RWS_ENSURES_IF_TRUE(claim) RWS_BOUNDS_NOTE("iftrue:" RWS_BOUNDS_TEXT(claim))
+
+/* A statement or a field that only the checker has, to keep a number that
+   the code does not need. */
+# define RWS_GHOST(...) __VA_ARGS__
+
+/* A statement: this is so, for a reason that the checker cannot see. */
+void rws_trusted_bound(_Bool claim, const char* why);
+# define RWS_TRUSTED_BOUND(claim, why) rws_trusted_bound(claim, why)
+
+#else
+
+# define RWS_HAS(n)
+# define RWS_UNTIL(field)
+# define RWS_AT_MOST(n)
+# define RWS_FIXED
+# define RWS_TAKES(p, n)
+# define RWS_REQUIRES(claim)
+# define RWS_STEADY(p)
+# define RWS_RETURNS(n)
+# define RWS_ENSURES(claim)
+# define RWS_ENSURES_IF_TRUE(claim)
+# define RWS_GHOST(...)
+# define RWS_TRUSTED_BOUND(claim, why) ((void) 0)
+
+#endif
+
+#endif

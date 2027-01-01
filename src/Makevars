@@ -17,7 +17,7 @@ all: $(SHLIB)
 # Every object depends on every header, rws-zstd.o too, so that no list of
 # which source includes which header has to be kept by hand.
 # tools/test-header-dependencies.R checks this list against the sources.
-RWS_HEADERS = rws-internal.h rws-compat.h rws-r.h rws-borrows.h rws-format.h \
-  rws-zstd.h rws-zstd-symbols.h ../inst/include/rws.h
+RWS_HEADERS = rws-internal.h rws-compat.h rws-r.h rws-borrows.h rws-bounds.h \
+  rws-format.h rws-zstd.h rws-zstd-symbols.h ../inst/include/rws.h
 
 $(OBJECTS): $(RWS_HEADERS)

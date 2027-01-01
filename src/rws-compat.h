@@ -40,6 +40,7 @@
 
 #include "rws-r.h"
 #include "rws-borrows.h"
+#include "rws-bounds.h"
 
 /* As R_Version() of Rversion.h, which is left out so that the version of
    the headers is not mistaken for the version of R that is running. */

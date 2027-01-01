@@ -1,0 +1,99 @@
+# Checking that accesses stay in bounds
+
+`tools/bounds.py` looks for reads and writes that can go past the memory
+that a pointer was given. It is a first version, and **the sources do not
+pass it yet**: see "Where it stands". `tools/borrows.md` is about the other
+checker, of pointers that are used for too long.
+
+## Running it
+
+From the repository root, with clang on the path:
+
+```sh
+python tools/bounds.py --quick --stats
+python tools/bounds.py --only rws-decompress --stats
+python tools/test-bounds.py
+```
+
+The first takes some seconds for the whole library and shows what clang
+cannot prove by itself. The second adds the proofs of `bounds_proof.py`,
+which take from some seconds to several minutes a file. The third has small
+cases of what is to be reported and of what is not.
+
+It needs nothing but Python and clang. It has only been run with clang 20 on
+Windows, and is not part of CI.
+
+## How it works
+
+1. Clang writes the LLVM IR of a source without optimizing it. The script
+   gives each pointer two numbers, how far it is into its object and how
+   large that is, and puts a test ahead of each access.
+2. Clang optimizes that. A test that it can prove is gone afterwards.
+3. `bounds_proof.py` looks at each test that is left. It collects what has
+   to hold on the way there and around each loop, and looks for a
+   contradiction in whole numbers. It does this for what clang does not:
+   columns of a matrix, several elements at once, a width that is a variable.
+4. What neither proves is reported.
+
+Each function that other sources can call, or that has a note, is looked at
+by itself. Other functions are looked at where they are called, and need no
+notes unless clang leaves them as they are.
+
+## The notes
+
+They are in `src/rws-bounds.h` and empty in every build.
+
+| Note | Says |
+|---|---|
+| `RWS_HAS(n)` | the field points to `n` elements, or is `NULL` |
+| `RWS_UNTIL(field)` | what the field points to ends where `field` points |
+| `RWS_AT_MOST(n)` | the field is never more than `n` |
+| `RWS_FIXED` | the field is not changed once the struct was made |
+| `RWS_TAKES(p, n)` | the function is given `n` elements at `p` |
+| `RWS_REQUIRES(claim)` | this is so when the function is called |
+| `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
+| `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
+| `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
+| `RWS_GHOST(...)` | code that only the checker has |
+| `RWS_TRUSTED_BOUND(claim, why)` | this is so, for a reason the checker cannot see |
+
+All but the last and `RWS_STEADY()` are checked as well as used: what a
+function requires where it is called, what it ensures where it returns, and
+what a field has where it is set. A reader of a block inside a block works in
+the output of the outer one, so that `work` has a size that no field says.
+`work_room` is a ghost for that.
+
+## Whether a proof means anything
+
+Notes that contradict each other would prove everything. `--reach` puts a
+test that can fail in the place of each one, and reports those that are
+"proved" even so. The cases are checked that way on every run. Look at
+what it says after adding notes. Some of it is harmless: code that is dead in
+this build, and what comes after a line that is reported.
+
+## What it takes for granted
+
+- A pointer to anything but bytes that has no note is to one object.
+- A function that is not given a struct does not change it, and one that is
+  given a pointer to `const` does not write through it.
+- A struct that a function is given lies in no buffer that it writes to.
+- R's vectors are as long as `XLENGTH()` says each time.
+- Zstandard keeps to what its notes say: its own code is not looked at.
+- What a field with a note is set to is looked at where that is done. Whoever
+  sets a pointer and its number sets the number first.
+
+It does not look at null pointers, memory that was never set, or whether
+what a function of R's or of the C library is given is large enough.
+
+## Where it stands
+
+In December 2026, of 16,629 tests in the library, clang proves 14,259 by
+itself. Of the 2,370 that are left, 603 are of memory that nothing says the
+size of. Most of the others need notes as well.
+
+`rws-decompress.c`, which decodes the blocks of a file, is the first that
+has any. Of its 331 tests 50 are left, and a few functions that it calls have
+none yet. None of what is left was found to be a mistake, and none of it was
+shown not to be one. The notes that it needs next are on what
+`rws_read_block_header()` leaves in a block, and on the streams of
+`read_records()`.

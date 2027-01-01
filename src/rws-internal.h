@@ -265,6 +265,7 @@ static inline size_t rws_value_slot(uint64_t key, unsigned shift)
 /* ---- block filters ---- */
 
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
+RWS_TAKES(source, n) RWS_TAKES(dest, n)
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 
 /* Only the developer benchmark and tests attach counters to a writer. */
@@ -887,13 +888,13 @@ typedef struct rws_borrowed {
    independently of the buffers used for direct reads and reassembly.
    rws_read_block_data() has what ends a run. */
 typedef struct rws_prefix {
-  uint8_t* bytes RWS_OWNED; /* a ring of RWS_TEXT_HISTORY_SIZE */
-  size_t size;    /* how many of them are kept, at most RWS_PREFIX_SIZE */
-  size_t next;    /* where the bytes after them go */
+  uint8_t* bytes RWS_OWNED RWS_HAS(RWS_TEXT_HISTORY_SIZE); /* a ring */
+  size_t size RWS_AT_MOST(RWS_PREFIX_SIZE); /* how many of them are kept */
+  size_t next RWS_AT_MOST(RWS_TEXT_HISTORY_SIZE); /* where the bytes after them go */
 } rws_prefix;
 
-const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n);
-void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
+RWS_REQUIRES(n <= prefix->size) RWS_RETURNS(n) const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n);
+RWS_TAKES(data, n) void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 
 /* What a reader's rws_prefix will hold, as the writer keeps it: in one
    piece, so that its tables of the text stay good from block to block. */
@@ -2248,7 +2249,7 @@ typedef struct rws_unrestored {
 } rws_unrestored;
 
 typedef struct rws_reader {
-  const uint8_t* cur RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded);
+  const uint8_t* cur RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded) RWS_UNTIL(end);
   const uint8_t* end RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded);
 
   FILE* file RWS_OWNED; /* NULL when reading from memory */
@@ -2305,14 +2306,15 @@ typedef struct rws_reader {
   size_t n_unrestored;
   size_t unrestored_capacity;
   R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM, or a pairlist's tail (-1 if neither) */
-  const uint8_t* raw_cur RWS_POINTS_INTO(buffer);
+  const uint8_t* raw_cur RWS_POINTS_INTO(buffer) RWS_UNTIL(raw_end);
   const uint8_t* raw_end RWS_POINTS_INTO(buffer);
   uint8_t* decoded RWS_OWNED;
-  uint8_t* records RWS_OWNED;
-  uint8_t* work RWS_OWNED; /* a decompressed block with its filter still to undo */
+  uint8_t* records RWS_OWNED RWS_HAS(2 * RWS_BLOCK_SIZE);
+  RWS_GHOST(size_t work_room RWS_FIXED;)
+  uint8_t* work RWS_OWNED RWS_HAS(work_room); /* a decompressed block with its filter still to undo */
   rws_prefix prefix;
   rws_zstd_decoder* decoder RWS_OWNED;
-  uint32_t* codes RWS_OWNED; /* for rws_unpack() */
+  uint32_t* codes RWS_OWNED RWS_HAS(RWS_BLOCK_SIZE / 4); /* for rws_unpack() */
 
   SEXP tables;      /* protected list of RWS_READER_TABLES: the two tables, the roots,
                        target_names and histories.lenders */
@@ -2378,13 +2380,19 @@ rws_features rws_known_features(void);
 rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond);
 rws_header rws_decode_header(rws_reader* r);
 
-RWS_MOVES(r->buffer) bool rws_raw_fill(rws_reader* r, size_t n);
-void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
+RWS_MOVES(r->buffer) RWS_ENSURES_IF_TRUE(r->raw_end - r->raw_cur >= n)
+bool rws_raw_fill(rws_reader* r, size_t n);
+RWS_TAKES(data, n) void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 unsigned rws_filter_width(unsigned filter);
 rws_features rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
 void rws_read_block_header(rws_reader* r, rws_block* b);
+/* What is decompressed into the work area has to fit there, along with what
+   unpacking reads past it. Only a block that is in no other can need all of it. */
+RWS_TAKES(dest, b->size) RWS_STEADY(b)
+RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + RWS_PACK_SLACK)
+RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
 unsigned rws_prediction_stat(unsigned method);
@@ -2680,6 +2688,7 @@ const uint8_t* rws_change_key(
   size_t budget,
   uint8_t* id
 );
+RWS_TAKES(dest, n) RWS_REQUIRES(r->work_room >= bytes && n <= RWS_BLOCK_SIZE)
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);

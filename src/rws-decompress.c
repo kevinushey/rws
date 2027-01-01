@@ -5,6 +5,8 @@
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest);
 
 /* Restore the whole block before interpreting any strings or references. */
+RWS_TAKES(dest, b->size) RWS_REQUIRES(r->raw_end - r->raw_cur >= b->stored_size) RWS_STEADY(b)
+RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE)
 static void read_hex(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   uint32_t header[2];
@@ -60,21 +62,29 @@ static bool numeric_block(const rws_block* b, unsigned width, size_t room)
 
 /* A reader of the blocks from 'begin' to 'end', which are inside one that
    'r' reads. It has no feature bits, and nothing of its own to close. */
-static rws_reader inner_reader(rws_reader* r, const uint8_t* begin, const uint8_t* end, uint8_t* work)
+static rws_reader inner_reader(
+  rws_reader* r,
+  const uint8_t* begin,
+  const uint8_t* end,
+  uint8_t* work
+  RWS_GHOST(, size_t room)
+)
 {
   rws_reader inner = { 0 };
   inner.outer = r;
   inner.raw_cur = begin;
   inner.raw_end = end;
   inner.decoder = r->decoder;
+  RWS_GHOST(inner.work_room = room;)
   inner.work = work;
   inner.codes = r->codes;
   return inner;
 }
 
+RWS_TAKES(dest, n) RWS_REQUIRES(r->work_room >= bytes && n <= RWS_BLOCK_SIZE)
 static void decode_runs(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
-  rws_reader child = inner_reader(r, r->work, r->work + bytes, dest);
+  rws_reader child = inner_reader(r, r->work, r->work + bytes, dest RWS_GHOST(, n));
 
   /* A code, a length and a value per run fit in the codes buffer
      at either width, with at most one run per three elements. */
@@ -130,7 +140,7 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
 
   /* Each exception needs at most one code, one value and three gap
      bytes. The count limit leaves room for all three at either width. */
-  rws_reader child = inner_reader(r, r->work + header, r->work + bytes, dest);
+  rws_reader child = inner_reader(r, r->work + header, r->work + bytes, dest RWS_GHOST(, n));
   uint8_t* values = (uint8_t*) (child.codes + exceptions);
   uint8_t* gaps = values + exceptions * width;
 
@@ -323,6 +333,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 
 /* Reverse the gathering before any item is read. Nested blocks use only
    the original filters. Give them a bounded input and no feature bits. */
+RWS_TAKES(dest, b->size) RWS_REQUIRES(r->work_room >= RWS_BLOCK_SIZE) RWS_STEADY(b)
 static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
   if (!rws_raw_fill(r, b->stored_size))
@@ -333,7 +344,7 @@ static void read_records(rws_reader* r, const rws_block* b, uint8_t* dest)
       rws_no_memory("rws: cannot allocate memory");
   }
 
-  rws_reader child = inner_reader(r, r->raw_cur, r->raw_cur + b->stored_size, r->work);
+  rws_reader child = inner_reader(r, r->raw_cur, r->raw_cur + b->stored_size, r->work RWS_GHOST(, r->work_room));
   r->raw_cur += b->stored_size;
 
   unsigned mask = rws_raw_u8(&child);
