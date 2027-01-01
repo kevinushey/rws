@@ -45,6 +45,14 @@ fn saturating_room_and_alignment() {
 }
 
 #[test]
+fn variable_shift_mask() {
+    let asked = FxHashSet::from_iter(1..=4);
+    let body = include_str!("fixtures/shift.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([2, 3, 4]));
+}
+
+#[test]
 fn subtract_scaled_index() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/stride.ll");

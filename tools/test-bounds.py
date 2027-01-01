@@ -104,6 +104,10 @@ def main():
     found = prove((room, set(range(1, 7)), float("inf")))
     failed += found != {2, 4, 6}
     print(f"{'ok' if found == {2, 4, 6} else 'FAILED'}: saturating sizes and alignment")
+    shift = (FIXTURES / "shift.ll").read_text(encoding="utf-8")
+    found = prove((shift, {1, 2, 3, 4}, float("inf")))
+    failed += found != {2, 3, 4}
+    print(f"{'ok' if found == {2, 3, 4} else 'FAILED'}: upper bound from a variable shift")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}

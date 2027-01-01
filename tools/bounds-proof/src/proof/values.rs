@@ -226,6 +226,21 @@ impl<'a> Proof<'a> {
                     out.push(whole.plus(&by).offset(-1).minus(&of(0)));
                 } else {
                     out.push(of(0).minus(&itself));
+                    // With a variable shift, shifting all ones by the
+                    // same amount gives the largest possible result.
+                    if p[1].starts_with('%') && p[0] != "-1" {
+                        for (&mask, other) in &c.defs {
+                            if other.op == "lshr"
+                                && other.flags.is_empty()
+                                && other.bits == bits
+                                && other.args[0] == "-1"
+                                && other.args[1] == p[1]
+                                && c.leads(c.home[mask], c.home[r])
+                            {
+                                out.push(var(c.atom(mask)).minus(&itself));
+                            }
+                        }
+                    }
                 }
             }
             "urem" | "and" | "umin" => {

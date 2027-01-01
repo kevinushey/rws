@@ -620,6 +620,11 @@ class Proof:
                 result += [plus(of(0), whole_part, -1), plus(plus(plus(whole_part, by), number(-1)), of(0), -1)]
             elif op == "lshr":
                 result.append(plus(of(0), itself, -1))
+                # The largest possible result shifts all ones by the same amount.
+                if parts[1].startswith("%") and parts[0] != "-1":
+                    for mask, instruction in self.code.defs.items():
+                        if instruction == f"lshr {kind} -1, {parts[1]}" and self.code.leads(self.code.home[mask], self.code.home[register]):
+                            result.append(plus({(mask,): 1}, itself, -1))
             elif op in ("urem", "and", "umin"):
                 by = of(1)
                 if op == "and" and constant(by) is not None and not constant(by) & constant(by) + 1:
