@@ -386,15 +386,23 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-16,685 of the library's 18,794 checks. Either integer prover settles
-another 1,087, leaving 1,022 open. With Homebrew clang 23.1.8 the
-corresponding counts are 16,750, 1,009 and 1,035. Both leave 108 open
+17,452 of the library's 19,542 checks. Either integer prover settles
+another 1,280, leaving 810 open. With Homebrew clang 23.1.8 the
+corresponding counts are 17,515, 1,203 and 824. Both leave 97 open
 checks on memory of unknown size.
 
-With `--audit` another 327 checks open on Apple clang and 313 on
-Homebrew clang. That leaves 1,349 and 1,348 open, respectively, or
-92.82% and 92.83% proved. The last two columns include both ordinary
+With `--audit` another 175 checks open on Apple clang and 166 on
+Homebrew clang. That leaves 985 and 990 open, respectively, or
+94.96% and 94.93% proved. The last two columns include both ordinary
 open checks and conditional checks.
+
+The library has 67 claims with `RWS_TRUSTED_BOUND()` in 14 sources,
+which the checker takes as given. Of these, 30 are about how much
+memory a pointer has: what R gives for a vector, a string or a variable
+it looks up, what the caller of the C interface passes, and the streams
+of a block of records.
+The other 37 are about values, most of them the contents of an array
+that earlier code checked or built.
 
 For example, the loops in `rws_polynomial_contrasts()` are checked
 against the level count and the sizes of its output and workspace.
@@ -403,36 +411,36 @@ The checker still needs to verify all three at the call in
 
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
 |---|---:|---:|---:|---:|---:|
-| `rws-api.c` | 292 | 10 | 10 | 11 | 11 |
-| `rws-columns.c` | 394 | 34 | 33 | 38 | 37 |
-| `rws-compat.c` | 294 | 14 | 14 | 21 | 20 |
-| `rws-compress.c` | 1,862 | 55 | 54 | 62 | 60 |
-| `rws-contexts.c` | 1,723 | 120 | 121 | 154 | 151 |
-| `rws-decompress.c` | 429 | 0 | 1 | 0 | 1 |
-| `rws-derived.c` | 804 | 59 | 57 | 75 | 72 |
-| `rws-digits.c` | 46 | 16 | 16 | 20 | 20 |
-| `rws-errors.c` | 54 | 2 | 2 | 4 | 4 |
+| `rws-api.c` | 300 | 1 | 1 | 1 | 1 |
+| `rws-columns.c` | 414 | 15 | 15 | 16 | 16 |
+| `rws-compat.c` | 301 | 9 | 9 | 10 | 10 |
+| `rws-compress.c` | 1,898 | 44 | 43 | 51 | 49 |
+| `rws-contexts.c` | 1,745 | 120 | 121 | 145 | 144 |
+| `rws-decompress.c` | 430 | 0 | 0 | 0 | 0 |
+| `rws-derived.c` | 849 | 37 | 35 | 40 | 37 |
+| `rws-digits.c` | 54 | 4 | 4 | 4 | 4 |
+| `rws-errors.c` | 57 | 1 | 1 | 1 | 1 |
 | `rws-exp.c` | 25 | 4 | 4 | 4 | 4 |
-| `rws-filter.c` | 1,078 | 77 | 88 | 105 | 113 |
-| `rws-format.c` | 305 | 0 | 0 | 0 | 0 |
-| `rws-glm.c` | 216 | 10 | 10 | 10 | 10 |
-| `rws-history.c` | 143 | 8 | 8 | 11 | 11 |
-| `rws-io.c` | 971 | 0 | 0 | 0 | 0 |
-| `rws-log.c` | 90 | 8 | 8 | 11 | 11 |
-| `rws-masks.c` | 127 | 11 | 11 | 11 | 11 |
-| `rws-matrix.c` | 380 | 42 | 41 | 43 | 43 |
+| `rws-filter.c` | 1,113 | 45 | 56 | 66 | 75 |
+| `rws-format.c` | 306 | 1 | 1 | 1 | 1 |
+| `rws-glm.c` | 217 | 8 | 8 | 8 | 8 |
+| `rws-history.c` | 161 | 7 | 7 | 9 | 9 |
+| `rws-io.c` | 974 | 1 | 1 | 1 | 1 |
+| `rws-log.c` | 92 | 0 | 0 | 0 | 0 |
+| `rws-masks.c` | 138 | 14 | 14 | 14 | 14 |
+| `rws-matrix.c` | 471 | 34 | 33 | 34 | 34 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
-| `rws-predict.c` | 533 | 34 | 33 | 40 | 38 |
-| `rws-predictions.c` | 499 | 27 | 27 | 44 | 42 |
-| `rws-product.c` | 242 | 12 | 12 | 15 | 15 |
-| `rws-qr.c` | 2,223 | 148 | 148 | 229 | 228 |
-| `rws-read.c` | 1,540 | 65 | 70 | 98 | 103 |
-| `rws-rows.c` | 536 | 39 | 39 | 50 | 50 |
+| `rws-predict.c` | 584 | 18 | 17 | 25 | 23 |
+| `rws-predictions.c` | 516 | 15 | 15 | 17 | 17 |
+| `rws-product.c` | 245 | 15 | 15 | 18 | 18 |
+| `rws-qr.c` | 2,329 | 122 | 122 | 148 | 147 |
+| `rws-read.c` | 1,672 | 53 | 58 | 70 | 75 |
+| `rws-rows.c` | 542 | 43 | 43 | 54 | 54 |
 | `rws-table.c` | 43 | 0 | 0 | 0 | 0 |
-| `rws-text.c` | 82 | 7 | 7 | 7 | 7 |
-| `rws-timestamps.c` | 55 | 11 | 11 | 13 | 13 |
-| `rws-wrappers.c` | 187 | 2 | 2 | 4 | 4 |
-| `rws-write.c` | 3,539 | 207 | 208 | 269 | 269 |
+| `rws-text.c` | 101 | 1 | 1 | 1 | 1 |
+| `rws-timestamps.c` | 68 | 2 | 2 | 4 | 4 |
+| `rws-wrappers.c` | 188 | 2 | 2 | 4 | 4 |
+| `rws-write.c` | 3,627 | 194 | 196 | 239 | 239 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
@@ -450,13 +458,13 @@ samples used to score a model. The tally records the bounds on its
 chosen levels, context numbers and pair numbers. A new pair takes
 the next number and an existing pair reuses its number relative to
 the current base. The direct slot calculation and some assignments
-of context numbers still need proofs. Six open checks in `rws-contexts.c`
+of context numbers still need proofs. Seven open checks in `rws-contexts.c`
 still lack a size.
 
 The QR plan and workspace give the size of each slice in rows,
 columns or samples. The layout measures the scratch space first and
 checks each slice against the allocation on the second pass. On both
-compilers 10 open QR checks still lack a size. The workspace groups
+compilers 12 open QR checks still lack a size. The workspace groups
 the saved diagonal elements with their counts and the polynomial
 contrasts with their scratch space.
 
@@ -496,8 +504,10 @@ but cannot associate each stream with its length. In `rws-write.c`,
 `trial_flush()` still has to show that the length passed to
 `rws_string_planes()` fits in a block.
 
-Apple clang 21 and Homebrew clang 23.1.8 both leave zero open checks
-in `rws-format.c`. The checker verifies that every filter's version
+Apple clang 21 and Homebrew clang 23.1.8 both leave one open check
+in `rws-format.c`: `rws_account_method()` passes the first byte of a
+chosen prediction to `rws_prediction_stat()`, which requires one of the
+prediction methods. The checker verifies that every filter's version
 fits in the feature bitmap and that every packed entry has an element
 width of at least four bytes. With at most 32 bits per code, even rounding
 the packed length up to a whole byte leaves it within the decoded size.
@@ -511,9 +521,7 @@ The checker verifies these lengths when choosing a candidate. A trial
 can return zero to decline, and a constant packed block can still be
 chosen with zero bytes.
 
-Apple clang 21 and the prover settle all 429 checks in
+Both compilers and the prover settle all 430 checks in
 `rws-decompress.c`. This relies on 14 claims with
 `RWS_TRUSTED_BOUND()` and the notes of functions in other files.
 The checker verifies those notes where the functions are defined.
-With Homebrew clang 23.1.8, one precondition of the call to
-`rws_read_block_data()` in `read_records()` remains open.
