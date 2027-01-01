@@ -91,3 +91,33 @@ quiet  rws_writer.on_poll                # only tests set it
 quiet  parts.refcnt parts.named parts.set_formals parts.set_body parts.set_cloenv parts.attrib
 quiet  parts.unset_s4_object parts.symvalue parts.new_hashed_env_old parts.get_binding_type
 quiet  parts.delayed_binding_expression parts.delayed_binding_environment parts.forced_binding_expression
+
+# ---- what is not R's ----
+
+# Functions of the C library, of the system and of the bundled Zstandard that
+# are given a pointer. One that is called and is in neither list is reported.
+#
+#   frees     gives back what its first argument points to
+#   harmless  does not, keeps no pointer for later, and calls nothing but what
+#             it is handed
+#
+# Two keep one all the same, and that is not checked: setvbuf() the buffer of
+# a file, and a matcher of Zstandard's the text that it is moved to.
+
+frees  free realloc _free_dbg _realloc_dbg fclose
+frees  rws_hash_free rws_zstd_encoder_free rws_zstd_decoder_free rws_zstd_matcher_free
+
+harmless  memcmp strcmp strncmp strlen strtoull strerror getenv qsort time _time64
+harmless  snprintf vsnprintf __stdio_common_vsprintf fputs __acrt_iob_func
+
+# files
+harmless  setvbuf fseek fseeko64 _fseeki64 ftello64 _ftelli64 fileno _fileno fwrite fread fgetc ferror fflush
+harmless  fdopen _fdopen open64 openat64 _open fstat64 fstatat64 fstatfs64 faccessat readlinkat renameat unlinkat remove
+harmless  _fullpath GetFileAttributesA MoveFileExA FormatMessageA
+
+# libraries
+harmless  dlsym dladdr dlopen dlclose GetProcAddress GetModuleHandleA GetModuleHandleExA
+
+harmless  rws_hash_bytes rws_hash_stream rws_hash_update rws_hash_digest rws_hash_copy
+harmless  rws_zstd_compress rws_zstd_decompress rws_zstd_text rws_zstd_prefix rws_zstd_unprefix rws_zstd_raw_frame
+harmless  rws_zstd_match rws_zstd_matcher_move rws_zstd_matcher_starts

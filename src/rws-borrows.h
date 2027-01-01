@@ -77,7 +77,8 @@ void rws_attributes_ask(const void* x, const void* y, const char* why);
 # define RWS_ATTRIBUTES_ASK(x, y, why) rws_attributes_ask(x, y, why)
 
 /* Ahead of a statement, for what the checker cannot see: it is safe for the
-   reason given. One that nothing needs is an error. */
+   reason given, and what it calls frees nothing that is in use. One that
+   nothing needs is an error. */
 void rws_trusted(const char* why);
 # define RWS_TRUSTED(why) rws_trusted(why)
 

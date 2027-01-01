@@ -730,10 +730,12 @@ static size_t write_blocks(rws_writer* w, const atomic_vector* v, bool column, b
      plan_literal() on synthetic numbers while it owns the plan buffer
      for the positions of repeated strings. */
   rws_layout layout;
-  if (column && !v->rows && v->kind == RWS_REAL && w->n_coefficients && rws_plan_prediction(w, v->data, v->n))
+  if (column && !v->rows && v->kind == RWS_REAL && w->n_coefficients && rws_plan_prediction(w, v->data, v->n)) {
     layout = RWS_LAYOUT_PREDICTION;
-  else
+  } else {
+    RWS_TRUSTED("nothing takes the space of a plan that has won");
     layout = plan_literal(w, v, column, selects, &plan, &size);
+  }
   write_planned(w, v, layout, &plan, tables);
   return layout == RWS_LAYOUT_LITERAL ? w->payload_size : size;
 }
@@ -2929,6 +2931,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
     rws_prediction saved = w->prediction;
     begin_literal(w, kind, v.n);
     rws_measure_literal(w, v.data, v.size);
+    RWS_TRUSTED("only a matrix takes the plan again, and nothing the space of a plan that has won");
     layout = plan_literal(w, &v, column, false, &plan, &cost);
     if (cost == 0)
       cost = rws_payload_cost(w, v.data, v.size, width, SIZE_MAX);
@@ -2956,6 +2959,7 @@ static bool write_digits(rws_writer* w, const SEXP* strings, R_xlen_t n, uint8_t
 
   /* as write_atomic() writes a vector without attributes */
   rws_put_u8(w, kind);
+  RWS_TRUSTED("it frees nothing unless it writes a reference, and then there is no plan");
   if (!hit || !payload_reference(w, kind, v.data, v.size, 0, &hash)) {
     /* Only a literal can lend its storage to later blocks. */
     rws_writer_keep(w, numbers);
@@ -7013,10 +7017,13 @@ static void write_native(rws_writer* w, SEXP x)
     native_persistent_name,
     handle
   );
-  if (callback)
+  if (callback) {
     rws_release_interrupts(&w->hold);
-  RWS_TRUSTED("runs_code() found none to run, or what was lent is settled");
-  R_Serialize(subject, &stream);
+    R_Serialize(subject, &stream);
+  } else {
+    RWS_TRUSTED("runs_code() found none to run");
+    R_Serialize(subject, &stream);
+  }
   rws_hold_interrupts(&w->hold);
   if (out.twin != NULL)
     rws_error("rws: internal error: R did not write a vector where it does");

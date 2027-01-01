@@ -313,6 +313,37 @@ jobs:
           cmake --build "$build" --parallel 4
           RWS_TEST_PACKAGE="$RUNNER_TEMP/rws-library" ctest --test-dir "$build" --output-on-failure -R '^rws-embed$'
 
+  # What tools/borrows.md describes: no R is needed, as the sources are only
+  # read. One version of Clang is old and the other new, since each can write
+  # what the checker reads in its own way.
+  borrows:
+    runs-on: ${{ matrix.os }}
+    name: borrowed memory (${{ matrix.clang }})
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, clang: clang-16}
+          - {os: ubuntu-26.04, clang: clang-22}
+
+    env:
+      CLANG: ${{ matrix.clang }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test the checker
+        run: /usr/bin/python3 -B tools/test-borrows.py
+
+      - name: Check the sources
+        run: /usr/bin/python3 -B tools/borrows.py --stats
+
+      - name: Check that it sees mistakes in the sources
+        if: matrix.clang == 'clang-22'
+        run: /usr/bin/python3 -B tools/test-borrows-mutations.py
+
   # CRAN runs the tests of a package with compiled code under valgrind,
   # with these options, and reports what it finds as an additional issue.
   # Unlike the sanitizers above, valgrind reports a decision made on

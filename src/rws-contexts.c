@@ -3307,6 +3307,7 @@ static void read_symbols(rws_reader* r, const rws_context_plan* shape, uint32_t*
   coder c = { DECODE, 0, ~UINT64_C(0), 0, h->out, shape->coded, 0, 1, 1, 0, INFINITY, NULL, true };
   for (int i = 0; i < 8; i++)
     c.code = (c.code << 8) | take(&c);
+  RWS_TRUSTED("only what encodes adds to 'out'");
   run(h, &k, symbols, shape->rows, &c, DECODE);
   h->most_contexts = 0;
   release_model(h);
