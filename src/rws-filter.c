@@ -467,6 +467,8 @@ static size_t pack_groups(const uint32_t* restrict codes, size_t count, unsigned
   unsigned pair = 2 * bits;
   size_t i = 0;
   for (; i <= count - 24; i += 8, dest += bits) {
+    RWS_BOUND((count - i) * bits <= 8 * RWS_ROOM(dest));
+    RWS_BOUND(3 * bits <= RWS_ROOM(dest));
     uint64_t a = codes[i]     | (uint64_t) codes[i + 1] << bits;
     uint64_t b = codes[i + 2] | (uint64_t) codes[i + 3] << bits;
     uint64_t c = codes[i + 4] | (uint64_t) codes[i + 5] << bits;
@@ -974,7 +976,7 @@ bool rws_plan_grid(
 
 /* What a plan has made of the elements that it has looked at. */
 typedef struct double_plan {
-  unsigned exponent;
+  unsigned exponent RWS_AT_MOST(RWS_MAX_EXPONENT);
   int64_t min; /* of the whole numbers, if there is 'any_regular' */
   int64_t max;
   bool any_regular;
@@ -1006,6 +1008,7 @@ static bool plan_each(
   bool any_regular = plan->any_regular;
 
   for (size_t i = from; i < to; i++) {
+    RWS_BOUND(exponent <= RWS_MAX_EXPONENT);
     double x;
     uint64_t bits;
     memcpy(&x, data + 8 * i, sizeof(x));
@@ -1113,7 +1116,7 @@ static bool plan_each(
  * of ten, so accepting it never changes the plan.
  */
 typedef struct run_plan {
-  unsigned exponent;
+  unsigned exponent RWS_AT_MOST(RWS_MAX_EXPONENT);
   uint64_t special[RWS_MAX_SPECIAL];
   int64_t min;
   int64_t max;
@@ -1433,6 +1436,7 @@ static bool plans_runs(const double_plan* plan)
 
 /* Leaves in 'wholes' the whole number of each regular element. */
 RWS_TAKES(data, count * 8) RWS_TAKES(wholes, count)
+RWS_ENSURES_IF_TRUE(packing->exponent <= RWS_MAX_EXPONENT)
 static bool plan_doubles(const uint8_t* data, size_t count, rws_packing* packing, int64_t* wholes)
 {
   double_plan plan = { 0, 0, 0, false };
@@ -1474,6 +1478,8 @@ bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* origina
   rws_packing hint = { 0 };
   hint.bits = 33;
   for (size_t i = 0; i < 4; i++) {
+    RWS_BOUND(hint.exponent <= RWS_MAX_EXPONENT);
+    RWS_BOUND(i * (count - 64) / 3 <= count - 64);
     rws_packing sample = { 0 };
     if (plan_doubles(data + 8 * (i * (count - 64) / 3), 64, &sample, wholes) &&
         sample.bits < hint.bits)
@@ -2486,6 +2492,8 @@ static size_t encode_lattice(
 
     size_t start = 0;
     for (unsigned j = 0; j < n_runs; j++) {
+      RWS_BOUND(start <= count);
+      RWS_TRUSTED_BOUND(start + runs[j].length <= count, "lattice_runs() splits 'count' elements into runs, so their lengths add up to it");
       if (!lattice_matches(k + 4 * start, keys + start, runs[j].length, runs[j].offset, scale))
         n_runs = 0;
       else
@@ -2719,6 +2727,7 @@ static inline bool lattice_offset_allowed(const uint8_t* at)
 /* The doubles of a run. Each float is zero or normal, so the processor
    widens it to what widen_float() gives, whether or not it flushes
    subnormals to zero, and a group of them at once. */
+RWS_TAKES(k, 4 * count) RWS_TAKES(dest, 8 * count)
 static void lattice_values(
   const uint8_t* restrict k,
   size_t count,
@@ -2728,6 +2737,7 @@ static void lattice_values(
 ) {
   size_t i = 0;
   for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
+    RWS_BOUND(8 * i + 8 * FLOAT32_GROUP <= 8 * count);
     for (size_t j = i; j < i + FLOAT32_GROUP; j++) {
       double value = (double) lattice_float(load32(k + 4 * j), offset, scale);
       RWS_STORE(dest + 8 * j, value);
@@ -2816,9 +2826,10 @@ static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_str
 
 RWS_TAKES(dest, 8 * count) RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
 RWS_REQUIRES(bytes >= FLOAT32_HEADER && bytes <= RWS_BLOCK_SIZE && bytes <= r->work_room)
-RWS_REQUIRES(r->work_room >= 8 * count)
+RWS_REQUIRES(r->work_room >= 8 * count && r->work_room >= FLOAT32_HEADER + 2)
 static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t special, uint8_t* dest)
 {
+  RWS_BOUND(r->work_room >= bytes);
   if (!rws_has_feature(r->block_versions, RWS_VERSION_FLOAT32_LATTICE))
     rws_corrupt("invalid float32 block");
   RWS_NEED_EXACT(r, rws_exact_division());
@@ -2884,6 +2895,8 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   double scale = lattice_scales[places];
   size_t start = 0;
   for (unsigned j = 0; j < n_runs; j++) {
+    RWS_BOUND(start <= count);
+    RWS_TRUSTED_BOUND(start + runs[j].length <= count, "the loop over the runs above stops unless their lengths add up to 'count'");
     lattice_values(k + 4 * start, runs[j].length, runs[j].offset, scale, dest + 8 * start);
     start += runs[j].length;
   }
@@ -2945,6 +2958,8 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
   for (;;) {
     RWS_BOUND(end <= count);
     for (; i < end; i++) {
+      RWS_BOUND(8 * end <= n);
+      RWS_BOUND(8 * i + 8 <= 8 * end);
       uint32_t code;
       if (codes)
         memcpy(&code, codes + 4 * i, 4);
@@ -2970,6 +2985,8 @@ void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
       return;
 
     for (; count - i >= FLOAT32_GROUP; i += FLOAT32_GROUP) {
+      RWS_BOUND(i >= stride);
+      RWS_BOUND(8 * i + 8 * FLOAT32_GROUP <= n);
       if (!decode_float32_group(codes + 4 * i, keys + 4 * (i - stride), keys + 4 * i, dest + 8 * i))
         break;
     }
@@ -3204,6 +3221,7 @@ static bool decimal_deltas(
 
   size_t done = 0;
   while (done < count) {
+    RWS_BOUND(*exponent <= RWS_MAX_EXPONENT);
     /* The first group of differences needs one more value. */
     size_t end = done == 0 ? DELTA_GROUP + 1 : done + DELTA_GROUP;
     end = end < count ? end : count;
@@ -3234,6 +3252,7 @@ static bool decimal_deltas(
        wide at this one is too wide at every later one. Both operands lie
        in [-2^53, 2^53]. */
     for (i = done == 0 ? 1 : done; i < end; i++) {
+      RWS_BOUND(i >= 1 && i < count);
       int64_t diff = wholes[i] - wholes[i - 1];
       *low = diff < *low ? diff : *low;
       *high = diff > *high ? diff : *high;
@@ -3350,6 +3369,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
     RWS_NEED_EXACT(r, rws_exact_division());
 
   int64_t value, low;
+  RWS_BOUND(r->work_room >= DELTA_HEADER);
   memcpy(&value, r->work, 8);
   memcpy(&low, r->work + 8, 8);
   int64_t limit = width == 4 ? INT32_MAX : (int64_t) RWS_WHOLE_LIMIT;
@@ -3406,6 +3426,8 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
     limit = RWS_PATCH_LIMIT;
 
   for (size_t i = 0; i < count; i++) {
+    RWS_BOUND(exceptions <= limit);
+    RWS_BOUND(RWS_ROOM(next) + exceptions * (2 + width) >= RWS_BLOCK_SIZE - PATCH_HEADER);
     const uint8_t* from = data + i * width;
     int64_t whole = 0;
     bool regular;
@@ -3489,6 +3511,7 @@ void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, u
     rws_corrupt("invalid patch header");
   int64_t base;
   uint16_t exceptions;
+  RWS_BOUND(r->work_room >= PATCH_HEADER);
   memcpy(&base, r->work, 8);
   unsigned exponent = r->work[8], bits = r->work[9];
   memcpy(&exceptions, r->work + 10, 2);
@@ -3619,6 +3642,8 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
     return 0;
   unsigned misses = 0;
   for (size_t i = 0; i < 32; i++) {
+    RWS_BOUND(i * count <= 31 * count);
+    RWS_BOUND(32 * (i * count / 32) <= 31 * count);
     int32_t digits;
     uint8_t scale;
     if (!decimal_digits(&w->decimals, data + 8 * (i * count / 32), &digits, &scale) && ++misses > 3)
@@ -3655,10 +3680,14 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
   if (min > max || header >= n)
     return 0;
   uint8_t* exception = dest + SCALES_HEADER;
+  RWS_GHOST(size_t copied = 0;)
   for (size_t i = 0; i < count; i++) {
+    RWS_BOUND(RWS_ROOM(exception) + 8 * copied >= RWS_BLOCK_SIZE - SCALES_HEADER);
     if (scales[i] == RWS_SCALE_EXCEPTION) {
+      RWS_TRUSTED_BOUND(copied < exceptions, "the passes above counted each RWS_SCALE_EXCEPTION that they left in 'scales'");
       memcpy(exception, data + 8 * i, 8);
       exception += 8;
+      RWS_GHOST(copied++;)
       w->codes[i] = 0;
     } else {
       w->codes[i] -= (uint32_t) min;
@@ -3686,6 +3715,7 @@ size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, 
 
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 {
+  RWS_BOUND(r->work_room >= RWS_PACK_SLACK);
   RWS_NEED_EXACT(r, rws_exact_division());
   if (bytes < SCALES_HEADER)
     rws_corrupt("invalid scale header");

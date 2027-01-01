@@ -2804,7 +2804,7 @@ RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
 RWS_REQUIRES(r->work_room >= bytes + RWS_PACK_SLACK) RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-RWS_TAKES(data, n) RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
+RWS_TAKES(data, n) RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_TAKES(patch, 1)
 bool rws_plan_grid(
   rws_block_workspace* w,
   bool allow_patches,
