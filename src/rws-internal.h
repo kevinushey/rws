@@ -1907,6 +1907,7 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width);
 /* The same for the indices of a string dictionary of 'distinct' strings,
    numbered in 'table'. A dictionary that wins is the header, its strings,
    then the indices. */
+RWS_TAKES(strings, n) RWS_REQUIRES(table->capacity > 0)
 bool rws_plan_context_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct);
 bool rws_context_saves(size_t coded, size_t literal, size_t n);
 size_t rws_context_rival(size_t coded, size_t n);
@@ -1915,6 +1916,7 @@ size_t rws_context_rival(size_t coded, size_t n);
    RWS_DICTIONARY_MAX: how many it can have, and whether its coded indices
    beat its references as plain strings (#485). */
 size_t rws_context_labels(rws_writer* w, size_t n);
+RWS_TAKES(strings, n) RWS_REQUIRES(table->capacity > 0)
 size_t rws_plan_context_labels(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct,
                                size_t references);
 void rws_write_context_header(rws_writer* w);

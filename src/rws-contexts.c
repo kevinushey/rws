@@ -1573,6 +1573,7 @@ static void take_sample(rws_contexts* h, sample* s, size_t n, size_t m, size_t d
   uint32_t next = 0;
   for (size_t i = 0; i < m; i++) {
     uint32_t number = h->symbols[rows[i]];
+    RWS_TRUSTED_BOUND(number < distinct, "number_column() and number_indices() number the rows below 'distinct'");
     if (renumber[number] == UINT32_MAX)
       renumber[number] = next++;
     symbols[i] = renumber[number];
@@ -1931,7 +1932,7 @@ static void take_best(struct tally* t, const plan* p)
    under 'ceiling', or with 'ranked', cannot be among the best PRUNED. */
 RWS_TAKES(pool, n_pool) RWS_TAKES(bits, n_pool) RWS_TAKES(keys, n_keys)
 RWS_REQUIRES(n_keys <= RWS_CONTEXT_KEYS && n_pool > 0 && n_pool <= RWS_CONTEXT_KEYS + 1)
-RWS_RETURNS_AT_MOST(n_pool - 1)
+RWS_RETURNS_AT_MOST(n_pool - 1) RWS_RETURNS_AT_MOST(RWS_CONTEXT_KEYS)
 static unsigned score(rws_contexts* h, const sample* s, plan* p, const unsigned* pool, unsigned n_pool, double* bits,
                       bool ranked, double ceiling, unsigned model, const unsigned* keys, unsigned n_keys)
 {
@@ -1984,7 +1985,7 @@ static unsigned prune(unsigned* pool, unsigned n_pool, const double* bits)
  * row before, that takes most off the bits of the sample, then the next,
  * up to RWS_CONTEXT_LEVELS. Returns the bits of the sample with them.
  */
-RWS_TAKES(sampled, 1)
+RWS_TAKES(sampled, 1) RWS_REQUIRES(p->distinct <= RWS_CONTEXT_MAX_ROWS)
 static double choose(rws_contexts* h, plan* p, size_t n, size_t* sampled)
 {
   /* GCC takes a pointer to const as a read of what it points at, though
@@ -2597,6 +2598,10 @@ static bool difference_order(rws_writer* w, const SEXP* columns, const SEXP* dat
       (TYPEOF(items[2]) != INTSXP && TYPEOF(items[2]) != REALSXP))
     return false;
 
+  RWS_TRUSTED_BOUND(
+    (size_t) XLENGTH(items[0]) == n && (size_t) XLENGTH(items[1]) == n && (size_t) XLENGTH(items[2]) == n,
+    "orderable() lets in only columns of as many rows, and these hold their elements"
+  );
   const int* x = INTEGER(items[0]);
   const int* y = INTEGER(items[1]);
   const int* z = TYPEOF(items[2]) == INTSXP ? INTEGER(items[2]) : NULL;
@@ -2724,6 +2729,7 @@ static rws_column_order distant_order(
     if (distance == first || distance == PRUNED)
       return none;
     distance++;
+    RWS_BOUND(distance <= first);
   }
 
   /* Write the end of the run before all the other columns, which stay in
@@ -3132,7 +3138,7 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
 
 /* Number the 'n' rows of a column by the dictionary of 'distinct' strings
    in 'table', into h->chosen and h->symbols. */
-RWS_TAKES(strings, n) RWS_REQUIRES(n <= RWS_CONTEXT_MAX_ROWS)
+RWS_TAKES(strings, n) RWS_REQUIRES(n <= RWS_CONTEXT_MAX_ROWS && table->capacity > 0) RWS_STEADY(table)
 static void number_indices(rws_writer* w, const SEXP* strings, size_t n, const rws_table* table, size_t distinct)
 {
   rws_contexts* h = w->histories.contexts;
