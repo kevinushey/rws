@@ -4,8 +4,9 @@ Run from the repository root, with clang on PATH:
 
     python tools/borrows.py
 
-Exits with 1 if anything is reported. --clang names another clang, and
---stats says how much was looked at.
+Exits with 1 if anything is reported, which includes code that it cannot
+read. --clang names another clang, --flags has more flags for it, and --stats
+says how much was looked at.
 """
 
 import argparse
@@ -24,13 +25,21 @@ NOTE = "rws-borrows:"
 # stands for the register of a value that R gives to what it calls
 UNKNOWN = "%?"
 
-# where each kind of instruction has its line: see Module.instruction()
-LINE = {"load": 4, "store": 3, "call": 4, "copy": 3, "touch": 2, "ret": 2}
+# Instructions that make a number of numbers. Any other that is not followed
+# below is reported, as it could carry a pointer.
+OF_NUMBERS = set("""
+  add sub mul udiv sdiv urem srem shl lshr ashr and or xor zext sext trunc freeze icmp
+  fadd fsub fmul fdiv frem fneg fcmp fpext fptrunc fptosi fptoui sitofp uitofp bitcast ptrtoint
+  extractelement insertelement shufflevector extractvalue insertvalue phi select ret
+""".split())
+
 TRUSTED = "rws_trusted"
 TRUSTED_PLAIN = "rws_trusted_plain"
 ASKS_ONLY = "rws_asks_only"
 ATTRIBUTES_ASK = "rws_attributes_ask"
 KNOWN_PLAIN = "rws_known_plain"
+
+STATEMENTS = {TRUSTED, TRUSTED_PLAIN, ASKS_ONLY, ATTRIBUTES_ASK, KNOWN_PLAIN}
 
 # The types of R whose objects can be ALTREP: vectors, by TYPEOF().
 VECTORS = {10, 13, 14, 15, 16, 19, 24}
@@ -42,8 +51,6 @@ SINGLE = ("rws_writer", "rws_reader")
 
 # A path of more fields than this keeps its last ones.
 LONGEST_PATH = 5
-
-FREES = {"free", "realloc", "_free_dbg", "_realloc_dbg"}
 
 NAME = r'(?:"[^"]*"|[-\w.$?]+)'
 SYMBOL = "@" + NAME
@@ -72,7 +79,14 @@ class Function:
         self.order = []
         self.defs = {}
         self.stores = defaultdict(list)  # what each local variable is given
-        self.trusted = []  # (line of the note, last line of the statement, reason)
+        self.path = file  # with the directory
+        self.trusted = []  # (line of the note, last line of the statement after it, reason)
+        self.declared = []  # (register of a parameter, what debug information says of it)
+        self.kinds = {}  # local variable -> its type
+        self.made = {}  # register -> the instruction that gives it
+        self.numbers = set()  # registers that have a pointer as a number
+        self.given = {}  # the register of each parameter, also of a number -> which it is
+        self.whole = {}  # register that has a whole struct -> ("memory", where it was read) or ("result", call)
 
     def trust(self, line):
         """The RWS_TRUSTED() that a line is under, or None."""
@@ -116,8 +130,70 @@ def closing(text, start):
     raise ValueError(f"unbalanced: {text}")
 
 
+def statement_end(path, line):
+    """The last line of the statement that follows the one on a line of a source.
+
+    Of an 'if' or a loop, that of what is in its parentheses."""
+    text = "\n".join(Path(path).read_text(encoding="utf-8").split("\n")[line:])
+    depth = 0
+    inside = 0  # of braces that are no block
+    for token in re.finditer(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|/\*.*?\*/|//[^\n]*|[(){};]', text, re.S):
+        found = token.group(0)
+        before = text[: token.start()]
+        if found == "{" and (inside or re.search(r"(?:=\s*(?:\([^()]*\))?|\b(?:struct|union|enum)(?:\s+\w+)?)\s*$", before)):
+            inside += 1
+        elif found == "}" and inside:
+            inside -= 1
+        elif found == "(":
+            depth += 1
+        elif found == ")":
+            depth -= 1
+            if depth == 0 and re.match(r"\s*(?:/\*.*?\*/\s*)*(?:if|for|while|switch)\b", text, re.S):
+                break
+        elif depth == 0 and not inside and found in ("{", "}", ";"):
+            break
+    return line + 1 + text.count("\n", 0, token.start())
+
+
 def bare(symbol):
     return symbol[1:].strip('"')
+
+
+def has_pointer(text):
+    """Whether a type, or an instruction on what is of some types, is about pointers."""
+    return re.search(r"\bptr\b", text) is not None
+
+
+def extent(kind):
+    """The bytes that a type takes, and that it is aligned to."""
+    if kind in ("ptr", "double"):
+        return 8, 8
+    if kind == "float":
+        return 4, 4
+    number = re.fullmatch(r"i(\d+)", kind)
+    if number:
+        size = max(1, int(number.group(1)) // 8)
+        return size, size
+    array = re.fullmatch(r"[\[<](\d+) x (.+)[\]>]", kind)
+    if array:
+        size, aligned = extent(array.group(2))
+        return int(array.group(1)) * size, aligned
+    parts = layout(kind) if kind.startswith("{") else None
+    if not parts:
+        raise SystemExit(f"cannot tell the size of the type {kind}")
+    return parts[-1][1] + extent(parts[-1][0])[0], max(extent(part)[1] for part, _ in parts)
+
+
+def layout(kind):
+    """The parts of a type that is written out, as (type, bytes from its start)."""
+    parts, at = [], 0
+    array = re.fullmatch(r"[\[<](\d+) x (.+)[\]>]", kind)
+    for part in [array.group(2)] * int(array.group(1)) if array else split_arguments(kind[1:-1]):
+        size, aligned = extent(part)
+        at += -at % aligned
+        parts.append((part, at))
+        at += size
+    return parts
 
 
 class DebugInfo:
@@ -198,6 +274,10 @@ class DebugInfo:
 GEP = re.compile(r"getelementptr (?:inbounds |nuw |nusw |inrange\([^)]*\) )*\(?(.+?), ptr (" + LOCAL + "|" + SYMBOL + r")((?:, i\d+ [-%\w.]+)*)")
 
 
+# what is no pointer to anything
+CONSTANT = re.compile(r"null|undef|poison|zeroinitializer|true|false|[-+\d.e]+|0x\w+|inttoptr \(i64 -?\d+ to ptr\)")
+
+
 class Module:
     def __init__(self, path, file):
         self.file = file
@@ -209,6 +289,8 @@ class Module:
         self.types = {}
         self.structs = {}
         self.depths = {}  # field -> how many pointers lead to what it is about
+        self.offsets = {}  # (struct, bytes from its start) -> the field that starts there
+        self.unread = []  # (file, line, function, what it has that was not understood)
         lines = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")
         self.info = DebugInfo(lines)
         self.strings = {}
@@ -222,7 +304,7 @@ class Module:
         self.name_structs()
         self.read_functions(lines)
         self.read_notes(lines)
-        del self.info, self.strings, self.types, self.globals
+        del self.info, self.strings, self.types, self.globals, self.offsets
 
     # -- types
 
@@ -231,6 +313,7 @@ class Module:
             self.structs[name] = self.info.members(number)
             for member in re.findall(r"!\d+", self.info.nodes.get(self.info.ref(number, "elements"), "")):
                 self.depths[f"{name}.{self.info.text(member, 'name')}"] = self.info.depth(self.info.ref(member, "baseType"))
+                self.offsets.setdefault((name, self.info.number(member, "offset") // 8), self.info.text(member, "name"))
         for name, (struct, kind) in self.globals.items():
             # a variable whose struct has no name lends it its own
             if struct.startswith("struct.anon") and kind in self.info.nodes:
@@ -302,14 +385,18 @@ class Module:
         file, self.scope = self.file, None
         if subprogram:
             self.scope = subprogram.group(1)
-            path = self.info.text(self.info.ref(self.scope, "file"), "filename")
-            file = os.path.basename(path.replace("\\\\", "/").replace("\\", "/")) if path else file
+            where = self.info.ref(self.scope, "file")
+            path = [(self.info.text(where, key) or "").replace("\\5C", "/").replace("\\", "/") for key in ("directory", "filename")]
+            path = os.path.join(*path)
+            file = os.path.basename(path)
         function = Function(name, file, " internal " in line[: found.start()])
+        function.path = path if subprogram else file
         function.line = self.info.number(self.scope, "line") if self.scope else 0
         returns = re.split(r"\s+", line[: found.start()].strip())[-1]
         kinds = [p.split(" ", 1)[0] for p in parameters if p != "..."]
         function.signature = (returns, tuple(kinds))
         function.params = [p.split(" ")[-1] if p.startswith("ptr") else None for p in parameters if p != "..."]
+        function.given = {p.split(" ")[-1]: i for i, p in enumerate(parameters) if p != "..."}
         for i, parameter in enumerate(parameters):
             if " sret(" in parameter:
                 function.result = i
@@ -325,18 +412,17 @@ class Module:
                         function.defs[item[1]] = items[at]
             for at, item in enumerate(items):
                 if item[0] == "call" and item[2] == "@" + TRUSTED:
-                    # the statement after it, up to its first call or assignment
-                    last = item[4]
-                    for later in items[at + 1:]:
-                        line = LINE.get(later[0]) and later[LINE[later[0]]]
-                        last = max(last, line or 0)
-                        if later[0] in ("call", "store") and line > item[4]:
-                            break
-                    function.trusted.append((item[4], last, item[6]))
+                    function.trusted.append((item[4], statement_end(function.path, item[4]), item[6]))
                 if item[0] == "store" and item[4]:
                     function.stores[item[2]].append(item[1])
                 if item[0] == "ret":
                     function.last = max(function.last, item[2])
+        # Not by its number: a struct can come in as several, or be returned in one.
+        for register, name, struct in function.declared:
+            came = (function.stores.get(register) or [register])[0]
+            if came in function.params:
+                function.param_names[name] = function.params.index(came)
+                function.param_types[function.params.index(came)] = struct
 
     def line(self, text):
         """The line in the function itself: for code that was inlined, that of the call."""
@@ -357,8 +443,7 @@ class Module:
         if not place:
             function.blocks[block].append(("new", register))
         else:
-            function.param_names[self.info.text(variable, "name")] = place - 1
-            function.param_types[place - 1] = self.info.pointee(self.info.ref(variable, "type"))
+            function.declared.append((register, self.info.text(variable, "name"), self.info.pointee(self.info.ref(variable, "type"))))
 
     def instruction(self, function, block, text):
         items = function.blocks[block]
@@ -370,27 +455,51 @@ class Module:
         if found:
             result, rest = found.group(1), text[found.end():]
         op = rest.split(" ", 1)[0].rstrip(",")
-        line = self.line(text)
+        line = self.at = self.line(text)
         rest = re.sub(r"(, !\w+ !\d+)+$", "", rest)
 
         item = None
         if op == "alloca":
             item = ("alloca", result)
+            function.kinds[result] = re.match(r"alloca ([^,]+|[{\[].*[}\]])(?:, |$)", rest).group(1)
         elif op == "load":
-            kind, pointer = re.match(r"load (?:volatile |atomic )*(.+?), ptr (.+?)(?:, align.*)?$", rest).groups()
-            item = ("load", result, self.operand(function, pointer, result), kind == "ptr", line)
+            kind, pointer = re.match(r"load (?:volatile |atomic )*([\[{<].*?[\]}>]|\S+), ptr (.+?)(?:, align.*)?$", rest).groups()
+            item = ("load", result, self.operand(function, pointer, result), kind == "ptr" or self.disguised(function, kind, pointer), line)
+            if item[3] and kind != "ptr":
+                function.numbers.add(result)
+            if kind != "ptr" and has_pointer(kind):
+                function.whole[result] = ("memory", item[2])
         elif op == "store":
-            found = re.match(r"store (?:volatile |atomic )*(\S+|[\[{<].*?[\]}>]) (.+), ptr (.+?)(?:, align.*)?$", rest)
+            found = re.match(r"store (?:volatile |atomic )*([\[{<].*?[\]}>]|\S+) (.+), ptr (.+?)(?:, align.*)?$", rest)
             kind, value, pointer = found.groups()
+            if kind != "ptr" and has_pointer(kind):
+                for offset, part in self.parts(function, block, kind, value, line):
+                    where = self.within(function, block, self.operand(function, pointer), offset)
+                    items.append(("store", part, where, line, True, None))
+                return
             constant = {"true": True, "1": True, "false": False, "0": False}.get(value) if kind in ("i1", "i8") else None
-            item = ("store", self.operand(function, value), self.operand(function, pointer), line, kind == "ptr", constant)
+            held = self.operand(function, value) if kind == "ptr" or value.startswith("%") else None
+            item = ("store", held, self.operand(function, pointer), line, kind == "ptr", constant)
+        elif op == "extractvalue":
+            kind, value, index = re.match(r"extractvalue ([\[{<].*[\]}>]|\S+) (\S+), (.+)$", rest).groups()
+            if has_pointer(kind):
+                parts = dict(self.parts(function, block, kind, value, line))
+                offset = [o for _, o in layout(kind)][int(index)] if index.isdigit() else None
+                if offset in parts:
+                    item = ("choice", result, (parts[offset],), None, False)
+        elif op == "inttoptr":
+            number = rest.split(" ")[2]
+            if number in function.given:
+                function.params[function.given[number]] = number
+            if number in function.given or number in function.numbers or function.made.get(number) == "call":
+                item = ("choice", result, (number,), None, False)
         elif op == "getelementptr":
-            item = self.address(result, rest)
+            item = self.address(function, result, rest)
         elif op == "phi" and rest.startswith(("phi ptr", "phi i1")):
             edges = re.findall(r"\[ (.+?), %(" + NAME + r") \]", rest)
             values = tuple({"true": True, "false": False}.get(v, self.operand(function, v)) for v, _ in edges)
             item = ("choice", result, values, tuple(b.strip('"') for _, b in edges), rest.startswith("phi i1"))
-        elif op in ("zext", "trunc", "freeze") or op == "xor" and rest.endswith(", true"):
+        elif op in ("zext", "trunc", "freeze") and not has_pointer(rest) or op == "xor" and rest.endswith(", true"):
             found = re.match(r"\w+ (?:nuw |nsw |nneg )*i\d+ (" + LOCAL + ")", rest)
             item = ("same", result, found.group(1), op == "xor") if found else None
         elif op == "icmp":
@@ -406,11 +515,18 @@ class Module:
         elif op == "select" and " ptr " in rest:
             values = re.findall(r", ptr ([^,]+)", rest)
             item = ("choice", result, tuple(self.operand(function, v) for v in values), None, False)
-        elif op in ("call", "tail", "musttail", "notail", "invoke"):
+        elif op in ("call", "tail", "musttail", "notail"):
             item = self.call(function, block, result, rest, line)
         elif op == "ret":
             found = re.match(r"ret (?:\w+ )*?(ptr|i\d+) (" + LOCAL + ")", rest)
-            pointer = found and found.group(1) == "ptr"
+            pointer = found and (found.group(1) == "ptr" or found.group(2) in function.numbers)
+            whole = re.match(r"ret ([\[{<].*[\]}>]) (\S+)$", rest)
+            if whole and has_pointer(whole.group(1)):
+                parts = tuple(p for _, p in self.parts(function, block, *whole.groups(), line))
+                items.append(("choice", "%whole", parts + (None,), None, False))
+                function.defs["%whole"] = items[-1]
+                items.append(("ret", "%whole", line, None))
+                return
             item = ("ret", found.group(2) if pointer else None, line, found.group(2) if found and not pointer else None)
         elif op == "unreachable":
             item = ("unreachable",)
@@ -426,26 +542,74 @@ class Module:
             found = re.match(r"i\d+ (-?\d+), label %", rest)
             if found:
                 items[-1][2].setdefault(targets[0], set()).add(int(found.group(1)))
-        elif op == "atomicrmw" or op == "cmpxchg":
-            raise ValueError(f"{function.key}: cannot read '{text}'")
+        # numbers of numbers, and what there is nothing to know of
+        known = item or op in OF_NUMBERS and (op == "ptrtoint" or op == "icmp" or not has_pointer(rest)) or rest in ("]", "ret void")
+        if not known and not (op in ("br", "switch") or re.match(r"i\d+ -?\d+, label %", rest) or op in ("call", "tail")):
+            self.unread.append((function.file, line, function.name, rest))
+        if result:
+            function.made[result] = "call" if op == "tail" else op
         if item:
             items.append(item)
             if result and item[0] not in ("same", "null", "equals") and not (item[0] == "choice" and item[4]):
                 function.defs[result] = item
+
+    def disguised(self, function, kind, register):
+        """Whether what is read as a number is a pointer: a struct that has only that is handed over so."""
+        item = function.defs.get(register)
+        struct, _, name = (item[3] or "").partition(".") if item and item[0] == "address" else ("", "", "")
+        return kind == "i64" and any(m == name and pointer for m, _, pointer in self.structs.get(struct, ()))
+
+    def parts(self, function, block, kind, value, line):
+        """The pointers in a whole struct: (where each is in it, a register that has it)."""
+        source = function.whole.get(value)
+        if source is None:
+            self.unread.append((function.file, line, function.name, f"{kind} {value}"))
+            return []
+        result = []
+        for i, (element, offset) in enumerate(layout(kind)):
+            if element != "ptr":
+                continue
+            part = f"{value}.{offset}"
+            if part not in function.defs:
+                if source[0] == "memory":
+                    where = self.within(function, block, source[1], offset)
+                    item = ("load", part, where, True, line)
+                else:
+                    item = ("choice", part, (source[1], None), None, False)
+                function.blocks[block].append(item)
+                function.defs[part] = item
+            result.append((offset, part))
+        return result
+
+    def within(self, function, block, register, offset):
+        """A register for the address of the field that starts so many bytes into a struct."""
+        where = f"{register}+{offset}"
+        if where not in function.defs:
+            item = ("address", where, register, self.field_at(function, register, offset), False)
+            function.blocks[block].append(item)
+            function.defs[where] = item
+        return where
+
+    def field_at(self, function, register, offset):
+        kind = function.kinds.get(register, "")
+        struct = kind.removeprefix("%").strip('"').removeprefix("struct.")
+        name = self.offsets.get((struct, offset))
+        return f"{struct}.{name}" if name else f"{struct or 'struct'}.+{offset}"
 
     def operand(self, function, text, result=None):
         """A register, a global as '@name', a field of one as '@struct.field', or None."""
         text = text.strip()
         if text.startswith("getelementptr"):
             found = GEP.match(text)
-            if found:
+            if found and found.group(2).startswith("@"):
                 numbers = re.findall(r"i\d+ (-?\d+)", found.group(3))
                 if len(numbers) >= 2 and found.group(1).startswith("%"):
                     return "@" + self.field(found.group(1)[1:], int(numbers[1]))
-                return found.group(2) if found.group(2).startswith("@") else None
-            return None
+                return found.group(2)
         found = re.match(LOCAL + "|" + SYMBOL, text)
         if not found:
+            if not CONSTANT.fullmatch(text):
+                self.unread.append((function.file, self.at, function.name, text))
             return None
         name = found.group(0)
         if name.startswith("@"):
@@ -456,21 +620,26 @@ class Module:
             return "@" + bare(name)
         return name
 
-    def address(self, result, rest):
+    def address(self, function, result, rest):
         found = GEP.match(rest)
         kind, base, indices = found.groups()
         numbers = [i.split(" ")[-1] for i in re.findall(r"i\d+ [-%\w.]+", indices)]
         field = None
         if kind.startswith("%") and len(numbers) >= 2 and numbers[1].lstrip("-").isdigit():
             field = self.field(kind[1:], int(numbers[1]))
+        elif kind.startswith("{") and len(numbers) == 2 and numbers[1].isdigit():
+            field = self.field_at(function, base, layout(kind)[int(numbers[1])][1])
         moved = numbers[0] != "0" or (field is None and len(numbers) > 1)
         if base.startswith("@"):
             base = "@" + bare(base)
         return ("address", result, base, field, moved)
 
     def call(self, function, block, result, rest, line):
+        assembly = re.search(r"\basm (?:\w+ )*(\"[^\"]*\"), (\"[^\"]*\")", rest)
         at = re.search(r"(" + SYMBOL + "|" + LOCAL + r")\(", rest)
-        if not at or re.search(r"\basm\b", rest[: at.start()]):
+        if assembly or not at:
+            if not assembly or has_pointer(rest[: assembly.start()] + rest[assembly.end():]):
+                self.unread.append((function.file, line, function.name, rest))
             return None
         target, end = at.group(1), closing(rest, at.end() - 1)
         texts = split_arguments(rest[at.end():end])
@@ -487,18 +656,27 @@ class Module:
                 return ("copy", operands[0], operands[1], line)
             if name.startswith("llvm.memset"):
                 return ("touch", operands[0], line)
+            # none of the others keeps or frees what it is given
+            for operand in filter(None, operands):
+                function.blocks[block].append(("use", operand, line))
             return None
         arguments = []
         for text in texts:
-            if text.startswith("ptr"):
-                value = re.search(r"(getelementptr .*|null|undef|poison|" + SYMBOL + "|" + LOCAL + ")$", text)
-                arguments.append(self.operand(function, value.group(1)) if value else None)
+            value = re.search(r"(getelementptr .*|inttoptr .*|null|undef|poison|" + SYMBOL + "|" + LOCAL + ")$", text)
+            if not has_pointer(text):
+                arguments.append(value.group(1) if value and value.group(1) in function.numbers else None)
+            elif text.startswith("ptr") and value:
+                arguments.append(self.operand(function, value.group(1)))
             else:
-                arguments.append(None)
+                self.unread.append((function.file, line, function.name, text))
+                arguments.append(UNKNOWN)
         kinds = tuple(t.split(" ", 1)[0] for t in texts)
         before = rest[: at.start()].strip()
         before = re.sub(r"\([^()]*\)$", "", before).strip()
         returns = before.split(" ")[-1] if before else "void"
+        whole = re.search(r"[\[{<][^\[{<]*[\]}>]$", before)
+        if whole and has_pointer(whole.group(0)):
+            function.whole[result] = ("result", result)
         if target.startswith("@"):
             target = "@" + bare(target)
         self.taken.update(a[1:] for a in arguments if a and a.startswith("@"))
@@ -545,7 +723,7 @@ def compile_module(job):
 
 class Library:
     def __init__(self, modules, effects):
-        self.effects, self.hands, self.asks, self.plain = effects
+        self.effects, self.hands, self.asks, self.plain, self.harmless, self.frees = effects
         self.functions = {}
         self.structs = {}
         self.depths = {}
@@ -579,8 +757,12 @@ class Library:
         for module, name in taken:
             for key in self.by_name.get(name, ()):
                 self.by_signature[self.functions[key].signature].add(key)
-        self.problems = set()
+        self.problems = {
+            (file, line, f"{name}() has what this does not read: {' '.join(what.split())[:100]}")
+            for module in modules for file, line, name, what in module.unread
+        }
         self.unknown = set()
+        self.problems |= {("rws-borrows.h", 0, message) for message in self.misplaced()}
         self.held = self.follow(modules)
         self.calls = {}  # what each call can reach
         self.handed = {}  # and the functions that it hands over: (key, the call of it, whether it always runs)
@@ -601,6 +783,20 @@ class Library:
             for other in reached:
                 self.callers[other].add(key)
         self.rank = ranks(callees)
+
+    def misplaced(self):
+        """The notes that are about nothing that the checker knows."""
+        kinds = {"function": {"moves", "swaps", "lends", "settles", "gives", "plain"}, "field": {"owned", "into", "inside", "address", "plain"}}
+        for what, notes, known in ("function", self.notes, self.by_name), ("field", self.fields, self.member):
+            for name, texts in notes.items():
+                if name not in known:
+                    yield f"the {what} {name} has a note, and is not found"
+                for text in texts:
+                    if text.split(":")[0] not in kinds[what]:
+                        yield f"the note '{text}' on {name} is none for a {what}"
+        for field, owners in self.into.items():
+            for owner in owners - set(self.member):
+                yield f"{field} is said to point into {owner}, which there is none of"
 
     def resolve(self, function, name):
         keys = self.by_name.get(name, ())
@@ -691,7 +887,12 @@ class Library:
         target = item[2]
         if target.startswith("@"):
             key = self.resolve(function, target[1:])
-            return [("library", key)] if key else [("other", target[1:])]  # of the C library, or RWS_TRUSTED()
+            if key:
+                return [("library", key)]
+            name = target[1:]
+            if "ptr" in item[5][1] and name not in self.harmless | self.frees and name not in STATEMENTS:
+                self.problems.add((function.file, item[4], f"calls {name}(), which is neither of the library nor listed"))
+            return [("other", name)]
         found = self.pointer(function, target, set())
         if found is None:
             place = self.home(function, (function.defs.get(target) or (None, None, None))[2])
@@ -979,8 +1180,12 @@ class Summary:
         self.leaves = frozenset()  # places that it leaves with the address of what it freed
         self.fills = 0  # places that it gives something else
         self.late = {}  # argument -> places that it uses the argument after freeing
-        self.returns = frozenset()  # what the pointer it returns leads into
-        self.keeps = frozenset()  # (what, argument, path): kept in what the argument points to
+        # what the pointer it returns leads into, and the places freed since it had that
+        self.returns = frozenset()
+        # (what, argument, path, whether it is gone, places freed since): kept in what the argument points to
+        self.keeps = frozenset()
+        self.reads = {}  # place of a pointer that it uses as the caller left it -> places freed before
+        self.always = frozenset()  # places that it gives something else whichever way it goes
         self.escapes = frozenset()  # (argument, field): kept in a field
         self.swaps = frozenset()  # (pair of places that it swaps, whether it always does)
         self.noted = False  # whether that is from a note, and not from what it calls
@@ -1081,7 +1286,8 @@ class Loans:
         self.p = self.places[key]
         self.summary = self.summaries[key]
         self.given = {p: frozenset([("argument", i, 0, None)]) for i, p in enumerate(f.params) if p}
-        states = {f.order[0]: ({}, 0, NOTHING, NOTHING)}
+        self.ways = None  # the places filled on each way out
+        states = {f.order[0]: ({}, 0, NOTHING, NOTHING, NOTHING)}
         place = {name: i for i, name in enumerate(f.order)}
         waiting = [0]
         while waiting:
@@ -1093,6 +1299,9 @@ class Loans:
                     states[target] = merged
                     if place[target] not in waiting:
                         heapq.heappush(waiting, place[target])
+        if self.ways is not None and self.ways != self.summary.always:
+            self.summary.always = self.ways
+            self.summary.version += 1
 
     @staticmethod
     def join(old, new):
@@ -1111,9 +1320,10 @@ class Loans:
         if new[3] != swapped:
             both = old[3] & new[3]
             swapped = both | {(pair, False) for pair, _ in (old[3] | new[3]) - both}
-        if not changed and (killed, freed, swapped) == old[1:]:
+        filled = old[4] & new[4]
+        if not changed and (killed, freed, swapped, filled) == old[1:]:
             return None
-        return (slots, killed, freed, swapped)
+        return (slots, killed, freed, swapped, filled)
 
     def add(self, name, value):
         """Something more for the callers to know."""
@@ -1146,16 +1356,38 @@ class Loans:
             self.values.pop(register, None)
 
     def use(self, register, line, how):
-        for loan in self.value(register):
+        self.use_loans(self.value(register), line, how)
+
+    def use_loans(self, loans, line, how, mask=0, by=None):
+        """Pointers are used, after what frees the places of a set if one is given."""
+        for loan in loans:
             if loan[0] == "address":
                 self.report(line, f"{how} what {loan[1][1][-1]} has, which is only an address to compare")
             elif loan[3] is not None:
                 self.report(line, f"{how} {self.describe(loan)}")
-            elif loan[0] == "argument" and loan[2] and not self.trusts(line):
-                before = self.summary.late.get(loan[1], 0)
-                if loan[2] | before != before:
-                    self.summary.late[loan[1]] = loan[2] | before
-                    self.summary.version += 1
+            elif loan[0] == "argument":
+                self.note(self.summary.late, loan[1], loan[2] | mask, line)
+            elif mask and self.sets.meets(loan[1], mask):
+                self.report(line, f"{how} {self.describe((*loan[:3], (line, by)))}")
+            elif self.left(loan[1]):
+                self.note(self.summary.reads, loan[1], self.killed | mask, line, True)
+
+    def note(self, where, name, mask, line, empty=False):
+        """Something for the callers that is used after the places of a set are freed."""
+        before = where.get(name)
+        if mask | (before or 0) != (before or 0) or empty and before is None:
+            if not (mask and self.trusts(line)):
+                where[name] = mask | (before or 0)
+                self.summary.version += 1
+
+    def left(self, place):
+        """Whether a place is in what a parameter points to, and as the caller left it.
+
+        What the one writer or reader has is not asked about: see leave_gone()."""
+        root, path = place
+        if not root or root[0] != "parameter" or path and path[0].split(".", 1)[0] in SINGLE:
+            return False
+        return not any(f[0] == root and path[: len(f[1])] == f[1] for f in self.filled)
 
     @staticmethod
     def describe(loan):
@@ -1170,6 +1402,11 @@ class Loans:
             return
         self.killed |= mask
         meets, how = self.sets.meets, (line, by)
+        if self.f.trust(line):
+            held = (loan for values in (self.slots, self.values) for value in values.values() for loan in value)
+            if any(loan[0] == "place" and loan[3] is None and meets(loan[1], mask) for loan in held):
+                self.trusts(line)
+            return
 
         def lost(loan):
             if loan[0] in ("address", "gone"):
@@ -1220,6 +1457,8 @@ class Loans:
         root, path = self.p.of(register)
         if not path and not (root and root[0] == "parameter"):
             return
+        if root and root[0] == "parameter" and not self.p.moved(register):
+            self.replace((root, path))
         for place in self.through((root, path)):
             if place[0] is None or place[0][0] == "parameter":
                 bit = self.sets.bit(place)
@@ -1227,6 +1466,12 @@ class Loans:
                     self.summary.fills |= bit
                     self.summary.version += 1
             self.refill(place, whole)
+
+    def replace(self, place):
+        """What is there is certain to be something else now."""
+        self.filled |= {place}
+        for slot in [s for s in self.slots if s[0] == ("kept", place[0][1]) and s[1][: len(place[1])] == place[1]]:
+            del self.slots[slot]
 
     def refill(self, place, whole):
         for mark in [m for m in self.slots if m[0] == "gone"]:
@@ -1275,6 +1520,8 @@ class Loans:
             value = [loan for loan in value if loan[1] not in leads]
         for loan in value:
             what = loan[1]
+            if loan[0] == "gone":
+                continue
             if path and loan[0] == "place" and self.related(path[-1], what):
                 continue
             holders = [root[1]] if root and root[0] == "parameter" else []
@@ -1283,7 +1530,9 @@ class Loans:
             elif not holders and not path:
                 holders = [h[1] for h in self.value(register) if h[0] == "argument"]
             if holders and not self.trusts(line):
-                self.add("keeps", frozenset(((loan[0], what), h, path) for h in holders))
+                for holder in holders:
+                    slot = ("kept", holder), path
+                    self.slots[slot] = together(self.slots.get(slot, NOTHING), frozenset([loan]))
             elif path and loan[0] == "argument":
                 if not self.trusts(line):
                     self.add("escapes", {(what, path[-1])})
@@ -1293,7 +1542,7 @@ class Loans:
     # -- one block
 
     def block(self, block, state):
-        self.slots, self.killed, self.freed_arguments, self.swapped = dict(state[0]), *state[1:]
+        self.slots, self.killed, self.freed_arguments, self.swapped, self.filled = dict(state[0]), *state[1:]
         self.values = dict(self.given)
         for register in self.shared[self.key]:
             self.set(register, self.slots.get((register, ()), NOTHING))
@@ -1316,6 +1565,9 @@ class Loans:
                 self.copy(item)
             elif kind == "new":
                 self.slots = {slot: v for slot, v in self.slots.items() if slot[0] != item[1]}
+            elif kind == "use":
+                if self.p.slot(item[1]) is None:
+                    self.use(item[1], item[2], "uses")
             elif kind == "touch":
                 if self.p.slot(item[1]) is None:
                     self.use(item[1], item[2], "clears")
@@ -1331,7 +1583,7 @@ class Loans:
                 if item[0] == "choice" and item[3] and not item[4]:
                     came = item[2][item[3].index(block)] if block in item[3] else None
                     self.slots[item[1], ()] = self.value(came)
-        return (self.slots, self.killed, self.freed_arguments, self.swapped)
+        return (self.slots, self.killed, self.freed_arguments, self.swapped, self.filled)
 
     def load(self, item):
         _, result, pointer, is_pointer, line = item
@@ -1354,9 +1606,9 @@ class Loans:
         if slot is None:
             self.use(pointer, line, "writes through")
             if is_pointer:
-                self.keep(self.value(value), pointer, line)
                 self.let_go(pointer)
                 self.fill(pointer)
+                self.keep(self.value(value), pointer, line)
         elif is_pointer:
             new = self.value(value)
             if any(loan[3] for loan in new) and self.trusts(line):
@@ -1430,7 +1682,7 @@ class Loans:
     def call(self, item, returns):
         _, result, target, arguments, line, _, _ = item
         name = target[1:]
-        if name in FREES:
+        if name in self.library.frees:
             self.use(arguments[0], line, "frees")
             self.free(arguments[0], line, f"{name}()")
             return
@@ -1462,6 +1714,8 @@ class Loans:
                     if self.sets.meets(loan[1], lost):
                         self.report(line, f"passes a pointer into {shown(loan[1])}, taken on line {loan[2]}, "
                                           f"to {called}, which uses it after freeing or moving that")
+        for place, mask in list(summary.reads.items()):
+            self.read(place, mask, item, called)
         self.kill(self.places_for(summary.kills, item), line, called)
         for place in self.sets.each(summary.kills & ~self.sets.anywhere):
             if not place[1]:  # freed through a pointer to where it is kept
@@ -1474,6 +1728,16 @@ class Loans:
             if place[0] is None or not self.p.indexed(arguments[place[0][1]]):
                 for known in self.places_of(place, item):
                     self.leave_gone(known, line, called)
+        for place in summary.always:
+            index = place[0][1]
+            if index < len(arguments) and not self.p.moved(arguments[index]):
+                slot = self.p.slot(arguments[index])
+                root, path = self.p.of(arguments[index])
+                if slot is not None:
+                    path = slot[1] + place[1]
+                    self.slots = {s: v for s, v in self.slots.items() if s[0] != slot[0] or s[1] is None or s[1][: len(path)] != path}
+                elif root and root[0] == "parameter":
+                    self.replace((root, path + place[1]))
         for index in summary.resets:
             slot = self.p.slot(arguments[index])
             if slot is not None and not slot[1] and not self.p.moved(arguments[index]):
@@ -1482,20 +1746,28 @@ class Loans:
             if index < len(arguments):
                 self.free(arguments[index], line, called)
 
-        def known(kind, what):
+        def known(kind, what, gone=False, mask=0):
+            how = (line, called)
             if kind == "argument":
-                return given[what] if what < len(given) else NOTHING
-            return frozenset(("place", place, line, None) for place in self.places_of(what, item))
+                lost = mask and self.places_for(mask, item)
+                return frozenset(
+                    (*loan[:3], how) if loan[0] == "place" and loan[3] is None and (gone or lost and self.sets.meets(loan[1], lost))
+                    else ("argument", loan[1], loan[2] | lost, loan[3] or (how if gone else None)) if loan[0] == "argument" else loan
+                    for loan in (given[what] if what < len(given) else NOTHING)
+                )
+            return frozenset(("place", place, line, how if gone else None) for place in self.places_of(what, item))
 
-        for (kind, what), index, path in summary.keeps:
+        for (kind, what), index, path, gone, mask in summary.keeps:
             if index >= len(arguments):
                 continue
+            if gone and self.trusts(line):
+                gone = False
             slot = self.p.slot(arguments[index])
             if slot is not None:
                 kept = (slot[0], slot[1] + path if path else None)
-                self.slots[kept] = together(self.slots.get(kept, NOTHING), known(kind, what))
+                self.slots[kept] = together(self.slots.get(kept, NOTHING), known(kind, what, gone, mask))
             else:
-                self.keep(known(kind, what), arguments[index], line, path)
+                self.keep(known(kind, what, gone, mask), arguments[index], line, path)
         for index, field in () if summary.escapes and self.trusts(line) else summary.escapes:
             for loan in known("argument", index):
                 if loan[0] == "address":
@@ -1505,7 +1777,28 @@ class Loans:
                 elif not self.related(field, loan[1]):
                     self.report(line, f"{called} leaves a pointer into {shown(loan[1])} in {field}")
         self.swap(summary.swaps)
-        return NOTHING if summary.gives else NOTHING.union(*(known(*r) for r in summary.returns))
+        return NOTHING if summary.gives else NOTHING.union(*(known(kind, what, False, mask) for kind, what, mask in summary.returns))
+
+    def read(self, place, mask, item, called):
+        """What is called uses the pointer that it finds in a place."""
+        arguments, line = item[3], item[4]
+        (_, index, *_), path = place
+        if index >= len(arguments):
+            return
+        slot = self.p.slot(arguments[index])
+        root, start = self.p.of(arguments[index])
+        how = f"passes to {called}, which uses it,"
+        if slot is not None:
+            held = [(slot[0], slot[1] + path), (slot[0], None)]
+        else:
+            held = [(("kept", root[1]), start + path)] if root and root[0] == "parameter" else []
+            for known in self.places_of(place, item):
+                if self.left(known):
+                    self.note(self.summary.reads, known, self.killed | self.places_for(mask, item), line, True)
+        for name in held:
+            loans = [loan for loan in self.slots.get(name, NOTHING) if loan[0] != "address"]
+            if loans:
+                self.use_loans(loans, line, how, self.places_for(mask, item), called)
 
     def leave(self, item):
         _, register, line, _ = item
@@ -1520,7 +1813,14 @@ class Loans:
             if loan[3] is not None:
                 self.report(line, f"returns {self.describe(loan)}")
             if loan[0] == "argument" or loan[0] == "place" and (loan[1][0] is None or loan[1][0][0] == "parameter"):
-                self.add("returns", {(loan[0], loan[1])})
+                self.add("returns", {(loan[0], loan[1], loan[2] if loan[0] == "argument" else 0)})
+        for (holder, path), value in self.slots.items():
+            if holder[0] == "kept":
+                self.add("keeps", {
+                    ((loan[0], loan[1]), holder[1], path, loan[3] is not None, loan[2] if loan[0] == "argument" else 0)
+                    for loan in value if loan[0] in ("place", "argument")
+                })
+        self.ways = self.filled if self.ways is None else self.ways & self.filled
         if not self.summary.noted:
             self.add("swaps", self.swapped)
 
@@ -1815,10 +2115,14 @@ class Callbacks:
                         out[k] = Point(point.facts | {name}, point.tests, point.types, point.some, point.twins)
             elif branch and branch[2] != branch[3]:
                 test = ("value", branch[1])
+                variable, negated = self.tested(items, branch[1])
                 for k, point in out.items():
                     if point is not None and test in point.tests:
                         facts = point.tests[test][0 if target == branch[2] else 1]
                         out[k] = facts if facts is None else Point(point.facts | facts, point.tests, point.types, point.some, point.twins)
+                    if out[k] is not None and variable:
+                        facts = out[k].facts
+                        out[k].tests[variable] = (facts, None) if (target == branch[2]) != negated else (None, facts)
             for point in out.values():
                 if point is not None:
                     self.spread(point)
@@ -1826,6 +2130,19 @@ class Callbacks:
                 if item[0] == "choice" and item[3]:
                     self.arrive(out, item, block)
             yield target, out
+
+    def tested(self, items, register):
+        """The variable that a truth value was just read from, if any, and whether it is the opposite."""
+        negated = False
+        for item in reversed(items):
+            if item[0] == "same" and item[1] == register:
+                register, negated = item[2], negated != item[3]
+            elif item[0] == "load" and item[1] == register:
+                place = self.n.of(item[2])
+                return (place if place and place[0][0] == "local" and not place[1] else None), negated
+            elif item[0] in ("store", "call", "copy", "touch"):
+                break
+        return None, False
 
     @staticmethod
     def spread(point):
@@ -2007,7 +2324,7 @@ class Callbacks:
     def call(self, item):
         _, result, target, arguments, line, _, _ = item
         library = self.library
-        if target[1:] in (TRUSTED_PLAIN, ASKS_ONLY, ATTRIBUTES_ASK, KNOWN_PLAIN):
+        if target[1:] in STATEMENTS - {TRUSTED}:
             self.claim(item)
             return
         targets = library.calls[id(item)]
@@ -2283,7 +2600,7 @@ class Callbacks:
 
 def read_effects(path):
     """What each entry point can do, by its name, and what else is known of some."""
-    effects, hands, asks, plain = {}, {}, {}, set()
+    effects, hands, asks, plain, harmless, frees = {}, {}, {}, set(), set(), set()
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         words = line.split("#", 1)[0].split()
         if not words:
@@ -2297,6 +2614,10 @@ def read_effects(path):
                 asks[name] = tuple(None if g == "*" else (int(g.rstrip("@")), "@" in g) for g in given.split(","))
         elif kind == "plain":
             plain |= set(names)
+        elif kind == "harmless":
+            harmless |= set(names)
+        elif kind == "frees":
+            frees |= set(names)
         elif kind == "hands":
             turns = []
             for turn in names[1:]:
@@ -2305,7 +2626,7 @@ def read_effects(path):
             hands[names[0]] = turns
         else:
             raise SystemExit(f"{path}: unknown effect '{kind}'")
-    return effects, hands, asks, plain
+    return effects, hands, asks, plain, harmless, frees
 
 
 def trusts(library):
@@ -2329,40 +2650,53 @@ def check(sources, flags, effects, clang="clang", stats=False):
     return examine(modules, effects, stats)
 
 
-def examine(modules, effects, stats=False):
-    """The same for sources that are already read."""
+def examine(modules, effects, stats=False, rules=("loans", "callbacks")):
+    """The same for sources that are already read, by one of the two rules or both."""
     library = Library(modules, effects)
     loans = Loans(library)
-    loans.run()
     callbacks = Callbacks(library, loans.places)
-    callbacks.run()
-
-    reports = set(library.problems) | loans.reports | callbacks.reports
+    reports = set(library.problems)
     for file, line, name in library.unknown:
         reports.add((file, line, f"{name}() calls through a pointer that nothing was found for"))
-    for trust in trusts(library) - loans.used - callbacks.used:
-        reports.add((trust[0], trust[1], f"nothing here needs to be trusted: \"{trust[2]}\""))
+    if "loans" in rules:
+        loans.run()
+        reports |= loans.reports
+    if "callbacks" in rules:
+        callbacks.run()
+        reports |= callbacks.reports
+    if len(rules) == 2:
+        for file, line, reason in trusts(library) - loans.used - callbacks.used:
+            reports.add((file, line, f"nothing here needs to be trusted: \"{reason}\""))
     if stats:
         blocks = sum(len(f.order) for f in library.functions.values())
         calls = [t for v in library.calls.values() for t in v if t[0] == "R"]
+        lent = {key for key, _ in callbacks.entered}
         print(f"{len(library.functions)} functions, {blocks} blocks, {len(calls)} calls into R")
-        print(f"{len(callbacks.asking)} functions can run R code, and {sum(k in callbacks.asking for k, _ in callbacks.entered)} of them are called with something lent")
+        print(f"{len(callbacks.asking)} functions can run R code, and {len(lent & callbacks.asking)} of them are called with something lent")
         print(f"{len(loans.owned)} fields own memory, {len(library.into)} point into it, {len(trusts(library))} calls are trusted")
         print(f"{sum(t[1] == 'altrep' for t in calls)} calls can run the methods of an ALTREP object")
     return sorted(reports)
 
 
+def library_sources(root):
+    """All but Zstandard, which is not ours to annotate, and calls nothing of R's."""
+    listed = (root / "cmake" / "sources.txt").read_text(encoding="utf-8").split()
+    return [root / s for s in listed if not s.endswith("rws-zstd.c")]
+
+
+def library_flags(root, more=""):
+    return ["-std=gnu99", f"-I{root / 'inst' / 'include'}", *more.split()]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
+    parser.add_argument("--flags", default="", help="more flags for clang, as to read the sources for another system")
     parser.add_argument("--stats", action="store_true")
     options = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    listed = (root / "cmake" / "sources.txt").read_text().split()
-    # Zstandard is not ours to annotate, and calls nothing of R's
-    sources = [root / s for s in listed if not s.endswith("rws-zstd.c")]
-    flags = ["-std=gnu99", f"-I{root / 'inst' / 'include'}"]
-    reports = check(sources, flags, read_effects(root / "tools" / "borrows-r.txt"), options.clang, options.stats)
+    effects = read_effects(root / "tools" / "borrows-r.txt")
+    reports = check(library_sources(root), library_flags(root, options.flags), effects, options.clang, options.stats)
     for file, line, message in reports:
         print(f"{file}:{line}: {message}")
     print(f"{len(reports)} reported" if reports else "nothing to report")

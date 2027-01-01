@@ -29,12 +29,28 @@ From the repository root, with clang on the path:
 ```sh
 python tools/borrows.py
 python tools/test-borrows.py
+python tools/test-borrows-mutations.py
 ```
 
-It takes a few seconds and needs nothing but Python and clang. It prints
-what it finds and exits with 1, or says that there is nothing to report.
-`--stats` adds how much was looked at. It has only been run with clang
-20 on Windows so far.
+The first takes a few seconds and needs nothing but Python and clang. It
+prints what it finds and exits with 1, or says that there is nothing to
+report. `--stats` adds how much was looked at. `CLANG` names another clang.
+
+The second has small cases of what is to be reported, and of what is not.
+The third takes the best part of a minute. It makes one mistake at a time
+in a copy of the sources, and fails if the checker does not see it: see
+below.
+
+The sources differ from one system to the next, and the checker sees what
+clang compiles. It has been run for Windows, and for Linux from Windows
+with the headers of Ubuntu 24.04:
+
+```sh
+python tools/borrows.py --flags="--target=x86_64-linux-gnu --sysroot=<headers>"
+```
+
+The `borrows` job in `R-CMD-check.yaml` runs all three on Linux, with an
+old clang and a new one. Nothing has run it on macOS.
 
 It reads the LLVM IR that clang makes of each source without optimizing
 it. `RWS_CHECK_BORROWS` is defined for that, and for nothing else: the
@@ -62,7 +78,7 @@ need any.
 | `RWS_ASKS_ONLY(x, y, why)` | asking `x` asks nothing but `y`, as a wrapper does |
 | `RWS_ATTRIBUTES_ASK(x, y, why)` | the same for what R asks of the attributes of `x` |
 | `RWS_TRUSTED_PLAIN(x, why)` | asking `x` runs no code, for a reason the checker cannot see |
-| `RWS_TRUSTED(why)` | the next statement is safe, for a reason the checker cannot see |
+| `RWS_TRUSTED(why)` | the next statement is safe, for a reason the checker cannot see: what it calls frees nothing that is in use |
 
 A field that is freed without `RWS_OWNED` is reported, and so is one
 that has it and is never freed, a field that keeps a pointer into what
@@ -70,7 +86,20 @@ another owns without saying so, and an `RWS_TRUSTED()` that nothing
 needs. The notes cannot fall behind the code without a report.
 
 `tools/borrows-r.txt` says what each of R's entry points can do, and which
-of its arguments it asks. One that is called and is not listed is reported.
+of its arguments it asks. It also lists the functions of the C library, of
+the system and of Zstandard that are given a pointer, as those that free it
+and those that do it no harm. One that is called and is not listed is
+reported.
+
+## Code that it cannot read
+
+The checker knows a part of what clang can write. Anything else that could
+carry a pointer is reported, and not passed over: an instruction, an
+operand or a type that it does not know, inline assembly that is given a
+pointer, a number that is made a pointer, and a note on something that is
+not there. A new version of clang, or a system that was not tried before,
+can bring some. Teach `Module` in `tools/borrows.py` to follow it, or write
+the C in another way.
 
 ## ALTREP objects
 
@@ -85,11 +114,23 @@ call it. The report is then where the object comes from.
 
 Where something is trusted because another function sees to it, put
 `RWS_KNOWN_PLAIN()` in that one, as `classify()` has it for `write_held()`.
+
+## Whether it would see a mistake
+
 A reason that covers more than it has to can hide the very mistake that it
-is about. To see that none does, take out each test of `ALTREP()` in turn in
-a copy of the sources: of the 63, the checker reports 46. Of the others, four
-are in the reader, four are of what is known already, two are made again in
-the same condition, six only choose what to write, and one is trusted.
+is about, and a rule that is never broken says nothing of whether it works.
+`tools/test-borrows-mutations.py` breaks them on purpose. In turn, it takes
+out each test of `ALTREP()` and each call of `rws_writer_before_callback()`,
+and takes each buffer again right after something got a pointer into it.
+The checker has to report every one.
+
+Of the 108 such mistakes in the sources of December 2026 it reports 93. The
+other 15 are none, and are listed in the script with the reason: four are in
+the reader, seven only choose what to write, two are tested again in the same
+condition, one is of a field that is `RWS_PLAIN`, and one is trusted. One that
+is not listed fails the test, and so does an entry that no longer holds. For
+a new guard that it does not see, look for a gap in the checker, or for a note
+that hides it, before adding it to the list.
 
 ## Reading a report
 
@@ -119,7 +160,8 @@ A clean run is no proof. It leaves out:
   other code gets something that was read.
 - **Interrupts.** R's allocations count as running no code, which holds
   while a writer holds interrupts: see `rws_hold_interrupts()`.
-- **Pointers to local variables** that a struct keeps for longer.
+- **Pointers to local variables** that a struct keeps for longer, and a
+  pointer that is out of date in a struct that only another struct leads to.
 - **Two parameters that are the same.** They are taken to differ. Structs
   of one type that are reached through other pointers are taken to be the
   same one.

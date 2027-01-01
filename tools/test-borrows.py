@@ -2,7 +2,8 @@
 
 Each case is some C. A line that is to be reported ends in a comment that
 starts with '!' and has a part of the message, and nothing else may be
-reported. 'anywhere' has what is reported of no line.
+reported. ANYWHERE has what is reported of no line. CLANG can name another
+clang, and BORROWS_FLAGS has more flags for it.
 """
 
 import os
@@ -577,9 +578,132 @@ int h(hook* k) {
 typedef struct idle { char* bytes RWS_OWNED; } idle;
 char i(idle* x) { return x->bytes[0]; }
 """,
+    "what it cannot read": """
+char* f(size_t at) {
+  char* p = (char*) at; //! f() has what this does not read: inttoptr
+  __asm__ volatile("" : : "r" (p)); //! f() has what this does not read: call void asm
+  __asm__ volatile("" : : "r" (at));
+  return __atomic_exchange_n(&p, NULL, __ATOMIC_SEQ_CST); //! f() has what this does not read: atomicrmw xchg
+}
+""",
+    "a function of no one's": """
+void novelty(char* p, int n);
+void count(int n);
+void f(rws_writer* w) {
+  char* p = scratch(w, 8);
+  count(p[0]);
+  novelty(p, 8); //! calls novelty(), which is neither of the library nor listed
+  memset(p, 0, 8);
+}
+""",
+    "a small struct that is handed over whole": """
+typedef struct pair { char* first; char* second; } pair;
+typedef struct only { char* it; } only;
+static pair both(rws_writer* w) { return (pair) { scratch(w, 8), w->aside }; }
+static only one(rws_writer* w) { return (only) { scratch(w, 8) }; }
+static char take(pair p, only q) { return p.first[0] + q.it[0]; }
+void f(rws_writer* w) {
+  pair p = both(w);
+  p.first[0] = p.second[0] = 1;
+  only q = one(w); // the first has moved
+  q.it[0] = 1;
+  p.first[0] = 1; //! writes through a pointer into rws_writer.scratch
+}
+char g(rws_writer* w) {
+  pair p = both(w);
+  only q = { w->aside };
+  return take(p, q);
+}
+""",
+    "a pointer that is out of date, in a struct that is passed on": """
+typedef struct view { const char* bytes; size_t n; } view;
+static char first(const view* v) { return v->bytes[0]; }
+static char through(const view* v) { return v->n ? first(v) : 0; }
+static size_t length(const view* v) { return v->n; }
+static char fresh(view* v, rws_writer* w) { v->bytes = scratch(w, 8); return v->bytes[0]; }
+static char moves(const view* v, rws_writer* w) { scratch(w, 9); return v->bytes[0]; }
+char f(rws_writer* w) {
+  view v = { scratch(w, 8), 8 };
+  through(&v);
+  moves(&v, w); //! passes to moves(), which uses it, a pointer into rws_writer.scratch
+  length(&v);
+  first(&v); //! passes to first(), which uses it, a pointer into rws_writer.scratch
+  through(&v); //! passes to through(), which uses it, a pointer into rws_writer.scratch
+  fresh(&v, w);
+  return first(&v);
+}
+""",
+    "a pointer that is out of date once the function that gave it is done": """
+typedef struct view { const char* bytes; size_t n; } view;
+static void late(view* v, rws_writer* w) { v->bytes = scratch(w, 8); scratch(w, 9); }
+static void kept(view* v, rws_writer* w, const char* p) { v->bytes = p; scratch(w, 9); }
+static void again(view* v, rws_writer* w) { late(v, w); v->bytes = scratch(w, 8); }
+static const char* same(rws_writer* w, const char* p) { scratch(w, 9); return p; }
+char f(rws_writer* w) {
+  view v;
+  again(&v, w);
+  char c = v.bytes[0];
+  late(&v, w);
+  c += v.bytes[0]; //! reads through a pointer into rws_writer.scratch
+  kept(&v, w, w->aside);
+  c += v.bytes[0];
+  kept(&v, w, scratch(w, 8));
+  c += v.bytes[0]; //! reads through a pointer into rws_writer.scratch
+  return c + *same(w, w->aside) + *same(w, scratch(w, 8)); //! reads through a pointer into rws_writer.scratch
+}
+""",
+    "a call that is trusted to free nothing in use": """
+static void maybe(rws_writer* w, int grow) { if (grow) scratch(w, 9); }
+void f(rws_writer* w) {
+  char* p = scratch(w, 8);
+  RWS_TRUSTED("it only grows if told to");
+  maybe(w, 0);
+  p[0] = 1;
+  maybe(w, 1);
+  p[0] = 1; //! writes through a pointer into rws_writer.scratch
+}
+void g(rws_writer* w) {
+  RWS_TRUSTED("nothing is in use"); //! nothing here needs to be trusted
+  maybe(w, 0);
+}
+char h(rws_writer* w) {
+  RWS_TRUSTED("the same, of a statement with braces in it");
+  struct { char* p; int n; } v = {
+    scratch(w, 8),
+    (maybe(w, 0), 1)
+  };
+  return v.p[0];
+}
+""",
+    "what was settled is tested again": """
+static bool runs(SEXP x) { return TYPEOF(x) == 4; }
+void f(rws_writer* w, SEXP x) {
+  lend(w, x);
+  bool code = runs(x);
+  if (code)
+    settle(w);
+  if (!code) {
+    Rf_eval(x, x); //! runs R code through Rf_eval
+  } else {
+    Rf_eval(x, x);
+  }
+  code = runs(x);
+  if (code)
+    Rf_eval(x, x); //! runs R code through Rf_eval
+}
+""",
+    "notes on what is not there": """
+typedef struct stray { char* bytes RWS_OWNED; int* at RWS_POINTS_INTO(missing); } stray;
+RWS_OWNED static void f(stray* s) { free(s->bytes); s->at[0] = 1; }
+void g(stray* s) { f(s); }
+""",
 }
 
-ANYWHERE = {"what the checker has not been told": "idle.bytes is marked RWS_OWNED, but nothing frees it"}
+# what is reported of no line of the case
+ANYWHERE = {
+    "what the checker has not been told": ["idle.bytes is marked RWS_OWNED, but nothing frees it"],
+    "notes on what is not there": ["the note 'owned' on f is none for a function", "stray.at is said to point into stray.missing, which there is none of"],
+}
 
 
 def run(case):
@@ -589,21 +713,21 @@ def run(case):
         prelude = Path(directory) / "prelude.h"
         prelude.write_text(PRELUDE, encoding="utf-8")
         source = Path(directory) / "case.c"
-        source.write_text(f'#include "prelude.h"\n#line 1\n{code}', encoding="utf-8")
+        source.write_text(code, encoding="utf-8")
         effects = read_effects(root / "tools" / "borrows-r.txt")
-        reports = check([source], ["-std=gnu99", f"-I{root / 'src'}"], effects, os.environ.get("CLANG", "clang"))
+        flags = ["-std=gnu99", f"-I{root / 'src'}", "-include", str(prelude), *os.environ.get("BORROWS_FLAGS", "").split()]
+        reports = check([source], flags, effects, os.environ.get("CLANG", "clang"))
     expected = {i: line.split("//!", 1)[1].strip() for i, line in enumerate(code.split("\n"), 1) if "//!" in line}
-    problems, met = [], set()
+    problems, met, anywhere = [], set(), list(ANYWHERE.get(name, ()))
     for file, line, message in reports:
         if file == "case.c" and line in expected and expected[line] in message:
             met.add(line)
-        elif not (name in ANYWHERE and ANYWHERE[name] in message):
-            problems.append(f"{file}:{line}: not expected: {message}")
+        elif any(text in message for text in anywhere):
+            anywhere = [text for text in anywhere if text not in message]
         else:
-            met.add(None)
+            problems.append(f"{file}:{line}: not expected: {message}")
     problems += [f"case.c:{line}: missing: {text}" for line, text in expected.items() if line not in met]
-    if name in ANYWHERE and None not in met:
-        problems.append(f"missing: {ANYWHERE[name]}")
+    problems += [f"missing: {text}" for text in anywhere]
     return name, problems
 
 

@@ -1090,8 +1090,10 @@ void rws_writer_commit_file(rws_writer* w, int* committed)
   int error = fsync(directory) == 0 ? 0 : errno;
   if (close(directory) != 0 && error == 0)
     error = errno;
-  if (error != 0)
+  if (error != 0) {
+    RWS_TRUSTED("the file is written, and nothing looks at what was lent after this");
     Rf_warning("rws: saved '%s', but cannot sync its directory: %s", w->requested_path, strerror(error));
+  }
 #endif
 }
 

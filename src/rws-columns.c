@@ -844,6 +844,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   /* validate() leaves only these combinations: no exponent on four-byte
      blocks or mixed-radix differences, and four-byte blocks only for the
      other mixed-radix methods. */
+  RWS_TRUSTED("the second key gets a copy of its own, or has one: the first stays");
   decoding d = {
     r->work,
     (const uint8_t*) r->codes + count * 4,

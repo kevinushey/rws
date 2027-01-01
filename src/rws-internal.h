@@ -901,7 +901,7 @@ typedef struct rws_text_history {
   uint8_t* bytes RWS_OWNED; /* RWS_TEXT_HISTORY_SIZE of them */
   size_t end;     /* the text ends here, */
   size_t size;    /* and is this long, at most RWS_PREFIX_SIZE */
-  rws_zstd_matcher* matcher;
+  rws_zstd_matcher* matcher RWS_OWNED;
 
   /* The last block that was encoded both with a prefix and without: see
      rws_text_compared(). */
@@ -1007,7 +1007,7 @@ typedef struct rws_block_workspace {
   size_t frame_bound;
   uint32_t* codes RWS_OWNED; /* for rws_pack() */
   int64_t* wholes RWS_OWNED; /* for rws_pack_plan() */
-  rws_zstd_encoder* encoder;
+  rws_zstd_encoder* encoder RWS_OWNED;
   uint8_t* split RWS_OWNED; /* whole block and possible subdivisions, allocated on demand */
   rws_decimals decimals;
 } rws_block_workspace;
@@ -1338,7 +1338,7 @@ typedef struct rws_writer {
   size_t size;
   size_t capacity;
 
-  FILE* file;       /* NULL when writing to memory */
+  FILE* file RWS_OWNED; /* NULL when writing to memory */
   char* requested_path RWS_OWNED; /* original name for diagnostics */
   char* path RWS_OWNED;
   char* temp_path RWS_OWNED;
@@ -1351,7 +1351,7 @@ typedef struct rws_writer {
   char* file_buffer RWS_OWNED;
 
   /* What has gone to 'file' after the header; see RWS_DIGEST_SIZE. */
-  rws_hash* hash;
+  rws_hash* hash RWS_OWNED;
 
   /* Set by rws_writer_start_blocks(): the buffer is then cut into blocks
      rather than written out, or grown, as it is. */
@@ -2251,7 +2251,7 @@ typedef struct rws_reader {
   const uint8_t* cur RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded);
   const uint8_t* end RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded);
 
-  FILE* file;       /* NULL when reading from memory */
+  FILE* file RWS_OWNED; /* NULL when reading from memory */
   uint8_t* buffer RWS_OWNED; /* input read from the file */
 
   /* Reading a file: the bytes before its digest, how many of them have been
@@ -2259,7 +2259,7 @@ typedef struct rws_reader {
      the rest. See RWS_DIGEST_SIZE. */
   uint64_t stream_size;
   uint64_t offset;
-  rws_hash* hash;
+  rws_hash* hash RWS_OWNED;
   uint8_t header[RWS_HEADER_MAX];
   size_t header_size;
 
@@ -2267,7 +2267,7 @@ typedef struct rws_reader {
      into, the hash of the whole file, and whether it has compared that
      with the digest. */
   uint8_t* rest RWS_OWNED;
-  rws_hash* rest_hash;
+  rws_hash* rest_hash RWS_OWNED;
   bool checked_ahead;
 
   /* Reading memory: where it starts. */
@@ -2311,7 +2311,7 @@ typedef struct rws_reader {
   uint8_t* records RWS_OWNED;
   uint8_t* work RWS_OWNED; /* a decompressed block with its filter still to undo */
   rws_prefix prefix;
-  rws_zstd_decoder* decoder;
+  rws_zstd_decoder* decoder RWS_OWNED;
   uint32_t* codes RWS_OWNED; /* for rws_unpack() */
 
   SEXP tables;      /* protected list of RWS_READER_TABLES: the two tables, the roots,
