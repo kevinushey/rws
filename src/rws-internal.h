@@ -221,6 +221,7 @@ bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
  * Here rather than in rws-table.c for write_strings(), where this is
  * most of what is done for a string that was written before.
  */
+RWS_TAKES(inserted, 1) RWS_RETURNS(1)
 static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inserted)
 {
   /* Growing before the lookup keeps the table at most 5/8 full, or 3/4 for
@@ -237,13 +238,15 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
   if (RWS_UNLIKELY(table->keys[index] != key))
     index = rws_table_find(table, key);
 
+  RWS_BOUND(index < table->capacity);
+  uint32_t* slot = &table->ids[index];
   *inserted = table->keys[index] == NULL;
   if (*inserted) {
     table->keys[index] = key;
     table->count++;
   }
 
-  return &table->ids[index];
+  return slot;
 }
 
 /* ---- tables of values ---- */
@@ -2225,6 +2228,7 @@ void rws_write_workspace(rws_writer* w, SEXP env);
  * it, or an empty string if that cannot be found out or does not fit in
  * 'size' bytes.
  */
+RWS_TAKES(name, size) RWS_REQUIRES(size > 0)
 void rws_native_encoding(char* name, size_t size);
 
 /* ---- reader ---- */
@@ -2252,18 +2256,18 @@ typedef struct rws_reach_frame {
 
 /* What objects reach other than through a reference object, by id. */
 typedef struct rws_reach {
-  R_xlen_t* pending RWS_OWNED; /* for the objects being read, innermost last */
-  size_t n_pending;
+  R_xlen_t* pending RWS_OWNED RWS_HAS(pending_capacity); /* for the objects being read, innermost last */
+  size_t n_pending RWS_AT_MOST(pending_capacity);
   size_t pending_capacity;
-  R_xlen_t* entries RWS_OWNED; /* for completed objects */
-  size_t n_entries;
+  R_xlen_t* entries RWS_OWNED RWS_HAS(entries_capacity); /* for completed objects */
+  size_t n_entries RWS_AT_MOST(entries_capacity);
   size_t entries_capacity;
-  rws_reach_node* nodes RWS_OWNED; /* in the order the objects were completed in */
-  size_t n_nodes;
+  rws_reach_node* nodes RWS_OWNED RWS_HAS(node_capacity); /* in the order the objects were completed in */
+  size_t n_nodes RWS_AT_MOST(node_capacity);
   size_t node_capacity;
-  size_t* places RWS_OWNED; /* by id, where its node is; set only if it has one */
+  size_t* places RWS_OWNED RWS_HAS(places_capacity); /* by id, where its node is; set only if it has one */
   size_t places_capacity;
-  rws_reach_frame* stack RWS_OWNED; /* for update_reach() */
+  rws_reach_frame* stack RWS_OWNED RWS_HAS(stack_capacity); /* for update_reach() */
   size_t stack_capacity;
 } rws_reach;
 
@@ -2342,8 +2346,8 @@ typedef struct rws_reader {
   bool custom;       /* RWS_CUSTOM is allowed */
   bool no_unwrap;    /* keep the saved values without looking up methods */
   SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
-  rws_unrestored* unrestored RWS_OWNED;
-  size_t n_unrestored;
+  rws_unrestored* unrestored RWS_OWNED RWS_HAS(unrestored_capacity);
+  size_t n_unrestored RWS_AT_MOST(unrestored_capacity);
   size_t unrestored_capacity;
   R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM, or a pairlist's tail (-1 if neither) */
   const uint8_t* raw_cur RWS_POINTS_INTO(buffer) RWS_UNTIL(raw_end);
@@ -2362,11 +2366,11 @@ typedef struct rws_reader {
   rws_id_table strings;
   const SEXP* first_strings; /* STRING_PTR_RO() of the first page */
   const SEXP** string_pages RWS_OWNED; /* cached pointers for all pages once there are several */
-  uint8_t* object_bits RWS_OWNED; /* two per object id: unfinished, and has a node; see open_object() */
+  uint8_t* object_bits RWS_OWNED RWS_HAS(object_bits_size); /* two per object id: unfinished, and has a node; see open_object() */
   size_t object_bits_size; /* in bytes */
-  R_xlen_t* open_ids RWS_OWNED; /* the ids set there, in the order they were opened */
-  size_t* open_reach RWS_OWNED; /* reach.n_pending when each was opened */
-  size_t n_open;
+  R_xlen_t* open_ids RWS_OWNED RWS_HAS(open_capacity); /* the ids set there, in the order they were opened */
+  size_t* open_reach RWS_OWNED RWS_HAS(open_capacity); /* reach.n_pending when each was opened */
+  size_t n_open RWS_AT_MOST(open_capacity);
   size_t open_capacity;
   R_xlen_t open_from;    /* older ids are reachable through a reference object */
   rws_reach reach;

@@ -163,14 +163,15 @@ static inline bool is_open(const rws_reader* r, R_xlen_t id)
 static void set_object_bit(rws_reader* r, R_xlen_t id, unsigned bit)
 {
   size_t byte = (size_t) id / 4;
-  if (byte >= r->object_bits_size) {
+  size_t old = r->object_bits_size;
+  if (byte >= old) {
     size_t size = byte < 32 ? 64 : 2 * (byte + 1);
     uint8_t* bits = realloc(r->object_bits, size);
     if (bits == NULL)
       rws_no_memory("rws: cannot allocate memory");
-    memset(bits + r->object_bits_size, 0, size - r->object_bits_size);
-    r->object_bits = bits;
+    memset(bits + old, 0, size - old);
     r->object_bits_size = size;
+    r->object_bits = bits;
   }
 
   r->object_bits[byte] |= (uint8_t) (bit << (2 * (id % 4)));
@@ -201,12 +202,14 @@ static size_t open_object(rws_reader* r, R_xlen_t id)
     R_xlen_t* ids = realloc(r->open_ids, capacity * sizeof(*ids));
     if (ids == NULL)
       rws_no_memory("rws: cannot allocate memory");
-    r->open_ids = ids;
     size_t* reach = realloc(r->open_reach, capacity * sizeof(*reach));
-    if (reach == NULL)
+    if (reach == NULL) {
+      r->open_ids = ids; /* for cleanup on the way out */
       rws_no_memory("rws: cannot allocate memory");
-    r->open_reach = reach;
+    }
     r->open_capacity = capacity;
+    r->open_ids = ids;
+    r->open_reach = reach;
   }
 
   set_object_bit(r, id, RWS_OPEN_BIT);
@@ -426,7 +429,7 @@ static rws_unrestored* find_unrestored(const rws_reader* r, R_xlen_t id)
       high = middle;
   }
 
-  if (low == r->n_unrestored || r->unrestored[low].id != id)
+  if (low >= r->n_unrestored || r->unrestored[low].id != id)
     return NULL;
 
   /* Usually a single link. A second one can arise when the first
@@ -1336,12 +1339,11 @@ static SEXP read_date_numbers(rws_reader* r)
 
 /* Keep the 20,000 bytes of 'rows' off the stack while finish_strings()
    reads the attributes, which can themselves be dates. */
-static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, SEXP years, SEXP days, R_xlen_t n)
+RWS_TAKES(year, n) RWS_TAKES(day, n)
+static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, const int* year, const int* day, R_xlen_t n)
 {
   /* Each date is made once, and found here after. The table has a row of
      days for each year of the vector, 29 MiB if it has all of them. */
-  const int* year = INTEGER(years);
-  const int* day = INTEGER(days);
   uint16_t rows[RWS_DATE_YEARS] = { 0 };
   for (R_xlen_t i = 0; i < n; i++) {
     if (year[i] == NA_INTEGER)
@@ -1412,7 +1414,9 @@ static RWS_NOINLINE SEXP read_dates(rws_reader* r, uint8_t tag)
   SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
   R_xlen_t id = begin(r, x, tag);
 
-  fill_dates(r, x, years, days, n);
+  const int* year = INTEGER(years);
+  const int* day = INTEGER(days);
+  fill_dates(r, x, year, day, n);
   UNPROTECT(3);
   finish_strings(r, x, tag, id);
   return x;
@@ -1426,7 +1430,7 @@ typedef struct digits_entry {
 } digits_entry;
 
 typedef struct digits_table {
-  digits_entry* slots;
+  digits_entry* slots RWS_HAS(capacity);
   size_t capacity;    /* a power of two */
   size_t count;
   size_t steps;       /* from slot to slot, in all lookups so far */
@@ -1477,10 +1481,11 @@ static inline digits_entry* probe_digits(digits_table* table, uint64_t bits)
 static RWS_NOINLINE void move_digits(digits_table* table, unsigned bits, bool seeded)
 {
   digits_table old = *table;
-  size_t bytes = sizeof(digits_entry) << bits;
+  size_t capacity = (size_t) 1 << bits;
+  size_t bytes = capacity * sizeof(digits_entry);
   SEXP room = Rf_allocVector(RAWSXP, (R_xlen_t) bytes);
+  table->capacity = capacity;
   table->slots = (digits_entry*) RAW(room);
-  table->capacity = (size_t) 1 << bits;
   table->shift = 64 - bits;
   table->seeded = seeded;
   memset(table->slots, 0, bytes);
@@ -1763,6 +1768,7 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
 
 /* The runs of one group among the groups of 'rows' rows, each of which is
    checked to be a group of a list of 'n' elements. */
+RWS_TAKES(group, rows)
 static size_t group_runs(rws_reader* r, const int* group, size_t rows, R_xlen_t n)
 {
   size_t runs = 0;
@@ -1793,6 +1799,7 @@ static size_t group_runs(rws_reader* r, const int* group, size_t rows, R_xlen_t 
  * short, a loop over each run would end unpredictably, and the rows go one
  * by one.
  */
+RWS_TAKES(group, end)
 static void count_rows(const int* group, size_t start, size_t end, bool by_run, int* count)
 {
   if (!by_run) {
@@ -1811,6 +1818,7 @@ static void count_rows(const int* group, size_t start, size_t end, bool by_run, 
 }
 
 /* 'next' has where the next row number of each group goes. */
+RWS_TAKES(group, end)
 static void place_rows(const int* group, size_t start, size_t end, bool by_run, int** next)
 {
   if (!by_run) {
