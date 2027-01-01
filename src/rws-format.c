@@ -167,15 +167,16 @@ rws_header rws_decode_header(rws_reader* r)
 enum { UNFILTERED, ZSTD_ONLY, PACKED, SIZED };
 
 typedef struct counters {
-  unsigned bytes;
-  unsigned blocks;
+  unsigned bytes RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1);
+  unsigned blocks RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1);
 } counters;
 
 typedef struct filter_info {
   unsigned width;
   unsigned layout;
   uint8_t method; /* nonzero for extensions outside the four-bit filter space */
-  rws_feature version; /* zero, the bit of a flag, if every reader has the filter */
+  /* Zero, the bit of a flag, if every reader has the filter. */
+  rws_feature version RWS_AT_MOST(64 * RWS_FEATURE_WORDS - 1);
   counters stats;
 } filter_info;
 
@@ -282,6 +283,7 @@ rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan
     rws_add_feature(&needed, RWS_VERSION_FLOAT32_LATTICE);
 
   if (version == RWS_VERSION_DERIVED) {
+    RWS_BOUND(best->size >= 4);
     uint8_t method = best->data[0] & RWS_DERIVED_METHOD;
     bool sum = method >= RWS_SUMS_FIRST && method < RWS_RECYCLED_FIRST;
     bool recycled = method == RWS_RECYCLED_FIRST;
@@ -360,7 +362,7 @@ static uint64_t raw_varint(rws_reader* r)
   return value | (uint64_t) last << 63;
 }
 
-static void read_packing(rws_reader* r, rws_block* b)
+static void read_packing(rws_reader* r, rws_block* b, size_t count)
 {
   rws_packing* packing = &b->packing;
 
@@ -374,7 +376,7 @@ static void read_packing(rws_reader* r, rws_block* b)
      value of an element */
   if (packing->n_special > (uint64_t) 1 << packing->bits)
     rws_corrupt("invalid packing");
-  if (packing->n_special > b->size / rws_filter_width(b->filter))
+  if (packing->n_special > count)
     rws_corrupt("invalid packing");
 
   packing->exponent = 0;
@@ -416,8 +418,6 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     rws_corrupt("invalid block size");
 
   uint8_t method = rws_raw_u8(r);
-  b->size = (size_t) size;
-  b->filtered_size = b->size;
   b->codec = method & RWS_CODEC_MASK;
   b->filter = method >> 4;
   /* Only the extra entries have a dedicated method byte. */
@@ -460,22 +460,24 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
               rws_has_feature(r->block_versions, RWS_VERSION_DECIMAL_PREDICTION);
   if (!allowed)
     rws_corrupt("unknown block filter");
-  if (b->size % info->width != 0)
+  if (size % info->width != 0)
     rws_corrupt("invalid block");
 
+  size_t filtered = (size_t) size;
   if (info->layout == PACKED) {
-    read_packing(r, b);
-    b->filtered_size = rws_packed_size(b->size / info->width, b->packing.bits);
-  }
-
-  if (info->layout == SIZED) {
+    size_t count = (size_t) size / info->width;
+    read_packing(r, b, count);
+    filtered = rws_packed_size(count, b->packing.bits);
+  } else if (info->layout == SIZED) {
     uint64_t bytes = raw_varint(r);
-    if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= b->size)
+    if (b->codec != RWS_CODEC_STORED || bytes == 0 || bytes >= size)
       rws_corrupt("invalid stored filter block");
-    b->filtered_size = (size_t) bytes;
+    filtered = (size_t) bytes;
   }
 
-  b->stored_size = b->filtered_size;
+  b->size = (size_t) size;
+  b->filtered_size = filtered;
+  b->stored_size = filtered;
   switch (b->codec) {
   case RWS_CODEC_STORED:
     if (info->layout == ZSTD_ONLY)

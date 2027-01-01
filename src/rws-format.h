@@ -985,13 +985,13 @@ typedef struct rws_packing {
   int64_t base;
   uint8_t bits;      /* per element, at most 32 */
   uint8_t exponent;  /* decimal exponent or grid scale */
-  uint8_t n_special;
+  uint8_t n_special RWS_AT_MOST(RWS_MAX_SPECIAL);
   uint64_t special[RWS_MAX_SPECIAL]; /* the bits of each special double */
 } rws_packing;
 
 /* One way of writing a block, and the size it comes to. */
 typedef struct rws_encoding {
-  const uint8_t* data;
+  const uint8_t* data RWS_HAS(size);
   size_t size;
   unsigned codec;
   unsigned filter;

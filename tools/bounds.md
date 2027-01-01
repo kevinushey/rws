@@ -97,6 +97,12 @@ All reports were identical. Clang left checks in 345 functions.
    columns of a matrix, several elements at once, a width that is a variable.
 4. What neither proves is reported.
 
+For example, the varint encoder writes one byte for every seven bits
+it shifts out of a 64-bit integer, followed by one last byte. The prover
+checks that every trip around the loop shifts out at least seven bits
+and that the value has enough bits left to go around again. This bounds
+the number of bytes written even when clang moves the loop test.
+
 Each function that other sources can call, or that has a note, is looked at
 by itself. Other functions are looked at where they are called, and need no
 notes unless clang leaves them as they are. The signature and notes of a
@@ -108,6 +114,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 
 | Note | Says |
 |---|---|
+| `RWS_CONSTANT(name)`, `RWS_VALUE(name)` | let clang evaluate a named constant and use it in a note |
 | `RWS_HAS(n)` | the field points to `n` elements, or is `NULL` |
 | `RWS_UNTIL(field)` | what the field points to ends where `field` points |
 | `RWS_AT_MOST(n)` | the field is never more than `n` |
@@ -117,6 +124,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_REQUIRES(claim)` | this is so when the function is called |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
+| `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
 | `RWS_EACH_BELOW(p, n)` | each element that is set or read through the variable `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
@@ -158,10 +166,17 @@ this build, and what comes after a line that is reported.
 - A function that is not given a struct does not change it, and one that is
   given a pointer to `const` does not write through it.
 - A struct that a function is given lies in no buffer that it writes to.
-- R's vectors are as long as `XLENGTH()` says each time.
+- R's vectors are as long as `XLENGTH()` says each time. For ordinary
+  vector types `Rf_allocVector()` returns the requested length, and
+  `PROTECT()` returns the same object.
+- `errno` is one C `int`. `fread()` returns at most the requested number
+  of elements. `readlinkat()` returns at most the requested number of
+  bytes or returns −1.
 - Zstandard keeps to what its notes say: its own code is not looked at.
 - What a field with a note is set to is looked at where that is done. Whoever
-  sets a pointer and its number sets the number first.
+  sets a pointer and its number sets the number first. The checker also
+  handles `{ pointer, count }` when the next store sets that pointer's
+  count in the same object.
 - Nothing but the variable that `RWS_EACH_BELOW()` names is used to set those
   elements, and each of them was set before it is read.
 
@@ -170,13 +185,23 @@ what a function of R's or of the C library is given is large enough.
 
 ## Where it stands
 
-In December 2026, of 16,550 tests in the library, Apple clang 21 proves
-14,175 by itself, and either prover 223 more. Of the 2,152 left, 556 are
-of memory that nothing says the size of. Most of the others need notes as
-well.
+In January 2027, with `--stats --seconds inf`, Apple clang 21 proves
+14,487 of the library's 16,847 checks by itself. Either prover proves
+305 more. Of the 2,055 left, 451 are on memory of unknown size.
+
+| Source | Checks | Unproved | Of unknown size |
+|---|---:|---:|---:|
+| `rws-io.c` | 952 | 26 | 6 |
+| `rws-format.c` | 301 | 7 | 0 |
+| `rws-decompress.c` | 390 | 0 | 0 |
+
+The open checks in `rws-io.c` are on paths, writer buffer growth and
+the spans the writer borrows until commit. In `rws-format.c` the checker
+still needs the minimum length of each encoding that carries metadata
+and a proof that a packed block fits its decoded size.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
-has all of its notes. Nothing is left of its 385 tests. That takes for
+has all of its notes. Nothing is left of its 390 tests. That takes for
 granted 14 claims with `RWS_TRUSTED_BOUND()`, and what the notes say of
 functions in other files. The second is checked there, and a few of those have
 no notes yet.
