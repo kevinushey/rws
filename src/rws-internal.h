@@ -1239,8 +1239,8 @@ typedef struct rws_fit {
   SEXP residuals RWS_PLAIN;
   R_xlen_t effects_at; /* where they are in the list */
   R_xlen_t residuals_at;
-  size_t rows;
-  size_t steps;
+  size_t rows RWS_AT_MOST(INT_MAX);
+  size_t steps RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows);
   bool fused;
   size_t scalars;      /* where its scalars start in the writer's 'fit_scalars' */
   size_t corrected[2]; /* how many elements of the effects, and then of the residuals, a replay gets wrong */
@@ -1272,7 +1272,7 @@ typedef struct rws_kept_qr {
 } rws_kept_qr;
 
 /* Makes room for what is asked of the two, and frees what was kept. */
-RWS_REQUIRES(columns <= rows)
+RWS_REQUIRES(columns <= rows && rows <= SIZE_MAX / 8)
 RWS_ENSURES(kept->rows == rows && kept->columns == columns)
 void rws_keep_qr(rws_kept_qr* kept, size_t rows, size_t columns, bool product, bool scales);
 RWS_ENSURES(kept->rows == 0 && kept->columns == 0 && kept->product == 0 && kept->scales == 0)
@@ -1354,7 +1354,7 @@ typedef struct rws_model {
   size_t codes; /* where they start in the writer's 'model_codes': see rws_factor_size() */
   unsigned count RWS_AT_MOST(RWS_QR_FACTORS); /* the columns that went out as they were coded */
   uint32_t columns[RWS_QR_FACTORS]; /* which of the frame each is */
-  uint32_t levels[RWS_QR_FACTORS];  /* how many different values it has */
+  uint32_t levels[RWS_QR_FACTORS] RWS_ELEMENTS_BELOW(RWS_QR_LEVELS + 1);  /* how many different values it has */
   bool polynomial[RWS_QR_FACTORS];  /* whether contr.poly() can have made its contrasts */
   struct rws_model* outer;
 } rws_model;
