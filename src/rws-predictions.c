@@ -234,6 +234,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
 
   R_xlen_t n = XLENGTH(values);
   const double* data = DATAPTR_RO(values);
+  RWS_TRUSTED_BOUND(RWS_ROOM(data) >= (size_t) n * sizeof(double), "a vector of doubles has its length of them");
   if (!n || n > MAX_TERMS || XLENGTH(labels) != n || noted(w, data, labels, n))
     return;
 
@@ -419,10 +420,13 @@ static unsigned degree(const char* suffix)
     return 2;
   if (!strcmp(suffix, ".C"))
     return 3;
+  RWS_TRUSTED_BOUND(RWS_ROOM(suffix) >= 1, "a string ends with a null byte");
   if (suffix[0] != '^')
     return 0;
+  RWS_TRUSTED_BOUND(RWS_ROOM(suffix) >= 2, "the null byte comes after one that is not");
   unsigned d = 0;
   for (const char* c = suffix + 1; *c; c++) {
+    RWS_TRUSTED_BOUND(RWS_ROOM(c) >= 2, "the null byte comes after one that is not");
     if (*c < '0' || *c > '9' || d >= MAX_LEVELS)
       return 0;
     d = 10 * d + (unsigned) (*c - '0');
@@ -473,6 +477,7 @@ static bool find_term(
 
   size_t total = (size_t) LENGTH(label);
   for (R_xlen_t i = 0; i < XLENGTH(names) && s->left; i++) {
+    RWS_BOUND(i < MAX_COLUMNS);
     SEXP name = STRING_ELT(names, i);
     size_t length = (size_t) LENGTH(name);
     if (!length || length > total || !same_text(s, CHAR(label), CHAR(name), length))
@@ -514,6 +519,10 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
   bool direct[RWS_STRING_KEYS] = { false };
   for (unsigned j = 0; j < p->count; j++) {
     const term* t = p->terms + j;
+    RWS_TRUSTED_BOUND(
+      t->kind != STRING || t->slot < RWS_STRING_KEYS,
+      "string_term() took the slot from the strings of the history"
+    );
     if (t->kind == STRING)
       direct[t->slot] = true;
   }
@@ -522,6 +531,10 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
   size_t budget = RWS_INTERRUPT_BYTES;
   for (unsigned j = 0; j < p->count; j++) {
     const term* t = p->terms + j;
+    RWS_TRUSTED_BOUND(
+      (t->kind != STRING && t->kind != SELECTED_STRING) || t->slot < RWS_STRING_KEYS,
+      "string_term() took the slot from the strings of the history"
+    );
     if ((t->kind != STRING && t->kind != SELECTED_STRING) || checked[t->slot])
       continue;
     checked[t->slot] = true;
@@ -594,6 +607,10 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     polynomials* poly = rws_writer_scratch(w, sizeof(polynomials));
     poly->levels = 0;
     const double* coefficients = DATAPTR_RO(values);
+    RWS_TRUSTED_BOUND(
+      RWS_ROOM(coefficients) >= (size_t) XLENGTH(values) * sizeof(double),
+      "a vector of doubles has its length of them"
+    );
     for (R_xlen_t j = 0; j < XLENGTH(values); j++) {
       SEXP label = STRING_ELT(labels, j);
       if (label == NA_STRING || !isfinite(coefficients[j]))
@@ -662,6 +679,7 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n)
       rws_put_varint(w, t->value);
     if (t->kind >= CONTRAST) {
       rws_category(w, RWS_STAT_numeric);
+      RWS_TRUSTED_BOUND(t->value <= MAX_LEVELS, "factor_term() gave the contrast of the plan no more levels");
       rws_put_bytes(w, t->contrast, t->value * sizeof(double));
       rws_category(w, RWS_STAT_metadata);
     }
