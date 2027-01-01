@@ -33,6 +33,47 @@ package build and CI.
 - Set `CLANG` or pass `--clang` to select the compiler. Pass additional
   C compiler flags as a single string with `--flags`.
 
+### Choosing the next checks to work on
+
+From `tools/bounds-proof`, the Rust driver can group open checks, look
+for checks hidden behind them and try possible notes without editing C.
+
+```sh
+cargo run --release --locked -- --groups --audit --stats --only rws-qr
+cargo run --release --locked -- --suggest 4 --only rws-contexts --seconds inf
+```
+
+`--groups` gives two views of the same checks. The first groups them
+by index arithmetic where recognizable, such as a variable stride, or
+by operation otherwise. The second follows the pointer back to a
+parameter, field or return value where possible. The unknown column
+counts open checks for which the checker has no buffer size.
+
+A check that fails stops that path. For example, an unproved `i < n`
+may let a later access to `p[i]` pass. With `--audit`, the checker
+removes the guards for open checks and checks those files again.
+It repeats this until no further checks open. The extra checks are
+reported as conditional and counted separately from the ordinary total.
+This also catches changes in what clang can optimize. It does not
+retract notes across calls or replace `--reach`.
+
+`--suggest N` tries up to N candidates for `RWS_TAKES`, `RWS_HAS`
+and `RWS_RETURNS`. It pairs pointers with nearby unsigned counts
+by name, for example `symbols` with `symbols_room` or an array of
+`slots` with `capacity`. It tries the most frequent candidates first.
+With `--only` it draws candidates from matching files but checks each one
+against the **whole library**, including callers in other files. It
+reuses results for unchanged instrumented files and skips return
+suggestions for functions without a checked definition.
+
+Each row compares one note in isolation with the same audited baseline.
+Net checks closed equals ordinary checks closed minus new checks and
+the increase in conditional checks. The change in unknown sizes is
+shown separately. A positive score can still leave new obligations at
+callers. Check that the count has the right meaning and units, then
+rerun the whole library after adding notes together. The exit status
+reflects the baseline.
+
 ### Regression tests and Python reference
 
 Both suites read the same C and LLVM cases in
@@ -124,6 +165,11 @@ For a block length, clang can instead subtract the minimum and compare
 the unsigned difference with the number of allowed lengths. The prover
 accounts for wraparound in both forms.
 
+For an offset rounded down with a bit mask, the prover bounds the
+amount removed by the bits the mask clears. It also bounds unsigned
+saturating addition and subtraction. For example, a capacity less a
+reservation, floored at zero, cannot exceed the capacity.
+
 A function such as `hex_key()` can return zero in many places. When
 clang combines these returns, the prover considers up to twelve paths
 into the same block. At a call, only a `range` attribute on the return
@@ -167,6 +213,11 @@ function requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
+
+A Boolean or a pointer can select when a requirement applies. For
+example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
+only a full block can have a trial. A caller passing `NULL` can supply
+a shorter block.
 
 A field carrying `RWS_WHERE()` is set after the fields it depends on.
 In a struct initializer, several tags can follow the same length. The
@@ -245,19 +296,34 @@ what a function of R's or of the C library is given is large enough.
 
 ## Where it stands
 
-In January 2027, with `--stats --seconds inf`, the checker and Apple
-clang 21 settle 14,903 of the library's 17,207 checks before the
-integer prover runs. Either prover proves 407 more. Of the 1,897
-left, 400 are on memory of unknown size. Homebrew clang 23.1.8 leaves
-the same totals across the library. All checks left in the four files
-below are on memory of known size.
+In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
+15,689 of the library's 17,879 checks. Either integer prover settles
+another 755, leaving 1,435 open. With Homebrew clang 23.1.8 the
+corresponding counts are 15,722, 703 and 1,454. Both leave 175 open
+checks on memory of unknown size.
+
+With `--audit` another 609 checks open on Apple clang and 548 on
+Homebrew clang, for totals of 2,044 and 2,002 respectively. The table
+gives ordinary counts. The audit leaves both `rws-io.c` and
+`rws-format.c` fully proved on both compilers.
 
 | Source | Checks | Unproved with Apple clang 21 | Unproved with clang 23.1.8 |
 |---|---:|---:|---:|
-| `rws-io.c` | 970 | 0 | 0 |
+| `rws-io.c` | 973 | 0 | 0 |
 | `rws-format.c` | 302 | 0 | 0 |
-| `rws-compress.c` | 1,691 | 46 | 45 |
-| `rws-decompress.c` | 390 | 0 | 1 |
+| `rws-compress.c` | 1,827 | 56 | 55 |
+| `rws-decompress.c` | 418 | 0 | 1 |
+| `rws-filter.c` | 1,078 | 81 | 92 |
+| `rws-qr.c` | 2,018 | 298 | 301 |
+| `rws-read.c` | 1,527 | 61 | 65 |
+| `rws-write.c` | 3,412 | 206 | 206 |
+
+The QR plan and workspace give the size of each slice in rows,
+columns or samples. The layout measures the scratch space first and
+checks each slice against the allocation on the second pass. On both
+compilers 13 open QR checks still lack a size. The reader now tracks
+the capacities of its object and reachability stacks. The writer
+tracks the lengths of digit columns, repeated vectors and fit lists.
 
 The writer counts bytes sent to a file separately from bytes in memory.
 When filling borrowed spans from the end, it checks their offsets and
@@ -279,7 +345,10 @@ its three buffers, including the extra room for frames. It checks the
 copies of compressed planes, the run-length encoder and the growth of
 the buffers that keep measured blocks. The remaining checks in
 `rws-compress.c` include sample offsets, gathering records by stream,
-sparse encodings and the sizes of split blocks. In `rws-write.c`,
+sparse encodings and the sizes of split blocks. The checks on the
+packing and sampling helpers expose four calls in `encode_streams()`
+and `rws_records_cost()` where the checker sees the array of pointers
+but cannot associate each stream with its length. In `rws-write.c`,
 `trial_flush()` still has to show that the length passed to
 `rws_string_planes()` fits in a block.
 
@@ -295,7 +364,7 @@ The checker verifies these lengths when choosing a candidate. A trial
 can return zero to decline, and a constant packed block can still be
 chosen with zero bytes.
 
-Apple clang 21 and the prover settle all 390 checks in
+Apple clang 21 and the prover settle all 418 checks in
 `rws-decompress.c`. This relies on 14 claims with
 `RWS_TRUSTED_BOUND()` and the notes of functions in other files.
 The checker verifies those notes where the functions are defined.
