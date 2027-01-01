@@ -64,6 +64,14 @@ impl Int {
         }
     }
 
+    pub fn as_u64(&self) -> Option<u64> {
+        if let Self::Small(n) = self {
+            (*n).try_into().ok()
+        } else {
+            None
+        }
+    }
+
     pub fn gcd(&self, other: &Self) -> Self {
         if let (Self::Small(a), Self::Small(b)) = (self, other) {
             let g = a.unsigned_abs().gcd(&b.unsigned_abs());

@@ -53,6 +53,32 @@ pub(crate) fn closing(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+// The most fields that the bits of one register are cut into.
+const FIELDS: usize = 8;
+
+// A field is no register. Its name cannot be one either: "/" is in no
+// name that LLVM writes without quotes, and a quoted name ends in one.
+pub fn field_name(register: &str, low: u32, high: u32) -> String {
+    format!("{register}/{low}.{high}")
+}
+
+// The register and the lowest and highest bit that a field name has.
+pub fn field_of(name: &str) -> Option<(&str, u32, u32)> {
+    let (register, bits) = name.rsplit_once('/')?;
+    let (low, high) = bits.split_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (register.starts_with('%') && digits(low) && digits(high))
+        .then(|| Some((register, low.parse().ok()?, high.parse().ok()?)))?
+}
+
+pub fn low_bits(n: u32) -> u64 {
+    if n >= 64 {
+        u64::MAX
+    } else {
+        (1 << n) - 1
+    }
+}
+
 fn bits(s: &str) -> u32 {
     s.strip_prefix('i')
         .and_then(|v| v.parse().ok())
@@ -252,6 +278,9 @@ pub struct Code<'a> {
     pub order: Vec<&'a str>,
     pub above: Map<&'a str, &'a str>,
     pub loops: Map<&'a str, Loop<'a>>,
+    // Where the bits of a register are cut into fields, and how wide it is.
+    pub fields: Map<&'a str, Vec<u32>>,
+    pub wide: Map<&'a str, u32>,
     symbols: Map<String, Atom>,
     names: Vec<String>,
 }
@@ -377,6 +406,10 @@ impl<'a> Code<'a> {
             }
         }
         code.order();
+        code.cut();
+        for (register, at) in &code.fields {
+            names.extend(at.windows(2).map(|f| field_name(register, f[0], f[1] - 1)));
+        }
         names.extend(code.loops.keys().map(|n| format!("#{n}")));
         code.names = names.into_iter().collect();
         code.symbols = code
@@ -386,6 +419,82 @@ impl<'a> Code<'a> {
             .map(|(i, n)| (n.clone(), i as Atom))
             .collect();
         code
+    }
+
+    // An operand is `length` bits of a register, starting at bit `shift`.
+    // The register is at most 64 bits wide, which is the last number.
+    fn trace(&self, operand: &'a str, bits: u32) -> (&'a str, u32, u32, u32) {
+        let mut chain = vec![];
+        let (mut register, mut wide) = (operand, bits);
+        while let Some(op) = self.defs.get(register) {
+            let by = match op.op {
+                "lshr" => op.args[1].parse::<u32>().ok(),
+                "zext" | "trunc" => Some(0),
+                _ => None,
+            };
+            let Some(by) = by else { break };
+            if chain.len() == 8 || op.bits > 64 || !op.args[0].starts_with('%') {
+                break;
+            }
+            chain.push((register, op.op == "lshr", by, wide));
+            (register, wide) = (op.args[0], op.bits);
+        }
+        // Each step out takes bits of the view inside it. A shift that
+        // leaves none of them makes the operand a register of its own.
+        let mut view = (register, 0, wide, wide);
+        for (outer, shifts, by, bits) in chain.into_iter().rev() {
+            view = if !shifts {
+                (view.0, view.1, view.2.min(bits), view.3)
+            } else if by < view.2 {
+                (view.0, view.1 + by, view.2 - by, view.3)
+            } else {
+                (outer, 0, bits, bits)
+            };
+        }
+        view
+    }
+
+    pub fn view(&self, operand: &'a str, bits: u32) -> (&'a str, u32, u32) {
+        let (register, shift, length, _) = self.trace(operand, bits);
+        (register, shift, length)
+    }
+
+    // Cut a register at the ends of each run of bits that a constant mask
+    // keeps of it, so that every such mask is a sum of whole fields. Masks
+    // of the lowest bits alone are remainders, which need no fields.
+    fn cut(&mut self) {
+        let mut masks: IndexMap<&'a str, (u32, Vec<u64>)> = IndexMap::new();
+        for op in self.defs.values() {
+            if op.op != "and" || op.bits < 2 || op.bits > 64 || !op.args[0].starts_with('%') {
+                continue;
+            }
+            let literal = op.args[1].strip_prefix('-').unwrap_or(op.args[1]);
+            if literal.is_empty() || !literal.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Some(mask) = Int::unsigned(op.args[1], op.bits).and_then(|n| n.as_u64()) else {
+                continue;
+            };
+            let (register, shift, length, wide) = self.trace(op.args[0], op.bits);
+            let entry = masks.entry(register).or_insert((wide, vec![]));
+            entry.1.push((mask & low_bits(length)) << shift);
+        }
+        for (register, (wide, found)) in masks {
+            let mut at = BTreeSet::from([0, wide]);
+            for &mask in &found {
+                let mut rest = mask;
+                while rest != 0 {
+                    let low = rest.trailing_zeros();
+                    let run = (rest >> low).trailing_ones();
+                    at.extend([low, low + run]);
+                    rest &= !low_bits(low + run);
+                }
+            }
+            if found.iter().any(|m| m & m.wrapping_add(1) != 0) && at.len() <= FIELDS + 1 {
+                self.fields.insert(register, at.into_iter().collect());
+                self.wide.insert(register, wide);
+            }
+        }
     }
 
     fn order(&mut self) {

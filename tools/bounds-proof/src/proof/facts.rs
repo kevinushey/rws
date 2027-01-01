@@ -12,6 +12,14 @@ pub(super) fn cross(a: &Ways, b: &Ways) -> Ways {
     result
 }
 
+// The register that an atom is about, where it is none itself.
+fn origin(name: &str) -> &str {
+    match crate::ir::field_of(name) {
+        Some((register, _, _)) => register,
+        None => name.trim_start_matches('/'),
+    }
+}
+
 fn compare(test: &str, p: &Poly, q: &Poly) -> Poly {
     let diff = if matches!(test, "ugt" | "uge") {
         p.minus(q)
@@ -62,7 +70,7 @@ impl<'a> Proof<'a> {
                     && op.args[1] == "1"
                     && c.leads(c.home[other], c.home[r])
                 {
-                    let bit = var(c.atom(other));
+                    let bit = self.value(other, op.bits, depth);
                     return vec![vec![if truth { bit.offset(-1) } else { bit.neg() }]];
                 }
             }
@@ -337,7 +345,7 @@ impl<'a> Proof<'a> {
                             !p.atoms().any(|a| {
                                 a == turns
                                     || c.home
-                                        .get(c.name(a).trim_start_matches('/'))
+                                        .get(origin(c.name(a)))
                                         .is_some_and(|v| lp.inside.contains(v))
                             })
                         });

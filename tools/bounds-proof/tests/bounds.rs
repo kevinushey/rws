@@ -237,6 +237,24 @@ fn claim_of_one_thing_or_another() {
     ] {
         assert_eq!(unproved(&body.replace(claim, to)), BTreeSet::from([2]));
     }
+// A constant mask keeps whole fields of a register: bits below an index
+// bound are clear, two masks of one flag byte share its bits, and a
+// shifted or truncated copy has the fields of what it was made from.
+// The even tests are near misses: one more value, no bound on the top
+// bits, a mask of another bit, and a copy shifted by another amount.
+#[test]
+fn masked_fields() {
+    let asked = FxHashSet::from_iter(1..=10);
+    let body = include_str!("fixtures/fields.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([2, 4, 6, 8, 10]));
+
+    // A counter that leaves the loop once a masked bit is set. The step
+    // to 256 is reached, so its test has to stay.
+    let asked = FxHashSet::from_iter(1..=3);
+    let body = include_str!("fixtures/fields-loop.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([2]));
 }
 
 fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {

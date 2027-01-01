@@ -1,6 +1,7 @@
 //! Recover exact expressions where unsigned arithmetic cannot wrap.
 //! For everything else use a fresh variable and any safe range bounds.
 use super::*;
+use crate::ir::{field_name, field_of, low_bits};
 
 fn maximum(bits: u32) -> Poly {
     Poly::constant(&Int::pow2(bits) - &Int::ONE)
@@ -149,6 +150,11 @@ impl<'a> Proof<'a> {
                             }
                         }
                     }
+                    // Each run of bits that the mask keeps is a number of
+                    // its own, whatever else is masked of the same register.
+                    if let Some(kept) = Self::masked(c, p[0], bits, &by) {
+                        return kept;
+                    }
                 }
             }
             "xor" if Int::unsigned(p[1], bits).as_ref() == maximum(bits).value() => {
@@ -168,6 +174,28 @@ impl<'a> Proof<'a> {
             _ => (),
         }
         itself()
+    }
+
+    // What a mask leaves of an operand, as the fields of the register
+    // that the operand is bits of.
+    fn masked(c: &'a Code<'a>, operand: &'a str, bits: u32, mask: &Int) -> Option<Poly> {
+        if !(2..=64).contains(&bits) {
+            return None;
+        }
+        let (register, shift, length) = c.view(operand, bits);
+        let at = c.fields.get(register)?;
+        let mask = (mask.as_u64()? & low_bits(length)) << shift;
+        let mut result = num(0);
+        for f in at.windows(2) {
+            let field = low_bits(f[1]) & !low_bits(f[0]);
+            if mask & field == field {
+                let part = var(c.atom(&field_name(register, f[0], f[1] - 1)));
+                result = result.plus(&part.scale(&Int::pow2(f[0] - shift)));
+            } else if mask & field != 0 {
+                return None;
+            }
+        }
+        Some(result)
     }
 
     pub(super) fn beside(&mut self, r: &'a str) -> Rows {
@@ -244,6 +272,24 @@ impl<'a> Proof<'a> {
         let c = self.code;
         let itself = var(c.atom(r));
         let Some(ins) = c.defs.get(r) else {
+            // A field is less than two to the number of its bits, and
+            // all the fields of a register make it up.
+            if let Some((register, low, high)) = field_of(r) {
+                if let Some(at) = c.fields.get(register) {
+                    let mut total = num(0);
+                    for f in at.windows(2) {
+                        let part = var(c.atom(&field_name(register, f[0], f[1] - 1)));
+                        total = total.plus(&part.scale(&Int::pow2(f[0])));
+                    }
+                    let (&register, &wide) = c.wide.get_key_value(register).unwrap();
+                    let sum = total.minus(&self.value(register, wide, 0));
+                    return vec![
+                        maximum(high - low + 1).minus(&itself),
+                        sum.clone(),
+                        sum.neg(),
+                    ];
+                }
+            }
             return vec![maximum(64).minus(&itself)];
         };
         let (op, p) = (ins.op, &ins.args);
@@ -308,6 +354,11 @@ impl<'a> Proof<'a> {
             }
             "urem" | "and" | "umin" => {
                 let mut by = of(1);
+                if op == "and" {
+                    if let Some(kept) = by.value().and_then(|n| Self::masked(c, p[0], bits, n)) {
+                        out.extend([itself.minus(&kept), kept.minus(&itself)]);
+                    }
+                }
                 let mask = op == "and"
                     && by
                         .value()
