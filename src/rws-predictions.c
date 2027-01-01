@@ -77,6 +77,7 @@ static bool band(
     } else if (t->key->width == 4) {
       const int32_t* values = (const int32_t*) t->key->data + first;
       if (t->kind >= CONTRAST) {
+        RWS_TRUSTED_BOUND(t->value <= MAX_LEVELS, "read_term() and factor_term() give a contrast no more levels");
         for (size_t i = 0; i < count; i++) {
           unsigned code = (unsigned) values[i];
           x[i] = code && code <= t->value ? t->contrast[code - 1] : 0;
