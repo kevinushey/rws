@@ -722,7 +722,7 @@ void rws_share_copies(rws_histories* histories);
 void rws_copies_made(rws_histories* histories);
 RWS_GIVES void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
-RWS_GIVES void* rws_own_copy(size_t bytes);
+RWS_GIVES RWS_RETURNS(bytes) void* rws_own_copy(size_t bytes);
 /* Another holder of a copy. Returns the copy. */
 RWS_GIVES void* rws_hold_copy(void* copy);
 void rws_drop_copy(void* copy);
@@ -1854,6 +1854,8 @@ static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
 }
 
 bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
+RWS_TAKES(items, columns) RWS_REQUIRES(columns <= RWS_ORDER_MAX_COLUMNS)
+RWS_REQUIRES(rows >= RWS_CONTEXT_SAMPLE_ROWS && rows <= RWS_ORDER_MAX_ROWS)
 rws_column_order rws_plan_column_order(rws_writer* w, const SEXP* items, unsigned columns, size_t rows);
 
 /* Whether to try the contexts of a vector of 'n' elements that is in no
@@ -2629,23 +2631,25 @@ void rws_read_prediction(rws_reader* r, double* data, size_t n);
 
 /* What comes in place of the length of a vector coded from its contexts. */
 typedef struct rws_context_plan {
-  size_t rows;
-  size_t distinct;
+  size_t rows RWS_AT_MOST(RWS_CONTEXT_MAX_ROWS);
+  size_t distinct RWS_AT_MOST(rows);
   size_t coded;
   unsigned model;
-  unsigned levels;
+  unsigned levels RWS_AT_MOST(RWS_CONTEXT_LEVELS);
   unsigned picks[RWS_CONTEXT_LEVELS];
   const rws_source* key; /* the derived key of its differences, or NULL */
 } rws_context_plan;
 
 /* 'kind' is the vector's, or RWS_STR_DICT for the indices of a dictionary. */
 size_t rws_context_shape(rws_reader* r, rws_context_plan* shape, uint8_t kind);
+RWS_RETURNS(shape->rows)
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape);
 uint8_t* rws_context_bytes(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                            const uint32_t* const* ids, size_t* size);
 void rws_context_bits(const uint32_t* symbols, size_t n, size_t distinct, unsigned model, unsigned levels,
                       const uint32_t* const* ids, double limit, double bits[3]);
 void rws_context_clustered_ids(uint32_t* ids, size_t count);
+RWS_TAKES(data, shape->rows * width) RWS_REQUIRES(width == 4 || width == 8)
 void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* data, unsigned width);
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source);
