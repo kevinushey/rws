@@ -50,6 +50,11 @@ impl<'a> Proof<'a> {
                     .collect();
                 let mut more = self.facts(before, depth + 1);
                 more.push(self.edge(before, home, depth + 1));
+                // The size and capacity after a reserve can both be
+                // phis. Use the postcondition on their incoming edge.
+                if given.len() > 1 {
+                    more.extend(self.differences(&[], &more, &given));
+                }
                 let mut all = facts.clone();
                 all.extend(
                     more.into_iter()
@@ -183,7 +188,7 @@ impl<'a> Proof<'a> {
 
     // A subtraction may be exact at the check even when it could wrap
     // at its definition. Clang can also encode a subtraction as an add.
-    pub(super) fn differences(&mut self, asked: &Ways, facts: &Facts) -> Facts {
+    pub(super) fn differences(&mut self, asked: &[Rows], facts: &Facts, joined: &[&str]) -> Facts {
         let c = self.code;
         let certain: Vec<_> = facts
             .iter()
@@ -198,6 +203,8 @@ impl<'a> Proof<'a> {
             .flat_map(Poly::atoms)
             .collect();
         let mut result = vec![];
+        let mut distances: Map<_, Vec<_>> = Map::default();
+        let targets: Atoms = asked.iter().flatten().flat_map(Poly::atoms).collect();
         for a in names {
             let Some(ins) = c.defs.get(c.name(a)) else {
                 continue;
@@ -208,9 +215,16 @@ impl<'a> Proof<'a> {
             {
                 continue;
             }
+            if !joined.is_empty() && !ins.args.iter().all(|r| joined.contains(r)) {
+                continue;
+            }
             let p = self.value(ins.args[0], 64, 0);
             let q = self.value(ins.args[1], 64, 0);
             let exact = if ins.op == "sub" {
+                distances
+                    .entry(ins.args[0])
+                    .or_default()
+                    .push((a, q.clone()));
                 p.minus(&q)
             } else {
                 p.plus(&q).offset(-1 << 64)
@@ -226,6 +240,25 @@ impl<'a> Proof<'a> {
             if self.answer(&near, false) {
                 let diff = var(a).minus(&exact);
                 result.push(vec![vec![diff.clone(), diff.neg()]]);
+            }
+        }
+        // For unsigned byte distances to the same end, the total
+        // is the distance from the advanced pointer plus its offset,
+        // modulo 2^64. Wrapping can only reduce a nonnegative sum.
+        for group in distances.values() {
+            for (a, base) in group {
+                if !targets.contains(a) {
+                    continue;
+                }
+                for (b, start) in group {
+                    let offset = start.minus(base);
+                    if a != b
+                        && offset.at >= Int::ZERO
+                        && offset.terms.iter().all(|(_, k)| *k >= Int::ZERO)
+                    {
+                        result.push(vec![vec![offset.plus(&var(*b)).minus(&var(*a))]]);
+                    }
+                }
             }
         }
         result

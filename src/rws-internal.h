@@ -571,7 +571,7 @@ typedef struct rws_source {
 typedef struct rws_row_map {
   RWS_GHOST(size_t index_room;)
   uint32_t* index RWS_OWNED RWS_HAS(index_room);
-  size_t rows;
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
   unsigned mode;
@@ -1831,6 +1831,7 @@ typedef struct rws_selection_plan {
   size_t size;
 } rws_selection_plan;
 
+RWS_REQUIRES(n <= R_XLEN_T_MAX && rows <= R_XLEN_T_MAX)
 bool rws_plan_selection(
   rws_writer* w,
   const uint8_t* data,
@@ -2255,12 +2256,14 @@ static inline size_t rws_write_varint(uint8_t* p, uint64_t value)
   return (size_t) (p - start);
 }
 
-RWS_TAKES(p, RWS_VARINT_MAX)
+RWS_TAKES(p, RWS_VARINT_MAX) RWS_ADVANCES_AT_MOST(p, RWS_VARINT_MAX)
 static inline uint8_t* rws_encode_varint(uint8_t* p, uint64_t value)
 {
   return p + rws_write_varint(p, value);
 }
 
+/* Check the two paths through reserve once, before inlining at each call. */
+RWS_GHOST(RWS_NOINLINE)
 static inline void rws_put_varint(rws_writer* w, uint64_t value)
 {
   if (RWS_UNLIKELY(w->capacity - w->size < RWS_VARINT_MAX))

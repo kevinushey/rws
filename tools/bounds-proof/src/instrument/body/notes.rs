@@ -326,6 +326,27 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    // Check the unsigned byte distance. Keep the original allocation
+    // and offset tracking independent of this numerical postcondition.
+    pub(super) fn advance_limit(
+        &mut self,
+        kind: &str,
+        value: &str,
+        text: &str,
+        scope: Lookup,
+    ) -> Result<String> {
+        ensure!(
+            kind == "ptr" && !value.is_empty(),
+            "an advance needs a pointer result"
+        );
+        let (param, limit) = text.split_once('=').context("missing advance limit")?;
+        let start = self.expression(param, scope, false)?;
+        let end = self.wide("ptr", value, false);
+        let delta = self.emit(format!("sub i64 {end}, {start}"));
+        let limit = self.expression(limit, scope, false)?;
+        Ok(self.emit(format!("icmp ule i64 {delta}, {limit}")))
+    }
+
     pub(super) fn result_limit(
         &mut self,
         kind: &str,
@@ -371,6 +392,12 @@ impl<'a> Body<'a> {
                     &ok,
                     &format!("returns after changing {text}, and so reaches"),
                 );
+                continue;
+            }
+            if kind == "advance" {
+                let ok =
+                    self.advance_limit(first_type(rest), last(rest), text, Lookup::Parameters)?;
+                self.claim(&ok, "advances farther than its note says, and so reaches");
                 continue;
             }
             if matches!(kind, "limit" | "minimum") {

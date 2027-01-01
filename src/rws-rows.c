@@ -17,9 +17,11 @@ typedef struct pair {
   const rws_source* key;
   size_t index;
   const uint8_t* to;
-  size_t rows;
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
 } pair;
 
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
+RWS_PRESERVES(map, rows) RWS_PRESERVES(map, source_rows)
 RWS_ENSURES(map->index_room == n)
 static void allocate_index(rws_row_map* map, size_t n)
 {
@@ -215,7 +217,7 @@ typedef struct row_pairs {
 typedef struct candidate {
   row_pairs matches;
   size_t source_rows;
-  size_t rows;
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
   bool absent; /* first_row() found the first row in no set of columns to go by */
 } candidate;
 

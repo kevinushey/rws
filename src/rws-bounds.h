@@ -65,6 +65,10 @@
 /* Of a function returning an unsigned count, including a byte length. */
 # define RWS_RETURNS_AT_MOST(n) RWS_BOUNDS_NOTE("limit:" RWS_BOUNDS_TEXT(n))
 
+/* The result address is at most n bytes ahead of p. This says
+   nothing about how much memory remains at that address. */
+# define RWS_ADVANCES_AT_MOST(p, n) RWS_BOUNDS_NOTE("advance:" #p "=" RWS_BOUNDS_TEXT(n))
+
 /* A trial returns zero when declined. Any result it keeps has at least n. */
 # define RWS_RETURNS_ZERO_OR_AT_LEAST(n) RWS_BOUNDS_NOTE("minimum:" RWS_BOUNDS_TEXT(n))
 
@@ -127,6 +131,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_STEADY(p)
 # define RWS_RETURNS(n)
 # define RWS_RETURNS_AT_MOST(n)
+# define RWS_ADVANCES_AT_MOST(p, n)
 # define RWS_RETURNS_ZERO_OR_AT_LEAST(n)
 # define RWS_ENSURES(claim)
 # define RWS_ENSURES_IF_TRUE(claim)

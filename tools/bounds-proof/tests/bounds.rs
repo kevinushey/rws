@@ -112,6 +112,22 @@ fn doubling_table() {
 }
 
 #[test]
+fn bounded_advance_after_reserve() {
+    let asked = FxHashSet::from_iter([1]);
+    let body = include_str!("fixtures/advance.ll");
+    assert!(bounds_proof::unproved(body, &asked, f64::INFINITY).is_empty());
+    for changed in [
+        body.replace("%available, 10", "%available, 9"),
+        body.replace("%advance, 10", "%advance, 11"),
+        body.replace("ule i64 %newused", "uge i64 %newused"),
+        body.replace("add nuw i64 %base", "sub nuw i64 %base"),
+    ] {
+        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1]));
+    }
+}
+
+#[test]
 fn subtract_scaled_index() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/stride.ll");

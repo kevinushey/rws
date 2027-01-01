@@ -1369,6 +1369,8 @@ class Body:
                 self.assume(self.expression(text, lookup))
             elif kind == "iftrue":
                 self.assume(self.new(f"select i1 {result}, i1 {self.expression(text, lookup)}, i1 true"))
+            elif kind == "advance":
+                self.assume(self.advance_limit(rest[:at.start()].split()[-1], result, text, lookup))
             elif kind in ("limit", "minimum"):
                 self.assume(self.result_limit(rest[:at.start()].split()[-1], result, text, lookup, kind == "minimum"))
             elif kind == "returns":
@@ -1707,6 +1709,16 @@ class Body:
                         return False
         return True
 
+    def advance_limit(self, kind, value, text, lookup):
+        """Check the byte distance without inferring any allocation at the result."""
+        if kind != "ptr" or not value:
+            raise SystemExit("an advance needs a pointer result")
+        param, limit = text.split("=", 1)
+        start = self.expression(param, lookup, False)
+        end = self.wide("ptr", value)
+        delta = self.new(f"sub i64 {end}, {start}")
+        return self.new(f"icmp ule i64 {delta}, {self.expression(limit, lookup, False)}")
+
     def result_limit(self, kind, value, text, lookup, minimum):
         if kind not in ("i8", "i16", "i32", "i64") or not value:
             raise ValueError("a return bound needs an integer result")
@@ -1729,6 +1741,11 @@ class Body:
                     after = self.expression(text, lambda path: self.parameter(path, names), False)
                     ok = self.new(f"icmp eq i64 {after}, {before}")
                 self.claim(ok, f"returns after changing {text}, and so reaches", self.line)
+                continue
+            if kind == "advance":
+                names = self.parameter_names()
+                ok = self.advance_limit(first_type(rest), rest.split()[-1], text, lambda path: self.parameter(path, names))
+                self.claim(ok, "advances farther than its note says, and so reaches", self.line)
                 continue
             if kind in ("limit", "minimum"):
                 names = self.parameter_names()

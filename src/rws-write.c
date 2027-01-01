@@ -465,7 +465,7 @@ static void finish_literal(rws_writer* w)
 }
 
 typedef struct atomic_vector {
-  size_t n;
+  size_t n RWS_AT_MOST(R_XLEN_T_MAX);
   size_t size; /* bytes, including both halves of complex elements */
   const void* data RWS_HAS(size);
   unsigned width RWS_WHERE(n * width <= size); /* for block compression */
@@ -506,7 +506,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
  * whether it beats the ordinary blocks. Its plan is then in the working
  * space, and the search takes another.
  */
-RWS_TAKES(data, 8 * n) RWS_REQUIRES(rows > 0)
+RWS_TAKES(data, 8 * n) RWS_REQUIRES(rows > 0 && rows <= R_XLEN_T_MAX)
 static size_t plan_replay(
   rws_writer* w,
   const void* data,
@@ -1525,6 +1525,7 @@ static bool chunk_saves(
   trial_rows tried = before != NULL ? (trial_rows) { 0, n } : tried_rows(n);
   size_t start = tried.start;
   size_t end = tried.end;
+  RWS_BOUND(start <= end && end <= n);
   size_t rows = end - start;
   size_t held = (end + rows) * sizeof(uint32_t);
   bool matched = w->policy.try_prefix || before != NULL;
@@ -3842,6 +3843,7 @@ static bool glm_shares(rws_writer* w, SEXP other, SEXP element, SEXP data)
 }
 
 /* What the 'n' doubles of a vector of a fit take if nothing computes them. */
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
 {
   atomic_vector v = { n, n * sizeof(double), data, sizeof(double), RWS_REAL, 0, NULL, false, NULL };
@@ -3863,6 +3865,7 @@ static size_t uncomputed_size(rws_writer* w, const double* data, size_t n)
  * push anything out of the histories, which a reader has to match. So these
  * are put aside for some that hold the predictors only.
  */
+RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static size_t size_after(rws_writer* w, const double* eta, const double* weights, size_t n)
 {
   w->aside = w->histories;
@@ -3926,6 +3929,7 @@ static bool can_spare(rws_writer* w, const double* const vectors[2], unsigned ki
 }
 
 /* What one of them takes if no replay gives it. */
+RWS_TAKES(vectors, 2) RWS_REQUIRES(kind < 2 && rows <= R_XLEN_T_MAX)
 static size_t spared_size(rws_writer* w, const double* const vectors[2], unsigned kind, size_t rows)
 {
   size_t size = uncomputed_size(w, vectors[kind], rows);
@@ -3945,6 +3949,7 @@ static size_t spared_size(rws_writer* w, const double* const vectors[2], unsigne
  * kept before it: with another BLAS than R's own the product is not the
  * linear predictors, and spares nothing.
  */
+RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t bytes)
 {
   rws_glm* fit = w->glm;
@@ -3983,6 +3988,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
 
 /* The most that replay_spares() can find to be spared, whatever the replay
    turns out to give. */
+RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 static size_t most_spared(rws_writer* w, const double* qr, size_t rows)
 {
   const double* vectors[2];

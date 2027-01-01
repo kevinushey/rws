@@ -391,6 +391,10 @@ impl Body<'_> {
                         }
                         self.assume(ok);
                     }
+                    "advance" => {
+                        let ok = self.advance_limit(last(prefix.trim_end()), r, text, lookup)?;
+                        self.assume(ok);
+                    }
                     "limit" | "minimum" => {
                         let ok = self.result_limit(
                             last(prefix.trim_end()),

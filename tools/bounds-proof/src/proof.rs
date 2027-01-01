@@ -195,7 +195,7 @@ impl<'a> Proof<'a> {
             self.work = WORK;
             let ways = self.edge(before, name, 0);
             let mut facts = self.facts(before, 0);
-            facts.extend(self.differences(&ways, &facts));
+            facts.extend(self.differences(&ways, &facts, &[]));
             if !self.impossible(&[ways], &facts, before, 0) {
                 return false;
             }

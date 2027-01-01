@@ -144,6 +144,13 @@ checks that every trip around the loop shifts out at least seven bits
 and that the value has enough bits left to go around again. This bounds
 the number of bytes written even when clang moves the loop test.
 
+For an encoder that returns a pointer, the checker can also bound its
+advance in bytes. If the write starts at a nonnegative offset from the
+buffer base, the total unsigned distance is at most that offset plus
+the advance. The sum may wrap, which can only make the distance smaller.
+When a reserve changes both the used count and the capacity, the prover
+checks the available space separately on each incoming path.
+
 When clang subtracts a byte offset by multiplying an index by a negative
 stride and adding the result to the buffer size, the intermediate value
 can wrap. The prover uses the ordinary difference only when it can show
@@ -232,6 +239,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
 | `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
+| `RWS_ADVANCES_AT_MOST(p, n)` | the unsigned byte distance from `p` to the returned pointer is at most `n`. This gives no storage at the result |
 | `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
 | `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |

@@ -1095,6 +1095,8 @@ class Proof:
             edges = dict((b, v) for v, b in self.read(self.code.defs[register])[3])
             given.append(edges[before])
         more = self.facts(before, depth + 1) + [self.edge(before, home, depth + 1)]
+        if len(given) > 1:
+            more += self.differences([], more, given)
         split, self.split = self.split, {**self.split, home: before}
         try:
             return self.put(together, given, asked, facts + [w for w in more if w != [[]]], block, depth)
@@ -1393,20 +1395,37 @@ class Proof:
                     left.add(n)
         return left
 
-    def differences(self, asked, facts):
+    def differences(self, asked, facts, joined=None):
         """What differences are that may wrap for all that is known where they are made, but do not here."""
         certain = [p for ways in facts if len(ways) == 1 for p in ways[0]]
         result = []
-        for a in sorted({a for way in [*asked, certain] for p in way for a in atoms(p)}):
+        distances = defaultdict(list)
+        targets = {a for way in asked for p in way for a in atoms(p)}
+        for a in sorted(targets | {a for p in certain for a in atoms(p)}):
             found = re.match(r"(sub|add) (?:nsw )?i64 (\S+), (\S+)$", self.code.defs.get(a, ""))
             if not found:
                 continue
+            if joined is not None and not (found.group(2) in joined and found.group(3) in joined):
+                continue
             p, q = self.value(found.group(2), 64), self.value(found.group(3), 64)
+            if found.group(1) == "sub":
+                distances[found.group(2)].append((a, q))
             # a sum that wraps is how clang takes something away
             exact = plus(p, q, -1) if found.group(1) == "sub" else plus(plus(p, q), number(-1 << 64))
             near = [f for f in certain if atoms(f) & (atoms(p) | atoms(q))]
             if self.answer([*near, plus(number(-1), exact, -1)]):
                 result.append([[plus({(a,): 1}, exact, -1), plus(exact, {(a,): 1}, -1)]])
+        # The distance to an end from the original base is at most
+        # the offset plus the distance from the advanced pointer.
+        # Both subtractions are modular. Require a nonnegative offset.
+        for group in distances.values():
+            for a, base in group:
+                if a not in targets:
+                    continue
+                for b, start in group:
+                    offset = plus(start, base, -1)
+                    if a != b and all(k >= 0 for k in offset.values()):
+                        result.append([[plus(plus(offset, {(b,): 1}), {(a,): 1}, -1)]])
         return result
 
     def never(self, name):

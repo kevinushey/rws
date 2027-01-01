@@ -135,6 +135,15 @@ def main():
         valid &= prove((changed, {1, 2, 3, 4}, float("inf"))) == {1, 3, 4}
     failed += not valid
     print(f"{'ok' if valid else 'FAILED'}: doubling table")
+    advance = (FIXTURES / "advance.ll").read_text(encoding="utf-8")
+    valid = not prove((advance, {1}, float("inf")))
+    for changed in (advance.replace("%available, 10", "%available, 9"),
+                    advance.replace("%advance, 10", "%advance, 11"),
+                    advance.replace("ule i64 %newused", "uge i64 %newused"),
+                    advance.replace("add nuw i64 %base", "sub nuw i64 %base")):
+        valid &= prove((changed, {1}, float("inf"))) == {1}
+    failed += not valid
+    print(f"{'ok' if valid else 'FAILED'}: bounded advance after reserve")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}
