@@ -160,6 +160,7 @@ static inline bool is_open(const rws_reader* r, R_xlen_t id)
   return (object_bits(r, id) & RWS_OPEN_BIT) != 0;
 }
 
+RWS_GHOST(RWS_NOINLINE) RWS_PRESERVES(r, n_open) RWS_PRESERVES(r, open_capacity)
 static void set_object_bit(rws_reader* r, R_xlen_t id, unsigned bit)
 {
   size_t byte = (size_t) id / 4;
@@ -223,6 +224,10 @@ static void close_objects(rws_reader* r, size_t mark)
 {
   while (r->n_open > mark) {
     R_xlen_t id = r->open_ids[--r->n_open];
+    RWS_TRUSTED_BOUND(
+      id >= 0 && (size_t) id / 4 < r->object_bits_size,
+      "open_object() set a bit for each id that it put here, and the bits are never fewer"
+    );
     r->object_bits[id / 4] &= (uint8_t) ~(RWS_OPEN_BIT << (2 * (id % 4)));
   }
 }
@@ -265,6 +270,11 @@ static void note_reach(rws_reader* r, R_xlen_t id)
 /* For an id with RWS_NODE_BIT set. */
 static rws_reach_node* find_node(const rws_reach* reach, R_xlen_t id)
 {
+  RWS_TRUSTED_BOUND(
+    id >= 0 && (size_t) id < reach->places_capacity,
+    "add_node() gave the id a place before make_node() set RWS_NODE_BIT"
+  );
+  RWS_TRUSTED_BOUND(reach->places[id] < reach->n_nodes, "and the place is that of its node, which stays");
   return &reach->nodes[reach->places[id]];
 }
 
@@ -291,6 +301,7 @@ static inline bool is_current(const rws_reader* r, const rws_reach_node* node)
    node met again is up to date; a cycle among them would have been
    refused. Iterative, since they can lead from one to the next for as
    long as the input does. */
+RWS_REQUIRES(node != 0)
 static void update_reach(rws_reader* r, rws_reach_node* node)
 {
   rws_reach* reach = &r->reach;
@@ -298,6 +309,7 @@ static void update_reach(rws_reader* r, rws_reach_node* node)
   rws_reach_node* push = node;
 
   for (;;) {
+    RWS_BOUND(depth <= reach->stack_capacity);
     if (push != NULL) {
       if (depth == reach->stack_capacity)
         reach->stack = grow_array(reach->stack, &reach->stack_capacity, sizeof(*reach->stack));
@@ -306,17 +318,24 @@ static void update_reach(rws_reader* r, rws_reach_node* node)
       push = NULL;
     }
 
+    RWS_BOUND(depth > 0);
     rws_reach_frame* frame = &reach->stack[depth - 1];
+    RWS_TRUSTED_BOUND(frame->slot < reach->n_nodes, "each frame was pushed with the place of a node");
     rws_reach_node* current = &reach->nodes[frame->slot];
     if (frame->next == current->count) {
       if (--depth == 0)
         return;
+      RWS_TRUSTED_BOUND(reach->stack[depth - 1].slot < reach->n_nodes, "each frame was pushed with the place of a node");
       rws_reach_node* parent = &reach->nodes[reach->stack[depth - 1].slot];
       if (current->highest > parent->highest)
         parent->highest = current->highest;
       continue;
     }
 
+    RWS_TRUSTED_BOUND(
+      current->start + frame->next < reach->n_entries,
+      "make_node() added the node with 'count' entries from 'start' on, and 'next' is short of 'count'"
+    );
     R_xlen_t entry = reach->entries[current->start + frame->next++];
     unsigned bits = object_bits(r, entry);
     if (bits & RWS_OPEN_BIT) {
@@ -436,6 +455,10 @@ static rws_unrestored* find_unrestored(const rws_reader* r, R_xlen_t id)
      reached an open pairlist whose own tail was still to come. */
   rws_unrestored* entry = &r->unrestored[low];
   while (entry->tail != 0) {
+    RWS_TRUSTED_BOUND(
+      entry->tail <= r->n_unrestored,
+      "a tail is the place, from one, of an entry that stays: only the last is dropped, and none leads to that one"
+    );
     rws_unrestored* next = &r->unrestored[entry->tail - 1];
     if (next->tail != 0)
       entry->tail = next->tail;
@@ -837,6 +860,13 @@ typedef struct atomic_shape {
   } as;
 } atomic_shape;
 
+RWS_CONSTANT(RWS_LAYOUT_MATRIX)
+RWS_CONSTANT(RWS_LAYOUT_CONTEXT)
+RWS_CONSTANT(RWS_LAYOUT_QR)
+RWS_CONSTANT(RWS_LGL)
+RWS_CONSTANT(RWS_INT)
+RWS_CONSTANT(RWS_REAL)
+
 /* Resolve the length or layout marker before allocating the vector. */
 static uint64_t read_atomic_shape(
   rws_reader* r,
@@ -940,6 +970,9 @@ static uint64_t read_atomic_shape(
 /* Row maps and payload references have their own history rules. Every
    other nonempty layout contributes one literal in original order. */
 RWS_TAKES(data, n * width) RWS_REQUIRES(n > 0)
+RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_MATRIX) || width == 4 || width == 8)
+RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_CONTEXT) || width == 4 || width == 8)
+RWS_REQUIRES(shape->layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8)
 static void read_atomic_data(
   rws_reader* r,
   const atomic_shape* shape,
@@ -1019,6 +1052,13 @@ static void check_large(rws_reader* r, R_xlen_t n, size_t size)
     rws_reader_check_ahead(r);
 }
 
+/* 'tag - (tag >> 5 << 5)' is 'tag & RWS_KIND_MASK', which a note cannot spell. */
+RWS_REQUIRES(type != LGLSXP || width == 4) RWS_REQUIRES(type != INTSXP || width == 4)
+RWS_REQUIRES(type != REALSXP || width == 8) RWS_REQUIRES(type != CPLXSXP || width == 16)
+RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || width == 1)
+RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_LGL) || width == 4)
+RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_INT) || width == 4)
+RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_REAL) || width == 8)
 static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned width)
 {
   uint64_t length = rws_get_varint(r);
@@ -1388,6 +1428,11 @@ static RWS_NOINLINE void fill_dates(rws_reader* r, SEXP x, const int* year, cons
     }
     if (day[i] < 0 || day[i] >= 366)
       rws_corrupt("invalid date");
+    RWS_TRUSTED_BOUND(
+      year[i] >= 0 && year[i] < RWS_DATE_YEARS,
+      "the first loop checked the year of each date, and the years have not changed since"
+    );
+    RWS_TRUSTED_BOUND(rows[year[i]] < used, "the first loop saw the year, which was then given one of the rows in use");
     SEXP* string = &known[(size_t) rows[year[i]] * 366 + (size_t) day[i]];
     if (*string == NULL) {
       *string = rws_date_string((rws_day) { year[i], day[i] });
@@ -1539,6 +1584,7 @@ static inline uint64_t digits_bits(const uint8_t* data, size_t i, bool real)
 }
 
 /* For tests: the steps that a table takes for a column of these numbers. */
+RWS_TAKES(data, 4 * n + 4 * n * real)
 double rws_digits_steps(const uint8_t* data, size_t n, bool real)
 {
   digits_table table = { 0 };
@@ -2116,6 +2162,7 @@ static RWS_NOINLINE SEXP read_pairlist(rws_reader* r, uint8_t tag)
  * Go by the id and not by the type: an object can be wrapped as a value of
  * the type that is needed, and different objects as the same value.
  */
+RWS_PRESERVES(r, open_capacity)
 static void require_restored(rws_reader* r, rws_unrestored* entry, const char* role)
 {
   /* An environment in a default can hold the function itself. In that
@@ -3327,6 +3374,7 @@ typedef struct native_input {
  * marked as ASCII could be converted to another. In every other case the
  * histories are copied, at worst for nothing.
  */
+RWS_TAKES(data, n)
 static void watch_for_altrep(native_input* in, const void* data, int n)
 {
   uint32_t word = 0;
@@ -3373,6 +3421,7 @@ static void watch_for_altrep(native_input* in, const void* data, int n)
     before_handover(in->r);
 }
 
+RWS_TAKES(data, n)
 static void native_get_bytes(R_inpstream_t stream, void* data, int n)
 {
   native_input* in = stream->data;
@@ -3712,6 +3761,7 @@ static void set_translation(rws_reader* r)
     r->native_mark = CE_LATIN1;
 }
 
+RWS_TAKES(versions, RWS_WRITER_BYTES)
 void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions)
 {
   uint8_t writer[UINT8_MAX];

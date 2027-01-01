@@ -1820,6 +1820,7 @@ bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, ui
 RWS_REQUIRES(shape->width <= RWS_DIGITS_MAX && value < 1000000000000000)
 RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
 SEXP rws_digits_string(const rws_digits* shape, uint64_t value);
+RWS_TAKES(data, 4 * n + 4 * n * real)
 double rws_digits_steps(const uint8_t* data, size_t n, bool real);
 
 SEXP rws_plain_elements(rws_writer* w, SEXP x);
@@ -2740,6 +2741,7 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
 /* What follows the bitmap: the RWS_WRITER_BYTES versions of the writer, and
    with RWS_HEADER_ENCODING in 'flags' the name of its encoding, which goes
    to r->encoding. */
+RWS_TAKES(versions, RWS_WRITER_BYTES)
 void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions);
 RWS_INITIALIZES(r, work_room) uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
