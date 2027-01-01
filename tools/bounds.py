@@ -266,7 +266,8 @@ class Body:
         self.paired = None  # next store of a count, the pointer field and its value
         self.started = {}  # (struct, its type, the field where it ends) -> what its start was set to
         self.single = {}  # a pointer that only its type says something of -> the bytes of one of those
-        self.each = {}  # a local variable whose elements are all below something -> the type of one
+        self.each = {}  # local variable -> integer element type
+        self.elements = {}  # register -> (type, upper bound or shadow slot, local)
         found = re.search("(" + SYMBOL + r")\(", self.head)
         self.name = bare(found.group(1))
         end = closing(self.head, found.end() - 1)
@@ -304,9 +305,11 @@ class Body:
                     self.escapes.add(self.root(value[4:]))
             elif op in ("call", "tail", "ret", "phi", "select") and "@llvm." not in rest:
                 self.escapes |= {self.root(r) for r in re.findall(r"ptr [^%@,()]*(" + LOCAL + ")", rest)}
-                found = re.search(r"@rws_each_below\(ptr (?:noundef )?(" + LOCAL + ")", rest)
+                found = re.search(r"@rws_each_below\(ptr (?:noundef )?(" + LOCAL + r"), .*?, i64 (?:noundef )?(\d+)\)", rest)
                 if found:
-                    self.each[self.variable(found.group(1))] = None
+                    var = self.local_array(found.group(1))
+                    ty = self.defs[var][1].split(",")[0].strip()
+                    self.each[var] = self.integer_element(ty) if ty.startswith("[") else self.element_type(int(found.group(2)))
         self.moving, self.rooms = {}, []
         self.arrays = {r for r, (op, rest) in self.defs.items() if op == "alloca" and re.match(r" \[\d+ x ptr\]", rest)} - self.escapes
         for line in self.lines:
@@ -613,11 +616,20 @@ class Body:
                 self.copy(kind, register, copy)
                 self.steady[register] = copy
         self.entry_lengths()
-        for variable in self.each:
-            if variable is None or not self.kept(variable) or len(self.stored[variable]) != 1:
-                raise SystemExit(f"{self.file}: {self.name}(): RWS_EACH_BELOW() is for a local variable that is set once")
-            self.out.append(f"  {beside(variable, 'each')} = alloca i64")
-            self.out.append(f"  store i64 0, ptr {beside(variable, 'each')}")
+        for variable, kind in self.each.items():
+            slot = beside(variable, "each")
+            if self.defs[variable][1].strip().startswith("[") and kind:
+                self.elements[variable] = kind, slot, True
+            elif not self.kept(variable) or len(self.stored[variable]) != 1:
+                raise SystemExit(f"{self.file}: {self.name}(): expected a local array or pointer set once")
+            self.out.append(f"  {slot} = alloca i64")
+            self.out.append(f"  store i64 0, ptr {slot}")
+        for param, text in self.below(self.name):
+            r, number = next((r, ty) for r, (n, ty) in names.items() if n == param)
+            kind = self.element_type(self.s.types.pointee(number)[0])
+            if r in self.elements:
+                raise SystemExit(f"duplicate element bound on {param}")
+            self.elements[r] = kind, self.expression(text, lambda path: self.parameter(path, names), False), False
         for i, parameter in enumerate(self.params):
             if not parameter.startswith("ptr"):
                 continue
@@ -740,8 +752,8 @@ class Body:
             self.out.append(line)
             return
         result, op, rest = parts.groups()
-        if self.each:
-            self.sees_to(op, rest)
+        if self.elements:
+            self.sees_to(result, op, rest)
         handler = getattr(self, "on_" + op, None)
         if handler:
             try:
@@ -751,25 +763,117 @@ class Body:
         else:
             self.out.append(line)
 
-    def sees_to(self, op, rest):
-        """That an array whose elements are all below something is only used one of them at a time."""
+    @staticmethod
+    def integer_element(kind):
+        matched = re.fullmatch(r"(?:\[\d+ x )*(i(?:8|16|32|64))\]*", kind)
+        return matched and matched.group(1)
+
+    @staticmethod
+    def element_type(width):
+        if width not in (1, 2, 4, 8):
+            raise SystemExit("unsupported integer element width")
+        return f"i{8 * width}"
+
+    def local_array(self, register):
+        op, rest = self.defs[register]
+        if op == "load" and (var := self.variable(register)):
+            return var
+        if op == "getelementptr":
+            _, base, steps = ADDRESS.match(op + rest).groups()
+            if all(s.split(" ")[-1] == "0" for s in steps.split(", ")[1:]):
+                source, ty = self.defs.get(base, ("", ""))
+                if source == "alloca" and ty.strip().startswith("["):
+                    return base
+        raise SystemExit("expected a local array or pointer in RWS_EACH_BELOW()")
+
+    def below(self, name):
+        return [n[6:].split("=", 1) for n in sorted(self.s.function_notes(name)) if n.startswith("below:")]
+
+    def element_limit(self, address, kind):
+        element, bound, local = self.elements.get(address, (None, None, False))
+        if element == kind and bound is not None:
+            return (self.new(f"load i64, ptr {bound}") if local else bound), local
+
+    def escape_element(self):
+        self.claim("false", "uses what has a note on each element other than by element, and so reaches", self.line)
+
+    def sees_to(self, result, op, rest):
+        """Follow integer array addresses through subscripts and single-assignment pointer slots."""
+        if op == "icmp" or op == "call" and " asm " not in rest:
+            return
         for register in re.findall(LOCAL, rest):
-            variable = self.variable(register)
-            if variable not in self.each or "@rws_each_below(" in rest:
+            if register not in self.elements:
                 continue
-            kind = None
-            if op in ("load", "store"):
-                found = re.match(r"(i\d+)(?: [^,]+)?, ptr " + re.escape(register) + r"(?:, align.*)?$", rest)
-                kind = found and found.group(1)
-            elif op == "getelementptr":
-                found = re.match(r"(?:inbounds |nuw |nusw )*(i\d+), ptr " + re.escape(register) + r", i\d+ [-%\w.]+$", rest)
-                kind = found and found.group(1)
-            elif op in ("icmp", "ptrtoint"):
+            entry = self.elements[register]
+            kind, bound, local = entry
+            if op == "phi" and rest.startswith("ptr "):
+                incoming = re.findall(r"\[ (.+?), %", rest)
+                if (not local and bound and bound.startswith("%")) or any(self.elements.get(r) != entry for r in incoming if r != "null"):
+                    entry = kind, None, False
+                self.elements[result] = entry
+                break
+            if op == "getelementptr":
+                ty, base, _ = ADDRESS.match("getelementptr " + rest).groups()
+                if register == base and self.integer_element(ty) == kind:
+                    self.elements[result] = entry
+                    continue
+            if op == "load" and rest.startswith(f"{kind}, ptr {register},"):
                 continue
-            if kind is None or self.each[variable] not in (None, kind):
-                self.claim("false", "uses what has a note on each element other than by element, and so reaches", self.line)
+            if op == "store":
+                ty, value, to = re.match(r"(?:volatile |atomic )*([\[{<].*?[\]}>]|\S+) (.+), ptr (.+?)(?:, align.*)?$", rest).groups()
+                if ty == kind and to == register:
+                    continue
+                if (ty == "ptr" and value == register and self.kept(to) and self.defs[to][0] == "alloca"
+                        and to not in self.each and len(self.stored[to]) == 1):
+                    continue
+            self.escape_element()
+
+    def check_container(self, address):
+        dest = self.same(address)
+        for base, struct in self.structs_here():
+            if base == dest:
+                tag, fields = self.s.types.of(struct)
+                if any(note.startswith("elements:") for key, _ in fields for note in self.s.notes["field"].get(f"{tag}.{key}", ())):
+                    self.escape_element()
+
+    def pass_elements(self, name, arguments, pointers):
+        if name == "rws_each_below" or (name or "").startswith(("llvm.lifetime.", "llvm.ptr.annotation.")):
+            return
+        checked = set()
+        for param, text in self.below(name):
+            lookup, listed = self.given(name, arguments)
+            pos = [n for n, _ in listed].index(param)
+            i = pos + len(arguments) - len(listed)
+            number = listed[pos][1]
+            kind = self.element_type(self.s.types.pointee(number)[0])
+            ptr = argument_value(arguments[i])
+            checked.add(i)
+            if ptr == "null":
                 continue
-            self.each[variable] = kind
+            ok = "false"
+            if limit := self.element_limit(ptr, kind):
+                actual, local = limit
+                expected = self.expression(text, lookup, False)
+                cmp = "ule" if self.s.types.constant(number) else "eq"
+                ok = self.new(f"icmp {cmp} i64 {actual}, {expected}")
+                if local:
+                    active = self.new(f"icmp ne i64 {actual}, 0")
+                    ok = self.new(f"and i1 {active}, {ok}")
+            self.claim(ok, f"gives {name}() an unproved element bound for '{param}', and so reaches", self.line)
+        for i, ptr in pointers:
+            if i in checked or ptr not in self.elements:
+                continue
+            _, bound, local = self.elements[ptr]
+            if (name or "").startswith("llvm.memset.") and i == 0 and arguments[1].split()[-1] == "0" and bound is not None:
+                if not local:
+                    ok = self.new(f"icmp ne i64 {bound}, 0")
+                    self.claim(ok, "clears an array with a zero element bound, and so reaches", self.line)
+                continue
+            params, result = self.s.signature(name)
+            if (params and len(params) == len(arguments) and self.s.types.constant(params[i][1])
+                    and not self.s.types.pointee(result)):
+                continue
+            self.escape_element()
 
     def on_alloca(self, line, result, rest):
         self.out.append(line)
@@ -814,12 +918,19 @@ class Body:
                 if before := self.lengths.get((self.same(base), struct, i)):
                     self.out[-1] = f"  {result} = add i64 {before}, 0"
             self.limits(result, kind, address)
-            variable = self.variable(address)
-            if variable in self.each:
-                most = self.new(f"load i64, ptr {beside(variable, 'each')}")
-                unset = self.new(f"icmp eq i64 {most}, 0")
-                self.assume(self.new(f"select i1 {unset}, i1 true, i1 {self.new(f'icmp ult i64 {self.wide(kind, result)}, {most}')}"))
+            if limit := self.element_limit(address, kind):
+                most, local = limit
+                under = self.new(f"icmp ult i64 {self.wide(kind, result)}, {most}")
+                if local:
+                    unset = self.new(f"icmp eq i64 {most}, 0")
+                    under = self.new(f"select i1 {unset}, i1 true, i1 {under}")
+                self.assume(under)
             return
+        if address in self.each:
+            self.elements[result] = self.each[address], beside(address, "each"), True
+        elif self.elements and self.kept(address) and len(self.stored[address]) == 1:
+            if self.stored[address][0] in self.elements:
+                self.elements[result] = self.elements[self.stored[address][0]]
         if self.kept(address):
             self.size[result] = tuple(self.new(f"load i64, ptr {self.keeps(address, part)}") for part in "on")
             return
@@ -883,9 +994,10 @@ class Body:
     def on_store(self, line, result, rest):
         kind, value, address = re.match(r"(?:volatile |atomic )*([\[{<].*?[\]}>]|\S+) (.+), ptr (.+?)(?:, align.*)?$", rest).groups()
         self.reach(address, kind, "writes")
-        variable = self.variable(address)
-        if variable in self.each:
-            most = self.new(f"load i64, ptr {beside(variable, 'each')}")
+        if address in self.elements and self.elements[address][1] is None:
+            self.escape_element()
+        elif limit := self.element_limit(address, kind):
+            most, _ = limit
             self.claim(self.new(f"icmp ult i64 {self.wide(kind, value)}, {most}"), "sets an element to more than the note on each says, and so reaches", self.line)
         place = self.field_of(address)
         if place:
@@ -1003,6 +1115,8 @@ class Body:
     def on_getelementptr(self, line, result, rest):
         self.out.append(line)
         kind, base, indices = ADDRESS.match("getelementptr " + rest).groups()
+        if kind.startswith(("{", "<{")):
+            self.check_container(base)
         indices = [tuple(i.split(" ")) for i in re.findall(r"i\d+ [-%\w.]+", indices)]
         offset, extent = self.where(base)
         first = self.wide(*indices[0], True)
@@ -1023,6 +1137,21 @@ class Body:
             body = self.s.bodies.get(kind, kind)
             kind = members(body)[int(step[1])]
             offset, extent = "0", self.bytes_of(kind)
+        if kind.startswith("[") and (place := self.field_of(result)):
+            def constant(path):
+                raise SystemExit("the bound on an array field must be constant")
+
+            obj, struct, index = place
+            field, notes, _ = self.field_note(struct, index, kind, obj)
+            for note in sorted(notes):
+                if note.startswith("elements:"):
+                    ty = self.integer_element(kind)
+                    if not ty or result in self.elements:
+                        raise SystemExit(f"expected a single bound on an inline integer array {field}")
+                    bound = self.expression(note[9:], constant, False)
+                    if not bound.isdigit() or not 0 < int(bound) < 1 << 64:
+                        raise SystemExit(f"expected a positive constant element bound on {field}")
+                    self.elements[result] = ty, bound, False
         self.size[result] = offset, extent
 
     def on_phi(self, line, result, rest):
@@ -1076,7 +1205,14 @@ class Body:
         arguments = split_arguments(rest[at.end():closing(rest, at.end() - 1)])
         name = bare(target) if target.startswith("@") else self.names.get(target)
         pointers = [(i, argument_value(a)) for i, a in enumerate(arguments) if a.startswith("ptr")]
+        if (name or "").startswith("llvm.mem") and pointers and not (name.startswith("llvm.memset.") and arguments[1].split()[-1] == "0"):
+            # Whole-object writes bypass the annotated field address.
+            self.check_container(pointers[0][1])
+        if self.elements or self.below(name):
+            self.pass_elements(name, arguments, pointers)
         if name and name.startswith("llvm.ptr.annotation"):
+            if pointers[0][1] in self.elements:
+                self.elements[result] = self.elements[pointers[0][1]]
             self.out.append(f"  {result} = getelementptr i8, ptr {pointers[0][1]}, i64 0")
             self.size[result] = self.where(pointers[0][1])
             return
@@ -1113,7 +1249,7 @@ class Body:
             return
         if name == "rws_each_below":
             # what was written before was below what it said then
-            kept, most = beside(self.variable(pointers[0][1]), "each"), arguments[1].split(" ")[-1]
+            kept, most = beside(self.local_array(pointers[0][1]), "each"), arguments[1].split(" ")[-1]
             before = self.new(f"load i64, ptr {kept}")
             self.claim(self.new(f"icmp uge i64 {most}, {before}"), "says less of each element than it did, and so reaches", self.line)
             self.out.append(f"  store i64 {most}, ptr {kept}")

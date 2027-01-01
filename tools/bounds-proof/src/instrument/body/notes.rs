@@ -5,6 +5,7 @@ use expression::Expr;
 #[derive(Clone, Copy)]
 pub(super) enum Lookup<'a> {
     Parameters,
+    Constant,
     Call(&'a Signature, &'a [&'a str]),
     Field {
         base: &'a str,
@@ -109,6 +110,7 @@ impl<'a> Body<'a> {
             return Ok(self.emit(format!("load i64, ptr @{name}")));
         }
         match scope {
+            Lookup::Constant => bail!("the bound on an array field must be constant"),
             Lookup::Parameters => {
                 ensure!(path.len() <= 2, "a note goes through more than one struct");
                 let (&r, (_, ty)) = self
@@ -260,17 +262,7 @@ impl<'a> Body<'a> {
         }
         self.structs_here();
         self.entry_lengths()?;
-        for var in self.each.keys() {
-            ensure!(
-                !var.is_empty()
-                    && self.kept(var)
-                    && self.stored.get(var).is_some_and(|v| v.len() == 1),
-                "RWS_EACH_BELOW() is for a local variable that is set once"
-            );
-            let slot = beside(var, "each");
-            self.out.push(format!("  {slot} = alloca i64"));
-            self.out.push(format!("  store i64 0, ptr {slot}"));
-        }
+        self.begin_elements()?;
         for i in 0..self.params.len() {
             let param = self.params[i];
             if !param.starts_with("ptr") {

@@ -29,41 +29,6 @@ impl Body<'_> {
         None
     }
 
-    pub(super) fn check_each(&mut self, op: &str, rest: &str) {
-        if rest.contains("@rws_each_below(") || matches!(op, "icmp" | "ptrtoint") {
-            return;
-        }
-        for r in rx!(r"%[-\w.]+").find_iter(rest).map(|m| m.as_str()) {
-            let Some(var) = self
-                .variable(r)
-                .filter(|v| self.each.contains_key(*v))
-                .map(str::to_owned)
-            else {
-                continue;
-            };
-            let access = match op {
-                "load" | "store" => {
-                    rx!(r"^(i\d+)(?: [^,]+)?, ptr (%[-\w.]+)(?:, align.*)?$").captures(rest)
-                }
-                "getelementptr" => {
-                    rx!(r"^(?:inbounds |nuw |nusw )*(i\d+), ptr (%[-\w.]+), i\d+ [-%\w.]+$")
-                        .captures(rest)
-                }
-                _ => None,
-            };
-            if let Some(c) = access
-                .filter(|c| &c[2] == r && (self.each[&var].is_empty() || self.each[&var] == c[1]))
-            {
-                self.each.insert(var, c[1].into());
-            } else {
-                self.claim(
-                    "false",
-                    "uses what has a note on each element other than by element, and so reaches",
-                );
-            }
-        }
-    }
-
     // A count can be bounded by another count, itself bounded by the
     // capacity. Follow those fields on a load, never while checking a
     // proposed assignment. A cycle adds no further facts.
@@ -130,19 +95,10 @@ impl Body<'_> {
                     }
                 }
             }
-            if let Some(var) = self
-                .variable(address)
-                .filter(|v| self.each.contains_key(*v))
-            {
-                let most = self.emit(format!("load i64, ptr {}", beside(var, "each")));
-                let unset = self.emit(format!("icmp eq i64 {most}, 0"));
-                let value = self.wide(kind, r, false);
-                let under = self.emit(format!("icmp ult i64 {value}, {most}"));
-                let ok = self.emit(format!("select i1 {unset}, i1 true, i1 {under}"));
-                self.assume(ok);
-            }
+            self.read_element(address, kind, r);
             return Ok(());
         }
+        self.load_elements(address, r);
         if self.kept(address) {
             let at = ["o", "n"].map(|part| {
                 let slot = self.keeps(address, part);
@@ -201,18 +157,7 @@ impl Body<'_> {
     pub(super) fn store(&mut self, line: &str, rest: &str) -> Result<()> {
         let (kind, value, address) = pointers::store_parts(rest)?;
         self.access(address, kind, "writes");
-        if let Some(var) = self
-            .variable(address)
-            .filter(|v| self.each.contains_key(*v))
-        {
-            let most = self.emit(format!("load i64, ptr {}", beside(var, "each")));
-            let n = self.wide(kind, value, false);
-            let under = self.emit(format!("icmp ult i64 {n}, {most}"));
-            self.claim(
-                &under,
-                "sets an element to more than the note on each says, and so reaches",
-            );
-        }
+        self.write_element(address, kind, value);
         if let Some((base, structure, index)) = self.field_of(address) {
             self.set_field(kind, value, &base, &structure, index)?;
         }

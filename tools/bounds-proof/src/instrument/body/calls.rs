@@ -24,7 +24,7 @@ pub(super) fn argument_value(arg: &str) -> &str {
     &arg[attrs.find(arg).map_or(0, |m| m.end())..]
 }
 
-fn position(sig: &Signature, name: &str, count: usize) -> Result<(usize, usize)> {
+pub(super) fn position(sig: &Signature, name: &str, count: usize) -> Result<(usize, usize)> {
     let i = sig
         .params
         .iter()
@@ -160,8 +160,12 @@ impl Body<'_> {
             .filter(|(_, a)| a.starts_with("ptr"))
             .map(|(i, a)| (i, argument_value(a)))
             .collect();
+        self.pass_elements(name, &args, &pointers)?;
         if name.starts_with("llvm.ptr.annotation") {
             let ptr = pointers[0].1;
+            if let Some(array) = self.elements.get(ptr).cloned() {
+                self.elements.insert(r.into(), array);
+            }
             self.out
                 .push(format!("  {r} = getelementptr i8, ptr {ptr}, i64 0"));
             let at = self.bounds(ptr);
@@ -224,8 +228,8 @@ impl Body<'_> {
             }
             "rws_each_below" => {
                 let kept = beside(
-                    self.variable(pointers[0].1)
-                        .context("missing local variable")?,
+                    self.local_array(pointers[0].1)
+                        .context("missing local array or pointer")?,
                     "each",
                 );
                 let most = last(args[1]);

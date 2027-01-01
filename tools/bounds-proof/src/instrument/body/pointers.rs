@@ -91,11 +91,12 @@ impl<'a> Body<'a> {
                         self.escapes.insert(root);
                     }
                 }
-                if let Some(c) =
-                    rx!(r"@rws_each_below\(ptr (?:noundef )?(%[-\w.]+)").captures(&rest)
+                if let Some(c) = rx!(
+                    r"@rws_each_below\(ptr (?:noundef )?(%[-\w.]+), .*?, i64 (?:noundef )?(\d+)\)"
+                )
+                .captures(&rest)
                 {
-                    let var = self.variable(&c[1]).unwrap_or("").to_owned();
-                    self.each.entry(var).or_default();
+                    self.local_elements(&c[1], c[2].parse()?)?;
                 }
             }
         }
@@ -403,6 +404,11 @@ impl<'a> Body<'a> {
     pub(super) fn gep(&mut self, line: &str, r: &str, rest: &str) -> Result<()> {
         self.out.push(line.into());
         let (mut kind, base, steps) = address(rest)?;
+        // A partial aggregate initializer can use a different literal
+        // layout with no named field addresses.
+        if kind.starts_with('{') || kind.starts_with("<{") {
+            self.check_container(base);
+        }
         let [mut offset, mut extent] = self.bounds(base);
         for (i, index) in steps.split(", ").skip(1).enumerate() {
             let (ty, x) = index.split_once(' ').context("missing pointer index")?;
@@ -442,6 +448,9 @@ impl<'a> Body<'a> {
                 self.emit(format!("mul i64 {value}, {size}"))
             };
             offset = self.plus(offset, by);
+        }
+        if kind.starts_with('[') {
+            self.field_elements(r, kind)?;
         }
         self.size.insert(r.into(), [offset, extent]);
         Ok(())

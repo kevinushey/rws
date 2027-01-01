@@ -1,6 +1,7 @@
 //! Instrument one function. Each pointer has an offset and an object size,
 //! both in bytes. For local pointer slots we track the pair in shadow slots.
 mod calls;
+mod elements;
 mod fields;
 mod notes;
 mod pointers;
@@ -32,6 +33,7 @@ pub(super) struct Body<'a> {
     unknowns: Set<String>,
     single: Map<String, u64>,
     each: IndexMap<String, String>,
+    elements: Map<String, elements::Array>,
     steady: Map<String, String>,
     initializes: Set<FieldKey>,
     // None when tracing uses has already proved the field untouched.
@@ -123,6 +125,7 @@ impl<'a> Body<'a> {
             unknowns: Set::default(),
             single: Map::default(),
             each: IndexMap::new(),
+            elements: Map::default(),
             steady: Map::default(),
             initializes: Set::default(),
             incoming: Map::default(),
@@ -252,8 +255,8 @@ impl<'a> Body<'a> {
             self.out.push(line.into_owned());
             return Ok(());
         };
-        if !self.each.is_empty() {
-            self.check_each(op, rest);
+        if !self.elements.is_empty() {
+            self.check_each(r, op, rest)?;
         }
         match op {
             "alloca" => self.alloca(&line, r, rest),

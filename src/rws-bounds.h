@@ -77,10 +77,18 @@
    the code does not need. */
 # define RWS_GHOST(...) __VA_ARGS__
 
-/* A statement about 'p', a local variable that is set once: each element that
-   is written through it is less than this, and so is each that is read. */
-void rws_each_below(const void* p, size_t n);
-# define RWS_EACH_BELOW(p, n) rws_each_below(p, n)
+/* An inline array field, possibly nested. Every unsigned element is below
+   this constant. Check assignments wherever the field is used. */
+# define RWS_ELEMENTS_BELOW(n) RWS_BOUNDS_NOTE("elements:" RWS_BOUNDS_TEXT(n))
+
+/* A helper accepts an array with this element bound. A writable parameter
+   must preserve the caller's bound. RWS_TAKES gives the length separately. */
+# define RWS_TAKES_BELOW(p, n) RWS_BOUNDS_NOTE("below:" #p "=" RWS_BOUNDS_TEXT(n))
+
+/* A local array or a pointer set once. Each element written through it
+   is less than this, and so is each that is read. */
+void rws_each_below(const void* p, size_t n, size_t width);
+# define RWS_EACH_BELOW(p, n) rws_each_below(p, n, sizeof(*(p)))
 
 /* Check a relation on the fields of every entry of a constant table
    and use it at the given index, which must also be in range. */
@@ -119,6 +127,8 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_ENSURES(claim)
 # define RWS_ENSURES_IF_TRUE(claim)
 # define RWS_GHOST(...)
+# define RWS_ELEMENTS_BELOW(n)
+# define RWS_TAKES_BELOW(p, n)
 # define RWS_EACH_BELOW(p, n) ((void) 0)
 # define RWS_TABLE_BOUND(table, i, claim) ((void) 0)
 # define RWS_BOUND(claim) ((void) 0)
