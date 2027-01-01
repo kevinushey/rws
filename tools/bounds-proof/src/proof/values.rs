@@ -299,6 +299,7 @@ impl<'a> Proof<'a> {
             _ => ins.bits,
         };
         let mut out = vec![maximum(bits).minus(&itself)];
+        let exact = (op == "and").then(|| self.value(r, bits, 0));
         let mut of = |i: usize| self.value(p[i], ins.bits, 0);
         match op {
             // Even if a matrix offset wraps, it cannot exceed the
@@ -354,10 +355,10 @@ impl<'a> Proof<'a> {
             }
             "urem" | "and" | "umin" => {
                 let mut by = of(1);
-                if op == "and" {
-                    if let Some(kept) = by.value().and_then(|n| Self::masked(c, p[0], bits, n)) {
-                        out.extend([itself.minus(&kept), kept.minus(&itself)]);
-                    }
+                // A masked register can be asked about by its own name
+                // where it was worked out to be something else.
+                if let Some(exact) = exact.filter(|e| *e != itself) {
+                    out.extend([itself.minus(&exact), exact.minus(&itself)]);
                 }
                 let mask = op == "and"
                     && by

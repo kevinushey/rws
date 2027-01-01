@@ -257,6 +257,31 @@ fn masked_fields() {
     assert_eq!(left, BTreeSet::from([2]));
 }
 
+// The tests left in a fixture of several functions.
+fn left_in(text: &str, asked: &FxHashSet<usize>) -> BTreeSet<usize> {
+    let mut left = BTreeSet::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("define ") {
+        let end = start + rest[start..].find("\n}").expect("unclosed function") + 2;
+        left.extend(bounds_proof::unproved(
+            &rest[start..end],
+            asked,
+            f64::INFINITY,
+        ));
+        rest = &rest[end..];
+    }
+    left
+}
+
+// A count rounded up to bytes and words. The near misses take half as
+// many bytes, and drop the limit that keeps a mask from losing bits.
+#[test]
+fn rounded_shifts() {
+    let asked = FxHashSet::from_iter(1..=5);
+    let left = left_in(include_str!("fixtures/shifts.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 5]));
+}
+
 fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {
     let mut count = 0;
     let mut errors = vec![];

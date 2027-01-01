@@ -99,6 +99,118 @@ fn equality(lines: &Lines) -> Option<(Mono, Poly)> {
     None
 }
 
+// The bounds of one monomial that a row gives with the bounds of the
+// others in it, for a few rounds. A monomial is a nonnegative integer,
+// so each bound is rounded to one. Pairing rows rounds only a row that
+// is left with one monomial, and so can miss what this finds: from
+// x <= 100 and 64y <= x, that y <= 1. False for a contradiction.
+fn narrow(lines: &mut Lines) -> bool {
+    const ROUNDS: usize = 3;
+    const TERMS: usize = 6;
+    let small = |n: &Int| match n {
+        Int::Small(v) => Some(*v),
+        _ => None,
+    };
+    let mut low = FxHashMap::<&Mono, i128>::default();
+    let mut high = FxHashMap::<&Mono, i128>::default();
+    let mut rows = vec![];
+    for (terms, at) in lines.iter() {
+        let Some(at) = small(at) else { continue };
+        let numbers: Option<Vec<i128>> = terms.iter().map(|(_, c)| small(c)).collect();
+        let Some(numbers) = numbers else { continue };
+        if let [c] = numbers[..] {
+            let m = &terms[0].0;
+            if c > 0 {
+                let least = -at.div_euclid(c);
+                if least > 0 {
+                    low.insert(m, least);
+                }
+            } else {
+                high.insert(m, at.div_euclid(-c));
+            }
+        } else if numbers.len() <= TERMS {
+            rows.push((terms, numbers, at));
+        }
+    }
+
+    let mut changed = Vec::<&Mono>::new();
+    for _ in 0..ROUNDS {
+        let before = changed.len();
+        for (terms, numbers, at) in &rows {
+            // The most that each term can be, where that is known.
+            let mut most = Some(*at);
+            let mut open = None;
+            let mut several = false;
+            let mut each = vec![];
+            for ((m, _), &c) in terms.iter().zip(numbers) {
+                let bound = if c > 0 {
+                    high.get(m).copied()
+                } else {
+                    Some(low.get(m).copied().unwrap_or(0))
+                };
+                let term = bound.and_then(|b| b.checked_mul(c));
+                match term {
+                    Some(t) => most = most.and_then(|n| n.checked_add(t)),
+                    None if bound.is_none() => {
+                        several |= open.is_some();
+                        open = Some(m);
+                    }
+                    None => most = None,
+                }
+                each.push(term);
+            }
+            let Some(most) = most else { continue };
+            if several {
+                continue;
+            }
+            for (((m, _), &c), term) in terms.iter().zip(numbers).zip(each) {
+                if open.is_some_and(|o| o != m) {
+                    continue;
+                }
+                // The row with every other term at its most.
+                let rest = most - term.unwrap_or(0);
+                if c > 0 {
+                    let least = -rest.div_euclid(c);
+                    if least > low.get(m).copied().unwrap_or(0) {
+                        low.insert(m, least);
+                        changed.push(m);
+                    }
+                } else {
+                    let bound = rest.div_euclid(-c);
+                    if high.get(m).is_none_or(|&h| bound < h) {
+                        high.insert(m, bound);
+                        changed.push(m);
+                    }
+                }
+                if high
+                    .get(m)
+                    .is_some_and(|&h| h < low.get(m).copied().unwrap_or(0))
+                {
+                    return false;
+                }
+            }
+        }
+        if changed.len() == before {
+            break;
+        }
+    }
+
+    let mut found = vec![];
+    let mut seen = rustc_hash::FxHashSet::default();
+    for m in changed {
+        if !seen.insert(m) {
+            continue;
+        }
+        if let Some(&least) = low.get(m) {
+            found.push(Poly::term(m.clone(), Int::ONE).minus(&Poly::constant(Int::Small(least))));
+        }
+        if let Some(&bound) = high.get(m) {
+            found.push(Poly::constant(Int::Small(bound)).minus(&Poly::term(m.clone(), Int::ONE)));
+        }
+    }
+    found.into_iter().all(|p| keep(p, lines))
+}
+
 pub fn contradicts(constraints: &[Poly], examples: &mut Vec<Example>) -> bool {
     let mut lines = Lines::default();
     let mut steps = Vec::new();
@@ -106,6 +218,9 @@ pub fn contradicts(constraints: &[Poly], examples: &mut Vec<Example>) -> bool {
         if !keep(p.clone(), &mut lines) {
             return true;
         }
+    }
+    if !narrow(&mut lines) {
+        return true;
     }
     while !lines.is_empty() {
         let mut after = Lines::default();
@@ -208,5 +323,31 @@ mod tests {
         assert!(meets(&examples[0], &rows));
         rows.push(y.neg().offset(1));
         assert!(contradicts(&rows, &mut examples));
+    }
+
+    // n + 63 = low + 2^22 * high + 64 * field, with low <= 63 and
+    // n <= limit. A word of a counter below n is past the field only
+    // where high can be more than 0.
+    #[test]
+    fn rounded_bounds() {
+        let [word, field, high, low, n, j] = [0, 1, 2, 3, 4, 5].map(var);
+        let sum = low
+            .plus(&high.scale(&Int::pow2(22)))
+            .plus(&field.scale(&Int::Small(64)));
+        let rows = |limit: i128| {
+            vec![
+                word.minus(&field).offset(-1),
+                field.neg().offset(65535),
+                sum.minus(&n).offset(-63),
+                n.minus(&sum).offset(63),
+                j.minus(&word.scale(&Int::Small(64))).offset(-1),
+                low.neg().offset(63),
+                n.minus(&j),
+                n.neg().offset(limit),
+            ]
+        };
+        let mut examples = Vec::new();
+        assert!(contradicts(&rows(1 << 20), &mut examples));
+        assert!(!contradicts(&rows((1 << 22) + 64), &mut examples));
     }
 }
