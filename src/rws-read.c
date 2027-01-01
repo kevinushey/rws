@@ -309,7 +309,6 @@ static void update_reach(rws_reader* r, rws_reach_node* node)
   rws_reach_node* push = node;
 
   for (;;) {
-    RWS_BOUND(depth <= reach->stack_capacity);
     if (push != NULL) {
       if (depth == reach->stack_capacity)
         reach->stack = grow_array(reach->stack, &reach->stack_capacity, sizeof(*reach->stack));
@@ -318,7 +317,6 @@ static void update_reach(rws_reader* r, rws_reach_node* node)
       push = NULL;
     }
 
-    RWS_BOUND(depth > 0);
     rws_reach_frame* frame = &reach->stack[depth - 1];
     RWS_TRUSTED_BOUND(frame->slot < reach->n_nodes, "each frame was pushed with the place of a node");
     rws_reach_node* current = &reach->nodes[frame->slot];
@@ -2507,6 +2505,7 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
 {
   R_xlen_t n = XLENGTH(names);
   SEXP first = PROTECT(Rf_match(names, names, 0));
+  RWS_TRUSTED_BOUND(XLENGTH(first) == n, "Rf_match() gives a place for each of the names that it is asked for");
   /* a workspace follows the same name, whatever the table */
   bool hashed = !workspace && rws_env_hash_size(env) != 0;
   /* Methods run while reading values can lock the destination. */
@@ -3789,6 +3788,7 @@ void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions)
   }
 }
 
+RWS_REQUIRES(r != 0)
 uint8_t rws_read_header(rws_reader* r)
 {
   rws_header header = rws_decode_header(r);

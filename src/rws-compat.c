@@ -142,6 +142,10 @@ static void need(lookup* l, void* slot, const char* name)
 static void need_value(lookup* l, void* slot, size_t size, const char* name)
 {
   const void* address = l->fn(name, l->data);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(address) >= size,
+    "the variable that R has under this name is of the type that the slot was declared with; no room is used if R has none"
+  );
   if (address != NULL)
     memcpy(slot, address, size);
   else
@@ -180,6 +184,10 @@ static RWS_NORETURN void fail(const char* format, const char* detail)
 {
   if (R_NilValue == NULL) {
     const SEXP* nil = process_symbol("R_NilValue");
+    RWS_TRUSTED_BOUND(
+      RWS_ROOM(nil) >= sizeof(*nil),
+      "the variable that R has under this name is a SEXP; no room is used if the process has none"
+    );
     if (nil == NULL || *nil == NULL)
       no_running_r();
   }
@@ -201,6 +209,7 @@ void rws_not_initialized(void)
   fail("rws: %s", "the library has not been initialized, or initializing it failed");
 }
 
+RWS_REQUIRES(use <= RWS_VALUE(RWS_USE_OBJECT_BIT))
 void rws_lacks_internal(const char* name, rws_use use)
 {
   static const char* const uses[] = {
@@ -529,8 +538,12 @@ static void force_binding_by_value(SEXP sym, SEXP env)
 
 /* ---- attributes without SET_ATTRIB or SET_OBJECT ---- */
 
+RWS_GHOST(enum { CELL_BYTES = sizeof(SEXP) };)
+RWS_CONSTANT(CELL_BYTES)
+
 /* Follow the cells of a pairlist along the attributes of an object: what
    is left of the list, or NULL from the first attribute that differs. */
+RWS_TAKES(data, RWS_VALUE(CELL_BYTES))
 static SEXP follow_attribute(SEXP name, SEXP value, void* data)
 {
   SEXP* cell = data;
@@ -711,6 +724,10 @@ static size_t optional_index(const char* name)
 static void require_internal(lookup* l, const char* name)
 {
   size_t i = optional_index(name);
+  RWS_TRUSTED_BOUND(
+    i < RWS_OPTIONAL_INTERNALS,
+    "each caller gives the name of an internal as a literal that 'optional_internals' has"
+  );
   if (required_internals[i])
     return;
   required_internals[i] = true;

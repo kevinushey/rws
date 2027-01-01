@@ -114,10 +114,10 @@ typedef struct rws_runtime {
      does not have them: see rws_wrap(), rws_utf8_locale() and
      rws_hold_interrupts() */
   SEXP (*try_wrap)(SEXP x);
-  const unsigned char* utf8_locale; /* R's 'utf8locale' */
-  volatile unsigned char* interrupts_pending;   /* R's 'R_interrupts_pending' */
-  volatile unsigned char* interrupts_suspended; /* R's 'R_interrupts_suspended' */
-  volatile unsigned char* user_break;           /* R's 'UserBreak', which R has only on Windows */
+  const unsigned char* utf8_locale RWS_HAS(1); /* R's 'utf8locale' */
+  volatile unsigned char* interrupts_pending RWS_HAS(1);   /* R's 'R_interrupts_pending' */
+  volatile unsigned char* interrupts_suspended RWS_HAS(1); /* R's 'R_interrupts_suspended' */
+  volatile unsigned char* user_break RWS_HAS(1);           /* R's 'UserBreak', which R has only on Windows */
 
   /* R_withCallingErrorHandler(), which R has from 4.0 on. Without it, the
      handlers of an error of R's own run while a write holds interrupts. */
@@ -238,6 +238,8 @@ typedef enum rws_use {
 } rws_use;
 
 /* Signal the R error of an R that does not have the internal 'name', which 'use' needs. */
+RWS_CONSTANT(RWS_USE_OBJECT_BIT)
+RWS_REQUIRES(use <= RWS_VALUE(RWS_USE_OBJECT_BIT))
 RWS_NORETURN void rws_lacks_internal(const char* name, rws_use use);
 
 /*

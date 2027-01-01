@@ -867,6 +867,7 @@ typedef enum rws_search {
 } rws_search;
 
 /* What 'fn' returns, or the condition if an error ends it. */
+RWS_TAKES(failed, 1)
 SEXP rws_try(SEXP (*fn)(void*), void* data, bool* failed);
 
 /*
@@ -2743,6 +2744,7 @@ void rws_read_rows(rws_reader* r, uint8_t* data, const uint8_t* source, unsigned
    to r->encoding. */
 RWS_TAKES(versions, RWS_WRITER_BYTES)
 void rws_read_writer(rws_reader* r, uint8_t flags, uint8_t* versions);
+RWS_REQUIRES(r != 0)
 RWS_INITIALIZES(r, work_room) uint8_t rws_read_header(rws_reader* r);
 SEXP rws_read_object(rws_reader* r);
 /* A workspace is read in full and the end marker checked before any of
