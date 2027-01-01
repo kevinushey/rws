@@ -30,6 +30,8 @@ const CASES: usize = 24;
 const LOOPS: usize = 2;
 const EXAMPLES: usize = 40;
 const DEPTH: usize = 3;
+// Ways into a block, for a proof by each of them where no register differs.
+const JOINS: usize = 4;
 
 #[derive(Copy, Clone, Hash, PartialEq, Eq)]
 enum Key<'a> {
@@ -60,6 +62,8 @@ struct Layer<'a> {
 pub struct Proof<'a> {
     code: &'a Code<'a>,
     split: Map<&'a str, &'a str>,
+    // Whether the proof at hand is by each way into a block.
+    ways: bool,
     layers: Vec<Layer<'a>>,
     supposed: Map<&'a str, Facts>,
     multiples: Map<&'a str, Facts>,
@@ -78,6 +82,7 @@ impl<'a> Proof<'a> {
         Self {
             code,
             split: Map::default(),
+            ways: false,
             layers: vec![Layer::default()],
             supposed: Map::default(),
             multiples: Map::default(),

@@ -273,6 +273,16 @@ fn left_in(text: &str, asked: &FxHashSet<usize>) -> BTreeSet<usize> {
     left
 }
 
+// A way into a block can hold what no register there records. The
+// near misses lack the test on one way, ask for one less, and ask at a
+// loop head about the way into the loop alone.
+#[test]
+fn ways_into_a_block() {
+    let asked = FxHashSet::from_iter(1..=5);
+    let left = left_in(include_str!("fixtures/ways.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 4, 5]));
+}
+
 // A count rounded up to bytes and words. The near misses take half as
 // many bytes, and drop the limit that keeps a mask from losing bits.
 #[test]

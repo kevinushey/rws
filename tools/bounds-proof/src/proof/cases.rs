@@ -43,28 +43,11 @@ impl<'a> Proof<'a> {
                 .copied()
                 .filter(|r| c.defs[r].op == "phi")
                 .collect();
-            if join.incoming.iter().all(|&before| {
-                let given: Vec<_> = together
-                    .iter()
-                    .map(|r| c.defs[r].incoming_value(before))
-                    .collect();
-                let mut more = self.facts(before, depth + 1);
-                more.push(self.edge(before, home, depth + 1));
-                // The size and capacity after a reserve can both be
-                // phis. Use the postcondition on their incoming edge.
-                if given.len() > 1 {
-                    more.extend(self.differences(&[], &more, &given));
-                }
-                let mut all = facts.clone();
-                all.extend(
-                    more.into_iter()
-                        .filter(|w| w.len() != 1 || !w[0].is_empty()),
-                );
-                self.split.insert(home, before);
-                let answer = self.put(&together, &given, asked, &all, block, depth);
-                self.split.remove(home);
-                answer
-            }) {
+            if join
+                .incoming
+                .iter()
+                .all(|&before| self.came(before, home, &together, asked, facts, block, depth))
+            {
                 return true;
             }
         }
@@ -108,6 +91,122 @@ impl<'a> Proof<'a> {
             if answer {
                 return true;
             }
+        }
+        // Asked again about what the open facts hold, the ways were tried.
+        let named: Atoms = asked.iter().flat_map(Poly::atoms).collect();
+        if !(depth == 0 || self.ways) || named.iter().all(|a| !about.contains(a)) {
+            return false;
+        }
+        // A failed attempt takes no work from what is tried after it.
+        let work = self.work;
+        let answer = self.by_ways(asked, facts, about, block, depth);
+        if !answer {
+            self.work = work;
+        }
+        answer
+    }
+
+    // The proof with a block come to from one of the blocks before it.
+    #[allow(clippy::too_many_arguments)]
+    fn came(
+        &mut self,
+        before: &'a str,
+        home: &'a str,
+        together: &[&'a str],
+        asked: &[Poly],
+        facts: &Facts,
+        block: &'a str,
+        depth: usize,
+    ) -> bool {
+        let c = self.code;
+        let given: Vec<_> = together
+            .iter()
+            .map(|r| c.defs[r].incoming_value(before))
+            .collect();
+        let mut more = self.facts(before, depth + 1);
+        more.push(self.edge(before, home, depth + 1));
+        // The size and capacity after a reserve can both be
+        // phis. Use the postcondition on their incoming edge.
+        if given.len() > 1 {
+            more.extend(self.differences(&[], &more, &given));
+        }
+        let mut all = facts.clone();
+        all.extend(
+            more.into_iter()
+                .filter(|w| w.len() != 1 || !w[0].is_empty()),
+        );
+        self.split.insert(home, before);
+        let answer = self.put(together, &given, asked, &all, block, depth);
+        self.split.remove(home);
+        answer
+    }
+
+    // Split on the ways into a block that every way to this one goes
+    // through, where no register says which way it was but one of the
+    // ways holds something about what is asked. As for a phi, the block
+    // is no loop head, so what held on the way into it holds here: a
+    // register of a fact there is set again only on a way that comes
+    // into the block again.
+    fn by_ways(
+        &mut self,
+        asked: &[Poly],
+        facts: &Facts,
+        about: &Atoms,
+        block: &'a str,
+        depth: usize,
+    ) -> bool {
+        let c = self.code;
+        let (mut name, mut tried) = (block, 0);
+        // One block for a way of another, to keep the search small.
+        let most = if self.ways { 1 } else { 2 };
+        while name != c.order[0] && tried < most {
+            if let Some(&before) = self.split.get(name) {
+                // What holds on that way is among the facts.
+                name = before;
+                continue;
+            }
+            let join = &c.blocks[name];
+            let into: Vec<&'a str> = join
+                .incoming
+                .iter()
+                .copied()
+                .filter(|b| c.above.contains_key(b))
+                .collect();
+            if (2..=JOINS).contains(&into.len()) && !c.loops.contains_key(name) {
+                let mut told = false;
+                for &before in &into {
+                    let mut more = self.facts(before, depth + 1);
+                    more.push(self.edge(before, name, depth + 1));
+                    told = more.iter().any(|w| {
+                        !facts.contains(w)
+                            && w.iter()
+                                .flatten()
+                                .flat_map(Poly::atoms)
+                                .any(|a| about.contains(&a))
+                    });
+                    if told {
+                        break;
+                    }
+                }
+                if told {
+                    tried += 1;
+                    let together: Vec<_> = join
+                        .defs
+                        .iter()
+                        .copied()
+                        .filter(|r| c.defs[r].op == "phi")
+                        .collect();
+                    let within = std::mem::replace(&mut self.ways, true);
+                    let answer = into
+                        .iter()
+                        .all(|&b| self.came(b, name, &together, asked, facts, block, depth));
+                    self.ways = within;
+                    if answer {
+                        return true;
+                    }
+                }
+            }
+            name = c.above[name];
         }
         false
     }
