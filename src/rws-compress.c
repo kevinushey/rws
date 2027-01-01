@@ -896,6 +896,8 @@ static bool text_block(size_t payload_bytes, size_t n, unsigned width)
  * where it stays until the next block is looked at.
  */
 RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE) RWS_REQUIRES(follow == 0 || trial != 0)
+RWS_REQUIRES(packing == 0 || width == 4 || width == 8)
 static rws_encoding encode_block(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -1959,6 +1961,8 @@ static rws_encoding try_text_encodings(
 /* Start with the ordinary encodings and update the trial that the next
    full block can follow. Later filters can invalidate it. Return whether
    the run sample also warrants trying a run-length block. */
+RWS_REQUIRES(search->trial == 0 || search->n == RWS_BLOCK_SIZE)
+RWS_REQUIRES(search->plan == 0 || search->width == 4 || search->width == 8)
 static bool try_ordinary_block(block_search* search, bool eligible, bool text)
 {
   rws_writer* w = search->writer;
@@ -2774,6 +2778,7 @@ bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, si
  * larger than they need be until the next trial.
  */
 RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)
 static size_t process_block(
   rws_writer* w,
   const uint8_t* data,
