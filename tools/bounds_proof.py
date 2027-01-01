@@ -613,7 +613,16 @@ class Proof:
         def of(i, width=None):
             return self.value(parts[i], width or self.bits(kind))
 
-        if op == "shl":
+        # A wrapped offset cannot exceed the full product plus the row.
+        # A sum loses at most one modulus, a difference can only gain one.
+        if op == "mul":
+            result.append(plus(times(of(0), of(1)), itself, -1))
+        elif op == "add":
+            lost = plus(plus(of(0), of(1)), itself, -1)
+            result += [plus(number(1 << bits), lost, -1), lost]
+        elif op == "sub":
+            result.append(plus(plus(itself, of(1)), of(0), -1))
+        elif op == "shl":
             # Bits lost to wrapping can only reduce the unsigned product.
             shift = whole(parts[1], bits)
             if shift is not None and shift < bits:

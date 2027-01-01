@@ -61,6 +61,14 @@ fn wrapping_left_shift() {
 }
 
 #[test]
+fn wrapping_matrix_offset() {
+    let asked = FxHashSet::from_iter(1..=5);
+    let body = include_str!("fixtures/scaled.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([4, 5]));
+}
+
+#[test]
 fn subtract_scaled_index() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/stride.ll");

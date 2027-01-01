@@ -112,6 +112,10 @@ def main():
     found = prove((wrapping, {1, 2, 3}, float("inf")))
     failed += found != {2, 3}
     print(f"{'ok' if found == {2, 3} else 'FAILED'}: upper bound for a wrapping left shift")
+    scaled = (FIXTURES / "scaled.ll").read_text(encoding="utf-8")
+    found = prove((scaled, set(range(1, 6)), float("inf")))
+    failed += found != {4, 5}
+    print(f"{'ok' if found == {4, 5} else 'FAILED'}: wrapping matrix offsets")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}

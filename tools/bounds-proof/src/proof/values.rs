@@ -211,6 +211,16 @@ impl<'a> Proof<'a> {
         let mut out = vec![maximum(bits).minus(&itself)];
         let mut of = |i: usize| self.value(p[i], ins.bits, 0);
         match op {
+            // Even if a matrix offset wraps, it cannot exceed the
+            // full product plus the row. A sum loses at most one
+            // modulus, and a difference can only gain one.
+            "mul" => out.push(of(0).times(&of(1)).minus(&itself)),
+            "add" => {
+                let lost = of(0).plus(&of(1)).minus(&itself);
+                out.push(Poly::constant(Int::pow2(bits)).minus(&lost));
+                out.push(lost);
+            }
+            "sub" => out.push(itself.plus(&of(1)).minus(&of(0))),
             "shl" => {
                 // Bits lost to wrapping can only reduce the unsigned product.
                 if let Some(n) = Int::unsigned(p[1], bits)
