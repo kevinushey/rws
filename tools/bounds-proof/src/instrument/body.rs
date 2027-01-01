@@ -278,6 +278,14 @@ impl<'a> Body<'a> {
     }
 
     fn wide(&mut self, kind: &str, value: &str, signed: bool) -> String {
+        if kind == "ptr" {
+            return self.emit(format!("ptrtoint ptr {value} to i64"));
+        }
+        match value {
+            "false" => return "0".into(),
+            "true" => return "1".into(),
+            _ => (),
+        }
         // LLVM prints e.g. UINT8_MAX as i8 -1. A comparison with a
         // tag of 255 must see the value in the field's own width.
         let literal = !signed && kind.starts_with('i') && value.starts_with('-');

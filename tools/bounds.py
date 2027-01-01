@@ -361,6 +361,10 @@ class Body:
 
     def wide(self, kind, value, signed=False):
         """A number as one of 64 bits."""
+        if kind == "ptr":
+            return self.new(f"ptrtoint ptr {value} to i64")
+        if value in ("true", "false"):
+            return "1" if value == "true" else "0"
         # An unsigned tag of 255 can be written as i8 -1.
         literal = not signed and kind.startswith("i") and value.startswith("-")
         if kind == "i64" or not value.startswith("%") and not literal:
@@ -657,7 +661,8 @@ class Body:
 
         def lookup(path):
             index = [n for n, _ in listed].index(path[0]) + (len(arguments) - len(listed))
-            kind, value = arguments[index].split(" ")[0], arguments[index].split(" ")[-1]
+            arg = arguments[index]
+            kind, value = arg.split(" ")[0], arg[arg.index("getelementptr"):] if "getelementptr" in arg else arg.split(" ")[-1]
             if len(path) == 1:
                 return self.wide(kind, value, self.s.types.signed(listed[index - len(arguments) + len(listed)][1]))
             return self.read_field(value, self.s.types.struct(listed[index - len(arguments) + len(listed)][1]), path[-1])
@@ -666,11 +671,17 @@ class Body:
 
     def parameter_names(self):
         """Register of a parameter -> (its name, its type)."""
-        result, kept = {}, {}
+        result, kept, extended = {}, {}, {}
         for line in self.lines:
+            # Clang spills an i1 parameter to an i8 local.
+            found = re.match(r"\s+(" + LOCAL + r") = zext i1 (" + LOCAL + r") to i8\b", line)
+            if found:
+                extended[found.group(1)] = found.group(2)
             found = re.match(r"\s+store \S+ (" + LOCAL + r"), ptr (" + LOCAL + ")", line)
-            if found and found.group(1) in self.arguments.values():
-                kept.setdefault(found.group(2), found.group(1))
+            if found:
+                value = extended.get(found.group(1), found.group(1))
+                if value in self.arguments.values():
+                    kept.setdefault(found.group(2), value)
             found = re.search(r"#dbg_declare\(ptr (" + LOCAL + r"), (!\d+)", line)
             if found and self.s.info.number(found.group(2), "arg"):
                 variable = self.s.info

@@ -138,7 +138,10 @@ impl<'a> Body<'a> {
                     .context("missing argument")?;
                 let ty = &sig.params[i].1;
                 if path.len() == 1 {
-                    Ok(self.wide(first_type(arg), last(arg), ty.signed))
+                    let value = arg
+                        .find("getelementptr")
+                        .map_or_else(|| last(arg), |at| &arg[at..]);
+                    Ok(self.wide(first_type(arg), value, ty.signed))
                 } else {
                     self.read_field(last(arg), &ty.structure, path.last().unwrap())
                 }

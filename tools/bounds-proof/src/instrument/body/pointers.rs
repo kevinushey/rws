@@ -36,9 +36,17 @@ fn base(rest: &str) -> Option<&str> {
 impl<'a> Body<'a> {
     pub(super) fn inspect(&mut self) -> Result<()> {
         let mut saved = Map::default();
+        let mut extended = Map::default();
         for &line in self.lines {
+            // Clang spills a Boolean parameter to an i8 local. Its
+            // declaration still names the original i1 argument.
+            if let Some(c) = rx!(r"^\s+(%[-\w.]+) = zext i1 (%[-\w.]+) to i8\b").captures(line) {
+                let (_, [to, from]) = c.extract();
+                extended.insert(to, from);
+            }
             if let Some(c) = rx!(r"^\s+store \S+ (%[-\w.]+), ptr (%[-\w.]+)").captures(line) {
                 let (_, [value, ptr]) = c.extract();
+                let value = extended.get(value).copied().unwrap_or(value);
                 if self.params.iter().any(|arg| last(arg) == value) {
                     saved.entry(ptr).or_insert(value);
                 }
