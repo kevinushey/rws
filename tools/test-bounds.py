@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bounds
+import bounds_proof
 
 PRELUDE = """
 #include <stdbool.h>
@@ -122,13 +123,65 @@ RWS_REQUIRES(n >= 1) int h2(in* r, size_t n) { return fill(r, n) ? r->cur[1] : 0
 RWS_TAKES(p, n) RWS_REQUIRES(kind == 0 || n >= used + 8) void h3(uint8_t* p, size_t n, size_t used, unsigned kind) { switch (kind) { case 2: sink(p); break; case 7: case 8: memset(p + used, 0, 8); break; case 9: sink(NULL); } }
 RWS_TAKES(p, n) RWS_REQUIRES(kind == 7 || n >= used + 8) void h4(uint8_t* p, size_t n, size_t used, unsigned kind) { switch (kind) { case 2: sink(p); break; case 7: case 8: memset(p + used, 0, 8); break; case 9: sink(NULL); } } //!
 """,
+    "each element of an array, and what a call only reads": """
+typedef struct in { const uint8_t* cur RWS_UNTIL(end); const uint8_t* end; size_t room; uint8_t* work RWS_HAS(room); } in;
+typedef struct block { size_t size RWS_AT_MOST(64); uint8_t kind; size_t packed; } block;
+void change(in* r);
+void header(block* b);
+RWS_TAKES(p, n) __attribute__((noinline)) void dump(const in* r, uint8_t* p, size_t n) { memset(p, (int) r->room, n); sink(p); }
+RWS_TAKES(p, 2 * n) void i1(uint16_t* p, size_t n, uint8_t* to, const uint8_t* from) { uint8_t a[64]; uint16_t* at = p; RWS_EACH_BELOW(at, 64); for (size_t i = 0; i < n; i++) if (i < 64) at[i] = (uint16_t) i; for (size_t i = 0; i < n; i++) a[at[i]] = 1; sink(a); }
+RWS_TAKES(p, 2 * n) void i2(uint16_t* p, size_t n) { uint8_t a[63]; uint16_t* at = p; RWS_EACH_BELOW(at, 64); for (size_t i = 0; i < n; i++) a[at[i]] = 1; sink(a); } //!
+RWS_TAKES(p, 2 * n) void i3(uint16_t* p, size_t n) { uint16_t* at = p; RWS_EACH_BELOW(at, 64); for (size_t i = 0; i < n; i++) if (i <= 64) at[i] = (uint16_t) i; } //!
+RWS_TAKES(p, 2 * n) void i4(uint16_t* p, size_t n) { uint16_t* at = p; RWS_EACH_BELOW(at, 64); RWS_EACH_BELOW(at, 63); if (n) at[0] = 0; } //!
+RWS_TAKES(p, 4) int i5(const uint8_t* p) { return p ? p[3] : 0; }
+int i6(void) { return i5(NULL); }
+int i7(size_t n) { return i5(malloc(n < 4 ? 4 : n)); }
+int i8(size_t n) { return i5(malloc(n)); } //!
+RWS_TAKES(p, 64) RWS_STEADY(b) void i9(in* r, const block* b, uint8_t* p) { size_t n = b->packed; change(r); if (b->packed == n && n <= 64) memset(p, b->kind, b->packed); }
+RWS_TAKES(p, 64) RWS_STEADY(b) void i10(in* r, const block* b, uint8_t* p) { size_t n = b->packed; change(r); if (b->packed == n && n <= 65) memset(p, b->kind, b->packed); } //!
+RWS_TAKES(p, 8) void i11(in* r, uint8_t* p) { if (r->end - r->cur < 3) return; dump(r, p, 8); r->cur += 3; }
+RWS_TAKES(p, 8) void i12(in* r, uint8_t* p) { if (r->end - r->cur < 3) return; dump(r, p, 8); r->cur += 4; } //!
+void i13(in* r) { if (r->end - r->cur < 3) return; change(r); r->cur += 3; } //!
+void i14(void) { uint8_t a[64]; block b; header(&b); size_t n = b.size; header(&b); memset(a, 0, n); sink(a); }
+void i15(void) { uint8_t a[63]; block b; header(&b); size_t n = b.size; header(&b); memset(a, 0, n); sink(a); } //!
+""",
+    "what a block within a block takes": """
+RWS_TAKES(p, n) RWS_REQUIRES(width == 4 || width == 8) void j1(uint8_t* p, size_t n, unsigned width) { for (size_t i = 0; i < n / width; i++) if (width == 8) memset(p + i * 8, 0, 8); else memset(p + i * 4, 0, 4); }
+RWS_TAKES(p, n) RWS_REQUIRES(width == 4 || width == 8) void j2(uint8_t* p, size_t n, unsigned width) { for (size_t i = 0; i < n / width; i++) if (width == 4) memset(p + i * 8, 0, 8); else memset(p + i * 4, 0, 4); } //!
+void j3(uint8_t* p, unsigned width) { if (width == 4 || width == 8) j1(NULL, 0, width); }
+void j4(uint8_t* p, unsigned width) { if (width == 4 || width == 6) j1(NULL, 0, width); } //!
+RWS_TAKES(p, n) RWS_TAKES(q, m) void j5(uint8_t* p, size_t n, const uint8_t* q, size_t m) { size_t at = 0; for (size_t i = 0; i < m; i++) { bool k = q[i] & 1; size_t size = k ? 38 : 34; if (n - at < size) return; if (k) memset(p + at, 0, 38); else memset(p + at, 1, 34); at += size; } }
+RWS_TAKES(p, n) RWS_TAKES(q, m) void j6(uint8_t* p, size_t n, const uint8_t* q, size_t m) { size_t at = 0; for (size_t i = 0; i < m; i++) { bool k = q[i] & 1; size_t size = k ? 38 : 34; if (n - at < size) return; if (!k) memset(p + at, 0, 38); else memset(p + at, 1, 34); at += size; } } //!
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) RWS_REQUIRES(width == 4 || width == 8) void j7(uint8_t* p, size_t n, size_t size, unsigned width) { size_t runs = size / 4; if (size % 4 || runs > n / width / 3) return; memset(p + 2 * size, 0, runs * width); }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) RWS_REQUIRES(width == 4 || width == 8) void j8(uint8_t* p, size_t n, size_t size, unsigned width) { size_t runs = size / 4; if (size % 4 || runs > n / width / 2) return; memset(p + 2 * size, 0, runs * width); } //!
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j9(uint8_t* p, size_t n, size_t size) { size_t rows = size / 4; if (size != n || size % 4) return; memset(p, 0, rows * 4); if (rows) memset(p + size - 4, 0, 4); }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j10(uint8_t* p, size_t n, size_t size) { size_t rows = size / 4; if (size != n || size % 2) return; memset(p, 0, rows * 4 + size % 4); if (rows) memset(p + rows * 4, 0, 1); } //!
+RWS_TAKES(p, n) RWS_TAKES(q, n) RWS_REQUIRES(stride > 0) void j11(const uint8_t* p, size_t n, unsigned stride, uint8_t* q) { size_t rows = n / stride, rest = n % stride; for (size_t j = 0; j < stride; j++) { const uint8_t* plane = p + j * rows + (j < rest ? j : rest); for (size_t i = 0; i < rows; i++) q[i * stride + j] = plane[i]; } }
+RWS_TAKES(p, n) RWS_TAKES(q, n) RWS_REQUIRES(stride > 0) void j12(const uint8_t* p, size_t n, unsigned stride, uint8_t* q) { size_t rows = n / stride, rest = n % stride; for (size_t j = 0; j < stride; j++) { const uint8_t* plane = p + j * rows + (j < rest ? j : rest) + 1; for (size_t i = 0; i < rows; i++) q[i * stride + j] = plane[i]; } } //!
+static bool fits(size_t size, unsigned kind, size_t room) { return kind <= 2 && (kind == 0 || size > 1) && size + 8 <= room; }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j13(uint8_t* p, size_t n, size_t size, unsigned kind) { uint8_t a[3]; if (size > n || !fits(size, kind, n)) return; memset(p + size, 0, 8); a[kind] = 1; sink(a); }
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j14(uint8_t* p, size_t n, size_t size, unsigned kind) { uint8_t a[2]; if (size > n || !fits(size, kind, n)) return; memset(p + size, 0, 8); a[kind] = 1; sink(a); } //!
+RWS_TAKES(p, n) RWS_REQUIRES(n <= 65536) void j15(uint8_t* p, size_t n, size_t size, unsigned kind) { if (size > n || !fits(size, kind, n)) return; memset(p + size, 0, 9); } //!
+RWS_TAKES(p, n) RWS_TAKES(q, 6) void j16(uint8_t* p, size_t n, const uint8_t* q) { size_t total = 0; for (unsigned i = 0; i < 6; i++) { size_t size = q[i]; if (!size) continue; uint8_t* to = NULL; if (i) { if (size > n - total) return; to = p + total; total += size; } sink(to); if (to) memset(to, 0, size); } }
+RWS_TAKES(p, n) RWS_TAKES(q, 6) void j17(uint8_t* p, size_t n, const uint8_t* q) { size_t total = 0; for (unsigned i = 0; i < 6; i++) { size_t size = q[i]; if (!size) continue; uint8_t* to = NULL; if (i) { if (size > n - total) return; to = p + total; } total += size; sink(to); if (to) memset(to, 0, size); } } //!
+RWS_TAKES(p, n) void j18(uint8_t* p, size_t n, size_t k) { if (k < n) memset(p + 1, 0, n - k - 1); }
+RWS_TAKES(p, n) void j19(uint8_t* p, size_t n, size_t k) { if (k <= n) memset(p + 1, 0, n - k - 1); } //!
+RWS_TAKES(p, n) void j20(uint8_t* p, size_t n, unsigned width) { if (width == 8) for (size_t i = 0; i < n / width; i++) memset(p + i * 8, 0, 8); }
+RWS_TAKES(p, n) void j21(uint8_t* p, size_t n, unsigned width) { if (width == 8) for (size_t i = 0; i < n / 8; i++) { memset(p + i * width, 0, 8); width++; } } //!
+""",
+}
+
+
+# Lines that clang writes for the library, and for none of the cases above: what the prover is to make of them.
+READINGS = {
+    "phi ptr [ inttoptr (i64 32 to ptr), %a ], [ null, %\"b c\" ]": ("phi", "", "ptr", (("inttoptr (i64 32 to ptr)", "a"), ("null", '"b c"'))),
 }
 
 
 def look(path, reach, clang, directory):
     notes, known = bounds.look((path, "case.c"))
-    checks, _, left, _ = bounds.prove((clang, path, "case.c", notes, known, reach, False))
-    return checks, left
+    checks, left, _, bodies = bounds.test((clang, path, "case.c", notes, known, reach, False))
+    return checks, set().union(*(bounds.prove((body, left, float("inf"))) for body in bodies))
 
 
 def run(case):
@@ -155,6 +208,12 @@ def run(case):
 
 def main():
     failed = 0
+    for line, expected in READINGS.items():
+        found = bounds_proof.Proof.read(line)
+        failed += found != expected
+        print(f"{'ok' if found == expected else 'FAILED'}: reading {line}")
+        if found != expected:
+            print(f"  {found}")
     with ThreadPoolExecutor(4) as pool:
         for name, problems, wrong, _ in pool.map(run, CASES.items()):
             failed += bool(problems)

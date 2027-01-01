@@ -17,8 +17,13 @@ python tools/test-bounds.py
 
 The first takes some seconds for the whole library and shows what clang
 cannot prove by itself. The second adds the proofs of `bounds_proof.py`,
-which take from some seconds to several minutes a file. The third has small
-cases of what is to be reported and of what is not.
+which take some seconds for that file and about 40 for the whole library on
+a laptop. The third has small cases of what is to be reported and of what is
+not.
+
+Each function is looked at in a process of its own, for 30 seconds at most,
+which `--seconds` changes. What is left of one when its time is over counts
+as not proved.
 
 It needs nothing but Python and clang. Its cases pass with clang 20 on
 Windows, 21 and 23 on macOS and 22 on Linux. It is not part of CI.
@@ -49,17 +54,18 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_UNTIL(field)` | what the field points to ends where `field` points |
 | `RWS_AT_MOST(n)` | the field is never more than `n` |
 | `RWS_FIXED` | the field is not changed once the struct was made |
-| `RWS_TAKES(p, n)` | the function is given `n` elements at `p` |
+| `RWS_TAKES(p, n)` | the function is given `n` elements at `p`, or `NULL` |
 | `RWS_REQUIRES(claim)` | this is so when the function is called |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
+| `RWS_EACH_BELOW(p, n)` | each element that is set or read through the variable `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
 | `RWS_TRUSTED_BOUND(claim, why)` | this is so, for a reason the checker cannot see |
 
 All but the last and `RWS_STEADY()` are checked as well as used: what a
 function requires where it is called, what it ensures where it returns, and
-what a field has where it is set. A reader of a block inside a block works in
+what a field or an element has where it is set. A reader of a block inside a block works in
 the output of the outer one, so that `work` has a size that no field says.
 `work_room` is a ghost for that.
 
@@ -81,19 +87,20 @@ this build, and what comes after a line that is reported.
 - Zstandard keeps to what its notes say: its own code is not looked at.
 - What a field with a note is set to is looked at where that is done. Whoever
   sets a pointer and its number sets the number first.
+- Nothing but the variable that `RWS_EACH_BELOW()` names is used to set those
+  elements, and each of them was set before it is read.
 
 It does not look at null pointers, memory that was never set, or whether
 what a function of R's or of the C library is given is large enough.
 
 ## Where it stands
 
-In December 2026, of 16,629 tests in the library, clang proves 14,259 by
-itself. Of the 2,370 that are left, 603 are of memory that nothing says the
-size of. Most of the others need notes as well.
+In December 2026, of 16,720 tests in the library, clang proves 14,384 by
+itself, and `bounds_proof.py` 214 more. Of the 2,122 that are left, 561 are
+of memory that nothing says the size of. Most of the others need notes as
+well.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
-has any. Of its 331 tests 41 are left, and a few functions that it calls have
-none yet. None of what is left was found to be a mistake, and none of it was
-shown not to be one. The notes that it needs next are on what
-`rws_read_block_header()` leaves in a block, and on the streams of
-`read_records()`.
+has all of its notes: nothing is left of its 350 tests. That takes for
+granted what the notes say of functions in other files, which is checked
+there, and a few of those have no notes yet.

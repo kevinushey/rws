@@ -218,6 +218,7 @@ class Body:
         self.steady = {}  # a parameter whose struct stays as it is -> a copy of it
         self.started = {}  # (struct, its type, the field where it ends) -> what its start was set to
         self.single = {}  # a pointer that only its type says something of -> the bytes of one of those
+        self.each = {}  # a local variable whose elements are all below something -> the type of one
         found = re.search("(" + SYMBOL + r")\(", self.head)
         self.name = bare(found.group(1))
         end = closing(self.head, found.end() - 1)
@@ -254,6 +255,9 @@ class Body:
                     self.escapes.add(self.root(value[4:]))
             elif op in ("call", "tail", "ret", "phi", "select") and "@llvm." not in rest:
                 self.escapes |= {self.root(r) for r in re.findall(r"ptr [^%@,()]*(" + LOCAL + ")", rest)}
+                found = re.search(r"@rws_each_below\(ptr (?:noundef )?(" + LOCAL + ")", rest)
+                if found:
+                    self.each[self.variable(found.group(1))] = None
         self.moving = {}
 
     def root(self, register):
@@ -266,6 +270,18 @@ class Body:
             if not found:
                 return None
             register = found.group(1)
+        return None
+
+    def variable(self, register):
+        """The local variable that a pointer was read from, before it was moved, or None."""
+        for _ in range(60):
+            op, rest = self.defs.get(register, ("", ""))
+            found = re.search(r", ptr (" + LOCAL + ")", rest) if op in ("getelementptr", "load") else None
+            if not found:
+                return None
+            register = found.group(1)
+            if op == "load":
+                return register if self.defs.get(register, ("",))[0] == "alloca" else None
         return None
 
     def moved(self, register):
@@ -328,13 +344,15 @@ class Body:
         self.unknowns.add(register)
         return register
 
-    def test(self, at, size, what, line):
-        """That so many bytes are there, from where a pointer is."""
+    def test(self, at, size, what, line, null=None):
+        """That so many bytes are there, from where a pointer is, unless that is nowhere."""
         offset, extent = at
         inside = self.new(f"icmp ule i64 {offset}, {extent}")
         left = self.new(f"sub i64 {extent}, {offset}")
         enough = self.new(f"icmp ule i64 {size}, {left}")
         both = self.new(f"select i1 {inside}, i1 {enough}, i1 false")
+        if null:
+            both = self.new(f"select i1 {null}, i1 true, i1 {both}")
         self.claim(both, what, line, extent in self.unknowns)
 
     def claim(self, both, what, line, sizeless=False):
@@ -508,9 +526,13 @@ class Body:
             if f"steady:{name}" in function:
                 kind, copy = "%" + self.s.types.struct(number), beside(register, "steady")
                 self.out.append(f"  {copy} = alloca {kind}")
-                self.out.append(f"  {copy}.all = load {kind}, ptr {register}")
-                self.out.append(f"  store {kind} {copy}.all, ptr {copy}")
+                self.copy(kind, register, copy)
                 self.steady[register] = copy
+        for variable in self.each:
+            if variable is None or not self.kept(variable) or len(self.stored[variable]) != 1:
+                raise SystemExit(f"{self.file}: {self.name}(): RWS_EACH_BELOW() is for a local variable that is set once")
+            self.out.append(f"  {beside(variable, 'each')} = alloca i64")
+            self.out.append(f"  store i64 0, ptr {beside(variable, 'each')}")
         for i, parameter in enumerate(self.params):
             if not parameter.startswith("ptr"):
                 continue
@@ -530,6 +552,15 @@ class Body:
         for note in sorted(function):
             if note.startswith("requires:"):
                 self.assume(self.expression(note[9:], lambda path: self.parameter(path, names)))
+
+    def copy(self, kind, source, to):
+        """Copy a struct by its fields: clang does not look into one with padding that is copied whole."""
+        body = self.s.bodies.get(kind, "")
+        if not body.startswith(("{", "<{")):
+            self.out.append(f"  store {kind} {self.new(f'load {kind}, ptr {source}')}, ptr {to}")
+            return
+        for i, member in enumerate(members(body)):
+            self.copy(member, *(self.new(f"getelementptr {kind}, ptr {p}, i32 0, i32 {i}") for p in (source, to)))
 
     def takes(self, name):
         """(parameter, number) of what the notes on a function say of what it is given."""
@@ -599,6 +630,8 @@ class Body:
             self.out.append(line)
             return
         result, op, rest = parts.groups()
+        if self.each:
+            self.sees_to(op, rest)
         handler = getattr(self, "on_" + op, None)
         if handler:
             try:
@@ -607,6 +640,26 @@ class Body:
                 raise SystemExit(f"{self.file}:{self.line}: {self.name}(): cannot read '{line.strip()[:200]}': {problem!r}")
         else:
             self.out.append(line)
+
+    def sees_to(self, op, rest):
+        """That an array whose elements are all below something is only used one of them at a time."""
+        for register in re.findall(LOCAL, rest):
+            variable = self.variable(register)
+            if variable not in self.each or "@rws_each_below(" in rest:
+                continue
+            kind = None
+            if op in ("load", "store"):
+                found = re.match(r"(i\d+)(?: [^,]+)?, ptr " + re.escape(register) + r"(?:, align.*)?$", rest)
+                kind = found and found.group(1)
+            elif op == "getelementptr":
+                found = re.match(r"(?:inbounds |nuw |nusw )*(i\d+), ptr " + re.escape(register) + r", i\d+ [-%\w.]+$", rest)
+                kind = found and found.group(1)
+            elif op in ("icmp", "ptrtoint"):
+                continue
+            if kind is None or self.each[variable] not in (None, kind):
+                self.claim("false", "uses what has a note on each element other than by element, and so reaches", self.line)
+                continue
+            self.each[variable] = kind
 
     def on_alloca(self, line, result, rest):
         self.out.append(line)
@@ -635,6 +688,11 @@ class Body:
         self.out.append(line)
         if kind != "ptr":
             self.limits(result, kind, address)
+            variable = self.variable(address)
+            if variable in self.each:
+                most = self.new(f"load i64, ptr {beside(variable, 'each')}")
+                unset = self.new(f"icmp eq i64 {most}, 0")
+                self.assume(self.new(f"select i1 {unset}, i1 true, i1 {self.new(f'icmp ult i64 {self.wide(kind, result)}, {most}')}"))
             return
         if self.kept(address):
             self.size[result] = tuple(self.new(f"load i64, ptr {beside(address, part)}") for part in "on")
@@ -679,6 +737,10 @@ class Body:
     def on_store(self, line, result, rest):
         kind, value, address = re.match(r"(?:volatile |atomic )*([\[{<].*?[\]}>]|\S+) (.+), ptr (.+?)(?:, align.*)?$", rest).groups()
         self.reach(address, kind, "writes")
+        variable = self.variable(address)
+        if variable in self.each:
+            most = self.new(f"load i64, ptr {beside(variable, 'each')}")
+            self.claim(self.new(f"icmp ult i64 {self.wide(kind, value)}, {most}"), "sets an element to more than the note on each says, and so reaches", self.line)
         place = self.field_of(address)
         if place:
             self.set_field(kind, value, *place)
@@ -821,6 +883,13 @@ class Body:
         if name == "rws_trusted_bound":
             self.assume(arguments[0].split(" ")[-1])
             return
+        if name == "rws_each_below":
+            # what was written before was below what it said then
+            kept, most = beside(self.variable(pointers[0][1]), "each"), arguments[1].split(" ")[-1]
+            before = self.new(f"load i64, ptr {kept}")
+            self.claim(self.new(f"icmp uge i64 {most}, {before}"), "says less of each element than it did, and so reaches", self.line)
+            self.out.append(f"  store i64 {most}, ptr {kept}")
+            return
         if name in self.s.internal:
             for i, pointer in pointers:
                 for part, number in zip("on", self.where(pointer)):
@@ -837,16 +906,18 @@ class Body:
                 pointee = self.s.types.pointee(kinds[parameter])
                 size = self.times(self.expression(text, lookup, False), pointee[0] if pointee else 1)
                 pointer = arguments[index].split(" ")[-1] if "getelementptr" not in arguments[index] else re.search(r"getelementptr.*", arguments[index]).group(0)
-                if size != "0" and not self.one(pointer, size):
-                    self.test(self.where(pointer), size, f"gives {name}() less than it takes of '{parameter}', or", self.line)
+                if size != "0" and pointer != "null" and not self.one(pointer, size):
+                    null = self.new(f"icmp eq ptr {pointer}, null")
+                    self.test(self.where(pointer), size, f"gives {name}() less than it takes of '{parameter}', or", self.line, null)
         if name in LENGTHS and result:
             # the same object has the same length each time
             length = self.at_most(self.new(f"call i64 @rws.xlength({arguments[0]})"), 1 << 52)
             kind = re.findall(r"\b(i32|i64)\b", rest[: at.start()])[-1]
             self.out.append(f"  {result} = " + (f"add i64 {length}, 0" if kind == "i64" else f"trunc i64 {length} to i32"))
             return
-        kept = self.unchanged(name, [p for _, p in pointers])
-        self.out.append(self.untouched(line, rest[at.end():closing(rest, at.end() - 1)], arguments, name))
+        read = self.only_read(arguments, name)
+        kept = self.unchanged(name, [p for i, p in pointers if i not in read])
+        self.out.append(self.untouched(line, rest[at.end():closing(rest, at.end() - 1)], arguments, read))
         for base, struct, field, kind, before in kept:
             # put back, and not taken to be equal: what was never set is equal to nothing
             self.out.append(f"  store {kind} {before}, ptr {self.address_of(base, struct, field)}")
@@ -876,19 +947,22 @@ class Body:
         else:
             self.size[result] = "0", self.unknown()
 
-    def untouched(self, line, text, arguments, name):
-        """A call that says of each argument that is a pointer to const that it is only read."""
+    def only_read(self, arguments, name):
+        """The numbers of the arguments that are pointers to const, which a call is taken not to write to."""
         listed = self.s.signatures.get(name) or ()
-        fixed = {len(arguments) - len(listed) + i for i, (_, kind) in enumerate(listed) if self.s.types.constant(kind)}
-        if not fixed:
+        return {len(arguments) - len(listed) + i for i, (_, kind) in enumerate(listed) if self.s.types.constant(kind)}
+
+    def untouched(self, line, text, arguments, read):
+        """A call that says of each argument that is a pointer to const that it is only read."""
+        if not read:
             return line
-        return line.replace(text, ", ".join("ptr readonly nocapture " + a[4:] if i in fixed and a.startswith("ptr ") else a for i, a in enumerate(arguments)), 1)
+        return line.replace(text, ", ".join("ptr readonly nocapture " + a[4:] if i in read and a.startswith("ptr ") else a for i, a in enumerate(arguments)), 1)
 
     def unchanged(self, name, pointers):
         """The fields that a call leaves as they are, and what each has before it.
 
-        Those of a struct that the function is not given, and of one that it is
-        given those that are fixed."""
+        Those of a struct that the function is not given to write to, and of one
+        that it is those that are fixed."""
         if name is None or name == "free" or name.startswith("rws.") or self.line == 0 and not pointers:
             return []
         given = {self.same(p) for p in pointers}
@@ -918,6 +992,12 @@ class Body:
                 found = re.match(r" inbounds (?:nuw )?%([-\w.\"]+), ptr " + LOCAL + r", i32 0, i32 (\d+)", rest) if op == "getelementptr" else None
                 if found and int(found.group(2)) < len(self.s.types.of(found.group(1))[1]):
                     self.used[found.group(1)].add(self.s.types.of(found.group(1))[1][int(found.group(2))][0])
+            for struct, fields in self.used.items():
+                # along with what the notes on those say that there is as much as
+                for field in sorted(fields):
+                    for note in self.s.notes["field"].get(f"{struct.removeprefix('struct.')}.{field}", ()):
+                        if note.startswith(("has:", "until:")):
+                            fields |= set(re.findall(r"[A-Za-z_]\w*", note.partition(":")[2])) & {n for n, _ in self.s.types.of(struct)[1]}
             self.here = [(r, s) for r, s in self.here if any(n.startswith(s.removeprefix("struct.") + ".") for n in self.s.notes["field"])]
         return self.here
 
@@ -1011,8 +1091,8 @@ def look(job):
     return source.read_notes(), signatures(source)
 
 
-def prove(job):
-    """The tests of a source that are left, and how many clang left of them."""
+def test(job):
+    """The tests of a source, those that clang left, those of no known size, and the functions with what it left."""
     clang, path, file, notes, known, reach, quick = job
     source = Source(path, file, notes)
     source.signatures, source.returned = {n: p for n, (p, _) in known.items()}, {n: r for n, (_, r) in known.items()}
@@ -1020,8 +1100,14 @@ def prove(job):
     path += ".reach.ll" if reach else ".tests.ll"
     Path(path).write_text(source.instrument(), encoding="utf-8")
     left = {int(n) for n in re.findall(r"call void @rws\.unproved\.(\d+)\(\)", optimize(clang, path, OPTIMIZE, ".out"))}
-    mine = bounds_proof.unproved(optimize(clang, path, PLAIN, ".plain"), left) if left and not quick else left
-    return source.checks, left, left & mine, source.sizeless
+    bodies = list(bounds_proof.functions(optimize(clang, path, PLAIN, ".plain"), left)) if left and not quick else []
+    return source.checks, left, source.sizeless, bodies
+
+
+def prove(job):
+    """Which of the tests that clang left in a function may fail."""
+    body, left, seconds = job
+    return bounds_proof.Proof(body).unproved(left, (), seconds) & left
 
 
 def main():
@@ -1032,6 +1118,7 @@ def main():
     parser.add_argument("--keep", help="a directory to leave the IR in")
     parser.add_argument("--stats", action="store_true")
     parser.add_argument("--quick", action="store_true", help="leave out what clang does not prove by itself")
+    parser.add_argument("--seconds", type=float, default=30, help="how long to look at a function for, before what is left of it counts as not proved")
     parser.add_argument("--reach", action="store_true", help="say which tests nothing comes to, as where notes contradict each other")
     options = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
@@ -1050,8 +1137,17 @@ def main():
                 for name, texts in found.items():
                     notes[kind][name] |= texts
 
+        sources = [s for s in sources if options.only in s.name]
+        tested = list(pool.map(test, [(options.clang, paths[s], s.name, notes, known, options.reach, options.quick) for s in sources]))
+        # A few functions take most of the time. They go first, each in a process of its own.
+        jobs = [(i, body) for i, (_, _, _, bodies) in enumerate(tested) for body in bodies]
+        jobs.sort(key=lambda job: -len(job[1]))
+        open_ = [set(left) if options.quick else set() for _, left, _, _ in tested]
+        for (i, _), mine in zip(jobs, pool.map(prove, [(body, tested[i][1], options.seconds) for i, body in jobs])):
+            open_[i] |= mine
+
         total, report = Counter(), []
-        for source, (checks, left, mine, sizeless) in zip([s for s in sources if options.only in s.name], pool.map(prove, [(options.clang, paths[s], s.name, notes, known, options.reach, options.quick) for s in sources if options.only in s.name])):
+        for source, (checks, left, sizeless, _), mine in zip(sources, tested, open_):
             if options.reach:
                 # a test that cannot fail even so is one that nothing comes to
                 for i in set(range(len(checks))) - mine:

@@ -12,7 +12,9 @@ what it was made of is only put in its place where that is shown not to wrap.
 """
 
 import re
+import time
 from collections import defaultdict
+from functools import cache
 from itertools import combinations, product
 from math import gcd
 
@@ -30,8 +32,11 @@ SIZES = {"i8": 1, "i16": 2, "i32": 4, "i64": 8, "double": 8, "ptr": 8, "float": 
 # how much is tried before a test counts as not proved
 ROUNDS = 4  # of looking for constraints that have to do with what is asked
 LIMIT = 120  # constraints at once
-WORK = 400  # looks for a contradiction, for each test and for each loop
+WORK = 1000  # looks for a contradiction, for each test and for each loop
 CASES = 24  # ways that a test can fail, or that numbers can differ
+LOOPS = 2  # with something supposed about each at once
+OVER = "over"  # stands for WORK being used up, among what was met
+EXAMPLES = 40  # kept of numbers that met all of some constraints
 DEPTH = 3  # proofs that another proof asks for
 
 
@@ -98,10 +103,41 @@ def tight(p):
     return p
 
 
-def contradicts(constraints):
+def meets(numbers, constraints):
+    """Whether these meet all the constraints, with 0 for each monomial that is not among them."""
+    for p in constraints:
+        total = 0
+        for m, c in p.items():
+            total += c * numbers.get(m, 0) if m else c
+        if total < 0:
+            return False
+    return True
+
+
+def example(steps):
+    """Numbers for what contradicts() eliminated, the last first, as each step says what the ones after leave for it."""
+    numbers = {}
+    for best, rows in reversed(steps):
+        least, most = 0, None
+        for p in rows:
+            c = p[best]
+            rest = sum(d * numbers.get(m, 0) if m else d for m, d in p.items() if m != best)
+            if c > 0:
+                least = max(least, -(rest // c))
+            else:
+                most = rest // -c if most is None else min(most, rest // -c)
+        if most is not None and most < least:
+            return None  # only a fraction would do
+        numbers[best] = least
+    return numbers
+
+
+def contradicts(constraints, examples=None):
     """Whether no whole numbers, none of them negative, meet all the constraints.
 
-    True is certain. False is also what it says where it gave up."""
+    True is certain. False is also what it says where it gave up. Where it did not, numbers
+    that meet them all are mostly found, and added to 'examples'."""
+    steps = []  # what was eliminated, and the constraints that it was in
     lines = {}  # a constraint without its constant -> the least constant
 
     def keep(p, into):
@@ -126,8 +162,13 @@ def contradicts(constraints):
         # what is equal to something goes out first, and brings nothing with it
         same = None
         for key, at in lines.items():
+            if not at and all(c < 0 for _, c in key):
+                # none is less than 0, so each of these is 0
+                one = min(m for m, _ in key)
+                same = frozenset([(one, 1)]), 0, one
+                break
             if lines.get(frozenset((m, -c) for m, c in key)) == -at:
-                one = min((m for m, c in key if abs(c) == 1), key=len, default=None)
+                one = min((m for m, c in key if abs(c) == 1), key=lambda m: (len(m), m), default=None)
                 if one is not None:
                     same = key, at, one
                     break
@@ -136,6 +177,7 @@ def contradicts(constraints):
             p = {**dict(key), **({(): at} if at else {})}
             c = p.pop(one)
             instead = {m: -d * c for m, d in p.items()}  # as c is 1 or -1
+            steps.append((one, [{**instead, one: -1}, {**{m: -d for m, d in instead.items()}, one: 1}]))
             after = {}
             # it is at least 0 itself
             if not keep(instead, after):
@@ -155,10 +197,14 @@ def contradicts(constraints):
                 (above if c > 0 else below)[m].append(key)
         variables = above.keys() | below.keys()
         if not variables:
+            numbers = example(steps) if examples is not None else None
+            if numbers is not None and meets(numbers, constraints):
+                examples.insert(0, numbers)
             return False
         # each is at least 0, which is one more for it to be above
         best = min(variables, key=lambda m: ((len(above[m]) + 1) * len(below[m]) - len(above[m]) - len(below[m]), m))
         after = {}
+        steps.append((best, [{**dict(key), (): lines[key]} for key in above[best] + below[best]]))
         for key, at in lines.items():
             if all(m != best for m, _ in key):
                 after[key] = at
@@ -185,8 +231,9 @@ class Code:
 
     def __init__(self, text):
         self.defs, self.blocks, self.home = {}, {}, {}
-        self.assumed, self.ends = defaultdict(list), {}
+        self.assumed, self.divisors, self.ends = defaultdict(list), defaultdict(list), {}
         self.into, self.out = defaultdict(list), defaultdict(list)
+        self.quotients = {}  # what is divided by what -> the register that it is in
         lines = text.split("\n")
         block, waiting = None, None
         for line in lines[1:]:
@@ -217,6 +264,12 @@ class Code:
             self.blocks[block].append((result, rest))
             if result:
                 self.defs[result], self.home[result] = rest, block
+            found = re.match(r"(udiv|urem) (?:exact )?(i\d+) (\S+), (%\S+)$", rest)
+            if found:
+                op, kind, a, b = found.groups()
+                self.divisors[block].append((kind, b))
+                if op == "udiv":
+                    self.quotients.setdefault((kind, a, b), result)
             if rest.startswith("switch"):
                 value, other = re.match(r"switch (i\d+ \S+), label %(\S+) \[", rest).groups()
                 waiting = []
@@ -307,21 +360,50 @@ def whole(text, bits):
     return {"true": 1, "false": 0, "null": 0}.get(text, int(text) % (1 << bits) if re.fullmatch(r"-?\d+", text) else None)
 
 
+class Late(Exception):
+    """The time for a function is over."""
+
+
 class Proof:
     """Proofs about one function."""
 
     def __init__(self, text):
         self.code = Code(text)
+        self.split = {}  # what the proof at hand is by each case of, a block or a register -> the block that it is at
         self.layers = [{}]  # what was worked out, on top of what is supposed for the moment
         self.supposed = {}  # the head of a loop -> what is supposed to hold there
         self.busy = set()
         self.left_to_do = WORK
+        self.answers, self.examples = {}, []
+        self.until = float("inf")
+        self.met = set()  # what was asked about and is being worked out, since the answer at hand was begun
 
-    def contradicts(self, constraints):
+    def contradicts(self, constraints, multiply=False):
         if self.left_to_do <= 0:
+            self.met.add(OVER)
             return False
         self.left_to_do -= 1
-        return contradicts(constraints)
+        return self.answer(constraints, multiply)
+
+    def answer(self, constraints, multiply=False):
+        """Most are asked again and again, as what is supposed of a loop changes around them."""
+        key = multiply, frozenset([frozenset(p.items()) for p in constraints])
+        if time.monotonic() > self.until:
+            raise Late
+        if key not in self.answers:
+            if multiply:
+                constraints = constraints + self.products(constraints)
+            self.answers[key] = not self.fits(constraints) and contradicts(constraints, self.examples)
+            del self.examples[EXAMPLES:]
+        return self.answers[key]
+
+    def fits(self, constraints):
+        """Whether numbers that met other constraints meet these. Most questions are close to one before."""
+        for i, numbers in enumerate(self.examples):
+            if meets(numbers, constraints):
+                self.examples.insert(0, self.examples.pop(i))
+                return True
+        return False
 
     # -- what was worked out
 
@@ -335,9 +417,29 @@ class Proof:
         self.layers[-1][key] = value
         return value
 
+    def once(self, key, depth, find, own=None):
+        """What 'find' gives, or what it gave before if it would not give more now.
+
+        What is being worked out is not gone into again, so an answer can lack what
+        came of that. It is as good as a new one while the same is being worked out."""
+        answers = self.layers[-1].setdefault(("once", key), [])
+        for met, least, result in answers:
+            if least <= depth and met <= self.busy:
+                self.met |= met
+                return result
+        outer, self.met = self.met, set()
+        result = find()
+        self.met.discard(own)
+        if OVER not in self.met:
+            answers.append((frozenset(self.met), depth, result))
+        self.met |= outer
+        return result
+
     # -- registers
 
-    def read(self, text):
+    @staticmethod
+    @cache
+    def read(text):
         """(operation, flags, type, operands) of a register."""
         found = re.match(r"(add|sub|mul|shl|lshr|ashr|udiv|sdiv|urem|srem|and|or|xor) ((?:nuw |nsw |exact |disjoint )*)(i\d+) (\S+), (\S+)$", text)
         if found:
@@ -347,7 +449,7 @@ class Proof:
             return found.group(1), found.group(2), found.group(3), (found.group(4), found.group(5))
         found = ELEMENT.match(text)
         if found:
-            size = SIZES.get(found.group(2)) or self.size_of(found.group(2))
+            size = SIZES.get(found.group(2)) or Proof.size_of(found.group(2))
             if size:
                 return "element", found.group(1), "ptr", (found.group(3), found.group(5), str(size), found.group(4))
         found = re.match(r"select i1 (\S+), (i\d+|ptr) (\S+), (?:i\d+|ptr) (\S+)$", text)
@@ -355,7 +457,7 @@ class Proof:
             return "select", "", found.group(2), (found.group(1), found.group(3), found.group(4))
         found = re.match(r"phi (i\d+|ptr) (.*)$", text)
         if found:
-            return "phi", "", found.group(1), re.findall(r"\[ (\S+), %(\"[^\"]*\"|\S+) \]", found.group(2))
+            return "phi", "", found.group(1), tuple(re.findall(r"\[ (.+?), %(\"[^\"]*\"|\S+) \]", found.group(2)))
         found = re.match(r"(?:tail |musttail |notail )?call .*?(i\d+) @llvm\.(umin|umax|smin|smax|abs)\.i\d+\((.*)\)", text)
         if found:
             return found.group(2), "", found.group(1), tuple(a.split(" ")[-1] for a in split_arguments(found.group(3)))
@@ -393,13 +495,19 @@ class Proof:
         text = self.code.defs.get(operand)
         if text is None:
             return itself
+        if operand in self.busy:
+            self.met.add(operand)
         if operand in self.busy or depth > DEPTH:
             return itself
-        self.busy.add(operand)
-        try:
-            result = self.worked_out(operand, text, depth)
-        finally:
-            self.busy.discard(operand)
+
+        def find():
+            self.busy.add(operand)
+            try:
+                return self.worked_out(operand, text, depth)
+            finally:
+                self.busy.discard(operand)
+
+        result = self.once(("value", operand), depth, find, operand)
         if not self.busy or result is not itself and result != itself:
             self.note(("value", operand), result)
         return result
@@ -440,6 +548,13 @@ class Proof:
             return itself
         if op in ("zext", "freeze"):
             return self.value(parts[0], bits, depth)
+        if op == "and" and (by := whole(parts[1], bits)) is not None and (size := (1 << bits) - by) & size - 1 == 0:
+            # without its lowest bits, which is so many times what the same is once shifted down
+            for other, text in self.code.defs.items():
+                if re.fullmatch(rf"lshr (?:exact )?{kind} {re.escape(parts[0])}, {size.bit_length() - 1}", text) and self.code.leads(self.code.home[other], block):
+                    return times({(other,): 1}, number(size))
+        if op == "xor" and whole(parts[1], bits) == (1 << bits) - 1:
+            return plus(number((1 << bits) - 1), self.value(parts[0], bits, depth), -1)
         if op == "sext":
             inner = self.value(parts[0], bits, depth)
             if "nneg" in flags or self.holds(plus(number((1 << (bits - 1)) - 1), inner, -1), block, depth + 1):
@@ -457,13 +572,32 @@ class Proof:
         found = self.known(("beside", register))
         if found is not None:
             return found
-        self.note(("beside", register), [])  # while it is worked out
+        key = ("beside", register)
+        if key in self.busy:
+            self.met.add(key)
+            return []
+        self.busy.add(key)
+        try:
+            return self.note(key, self.bounds(register))
+        finally:
+            self.busy.discard(key)
+
+    def around(self, register):
+        """The registers in what always holds of one."""
+        found = self.known(("around", register))
+        if found is None:
+            found = set().union(*map(atoms, self.beside(register)))
+            if ("beside", register) not in self.busy:
+                self.note(("around", register), found)
+        return found
+
+    def bounds(self, register):
         text = self.code.defs.get(register)
         itself = {(register,): 1}
         if text is None:
-            return self.note(("beside", register), [plus(number((1 << 64) - 1), itself, -1)])
+            return [plus(number((1 << 64) - 1), itself, -1)]
         op, flags, kind, parts = self.read(text)
-        bits = self.bits(parts[1]) if op in ("zext", "sext", "trunc") else self.bits(kind)
+        bits = self.bits(parts[1]) if op in ("zext", "sext", "trunc") else 1 if op == "icmp" else self.bits(kind)
         result = [plus(number((1 << bits) - 1), itself, -1)]
 
         def of(i, width=None):
@@ -476,14 +610,19 @@ class Proof:
                 result += [plus(of(0), whole_part, -1), plus(plus(plus(whole_part, by), number(-1)), of(0), -1)]
             elif op == "lshr":
                 result.append(plus(of(0), itself, -1))
-            elif op == "urem":
-                result += [plus(plus(of(1), number(-1)), itself, -1), plus(of(0), itself, -1)]
-                # what is taken from it is so many times the other
-                times_ = {("/" + register,): 1}
-                exact = plus(plus(of(0), itself, -1), times(times_, of(1)), -1)
-                result += [exact, {m: -c for m, c in exact.items()}]
-            elif op in ("and", "umin"):
-                result += [plus(of(0), itself, -1), plus(of(1), itself, -1)]
+            elif op in ("urem", "and", "umin"):
+                by = of(1)
+                if op == "and" and constant(by) is not None and not constant(by) & constant(by) + 1:
+                    op, by = "urem", plus(by, number(1))  # the lowest bits
+                most = plus(by, number(1), -1) if op == "urem" else by
+                result += [plus(most, itself, -1), plus(of(0), itself, -1)]
+                if op == "urem":
+                    # what is taken from it is so many times the other, which the code may have worked out itself
+                    quotient = self.code.quotients.get((kind, parts[0], parts[1])) if text.startswith("urem") else None
+                    if quotient is None or not self.code.leads(self.code.home[quotient], self.code.home[register]):
+                        quotient = "/" + register
+                    exact = plus(plus(of(0), itself, -1), times({(quotient,): 1}, by), -1)
+                    result += [exact, {m: -c for m, c in exact.items()}]
             elif op == "umax":
                 result += [plus(itself, of(0), -1), plus(itself, of(1), -1)]
             elif op == "or":
@@ -497,7 +636,7 @@ class Proof:
         found = re.search(r"\brange\(i\d+ (-?\d+), (-?\d+)\)", text)
         if found and 0 <= int(found.group(1)) < int(found.group(2)):
             result += [plus(itself, number(-int(found.group(1)))), plus(number(int(found.group(2)) - 1), itself, -1)]
-        return self.note(("beside", register), result)
+        return result
 
     # -- conditions
 
@@ -505,6 +644,9 @@ class Proof:
         """The ways in which a condition can be so: lists of constraints."""
         if register in ("true", "false"):
             return [[]] if (register == "true") == truth else []
+        return self.once(("condition", register, truth), depth, lambda: self.ways(register, truth, depth))
+
+    def ways(self, register, truth, depth):
         text = self.code.defs.get(register, "")
         found = re.match(r"(and|or) i1 (\S+), (\S+)$", text) or re.match(r"select i1 (\S+), i1 (\S+), i1 (\S+)$", text)
         if found and text.startswith("select"):
@@ -527,6 +669,16 @@ class Proof:
         found = re.match(r"xor i1 (\S+), true$", text)
         if found:
             return self.condition(found.group(1), not truth, depth)
+        if text.startswith("phi i1 ") and self.code.home[register] not in self.code.loops and depth <= DEPTH:
+            # so it came from one of the blocks where that is so, along with what else holds there
+            home, ways = self.code.home[register], []
+            for value, before in self.read(text)[3]:
+                if before not in self.code.place:
+                    continue
+                more = self.settled(self.since(self.code.above[home], before, depth + 1))
+                here = [p for other in more if len(other) == 1 for p in other[0]]
+                ways += [x + y + here for x in self.condition(value, truth, depth + 1) for y in self.edge(before, home, depth + 1)]
+            return ways
         if not text.startswith("icmp"):
             # something that is asked about again, as what a function returned
             return [[{(register,): 1, (): -1}]] if truth else [[{(register,): -1}]]
@@ -583,7 +735,34 @@ class Proof:
             ways = [[plus(value, number(-(v % (1 << self.bits(kind))))), plus(number(v % (1 << self.bits(kind))), value, -1)] for v, to in end[3] if to == other]
             if other != end[2]:
                 return ways
+            if not ways and len(end[3]) <= CASES // 4:
+                # below the least of the numbers, between two of them, or above the most
+                listed = sorted({v % (1 << self.bits(kind)) for v, _ in end[3]})
+                between = zip([-1, *listed], [*listed, 1 << self.bits(kind)])
+                return [[plus(value, number(-a - 1)), plus(number(b - 1), value, -1)] for a, b in between if b - a > 1]
         return [[]]
+
+    def since(self, above, block, depth):
+        """What came to hold on the way to a block from one that each way to it goes through."""
+        result, name = [], block
+        while name != above:
+            result += [self.condition(c, True, depth) for c in self.code.assumed[name]]
+            # nothing goes on after a division by 0, which is why clang drops what says that there is none
+            result += [[[plus(self.value(by, self.bits(kind), depth), number(-1))]] for kind, by in self.code.divisors[name]]
+            if name in self.code.loops:
+                result += [[[p]] for p in self.stays(name, depth)]
+            if name == self.code.first:
+                break
+            inside, back = self.code.loops.get(name, ((), ()))
+            before = [b for b in self.code.into[name] if b not in back]
+            if len(before) == 1:
+                ways = self.edge(before[0], name, depth)
+                if back:
+                    # what a loop was gone into with is still so if it is about nothing that changes in it
+                    ways = [[p for p in way if not any(self.code.home.get(a.lstrip("/")) in inside or a == "#" + name for a in atoms(p))] for way in ways]
+                result.append(ways)
+            name = self.code.above[name]
+        return [ways for ways in result if ways != [[]]]
 
     def facts(self, block, depth=0):
         """What holds in a block: a list of lists of ways, one of each of which is so."""
@@ -592,23 +771,17 @@ class Proof:
             return found
         key = ("facts", block)
         if key in self.busy:
+            self.met.add(key)
             return []
-        self.busy.add(key)
-        try:
-            result, name = [], block
-            while True:
-                result += [self.condition(c, True, depth) for c in self.code.assumed[name]]
-                if name in self.code.loops:
-                    result += [[[p]] for p in self.stays(name, depth)]
-                before = self.code.into[name]
-                if name == self.code.first:
-                    break
-                if len(before) == 1:
-                    result.append(self.edge(before[0], name, depth))
-                name = self.code.above[name]
-        finally:
-            self.busy.discard(key)
-        result = self.settled([ways for ways in result if ways != [[]]])
+
+        def find():
+            self.busy.add(key)
+            try:
+                return self.settled(self.since(None, block, depth))
+            finally:
+                self.busy.discard(key)
+
+        result = self.once(key, depth, find, key)
         if not self.busy:
             self.note(key, result)
         return result
@@ -629,7 +802,7 @@ class Proof:
                 about = {a for way in ways for p in way for a in atoms(p)}
                 near = [p for group in certain for p in group if atoms(p) & about]
                 near += [p for a in sorted(about) if a.startswith("%") for p in self.beside(a)]
-                ways = [way for way in ways if not contradicts(near + way)]
+                ways = [way for way in ways if not self.answer(near + way)]
                 if len(ways) == 1:
                     certain.append(ways[0])
                 elif all(ways):
@@ -654,69 +827,99 @@ class Proof:
 
     def impossible(self, asked, facts, block, depth):
         """Whether what is asked about cannot be so along with the facts."""
-        for ways in product(*asked):
-            if not self.one(sum(ways, []), facts, block, depth):
-                return False
-        return True
+        split, self.split = self.split, {}
+        try:
+            return all(self.one(sum(ways, []), facts, block, depth) for ways in product(*asked))
+        finally:
+            self.split = split
 
     def one(self, asked, facts, block, depth):
         certain = [ways[0] for ways in facts if len(ways) == 1]
         open_ = [ways for ways in facts if len(ways) != 1]
         if any(not ways for ways in open_):
             return True  # there is no way here
-        chosen, about, used = list(asked), set(), set()
+        chosen, about, used, done = list(asked), set(), set(), set()
         for p in asked:
             about |= atoms(p)
-        done = set()
+        named = [set().union(*map(atoms, group)) for group in certain]
+        self.gather(certain, named, False, chosen, about, used, done)
+        close, close_about = chosen + self.products(chosen), set(about)
+        if self.contradicts(close):
+            return True
+        if self.in_turn(asked, open_, certain, close, about):
+            return True
+        # a wider look takes more of what there is to do a proof with, so not for one within others
+        before = len(chosen)
+        if depth < 2:
+            self.gather(certain, named, True, chosen, about, used, done)
+        if len(chosen) > before:
+            wide = chosen + self.products(chosen)
+            if self.contradicts(wide) or self.in_turn(asked, open_, certain, wide, about):
+                return True
+        if self.by_cases(asked, facts, close_about, block, depth):
+            return True
+        # what one of several ways for it says can be what the ways into a block settle
+        beside = {a for w in open_ if depth == 0 for a in set().union(*(atoms(p) for g in w for p in g)) if w and {b for g in w for p in g for b in atoms(p)} & close_about}
+        return bool(beside - close_about) and self.by_cases(asked, facts, beside - close_about, block, depth)
+
+    def in_turn(self, asked, open_, certain, chosen, about):
+        """The same with one of the ways in which something else is so, each in turn."""
+        first = {a for p in asked for a in atoms(p)}
+        near = [w for w in open_ if any(atoms(p) & about for g in w for p in g)]
+        near = sorted(near, key=lambda w: (not any(atoms(p) & first for g in w for p in g), len(w)))[:5]
+        for count in (1, 2):
+            for picked in combinations(near, count):
+                size = 1
+                for w in picked:
+                    size *= len(w)
+                new = {a for w in picked for g in w for p in g for a in atoms(p)} - about
+                also = [p for group in certain if new and len(group) == 1 and atoms(group[0]) <= new for p in group]
+                ways = (chosen + also + sum(g, []) for g in product(*picked))
+                if size <= CASES and all(self.contradicts(way, True) for way in ways):
+                    return True
+        return False
+
+    def gather(self, certain, named, through, chosen, about, used, done):
+        """Take in what has to do with what is asked about: what holds of the same registers, and then of those.
+
+        With 'through', also what holds of a register that one of them went into."""
         for _ in range(ROUNDS):
             before = len(chosen)
             for a in sorted(about - done):
                 done.add(a)
                 if a.startswith("%"):
-                    for p in self.beside(a):
-                        chosen.append(p)
+                    chosen += self.beside(a)
             fresh = set()
             for i, group in enumerate(certain):
-                for p in group:
-                    if i not in used and atoms(p) & about:
-                        used.add(i)
-                        chosen += group
-                        fresh |= set().union(*map(atoms, group))
+                if i in used:
+                    continue
+                has = named[i]
+                if not has.isdisjoint(about) or through and any(not self.around(a).isdisjoint(about) for a in sorted(has) if a.startswith("%")):
+                    used.add(i)
+                    chosen += group
+                    fresh |= has
             for p in chosen[before:]:
                 fresh |= atoms(p)
             if fresh <= about:
                 break
             about |= fresh
-        chosen += self.products(chosen)
-        if self.contradicts(chosen):
-            return True
-        # one of the ways in which something else is so, each in turn
-        first = {a for p in asked for a in atoms(p)}
-        near = [w for w in open_ if any(atoms(p) & about for g in w for p in g)]
-        near = sorted(near, key=lambda w: (not any(atoms(p) & first for g in w for p in g), len(w)))[:5]
-        for count in (1, 2):
-            if len(near) >= count:
-                for picked in combinations(near, count):
-                    size = 1
-                    for w in picked:
-                        size *= len(w)
-                    if size <= CASES and all(self.contradicts(chosen + extra + self.products(chosen + extra)) for g in product(*picked) for extra in [sum(g, [])]):
-                        return True
-        return self.by_cases(asked, facts, about, block, depth)
 
     def products(self, chosen):
         """What follows for the monomials of two registers that are there."""
         pairs = {m for p in chosen for m in p if len(m) > 1}
-        result = []
+        result, done = [], set()
         if not pairs:
             return result
         lines = [p for p in chosen if p and max(map(len, p)) == 1]
-        for m in sorted(pairs)[:12]:
-            for i, a in enumerate(m):
-                rest = m[:i] + m[i + 1:]
-                for p in lines:
-                    if (a,) in p and len(p) <= 6 and abs(p.get((), 0)) < 1 << 62:
-                        result.append(times(p, {rest: 1}))
+        for _ in range(2):
+            for m in sorted(pairs - done)[:12]:
+                done.add(m)
+                for i, a in enumerate(m):
+                    rest = m[:i] + m[i + 1:]
+                    for p in lines:
+                        if (a,) in p and len(p) <= 6 and abs(p.get((), 0)) < 1 << 31:
+                            result.append(times(p, {rest: 1}))
+            pairs = {m for p in result for m in p if len(m) > 1}  # and for those which came with these
         return result[:LIMIT // 2]
 
     def by_cases(self, asked, facts, about, block, depth):
@@ -729,7 +932,9 @@ class Proof:
             if not text.startswith(("phi i", "phi ptr")):
                 continue
             home = self.code.home[a]
-            if home in tried or home in self.code.loops or len(self.code.into[home]) > 6 or not self.code.leads(home, block):
+            if home in tried or home in self.split or home in self.code.loops or len(self.code.into[home]) > 6:
+                continue
+            if not any(self.code.leads(home, name) for name in (block, *self.split.values())):
                 continue
             tried.add(home)
             if len(tried) > 2:
@@ -739,7 +944,7 @@ class Proof:
                 return True
         for a in sorted(about):
             op = self.read(self.code.defs[a]) if a in self.code.defs else ("",)
-            if op[0] in ("select", "umin", "umax") and a not in tried and len(tried) < 3:
+            if op[0] in ("select", "umin", "umax") and a not in tried and a not in self.split and len(tried) < 3:
                 tried.add(a)
                 bits = self.bits(op[2])
                 if op[0] == "select":
@@ -748,8 +953,13 @@ class Proof:
                     x, y = (self.value(p, bits, depth) for p in op[3])
                     less = plus(y, x, -1) if op[0] == "umin" else plus(x, y, -1)
                     ways = [(op[3][0], [[less]]), (op[3][1], [[{m: -c for m, c in less.items()}]])]
-                if all(self.put([a], [v], asked, facts + [w], block, depth) for v, w in ways):
-                    return True
+                # what makes it one or the other is asked about too, as it may be what cannot be so here
+                split, self.split = self.split, {**self.split, a: block}
+                try:
+                    if all(self.put([a], [v], asked + way, facts, block, depth) for v, w in ways for way in w):
+                        return True
+                finally:
+                    self.split = split
         return False
 
     def came(self, before, home, together, asked, facts, block, depth):
@@ -758,15 +968,27 @@ class Proof:
             edges = dict((b, v) for v, b in self.read(self.code.defs[register])[3])
             given.append(edges[before])
         more = self.facts(before, depth + 1) + [self.edge(before, home, depth + 1)]
-        return self.put(together, given, asked, facts + [w for w in more if w != [[]]], block, depth)
+        split, self.split = self.split, {**self.split, home: before}
+        try:
+            return self.put(together, given, asked, facts + [w for w in more if w != [[]]], block, depth)
+        finally:
+            self.split = split
 
     def put(self, registers, given, asked, facts, block, depth):
         """The same with something else in the place of some registers."""
         bits = [self.bits(self.read(self.code.defs[r])[2]) for r in registers]
         values = {r: self.value(g, b, depth) for r, g, b in zip(registers, given, bits)}
-        changed = [[[replace(p, values) for p in g] for g in ways] for ways in facts]
+        changed = []
+        for ways in facts:
+            if any(a in values for g in ways for p in g for m in p for a in m):
+                ways = [[replace(p, values) for p in g] for g in ways]
+                # a number that is less than 0 is no way for it, and has no register to be found by
+                ways = [g for g in ways if all((constant(p) or 0) >= 0 for p in g)]
+            changed.append(ways)
         also = [[[p for r, v in values.items() for p in (plus({(r,): 1}, v, -1), plus(v, {(r,): 1}, -1))]]]
-        return self.one([replace(p, values) for p in asked], changed + also, block, depth + 1)
+        # what was chosen between before that is not a proof within this one
+        again = any(self.code.defs.get(g, "").startswith("phi ") and self.code.home[g] not in self.code.loops for g in given)
+        return self.one([replace(p, values) for p in asked], changed + also, block, depth + (not again))
 
     # -- loops
 
@@ -803,10 +1025,12 @@ class Proof:
         found = self.known(("stays", head))
         if found is not None:
             return found
+        if depth > DEPTH or len(self.supposed) >= LOOPS:
+            return []
         inside, back = self.code.loops[head]
         phis = [(r, *self.read(t)[2:]) for r, t in self.code.blocks[head] if r and t.startswith(("phi i", "phi ptr"))]
         phis = [(r, self.bits(k), dict((b, v) for v, b in edges)) for r, k, edges in phis if k != "i1"]
-        if not phis or depth > DEPTH:
+        if not phis:
             return []
         enter = [b for b in self.code.into[head] if b not in back]
         # how many times the loop was gone through, which is no register
@@ -819,24 +1043,36 @@ class Proof:
             values[turns] = {(turns,): 1, (): 1} if suppose else {}
             return replace(p, values)
 
+        differences = [r for name in self.code.place if name in inside for r, t in self.code.blocks[name] if r and re.match(r"sub (?:nsw )?i64 ", t)]
         before_, self.left_to_do = self.left_to_do, WORK
-        self.layers.append({})
-        self.supposed[head] = []
+        # what is being worked out elsewhere is no reason to do without it here: what is supposed ends this
+        busy, self.busy, met, self.met = self.busy, set(), self.met, set()
+        under = len(self.layers)
+        self.suppose(head, [], under)
         tries = [p for p in tries if all(self.reaches(after(p, b, False), b, head) for b in enter)]
-        self.layers.pop()
+        # what does not hold with all of them supposed does not with fewer of them either
         while tries:
-            self.supposed[head] = tries
-            self.layers.append({})
+            self.suppose(head, tries, under, differences)
             kept = [p for p in tries if all(self.reaches(after(p, b, True), b, head) for b in back)]
-            self.layers.pop()
             if len(kept) == len(tries):
                 break
             tries = kept
-        self.left_to_do = before_
+        del self.layers[under:]
+        self.left_to_do, self.busy, self.met = before_, busy, met
         del self.supposed[head]
-        if not self.supposed and not self.busy - {("facts", head)}:
+        if not self.supposed:
             self.layers[0]["stays", head] = tries
         return self.note(("stays", head), tries)
+
+    def suppose(self, head, tries, under, differences=()):
+        """Go on with what is supposed at the head of a loop, and without what came of anything else."""
+        del self.layers[under:]
+        self.layers.append({})
+        self.supposed[head] = tries
+        # what the differences in the loop are takes what is supposed, and is asked for where
+        # there is no room left for a proof of its own
+        for register in differences:
+            self.value(register, 64, 1)
 
     def reaches(self, goal, before, head):
         """Whether something holds on the way from a block to the head of a loop."""
@@ -868,9 +1104,13 @@ class Proof:
             if all(fixed(p) for p in by) and all(p == by[0] for p in by):
                 steps[r] = by[0]
         by_turns = {}  # a register that goes on by so much each time, by how many times that was
+        counts = {(turns,): 1}
+        for r, step in steps.items():
+            if len(enter) == 1 and not starts[r][0] and step == number(1):
+                counts = {(r,): 1}  # which says how many times that was itself
         for r, step in steps.items():
             if len(enter) == 1:
-                by_turns[r] = plus(starts[r][0], times(step, {(turns,): 1}))
+                by_turns[r] = plus(starts[r][0], times(step, counts))
                 line = plus({(r,): 1}, by_turns[r], -1)
                 add(line)
                 add({m: -c for m, c in line.items()})
@@ -885,8 +1125,10 @@ class Proof:
                     line = plus(plus({(r,): 1}, {(s,): 1}, -1), plus(starts[r][0], starts[s][0], -1), -1)
                 add(line)
                 add({m: -c for m, c in line.items()})
-        # what is tested in the loop, without what changes in it
-        for name in inside | set(enter):
+        # what is tested in the loop, without what changes in it: first as it is, and then along with the
+        # numbers in it, of which there are as many as there are accesses at offsets from the same place
+        exact = []
+        for name in (name for name in self.code.place if name in inside or name in enter):
             for register, text in self.code.blocks[name]:
                 if not text.startswith("icmp"):
                     continue
@@ -906,22 +1148,30 @@ class Proof:
                         add(plus(q, number(-1)))
                         at = sign * p.get((), 0)
                         if at:
-                            add(plus(q, number(at)))
-                            add(plus(q, number(at - 1)))
+                            exact += [plus(q, number(at)), plus(q, number(at - 1))]
+        for p in exact:
+            add(p)
         return list(found.values())[:80]
 
     # -- the tests
 
-    def unproved(self, asked=None, known=()):
-        """The numbers of the tests that may fail, but for those known to."""
-        left = set()
+    def unproved(self, asked=None, known=(), seconds=float("inf")):
+        """The numbers of the tests that may fail, but for those known to. What there is no time for may."""
+        left, late = set(), False
+        self.until = time.monotonic() + seconds
         for name, lines in self.code.blocks.items():
             for _, text in lines:
                 found = re.search(r"@rws\.unproved\.(\d+)\(\)", text)
                 if not found or name not in self.code.place:
                     continue
                 n = int(found.group(1))
-                if n not in known and n not in left and (asked is None or n in asked) and not self.never(name):
+                if n in known or n in left or asked is not None and n not in asked:
+                    continue
+                try:
+                    if late or not self.never(name):
+                        left.add(n)
+                except Late:
+                    late = True
                     left.add(n)
         return left
 
@@ -930,13 +1180,14 @@ class Proof:
         certain = [p for ways in facts if len(ways) == 1 for p in ways[0]]
         result = []
         for a in sorted({a for way in [*asked, certain] for p in way for a in atoms(p)}):
-            found = re.match(r"sub (?:nsw )?i64 (\S+), (\S+)$", self.code.defs.get(a, ""))
+            found = re.match(r"(sub|add) (?:nsw )?i64 (\S+), (\S+)$", self.code.defs.get(a, ""))
             if not found:
                 continue
-            p, q = (self.value(o, 64) for o in found.groups())
-            exact = plus(p, q, -1)
+            p, q = self.value(found.group(2), 64), self.value(found.group(3), 64)
+            # a sum that wraps is how clang takes something away
+            exact = plus(p, q, -1) if found.group(1) == "sub" else plus(plus(p, q), number(-1 << 64))
             near = [f for f in certain if atoms(f) & (atoms(p) | atoms(q))]
-            if contradicts([*near, plus(number(-1), exact, -1)]):
+            if self.answer([*near, plus(number(-1), exact, -1)]):
                 result.append([[plus({(a,): 1}, exact, -1), plus(exact, {(a,): 1}, -1)]])
         return result
 
@@ -948,6 +1199,7 @@ class Proof:
             if before not in self.code.place:
                 continue
             self.busy.clear()
+            self.met.clear()
             self.left_to_do = WORK
             ways = self.edge(before, name)
             facts = self.facts(before)
@@ -969,12 +1221,17 @@ def replace(p, values):
     return result
 
 
+def functions(text, asked=None):
+    """The functions of a module that have a test, of those asked about."""
+    for body in re.findall(r"^define .*?^\}", text, re.M | re.S):
+        here = {int(n) for n in re.findall(r"@rws\.unproved\.(\d+)\(\)", body)}
+        if here if asked is None else here & asked:
+            yield body
+
+
 def unproved(text, asked=None):
     """The numbers of the tests in a module that may fail, of those asked about."""
     left = set()
-    for found in re.finditer(r"^define .*?^\}", text, re.M | re.S):
-        body = found.group(0)
-        here = {int(n) for n in re.findall(r"@rws\.unproved\.(\d+)\(\)", body)} - left
-        if here if asked is None else here & asked:
-            left |= Proof(body).unproved(asked, left)
+    for body in functions(text, asked):
+        left |= Proof(body).unproved(asked, left)
     return left

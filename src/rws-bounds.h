@@ -32,7 +32,7 @@
 # define RWS_FIXED RWS_BOUNDS_NOTE("fixed")
 
 /* Of a function: 'p' is to this many of what it points to, or to bytes if it
-   does not say. Whoever calls it sees to that. */
+   does not say, or is NULL. Whoever calls it sees to that. */
 # define RWS_TAKES(p, n) RWS_BOUNDS_NOTE("takes:" #p "=" RWS_BOUNDS_TEXT(n))
 
 /* Of a function: this is so when it is called. Whoever calls it sees to that. */
@@ -54,6 +54,11 @@
    the code does not need. */
 # define RWS_GHOST(...) __VA_ARGS__
 
+/* A statement about 'p', a local variable that is set once: each element that
+   is written through it is less than this, and so is each that is read. */
+void rws_each_below(const void* p, size_t n);
+# define RWS_EACH_BELOW(p, n) rws_each_below(p, n)
+
 /* A statement: this is so, for a reason that the checker cannot see. */
 void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_TRUSTED_BOUND(claim, why) rws_trusted_bound(claim, why)
@@ -71,6 +76,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_ENSURES(claim)
 # define RWS_ENSURES_IF_TRUE(claim)
 # define RWS_GHOST(...)
+# define RWS_EACH_BELOW(p, n) ((void) 0)
 # define RWS_TRUSTED_BOUND(claim, why) ((void) 0)
 
 #endif
