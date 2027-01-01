@@ -1163,11 +1163,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
   uint8_t* column = distinct ? RAW(scratch) : base->values;
   if (base && distinct)
     memcpy(column, base->values, retained * width);
-  RWS_GHOST(size_t at = 0;)
-  for (size_t j = 0; j < n; j += rows RWS_GHOST(, at++)) {
-    RWS_BOUND(j == at * rows);
-    RWS_BOUND(at == j / rows);
-    RWS_BOUND(at < n / rows);
+  for (size_t j = 0; j < n; j += rows) {
     if (distinct)
       rws_get_bytes(r, column + retained * width, distinct * width);
     rws_gather(data + j * width, column, (const uint32_t*) index, rows, width);

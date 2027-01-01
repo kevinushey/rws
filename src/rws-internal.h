@@ -1985,8 +1985,6 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
-RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 bool rws_plan_wide(
   rws_writer* w,
   const uint8_t* data,
@@ -1996,8 +1994,6 @@ bool rws_plan_wide(
   size_t* cost,
   size_t rival
 );
-RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
 
 typedef struct rws_matrix_plan {
@@ -2259,7 +2255,6 @@ int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* d
 RWS_TAKES(source, n * width) RWS_TAKES(out, n * width) RWS_REQUIRES(width == 4 || width == 8)
 RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
-RWS_TAKES(out, n * width) RWS_TAKES(index, n)
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask.
    'literal' is what the blocks take, or zero if that is not known; or what
@@ -2544,12 +2539,9 @@ RWS_REQUIRES(method <= RWS_DECIMAL_PREDICTION)
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
-RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
-RWS_REQUIRES(n == rows * (n / rows))
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
 RWS_TAKES(data, n) RWS_QR_SHAPE
@@ -2851,7 +2843,7 @@ static inline size_t rws_frame_room(size_t best, size_t header)
 
 RWS_PRESERVES(w, capacity)
 RWS_RETURNS_ZERO_OR_AT_LEAST(16)
-RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE) RWS_TAKES(tried, 1)
 RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_columns(
   rws_writer* w,

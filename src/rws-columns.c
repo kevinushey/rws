@@ -336,6 +336,7 @@ static inline bool small_group(const int32_t* data)
    Each later column of a table asks this again of every key, and a key of
    small numbers is read to its end each time, so groups of them are passed
    over first. */
+RWS_TAKES(data, count)
 static bool clock_column(const int32_t* data, size_t count)
 {
   bool hours = false;
@@ -522,9 +523,9 @@ static choices choose(rws_writer* w, const uint8_t* ids, unsigned matches, size_
 typedef struct trial {
   rws_block_workspace* space;
   rws_columns* columns;
-  uint8_t* dest;
-  uint8_t* scratch;
-  size_t best RWS_WHERE(best == 0 || best >= HEADER);
+  uint8_t* dest RWS_HAS(RWS_BLOCK_SIZE);
+  uint8_t* scratch RWS_HAS(RWS_BLOCK_SIZE);
+  size_t best RWS_WHERE(best == 0 || best >= HEADER) RWS_WHERE(best <= RWS_BLOCK_SIZE);
   bool tried; /* whether a transform got as far as being compressed */
 } trial;
 
@@ -752,14 +753,15 @@ static void validate(rws_reader* r, const rws_columns* cols, const transform* p,
 }
 
 typedef struct decoding {
-  const uint8_t* codes;
-  const uint8_t* exceptions;
-  const int32_t* a;
-  const int32_t* b;
-  size_t count;
+  RWS_GHOST(size_t codes_room; size_t exceptions_room;)
+  const uint8_t* codes RWS_HAS(codes_room);
+  const uint8_t* exceptions RWS_HAS(exceptions_room);
+  const int32_t* a RWS_HAS(codes_room / 4);
+  const int32_t* b RWS_HAS(codes_room / 4);
+  size_t count RWS_WHERE(count * 4 <= codes_room);
   double scale;
   int32_t slope;
-  unsigned available;
+  unsigned available RWS_WHERE(available * 8 <= exceptions_room);
 } decoding;
 
 /* Called only with a literal method, width and divide, so that each call
@@ -831,6 +833,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
 {
   if (bytes <= HEADER)
     rws_corrupt("short column header");
+  RWS_BOUND(r->work_room > HEADER);
   transform p = { r->work[0], r->work[1], r->work[2], r->work[3], 0, 0, 0 };
   memcpy(&p.start, r->work + 4, 4);
   memcpy(&p.slope, r->work + 8, 4);
@@ -848,6 +851,7 @@ void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, u
      other mixed-radix methods. */
   RWS_TRUSTED("the second key gets a copy of its own, or has one: the first stays");
   decoding d = {
+    RWS_GHOST(count * 4, (size_t) p.exceptions * 8,)
     r->work,
     (const uint8_t*) r->codes + count * 4,
     read_key(&r->histories, p.first, p.start),
