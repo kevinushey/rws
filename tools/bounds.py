@@ -6,18 +6,22 @@ Run from the repository root, with clang on PATH:
 
 Each pointer gets a size and each access a test of it, in the LLVM IR of a
 source. Clang optimizes that, which takes out each test that it can prove,
-and bounds_proof.py looks at what is left. What neither proves is reported.
+and the prover looks at what is left. What neither proves is reported.
 Exits with 1 if that is anything. --only takes a part of a file name.
 """
 
 import argparse
 import ast
+import atexit
 import functools
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -33,7 +37,7 @@ MOST = 1 << 60
 
 OPTIMIZE = ["-O2", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops", "-mllvm", "-inline-threshold=5000"]
 
-# The same without what rewrites loops, for bounds_proof.py to read.
+# The same without what rewrites loops, for the prover to read.
 PLAIN = [*OPTIMIZE, *(o for name in (
     "indvars-predicate-loops=false", "disable-lftr", "indvars-widen-indvars=false", "enable-nontrivial-unswitch=false", "replexitval=never",
 ) for o in ("-mllvm", "-" + name))]
@@ -1190,10 +1194,78 @@ def test(job):
     return source.checks, left, source.sizeless, bodies
 
 
+def add_prover_option(parser):
+    parser.add_argument(
+        "--prover",
+        choices=("python", "rust", "compare"),
+        default="python",
+        help="use Python (default), build and run Rust, or check that both agree",
+    )
+
+
+def build_prover():
+    """Build once before starting the pool. Cargo knows where the executable is."""
+    manifest = Path(__file__).resolve().parent / "bounds-proof" / "Cargo.toml"
+    command = [
+        "cargo", "build", "--release", "--locked", "--quiet",
+        "--message-format=json-render-diagnostics", "--manifest-path", str(manifest),
+    ]
+    messages = subprocess.check_output(command, text=True).splitlines()
+    for item in map(json.loads, messages):
+        if item.get("executable") and item["target"]["name"] == "bounds-proof":
+            return item["executable"]
+    raise RuntimeError("Cargo produced no bounds-proof executable")
+
+
+# One worker per process in bounds.py, per thread in test-bounds.py.
+_worker = threading.local()
+
+
+def rust_proof(binary, body, left, seconds):
+    if not hasattr(_worker, "process"):
+        process = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        _worker.process = process
+        atexit.register(process.wait)
+        atexit.register(process.stdout.close)
+        atexit.register(process.stdin.close)
+    process = _worker.process
+    data = body.encode()
+    ids = " ".join(map(str, left))
+    process.stdin.write(f"{len(data)} {seconds} {ids}\n".encode())
+    process.stdin.write(data)
+    process.stdin.flush()
+    reply = process.stdout.readline()
+    fields = reply.split()
+    if not reply.endswith(b"\n") or fields[:1] != [b"ok"]:
+        raise RuntimeError(f"Rust prover failed on {body.splitlines()[0]} with reply {reply!r}")
+    result = set(map(int, fields[1:]))
+    if not result <= left:
+        raise RuntimeError(f"unexpected test IDs from Rust prover: {sorted(result - left)}")
+    return result
+
+
+def make_prover(name):
+    if name == "python":
+        return prove
+    return functools.partial(prove_in_rust, binary=build_prover(), compare=name == "compare")
+
+
 def prove(job):
     """Which of the tests that clang left in a function may fail."""
     body, left, seconds = job
     return bounds_proof.Proof(body).unproved(left, (), seconds) & left
+
+
+def prove_in_rust(job, *, binary, compare):
+    rust = rust_proof(binary, *job)
+    if compare:
+        python = prove(job)
+        if python != rust:
+            raise RuntimeError(
+                f"provers disagree on {job[0].splitlines()[0]}\n"
+                f"only Python left {sorted(python - rust)}, only Rust left {sorted(rust - python)}"
+            )
+    return rust
 
 
 def main():
@@ -1203,10 +1275,14 @@ def main():
     parser.add_argument("--only", default="")
     parser.add_argument("--keep", help="a directory to leave the IR in")
     parser.add_argument("--stats", action="store_true")
+    parser.add_argument("--timings", action="store_true", help="write proof and total wall times to stderr")
+    add_prover_option(parser)
     parser.add_argument("--quick", action="store_true", help="leave out what clang does not prove by itself")
     parser.add_argument("--seconds", type=float, default=30, help="how long to look at a function for, before what is left of it counts as not proved")
     parser.add_argument("--reach", action="store_true", help="say which tests nothing comes to, as where notes contradict each other")
     options = parser.parse_args()
+    worker = make_prover("python" if options.quick else options.prover)
+    start = time.perf_counter()
     root = Path(__file__).resolve().parent.parent
     sources = library_sources(root)
     bundled = root / "src" / "rws-zstd.c"  # which only says what its functions take
@@ -1223,8 +1299,10 @@ def main():
         jobs = [(i, body) for i, (_, _, _, bodies) in enumerate(tested) for body in bodies]
         jobs.sort(key=lambda job: -len(job[1]))
         open_ = [set(left) if options.quick else set() for _, left, _, _ in tested]
-        for (i, _), mine in zip(jobs, pool.map(prove, [(body, tested[i][1], options.seconds) for i, body in jobs])):
+        before = time.perf_counter()
+        for (i, _), mine in zip(jobs, pool.map(worker, [(body, tested[i][1], options.seconds) for i, body in jobs])):
             open_[i] |= mine
+        elapsed = time.perf_counter() - before
 
         total, report = Counter(), []
         for source, (checks, left, sizeless, _), mine in zip(sources, tested, open_):
@@ -1243,6 +1321,8 @@ def main():
         for file, line, function, what, known in sorted(set(report)):
             print(f"{file}:{line}: {function}() {what} memory " + ("that may not be there" if known else "of which nothing says how much there is"))
         print(", ".join(f"{n} {what}" for what, n in total.items()))
+    if options.timings:
+        print(f"{len(jobs)} functions, {elapsed:.3f}s proving, {time.perf_counter() - start:.3f}s total", file=sys.stderr)
     return 1 if report else 0
 
 

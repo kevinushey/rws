@@ -1,0 +1,254 @@
+//! Recover exact expressions where unsigned arithmetic cannot wrap.
+//! For everything else use a fresh variable and any safe range bounds.
+use super::*;
+
+fn maximum(bits: u32) -> Poly {
+    Poly::constant(&Int::pow2(bits) - &Int::ONE)
+}
+
+impl<'a> Proof<'a> {
+    pub(super) fn value(&mut self, r: &'a str, bits: u32, depth: usize) -> Poly {
+        if let Some(n) = Int::unsigned(r, bits) {
+            return Poly::constant(n);
+        }
+        let code = self.code;
+        if let Some(p) = self.layers.iter().rev().find_map(|l| l.values.get(r)) {
+            return p.clone();
+        }
+        let itself = var(code.atom(r));
+        if !code.defs.contains_key(r) {
+            return itself;
+        }
+        let key = Key::Value(r);
+        if self.busy.contains(&key) {
+            self.met.insert(key);
+            return itself;
+        }
+        if depth > DEPTH || self.late {
+            return itself;
+        }
+        let Answer::Value(result) = self.once(key, depth, |s| {
+            s.busy.insert(key);
+            let value = s.worked_out(r, depth);
+            s.busy.remove(&key);
+            Answer::Value(value)
+        }) else {
+            unreachable!()
+        };
+        if self.busy.is_empty() || result != itself {
+            self.layer().values.insert(r, result.clone());
+        }
+        result
+    }
+
+    fn worked_out(&mut self, r: &'a str, depth: usize) -> Poly {
+        let c = self.code;
+        let ins = &c.defs[r];
+        let (op, flags, bits, p) = (ins.op, ins.flags, ins.bits, &ins.args);
+        let home = c.home[r];
+        let itself = || var(c.atom(r));
+        let nuw = flags.contains("nuw");
+        match op {
+            "add" | "sub" | "mul" | "shl" | "or" if op != "or" || flags.contains("disjoint") => {
+                let a = self.value(p[0], bits, depth);
+                let mut b = self.value(p[1], bits, depth);
+                let by = Int::unsigned(p[1], bits);
+                if op == "or" {
+                    return a.plus(&b);
+                }
+                let mut sub = op == "sub";
+                let mut exact = nuw;
+                if op == "shl" {
+                    let Some(n) = by.and_then(|x| x.as_u32()).filter(|n| *n < bits) else {
+                        return itself();
+                    };
+                    b = Poly::constant(Int::pow2(n));
+                } else if op == "add" {
+                    if let Some(n) = by.filter(|n| *n >= Int::pow2(bits - 1)) {
+                        sub = true;
+                        b = Poly::constant(&Int::pow2(bits) - &n);
+                        exact = false;
+                    }
+                }
+                let value = if sub {
+                    a.minus(&b)
+                } else if op == "add" {
+                    a.plus(&b)
+                } else {
+                    a.times(&b)
+                };
+                if exact
+                    || value
+                        .value()
+                        .is_some_and(|n| *n >= Int::ZERO && *n < Int::pow2(bits))
+                {
+                    return value;
+                }
+                let goal = if sub {
+                    value.clone()
+                } else {
+                    maximum(bits).minus(&value)
+                };
+                if self.holds(&goal, home, depth + 1) {
+                    return value;
+                }
+            }
+            "element" => {
+                let index = ins.dest;
+                let size = Int::Small(ins.size.into());
+                let base = self.value(p[0], 64, depth);
+                if let Some(v) = Int::unsigned(p[1], index).filter(|n| *n >= Int::pow2(index - 1)) {
+                    let back = &(&Int::pow2(index) - &v) * &size;
+                    let exact = base.minus(&Poly::constant(back));
+                    if flags.contains("inbounds") || self.holds(&exact, home, depth + 1) {
+                        return exact;
+                    }
+                } else {
+                    let by = self.value(p[1], index, depth);
+                    if nuw
+                        || flags.contains("inbounds")
+                            && self.holds(&maximum(63).minus(&by), home, depth + 1)
+                    {
+                        return base.add_scaled(&by, &size);
+                    }
+                }
+            }
+            "zext" | "freeze" => return self.value(p[0], bits, depth),
+            "and" => {
+                if let Some(by) = Int::unsigned(p[1], bits) {
+                    if let Some(shift) = (&Int::pow2(bits) - &by).power_of_two() {
+                        // An aligned value is the corresponding shifted quotient times its alignment.
+                        for (&other, t) in &c.defs {
+                            if t.op == "lshr"
+                                && t.bits == bits
+                                && t.args[0] == p[0]
+                                && t.args[1].parse::<u32>() == Ok(shift)
+                                && c.leads(c.home[other], home)
+                            {
+                                return var(c.atom(other)).scale(&Int::pow2(shift));
+                            }
+                        }
+                    }
+                }
+            }
+            "xor" if Int::unsigned(p[1], bits).as_ref() == maximum(bits).value() => {
+                return maximum(bits).minus(&self.value(p[0], bits, depth));
+            }
+            "sext" | "trunc" => {
+                let inner = self.value(p[0], bits, depth);
+                let (safe, room) = if op == "sext" {
+                    (flags.contains("nneg"), bits - 1)
+                } else {
+                    (nuw, ins.dest)
+                };
+                if safe || self.holds(&maximum(room).minus(&inner), home, depth + 1) {
+                    return inner;
+                }
+            }
+            _ => (),
+        }
+        itself()
+    }
+
+    pub(super) fn beside(&mut self, r: &'a str) -> Rows {
+        if let Some(v) = self.layers.iter().rev().find_map(|l| l.beside.get(r)) {
+            return v.clone();
+        }
+        let key = Key::Beside(r);
+        if !self.busy.insert(key) {
+            self.met.insert(key);
+            return vec![];
+        }
+        let result = self.bounds(r);
+        self.layer().beside.insert(r, result.clone());
+        self.busy.remove(&key);
+        result
+    }
+
+    pub(super) fn around(&mut self, r: &'a str) -> Atoms {
+        if let Some(v) = self.layers.iter().rev().find_map(|l| l.around.get(r)) {
+            return v.clone();
+        }
+        let found: Atoms = self.beside(r).iter().flat_map(Poly::atoms).collect();
+        if !self.busy.contains(&Key::Beside(r)) {
+            self.layer().around.insert(r, found.clone());
+        }
+        found
+    }
+
+    fn bounds(&mut self, r: &'a str) -> Rows {
+        let c = self.code;
+        let itself = var(c.atom(r));
+        let Some(ins) = c.defs.get(r) else {
+            return vec![maximum(64).minus(&itself)];
+        };
+        let (op, p) = (ins.op, &ins.args);
+        let bits = match op {
+            "zext" | "sext" | "trunc" => ins.dest,
+            "icmp" => 1,
+            _ => ins.bits,
+        };
+        let mut out = vec![maximum(bits).minus(&itself)];
+        let mut of = |i: usize| self.value(p[i], ins.bits, 0);
+        match op {
+            "udiv" | "lshr" => {
+                let by = if op == "udiv" {
+                    Some(of(1))
+                } else {
+                    Int::unsigned(p[1], bits)
+                        .and_then(|n| n.as_u32())
+                        .filter(|&s| s < bits)
+                        .map(|shift| Poly::constant(Int::pow2(shift)))
+                };
+                if let Some(by) = by {
+                    let whole = itself.times(&by);
+                    out.push(of(0).minus(&whole));
+                    out.push(whole.plus(&by).offset(-1).minus(&of(0)));
+                } else {
+                    out.push(of(0).minus(&itself));
+                }
+            }
+            "urem" | "and" | "umin" => {
+                let mut by = of(1);
+                let mask = op == "and"
+                    && by
+                        .value()
+                        .is_some_and(|n| (n + &Int::ONE).power_of_two().is_some());
+                if mask {
+                    by = by.offset(1);
+                }
+                let remainder = mask || op == "urem";
+                out.push(by.minus(&itself).offset(if remainder { -1 } else { 0 }));
+                out.push(of(0).minus(&itself));
+                if remainder {
+                    let quotient = c
+                        .quotients
+                        .get(&(bits, p[0], p[1]))
+                        .filter(|&&q| op == "urem" && c.leads(c.home[q], c.home[r]));
+                    let id = quotient.map_or_else(|| c.atom(&format!("/{r}")), |q| c.atom(q));
+                    let exact = of(0).minus(&itself).minus(&var(id).times(&by));
+                    out.extend([exact.clone(), exact.neg()]);
+                }
+            }
+            "umax" => out.extend([itself.minus(&of(0)), itself.minus(&of(1))]),
+            "or" => out.extend([
+                itself.minus(&of(0)),
+                itself.minus(&of(1)),
+                of(0).plus(&of(1)).minus(&itself),
+            ]),
+            "trunc" => out.push(of(0).minus(&itself)),
+            "select" => {
+                let (a, b) = (of(1), of(2));
+                if let (Some(x), Some(y)) = (a.value(), b.value()) {
+                    let (low, high) = if x <= y { (a, b) } else { (b, a) };
+                    out.extend([itself.minus(&low), high.minus(&itself)]);
+                }
+            }
+            _ => (),
+        }
+        if let Some((l, h)) = ins.range {
+            out.extend([itself.clone().offset(-l), num(h - 1).minus(&itself)]);
+        }
+        out
+    }
+}

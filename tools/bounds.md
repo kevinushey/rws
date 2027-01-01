@@ -15,18 +15,64 @@ python tools/bounds.py --only rws-decompress --stats
 python tools/test-bounds.py
 ```
 
-The first takes some seconds for the whole library and shows what clang
-cannot prove by itself. The second adds the proofs of `bounds_proof.py`,
-which take some seconds for that file and about 40 for the whole library on
-a laptop. The third has small cases of what is to be reported and of what is
-not.
+The first shows what clang cannot prove by itself. The second adds the
+proofs of `bounds_proof.py` for one file. The third checks small cases
+against the expected reports. These commands need only Python and clang.
+The Python tests pass with clang 20 on Windows, 21 and 23 on macOS and 22
+on Linux. The checker is not part of CI.
 
-Each function is looked at in a process of its own, for 30 seconds at most,
-which `--seconds` changes. What is left of one when its time is over counts
-as not proved.
+The checker distributes functions across a pool of processes. Each prover
+has 30 seconds per function by default. The `--seconds` option changes
+this limit. When time runs out, any remaining checks count as unproved.
 
-It needs nothing but Python and clang. Its cases pass with clang 20 on
-Windows, 21 and 23 on macOS and 22 on Linux. It is not part of CI.
+### Using the Rust prover
+
+With Cargo on the path, run the following from the repository root.
+
+```sh
+python tools/bounds.py --prover rust --stats
+python tools/test-bounds.py --prover compare
+python tools/bounds.py --prover compare --seconds inf --stats
+python tools/bounds.py --prover compare --seconds inf --reach
+cargo test --locked --manifest-path tools/bounds-proof/Cargo.toml
+```
+
+`--prover rust` builds the release executable in `tools/bounds-proof`
+with the locked dependencies. Each worker reuses one executable and sends
+it one LLVM function at a time. The Rust crate is independent of the R
+package build. The default, `--prover python`, runs the original Python
+implementation. With `--quick`, clang does all the work.
+
+`--prover compare` gives both provers the same IR and checks the exact
+set of unproved test numbers in each function before combining the
+results. A mismatch stops the run and lists the function and differing
+numbers. Use `--seconds inf` so a timeout in the slower prover cannot
+cause a difference. The regression tests already do this. A normal
+library report still exits with status 1 if there are unproved checks.
+
+### Timing the checker
+
+Run these commands separately, repeating each a few times and comparing
+the medians. Use the same clang and machine for both.
+
+```sh
+python tools/bounds.py --prover python --seconds inf --timings --stats
+python tools/bounds.py --prover rust --seconds inf --timings --stats
+```
+
+The timings go to standard error. The proof time includes distributing
+functions, starting Rust workers when used, and collecting results. The
+total also includes compiling, instrumenting and optimizing the library
+and writing the report. Both are wall times and exclude the Cargo build.
+
+On an arm64 Mac with Apple clang 21, Python 3.15.3 and Rust 1.89.0, three
+runs per prover with ten workers gave these medians. All six reports
+were identical. Clang left checks in 345 functions for the provers.
+
+| Stage | Python | Rust | Speedup |
+|---|---:|---:|---:|
+| Proofs | 30.37 s | 3.82 s | 7.96× |
+| Whole checker | 35.74 s | 9.31 s | 3.84× |
 
 ## How it works
 
@@ -34,7 +80,7 @@ Windows, 21 and 23 on macOS and 22 on Linux. It is not part of CI.
    gives each pointer two numbers, how far it is into its object and how
    large that is, and puts a test ahead of each access.
 2. Clang optimizes that. A test that it can prove is gone afterwards.
-3. `bounds_proof.py` looks at each test that is left. It collects what has
+3. The prover looks at each test that is left. It collects what has
    to hold on the way there and around each loop, and looks for a
    contradiction in whole numbers. It does this for what clang does not:
    columns of a matrix, several elements at once, a width that is a variable.
@@ -114,7 +160,7 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In December 2026, of 16,550 tests in the library, Apple clang 21 proves
-14,175 by itself, and `bounds_proof.py` 223 more. Of the 2,152 left, 556 are
+14,175 by itself, and either prover 223 more. Of the 2,152 left, 556 are
 of memory that nothing says the size of. Most of the others need notes as
 well.
 

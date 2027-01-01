@@ -1,4 +1,4 @@
-"""Tests of bounds.py and bounds_proof.py. Run from the repository root, with
+"""Tests of bounds.py and its provers. Run from the repository root, with
 clang on PATH.
 
 Each case has one or more C sources. Only lines that end in '//!' should be
@@ -7,6 +7,8 @@ have to be reported, since a missing one would be "proved" only because
 the checker takes it that nothing comes there. CLANG can name another clang.
 """
 
+import argparse
+import functools
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -251,12 +253,46 @@ READINGS = {
 }
 
 
-def look(clang, path, file, notes, known, reach):
+# Keep these in IR so that clang cannot simplify away the cases we want
+# to exercise. The prover should leave test 1 open in both functions.
+PROOFS = {
+    "a comma inside a range attribute": r"""define void @range(i64 %x) {
+entry:
+  %y = call i64 @llvm.umin.i64(i64 range(i64 1024, 4503599627370497) %x, i64 65536)
+  %ok = icmp ugt i64 %y, 1024
+  br i1 %ok, label %fail, label %done
+fail:
+  call void @rws.unproved.1()
+  unreachable
+done:
+  ret void
+}""",
+    # Python retains the original alternatives when a pass settles no
+    # group. The unrelated branch still needs to be reported in this case.
+    "alternatives when no group was settled": r"""define void @alternatives(i64 %x, i1 %other) {
+entry:
+  %two = icmp uge i64 %x, 2
+  call void @llvm.assume(i1 %two)
+  %zero = icmp eq i64 %x, 0
+  %one = icmp eq i64 %x, 1
+  %small = or i1 %zero, %one
+  call void @llvm.assume(i1 %small)
+  br i1 %other, label %fail, label %done
+fail:
+  call void @rws.unproved.1()
+  unreachable
+done:
+  ret void
+}""",
+}
+
+
+def look(clang, path, file, notes, known, reach, prove):
     checks, left, _, bodies = bounds.test((clang, path, file, notes, known, reach, False))
-    return checks, set().union(*(bounds.prove((body, left, float("inf"))) for body in bodies))
+    return checks, set().union(*(prove((body, left, float("inf"))) for body in bodies))
 
 
-def run(case):
+def run(case, *, prove):
     name, sources = case
     if isinstance(sources, str):
         sources = {"case.c": sources}
@@ -275,8 +311,8 @@ def run(case):
             bounds.compile_source((clang, source, flags, paths[file]))
         notes, known = bounds.collect(bounds.look((path, file)) for file, path in paths.items())
         for file, path in paths.items():
-            checks, left = look(clang, path, file, notes, known, False)
-            all_, reached = look(clang, path, file, notes, known, True)
+            checks, left = look(clang, path, file, notes, known, False, prove)
+            all_, reached = look(clang, path, file, notes, known, True, prove)
             lines = sources[file].split("\n")
             expected = {i for i, line in enumerate(lines, 1) if line.endswith("//!")}
             wrong += len(expected)
@@ -290,6 +326,10 @@ def run(case):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    bounds.add_prover_option(parser)
+    options = parser.parse_args()
+    prove = bounds.make_prover(options.prover)
     failed = 0
     for line, expected in READINGS.items():
         found = bounds_proof.Proof.read(line)
@@ -297,8 +337,12 @@ def main():
         print(f"{'ok' if found == expected else 'FAILED'}: reading {line}")
         if found != expected:
             print(f"  {found}")
+    for name, body in PROOFS.items():
+        found = prove((body, {1}, float("inf")))
+        failed += found != {1}
+        print(f"{'ok' if found == {1} else 'FAILED'}: {name}")
     with ThreadPoolExecutor(4) as pool:
-        for name, problems, wrong in pool.map(run, CASES.items()):
+        for name, problems, wrong in pool.map(functools.partial(run, prove=prove), CASES.items()):
             failed += bool(problems)
             print(f"{'FAILED' if problems else 'ok'}: {name}, {wrong} mistakes")
             for problem in problems:

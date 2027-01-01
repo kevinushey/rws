@@ -1,0 +1,397 @@
+//! Translate branches to alternative sets of constraints. At a join,
+//! only facts from dominating blocks hold on every incoming path.
+use super::*;
+
+pub(super) fn cross(a: &Ways, b: &Ways) -> Ways {
+    let mut result = Vec::new();
+    for x in a {
+        for y in b {
+            result.push(x.iter().chain(y).cloned().collect());
+        }
+    }
+    result
+}
+
+fn compare(test: &str, p: &Poly, q: &Poly) -> Poly {
+    let diff = if matches!(test, "ugt" | "uge") {
+        p.minus(q)
+    } else {
+        q.minus(p)
+    };
+    if matches!(test, "ult" | "ugt") {
+        diff.offset(-1)
+    } else {
+        diff
+    }
+}
+
+impl<'a> Proof<'a> {
+    pub(super) fn condition(&mut self, r: &'a str, truth: bool, depth: usize) -> Ways {
+        if matches!(r, "true" | "false") {
+            return if (r == "true") == truth {
+                vec![vec![]]
+            } else {
+                vec![]
+            };
+        }
+        let Answer::Ways(w) = self.once(Key::Condition(r, truth), depth, |s| {
+            Answer::Ways(s.ways(r, truth, depth))
+        }) else {
+            unreachable!()
+        };
+        w
+    }
+
+    fn ways(&mut self, r: &'a str, truth: bool, depth: usize) -> Ways {
+        let c = self.code;
+        let symbolic = || {
+            let v = var(c.atom(r));
+            vec![vec![if truth { v.offset(-1) } else { v.neg() }]]
+        };
+        let Some(ins) = c.defs.get(r) else {
+            return symbolic();
+        };
+        let p = &ins.args;
+        if ins.bits == 1 {
+            let both = match ins.op {
+                "select" if p[2] == "false" => Some((true, p[0], p[1])),
+                "select" if p[1] == "true" => Some((false, p[0], p[2])),
+                "and" | "or" if ins.flags.is_empty() => Some((ins.op == "and", p[0], p[1])),
+                "select" => {
+                    let mut yes = cross(
+                        &self.condition(p[0], true, depth),
+                        &self.condition(p[1], truth, depth),
+                    );
+                    yes.extend(cross(
+                        &self.condition(p[0], false, depth),
+                        &self.condition(p[2], truth, depth),
+                    ));
+                    return yes;
+                }
+                "xor" if p[1] == "true" => return self.condition(p[0], !truth, depth),
+                "phi" if !c.loops.contains_key(c.home[r]) && depth <= DEPTH => {
+                    let home = c.home[r];
+                    let mut out = vec![];
+                    for (value, before) in ins.incoming() {
+                        if !c.above.contains_key(before) {
+                            continue;
+                        }
+                        let facts = self.since(Some(c.above[home]), before, depth + 1);
+                        let more = self.settled(facts);
+                        let here: Rows = more
+                            .into_iter()
+                            .filter(|w| w.len() == 1)
+                            .flatten()
+                            .flatten()
+                            .collect();
+                        let mut ways = cross(
+                            &self.condition(value, truth, depth + 1),
+                            &self.edge(before, home, depth + 1),
+                        );
+                        for way in &mut ways {
+                            way.extend_from_slice(&here);
+                        }
+                        out.extend(ways);
+                    }
+                    return out;
+                }
+                _ => None,
+            };
+            if let Some((and, a, b)) = both {
+                let (mut one, other) = (
+                    self.condition(a, truth, depth),
+                    self.condition(b, truth, depth),
+                );
+                if and == truth {
+                    return cross(&one, &other);
+                }
+                one.extend(other);
+                return one;
+            }
+        }
+        if ins.op != "icmp" {
+            return symbolic();
+        }
+        let bits = ins.bits;
+        let (x, y) = (self.value(p[1], bits, depth), self.value(p[2], bits, depth));
+        let mut test = if truth {
+            p[0]
+        } else {
+            match p[0] {
+                "eq" => "ne",
+                "ne" => "eq",
+                "ult" => "uge",
+                "uge" => "ult",
+                "ule" => "ugt",
+                "ugt" => "ule",
+                "slt" => "sge",
+                "sge" => "slt",
+                "sle" => "sgt",
+                "sgt" => "sle",
+                _ => return symbolic(),
+            }
+        };
+        if test.starts_with('s') {
+            let half = Poly::constant(Int::pow2(bits - 1));
+            let high = half.clone().offset(-1);
+            if y.value().is_some_and(|n| *n >= half.at) {
+                if test == "sgt" && y.at == &Int::pow2(bits) - &Int::ONE {
+                    return vec![vec![high.minus(&x)]];
+                }
+                if matches!(test, "sgt" | "sge") {
+                    return vec![vec![]];
+                }
+                return vec![vec![x.minus(&half)]];
+            }
+            if y.is_zero() && matches!(test, "slt" | "sge") {
+                return vec![vec![if test == "slt" {
+                    x.minus(&half)
+                } else {
+                    high.minus(&x)
+                }]];
+            }
+            test = match test {
+                "slt" => "ult",
+                "sle" => "ule",
+                "sgt" => "ugt",
+                "sge" => "uge",
+                _ => return symbolic(),
+            };
+            if ins.flags.is_empty() {
+                let block = c.home[r];
+                let a = self.holds(&high.minus(&x), block, depth + 1);
+                let b = self.holds(&high.minus(&y), block, depth + 1);
+                if !a || !b {
+                    if b && matches!(test, "ugt" | "uge") {
+                        return vec![vec![high.minus(&x), compare(test, &x, &y)]];
+                    }
+                    if a && matches!(test, "ult" | "ule") {
+                        return vec![vec![high.minus(&y), compare(test, &x, &y)]];
+                    }
+                    return vec![vec![]];
+                }
+            }
+        }
+        match test {
+            "eq" => vec![vec![x.minus(&y), y.minus(&x)]],
+            "ne" => vec![vec![compare("ult", &x, &y)], vec![compare("ugt", &x, &y)]],
+            "ult" | "ugt" | "ule" | "uge" => vec![vec![compare(test, &x, &y)]],
+            _ => symbolic(),
+        }
+    }
+
+    pub(super) fn edge(&mut self, name: &'a str, other: &'a str, depth: usize) -> Ways {
+        match &self.code.blocks[name].end {
+            End::If(cond, yes, no) if yes != no => {
+                return self.condition(cond, other == *yes, depth)
+            }
+            End::Switch {
+                bits,
+                value,
+                default,
+                cases,
+            } => {
+                let x = self.value(value, *bits, depth);
+                let mut ways = vec![];
+                for (n, to) in cases {
+                    if *to == other {
+                        let v = Poly::constant(n.clone());
+                        ways.push(vec![x.minus(&v), v.minus(&x)]);
+                    }
+                }
+                if other != *default {
+                    return ways;
+                }
+                if ways.is_empty() && cases.len() <= CASES / 4 {
+                    let mut listed: Vec<_> = cases.iter().map(|(n, _)| n.clone()).collect();
+                    listed.sort();
+                    listed.push(Int::pow2(*bits));
+                    let mut low = Int::ZERO;
+                    for b in listed {
+                        if b > low {
+                            ways.push(vec![
+                                x.minus(&Poly::constant(low)),
+                                Poly::constant(b.clone()).offset(-1).minus(&x),
+                            ]);
+                        }
+                        low = &b + &Int::ONE;
+                    }
+                    return ways;
+                }
+            }
+            _ => (),
+        }
+        vec![vec![]]
+    }
+
+    fn since(&mut self, above: Option<&'a str>, mut name: &'a str, depth: usize) -> Facts {
+        let c = self.code;
+        let mut result = vec![];
+        while Some(name) != above {
+            let block = &c.blocks[name];
+            for cond in &block.assumed {
+                result.push(self.condition(cond, true, depth));
+            }
+            for &(bits, by) in &block.divisors {
+                result.push(vec![vec![self.value(by, bits, depth).offset(-1)]]);
+            }
+            let info = c.loops.get(name);
+            if info.is_some() {
+                for p in self.stays(name, depth) {
+                    result.push(vec![vec![p]]);
+                }
+            }
+            if name == c.order[0] {
+                break;
+            }
+            let mut before = block
+                .incoming
+                .iter()
+                .copied()
+                .filter(|b| info.is_none_or(|lp| !lp.back.contains(b)));
+            if let (Some(b), None) = (before.next(), before.next()) {
+                let mut ways = self.edge(b, name, depth);
+                if let Some(lp) = info {
+                    let turns = c.atom(&format!("#{name}"));
+                    // Only loop-invariant facts survive the entry edge.
+                    for way in &mut ways {
+                        way.retain(|p| {
+                            !p.atoms().any(|a| {
+                                a == turns
+                                    || c.home
+                                        .get(c.name(a).trim_start_matches('/'))
+                                        .is_some_and(|v| lp.inside.contains(v))
+                            })
+                        });
+                    }
+                }
+                result.push(ways);
+            }
+            name = c.above[name];
+        }
+        result.retain(|w| w.len() != 1 || !w[0].is_empty());
+        result
+    }
+
+    pub(super) fn facts(&mut self, block: &'a str, depth: usize) -> Facts {
+        if let Some(v) = self.layers.iter().rev().find_map(|l| l.facts.get(block)) {
+            return v.clone();
+        }
+        let key = Key::Facts(block);
+        if self.busy.contains(&key) {
+            self.met.insert(key);
+            return vec![];
+        }
+        let Answer::Facts(result) = self.once(key, depth, |s| {
+            s.busy.insert(key);
+            let facts = s.since(None, block, depth);
+            let result = s.settled(facts);
+            s.busy.remove(&key);
+            Answer::Facts(result)
+        }) else {
+            unreachable!()
+        };
+        if self.busy.is_empty() {
+            self.layer().facts.insert(block, result.clone());
+        }
+        result
+    }
+
+    // Extract common one-variable bounds, then remove alternatives
+    // contradicted by facts already known for those variables.
+    fn settled(&mut self, facts: Facts) -> Facts {
+        let mut certain = Vec::new();
+        let mut open = Vec::new();
+        for mut ways in facts {
+            if ways.len() == 1 {
+                certain.push(ways.pop().unwrap());
+            } else if !ways.is_empty() {
+                open.push(ways);
+            }
+        }
+        for ways in &open {
+            for sign in [1, -1] {
+                // Intersect bounds as we go, keeping at most one map
+                // besides the current alternative. A later bound for the
+                // same atom in one alternative supersedes an earlier one.
+                let bounds = |way: &Rows| -> Map<Atom, Int> {
+                    way.iter()
+                        .filter_map(|p| {
+                            if let [(m, c)] = p.terms.as_slice() {
+                                if m.len() == 1 && *c == Int::Small(sign) {
+                                    return Some((m[0], -&p.at));
+                                }
+                            }
+                            None
+                        })
+                        .collect()
+                };
+                let mut common = bounds(&ways[0]);
+                for way in &ways[1..] {
+                    if common.is_empty() {
+                        break;
+                    }
+                    let here = bounds(way);
+                    common.retain(|a, least| {
+                        let Some(value) = here.get(a) else {
+                            return false;
+                        };
+                        if value < least {
+                            *least = value.clone();
+                        }
+                        true
+                    });
+                }
+                for a in common.keys().copied().collect::<Atoms>() {
+                    certain.push(vec![var(a)
+                        .scale(&Int::Small(sign))
+                        .plus(&Poly::constant(-&common[&a]))]);
+                }
+            }
+        }
+        for _ in 0..3 {
+            let mut left = vec![];
+            for ways in &open {
+                let about: Atoms = ways.iter().flatten().flat_map(Poly::atoms).collect();
+                let mut near: Rows = certain
+                    .iter()
+                    .flatten()
+                    .filter(|p| p.atoms().any(|a| about.contains(&a)))
+                    .cloned()
+                    .collect();
+                for a in about {
+                    let r = self.code.name(a);
+                    if r.starts_with('%') {
+                        near.extend(self.beside(r));
+                    }
+                }
+                let mut remaining = vec![];
+                for way in ways {
+                    let size = near.len();
+                    near.extend_from_slice(way);
+                    let keep = !self.answer(&near, false);
+                    near.truncate(size);
+                    if self.late {
+                        return vec![];
+                    }
+                    if keep {
+                        remaining.push(way.clone());
+                    }
+                }
+                if remaining.len() == 1 {
+                    certain.push(remaining.pop().unwrap());
+                } else if remaining.iter().all(|w| !w.is_empty()) {
+                    left.push(remaining);
+                }
+            }
+            // Python commits a pass only if it settles a group. Even if
+            // some alternatives were eliminated, retain the previous set
+            // when the number of open groups did not change.
+            if left.len() == open.len() {
+                break;
+            }
+            open = left;
+        }
+        certain.into_iter().map(|v| vec![v]).chain(open).collect()
+    }
+}

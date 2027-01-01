@@ -1,0 +1,273 @@
+//! Guess invariants from induction variables and comparisons. A guess
+//! assumes arithmetic does not wrap. It is only used after a separate
+//! induction proof with the actual wrapping semantics.
+use super::*;
+
+impl<'a> Proof<'a> {
+    fn guess(&self, r: &str, bits: u32, seen: &[&str]) -> Poly {
+        if let Some(n) = Int::unsigned(r, bits) {
+            return Poly::constant(n);
+        }
+        let c = self.code;
+        let itself = || var(c.atom(r));
+        let Some(ins) = c.defs.get(r) else {
+            return itself();
+        };
+        if seen.contains(&r) || seen.len() > 12 {
+            return itself();
+        }
+        let mut seen = seen.to_vec();
+        seen.push(r);
+        let (bits, p) = (ins.bits, &ins.args);
+        let arg = |i: usize| self.guess(p[i], bits, &seen);
+        match ins.op {
+            "zext" | "sext" | "trunc" | "freeze" => arg(0),
+            "element" => {
+                let by = match Int::unsigned(p[1], ins.dest) {
+                    Some(v) if v >= Int::pow2(ins.dest - 1) => {
+                        Poly::constant(&v - &Int::pow2(ins.dest))
+                    }
+                    _ => self.guess(p[1], ins.dest, &seen),
+                };
+                arg(0).add_scaled(&by, &Int::Small(ins.size.into()))
+            }
+            "add" => {
+                if let Some(v) = Int::unsigned(p[1], bits).filter(|n| *n >= Int::pow2(bits - 1)) {
+                    arg(0).plus(&Poly::constant(&v - &Int::pow2(bits)))
+                } else {
+                    arg(0).plus(&arg(1))
+                }
+            }
+            "sub" => arg(0).minus(&arg(1)),
+            "mul" => arg(0).times(&arg(1)),
+            "or" if ins.flags.contains("disjoint") => arg(0).plus(&arg(1)),
+            "shl" => match Int::unsigned(p[1], bits).and_then(|v| v.as_u32()) {
+                Some(n) if n < bits => arg(0).scale(&Int::pow2(n)),
+                _ => itself(),
+            },
+            _ => itself(),
+        }
+    }
+
+    pub(super) fn stays(&mut self, head: &'a str, depth: usize) -> Rows {
+        if let Some(rows) = self.supposed.get(head) {
+            return rows.clone();
+        }
+        if let Some(rows) = self.layers.iter().rev().find_map(|l| l.stays.get(head)) {
+            return rows.clone();
+        }
+        if depth > DEPTH || self.supposed.len() >= LOOPS || self.late {
+            return vec![];
+        }
+        let c = self.code;
+        let info = &c.loops[head];
+        let phis: Vec<_> = c.blocks[head]
+            .defs
+            .iter()
+            .copied()
+            .filter(|r| c.defs[r].op == "phi" && c.defs[r].bits != 1)
+            .collect();
+        if phis.is_empty() {
+            return vec![];
+        }
+        let enter: Vec<_> = c.blocks[head]
+            .incoming
+            .iter()
+            .copied()
+            .filter(|b| !info.back.contains(b))
+            .collect();
+        let turns = c.atom(&format!("#{head}"));
+        let mut candidates = self.tries(head, &enter, &phis, turns);
+        let differences: Vec<_> = c
+            .order
+            .iter()
+            .filter(|n| info.inside.contains(*n))
+            .flat_map(|n| &c.blocks[n].defs)
+            .copied()
+            .filter(|r| {
+                c.defs[r].text.starts_with("sub i64 ") || c.defs[r].text.starts_with("sub nsw i64 ")
+            })
+            .collect();
+        let work = std::mem::replace(&mut self.work, WORK);
+        let busy = std::mem::take(&mut self.busy);
+        let met = std::mem::take(&mut self.met);
+        let under = self.layers.len();
+
+        let after = |proof: &mut Self, p: &Poly, before: &'a str, step: bool| {
+            let mut values = Values::default();
+            for &r in &phis {
+                let op = &c.defs[r];
+                values.insert(
+                    c.atom(r),
+                    proof.value(op.incoming_value(before), op.bits, 1),
+                );
+            }
+            values.insert(turns, if step { var(turns).offset(1) } else { num(0) });
+            proof.reaches(&p.replace(&values), before, head)
+        };
+        self.suppose(head, &[], under);
+        candidates.retain(|p| !self.late && enter.iter().all(|&b| after(self, p, b, false)));
+        // Removing an assumption may invalidate another candidate.
+        while !candidates.is_empty() {
+            self.suppose(head, &candidates, under);
+            for &r in &differences {
+                self.value(r, 64, 1);
+            }
+            let n = candidates.len();
+            candidates.retain(|p| !self.late && info.back.iter().all(|&b| after(self, p, b, true)));
+            if n == candidates.len() {
+                break;
+            }
+        }
+
+        self.layers.truncate(under);
+        self.work = work;
+        self.busy = busy;
+        self.met = met;
+        self.supposed.remove(head);
+        self.layer().stays.insert(head, candidates.clone());
+        candidates
+    }
+
+    fn suppose(&mut self, head: &'a str, candidates: &[Poly], under: usize) {
+        self.layers.truncate(under);
+        self.layers.push(Layer::default());
+        self.supposed.insert(head, candidates.to_vec());
+    }
+
+    fn reaches(&mut self, goal: &Poly, before: &'a str, head: &'a str) -> bool {
+        if let Some(v) = goal.value() {
+            return *v >= Int::ZERO;
+        }
+        let asked = [
+            vec![vec![goal.neg().offset(-1)]],
+            self.edge(before, head, 1),
+        ];
+        let facts = self.facts(before, 1);
+        self.impossible(&asked, &facts, before, 2)
+    }
+
+    fn tries(&self, head: &str, enter: &[&str], phis: &[&str], turns: Atom) -> Rows {
+        let c = self.code;
+        let info = &c.loops[head];
+        let mut names: Atoms = phis.iter().map(|r| c.atom(r)).collect();
+        names.insert(turns);
+        let inside = |a| {
+            c.home
+                .get(c.name(a))
+                .is_some_and(|b| info.inside.contains(b))
+        };
+        let varies = |a| !names.contains(&a) && inside(a);
+        let mut found = Rows::new();
+        let mut seen = Set::default();
+        let mut add = |p: Poly| {
+            if found.len() == 80 {
+                return;
+            }
+            if let Some(p) = p.tight() {
+                if p.len() < 8 && p.atoms().any(|a| names.contains(&a)) && seen.insert(p.clone()) {
+                    found.push(p);
+                }
+            }
+        };
+        let mut starts = Values::default();
+        let mut steps = Values::default();
+        let mut counts = var(turns);
+        for &r in phis {
+            let a = c.atom(r);
+            let itself = var(a);
+            let ins = &c.defs[r];
+            let guess = |b: &str| self.guess(ins.incoming_value(b), ins.bits, &[]);
+            for b in enter {
+                let start = guess(b);
+                add(itself.minus(&start));
+                add(start.minus(&itself));
+                starts.insert(a, start);
+            }
+            let by: Vec<_> = info.back.iter().map(|b| guess(b).minus(&itself)).collect();
+            if by
+                .iter()
+                .all(|p| *p == by[0] && p.atoms().all(|x| !names.contains(&x) && !inside(x)))
+            {
+                if enter.len() == 1 && starts[&a].is_zero() && by[0] == num(1) {
+                    counts = itself;
+                }
+                steps.insert(a, by[0].clone());
+            }
+        }
+        let mut by_turns = Values::default();
+        if enter.len() == 1 {
+            // Express each constant-step variable in terms of a common
+            // iteration counter, and relate pairs directly.
+            for &r in phis {
+                let a = c.atom(r);
+                if let Some(step) = steps.get(&a) {
+                    let value = starts[&a].plus(&step.times(&counts));
+                    let line = var(a).minus(&value);
+                    add(line.clone());
+                    add(line.neg());
+                    by_turns.insert(a, value);
+                }
+            }
+            for &r in phis {
+                for &s in phis {
+                    if r >= s {
+                        continue;
+                    }
+                    let (a, b) = (c.atom(r), c.atom(s));
+                    let x = var(a).minus(&starts[&a]);
+                    let y = var(b).minus(&starts[&b]);
+                    let line = match (steps.get(&a), steps.get(&b)) {
+                        (Some(i), Some(j)) => j.times(&x).minus(&i.times(&y)),
+                        _ => x.minus(&y),
+                    };
+                    add(line.clone());
+                    add(line.neg());
+                }
+            }
+        }
+        // Prefer simple loop tests before trying their precise offsets.
+        let mut exact = vec![];
+        for name in &c.order {
+            if !info.inside.contains(name) && !enter.contains(name) {
+                continue;
+            }
+            for r in &c.blocks[name].defs {
+                let op = &c.defs[r];
+                if op.op != "icmp" {
+                    continue;
+                }
+                let diff = self.guess(op.args[2], op.bits, &[]).minus(&self.guess(
+                    op.args[1],
+                    op.bits,
+                    &[],
+                ));
+                let mut kept = diff.clone();
+                std::rc::Rc::make_mut(&mut kept.terms)
+                    .retain(|(m, _)| !m.iter().copied().any(varies));
+                for p in [
+                    &diff,
+                    &kept,
+                    &diff.replace(&by_turns),
+                    &kept.replace(&by_turns),
+                ] {
+                    if !p.atoms().any(|a| names.contains(&a)) || p.atoms().any(varies) {
+                        continue;
+                    }
+                    for mut q in [p.clone(), p.neg()] {
+                        if q.at != Int::ZERO {
+                            exact.extend([q.clone(), q.clone().offset(-1)]);
+                        }
+                        q.at = Int::ZERO;
+                        add(q.clone());
+                        add(q.offset(-1));
+                    }
+                }
+            }
+        }
+        for p in exact {
+            add(p);
+        }
+        found
+    }
+}
