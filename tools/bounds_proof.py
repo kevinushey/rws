@@ -458,7 +458,7 @@ class Proof:
         found = re.match(r"phi (i\d+|ptr) (.*)$", text)
         if found:
             return "phi", "", found.group(1), tuple(re.findall(r"\[ (.+?), %(\"[^\"]*\"|\S+) \]", found.group(2)))
-        found = re.match(r"(?:tail |musttail |notail )?call .*?(i\d+) @llvm\.(umin|umax|smin|smax|abs)\.i\d+\((.*)\)", text)
+        found = re.match(r"(?:tail |musttail |notail )?call .*?(i\d+) @llvm\.(umin|umax|smin|smax|abs|usub\.sat|uadd\.sat)\.i\d+\((.*)\)", text)
         if found:
             return found.group(2), "", found.group(1), tuple(a.split(" ")[-1] for a in split_arguments(found.group(3)))
         found = re.match(r"icmp (samesign )?(\w+) (\S+) (\S+), (\S+)$", text)
@@ -613,7 +613,7 @@ class Proof:
         def of(i, width=None):
             return self.value(parts[i], width or self.bits(kind))
 
-        if op in ("udiv", "lshr", "urem", "and", "umin", "umax", "trunc", "or", "select"):
+        if op in ("udiv", "lshr", "urem", "and", "umin", "umax", "trunc", "or", "select", "usub.sat", "uadd.sat"):
             if op == "udiv" or op == "lshr" and whole(parts[1], bits) is not None:
                 by = of(1) if op == "udiv" else number(1 << whole(parts[1], bits))
                 whole_part = times(itself, by)
@@ -626,6 +626,9 @@ class Proof:
                     op, by = "urem", plus(by, number(1))  # the lowest bits
                 most = plus(by, number(1), -1) if op == "urem" else by
                 result += [plus(most, itself, -1), plus(of(0), itself, -1)]
+                if op == "and" and constant(by) is not None:
+                    # Rounding down removes at most the cleared bits.
+                    result.append(plus(plus(itself, number((1 << bits) - 1 - constant(by))), of(0), -1))
                 if op == "urem":
                     # what is taken from it is so many times the other, which the code may have worked out itself
                     quotient = self.code.quotients.get((kind, parts[0], parts[1])) if text.startswith("urem") else None
@@ -635,7 +638,9 @@ class Proof:
                     result += [exact, {m: -c for m, c in exact.items()}]
             elif op == "umax":
                 result += [plus(itself, of(0), -1), plus(itself, of(1), -1)]
-            elif op == "or":
+            elif op == "usub.sat":
+                result += [plus(of(0), itself, -1), plus(plus(itself, of(1)), of(0), -1)]
+            elif op in ("or", "uadd.sat"):
                 result += [plus(itself, of(0), -1), plus(itself, of(1), -1), plus(plus(of(0), of(1)), itself, -1)]
             elif op == "trunc":
                 result.append(plus(of(0), itself, -1))

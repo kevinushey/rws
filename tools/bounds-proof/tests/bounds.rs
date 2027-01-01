@@ -37,6 +37,14 @@ fn conditional_capacity() {
 }
 
 #[test]
+fn saturating_room_and_alignment() {
+    let asked = FxHashSet::from_iter(1..=6);
+    let body = include_str!("fixtures/room.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([2, 4, 6]));
+}
+
+#[test]
 fn subtract_scaled_index() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/stride.ll");

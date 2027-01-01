@@ -118,7 +118,7 @@ impl<'a> Op<'a> {
         let select = rx!(r"^select i1 (\S+), (i\d+|ptr) (\S+), (?:i\d+|ptr) (\S+)$");
         let phi = rx!(r"^phi (i\d+|ptr) (.*)$");
         let intrinsic = rx!(
-            r"^(?:tail |musttail |notail )?call .*?(i\d+) @llvm\.(umin|umax|smin|smax|abs)\.i\d+\((.*)\)"
+            r"^(?:tail |musttail |notail )?call .*?(i\d+) @llvm\.(umin|umax|smin|smax|abs|usub\.sat|uadd\.sat)\.i\d+\((.*)\)"
         );
         let comparison = rx!(r"^icmp (samesign )?(\w+) (\S+) (\S+), (\S+)$");
         let pointer = rx!(r"^ptrtoint ptr (\S+) to i64$");

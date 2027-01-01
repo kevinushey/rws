@@ -240,6 +240,18 @@ impl<'a> Proof<'a> {
                 let remainder = mask || op == "urem";
                 out.push(by.minus(&itself).offset(if remainder { -1 } else { 0 }));
                 out.push(of(0).minus(&itself));
+                // Rounding down by masking can remove at most the
+                // cleared bits, even when no shifted quotient is present.
+                if op == "and" && !mask {
+                    if let Some(n) = by.value() {
+                        out.push(
+                            itself
+                                .plus(&maximum(bits))
+                                .minus(&Poly::constant(n.clone()))
+                                .minus(&of(0)),
+                        );
+                    }
+                }
                 if remainder {
                     let quotient = c
                         .quotients
@@ -251,7 +263,13 @@ impl<'a> Proof<'a> {
                 }
             }
             "umax" => out.extend([itself.minus(&of(0)), itself.minus(&of(1))]),
-            "or" => out.extend([
+            // max(a - b, 0) is between a - b and a. Saturating
+            // addition, like bitwise OR, is between max(a,b) and a+b.
+            "usub.sat" => {
+                let a = of(0);
+                out.extend([a.minus(&itself), itself.plus(&of(1)).minus(&a)]);
+            }
+            "or" | "uadd.sat" => out.extend([
                 itself.minus(&of(0)),
                 itself.minus(&of(1)),
                 of(0).plus(&of(1)).minus(&itself),

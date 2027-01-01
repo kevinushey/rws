@@ -100,6 +100,10 @@ def main():
     found = prove((guards, {1, 2}, float("inf")))
     failed += found != {1}
     print(f"{'ok' if found == {1} else 'FAILED'}: conditional capacity and the low bit of a flag")
+    room = (FIXTURES / "room.ll").read_text(encoding="utf-8")
+    found = prove((room, set(range(1, 7)), float("inf")))
+    failed += found != {2, 4, 6}
+    print(f"{'ok' if found == {2, 4, 6} else 'FAILED'}: saturating sizes and alignment")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}
