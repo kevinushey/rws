@@ -26,7 +26,7 @@ typedef struct block_search {
   rws_writer* writer;
   const uint8_t* data;
   size_t n;
-  unsigned width;
+  unsigned width RWS_FIXED;
   struct block_trial* trial;
   rws_diagnostics* stats;
   rws_encoding best;
@@ -1602,6 +1602,8 @@ static const uint8_t* dominant_value(const uint8_t* data, size_t count, unsigned
 
 /* The default is either a single element or the corresponding element
    of an earlier vector. Only the header differs between the two. */
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_RETURNS_ZERO_OR_AT_LEAST(6)
 static size_t encode_sparse(
   rws_writer* w,
   const uint8_t* data,
@@ -2008,16 +2010,18 @@ static void try_alternative_packing(block_search* search)
   if (w->policy.try_decimal_prediction && n / 8 >= 4096 && plan && plan->exponent && plan->n_special <= 1) {
     trial_buffers buffers = spare_buffers(search);
     size_t size = rws_encode_decimal_prediction(w, data, n, plan, buffers.block, buffers.frame);
-    rws_encoding candidate = { buffers.block, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
-    /* In balanced mode a marginal win need not displace the
-       packed trial or pay for division on every value at load. */
-    size_t budget = best_size(search);
-    if (w->policy.mode == RWS_BALANCED)
-      budget -= budget / 16;
-    if (size && block_size(n, &candidate, NULL) < budget) {
-      choose_block(search, candidate, NULL);
-      if (trial != NULL)
-        *trial = (block_trial) { 0 };
+    if (size) {
+      rws_encoding candidate = { buffers.block, size, RWS_CODEC_STORED, RWS_FILTER_PREDICT8 };
+      /* In balanced mode a marginal win need not displace the
+         packed trial or pay for division on every value at load. */
+      size_t budget = best_size(search);
+      if (w->policy.mode == RWS_BALANCED)
+        budget -= budget / 16;
+      if (block_size(n, &candidate, NULL) < budget) {
+        choose_block(search, candidate, NULL);
+        if (trial != NULL)
+          *trial = (block_trial) { 0 };
+      }
     }
   }
 

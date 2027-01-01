@@ -524,7 +524,7 @@ typedef struct trial {
   rws_columns* columns;
   uint8_t* dest;
   uint8_t* scratch;
-  size_t best;
+  size_t best RWS_WHERE(best == 0 || best >= HEADER);
   bool tried; /* whether a transform got as far as being compressed */
 } trial;
 
@@ -646,7 +646,9 @@ size_t rws_encode_columns(
 ) {
   size_t count = n / width;
   size_t start = w->prediction.start;
-  trial t = { &w->workspace, w->histories.columns, dest, scratch, budget < n ? budget : n, false };
+  /* No frame can improve on a budget that fits at most the header. */
+  size_t limit = budget < n ? budget : n;
+  trial t = { &w->workspace, w->histories.columns, dest, scratch, limit > HEADER ? limit : 0, false };
   transform p = { 0 };
   *tried = false;
 

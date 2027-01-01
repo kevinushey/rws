@@ -128,14 +128,18 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_HAS(n)` | the field points to `n` elements, or is `NULL` |
 | `RWS_UNTIL(field)` | what the field points to ends where `field` points |
 | `RWS_AT_MOST(n)` | the field is never more than `n` |
+| `RWS_WHERE(claim)` | the unsigned field and the other fields in the claim satisfy it together |
 | `RWS_FIXED` | the field is not changed once the struct was made |
 | `RWS_INITIALIZES(p, field)` | the function may set the fixed field `p->field` while it is zero |
 | `RWS_TAKES(p, n)` | the function is given `n` elements at `p`, or `NULL` |
 | `RWS_REQUIRES(claim)` | this is so when the function is called |
+| `RWS_PRESERVES(p, field)` | on every normal return, `p->field` has the value it had at entry |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
 | `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
+| `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
+| `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |
 | `RWS_EACH_BELOW(p, n)` | each element that is set or read through the variable `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
 | `RWS_BOUND(claim)` | this is so; in a loop, each time that the code comes here |
@@ -147,6 +151,12 @@ function requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
+
+A field carrying `RWS_WHERE()` is set after the fields it depends on.
+In a struct initializer, several tags can follow the same length. The
+checker defers the length check until each tag is set, provided no call
+or read of a member intervenes. A subsequent change to the length must
+also satisfy the notes on those tags.
 
 The outer reader starts with `work_room` zero. If the header says there
 are blocks, `rws_reader_start_blocks()` sets it. Both that function and
@@ -184,7 +194,9 @@ this build, and what comes after a line that is reported.
 - `errno` is one C `int`. `fread()` returns at most the requested number
   of elements. `readlinkat()` returns at most the requested number of
   bytes or returns −1.
-- Zstandard keeps to what its notes say: its own code is not looked at.
+- Zstandard keeps to its notes, including the bound on the number of
+  bytes written by `rws_zstd_compress()`. The checker skips the wrapper
+  and Zstandard itself.
 - What a field with a note is set to is looked at where that is done. Whoever
   sets a pointer and its number sets the number first. The checker also
   handles `{ pointer, count }` when the next store sets that pointer's
@@ -198,27 +210,39 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 proves
-14,498 of the library's 16,868 checks by itself. Either prover proves
-332 more. Of the 2,038 left, 445 are on memory of unknown size.
+14,676 of the library's 17,047 checks by itself. Either prover proves
+343 more. Of the 2,028 left, 445 are on memory of unknown size.
 
 | Source | Checks | Unproved | Of unknown size |
 |---|---:|---:|---:|
-| `rws-io.c` | 962 | 13 | 4 |
-| `rws-format.c` | 299 | 1 | 0 |
+| `rws-io.c` | 965 | 12 | 4 |
+| `rws-format.c` | 302 | 0 | 0 |
+| `rws-compress.c` | 1,565 | 140 | 17 |
 | `rws-decompress.c` | 390 | 0 | 0 |
 
 The writer counts bytes sent to a file separately from bytes in memory.
 When filling borrowed spans from the end, it checks their offsets and
 remaining lengths. The checker proves that the copies fit, including
 when the writer shrinks the source buffer during commit. Ten open checks
-in `rws-io.c` concern paths. The others concern the fit source table,
-the room left after flushing a writer, and the space for the final header.
+in `rws-io.c` concern paths. The others concern the fit source table
+and the space for the final header.
 
-In `rws-format.c` the remaining check is whether a packed block fits
-its decoded size. The metadata reads now have minimum lengths for the
-encodings that need them. The calls to `rws_account_method()` and
-`rws_block_version()` in `rws-compress.c` still have to establish those
-lengths for the selected encoding.
+`rws_writer_reserve()` has room after a flush if both ways of flushing
+preserve the input buffer's capacity. The checker proves this for
+`rws_writer_write()`. It still has to prove it for `rws_compress_buffer()`
+across the call to `process_block()`.
+
+In `rws-format.c` every packed entry in the filter table has an element
+width of at least four bytes. With at most 32 bits per code, even rounding
+the packed length up to a whole byte leaves it within the decoded size.
+This proof depends on the IR that clang produces. Homebrew clang 23.1.8
+leaves seven checks open in this file, including the packed length.
+
+The codec and filter fields of `rws_encoding` now say how many bytes
+must be present for `rws_account_method()` and `rws_block_version()`.
+The checker verifies these lengths when choosing a candidate. A trial
+can return zero to decline, and a constant packed block can still be
+chosen with zero bytes.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
 has all of its notes. Nothing is left of its 390 tests. That takes for

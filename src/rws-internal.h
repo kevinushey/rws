@@ -1544,10 +1544,11 @@ static inline bool rws_writer_borrows(const rws_writer* w, size_t n)
 }
 
 /* Block encoders hand bytes and stable spans back to the transport. */
+RWS_PRESERVES(w, capacity)
 RWS_TAKES(data, n) void rws_writer_write(rws_writer* w, const void* data, size_t n);
 RWS_LENDS_TO(w) RWS_TAKES(data, n) void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
 void rws_note_record(rws_writer* w, size_t n, unsigned kind);
-void rws_compress_buffer(rws_writer* w, unsigned width);
+RWS_PRESERVES(w, capacity) void rws_compress_buffer(rws_writer* w, unsigned width);
 void rws_measure_literal(rws_writer* w, const void* data, size_t n);
 void rws_forget_measured(rws_writer* w);
 
@@ -2406,18 +2407,6 @@ RWS_TAKES(data, n) void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 RWS_GHOST(__attribute__((const))) unsigned rws_filter_width(unsigned filter);
 
-/* Only selected encodings have method bytes. A declined trial and
-   a constant bit-packed block can both have zero length. */
-#define RWS_HAS_PREDICTION_TAG(e) \
-  ((e->filter != RWS_FILTER_PREDICT4 && e->filter != RWS_FILTER_PREDICT8) || e->size >= 1)
-#define RWS_HAS_COLUMN_TAG(e, n) \
-  ((e->filter != RWS_FILTER_COLUMNS4 && e->filter != RWS_FILTER_COLUMNS8) || e->size >= n)
-
-RWS_REQUIRES(best->codec != RWS_CODEC_RECORDS || best->size >= 1)
-RWS_REQUIRES(best->filter != RWS_FILTER_PATCHES8 || best->size >= 9)
-RWS_REQUIRES(best->filter != RWS_FILTER_FLOAT32 || best->size >= 1)
-RWS_REQUIRES(RWS_HAS_PREDICTION_TAG(best))
-RWS_REQUIRES(RWS_HAS_COLUMN_TAG(best, 4))
 rws_features rws_block_version(const rws_encoding* best, const rws_packing* plan);
 RWS_TAKES(header, RWS_BLOCK_HEADER_MAX) RWS_RETURNS_AT_MOST(RWS_BLOCK_HEADER_MAX)
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
@@ -2430,11 +2419,7 @@ RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + 
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 RWS_REQUIRES(b->codec != RWS_CODEC_RECORDS || r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
-RWS_REQUIRES(RWS_HAS_PREDICTION_TAG(chosen))
-RWS_REQUIRES(RWS_HAS_COLUMN_TAG(chosen, 1))
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
-#undef RWS_HAS_PREDICTION_TAG
-#undef RWS_HAS_COLUMN_TAG
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
@@ -2690,6 +2675,7 @@ bool rws_plan_grid(
   rws_packing* plan,
   bool* patch
 );
+RWS_RETURNS_ZERO_OR_AT_LEAST(12)
 size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, const rws_packing* grid, size_t budget, uint8_t* dest);
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
@@ -2709,6 +2695,7 @@ static inline size_t rws_frame_room(size_t best, size_t header)
   return rws_trial_room(best, RWS_BLOCK_SIZE) - header;
 }
 
+RWS_RETURNS_ZERO_OR_AT_LEAST(16)
 size_t rws_encode_columns(
   rws_writer* w,
   const uint8_t* data,
@@ -2722,6 +2709,7 @@ size_t rws_encode_columns(
 void rws_decode_columns(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_column_stat(unsigned method);
 
+RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_derived(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
 const uint8_t* rws_change_key(
   const rws_writer* w,
@@ -2735,9 +2723,12 @@ RWS_TAKES(dest, n) RWS_TAKES(key, n) RWS_REQUIRES(r->work_room >= bytes && n <= 
 RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
+RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
+RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_recycled(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 void rws_find_logarithms(rws_writer* w, const double* data, size_t n, size_t columns);
+RWS_RETURNS_ZERO_OR_AT_LEAST(8)
 size_t rws_encode_logarithms(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest);
 bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* coded, size_t count);
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);

@@ -997,10 +997,12 @@ void rws_writer_reserve(rws_writer* w, size_t n)
   if (w->capacity - w->size >= n)
     return;
 
-  if (writer_streams(w))
+  if (writer_streams(w)) {
+    RWS_BOUND(n <= w->capacity);
     flush_buffer(w, 1);
-  else
+  } else {
     grow(&w->buffer, &w->capacity, w->size, n);
+  }
 }
 
 /* Stable payloads may be borrowed until commit. */

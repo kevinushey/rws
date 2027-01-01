@@ -59,6 +59,7 @@ size_t rws_zstd_bound(size_t n);
  * the compressed size, or zero if that cannot be done: the output does not
  * fit, or there is no memory to compress with.
  */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
 /* Also try level 6 for text and metadata. */

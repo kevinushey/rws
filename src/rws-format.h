@@ -989,12 +989,18 @@ typedef struct rws_packing {
   uint64_t special[RWS_MAX_SPECIAL]; /* the bits of each special double */
 } rws_packing;
 
-/* One way of writing a block, and the size it comes to. */
+/* One way of writing a block, and the size it comes to. The method
+   bytes read by rws_block_version() have to be there. A constant
+   bit-packed block can have no bytes at all. */
 typedef struct rws_encoding {
   const uint8_t* data RWS_HAS(size);
   size_t size;
-  unsigned codec;
-  unsigned filter;
+  unsigned codec RWS_WHERE(codec != RWS_CODEC_RECORDS || size >= 1);
+  unsigned filter
+    RWS_WHERE(filter != RWS_FILTER_PATCHES8 || size >= 9)
+    RWS_WHERE(filter != RWS_FILTER_FLOAT32 || size >= 1)
+    RWS_WHERE((filter != RWS_FILTER_PREDICT4 && filter != RWS_FILTER_PREDICT8) || size >= 1)
+    RWS_WHERE((filter != RWS_FILTER_COLUMNS4 && filter != RWS_FILTER_COLUMNS8) || size >= 4);
 } rws_encoding;
 
 typedef struct rws_block {

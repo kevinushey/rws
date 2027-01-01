@@ -3359,6 +3359,7 @@ void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uin
    A patched element has a placeholder code of zero. */
 #define PATCH_HEADER 12
 
+RWS_RETURNS_ZERO_OR_AT_LEAST(PATCH_HEADER)
 static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, const rws_packing* plan, size_t budget, uint8_t* dest)
 {
@@ -3406,7 +3407,7 @@ static size_t try_patches(rws_block_workspace* w, rws_diagnostics* stats, const 
       w->codes[i] = 0;
     }
   }
-  size_t size = (size_t) (next - dest) + packed;
+  size_t size = PATCH_HEADER + (size_t) exceptions * (2 + width) + packed;
   if (!exceptions || size >= n || size >= budget)
     return 0;
   memcpy(dest, &base, 8);

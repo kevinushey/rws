@@ -165,6 +165,7 @@ rws_header rws_decode_header(rws_reader* r)
    its own variable-length payload verbatim. Only unfiltered blocks can
    use the record, prefix, hex and string-plane codecs. */
 enum { UNFILTERED, ZSTD_ONLY, PACKED, SIZED };
+RWS_CONSTANT(PACKED)
 
 typedef struct counters {
   unsigned bytes RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1);
@@ -444,6 +445,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     if (b->codec == RWS_CODEC_EXTENSION)
       rws_corrupt("unknown compression method");
   }
+  RWS_TABLE_BOUND(filters, b->filter, layout != RWS_VALUE(PACKED) || width >= 4);
   const filter_info* info = &filters[b->filter];
 
   if (b->codec == RWS_CODEC_HEX &&

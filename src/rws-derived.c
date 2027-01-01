@@ -977,13 +977,16 @@ bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, 
 
 static size_t header_size(const plan* p)
 {
-  return HEADER + (p->method == AFFINE ? SEGMENT_SIZE * p->parameter : p->method == LOG_DIFFERENCE ? 4 : 0);
+  return HEADER + (p->method == AFFINE ? (size_t) SEGMENT_SIZE * p->parameter : p->method == LOG_DIFFERENCE ? 4 : 0);
 }
 
+RWS_RETURNS_ZERO_OR_AT_LEAST(HEADER)
 static size_t encode(rws_writer* w, const plan* p, const uint8_t* data, size_t n, unsigned width, uint8_t* dest)
 {
   const source* key = resolve(w->histories.derived, p->key);
   size_t header = header_size(p);
+  if (header >= n)
+    return 0;
   unsigned fill = w->policy.try_missing_terms ? choose_fill(p, key, data, n / width, width) : NO_FILL;
   apply(p, key, data, (uint8_t*) w->workspace.codes, n / width, width, fill, false);
   rws_shuffle((uint8_t*) w->workspace.codes, (uint8_t*) w->workspace.wholes, n, width);
