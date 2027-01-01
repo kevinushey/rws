@@ -2387,10 +2387,12 @@ uint8_t rws_raw_u8(rws_reader* r);
 unsigned rws_filter_width(unsigned filter);
 rws_features rws_block_version(const rws_encoding* chosen, const rws_packing* plan);
 size_t rws_encode_block_header(uint8_t* header, size_t n, const rws_encoding* chosen, const rws_packing* packing);
+RWS_ENSURES(b->filter == RWS_FILTER_NONE || b->width == 4 || b->width == 8)
 void rws_read_block_header(rws_reader* r, rws_block* b);
 /* What is decompressed into the work area has to fit there, along with what
    unpacking reads past it. Only a block that is in no other can need all of it. */
 RWS_TAKES(dest, b->size) RWS_STEADY(b)
+RWS_REQUIRES(b->filter == RWS_FILTER_NONE || b->width == 4 || b->width == 8)
 RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + RWS_PACK_SLACK)
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
@@ -2452,7 +2454,7 @@ RWS_NORETURN void rws_inexact(const rws_reader* r);
 RWS_NORETURN void rws_not_restored(rws_reader* r, const char* what);
 
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
-RWS_MOVES(r->buffer) void rws_reader_fill(rws_reader* r, size_t n);
+RWS_MOVES(r->buffer) RWS_ENSURES(r->end - r->cur >= n) void rws_reader_fill(rws_reader* r, size_t n);
 void rws_get_bytes(rws_reader* r, void* data, size_t n);
 
 /* A pointer to the next 'n' bytes, valid until the next read. */
@@ -2688,7 +2690,8 @@ const uint8_t* rws_change_key(
   size_t budget,
   uint8_t* id
 );
-RWS_TAKES(dest, n) RWS_REQUIRES(r->work_room >= bytes && n <= RWS_BLOCK_SIZE)
+RWS_TAKES(dest, n) RWS_TAKES(key, n) RWS_REQUIRES(r->work_room >= bytes && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest, const uint8_t* key);
 bool rws_derived_near(const rws_histories* histories, size_t rows, size_t from, const double* x, double* out);
 size_t rws_encode_sums(rws_writer* w, const uint8_t* data, size_t n, unsigned width, uint8_t* dest, bool* tried);
@@ -2699,6 +2702,7 @@ bool rws_derived_reaches_past(const rws_histories* histories, const uint8_t* cod
 SEXP rws_find_recycled(rws_writer* w, const double* data, size_t n, const rws_array* shape);
 void rws_write_recycled(rws_writer* w, SEXP tables, size_t n);
 SEXP rws_read_recycled(rws_reader* r, uint64_t* length);
+RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 size_t rws_encode_decimal_prediction(

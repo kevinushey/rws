@@ -1621,6 +1621,7 @@ RWS_MOVES(r->decoded) static void fill_from_blocks(rws_reader* r, size_t n)
     rws_read_block_data(r, &b, r->decoded + available);
 
     available += b.size;
+    r->cur = r->decoded;
     r->end = r->decoded + available;
   }
 }

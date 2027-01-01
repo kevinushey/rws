@@ -1003,6 +1003,7 @@ typedef struct rws_block {
   size_t stored_size RWS_AT_MOST(filtered_size);
   unsigned codec;
   unsigned filter;
+  unsigned width; /* bytes of each element that the filter is for, or 1 without one */
   rws_packing packing;
 } rws_block;
 
