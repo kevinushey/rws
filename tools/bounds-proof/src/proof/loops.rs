@@ -4,11 +4,16 @@
 use super::*;
 
 impl<'a> Proof<'a> {
-    fn guess(&self, r: &str, bits: u32, seen: &[&str]) -> Poly {
+    // With 'moved', a value that the loop continues with stands for the
+    // phi that receives it.
+    fn guess(&self, r: &str, bits: u32, seen: &[&str], moved: &Moved) -> Poly {
         if let Some(n) = Int::unsigned(r, bits) {
             return Poly::constant(n);
         }
         let c = self.code;
+        if let Some(&phi) = moved.get(r) {
+            return var(phi);
+        }
         let itself = || var(c.atom(r));
         let Some(ins) = c.defs.get(r) else {
             return itself();
@@ -19,7 +24,7 @@ impl<'a> Proof<'a> {
         let mut seen = seen.to_vec();
         seen.push(r);
         let (bits, p) = (ins.bits, &ins.args);
-        let arg = |i: usize| self.guess(p[i], bits, &seen);
+        let arg = |i: usize| self.guess(p[i], bits, &seen, moved);
         match ins.op {
             "zext" | "sext" | "trunc" | "freeze" => arg(0),
             "element" => {
@@ -27,7 +32,7 @@ impl<'a> Proof<'a> {
                     Some(v) if v >= Int::pow2(ins.dest - 1) => {
                         Poly::constant(&v - &Int::pow2(ins.dest))
                     }
-                    _ => self.guess(p[1], ins.dest, &seen),
+                    _ => self.guess(p[1], ins.dest, &seen, moved),
                 };
                 arg(0).add_scaled(&by, &Int::Small(ins.size.into()))
             }
@@ -49,7 +54,7 @@ impl<'a> Proof<'a> {
         }
     }
 
-    pub(super) fn stays(&mut self, head: &'a str, depth: usize) -> Rows {
+    pub(super) fn stays(&mut self, head: &'a str, depth: usize) -> Facts {
         if let Some(rows) = self.supposed.get(head) {
             return rows.clone();
         }
@@ -92,7 +97,7 @@ impl<'a> Proof<'a> {
         let met = std::mem::take(&mut self.met);
         let under = self.layers.len();
 
-        let after = |proof: &mut Self, p: &Poly, before: &'a str, step: bool| {
+        let after = |proof: &mut Self, ways: &Ways, before: &'a str, step: bool| {
             let mut values = Values::default();
             for &r in &phis {
                 let op = &c.defs[r];
@@ -106,11 +111,40 @@ impl<'a> Proof<'a> {
                 values.insert(c.atom(r), value);
             }
             values.insert(turns, if step { var(turns).offset(1) } else { num(0) });
-            proof.reaches(&p.replace(&values), before, head)
+            if let [way] = ways.as_slice() {
+                if let [p] = way.as_slice() {
+                    return proof.reaches(&p.replace(&values), before, head);
+                }
+            }
+            let ways: Ways = ways
+                .iter()
+                .map(|way| way.iter().map(|p| p.replace(&values)).collect())
+                .collect();
+            proof.reaches_one(&ways, before, head)
         };
         self.suppose(head, &[], under);
         let limit = self.shift_limit(head, &phis, turns);
-        let mut candidates = self.tries(head, &enter, &phis, turns, !limit.is_empty());
+        // A rotated loop tests the values it continues with. At such a
+        // test, the value each back edge gives a phi is that phi's next.
+        let mut moved = Moved::default();
+        for &r in &phis {
+            let op = &c.defs[r];
+            let v = op.incoming_value(info.back[0]);
+            if info.back.iter().all(|b| op.incoming_value(b) == v)
+                && c.home.get(v).is_some_and(|b| info.inside.contains(b))
+            {
+                moved.entry(v).or_insert(c.atom(r));
+            }
+        }
+        for r in &phis {
+            moved.remove(r);
+        }
+        let mut candidates: Facts = self
+            .tries(head, &enter, &phis, turns, !limit.is_empty(), &moved)
+            .into_iter()
+            .map(|p| vec![vec![p]])
+            .collect();
+        candidates.extend(self.claims(head, &phis, &moved));
         // A single speculative relationship can exhaust the budget
         // before we even try the induction variable. If that happens,
         // start over with a small allowance for each candidate.
@@ -127,10 +161,10 @@ impl<'a> Proof<'a> {
                 // guards. Keep them if a retry finds different bounds.
                 proved = std::mem::replace(&mut candidates, guesses.clone());
             }
-            let check = |proof: &mut Self, p: &Poly, edges: &[&'a str], step| {
+            let check = |proof: &mut Self, ways: &Ways, edges: &[&'a str], step| {
                 let reserved = proof.work.saturating_sub(allowance);
                 proof.work -= reserved;
-                let ok = !proof.late && edges.iter().all(|&b| after(proof, p, b, step));
+                let ok = !proof.late && edges.iter().all(|&b| after(proof, ways, b, step));
                 proof.work += reserved;
                 ok
             };
@@ -149,14 +183,14 @@ impl<'a> Proof<'a> {
             }
         }
 
-        for row in proved {
-            if !candidates.contains(&row) {
-                candidates.push(row);
+        for ways in proved {
+            if !candidates.contains(&ways) {
+                candidates.push(ways);
             }
         }
-        candidates.extend(limit);
+        candidates.extend(limit.into_iter().map(|p| vec![vec![p]]));
         if let Some(rows) = self.doubling(head, &enter) {
-            candidates.extend(rows);
+            candidates.extend(rows.into_iter().map(|p| vec![vec![p]]));
         }
         self.layers.truncate(under);
         self.work = work;
@@ -230,7 +264,7 @@ impl<'a> Proof<'a> {
             .map_or(r, |op| op.args[0])
     }
 
-    fn suppose(&mut self, head: &'a str, candidates: &[Poly], under: usize) {
+    fn suppose(&mut self, head: &'a str, candidates: &[Ways], under: usize) {
         self.layers.truncate(under);
         self.layers.push(Layer::default());
         self.supposed.insert(head, candidates.to_vec());
@@ -285,6 +319,174 @@ impl<'a> Proof<'a> {
         self.impossible(&asked, &facts, before, 2)
     }
 
+    // The same for a candidate that is one of several things, whichever
+    // it is: for it to fail, each of them has to.
+    fn reaches_one(&mut self, ways: &Ways, before: &'a str, head: &'a str) -> bool {
+        let mut asked = vec![];
+        for way in ways {
+            let rows: Rows = way
+                .iter()
+                .filter(|p| p.value().is_none_or(|n| *n < Int::ZERO))
+                .cloned()
+                .collect();
+            if rows.is_empty() {
+                return true;
+            }
+            if rows.iter().all(|p| p.value().is_none()) {
+                asked.push(rows.iter().map(|p| vec![p.neg().offset(-1)]).collect());
+            }
+        }
+        asked.push(self.edge(before, head, 1));
+        let facts = self.facts(before, 1);
+        self.impossible(&asked, &facts, before, 2)
+    }
+
+    // The ways for a condition to hold, with guess() for its operands.
+    // None for more than a few ways, or for anything but unsigned
+    // comparisons joined by and, or and not.
+    fn says(&self, r: &str, truth: bool, moved: &Moved, depth: usize) -> Option<Ways> {
+        if matches!(r, "true" | "false") {
+            return Some(if (r == "true") == truth {
+                vec![vec![]]
+            } else {
+                vec![]
+            });
+        }
+        let ins = self.code.defs.get(r).filter(|_| depth <= 4)?;
+        let p = &ins.args;
+        let both = match ins.op {
+            "xor" if ins.bits == 1 && p[1] == "true" => {
+                return self.says(p[0], !truth, moved, depth + 1)
+            }
+            "select" if ins.bits == 1 && p[2] == "false" => Some((true, p[0], p[1])),
+            "select" if ins.bits == 1 && p[1] == "true" => Some((false, p[0], p[2])),
+            "and" | "or" if ins.bits == 1 && ins.flags.is_empty() => {
+                Some((ins.op == "and", p[0], p[1]))
+            }
+            "icmp" => None,
+            _ => return None,
+        };
+        if let Some((and, a, b)) = both {
+            let (mut one, other) = (
+                self.says(a, truth, moved, depth + 1)?,
+                self.says(b, truth, moved, depth + 1)?,
+            );
+            let ways = if and == truth {
+                facts::cross(&one, &other)
+            } else {
+                one.extend(other);
+                one
+            };
+            return (ways.len() <= 4).then_some(ways);
+        }
+        let test = if truth {
+            p[0]
+        } else {
+            match p[0] {
+                "eq" => "ne",
+                "ne" => "eq",
+                "ult" => "uge",
+                "uge" => "ult",
+                "ule" => "ugt",
+                "ugt" => "ule",
+                _ => return None,
+            }
+        };
+        if matches!(test, "eq" | "ne") && p[2] == "0" {
+            let ways = self.zero(p[1], ins.bits, test == "eq", moved, depth);
+            return (ways.len() <= 4).then_some(ways);
+        }
+        let (x, y) = (
+            self.guess(p[1], ins.bits, &[], moved),
+            self.guess(p[2], ins.bits, &[], moved),
+        );
+        match test {
+            "eq" => Some(vec![vec![x.minus(&y), y.minus(&x)]]),
+            "ne" => Some(vec![
+                vec![y.minus(&x).offset(-1)],
+                vec![x.minus(&y).offset(-1)],
+            ]),
+            "ult" => Some(vec![vec![y.minus(&x).offset(-1)]]),
+            "ule" => Some(vec![vec![y.minus(&x)]]),
+            "ugt" => Some(vec![vec![x.minus(&y).offset(-1)]]),
+            "uge" => Some(vec![vec![x.minus(&y)]]),
+            _ => None,
+        }
+    }
+
+    // The ways for a value to be zero, or not. Clang tests two values
+    // at once as a | b, which is zero where both are.
+    fn zero(&self, r: &str, bits: u32, truth: bool, moved: &Moved, depth: usize) -> Ways {
+        let joined = self
+            .code
+            .defs
+            .get(r)
+            .filter(|op| op.op == "or" && depth <= 4 && !moved.contains_key(r));
+        if let Some(op) = joined {
+            let (mut one, other) = (
+                self.zero(op.args[0], bits, truth, moved, depth + 1),
+                self.zero(op.args[1], bits, truth, moved, depth + 1),
+            );
+            if truth {
+                return facts::cross(&one, &other);
+            }
+            one.extend(other);
+            return one;
+        }
+        let p = self.guess(r, bits, &[], moved);
+        vec![vec![if truth { p.neg() } else { p.offset(-1) }]]
+    }
+
+    // What a test in the loop requires of the values at its head, where
+    // that is one thing or another: `depth > 0 || push != 0`. These
+    // are candidates like those of tries(), which already has each
+    // comparison by itself.
+    fn claims(&self, head: &str, phis: &[&str], moved: &Moved) -> Facts {
+        let c = self.code;
+        let info = &c.loops[head];
+        let names: Atoms = phis.iter().map(|r| c.atom(r)).collect();
+        let varies = |a| {
+            !names.contains(&a)
+                && c.home
+                    .get(c.name(a))
+                    .is_some_and(|b| info.inside.contains(b))
+        };
+        let mut found = Facts::new();
+        for name in c.order.iter().filter(|n| info.inside.contains(*n)) {
+            let End::If(test, yes, no) = c.blocks[name].end else {
+                continue;
+            };
+            let fails = [yes, no].map(|to| !c.blocks[to].tests.is_empty());
+            if fails[0] == fails[1] {
+                continue;
+            }
+            // As tested, and then as a test of the next values.
+            let none = Moved::default();
+            for given in [&none, moved].into_iter().take(1 + usize::from(!moved.is_empty())) {
+                let mut ways = Ways::new();
+                for way in self.says(test, fails[1], given, 0).unwrap_or_default() {
+                    let rows: Vec<_> = way.iter().map(|p| p.clone().tight()).collect();
+                    if rows.iter().flatten().any(|p| p.value().is_some()) {
+                        continue;
+                    }
+                    ways.push(rows.into_iter().flatten().collect());
+                }
+                let about: Atoms = ways.iter().flatten().flat_map(Poly::atoms).collect();
+                if ways.len() < 2
+                    || ways.iter().any(Vec::is_empty)
+                    || names.is_disjoint(&about)
+                    || about.iter().copied().any(varies)
+                    || found.contains(&ways)
+                {
+                    continue;
+                }
+                found.push(ways);
+            }
+        }
+        found.truncate(8);
+        found
+    }
+
     // A logical shift on every back edge loses at least 'step' bits
     // each turn. If taking the edge requires the old value to be at
     // least 2^k, only ceil((bits - k) / step) edges are possible.
@@ -335,6 +537,7 @@ impl<'a> Proof<'a> {
         phis: &[&str],
         turns: Atom,
         use_turns: bool,
+        moved: &Moved,
     ) -> Rows {
         let c = self.code;
         let info = &c.loops[head];
@@ -358,6 +561,7 @@ impl<'a> Proof<'a> {
                 }
             }
         };
+        let none = Moved::default();
         let mut starts = Values::default();
         let mut steps = Values::default();
         let mut counts = var(turns);
@@ -365,7 +569,7 @@ impl<'a> Proof<'a> {
             let a = c.atom(r);
             let itself = var(a);
             let ins = &c.defs[r];
-            let guess = |b: &str| self.guess(ins.incoming_value(b), ins.bits, &[]);
+            let guess = |b: &str| self.guess(ins.incoming_value(b), ins.bits, &[], &none);
             for b in enter {
                 let start = guess(b);
                 add(itself.minus(&start));
@@ -409,11 +613,15 @@ impl<'a> Proof<'a> {
                 if op.op != "icmp" {
                     continue;
                 }
-                let diff = self.guess(op.args[2], op.bits, &[]).minus(&self.guess(
-                    op.args[1],
-                    op.bits,
-                    &[],
-                ));
+                let diff = |moved| {
+                    self.guess(op.args[2], op.bits, &[], moved).minus(&self.guess(
+                        op.args[1],
+                        op.bits,
+                        &[],
+                        moved,
+                    ))
+                };
+                let (diff, next) = (diff(&none), diff(moved));
                 let mut kept = diff.clone();
                 std::rc::Rc::make_mut(&mut kept.terms)
                     .retain(|(m, _)| !m.iter().copied().any(varies));
@@ -422,6 +630,7 @@ impl<'a> Proof<'a> {
                     &kept,
                     &diff.replace(&by_turns),
                     &kept.replace(&by_turns),
+                    &next,
                 ] {
                     if !p.atoms().any(|a| names.contains(&a)) || p.atoms().any(varies) {
                         continue;

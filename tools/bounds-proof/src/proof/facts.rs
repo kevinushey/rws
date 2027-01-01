@@ -317,9 +317,7 @@ impl<'a> Proof<'a> {
             }
             let info = c.loops.get(name);
             if info.is_some() {
-                for p in self.stays(name, depth) {
-                    result.push(vec![vec![p]]);
-                }
+                result.extend(self.stays(name, depth));
             }
             if name == c.order[0] {
                 break;

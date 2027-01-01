@@ -155,8 +155,9 @@ impl<'a> Proof<'a> {
             let old = chosen.len();
             if !new.is_empty() {
                 for g in certain {
-                    if g.len() == 1 && g[0].atoms().all(|a| new.contains(&a)) {
-                        chosen.push(g[0].clone());
+                    // One bound, or the two that make an equality.
+                    if g.len() <= 2 && g.iter().flat_map(Poly::atoms).all(|a| new.contains(&a)) {
+                        chosen.extend_from_slice(g);
                     }
                 }
             }

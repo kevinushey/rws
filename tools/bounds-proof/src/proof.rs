@@ -21,6 +21,7 @@ type Ways = Vec<Rows>;
 type Facts = Vec<Ways>;
 type Atoms = BTreeSet<Atom>;
 type Values = Map<Atom, Poly>;
+type Moved<'a> = Map<&'a str, Atom>;
 
 // Exceeding any of these limits leaves an obligation open.
 const ROUNDS: usize = 4;
@@ -52,7 +53,7 @@ struct Layer<'a> {
     beside: Map<&'a str, Rows>,
     around: Map<&'a str, Atoms>,
     facts: Map<&'a str, Facts>,
-    stays: Map<&'a str, Rows>,
+    stays: Map<&'a str, Facts>,
     partial: Map<Key<'a>, Vec<(Set<Key<'a>>, usize, Answer)>>,
 }
 
@@ -60,7 +61,7 @@ pub struct Proof<'a> {
     code: &'a Code<'a>,
     split: Map<&'a str, &'a str>,
     layers: Vec<Layer<'a>>,
-    supposed: Map<&'a str, Rows>,
+    supposed: Map<&'a str, Facts>,
     busy: Set<Key<'a>>,
     met: Set<Key<'a>>,
     work: usize,

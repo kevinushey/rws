@@ -196,6 +196,38 @@ fn crowded_loop() {
     }
 }
 
+// A stack that is empty only while there is something to push. The
+// claim is one thing or another, and neither holds each time by itself.
+// In the second file clang has moved it to the end of the loop, as a
+// test of the two next values joined by an or.
+#[test]
+fn claim_of_one_thing_or_another() {
+    let asked = FxHashSet::from_iter([1, 2]);
+    let unproved = |body: &str| bounds_proof::unproved(body, &asked, f64::INFINITY);
+    let head = include_str!("fixtures/claim.ll");
+    let latch = include_str!("fixtures/claim-latch.ll");
+    assert!(unproved(head).is_empty());
+    assert!(unproved(latch).is_empty());
+
+    // The last entry can go with nothing to push.
+    let stays = "br i1 %last, label %done, label %latch";
+    for body in [head, latch] {
+        assert_eq!(unproved(&body.replace(stays, "br label %latch")), BTreeSet::from([1]));
+    }
+    // Nothing to push at first.
+    let start = head.replace("  call void @llvm.assume(i1 %some)\n", "");
+    assert_eq!(unproved(&start), BTreeSet::from([1]));
+    let start = latch.replace("[ 1, %entry ]", "[ 0, %entry ]");
+    assert_eq!(unproved(&start), BTreeSet::from([2]));
+    // Without the claim, nothing says to look for it.
+    for (body, claim, to) in [
+        (head, "br i1 %neither, label %bad1, label %claimed", "br label %claimed"),
+        (latch, "br i1 %neither, label %bad1, label %head", "br label %head"),
+    ] {
+        assert_eq!(unproved(&body.replace(claim, to)), BTreeSet::from([2]));
+    }
+}
+
 fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {
     let mut count = 0;
     let mut errors = vec![];
