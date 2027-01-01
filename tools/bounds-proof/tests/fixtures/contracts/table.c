@@ -3,11 +3,9 @@ typedef struct entry {
   unsigned packed;
 } entry;
 
-/* More than 64 entries keep Clang from replacing the two lookups
-   with separate bit masks before the prover sees the relation. */
-static const entry formats[] = {
-  { 1, 0 }, { 4, 1 }, { 8, 1 }, [64] = { 4, 0 }
-};
+/* Small enough for Clang to fold tests on fields to tests on the
+   index. The proof needs the relation between the two fields. */
+static const entry formats[] = { { 1, 0 }, { 4, 1 }, { 8, 1 } };
 
 #define COUNT (sizeof(formats) / sizeof(formats[0]))
 

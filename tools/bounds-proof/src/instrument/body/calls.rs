@@ -100,9 +100,11 @@ impl Body<'_> {
                 false,
             )
         };
+        self.output.tables.insert(table.into());
+        let rows = format!("@rws.rows.{}", bare(table));
         let mut all = "true".to_owned();
         for i in 0..n {
-            let row = self.emit(format!("getelementptr %{ty}, ptr {table}, i64 {i}"));
+            let row = self.emit(format!("getelementptr %{ty}, ptr {rows}, i64 {i}"));
             let ok = relation(self, &row)?;
             all = self.emit(format!("and i1 {all}, {ok}"));
         }

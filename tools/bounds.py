@@ -192,6 +192,7 @@ class Source:
     def instrument(self):
         """The text of the module."""
         self.out = []
+        self.tables = set()
         inside = False
         for line in self.lines:
             if line.startswith("define "):
@@ -214,7 +215,12 @@ class Source:
             self.out.append("declare void @llvm.assume(i1 noundef)")
         self.out += [f"@{name} = internal global i64 0" for name in sorted(self.passed)]
         self.out += [f"declare void @rws.unproved.{i}() noreturn nounwind cold" for i in range(len(self.checks))]
-        return "\n".join(self.out)
+        # Check the concrete rows, but leave the contents opaque to
+        # ordinary lookups so Clang keeps the field tests together.
+        code = "\n".join(self.out)
+        for table in sorted(self.tables):
+            code = code.replace(f"\n{table} = ", f"\n{table} = external constant {self.globals[table]}\n@rws.rows.{bare(table)} = ", 1)
+        return code
 
     def start(self, line):
         self.head, self.body = line, []
@@ -996,9 +1002,10 @@ class Body:
 
         inside = self.new(f"icmp ult i64 {index}, {n}")
         self.claim(inside, "indexes past the end of a table, and so reaches", self.line)
+        self.s.tables.add(table)
         valid = "true"
         for i in range(int(n)):
-            row = self.new(f"getelementptr %{struct}, ptr {table}, i64 {i}")
+            row = self.new(f"getelementptr %{struct}, ptr @rws.rows.{bare(table)}, i64 {i}")
             valid = self.new(f"and i1 {valid}, {relation(row)}")
         self.claim(valid, "says what may not hold for every table entry, and so reaches", self.line)
         if not self.s.reach:

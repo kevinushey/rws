@@ -29,6 +29,7 @@ pub(crate) struct Output {
     pub checks: Vec<Check>,
     pub sizeless: Set<usize>,
     passed: BTreeSet<String>,
+    tables: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -211,6 +212,19 @@ impl<'a> Module<'a> {
                 out.text.push_str(&clean(line));
                 out.text.push('\n');
             }
+        }
+        // Check the actual initializer row by row. For ordinary lookups
+        // keep the same symbol and type, but leave the contents opaque.
+        // Otherwise Clang can replace tests of two fields by unrelated
+        // tests of the index, losing their checked relationship.
+        for table in &out.tables {
+            let ty = self.globals[table.as_str()];
+            let name = bare(table);
+            out.text = out.text.replacen(
+                &format!("\n{table} = "),
+                &format!("\n{table} = external constant {ty}\n@rws.rows.{name} = "),
+                1,
+            );
         }
         // A save through a null parameter uses this private slot.
         // An alloca here makes clang split each save into branches,

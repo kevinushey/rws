@@ -445,7 +445,11 @@ void rws_read_block_header(rws_reader* r, rws_block* b)
     if (b->codec == RWS_CODEC_EXTENSION)
       rws_corrupt("unknown compression method");
   }
-  RWS_TABLE_BOUND(filters, b->filter, layout != RWS_VALUE(PACKED) || width >= 4);
+  RWS_TABLE_BOUND(
+    filters,
+    b->filter,
+    version < 64 * RWS_FEATURE_WORDS && (layout != RWS_VALUE(PACKED) || width >= 4)
+  );
   const filter_info* info = &filters[b->filter];
 
   if (b->codec == RWS_CODEC_HEX &&
