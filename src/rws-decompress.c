@@ -224,6 +224,13 @@ void rws_decode_exceptions(rws_reader* r, size_t bytes, size_t n, unsigned width
   }
 }
 
+/* The last word read by unpack_bits() can extend past the stream. */
+RWS_TAKES(work, size + RWS_PACK_SLACK)
+static void pad_packed(uint8_t* work, size_t size)
+{
+  memset(work + size, 0, RWS_PACK_SLACK);
+}
+
 /* Decode the data of the block whose header was just read into 'dest'. */
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
 {
@@ -331,7 +338,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_PALETTE4:
   case RWS_FILTER_PALETTE8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_decode_palette(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_FLOAT32:
@@ -339,12 +346,12 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_DELTA4:
   case RWS_FILTER_DELTA8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_decode_delta(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_PATCHES4:
   case RWS_FILTER_PATCHES8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_decode_patches(r, b->filtered_size, b->size, rws_filter_width(b->filter), dest);
     break;
   case RWS_FILTER_SHUFFLE4:
@@ -354,7 +361,7 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_PACK4:
   case RWS_FILTER_PACK8:
-    memset(r->work + b->filtered_size, 0, RWS_PACK_SLACK);
+    pad_packed(r->work, b->filtered_size);
     rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
     break;
   default:

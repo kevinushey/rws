@@ -24,7 +24,7 @@ static void consider(rws_encoding* best, const rws_encoding* candidate, size_t n
    trial reuses the original packing scratch. */
 typedef struct block_search {
   rws_writer* writer;
-  size_t n RWS_AT_MOST(RWS_BLOCK_SIZE);
+  size_t n RWS_FIXED RWS_AT_MOST(RWS_BLOCK_SIZE);
   const uint8_t* data RWS_HAS(n);
   unsigned width RWS_FIXED;
   struct block_trial* trial;
@@ -328,7 +328,7 @@ typedef struct pack_loss {
  * doubles without shuffling won, similar blocks can skip shuffling.
  */
 typedef struct block_trial {
-  const uint8_t* data; /* the block, which is where it was */
+  const uint8_t* data RWS_HAS(RWS_BLOCK_SIZE); /* the block, which is where it was */
   bool packed;         /* packing came out smallest */
   bool plain;          /* repeated doubles compressed best without shuffling */
   unsigned codec;      /* what the packed elements were then given to */
@@ -391,6 +391,7 @@ typedef char rws_block_holds_a_probe[RWS_PROBE_SIZE <= RWS_BLOCK_SIZE ? 1 : -1];
  * runs or in order: they then compress far better than those did, and can
  * pack into the very same bits.
  */
+RWS_TAKES(data, RWS_PROBE_SIZE)
 static size_t probe_block(rws_writer* w, const uint8_t* data, unsigned width)
 {
   uint8_t shuffled[RWS_PROBE_SIZE];
@@ -410,6 +411,7 @@ static size_t probe_block(rws_writer* w, const uint8_t* data, unsigned width)
  * far, and not when it is written: many a vector is a single block, which
  * nothing follows.
  */
+RWS_TAKES(data, RWS_PROBE_SIZE)
 static bool packs_like_trial(
   rws_writer* w,
   block_trial* trial,
@@ -456,6 +458,7 @@ static bool packed_like_trial(const block_trial* trial, const rws_encoding* foun
  * values make for few bytes then, which shows in a sample; across bytes
  * they make for strings that only come around again in a whole block.
  */
+RWS_TAKES(data, RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 static size_t probe_packed(
   rws_writer* w,
   const uint8_t* data,
@@ -892,6 +895,7 @@ static bool text_block(size_t payload_bytes, size_t n, unsigned width)
  * What is found is the block itself or in the writer's work area,
  * where it stays until the next block is looked at.
  */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 static rws_encoding encode_block(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -1055,6 +1059,7 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind)
 
 /* Require a saving of at least one byte per integer, or five per
    double, before paying for the map and a second compression pass. */
+RWS_TAKES(sample, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 static bool promising_sample(rws_writer* w, const uint8_t* sample, size_t n, unsigned width)
 {
   rws_packing plan;
@@ -1140,6 +1145,7 @@ static size_t adjacent_stride(const rws_writer* w, size_t n)
 /* Gather differences by row, keeping stretches of constant counts together.
    The map has already been emitted into records->encoded. Reuse its space
    and the packing scratch, leaving the literal candidate in place. */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 static bool try_adjacent(
   rws_writer* w,
   const uint8_t* data,
@@ -1353,6 +1359,7 @@ static void account_block(
  * tools/subdivision.md.
  */
 RWS_RETURNS_ZERO_OR_AT_LEAST(MIN_SPLIT_STEP) RWS_RETURNS_AT_MOST(RWS_BLOCK_SIZE)
+RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 static size_t subdivision(
   rws_writer* w,
   const uint8_t* data,
@@ -1516,6 +1523,8 @@ static void write_spans(
    compression pass in balanced mode. Require an estimated saving of
    at least one sixteenth over the current winner, in bytes per value. */
 RWS_RETURNS_AT_MOST(best)
+RWS_TAKES(data, n) RWS_TAKES(packed, RWS_BLOCK_SIZE) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(aligned->bits == 8 || aligned->bits == 16)
 static size_t compress_aligned(
   rws_writer* w,
   const uint8_t* data,
@@ -2125,6 +2134,7 @@ static void try_alternative_packing(block_search* search)
   }
 }
 
+RWS_REQUIRES(search->n >= RWS_FILTER_MIN_SIZE) RWS_REQUIRES(search->width == 4 || search->width == 8)
 static void try_local_filters(block_search* search)
 {
   rws_writer* w = search->writer;
@@ -2219,6 +2229,7 @@ void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned 
     stats->values[lost]++;
 }
 
+RWS_REQUIRES(search->n >= RWS_FILTER_MIN_SIZE) RWS_REQUIRES(search->width == 4 || search->width == 8)
 static void try_prediction_filters(block_search* search)
 {
   rws_writer* w = search->writer;
@@ -2317,6 +2328,7 @@ static void try_prediction_filters(block_search* search)
 /* A palette takes little to make and is given up at the first value too many
    for it to be smaller than the winner so far. So it comes after the trials
    whose winners leave it the least room: see tools/palette.md. */
+RWS_REQUIRES(search->n >= RWS_FILTER_MIN_SIZE) RWS_REQUIRES(search->width == 4 || search->width == 8)
 static void try_palette(block_search* search)
 {
   rws_writer* w = search->writer;

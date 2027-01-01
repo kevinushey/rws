@@ -267,6 +267,7 @@ static inline size_t rws_value_slot(uint64_t key, unsigned shift)
 
 /* ---- block filters ---- */
 
+RWS_TAKES(source, n) RWS_TAKES(dest, n)
 void rws_shuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
 RWS_TAKES(source, n) RWS_TAKES(dest, n)
 void rws_unshuffle(const uint8_t* restrict source, uint8_t* restrict dest, size_t n, unsigned width);
@@ -412,11 +413,16 @@ void rws_check_decimal_decoder(void);
  * packed. 'wholes' is room for a 64-bit number for each double, and carries
  * what the plan worked out about them over to rws_pack().
  */
+RWS_TAKES(data, n) RWS_TAKES(wholes, n / 8) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 bool rws_plan_outliers(const uint8_t* data, size_t n, const rws_packing* original,
                        rws_packing* packing, int64_t* wholes);
+RWS_TAKES(data, n) RWS_TAKES(wholes, n / 8)
 bool rws_pack_plan(const void* data, size_t n, unsigned width, rws_packing* packing, int64_t* wholes);
 
 /* Pack elements as planned into 'dest'. 'codes' is room for a 32-bit number for each element. */
+RWS_TAKES(data, n) RWS_TAKES(wholes, n / 8) RWS_TAKES(codes, n / width)
+RWS_TAKES(dest, (n / width * packing->bits + 7) / 8) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 void rws_pack(
   const void* data,
   size_t n,
@@ -428,6 +434,8 @@ void rws_pack(
 );
 
 /* Unpack 'n' bytes of elements into 'dest'. 'source' has RWS_PACK_SLACK readable bytes after it. */
+RWS_TAKES(dest, n) RWS_TAKES(codes, n / width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 void rws_unpack(
   const uint8_t* restrict source,
   size_t n,
@@ -1027,7 +1035,7 @@ typedef struct rws_block_workspace {
 #define RWS_FLOAT32_MAX_STRIDES 14
 typedef struct rws_float32_strides {
   uint32_t strides[RWS_FLOAT32_MAX_STRIDES];
-  unsigned count;
+  unsigned count RWS_AT_MOST(RWS_FLOAT32_MAX_STRIDES);
 } rws_float32_strides;
 
 /* Tables recycled along the double vector being written or read: element
@@ -2440,6 +2448,7 @@ void rws_read_block_header(rws_reader* r, rws_block* b);
    unpacking reads past it. Only a block that is in no other can need all of it. */
 RWS_TAKES(dest, b->size) RWS_STEADY(b) RWS_REQUIRES(b->codec == RWS_CODEC_STORED || b->stored_size > 0)
 RWS_REQUIRES(b->filter == RWS_FILTER_NONE || r->work_room >= b->filtered_size + RWS_PACK_SLACK)
+RWS_REQUIRES(b->filter != RWS_FILTER_FLOAT32 || r->work_room >= b->size)
 RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 RWS_REQUIRES(b->codec != RWS_CODEC_RECORDS || r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
@@ -2656,13 +2665,23 @@ SEXP rws_read_workspace(rws_reader* r);
 SEXP rws_assign_workspace(rws_reader* r, SEXP staged);
 void rws_read_end(rws_reader* r);
 
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_palette(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, size_t budget, uint8_t* dest);
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= bytes + RWS_PACK_SLACK) RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_palette(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
-
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
 size_t rws_encode_scales(rws_block_workspace* w, const uint8_t* data, size_t n, uint8_t* dest);
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= bytes + RWS_PACK_SLACK)
 void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
+
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
 size_t rws_encode_float32(
   rws_block_workspace* w,
   const uint8_t* data,
@@ -2676,8 +2695,12 @@ size_t rws_encode_float32(
   uint8_t* dest,
   uint8_t* scratch
 );
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= n && r->work_room >= bytes + RWS_PACK_SLACK)
 void rws_decode_float32(rws_reader* r, size_t bytes, size_t n, uint8_t* dest);
 
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_delta(
   rws_block_workspace* w,
   rws_diagnostics* stats,
@@ -2689,8 +2712,11 @@ size_t rws_encode_delta(
   size_t best,
   uint8_t* dest
 );
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= bytes + RWS_PACK_SLACK) RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_delta(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
+RWS_TAKES(data, n) RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
 bool rws_plan_grid(
   rws_block_workspace* w,
   bool allow_patches,
@@ -2700,8 +2726,12 @@ bool rws_plan_grid(
   bool* patch
 );
 RWS_RETURNS_ZERO_OR_AT_LEAST(12)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 size_t rws_encode_patches(rws_block_workspace* w, rws_diagnostics* stats, const uint8_t* data,
                           size_t n, unsigned width, const rws_packing* grid, size_t budget, uint8_t* dest);
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(r->work_room >= bytes + RWS_PACK_SLACK) RWS_REQUIRES(width == 4 || width == 8)
 void rws_decode_patches(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest);
 
 /* Zstandard writes the last bytes of a frame eight at a time, and gives up
