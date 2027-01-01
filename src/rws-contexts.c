@@ -69,8 +69,8 @@
    logical vector are its ids. A double vector's elements are folded
    only once a column is coded with the key, or the vector could change. */
 typedef struct context_key {
-  const uint32_t* ids; /* NULL while they are still to be folded from 'lent' */
-  uint32_t* copy;      /* the ids that the history owns, or NULL */
+  const uint32_t* ids RWS_POINTS_INTO(copy); /* NULL while they are still to be folded from 'lent' */
+  uint32_t* copy RWS_OWNED; /* the ids that the history owns, or NULL */
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
   unsigned lender;     /* reader only: as in rws_source */
@@ -113,7 +113,7 @@ typedef struct slot {
 } slot;
 
 typedef struct table64 {
-  slot* slots;
+  slot* slots RWS_OWNED;
   size_t capacity; /* a power of two, or zero */
   unsigned shift; /* 64 less the bits of the capacity */
   size_t count;
@@ -123,7 +123,7 @@ typedef struct table64 {
 /* Rows of a vector, with their numbers, renumbered by first use, and the
    ids of each key of as many rows at them. */
 typedef struct sample {
-  uint32_t* data; /* the rows, the numbers, then each key's ids */
+  uint32_t* data RWS_OWNED; /* the rows, the numbers, then each key's ids */
   size_t room;
   size_t m;
   uint32_t alphabet;
@@ -160,36 +160,36 @@ struct rws_contexts {
   size_t used; /* the bytes of ids that they count */
 
   /* the model, emptied for each vector */
-  context* contexts;
+  context* contexts RWS_OWNED;
   size_t n_contexts;
   size_t contexts_room;
   size_t most_contexts; /* reader only: those the vector may make, or zero */
   table64 lookup;  /* a context's hash to its index */
   table64 members; /* a large context's index and a number to where it has the number */
-  entry* entries;
+  entry* entries RWS_OWNED;
   size_t n_entries;
   size_t entries_room;
-  uint32_t* trees;
+  uint32_t* trees RWS_OWNED;
   size_t n_trees;
   size_t trees_room;
-  uint32_t* plain; /* counts with no context, for each number */
+  uint32_t* plain RWS_OWNED; /* counts with no context, for each number */
   size_t plain_room;
-  uint32_t* plain_tree;
+  uint32_t* plain_tree RWS_OWNED;
   size_t plain_tree_room;
-  uint32_t* after; /* one more than the first level's context after each number, or zero for none yet */
+  uint32_t* after RWS_OWNED; /* one more than the first level's context after each number, or zero for none yet */
   size_t after_room;
 
   /* the coded bytes */
-  uint8_t* out;
+  uint8_t* out RWS_OWNED;
   size_t out_size;
   size_t out_room;
 
   /* writer only: the vector being tried, and what the trial chose */
-  uint32_t* symbols; /* the numbers of the vector being coded or decoded */
+  uint32_t* symbols RWS_OWNED; /* the numbers of the vector being coded or decoded */
   size_t symbols_room;
-  uint8_t* values; /* reader only: the distinct values */
+  uint8_t* values RWS_OWNED; /* reader only: the distinct values */
   size_t values_room;
-  uint32_t* firsts; /* the row of each number's first use */
+  uint32_t* firsts RWS_OWNED; /* the row of each number's first use */
   size_t firsts_room;
   sample sample;
   sample screen;
@@ -198,11 +198,11 @@ struct rws_contexts {
 
   /* writer only: the steps or differences being tried, and what the
      trial of the values kept while they are */
-  uint8_t* transformed;
+  uint8_t* transformed RWS_OWNED;
   size_t transformed_room;
-  uint8_t* kept_out;
+  uint8_t* kept_out RWS_OWNED;
   size_t kept_out_room;
-  uint32_t* kept_firsts;
+  uint32_t* kept_firsts RWS_OWNED;
   size_t kept_firsts_room;
 
   /* writer only: see rws_loose_due() */
@@ -211,7 +211,7 @@ struct rws_contexts {
   bool tried;   /* whether a sample of it was coded */
   bool won;
 
-  struct tally* tally; /* writer only: see tally_bits() */
+  struct tally* tally RWS_OWNED; /* writer only: see tally_bits() */
   size_t tallied;      /* the rows of the longest column that it was for */
   size_t released;     /* for tests: the bytes of the arrays that kept_array() freed */
 };
@@ -933,8 +933,10 @@ static RWS_NOINLINE void look(const coder* c)
 {
   if (c->writer != NULL)
     rws_writer_poll(c->writer);
-  if (c->reader)
+  if (c->reader) {
+    RWS_TRUSTED("a reader's column has no writer");
     R_CheckUserInterrupt();
+  }
 }
 
 static coder counter(double limit)
@@ -2053,7 +2055,7 @@ static void release_model(rws_contexts* h)
 }
 
 /* Keep the coded bytes while another plan is tried, or take them back. */
-static void swap_coded(rws_contexts* h)
+RWS_SWAPS(h->out, h->kept_out) static void swap_coded(rws_contexts* h)
 {
   uint8_t* out = h->out;
   size_t out_room = h->out_room;
@@ -2872,7 +2874,7 @@ static unsigned transform_candidates(rws_writer* w, uint8_t kind, size_t n, cons
 
 /* Keep what the trial of the values planned while another is tried, or
    take it back. */
-static void swap_kept(rws_contexts* h)
+RWS_SWAPS(h->out, h->kept_out) RWS_SWAPS(h->firsts, h->kept_firsts) static void swap_kept(rws_contexts* h)
 {
   swap_coded(h);
   uint32_t* firsts = h->firsts;

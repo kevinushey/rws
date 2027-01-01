@@ -151,6 +151,7 @@ void rws_read_prediction(rws_reader* r, double* data, size_t n)
   p->fused = fused != 0;
   bool source = false;
   for (unsigned j = 0; j < p->count; j++) {
+    RWS_TRUSTED("the derived keys stay as long as the histories");
     read_term(r, p->terms + j, n);
     source = source || p->terms[j].kind != INTERCEPT;
   }
@@ -586,6 +587,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
       SEXP label = STRING_ELT(labels, j);
       if (label == NA_STRING || !isfinite(coefficients[j]))
         continue;
+      RWS_TRUSTED("the derived keys stay as long as the histories");
       if (find_term(&s, p->terms + p->count, label, frame, names, n, poly)) {
         source = source || p->terms[p->count].kind != INTERCEPT;
         p->beta[p->count++] = coefficients[j];

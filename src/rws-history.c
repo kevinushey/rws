@@ -46,8 +46,10 @@ void* rws_shrink_copy(void* copy, size_t bytes)
 
   /* the copy stays as it is where the allocator cannot shorten it */
   copy_header* shorter = realloc(header, sizeof(copy_header) + bytes);
-  if (shorter == NULL)
+  if (shorter == NULL) {
+    RWS_TRUSTED("realloc() freed nothing if it returned NULL");
     return copy;
+  }
 
   shorter->copy.bytes = bytes;
   return shorter + 1;
@@ -114,7 +116,7 @@ static void snapshot_payload(rws_histories* histories, rws_payload* entry)
 /* A writer borrows the same bytes as rws_put_payload(), whichever search
    it makes. A reader holds the decoded vector until before_handover().
    A skipped literal still takes a slot, but has no bytes to compare. */
-static void remember_payload(
+RWS_LENDS_TO(histories) static void remember_payload(
   rws_histories* histories,
   uint8_t kind,
   const void* data,
@@ -209,8 +211,10 @@ void rws_remember_dictionary_indices(
       rws_remember_indices(histories, data, copy, rows, start, take);
     if (histories->transform && copy != NULL && rows <= RWS_KEY_ROWS)
       rws_share_column(histories, copy, rows, start, take);
-    else if (histories->transform)
+    else if (histories->transform) {
+      RWS_TRUSTED("without a vector, or data that stays, it makes a copy");
       rws_cache_column(histories, data, rows, start, take, sizeof(uint32_t), false, NULL);
+    }
     data += take * sizeof(uint32_t);
     start += take;
     count -= take;

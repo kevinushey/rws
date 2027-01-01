@@ -1,0 +1,424 @@
+"""Tests of borrows.py. Run from the repository root, with clang on PATH.
+
+Each case is some C. A line that is to be reported ends in a comment that
+starts with '!' and has a part of the message, and nothing else may be
+reported. 'anywhere' has what is reported of no line.
+"""
+
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from borrows import check, read_effects
+
+PRELUDE = """
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include "rws-borrows.h"
+
+typedef struct SEXPREC* SEXP;
+typedef struct rws_runtime {
+  int version;
+  SEXP (*r_Rf_eval)(SEXP, SEXP);
+  SEXP (*r_CAR)(SEXP);
+  SEXP (*r_R_UnwindProtect)(SEXP (*)(void*), void*, void (*)(void*, int), void*, SEXP);
+  SEXP (*r_R_novelty)(SEXP);
+} rws_runtime;
+extern rws_runtime rws_r;
+#define Rf_eval rws_r.r_Rf_eval
+#define CAR rws_r.r_CAR
+#define R_UnwindProtect rws_r.r_R_UnwindProtect
+
+typedef struct table { int* keys RWS_OWNED; int* ids RWS_POINTS_INTO(keys); int size; } table;
+typedef struct rws_writer {
+  char* scratch RWS_OWNED;
+  char* aside RWS_OWNED;
+  char* buffer RWS_OWNED;
+  const char* last RWS_ADDRESS_ONLY;
+  char* note;
+  table table;
+  table other;
+  const void* lent;
+} rws_writer;
+typedef struct rws_reader { char* buffer RWS_OWNED; const char* cur RWS_POINTS_INTO(buffer); int blocks; } rws_reader;
+
+/* so that each of the fields is freed somewhere */
+static void close_all(rws_writer* w, rws_reader* r)
+{
+  free(w->scratch);
+  free(w->aside);
+  free(w->buffer);
+  free(w->table.keys);
+  free(w->other.keys);
+  free(r->buffer);
+}
+void keep_close_all(rws_writer* w, rws_reader* r) { close_all(w, r); }
+
+static char* scratch(rws_writer* w, size_t n)
+{
+  free(w->scratch);
+  w->scratch = malloc(n);
+  return w->scratch;
+}
+static void grow_table(table* t)
+{
+  t->keys = realloc(t->keys, 2 * t->size * sizeof(int));
+  t->ids = t->keys + t->size;
+}
+static int* insert(table* t, int key)
+{
+  if (key == t->size)
+    grow_table(t);
+  return &t->ids[key];
+}
+RWS_LENDS_TO(w) static void lend(rws_writer* w, const void* data) { w->lent = data; }
+RWS_SETTLES(w) static void settle(rws_writer* w) { w->lent = NULL; }
+"""
+
+CASES = {
+    "a pointer is of no use after the memory moved": """
+void f(rws_writer* w) {
+  char* p = scratch(w, 8);
+  p[0] = 1;
+  char* q = scratch(w, 9);
+  q[0] = 1;
+  p[0] = 1; //! rws_writer.scratch, taken on line 3, after scratch() on line 5
+}
+""",
+    "only on the path where it moved": """
+void f(rws_writer* w, int again) {
+  char* p = scratch(w, 8);
+  if (again)
+    p = scratch(w, 9);
+  p[0] = 1;
+}
+""",
+    "from one pass of a loop to the next": """
+void f(rws_writer* w, int n) {
+  char* p = scratch(w, 8);
+  for (int i = 0; i < n; i++) {
+    p[i] = 1; //! writes through a pointer into rws_writer.scratch
+    scratch(w, 9);
+  }
+}
+""",
+    "an array starts over with each pass": """
+void f(rws_writer* w, int n) {
+  for (int i = 0; i < n; i++) {
+    int* row[2];
+    int at = *insert(&w->table, i);
+    for (int j = 0; j < 2; j++)
+      row[j] = at == j ? NULL : &w->table.keys[j];
+    for (int j = 0; j < 2; j++)
+      if (row[j] != NULL)
+        *row[j] = 1;
+  }
+}
+""",
+    "one table is not another": """
+int f(rws_writer* w) {
+  int* id = insert(&w->table, 1);
+  insert(&w->other, 2);
+  *id = 1;
+  insert(&w->table, 2);
+  return *id; //! reads through a pointer into rws_writer.table.keys
+}
+""",
+    "a function that is handed a pointer and then moves the memory": """
+static void careless(rws_writer* w, char* p) { scratch(w, 9); p[0] = 1; }
+static void careful(rws_writer* w, char* p) { p[0] = 1; scratch(w, 9); }
+void f(rws_writer* w) {
+  careful(w, scratch(w, 8));
+  careless(w, scratch(w, 8)); //! which uses it after freeing or moving that
+}
+""",
+    "memory that is freed through where it is kept": """
+static void grow(char** space, size_t n) { *space = realloc(*space, n); }
+void f(rws_writer* w) {
+  char* p = w->buffer;
+  grow(&w->buffer, 8);
+  p[0] = 1; //! rws_writer.buffer, taken on line 4, after grow()
+}
+""",
+    "a field that still has what was freed": """
+void f(rws_writer* w) {
+  free(w->buffer);
+  w->buffer[0] = 1; //! rws_writer.buffer, taken on line 4, after free()
+  w->buffer = NULL;
+}
+static void drop(rws_writer* w) { free(w->buffer); }
+void g(rws_writer* w) {
+  drop(w);
+  w->buffer[0] = 1; //! after drop()
+}
+void h(rws_writer* w) {
+  drop(w);
+  w->buffer = malloc(8);
+  w->buffer[0] = 1;
+}
+""",
+    "memory that is taken out of its field first": """
+char* f(rws_writer* w) {
+  char* p = w->buffer;
+  w->buffer = NULL;
+  free(w->buffer);
+  p[0] = 1;
+  return p;
+}
+""",
+    "a function that returns what it freed": """
+char* f(rws_writer* w) {
+  char* p = w->buffer;
+  free(w->buffer);
+  w->buffer = NULL;
+  return p; //! returns a pointer into rws_writer.buffer
+}
+""",
+    "two buffers that change places": """
+RWS_SWAPS(w->scratch, w->aside) static void swap(rws_writer* w) {
+  char* p = w->scratch;
+  w->scratch = w->aside;
+  w->aside = p;
+}
+void f(rws_writer* w) {
+  char* p = scratch(w, 8);
+  swap(w);
+  scratch(w, 9);
+  swap(w);
+  p[0] = 1;
+  scratch(w, 9);
+  p[0] = 1; //! rws_writer.scratch
+}
+void g(rws_writer* w, int apart) {
+  char* p = scratch(w, 8);
+  if (apart)
+    swap(w);
+  scratch(w, 9);
+  if (apart)
+    swap(w);
+  p[0] = 1; //! rws_writer.scratch
+}
+""",
+    "fields that point into what others own": """
+void f(table* t) {
+  int* id = t->ids;
+  grow_table(t);
+  id[0] = 1; //! table.keys
+  t->ids[0] = 1;
+}
+void g(rws_writer* w) {
+  w->note = w->buffer; //! rws_writer.note keeps a pointer into rws_writer.buffer
+}
+static void remember(rws_writer* w, char* p) { w->note = p; }
+void h(rws_writer* w) {
+  remember(w, w->buffer); //! remember() leaves a pointer into rws_writer.buffer in rws_writer.note
+}
+""",
+    "arrays in the same memory as their struct": """
+typedef struct plan { int n; int* values RWS_POINTS_INSIDE; } plan;
+static plan* plan_at(void* space) {
+  plan* p = space;
+  p->values = (int*) (p + 1);
+  return p;
+}
+void f(rws_writer* w) {
+  plan* p = plan_at(scratch(w, 64));
+  int* values = p->values;
+  values[0] = 1;
+  scratch(w, 65);
+  values[0] = 1; //! rws_writer.scratch
+}
+""",
+    "an address that is only compared": """
+bool f(rws_writer* w, const char* data) {
+  bool same = w->last == data;
+  w->last = scratch(w, 8);
+  return same;
+}
+char g(rws_writer* w) {
+  return *w->last; //! only an address to compare
+}
+""",
+    "what a function gives is the caller's": """
+RWS_GIVES static char* hold(rws_writer* w) { return w->buffer; }
+void f(rws_writer* w) {
+  char* p = hold(w);
+  free(w->buffer);
+  w->buffer = NULL;
+  p[0] = 1;
+}
+""",
+    "memory that is filled again where it is": """
+RWS_MOVES(r->buffer) static void fill(rws_reader* r) { memmove(r->buffer, r->cur, 4); r->cur = r->buffer; }
+char f(rws_reader* r) {
+  const char* p = r->cur;
+  fill(r);
+  return *p; //! rws_reader.buffer, taken on line 4, after fill()
+}
+char g(rws_reader* r) {
+  rws_reader inner = { 0 };
+  const char* p = r->cur;
+  fill(&inner);
+  return *p;
+}
+""",
+    "a struct that a function starts over": """
+typedef struct work { char* a; char* b; } work;
+static void lay_out(work* k, rws_writer* w) {
+  *k = (work) { 0 };
+  k->a = scratch(w, 8);
+}
+void f(rws_writer* w) {
+  work k;
+  lay_out(&k, w);
+  scratch(w, 9);
+  lay_out(&k, w);
+  k.a[0] = 1;
+  scratch(w, 9);
+  k.a[0] = 1; //! rws_writer.scratch
+}
+""",
+    "R code while something is lent": """
+void f(rws_writer* w, SEXP x) {
+  Rf_eval(x, x);
+  lend(w, x);
+  CAR(x);
+  Rf_eval(x, x); //! runs R code through Rf_eval
+  settle(w);
+  Rf_eval(x, x);
+}
+void g(rws_writer* w, SEXP x, int careful) {
+  lend(w, x);
+  if (careful)
+    settle(w);
+  Rf_eval(x, x); //! runs R code through Rf_eval
+}
+""",
+    "R code further down": """
+static void deeper(SEXP x) {
+  Rf_eval(x, x); //! runs R code through Rf_eval
+}
+void f(rws_writer* w, SEXP x) { lend(w, x); deeper(x); }
+void g(SEXP x) { deeper(x); }
+""",
+    "what is lent to a reader is no concern of a writer": """
+typedef struct histories { const void* data; } histories;
+typedef struct holder { rws_reader reader; histories histories; } holder;
+RWS_LENDS_TO(h) static void remember(histories* h, const void* data) { h->data = data; }
+static void read(rws_reader* r, SEXP x) { Rf_eval(x, x); r->blocks = 1; }
+void f(rws_reader* r, SEXP x) { read(r, x); }
+""",
+    "an error does not return": """
+__attribute__((noreturn)) static void fail(SEXP x) { Rf_eval(x, x); abort(); }
+void f(rws_writer* w, SEXP x, int bad) {
+  lend(w, x);
+  if (bad)
+    fail(x);
+}
+""",
+    "R runs what it is handed, in order": """
+typedef struct call { rws_writer writer; SEXP x; } call;
+static SEXP body(void* data) { call* c = data; lend(&c->writer, c->x); return c->x; }
+static void cleanup(void* data, int jump) { call* c = data; settle(&c->writer); }
+static void nothing(void* data, int jump) { }
+void f(call* c) {
+  R_UnwindProtect(body, c, cleanup, c, NULL);
+  Rf_eval(c->x, c->x);
+  R_UnwindProtect(body, c, nothing, c, NULL);
+  Rf_eval(c->x, c->x); //! runs R code through Rf_eval
+}
+""",
+    "a function that a struct has": """
+typedef struct job { SEXP (*run)(rws_writer*, SEXP); } job;
+static SEXP one(rws_writer* w, SEXP x) {
+  return Rf_eval(x, x); //! runs R code through Rf_eval
+}
+static SEXP unrelated(rws_writer* w, SEXP x) { return Rf_eval(x, x); }
+SEXP (*volatile elsewhere)(rws_writer*, SEXP) = unrelated;
+SEXP f(rws_writer* w, SEXP x) {
+  job j = { one };
+  lend(w, x);
+  return j.run(w, x);
+}
+""",
+    "what is trusted, and what need not be": """
+void f(rws_writer* w, SEXP x) {
+  lend(w, x);
+  RWS_TRUSTED("x is a constant");
+  Rf_eval(x, x);
+  Rf_eval(x, x); //! runs R code through Rf_eval
+}
+void g(SEXP x) {
+  RWS_TRUSTED("nothing is lent"); //! nothing here needs RWS_TRUSTED("nothing is lent")
+  Rf_eval(x, x);
+}
+void h(rws_writer* w) {
+  char* p = scratch(w, 8);
+  scratch(w, 4);
+  RWS_TRUSTED("a smaller one does not move it");
+  p[0] = 1;
+}
+""",
+    "what the checker has not been told": """
+void f(SEXP x) {
+  rws_r.r_R_novelty(x); //! calls R's R_novelty, whose effects are not listed
+}
+typedef struct loose { char* bytes; } loose;
+void g(loose* l) {
+  free(l->bytes); //! frees loose.bytes, which is not marked RWS_OWNED
+}
+typedef struct hook { int (*call)(int, double, int); } hook;
+int h(hook* k) {
+  return k->call(1, 2, 3); //! calls through a pointer that nothing was found for
+}
+typedef struct idle { char* bytes RWS_OWNED; } idle;
+char i(idle* x) { return x->bytes[0]; }
+""",
+}
+
+ANYWHERE = {"what the checker has not been told": "idle.bytes is marked RWS_OWNED, but nothing frees it"}
+
+
+def run(case):
+    name, code = case
+    root = Path(__file__).resolve().parent.parent
+    with TemporaryDirectory() as directory:
+        prelude = Path(directory) / "prelude.h"
+        prelude.write_text(PRELUDE, encoding="utf-8")
+        source = Path(directory) / "case.c"
+        source.write_text(f'#include "prelude.h"\n#line 1\n{code}', encoding="utf-8")
+        effects = read_effects(root / "tools" / "borrows-r.txt")
+        reports = check([source], ["-std=gnu99", f"-I{root / 'src'}"], effects, os.environ.get("CLANG", "clang"))
+    expected = {i: line.split("//!", 1)[1].strip() for i, line in enumerate(code.split("\n"), 1) if "//!" in line}
+    problems, met = [], set()
+    for file, line, message in reports:
+        if file == "case.c" and line in expected and expected[line] in message:
+            met.add(line)
+        elif not (name in ANYWHERE and ANYWHERE[name] in message):
+            problems.append(f"{file}:{line}: not expected: {message}")
+        else:
+            met.add(None)
+    problems += [f"case.c:{line}: missing: {text}" for line, text in expected.items() if line not in met]
+    if name in ANYWHERE and None not in met:
+        problems.append(f"missing: {ANYWHERE[name]}")
+    return name, problems
+
+
+def main():
+    failed = 0
+    with ThreadPoolExecutor(4) as pool:
+        for name, problems in pool.map(run, CASES.items()):
+            if problems:
+                failed += 1
+                print(f"FAILED: {name}")
+                for problem in problems:
+                    print(f"  {problem}")
+    print(f"{len(CASES) - failed} of {len(CASES)} cases as expected")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

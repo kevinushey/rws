@@ -48,7 +48,7 @@ static void own(rws_histories* histories, source* key)
 }
 
 /* Put a key in front of the others, once its caller has made room. */
-static void push(
+RWS_LENDS_TO(histories) static void push(
   rws_histories* histories,
   source* keys,
   unsigned* kept,

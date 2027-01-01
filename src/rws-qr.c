@@ -1438,19 +1438,19 @@ static bool decisive(size_t fewer, size_t more, size_t n)
 typedef struct qr_plan {
   size_t rows, columns;
   bool fused, scaled;
-  uint8_t* kinds;     /* per column */
-  uint8_t* matched;   /* per column: whether its replay got every row right */
-  double* aux;        /* per column: the leading element of its reflection */
-  double* reciprocal; /* per column: what its last step multiplies by, or 0 */
-  double* scalars;    /* column k's are the k from scalars + k * columns */
-  double* product;    /* column k of Q R as multiples of the reflections: the k + 1
+  uint8_t* kinds RWS_POINTS_INSIDE; /* per column */
+  uint8_t* matched RWS_POINTS_INSIDE; /* per column: whether its replay got every row right */
+  double* aux RWS_POINTS_INSIDE; /* per column: the leading element of its reflection */
+  double* reciprocal RWS_POINTS_INSIDE; /* per column: what its last step multiplies by, or 0 */
+  double* scalars RWS_POINTS_INSIDE; /* column k's are the k from scalars + k * columns */
+  double* product RWS_POINTS_INSIDE; /* column k of Q R as multiples of the reflections: the k + 1
                          from product + k * columns, once the trial has wanted them */
-  double* scale;      /* if scaled, per row: about right for the first p, which only
+  double* scale RWS_POINTS_INSIDE; /* if scaled, per row: about right for the first p, which only
                          model_column() divides by, and exact below them. While
                          the trial counts its votes, the least that gives each
                          row below: see row_scales(). */
-  double* values;     /* RWS_QR_LEVELS per column: what each code stands for in one that is looked up */
-  uint8_t* source;    /* per column: which of the factors of rws_model it is looked up in */
+  double* values RWS_POINTS_INSIDE; /* RWS_QR_LEVELS per column: what each code stands for in one that is looked up */
+  uint8_t* source RWS_POINTS_INSIDE; /* per column: which of the factors of rws_model it is looked up in */
 } qr_plan;
 
 static size_t plan_size(size_t rows, size_t columns)

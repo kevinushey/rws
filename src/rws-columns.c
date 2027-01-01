@@ -16,9 +16,9 @@
    of what a writer has only for the moment, are copies from the start,
    those of indices the one that the context keys have if they keep it. */
 typedef struct column {
-  const int32_t* data; /* NULL while the key is still to be converted from 'lent' */
-  int32_t* copy;       /* owned: reused by the key that pushes this one out, or NULL */
-  void* shared;        /* a copy that other histories hold too, in place of 'copy', or NULL */
+  const int32_t* data RWS_POINTS_INTO(copy) RWS_POINTS_INTO(shared); /* NULL while the key is still to be converted from 'lent' */
+  int32_t* copy RWS_OWNED; /* owned: reused by the key that pushes this one out, or NULL */
+  void* shared RWS_OWNED; /* a copy that other histories hold too, in place of 'copy', or NULL */
   const void* lent;    /* the vector's elements, or NULL once nothing reads them */
   size_t rows;
   unsigned lender;     /* reader only: as in rws_source */
@@ -154,7 +154,7 @@ static void own(rws_histories* histories, column* key)
 
 /* The next key, from a whole vector: one that a reader has made and
    holds, or one that 'stays' as it is until a writer's next callback. */
-static void lend_column(
+RWS_LENDS_TO(histories) static void lend_column(
   rws_histories* histories,
   const void* data,
   size_t rows,

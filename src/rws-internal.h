@@ -154,8 +154,8 @@ static inline bool rws_class_sets_object(SEXP value)
  * need only look at the keys.
  */
 typedef struct rws_table {
-  SEXP* keys;
-  uint32_t* ids;
+  SEXP* keys RWS_OWNED;
+  uint32_t* ids RWS_POINTS_INTO(keys);
   size_t capacity; /* a power of two, or zero before the first insertion */
   size_t count;
   int shift;
@@ -462,8 +462,8 @@ static inline SEXP rws_call_method(SEXP method, SEXP value)
 }
 
 typedef struct rws_payload {
-  const void* data;
-  uint8_t* snapshot; /* owned until eviction */
+  const void* data RWS_POINTS_INTO(snapshot);
+  uint8_t* snapshot RWS_OWNED; /* owned until eviction */
   size_t size;
   uint64_t hash;
   uint8_t kind;
@@ -479,7 +479,7 @@ typedef struct rws_payloads {
   unsigned count;
   unsigned next;
   unsigned pending; /* newest entries still borrowed, including skipped slots */
-  rws_payload* slots;
+  rws_payload* slots RWS_OWNED;
 } rws_payloads;
 
 static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
@@ -495,12 +495,12 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
    Dictionary indices are in no vector: a key of those has the copy that
    the context keys keep of them, or else codes from the start. */
 typedef struct rws_keys {
-  uint16_t* values; /* the codes of the rows it keeps, or NULL while 'source' is set */
+  uint16_t* values RWS_OWNED; /* the codes of the rows it keeps, or NULL while 'source' is set */
   size_t rows;
   size_t length; /* the elements of the vector, also where 'rows' is still zero */
   size_t kept;   /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
-  const uint8_t* source; /* the elements, or NULL */
-  void* shared;  /* the copy of a dictionary's indices that 'source' is, or NULL */
+  const uint8_t* source RWS_POINTS_INTO(shared); /* the elements, or NULL */
+  void* shared RWS_OWNED; /* the copy of a dictionary's indices that 'source' is, or NULL */
   unsigned width;
   unsigned lender; /* reader only: as in rws_source */
 } rws_keys;
@@ -508,7 +508,7 @@ typedef struct rws_keys {
 typedef struct rws_key_history {
   rws_keys keys[RWS_KEY_COLUMNS];
   bool sampled; /* writer only; readers retain the full history */
-  uint16_t* codes; /* of the block being coded, for each key it can name */
+  uint16_t* codes RWS_OWNED; /* of the block being coded, for each key it can name */
 } rws_key_history;
 
 void rws_forget_keys(rws_key_history* history);
@@ -521,8 +521,8 @@ void rws_free_columns(rws_columns* columns);
 /* A source in a bounded history. Names are writer-only hints, never
    object references. */
 typedef struct rws_source {
-  const uint8_t* data;
-  uint8_t* copy; /* owned until eviction; NULL while 'data' is borrowed */
+  const uint8_t* data RWS_POINTS_INTO(copy);
+  uint8_t* copy RWS_OWNED; /* owned until eviction; NULL while 'data' is borrowed */
   unsigned lender; /* reader only: one more than where 'lenders' holds the vector 'data' is in, or zero */
   size_t rows;
   size_t bytes;  /* kept of the key, and copied with it */
@@ -543,7 +543,7 @@ typedef struct rws_source {
 #define RWS_PREDICTION_FITS 16
 
 typedef struct rws_row_map {
-  uint32_t* index;
+  uint32_t* index RWS_OWNED;
   size_t rows;
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */
@@ -598,7 +598,7 @@ void rws_trim_contexts(rws_contexts* contexts);
 void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held, bool* counts);
 
 typedef struct rws_column_dictionary {
-  uint8_t* values;
+  uint8_t* values RWS_OWNED;
   size_t count;
   unsigned width;
 } rws_column_dictionary;
@@ -633,7 +633,7 @@ typedef struct rws_column_dictionary {
 
 /* A copy that histories can share, and the bytes it was made of. */
 typedef struct rws_shared_copy {
-  const void* lent;
+  const void* lent RWS_ADDRESS_ONLY;
   size_t bytes;
   void* copy;
 } rws_shared_copy;
@@ -648,17 +648,17 @@ typedef struct rws_histories {
   bool borrow;   /* writer only */
   SEXP lenders;  /* reader only: a list, or NULL once it copies each key as it reads it */
   size_t copied; /* bytes copied for payloads, shorter repeats, and derived, column and context keys */
-  rws_shared_copy* shared; /* the copies made since rws_share_copies() */
+  rws_shared_copy* shared RWS_OWNED; /* the copies made since rws_share_copies() */
   unsigned n_shared;
   bool sharing; /* between rws_share_copies() and rws_copies_made() */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
   unsigned next_dictionary;
   rws_key_history lookup;
-  rws_columns* columns;
-  rws_derived* derived;
-  rws_masks* masks;
-  rws_contexts* contexts;
+  rws_columns* columns RWS_OWNED;
+  rws_derived* derived RWS_OWNED;
+  rws_masks* masks RWS_OWNED;
+  rws_contexts* contexts RWS_OWNED;
   bool context_keys; /* keep the history of context keys */
   bool predict;
   bool transform;
@@ -708,11 +708,11 @@ void rws_release_lender(rws_histories* histories, unsigned* lender);
  */
 void rws_share_copies(rws_histories* histories);
 void rws_copies_made(rws_histories* histories);
-void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
+RWS_GIVES void* rws_copy_lent(rws_histories* histories, const void* lent, size_t bytes);
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
-void* rws_own_copy(size_t bytes);
+RWS_GIVES void* rws_own_copy(size_t bytes);
 /* Another holder of a copy. Returns the copy. */
-void* rws_hold_copy(void* copy);
+RWS_GIVES void* rws_hold_copy(void* copy);
 void rws_drop_copy(void* copy);
 /* The same for a copy of all of a vector, which a predictor key can share
    while it refers to less: once the row map source and the context key
@@ -721,11 +721,11 @@ void rws_drop_whole_copy(rws_histories* histories, void* copy);
 /* The copy with only its first 'bytes', which may be elsewhere, once the
    history that asks is the last to hold it. A history that shared a longer
    copy than it refers to gives up the rest this way. */
-void* rws_shrink_copy(void* copy, size_t bytes);
+RWS_GIVES void* rws_shrink_copy(void* copy, size_t bytes);
 /* The bytes that a copy takes, and zero for none. */
 size_t rws_copy_bytes(const void* copy);
 
-void rws_remember_keys(
+RWS_LENDS_TO(histories) void rws_remember_keys(
   rws_histories* histories,
   const void* data,
   size_t rows,
@@ -783,7 +783,7 @@ void rws_remember_literal(
   SEXP vector
 );
 void rws_remember_reference(rws_histories* histories, uint8_t kind, const void* data, size_t size, SEXP vector);
-void rws_remember_context(
+RWS_LENDS_TO(histories) void rws_remember_context(
   rws_histories* histories,
   uint8_t kind,
   const void* data,
@@ -887,7 +887,7 @@ typedef struct rws_borrowed {
    independently of the buffers used for direct reads and reassembly.
    rws_read_block_data() has what ends a run. */
 typedef struct rws_prefix {
-  uint8_t* bytes; /* a ring of RWS_TEXT_HISTORY_SIZE */
+  uint8_t* bytes RWS_OWNED; /* a ring of RWS_TEXT_HISTORY_SIZE */
   size_t size;    /* how many of them are kept, at most RWS_PREFIX_SIZE */
   size_t next;    /* where the bytes after them go */
 } rws_prefix;
@@ -898,7 +898,7 @@ void rws_keep_prefix(rws_prefix* prefix, const uint8_t* data, size_t n);
 /* What a reader's rws_prefix will hold, as the writer keeps it: in one
    piece, so that its tables of the text stay good from block to block. */
 typedef struct rws_text_history {
-  uint8_t* bytes; /* RWS_TEXT_HISTORY_SIZE of them */
+  uint8_t* bytes RWS_OWNED; /* RWS_TEXT_HISTORY_SIZE of them */
   size_t end;     /* the text ends here, */
   size_t size;    /* and is this long, at most RWS_PREFIX_SIZE */
   rws_zstd_matcher* matcher;
@@ -912,7 +912,7 @@ typedef struct rws_text_history {
   size_t passed;        /* the bytes of text since */
 
   /* What repeats_text() has seen of the text, up to 'marked'. */
-  uint32_t* marks;
+  uint32_t* marks RWS_OWNED;
   size_t marked;
 } rws_text_history;
 
@@ -992,7 +992,7 @@ typedef struct rws_decimal {
 } rws_decimal;
 
 typedef struct rws_decimals {
-  const uint8_t* data;
+  const uint8_t* data RWS_ADDRESS_ONLY;
   const int* index;
   rws_decimal* values;
   rws_diagnostics* stats;
@@ -1000,15 +1000,15 @@ typedef struct rws_decimals {
 
 /* Scratch shared by successive candidates. No predictor history lives here. */
 typedef struct rws_block_workspace {
-  uint8_t* work;    /* owns the three buffers below, each preceded by room for a header */
-  uint8_t* first;   /* one uncompressed block */
-  uint8_t* second;  /* either of these can hold a full Zstandard frame */
-  uint8_t* third;
+  uint8_t* work RWS_OWNED; /* owns the three buffers below, each preceded by room for a header */
+  uint8_t* first RWS_POINTS_INTO(work); /* one uncompressed block */
+  uint8_t* second RWS_POINTS_INTO(work); /* either of these can hold a full Zstandard frame */
+  uint8_t* third RWS_POINTS_INTO(work);
   size_t frame_bound;
-  uint32_t* codes;  /* for rws_pack() */
-  int64_t* wholes;  /* for rws_pack_plan() */
+  uint32_t* codes RWS_OWNED; /* for rws_pack() */
+  int64_t* wholes RWS_OWNED; /* for rws_pack_plan() */
   rws_zstd_encoder* encoder;
-  uint8_t* split;   /* whole block and possible subdivisions, allocated on demand */
+  uint8_t* split RWS_OWNED; /* whole block and possible subdivisions, allocated on demand */
   rws_decimals decimals;
 } rws_block_workspace;
 
@@ -1090,7 +1090,7 @@ typedef struct rws_prediction {
 /* Keys added to a writer's tables since the last callback, and the vectors
    that hold those added before it; see rws_writer_track(). */
 typedef struct rws_pins {
-  SEXP* added;
+  SEXP* added RWS_OWNED;
   size_t n_added;
   size_t capacity;
   SEXP held;   /* a cell that R preserves, whose CDR lists the vectors, newest first */
@@ -1120,7 +1120,7 @@ typedef struct rws_filling {
    them all, for the literal layout to write rather than make again. Blocks
    left as they are stay in the vector, in 'spans'. */
 typedef struct rws_measured {
-  const void* data; /* the literal, or NULL outside of write_literal() */
+  const void* data RWS_ADDRESS_ONLY; /* the literal, or NULL outside of write_literal() */
   size_t n;
   unsigned width;
   bool recording;
@@ -1128,10 +1128,10 @@ typedef struct rws_measured {
   bool unfiltered;           /* whether any block has no filter */
   rws_features versions;     /* what the blocks need of a reader */
   rws_prediction prediction; /* what the blocks were made with */
-  uint8_t* bytes;
+  uint8_t* bytes RWS_OWNED;
   size_t size;
   size_t capacity;
-  rws_borrowed* spans;
+  rws_borrowed* spans RWS_OWNED;
   size_t n_spans;
   size_t span_capacity;
   size_t replayed; /* for tests: the bytes of vectors written this way */
@@ -1148,13 +1148,13 @@ typedef struct rws_measured {
    those of the last rows alone: see rws_doubt_parts(). */
 typedef struct rws_measured_parts {
   rws_measured part;     /* the blocks of the part being measured */
-  const void* data;      /* the matrix, or NULL if no blocks of it are kept to its end */
+  const void* data RWS_ADDRESS_ONLY; /* the matrix, or NULL if no blocks of it are kept to its end */
   size_t n;
   size_t rows;
   size_t start;          /* the blocks are of the parts from this byte of them on */
   bool unfiltered;
   rws_features versions;
-  uint8_t* bytes;
+  uint8_t* bytes RWS_OWNED;
   size_t size;
   size_t capacity;
   size_t replayed; /* for tests: the bytes of matrices written this way */
@@ -1223,10 +1223,10 @@ typedef struct rws_fit {
  * once a vector has taken it. See rws-glm.c.
  */
 typedef struct rws_kept_qr {
-  double* product;     /* 'rows' doubles */
-  double* scales;      /* 'rows' - 'columns' doubles */
+  double* product RWS_OWNED; /* 'rows' doubles */
+  double* scales RWS_OWNED; /* 'rows' - 'columns' doubles */
   size_t rows, columns;
-  const double* owner; /* writer: the matrix that they were kept from */
+  const double* owner RWS_ADDRESS_ONLY; /* writer: the matrix that they were kept from */
 } rws_kept_qr;
 
 /* Makes room for what is asked of the two, and frees what was kept. */
@@ -1334,21 +1334,21 @@ typedef struct rws_writer {
   rws_measured coded_values[2]; /* see rws_keep_blocks() */
   rws_measured_parts parts;
   rws_diagnostics* stats;
-  uint8_t* buffer;
+  uint8_t* buffer RWS_OWNED;
   size_t size;
   size_t capacity;
 
   FILE* file;       /* NULL when writing to memory */
-  char* requested_path; /* original name for diagnostics */
-  char* path;
-  char* temp_path;
+  char* requested_path RWS_OWNED; /* original name for diagnostics */
+  char* path RWS_OWNED;
+  char* temp_path RWS_OWNED;
 #ifndef _WIN32
   int directory;    /* parent of both paths, AT_FDCWD until resolved */
 #endif
 
   /* What 'file' gathers its writes in, or NULL if it writes each as it
      comes; see rws_writer_open_file(). */
-  char* file_buffer;
+  char* file_buffer RWS_OWNED;
 
   /* What has gone to 'file' after the header; see RWS_DIGEST_SIZE. */
   rws_hash* hash;
@@ -1374,34 +1374,34 @@ typedef struct rws_writer {
   rws_histories aside; /* 'histories', while a trial has others there: see size_after() */
   rws_prediction prediction;
   size_t small_payloads;
-  struct rws_records* records;
+  struct rws_records* records RWS_OWNED;
   size_t payload_bytes; /* atomic vector data in the current block */
   size_t payload_size;  /* what the last vector that rws_compress_payload() wrote took */
   uint64_t cuts;        /* how often the buffer went out before it was full */
-  struct rws_repeats* repeats; /* see find_repeated(), or NULL before the first */
+  struct rws_repeats* repeats RWS_OWNED; /* see find_repeated(), or NULL before the first */
   bool table_column; /* the next item is a column of a data frame; see write_held() */
   bool loose_vector; /* or an element of another list, or a variable */
   rws_text_history text;
-  uint8_t* output;  /* the blocks written so far, when writing to memory */
+  uint8_t* output RWS_OWNED; /* the blocks written so far, when writing to memory */
   size_t output_size; /* bytes emitted, excluding spans still borrowed */
   size_t output_capacity;
 
   /* When writing to memory: the payloads that were left where they are, or
      with blocks those of their blocks that are written as they are, in the
      order they were written in. See rws_put_payload(). */
-  rws_borrowed* borrowed;
+  rws_borrowed* borrowed RWS_OWNED;
   size_t n_borrowed;
   size_t borrowed_capacity;
   uint64_t borrowed_size; /* of them all */
 
   /* Working space for the trial of a layout; see rws_writer_scratch(). */
-  void* scratch;
+  void* scratch RWS_OWNED;
   size_t scratch_capacity;
-  void* scratch_aside; /* see rws_writer_swap_scratch() */
+  void* scratch_aside RWS_OWNED; /* see rws_writer_swap_scratch() */
   size_t scratch_aside_capacity;
 
   /* What a trial keeps for its write; see rws_writer_plan(). */
-  void* plan;
+  void* plan RWS_OWNED;
   size_t plan_capacity;
   /* for tests: the bytes that rws_writer_trim_work() freed of the working
      space, of the one put aside and of the plan */
@@ -1424,7 +1424,7 @@ typedef struct rws_writer {
   const struct rws_pending* pending; /* wrappers and classed objects waiting for a postorder id */
   rws_filling* filling;              /* lists whose elements are being written */
   rws_fit* fit;                      /* the innermost of them that holds a fit to replay */
-  double* fit_scalars;               /* what rws_plan_fit() left of every fit in 'fit', outermost first */
+  double* fit_scalars RWS_OWNED; /* what rws_plan_fit() left of every fit in 'fit', outermost first */
   size_t n_fit_scalars;
   size_t fit_scalars_capacity;
   uint64_t callbacks;                /* how often rws_writer_before_callback() has run */
@@ -1441,7 +1441,7 @@ typedef struct rws_writer {
      'fit_sources', and the XXH64 of what it went out with for the first
      'fit_hashed' of them: see note_fit_source(). */
   rws_table fit_sources;
-  rws_fit_source* fit_kept;
+  rws_fit_source* fit_kept RWS_OWNED;
   size_t fit_kept_capacity;
   size_t fit_hashed;
   /* Copies of the named coefficients of fits, made before the first of
@@ -1452,7 +1452,7 @@ typedef struct rws_writer {
   SEXP glm_eta_name; /* and of "linear.predictors" */
   rws_glm* glm;                      /* the innermost of them that holds a glm() fit */
   rws_model* model;                  /* and that holds a QR matrix after its model frame */
-  uint8_t* model_codes;              /* those of every fit in 'model', outermost first */
+  uint8_t* model_codes RWS_OWNED; /* those of every fit in 'model', outermost first */
   size_t n_model_codes;
   size_t model_codes_capacity;
   rws_kept_qr kept_qr;               /* what a reader has kept at this point of the stream */
@@ -1541,7 +1541,7 @@ static inline bool rws_writer_borrows(const rws_writer* w, size_t n)
 
 /* Block encoders hand bytes and stable spans back to the transport. */
 void rws_writer_write(rws_writer* w, const void* data, size_t n);
-void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
+RWS_LENDS_TO(w) void rws_writer_borrow(rws_writer* w, const void* data, size_t n);
 void rws_note_record(rws_writer* w, size_t n, unsigned kind);
 void rws_compress_buffer(rws_writer* w, unsigned width);
 void rws_measure_literal(rws_writer* w, const void* data, size_t n);
@@ -1567,7 +1567,7 @@ void rws_writer_start_blocks(rws_writer* w);
 
 /* Send the buffer as bytes (width 1) or as dictionary indices (width 4). */
 void rws_writer_flush(rws_writer* w, unsigned width);
-void rws_writer_before_callback(rws_writer* w);
+RWS_SETTLES(w) void rws_writer_before_callback(rws_writer* w);
 
 /* Whether a reader takes a vector of 'bytes' however little it is written
    in: it refuses one of more bytes than its input expands to, and what has
@@ -1623,7 +1623,7 @@ void* rws_writer_scratch(rws_writer* w, size_t n);
 
 /* Put the working space aside for another one, and with a second call
    back, so that a plan in it outlasts the trials in between. */
-void rws_writer_swap_scratch(rws_writer* w);
+RWS_SWAPS(w->scratch, w->scratch_aside) void rws_writer_swap_scratch(rws_writer* w);
 
 /*
  * 'n' bytes that a trial fills and the write of the same vector reads,
@@ -1656,7 +1656,7 @@ static inline void rws_writer_trim_work(rws_writer* w)
 
 void rws_writer_commit_file(rws_writer* w, int* committed);
 SEXP rws_writer_commit_memory(rws_writer* w);
-void rws_writer_close(rws_writer* w);
+RWS_SETTLES(w) void rws_writer_close(rws_writer* w);
 
 /*
  * Keep 'x' alive until the writer closes. A writer goes by where an object
@@ -1677,7 +1677,7 @@ static inline void rws_pins_add(rws_pins* pins, SEXP key)
 
 /* Note a new string, once the writer's table has its id. */
 void rws_string_pins_grow(rws_writer* w);
-static inline void rws_writer_track_string(rws_writer* w, SEXP string)
+RWS_LENDS_TO(w) static inline void rws_writer_track_string(rws_writer* w, SEXP string)
 {
   rws_pins* pins = &w->pinned_strings.pins;
   if (RWS_UNLIKELY(pins->n_added == pins->capacity))
@@ -1695,7 +1695,7 @@ static inline void rws_writer_track_string(rws_writer* w, SEXP string)
  * goes in 'pinned_strings' instead: nothing goes by the reference count of
  * a string, so the writer need not lower it again.
  */
-static inline void rws_writer_track(rws_writer* w, SEXP key)
+RWS_LENDS_TO(w) static inline void rws_writer_track(rws_writer* w, SEXP key)
 {
   rws_pins_add(&w->pinned_objects, key);
 }
@@ -2222,18 +2222,18 @@ typedef struct rws_reach_frame {
 
 /* What objects reach other than through a reference object, by id. */
 typedef struct rws_reach {
-  R_xlen_t* pending;     /* for the objects being read, innermost last */
+  R_xlen_t* pending RWS_OWNED; /* for the objects being read, innermost last */
   size_t n_pending;
   size_t pending_capacity;
-  R_xlen_t* entries;     /* for completed objects */
+  R_xlen_t* entries RWS_OWNED; /* for completed objects */
   size_t n_entries;
   size_t entries_capacity;
-  rws_reach_node* nodes; /* in the order the objects were completed in */
+  rws_reach_node* nodes RWS_OWNED; /* in the order the objects were completed in */
   size_t n_nodes;
   size_t node_capacity;
-  size_t* places;        /* by id, where its node is; set only if it has one */
+  size_t* places RWS_OWNED; /* by id, where its node is; set only if it has one */
   size_t places_capacity;
-  rws_reach_frame* stack; /* for update_reach() */
+  rws_reach_frame* stack RWS_OWNED; /* for update_reach() */
   size_t stack_capacity;
 } rws_reach;
 
@@ -2248,11 +2248,11 @@ typedef struct rws_unrestored {
 } rws_unrestored;
 
 typedef struct rws_reader {
-  const uint8_t* cur;
-  const uint8_t* end;
+  const uint8_t* cur RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded);
+  const uint8_t* end RWS_POINTS_INTO(buffer) RWS_POINTS_INTO(decoded);
 
   FILE* file;       /* NULL when reading from memory */
-  uint8_t* buffer;  /* input read from the file */
+  uint8_t* buffer RWS_OWNED; /* input read from the file */
 
   /* Reading a file: the bytes before its digest, how many of them have been
      read, and the header up to the end of its bitmap, which is hashed after
@@ -2266,13 +2266,13 @@ typedef struct rws_reader {
   /* For rws_reader_check_ahead(): what it reads the rest of the file
      into, the hash of the whole file, and whether it has compared that
      with the digest. */
-  uint8_t* rest;
+  uint8_t* rest RWS_OWNED;
   rws_hash* rest_hash;
   bool checked_ahead;
 
   /* Reading memory: where it starts. */
   const uint8_t* data;
-  uint8_t* scratch; /* for spans too large for the buffer */
+  uint8_t* scratch RWS_OWNED; /* for spans too large for the buffer */
   size_t scratch_capacity;
 
   /* Bytes decoded from blocks since the last look for an interrupt. */
@@ -2301,29 +2301,29 @@ typedef struct rws_reader {
   bool custom;       /* RWS_CUSTOM is allowed */
   bool no_unwrap;    /* keep the saved values without looking up methods */
   SEXP wrapper_failures; /* see rws_note_failure(), or NULL to signal errors */
-  rws_unrestored* unrestored;
+  rws_unrestored* unrestored RWS_OWNED;
   size_t n_unrestored;
   size_t unrestored_capacity;
   R_xlen_t item_id;  /* of the last RWS_REF or RWS_CUSTOM, or a pairlist's tail (-1 if neither) */
-  const uint8_t* raw_cur;
-  const uint8_t* raw_end;
-  uint8_t* decoded;
-  uint8_t* records;
-  uint8_t* work;    /* a decompressed block with its filter still to undo */
+  const uint8_t* raw_cur RWS_POINTS_INTO(buffer);
+  const uint8_t* raw_end RWS_POINTS_INTO(buffer);
+  uint8_t* decoded RWS_OWNED;
+  uint8_t* records RWS_OWNED;
+  uint8_t* work RWS_OWNED; /* a decompressed block with its filter still to undo */
   rws_prefix prefix;
   rws_zstd_decoder* decoder;
-  uint32_t* codes;  /* for rws_unpack() */
+  uint32_t* codes RWS_OWNED; /* for rws_unpack() */
 
   SEXP tables;      /* protected list of RWS_READER_TABLES: the two tables, the roots,
                        target_names and histories.lenders */
   rws_id_table objects;
   rws_id_table strings;
   const SEXP* first_strings; /* STRING_PTR_RO() of the first page */
-  const SEXP** string_pages; /* cached pointers for all pages once there are several */
-  uint8_t* object_bits;  /* two per object id: unfinished, and has a node; see open_object() */
+  const SEXP** string_pages RWS_OWNED; /* cached pointers for all pages once there are several */
+  uint8_t* object_bits RWS_OWNED; /* two per object id: unfinished, and has a node; see open_object() */
   size_t object_bits_size; /* in bytes */
-  R_xlen_t* open_ids;    /* the ids set there, in the order they were opened */
-  size_t* open_reach;    /* reach.n_pending when each was opened */
+  R_xlen_t* open_ids RWS_OWNED; /* the ids set there, in the order they were opened */
+  size_t* open_reach RWS_OWNED; /* reach.n_pending when each was opened */
   size_t n_open;
   size_t open_capacity;
   R_xlen_t open_from;    /* older ids are reachable through a reference object */
@@ -2357,7 +2357,7 @@ typedef struct rws_reader {
   void* to_native; /* iconv descriptors: NULL until needed, -1 if there is none */
   void* to_utf8;
   bool warned_untranslatable;
-  char* translated;
+  char* translated RWS_OWNED;
   size_t translated_capacity;
 } rws_reader;
 
@@ -2378,7 +2378,7 @@ rws_features rws_known_features(void);
 rws_features rws_scan_header(rws_reader* r, uint8_t* content, unsigned* beyond);
 rws_header rws_decode_header(rws_reader* r);
 
-bool rws_raw_fill(rws_reader* r, size_t n);
+RWS_MOVES(r->buffer) bool rws_raw_fill(rws_reader* r, size_t n);
 void rws_raw_read(rws_reader* r, uint8_t* data, size_t n);
 uint8_t rws_raw_u8(rws_reader* r);
 unsigned rws_filter_width(unsigned filter);
@@ -2444,11 +2444,11 @@ RWS_NORETURN void rws_inexact(const rws_reader* r);
 RWS_NORETURN void rws_not_restored(rws_reader* r, const char* what);
 
 /* Make at least 'n' bytes available at 'cur'; 'n' is at most the buffer capacity. */
-void rws_reader_fill(rws_reader* r, size_t n);
+RWS_MOVES(r->buffer) void rws_reader_fill(rws_reader* r, size_t n);
 void rws_get_bytes(rws_reader* r, void* data, size_t n);
 
 /* A pointer to the next 'n' bytes, valid until the next read. */
-const void* rws_get_span(rws_reader* r, size_t n);
+RWS_MOVES(r->scratch) const void* rws_get_span(rws_reader* r, size_t n);
 
 static inline uint8_t rws_peek_u8(rws_reader* r)
 {

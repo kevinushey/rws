@@ -290,7 +290,7 @@ void rws_remember_indices(
     free(key->values);
     key->values = NULL;
     key->shared = rws_hold_copy(copy);
-    key->source = copy;
+    key->source = key->shared;
     key->width = sizeof(uint32_t);
   } else if (start == 0) {
     reserve_keys(histories, key);
