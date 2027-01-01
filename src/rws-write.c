@@ -251,6 +251,7 @@ static void write_attributes(rws_writer* w, SEXP x)
 /* Sample nine words from the first through the last, even for a raw
    vector whose length is not a multiple of eight. A match only tells
    us which vector to compare in full. */
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8)
 static uint64_t payload_sample(const uint8_t* data, size_t size)
 {
   uint64_t hash = 0;
@@ -394,6 +395,7 @@ static size_t payload_width(uint8_t kind)
 /* The data pointer was needed for writing in any case. Never ask R to
    compare objects, force promises, or materialize another vector here. */
 /* The slot of an earlier payload with the same bytes, or -1. */
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8)
 static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, uint64_t* hash)
 {
   bool sample = cache->sampled;
@@ -416,6 +418,7 @@ static int find_payload(const rws_payloads* cache, uint8_t kind, const uint8_t* 
   return -1;
 }
 
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8)
 static bool payload_reference(
   rws_writer* w,
   uint8_t kind,
@@ -507,6 +510,7 @@ static bool replay_spares(rws_writer* w, const double* qr, size_t rows, size_t b
  * space, and the search takes another.
  */
 RWS_TAKES(data, 8 * n) RWS_REQUIRES(rows > 0 && rows <= R_XLEN_T_MAX)
+RWS_TAKES(tried, 1) RWS_TAKES(dictionary, 1)
 static size_t plan_replay(
   rws_writer* w,
   const void* data,
@@ -814,7 +818,7 @@ static bool can_repeat(const rws_writer* w, const atomic_vector* v, bool column)
 /* The vector with the same bytes, or a new one, which none was seen of. As in
    a sampled search of the payloads, one candidate at most is compared in
    full. */
-RWS_TAKES(data, size) RWS_REQUIRES(size <= RWS_PAYLOAD_MIN)
+RWS_TAKES(data, size) RWS_REQUIRES(size >= 8 && size <= RWS_PAYLOAD_MIN)
 RWS_LENDS_TO(w) static repeated_vector* find_repeated(rws_writer* w, const void* data, size_t size)
 {
   if (w->repeats == NULL) {
@@ -985,7 +989,7 @@ RWS_LENDS_TO(w) static void note_fit_source(rws_writer* w, SEXP x, const void* d
  */
 /* Whether the data went out as a literal, whose storage later blocks can
    borrow, and not as a reference to an earlier payload. */
-RWS_REQUIRES(width <= element_size)
+RWS_REQUIRES(width <= element_size) RWS_REQUIRES(element_size <= 16)
 static RWS_NOINLINE bool write_atomic(
   rws_writer* w,
   SEXP x,
@@ -1005,6 +1009,10 @@ static RWS_NOINLINE bool write_atomic(
   R_xlen_t n = XLENGTH(elements);
   size_t size = (size_t) n * element_size;
   const void* data = DATAPTR_RO(elements);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(data) >= size,
+    "R gives a vector its XLENGTH() elements, of the size that each caller names for its type"
+  );
   uint8_t kind = tag & RWS_KIND_MASK;
   /* The matrix layouts and float32 strides share one lookup of the
      dimensions. 'dim' stays NULL while the layouts are off, as it also
@@ -1692,7 +1700,7 @@ static inline uint64_t hash_pair(uint32_t first, uint32_t second)
  * that repeats the other. Which ones do goes by the ids of the strings, as
  * their addresses would make the bytes depend on the session.
  */
-RWS_TAKES(strings, n) RWS_TAKES(before, RWS_CHUNK_ROWS)
+RWS_TAKES(strings, n) RWS_TAKES(before, RWS_CHUNK_ROWS) RWS_REQUIRES(n >= 1)
 static bool repeats_rows(rws_writer* w, const SEXP* before, const SEXP* strings, size_t n)
 {
   enum { SLOT_BITS = 16 };
@@ -1998,7 +2006,7 @@ static size_t chunks_cost(
  * beyond them. '*chunks_save' gets whether chunks won, so that
  * write_chunks() need not try that region again. See tools/contexts.md.
  */
-RWS_TAKES(strings, n) RWS_TAKES(labels, count)
+RWS_TAKES(strings, n) RWS_TAKES(labels, count) RWS_TAKES(chunks_save, 1)
 static bool coded_labels(
   rws_writer* w,
   const SEXP* strings,
@@ -2033,7 +2041,7 @@ static bool coded_labels(
  * '*chunks_save' is for write_chunks(), which comes next: see
  * coded_labels().
  */
-RWS_TAKES(strings, n)
+RWS_TAKES(strings, n) RWS_TAKES(chunks_save, 1)
 static bool write_dictionary(
   rws_writer* w,
   const SEXP* strings,
@@ -2779,7 +2787,7 @@ static uint32_t trial_reference(const text_trial* trial, SEXP string)
 /* About what 'n' strings take written out, from four blocks of them spread
    evenly, or from all of them if they fill no more: '*exact'. They are
    the column's, or those that 'rows' has if it is not NULL. */
-RWS_TAKES(rows, n) RWS_REQUIRES(n <= c->n)
+RWS_TAKES(rows, n) RWS_REQUIRES(n <= c->n) RWS_TAKES(exact, 1)
 static size_t text_cost(rws_writer* w, const digits_column* c, const uint32_t* rows, size_t n, bool* exact)
 {
   text_trial trial = { w, w->workspace.work, 0, w->n_strings, NULL, false };
@@ -3283,6 +3291,7 @@ static SEXP complex_attribute(SEXP name, SEXP value, void* data)
   return TYPEOF(value) == STRSXP && !ALTREP(value) && !rws_has_attributes(value) ? NULL : value;
 }
 
+RWS_TAKES(items, n) RWS_ENSURES_IF_TRUE(n <= RWS_ORDER_MAX_COLUMNS)
 static bool orderable(rws_writer* w, const SEXP* items, R_xlen_t n)
 {
   /* A row map can pin sources until their columns have been written.
@@ -4318,6 +4327,7 @@ static bool strings_stay_apart(SEXP x, const uint8_t* codes)
 /* Whether the 'levels' different values of a factor, whose codes are
    'codes', are the integers from 1 on, as they are in a model frame, which
    has no unused levels. Then 'integers' has the one of each code. */
+RWS_TAKES(integers, RWS_POLY_LEVELS)
 static bool all_levels(SEXP x, const uint8_t* codes, size_t levels, uint8_t* integers)
 {
   if (TYPEOF(x) != INTSXP || levels < 2 || levels > RWS_POLY_LEVELS)
@@ -4962,6 +4972,10 @@ static bool write_partition(rws_writer* w, SEXP x, SEXP elements)
     return false;
 
   const SEXP* items = DATAPTR_RO(elements);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(items) >= (size_t) n * sizeof(SEXP),
+    "R gives a list a pointer for each of its XLENGTH() elements"
+  );
   partition shape;
   bool ids = elements != x && elements_repeated(w, elements);
   if (!partition_shape(w, items, n, ids, allowance, &shape))
@@ -5034,6 +5048,10 @@ static RWS_NOINLINE void write_list(rws_writer* w, SEXP x, SEXP elements, uint8_
   /* through a pointer, so that looking ahead is not a second call into R
      for each element */
   const SEXP* items = DATAPTR_RO(elements);
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(items) >= (size_t) n * sizeof(SEXP),
+    "R gives a list a pointer for each of its XLENGTH() elements"
+  );
   /* A leading list column can contain another data frame. Give the
      single map to the enclosing selection until its last column, so a
      nested plan cannot replace either its pending or emitted index. */
@@ -6321,6 +6339,7 @@ typedef struct native_output {
   SEXP handle;
 } native_output;
 
+RWS_TAKES(data, n)
 static void native_append(native_output* out, const void* data, size_t n)
 {
   size_t capacity = (size_t) XLENGTH(out->bytes);
@@ -6347,6 +6366,7 @@ static void native_put_char(R_outpstream_t stream, int c)
 static bool begins_vector(const native_output* out);
 static int hide_attributes(native_output* out, int flags);
 
+RWS_TAKES(data, n)
 static void native_put_bytes(R_outpstream_t stream, void* data, int n)
 {
   native_output* out = stream->data;
@@ -7131,6 +7151,7 @@ typedef struct header_capture {
   size_t size RWS_AT_MOST(18 + RWS_ENCODING_MAX);
 } header_capture;
 
+RWS_TAKES(data, n)
 static void capture_bytes(R_outpstream_t stream, void* data, int n)
 {
   header_capture* capture = stream->data;
@@ -7932,6 +7953,7 @@ void rws_write_header(rws_writer* w, uint8_t content)
   char encoding[RWS_ENCODING_MAX + 1];
   rws_native_encoding(encoding, sizeof(encoding));
   size_t encoding_size = strlen(encoding);
+  RWS_TRUSTED_BOUND(encoding_size <= RWS_ENCODING_MAX, "rws_native_encoding() ends the name within the buffer");
 
   w->content = content;
   if (compress)

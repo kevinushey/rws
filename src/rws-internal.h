@@ -1214,7 +1214,7 @@ enum {
 /* Where an element is from a list: 'depth' positions, the first in that
    list and each later one in the list that the one before it led to. */
 typedef struct rws_fit_place {
-  uint8_t depth;
+  uint8_t depth RWS_AT_MOST(RWS_FIT_DEPTH);
   uint32_t at[RWS_FIT_DEPTH];
 } rws_fit_place;
 
@@ -1489,7 +1489,7 @@ typedef struct rws_writer {
   rws_table fit_sources;
   rws_fit_source* fit_kept RWS_OWNED RWS_HAS(fit_kept_capacity);
   size_t fit_kept_capacity;
-  size_t fit_hashed;
+  size_t fit_hashed RWS_AT_MOST(fit_kept_capacity);
   /* Copies of the named coefficients of fits, made before the first of
      the objects is written: see rws_note_coefficients(). */
   SEXP coefficients[RWS_PREDICTION_FITS] RWS_PLAIN;
@@ -1810,6 +1810,7 @@ double rws_digits_steps(const uint8_t* data, size_t n, bool real);
 
 SEXP rws_plain_elements(rws_writer* w, SEXP x);
 SEXP rws_row_column(rws_writer* w, SEXP x);
+RWS_TAKES(items, i + 1)
 bool rws_written_before(rws_writer* w, const SEXP* items, size_t i, const void* literal, size_t n, unsigned width);
 RWS_TAKES(items, n)
 void rws_plan_rows(rws_writer* w, SEXP names, const SEXP* items, size_t n);
@@ -1875,6 +1876,7 @@ static inline R_xlen_t rws_column_at(rws_column_order order, R_xlen_t i)
   return i < order.first + right ? i + left : i - right;
 }
 
+RWS_TAKES(items, prefix)
 bool rws_column_is_reference(rws_writer* w, const SEXP* items, unsigned prefix, SEXP x);
 RWS_TAKES(items, columns) RWS_REQUIRES(columns <= RWS_ORDER_MAX_COLUMNS)
 RWS_REQUIRES(rows >= RWS_CONTEXT_SAMPLE_ROWS && rows <= RWS_ORDER_MAX_ROWS)
@@ -2122,6 +2124,7 @@ bool rws_glm_has_link(const rws_glm* fit, bool residuals, const double* data);
 /* The multipliers of the columns of the QR matrix 'qr' if it is the one
    of the fit being written and its linear predictors may be their
    product: 'out' has room for one a column. */
+RWS_TAKES(out, columns)
 bool rws_glm_multipliers(rws_writer* w, const double* qr, size_t rows, size_t columns, double* out);
 /* The weights of the fit being written if 'qr' is its matrix, or NULL:
    they may be the squares of its scales. */
