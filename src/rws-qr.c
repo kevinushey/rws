@@ -3181,6 +3181,7 @@ static bool scaled_fit(qr_work* work, qr_plan* plan)
 
   memcpy(plan->scale, work->product, work->columns * sizeof(double));
   double* low = plan->scale + work->columns;
+  RWS_BOUND(RWS_ROOM(work->qr) >= work->rows * 8);
   if (!row_scales(work->lower, work->below, plan->reciprocal[0], low, work->high))
     return false;
 
