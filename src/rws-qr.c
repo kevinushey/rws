@@ -151,11 +151,21 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
 }
 
 /* The column that has the value in 'table' of each element's code. */
-RWS_TAKES(x, n) RWS_TAKES(codes, n)
-static void look_up(double* restrict x, const uint8_t* restrict codes, size_t n, const double* restrict table)
-{
-  for (size_t i = 0; i < n; i++)
+RWS_TAKES(x, n) RWS_TAKES(codes, n) RWS_TAKES(table, levels)
+static void look_up(
+  double* restrict x,
+  const uint8_t* restrict codes,
+  size_t n,
+  const double* restrict table
+  RWS_GHOST(, size_t levels)
+) {
+  for (size_t i = 0; i < n; i++) {
+    RWS_TRUSTED_BOUND(
+      levels >= RWS_QR_LEVELS || codes[i] < levels,
+      "a reader's codes are those that rws_code_vector() numbered from 0, and it compared their count with this"
+    );
     x[i] = table[codes[i]];
+  }
 }
 
 /* ---- the steps, as both sides run them ---- */
@@ -298,6 +308,7 @@ static bool has_fma(void)
   return has_avx() && (cpu_features() & (1u << 12)) != 0;
 }
 #else
+RWS_TAKES(y, n) RWS_TAKES(x, n)
 static void axpy_fused(double* restrict y, const double* restrict x, double t, size_t n)
 {
   size_t i = 0;
@@ -309,6 +320,7 @@ static void axpy_fused(double* restrict y, const double* restrict x, double t, s
     y[i] = fma(t, x[i], y[i]);
 }
 
+RWS_TAKES(y, n) RWS_TAKES(x, 3 * stride + n) RWS_TAKES(t, 4)
 static void axpy4_fused(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
 {
   const double* x0 = x;
@@ -585,6 +597,7 @@ static double soft_fma(double x, double y, double z)
 }
 
 SOFT_APART
+RWS_TAKES(y, n) RWS_TAKES(x, n)
 static void axpy_fused_soft(double* restrict y, const double* restrict x, double t, size_t n)
 {
   for (size_t i = 0; i < n; i++)
@@ -592,6 +605,7 @@ static void axpy_fused_soft(double* restrict y, const double* restrict x, double
 }
 
 SOFT_APART
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 static double dot_fused_soft(const double* x, const double* y, size_t n, double sum)
 {
   for (size_t i = 0; i < n; i++)
@@ -610,6 +624,7 @@ static double dot_fused_soft(const double* x, const double* y, size_t n, double 
 #elif defined(__GNUC__)
 __attribute__((optimize("fp-contract=off")))
 #endif
+RWS_TAKES(y, n) RWS_TAKES(x, n)
 static void axpy_separate(double* restrict y, const double* restrict x, double t, size_t n)
 {
   double product[256];
@@ -642,6 +657,7 @@ static void axpy_separate(double* restrict y, const double* restrict x, double t
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
 #endif
+RWS_TAKES(y, n) RWS_TAKES(x, 3 * stride + n) RWS_TAKES(t, 4)
 static void axpy4_separate(double* restrict y, const double* x, size_t stride, const double* t, size_t n)
 {
   const double* x0 = x;
@@ -717,6 +733,7 @@ typedef double (*dot_fn)(const double* x, const double* y, size_t n, double sum)
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
 #endif
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 static double dot_separate(const double* x, const double* y, size_t n, double sum)
 {
   double product[256];
@@ -754,6 +771,7 @@ static double dot_fused_target(const double* x, const double* y, size_t n, doubl
   return sum;
 }
 #else
+RWS_TAKES(x, n) RWS_TAKES(y, n)
 static double dot_fused(const double* x, const double* y, size_t n, double sum)
 {
   for (size_t i = 0; i < n; i++)
@@ -1175,7 +1193,7 @@ size_t rws_qr_shape(rws_reader* r, size_t* rows)
 
 /* 'n' doubles written as a vector's are: after their count, or as a row
    dictionary of one column. */
-RWS_TAKES(out, n)
+RWS_TAKES(out, n) RWS_REQUIRES(n > 0)
 static void read_doubles(rws_reader* r, double* out, size_t n)
 {
   uint64_t length = rws_get_varint(r);
@@ -1303,6 +1321,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
     }
 
     if (kinds[k] == RWS_QR_LOOKED_UP) {
+      RWS_TRUSTED_BOUND(n_lookups > 0, "the loop over 'kinds' counted this column");
       if (coded != sources[k]) {
         distinct = read_codes(frame, sources[k], rows, RAW(codes_));
         coded = sources[k];
@@ -1310,7 +1329,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows)
       }
       if (distinct != levels[k])
         rws_corrupt("invalid QR matrix lookup");
-      look_up(column, RAW(codes_), rows, values);
+      look_up(column, RAW(codes_), rows, values RWS_GHOST(, levels[k]));
       values += levels[k];
     } else {
       rws_get_bytes(r, column, rows * 8);
@@ -1445,7 +1464,7 @@ static bool decisive(size_t fewer, size_t more, size_t n)
    between, in the writer's scratch space. */
 typedef struct qr_plan {
   size_t rows;
-  size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows);
+  size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows) RWS_WHERE(columns < rows);
   bool fused, scaled;
   uint8_t* kinds RWS_POINTS_INSIDE RWS_HAS(columns); /* per column */
   uint8_t* matched RWS_POINTS_INSIDE RWS_HAS(columns); /* per column: whether its replay got every row right */
@@ -1799,6 +1818,7 @@ static void solve(const least_squares* s, size_t k, double* b, double* t)
 
     const double* v = s->f + j * rows;
     size_t at = s->at[j];
+    RWS_TRUSTED_BOUND(at < rows, "factor() left the tau at 0 of a column that has no row to start at");
     double dot = b[at];
     for (size_t i = at + 1; i < rows; i++)
       dot += v[i] * b[i];
@@ -1814,6 +1834,7 @@ static void solve(const least_squares* s, size_t k, double* b, double* t)
       continue;
 
     size_t at = s->at[j];
+    RWS_TRUSTED_BOUND(at < rows, "factor() left the tau at 0 of a column that has no row to start at");
     double value = b[at];
     for (size_t c = j + 1; c < k; c++)
       value -= s->f[c * rows + at] * t[c];
@@ -1841,7 +1862,7 @@ typedef struct qr_diagonals {
    so not held across another trial. */
 typedef struct qr_work {
   size_t rows;
-  size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows);
+  size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows) RWS_WHERE(columns < rows);
   size_t below RWS_WHERE(below == rows - columns);
   const double* qr RWS_HAS(rows * columns);
   const double* lower RWS_HAS(rows * columns - columns);  /* the first row below the first p of column 0 */
@@ -1902,6 +1923,9 @@ typedef struct qr_work {
   double* target RWS_HAS(2 * SETTLE_ROWS);       /* 2 * SETTLE_ROWS */
   double steps_left;    /* of SETTLE_WORK */
 } qr_work;
+
+/* No function that is given the working space changes its shape. */
+#define KEEPS_SHAPE RWS_PRESERVES(work, rows) RWS_PRESERVES(work, columns) RWS_PRESERVES(work, below)
 
 /* each column adds or takes at most one vote of a row */
 typedef char votes_fit[RWS_QR_MAX_COLUMNS <= INT16_MAX ? 1 : -1];
@@ -2097,6 +2121,7 @@ static size_t differing(
  * which keep a move from fixing some rows at the cost of others.
  */
 RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static void settle(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
@@ -2304,6 +2329,7 @@ static bool pin_scalar(
  */
 RWS_TAKES(t, k) RWS_TAKES(first, k) RWS_TAKES(last, k)
 RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* first, double* last,
                       size_t moved, double value)
 {
@@ -2328,6 +2354,7 @@ static bool pin_steps(qr_work* work, size_t k, bool fused, double* t, double* fi
 RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns && k < plan->columns)
 static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, step_loops loops, const double* t)
 {
+  RWS_BOUND(RWS_ROOM(work->qr + k * work->rows) >= work->rows * 8);
   return differing(work->product + work->columns, work->lower + k * work->rows, work->below, work->lower,
                    work->rows, 0, k, t, plan->reciprocal[k], loops, SIZE_MAX);
 }
@@ -2339,6 +2366,7 @@ static size_t replay_misses(const qr_work* work, const qr_plan* plan, size_t k, 
  * than 'wrong' does. Returns how many the scalars that are kept get wrong.
  */
 RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, double* t, size_t wrong)
 {
   size_t n = work->n_sample;
@@ -2423,6 +2451,7 @@ static size_t try_pins(qr_work* work, size_t k, bool fused, double reciprocal, d
  */
 RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns && k < plan->columns)
 RWS_REQUIRES(work->replay_room == work->rows)
+KEEPS_SHAPE
 static size_t pinned_scalars(
   qr_work* work,
   const qr_plan* plan,
@@ -2469,6 +2498,7 @@ static size_t pinned_scalars(
 
   double reciprocal = plan->reciprocal[k];
   double diagonal = a[k];
+  RWS_BOUND(RWS_ROOM(work->qr + k * rows) >= rows * 8);
   const double* stored = work->lower + k * rows;
   size_t missed = 0;
   for (size_t i = 0; i < work->below; i++)
@@ -2520,6 +2550,7 @@ static size_t least_column(rws_writer* w, const double* column, size_t below, si
  * the scalars get wrong.
  */
 RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns)
+KEEPS_SHAPE
 static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loops loops, double* t)
 {
   size_t n = work->n_sample;
@@ -2622,6 +2653,7 @@ static size_t find_scalars(qr_work* work, size_t k, double reciprocal, step_loop
  */
 RWS_TAKES(t, k) RWS_REQUIRES(k < work->columns && k < plan->columns)
 RWS_REQUIRES(work->replay_room == work->rows)
+KEEPS_SHAPE
 static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool fused, double* t, size_t* misses)
 {
   size_t pinned = SIZE_MAX;
@@ -2652,6 +2684,7 @@ static size_t column_scalars(qr_work* work, const qr_plan* plan, size_t k, bool 
 /* Column k of Q R in 'product'. A write has the multiples of each column it
    replays from the trial. */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static void plan_product(qr_work* work, const qr_plan* plan, size_t k)
 {
   if (work->cross != NULL) {
@@ -2676,6 +2709,8 @@ static void plan_product(qr_work* work, const qr_plan* plan, size_t k)
  * enough to a vector that the stream holds, which it is then taken to be.
  */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(scale, work->below)
+KEEPS_SHAPE
 static bool model_column(qr_work* work, const qr_plan* plan, size_t k, const double* scale)
 {
   size_t p = work->columns;
@@ -2705,6 +2740,7 @@ static const uint8_t* factor_codes(const qr_work* work, unsigned j)
  */
 RWS_TAKES(t, k) RWS_REQUIRES(work->replay_room == work->rows)
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
 {
   size_t n = work->n_sample;
@@ -2754,7 +2790,7 @@ static bool try_indicator(qr_work* work, qr_plan* plan, size_t k, double* t)
   double* values = plan->values + k * RWS_QR_LEVELS;
   memset(values, 0, work->model->levels[found] * sizeof(double));
   values[codes[work->columns + work->sample[one]]] = 1;
-  look_up(work->product, codes, work->rows, values);
+  look_up(work->product, codes, work->rows, values RWS_GHOST(, RWS_QR_LEVELS));
   if (pinned_scalars(work, plan, k, plan->fused, t, NULL) != 0)
     return false;
 
@@ -2808,6 +2844,7 @@ static bool is_lookup(const qr_work* work, unsigned j, const double* x, double* 
    snap(). The columns of a factor follow one another, so the last one that
    had a column is tried first. */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
 {
   unsigned count = work->model == NULL ? 0 : work->model->count;
@@ -2817,7 +2854,7 @@ static uint8_t find_lookup(qr_work* work, qr_plan* plan, size_t k)
     if (!is_lookup(work, j, work->product, values))
       continue;
 
-    look_up(work->product, factor_codes(work, j), work->columns, values);
+    look_up(work->product, factor_codes(work, j), work->columns, values RWS_GHOST(, RWS_QR_LEVELS));
     plan->source[k] = (uint8_t) j;
     work->last_factor = j;
     return RWS_QR_LOOKED_UP;
@@ -2898,6 +2935,7 @@ void rws_polynomial_contrasts(size_t n, double* out, double* space)
  * computed elsewhere can differ in its last bits, which the replay shows.
  */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
 {
   unsigned count = work->model == NULL ? 0 : work->model->count;
@@ -2926,7 +2964,7 @@ static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
       if (row < work->rows)
         continue;
 
-      look_up(work->product, codes, work->rows, values);
+      look_up(work->product, codes, work->rows, values RWS_GHOST(, RWS_QR_LEVELS));
       plan->source[k] = (uint8_t) j;
       work->last_factor = j;
       return true;
@@ -2939,6 +2977,8 @@ static bool find_polynomial(qr_work* work, qr_plan* plan, size_t k)
    find_polynomial(), and what that makes the column: RWS_QR_RAW if neither
    knows it. */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(scale, work->below)
+KEEPS_SHAPE
 static uint8_t known_column(qr_work* work, qr_plan* plan, size_t k, const double* scale)
 {
   work->contrast = false;
@@ -2951,10 +2991,12 @@ static uint8_t known_column(qr_work* work, qr_plan* plan, size_t k, const double
 
 /* model_column() of a column that the trial replayed, as it left it. */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
+RWS_TAKES(scale, work->below) RWS_TAKES(values, RWS_QR_LEVELS)
+KEEPS_SHAPE
 static void planned_column(qr_work* work, const qr_plan* plan, size_t k, const double* scale, const double* values)
 {
   if (plan->kinds[k] == RWS_QR_LOOKED_UP)
-    look_up(work->product, factor_codes(work, plan->source[k]), work->rows, values);
+    look_up(work->product, factor_codes(work, plan->source[k]), work->rows, values RWS_GHOST(, RWS_QR_LEVELS));
   /* As the trial found it, from the same bytes and with the same
      arithmetic: no R code runs before the literal ends, which is the
      only thing that could change either. */
@@ -2993,7 +3035,7 @@ static size_t column_cost(qr_work* work, const qr_plan* plan, size_t k, uint8_t 
 /* Replay column k from the column of the model matrix in 'product', into
    'a', and return how many rows differ. */
 RWS_REQUIRES(k < work->columns && work->columns == plan->columns && work->rows == plan->rows)
-RWS_TAKES(a, work->below)
+RWS_TAKES(a, work->below) RWS_TAKES(scale, work->below)
 static size_t replay_plan(const qr_plan* plan, const qr_work* work, size_t k, const double* scale, double* a)
 {
   size_t below = work->below;
@@ -3003,6 +3045,7 @@ static size_t replay_plan(const qr_plan* plan, const qr_work* work, size_t k, co
   replay_column(a, below, work->lower, work->rows, k, plan->scalars + k * plan->columns,
                 plan->reciprocal[k], plan->fused ? work->fused : work->separate);
 
+  RWS_BOUND(RWS_ROOM(work->qr + k * work->rows) >= work->rows * 8);
   const double* stored = work->lower + k * work->rows;
   size_t wrong = 0;
   for (size_t i = 0; i < below; i++)
@@ -3051,6 +3094,7 @@ static void mark_heavy_rows(qr_work* work, const double* low)
   size_t below = work->below;
   memset(work->votes, 0, below * sizeof(int16_t));
   for (size_t l = 0; l < work->columns; l++) {
+    RWS_BOUND(RWS_ROOM(work->qr + l * work->rows) >= work->rows * 8);
     const double* v = work->lower + l * work->rows;
     double most = 0, most_certain = 0;
     size_t heaviest = below, row = below;
@@ -3106,6 +3150,7 @@ static bool take_sample(qr_work* work, const double* low)
   work->steps_left = SETTLE_WORK * (double) work->rows * (double) columns * (double) columns;
 
   for (size_t l = 0; l < columns; l++) {
+    RWS_BOUND(RWS_ROOM(work->qr + l * work->rows) >= work->rows * 8);
     const double* column = work->lower + l * work->rows;
     double* out = work->sampled + l * count;
     for (size_t i = 0; i < count; i++)
@@ -3121,6 +3166,7 @@ static bool take_sample(qr_work* work, const double* low)
  * they are. The first column that is one and not the other says which.
  */
 RWS_REQUIRES(work->columns > 0 && work->columns == plan->columns && work->rows == plan->rows)
+KEEPS_SHAPE
 static bool scaled_fit(qr_work* work, qr_plan* plan)
 {
   if (plan->reciprocal[0] == 0)
