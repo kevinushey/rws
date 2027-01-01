@@ -170,6 +170,13 @@ amount removed by the bits the mask clears. It also bounds unsigned
 saturating addition and subtraction. For example, a capacity less a
 reservation, floored at zero, cannot exceed the capacity.
 
+For a table indexed by the high bits of a hash, `hash >> shift` is
+at most the result of shifting an unsigned word of all ones by the
+same amount. The prover checks that the words have the same width
+and use the same shift value. A left shift by a constant `k` gives
+at most the unsigned index times `2^k`. Bits lost to wraparound can
+only reduce the result.
+
 A function such as `hex_key()` can return zero in many places. When
 clang combines these returns, the prover considers up to twelve paths
 into the same block. At a call, only a `range` attribute on the return
@@ -222,8 +229,11 @@ a shorter block.
 A field carrying `RWS_WHERE()` is set after the fields it depends on.
 In a struct initializer, several tags can follow the same length. The
 checker defers the length check until each tag is set, provided no call
-or read of a member intervenes. A subsequent change to the length must
-also satisfy the notes on those tags.
+or read of a member intervenes. Adjacent assignments may reload the
+same struct pointer from a local that is set once and whose address
+does not escape. An assignment on a different struct cannot complete
+the pair. A subsequent change to the length must also satisfy the
+notes on those tags.
 
 For `RWS_PRESERVES()` the checker first follows the struct pointer in
 the unoptimized IR. It can follow local pointer slots, a pointer in a
@@ -297,26 +307,45 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-15,689 of the library's 17,879 checks. Either integer prover settles
-another 755, leaving 1,435 open. With Homebrew clang 23.1.8 the
-corresponding counts are 15,722, 703 and 1,454. Both leave 175 open
+15,973 of the library's 18,151 checks. Either integer prover settles
+another 833, leaving 1,345 open. With Homebrew clang 23.1.8 the
+corresponding counts are 16,015, 772 and 1,364. Both leave 125 open
 checks on memory of unknown size.
 
-With `--audit` another 609 checks open on Apple clang and 548 on
-Homebrew clang, for totals of 2,044 and 2,002 respectively. The table
-gives ordinary counts. The audit leaves both `rws-io.c` and
-`rws-format.c` fully proved on both compilers.
+With `--audit` another 547 checks open on Apple clang and 509 on
+Homebrew clang, for totals of 1,892 and 1,873 respectively. The table
+gives ordinary counts. The audit leaves no open checks in `rws-io.c`,
+`rws-format.c`, `rws-policy.c` or `rws-table.c` on either compiler.
 
 | Source | Checks | Unproved with Apple clang 21 | Unproved with clang 23.1.8 |
 |---|---:|---:|---:|
 | `rws-io.c` | 973 | 0 | 0 |
 | `rws-format.c` | 302 | 0 | 0 |
+| `rws-policy.c` | 82 | 0 | 0 |
+| `rws-table.c` | 40 | 0 | 0 |
 | `rws-compress.c` | 1,827 | 56 | 55 |
 | `rws-decompress.c` | 418 | 0 | 1 |
+| `rws-contexts.c` | 1,697 | 136 | 138 |
+| `rws-history.c` | 139 | 10 | 10 |
 | `rws-filter.c` | 1,078 | 81 | 92 |
-| `rws-qr.c` | 2,018 | 298 | 301 |
-| `rws-read.c` | 1,527 | 61 | 65 |
-| `rws-write.c` | 3,412 | 206 | 206 |
+| `rws-predictions.c` | 480 | 43 | 43 |
+| `rws-qr.c` | 2,018 | 297 | 298 |
+| `rws-read.c` | 1,529 | 61 | 66 |
+| `rws-write.c` | 3,430 | 209 | 209 |
+
+The pointer and context tables use `rws_slot_capacity()` to derive
+the allocation from the hash shift and check that its byte count
+fits in `size_t`. The context table starts with ten hash bits for
+1,024 slots and takes one more bit on each doubling. The checker
+verifies the initial probe and the wrap to the start of the table.
+Some callers of `probe()` and `rws_table_find()` still have to show
+that the table has slots.
+
+The context model tracks the space for its symbols, entries, trees
+and coded bytes. The column planner also gives the lengths of the
+samples used to score a model. Six open checks in `rws-contexts.c`
+still lack a size. The remaining work includes bounding the indices
+into the per-level arrays in `run_levels()` and `tally_levels()`.
 
 The QR plan and workspace give the size of each slice in rows,
 columns or samples. The layout measures the scratch space first and
