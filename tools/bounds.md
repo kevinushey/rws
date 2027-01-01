@@ -20,8 +20,8 @@ cannot prove by itself. The second adds the proofs of `bounds_proof.py`,
 which take from some seconds to several minutes a file. The third has small
 cases of what is to be reported and of what is not.
 
-It needs nothing but Python and clang. It has only been run with clang 20 on
-Windows, and is not part of CI.
+It needs nothing but Python and clang. Its cases pass with clang 20 on
+Windows, 21 and 23 on macOS and 22 on Linux. It is not part of CI.
 
 ## How it works
 

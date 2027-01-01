@@ -21,6 +21,9 @@ from borrows import closing, extent, split_arguments
 LOCAL = r'%(?:"[^"]*"|[-\w.$]+)'
 LABEL = re.compile(r'^("[^"]*"|[-\w.$]+):')
 
+# What an instruction or a symbol has in the metadata, which is left out.
+ATTACHED = re.compile(r",? ![\w.]+ !\d+")
+
 ELEMENT = re.compile(r"getelementptr ((?:inbounds |nuw |nusw )*)([^,\[{%]+|\[.*?\]+), ptr (\S+), (i\d+) (\S+)$")
 SIZES = {"i8": 1, "i16": 2, "i32": 4, "i64": 8, "double": 8, "ptr": 8, "float": 4}
 
@@ -188,6 +191,7 @@ class Code:
         block, waiting = None, None
         for line in lines[1:]:
             line = line.split(" ; preds")[0].rstrip() if " ; preds" in line else line
+            line = ATTACHED.sub("", line)
             label = LABEL.match(line)
             if label:
                 block = label.group(1)
@@ -229,8 +233,14 @@ class Code:
         self.first = next(iter(self.blocks))
         for name in self.blocks:
             end = self.ends.get(name)
+            last = self.blocks[name][-1][1]
+            if end is None and not re.match(r"(ret|unreachable)\b", last):
+                raise SystemExit(f"cannot read where '{last[:200]}' goes")
             to = [] if end is None else [end[1]] if end[0] == "to" else list(end[2:4]) if end[0] == "if" else [end[2], *(t for _, t in end[3])]
             for other in dict.fromkeys(to):
+                # without it, what it goes to would be taken to be never come to
+                if other not in self.blocks:
+                    raise SystemExit(f"cannot read where '{last[:200]}' goes")
                 self.out[name].append(other)
                 self.into[other].append(name)
         self.order()

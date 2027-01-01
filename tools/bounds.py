@@ -12,6 +12,7 @@ Exits with 1 if that is anything. --only takes a part of a file name.
 
 import argparse
 import ast
+import functools
 import os
 import re
 import subprocess
@@ -22,6 +23,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import bounds_proof
+from bounds_proof import ATTACHED
 from borrows import LOCAL, SYMBOL, DebugInfo, bare, closing, library_sources, split_arguments
 
 NOTE = "rws-bounds:"
@@ -37,9 +39,6 @@ PLAIN = [*OPTIMIZE, *(o for name in (
 ) for o in ("-mllvm", "-" + name))]
 
 ADDRESS = re.compile(r"getelementptr (?:inbounds |nuw |nusw |inrange\([^)]*\) )*\(?([\[{<].*?[\]}>](?=, ptr)|[^,]+), ptr (" + LOCAL + "|" + SYMBOL + r"|null|getelementptr .*\))((?:, i\d+ [-%\w.]+)*)\)?$")
-
-# What an instruction or a symbol has in the metadata, which is left out.
-ATTACHED = re.compile(r",? ![\w.]+ !\d+")
 
 # What R's entry points give a pointer to: bytes of each element of the vector.
 ELEMENTS = {
@@ -463,7 +462,9 @@ class Body:
 
     def write(self):
         head = ATTACHED.sub("", self.head)
-        if self.name not in self.s.internal or self.s.notes["function"].get(self.name):
+        groups = re.findall(r" #(\d+)", head)
+        always = any(line.startswith(f"attributes #{g} = ") and "alwaysinline" in line for g in groups for line in self.s.lines)
+        if not always and (self.name not in self.s.internal or self.s.notes["function"].get(self.name)):
             # looked at by itself, and not in each place that calls it
             at = closing(head, re.search("(" + SYMBOL + r")\(", head).end() - 1) + 1
             head = head[:at] + re.sub(r"^((?: (?:local_)?unnamed_addr)?)", r"\1 noinline", head[at:])
@@ -492,7 +493,8 @@ class Body:
         for block, end in self.ends.items():
             # a way out of a block that was cut is from its last part
             old = f"%{block}" if block else f"%{len(self.params) if self.numbered() else ''}"
-            text = re.sub(r"(\[ [^\[\]]+, )" + re.escape(old) + r" \]", lambda m: f"{m.group(1)}%{end} ]", text)
+            # what comes in can be the size of an array, which has brackets too
+            text = re.sub(r"(\[ (?:[^\[\]]|\[[^\[\]]*\])+, )" + re.escape(old) + r" \]", lambda m: f"{m.group(1)}%{end} ]", text)
         self.s.out.append(text)
 
     def numbered(self):
@@ -979,15 +981,24 @@ def describe(source, number):
 
 def compile_source(job):
     clang, source, flags, output = job
+    # without the checks of the C library, which hide memcpy() and memset() behind names of their own
     command = [clang, "-S", "-emit-llvm", "-O1", "-Xclang", "-disable-llvm-passes", "-g", "-fwrapv", "-fno-strict-aliasing",
-               "-fno-eliminate-unused-debug-types", "-w", "-DRWS_CHECK_BOUNDS", *flags, str(source), "-o", output]
+               "-fno-eliminate-unused-debug-types", "-w", "-DRWS_CHECK_BOUNDS", "-D_FORTIFY_SOURCE=0", *flags, str(source), "-o", output]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode:
         raise SystemExit(f"{' '.join(command)}\n{done.stderr}")
 
 
+@functools.lru_cache
+def keeping(clang):
+    """The options that have clang keep each assumption. Version 22 and later drop some without them, and earlier ones do not know them."""
+    options = ["-mllvm", "-opt-disable=drop-unnecessary-assumes", "-mllvm", "-opt-bisect-verbose=0"]
+    known = subprocess.run([clang, "-x", "c", "-fsyntax-only", *options, "-"], input="", capture_output=True, text=True)
+    return [] if known.returncode else options
+
+
 def optimize(clang, path, options, ending):
-    command = [clang, "-x", "ir", "-S", "-emit-llvm", "-w", *options, path, "-o", path + ending]
+    command = [clang, "-x", "ir", "-S", "-emit-llvm", "-w", *options, *keeping(clang), path, "-o", path + ending]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode:
         raise SystemExit(f"{path}: {done.stderr[:1500]}")
