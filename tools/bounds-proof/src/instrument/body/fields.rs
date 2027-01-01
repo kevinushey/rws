@@ -292,6 +292,7 @@ impl Body<'_> {
     fn check_pointer(&mut self, field: &str, ptr: &str, n: String, ty: &Type) -> Result<()> {
         let width = ty.bytes.context("has requires a pointer")?;
         let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+        self.trace_pointer(ptr);
         let at = self.bounds(ptr);
         let need = self.emit(format!("select i1 {null}, i64 0, i64 {n}"));
         self.test_elements(

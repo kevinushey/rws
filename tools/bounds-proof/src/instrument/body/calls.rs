@@ -112,7 +112,8 @@ impl Body<'_> {
             &all,
             "says what may not hold for every table entry, and so reaches",
         );
-        if !self.reach {
+        let n = self.output.checks.len();
+        if !matches!(self.pass, Pass::Reach) && !self.pass.skip(n - 2) && !self.pass.skip(n - 1) {
             let ok = relation(self, ptr)?;
             self.assume(ok);
         }
@@ -170,6 +171,7 @@ impl Body<'_> {
                 let size = last(args[2]);
                 for (i, p) in pointers {
                     if size != "0" && !self.one(p, size) {
+                        self.trace_pointer(p);
                         let at = self.bounds(p);
                         self.test(at, size, if i == 0 { "writes" } else { "reads" }, None);
                     }
@@ -282,6 +284,7 @@ impl Body<'_> {
                     .map_or_else(|| last(args[i]), |at| &args[i][at..]);
                 if n != "0" && ptr != "null" && !(n == "1" && self.one(ptr, &width.to_string())) {
                     let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+                    self.trace_pointer(ptr);
                     let at = self.bounds(ptr);
                     self.test_elements(
                         at,

@@ -287,6 +287,77 @@ impl<'a> Body<'a> {
         range(self.unknown())
     }
 
+    // Classify a subscript by its arithmetic before optimization. For
+    // base + row * stride + column, prefer the product to the final add.
+    fn subscript(&self, r: &str, depth: u8) -> Option<&'static str> {
+        if depth == 0 || !r.starts_with('%') {
+            return None;
+        }
+        let (op, rest) = self.def(r);
+        let children = || {
+            rx!(r"%[-\w.]+")
+                .find_iter(rest)
+                .filter_map(|child| self.subscript(child.as_str(), depth - 1))
+                .next()
+        };
+        match op {
+            "zext" | "sext" | "trunc" => children(),
+            "add" | "sub" => children().or(Some("sum or difference")),
+            "and" | "or" | "shl" | "ashr" | "lshr" => Some("bit mask or shift"),
+            "udiv" | "sdiv" | "urem" | "srem" => Some("quotient or remainder"),
+            "mul" if last(rest).starts_with('%') => Some("variable stride"),
+            "mul" => Some("constant stride"),
+            _ => None,
+        }
+    }
+
+    // For reports only. Stop at ambiguous local flows instead of
+    // attributing an access to a buffer on just one incoming path.
+    pub(super) fn trace_pointer(&mut self, address: &str) {
+        if !self.output.trace {
+            return;
+        }
+        let mut r = self.same(address);
+        for _ in 0..20 {
+            let origin = if let Some(&(name, _)) = self.names.get(r.as_str()) {
+                Origin::Parameter(self.module.key(self.name), name.into())
+            } else {
+                match self.def(&r) {
+                    ("getelementptr", rest) => {
+                        let Some(p) = base(rest) else { return };
+                        r = self.same(p);
+                        if let Some(kind) = self.subscript(last(rest), 5) {
+                            self.output.indices.insert(self.output.checks.len(), kind);
+                        }
+                        continue;
+                    }
+                    ("load", rest) => {
+                        let Some((_, ty, i)) = loaded(rest).and_then(|p| self.field_of(p)) else {
+                            return;
+                        };
+                        let Some((field, _)) = self.module.info.fields(&ty).get(i) else {
+                            return;
+                        };
+                        Origin::Field(tag(&ty).into(), (*field).into())
+                    }
+                    ("call", rest) => {
+                        let Some(c) = rx!(r"@([-\w.]+)\(").captures(rest) else {
+                            return;
+                        };
+                        let name = &c[1];
+                        if name.starts_with("llvm.") {
+                            return;
+                        }
+                        Origin::Result(self.module.key(name))
+                    }
+                    _ => return,
+                }
+            };
+            self.output.origins.insert(self.output.checks.len(), origin);
+            break;
+        }
+    }
+
     pub(super) fn access(&mut self, address: &str, kind: &str, what: &str) {
         if self.root(address) == Some(address) || address.starts_with('@') {
             return;
@@ -300,6 +371,7 @@ impl<'a> Body<'a> {
         }
         let size = Self::bytes(kind);
         if !self.one(address, &size) {
+            self.trace_pointer(address);
             let at = self.bounds(address);
             self.test(at, &size, what, None);
         }
@@ -328,6 +400,7 @@ impl<'a> Body<'a> {
             let (ty, x) = index.split_once(' ').context("missing pointer index")?;
             if i != 0 && !kind.starts_with('[') {
                 if self.moved(base)? {
+                    self.trace_pointer(base);
                     self.test(
                         [offset, extent],
                         &Self::bytes(kind),

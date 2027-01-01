@@ -15,7 +15,7 @@ pub(super) struct Body<'a> {
     module: &'a Module<'a>,
     lib: &'a Library,
     output: &'a mut Output,
-    reach: bool,
+    pass: Pass<'a>,
     file: String,
     name: &'a str,
     lines: &'a [&'a str],
@@ -79,7 +79,7 @@ impl<'a> Body<'a> {
         module: &'a Module<'a>,
         lib: &'a Library,
         output: &'a mut Output,
-        reach: bool,
+        pass: Pass<'a>,
         head: &'a str,
         lines: &'a [&'a str],
     ) -> Result<()> {
@@ -104,7 +104,7 @@ impl<'a> Body<'a> {
             module,
             lib,
             output,
-            reach,
+            pass,
             file,
             name,
             lines,
@@ -381,7 +381,12 @@ impl<'a> Body<'a> {
             function: self.name.into(),
             what: what.into(),
         });
-        let both = if self.reach {
+        // Keep ids stable across audit passes. Omit both edges of the
+        // check, so reaching the next instruction implies nothing about it.
+        if self.pass.skip(n) {
+            return;
+        }
+        let both = if matches!(self.pass, Pass::Reach) {
             self.emit("call i1 @rws.maybe()")
         } else {
             condition.to_owned()

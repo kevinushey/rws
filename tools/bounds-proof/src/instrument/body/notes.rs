@@ -398,6 +398,7 @@ impl<'a> Body<'a> {
                     .strip_prefix("ptr ")
                     .context("expected pointer return")?;
                 let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+                self.trace_pointer(ptr);
                 let at = self.bounds(ptr);
                 let need = self.emit(format!("select i1 {null}, i64 0, i64 {said}"));
                 self.test_elements(

@@ -1,11 +1,13 @@
 //! Compile the sources, share their notes and signatures, and instrument
 //! each translation unit. Both the CLI and the regression tests use this
 //! pipeline. Only Clang runs outside the current process.
-pub use crate::instrument::Check;
-use crate::instrument::{Library, Module};
+mod discovery;
+pub use crate::instrument::{Check, Origin};
+use crate::instrument::{Library, Module, Pass};
 use anyhow::{ensure, Context, Result};
+pub use discovery::{Group, Trial};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet as Set;
+use rustc_hash::{FxHashMap as Map, FxHashSet as Set};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -44,11 +46,17 @@ pub struct Source {
     text: String,
 }
 
+#[derive(Clone)]
 pub struct FileReport {
     pub name: String,
     pub checks: Vec<Check>,
     pub clang: Set<usize>,
     pub sizeless: Set<usize>,
+    pub origins: Map<usize, Origin>,
+    pub indices: Map<usize, &'static str>,
+    // Open only after removing earlier, unproved conditions.
+    pub conditional: Set<usize>,
+    reused: bool,
     pub left: Set<usize>,
 }
 
@@ -58,10 +66,13 @@ pub struct Report {
     pub proof_time: Duration,
 }
 
+#[derive(Clone, Copy)]
 pub struct Options<'a> {
     pub only: &'a str,
     pub reach: bool,
     pub quick: bool,
+    pub audit: bool,
+    pub groups: bool,
     pub seconds: f64,
 }
 
@@ -71,6 +82,8 @@ impl Default for Options<'_> {
             only: "",
             reach: false,
             quick: false,
+            audit: false,
+            groups: false,
             seconds: 30.0,
         }
     }
@@ -186,6 +199,20 @@ impl Compiler {
     }
 
     pub fn check(&self, sources: &[Source], options: &Options) -> Result<Report> {
+        let study = Study::new(self, sources)?;
+        study.check(&study.library, options, None)
+    }
+}
+
+struct Study<'a> {
+    compiler: &'a Compiler,
+    sources: &'a [Source],
+    modules: Vec<Module<'a>>,
+    library: Library,
+}
+
+impl<'a> Study<'a> {
+    fn new(compiler: &'a Compiler, sources: &'a [Source]) -> Result<Self> {
         let modules = sources
             .par_iter()
             .map(|s| Module::new(&s.name, &s.text))
@@ -194,28 +221,118 @@ impl Compiler {
         for module in &modules {
             module.collect(&mut library);
         }
+        Ok(Self {
+            compiler,
+            sources,
+            modules,
+            library,
+        })
+    }
+
+    fn check(
+        &self,
+        library: &Library,
+        options: &Options,
+        baseline: Option<&Report>,
+    ) -> Result<Report> {
+        ensure!(
+            !options.audit || !options.reach,
+            "an audit requires ordinary checks"
+        );
+        let mut report = self.pass(library, options, baseline, None)?;
+        if options.audit {
+            // Recheck just those files with newly open obligations. Every
+            // iteration removes at least one more guard, so this terminates
+            // even for a chain of accesses that conceal one another.
+            let mut pending: Map<_, _> = report
+                .files
+                .iter()
+                .filter(|f| !f.left.is_empty() && !f.reused)
+                .map(|f| (f.name.clone(), f.left.clone()))
+                .collect();
+            while !pending.is_empty() {
+                let more = self.pass(library, options, None, Some(&pending))?;
+                report.proof_time += more.proof_time;
+                report.functions += more.functions;
+                let mut next = Map::default();
+                for check in more.files {
+                    let file = report
+                        .files
+                        .iter_mut()
+                        .find(|f| f.name == check.name)
+                        .unwrap();
+                    ensure!(
+                        file.checks == check.checks,
+                        "audit changed check ids in {}",
+                        file.name
+                    );
+                    let ignored = &pending[&file.name];
+                    if !check.left.is_subset(ignored) {
+                        file.conditional.extend(check.left.difference(ignored));
+                        next.insert(
+                            file.name.clone(),
+                            file.left.union(&file.conditional).copied().collect(),
+                        );
+                    }
+                }
+                pending = next;
+            }
+        }
+        Ok(report)
+    }
+
+    fn pass(
+        &self,
+        library: &Library,
+        options: &Options,
+        baseline: Option<&Report>,
+        pending: Option<&Map<String, Set<usize>>>,
+    ) -> Result<Report> {
         // The Zstandard wrapper contributes signatures only. Even with
         // --only, collect contracts from all sources before filtering.
-        let tested = modules
+        let tested = self
+            .modules
             .par_iter()
-            .zip(sources)
-            .filter(|(_, s)| s.name != "rws-zstd.c" && s.name.contains(options.only))
+            .zip(self.sources)
+            .filter(|(_, s)| {
+                s.name != "rws-zstd.c"
+                    && s.name.contains(options.only)
+                    && pending.is_none_or(|p| p.contains_key(&s.name))
+            })
             .map(|(module, s)| {
-                let instrumented = module.instrument(&library, options.reach)?;
-                let path = s.path.with_extension(if options.reach {
-                    "ll.reach.ll"
+                let (pass, ext) = if let Some(pending) = pending {
+                    (Pass::Audit(&pending[&s.name]), "ll.audit.ll")
+                } else if options.reach {
+                    (Pass::Reach, "ll.reach.ll")
+                } else if baseline.is_some() {
+                    (Pass::Normal, "ll.trial.ll")
                 } else {
-                    "ll.tests.ll"
-                });
+                    (Pass::Normal, "ll.tests.ll")
+                };
+                let instrumented =
+                    module.instrument(library, pass, options.groups && pending.is_none())?;
+                if let Some(base) = baseline {
+                    let f = base.files.iter().find(|f| f.name == s.name).unwrap();
+                    if f.checks == instrumented.checks
+                        && f.sizeless == instrumented.sizeless
+                        && fs::read(s.path.with_extension("ll.tests.ll"))?
+                            == instrumented.text.as_bytes()
+                    {
+                        let mut reused = f.clone();
+                        reused.reused = true;
+                        return Ok((reused, vec![]));
+                    }
+                }
+                let path = s.path.with_extension(ext);
                 fs::write(&path, instrumented.text)?;
-                let optimized = self.optimize(&path, false)?;
+                let optimized = self.compiler.optimize(&path, false)?;
                 let clang: Set<_> = rx!(r"call void @rws\.unproved\.(\d+)\(\)")
                     .captures_iter(&optimized)
                     .map(|c| c[1].parse::<usize>().unwrap())
                     .collect();
                 let mut bodies = vec![];
                 if !clang.is_empty() && !options.quick {
-                    let plain = self.optimize(&path, true)?;
+                    let plain = self.compiler.optimize(&path, true)?;
                     for found in rx!(r"(?ms)^define .*?^\}").find_iter(&plain) {
                         let body = found.as_str();
                         if rx!(r"@rws\.unproved\.(\d+)\(\)")
@@ -237,11 +354,14 @@ impl Compiler {
                     clang,
                     left,
                     sizeless: instrumented.sizeless,
+                    origins: instrumented.origins,
+                    indices: instrumented.indices,
+                    conditional: Set::default(),
+                    reused: false,
                 };
                 Ok((report, bodies))
             })
             .collect::<Result<Vec<_>>>()?;
-        drop(modules);
         let (mut files, bodies): (Vec<_>, Vec<_>) = tested.into_iter().unzip();
         let mut jobs: Vec<_> = bodies
             .iter()

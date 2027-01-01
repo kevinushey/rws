@@ -37,11 +37,22 @@ struct Args {
     /// Report tests that appear unreachable even when allowed to fail
     #[arg(long)]
     reach: bool,
+    /// Recheck later accesses without assuming earlier open checks passed
+    #[arg(long, conflicts_with = "reach")]
+    audit: bool,
+    /// Group checks by pointer origin instead of listing individual sites
+    #[arg(long, conflicts_with = "reach")]
+    groups: bool,
+    /// Try N inferred contracts independently and audit their library-wide effects
+    #[arg(long, value_name = "N", conflicts_with_all = ["reach", "quick"])]
+    suggest: Option<usize>,
 }
 
 fn report(args: &Args, report: &Report) -> bool {
     let mut messages = BTreeSet::new();
     let mut total = [0usize; 4];
+    let audit = args.audit || args.suggest.is_some();
+    let mut extra = 0;
     for f in &report.files {
         if args.reach {
             for (i, c) in f.checks.iter().enumerate() {
@@ -63,18 +74,48 @@ fn report(args: &Args, report: &Report) -> bool {
         for (t, n) in total.iter_mut().zip(counts) {
             *t += n;
         }
+        extra += f.conditional.len();
         if args.stats {
             let [n, clang, left, unknown] = counts;
-            println!(
+            print!(
                 "{:22} {n:5} tests, {clang:4} left by clang, {left:4} left, {unknown:4} of them of no known size",
                 f.name
             );
+            if audit {
+                print!(", {:4} conditional", f.conditional.len());
+            }
+            println!();
         }
-        for &i in &f.left {
-            messages.insert((&f.checks[i], !f.sizeless.contains(&i)));
+        if !args.groups && args.suggest.is_none() {
+            for i in f.left.union(&f.conditional) {
+                messages.insert((
+                    &f.checks[*i],
+                    !f.sizeless.contains(i),
+                    f.conditional.contains(i),
+                ));
+            }
         }
     }
-    for &(c, known) in &messages {
+    if args.groups {
+        for (name, rows) in [
+            ("index or check", report.patterns()),
+            ("pointer or operation", report.groups()),
+        ] {
+            let header = if audit { "  conditional" } else { "" };
+            println!("  open  unknown{header}  {name}");
+            for g in rows {
+                print!("{:6} {:8}", g.open, g.unknown);
+                if audit {
+                    print!(" {:12}", g.conditional);
+                }
+                println!("  {}", g.name);
+            }
+        }
+    }
+    for &(c, known, conditional) in &messages {
+        if conditional {
+            print!("conditional: ");
+        }
         let suffix = if known {
             "that may not be there"
         } else {
@@ -87,11 +128,17 @@ fn report(args: &Args, report: &Report) -> bool {
     }
     if !args.reach && !report.files.is_empty() {
         let [n, clang, left, unknown] = total;
+        if audit {
+            println!(
+                "{extra} additional conditional checks, {} open after audit",
+                left + extra
+            );
+        }
         println!("{n} tests, {clang} left by clang, {left} left, {unknown} of no known size");
     } else {
         println!();
     }
-    !messages.is_empty()
+    total[2] != 0 || extra != 0
 }
 
 fn run(args: Args) -> Result<ExitCode> {
@@ -110,16 +157,34 @@ fn run(args: Args) -> Result<ExitCode> {
     flags.extend(args.flags.split_whitespace().map(str::to_owned));
     let compiler = Compiler::new(args.clang.clone())?;
     let sources = compiler.compile(&driver::library_sources()?, &flags, dir)?;
-    let results = compiler.check(
-        &sources,
-        &Options {
-            only: &args.only,
-            quick: args.quick,
-            reach: args.reach,
-            seconds: args.seconds,
-        },
-    )?;
+    let options = Options {
+        only: &args.only,
+        quick: args.quick,
+        reach: args.reach,
+        seconds: args.seconds,
+        audit: args.audit,
+        groups: args.groups,
+    };
+    let (results, trials) = match args.suggest {
+        Some(limit) => compiler.suggest(&sources, &options, limit)?,
+        None => (compiler.check(&sources, &options)?, vec![]),
+    };
     let failed = report(&args, &results);
+    if args.suggest.is_some() {
+        println!("Independent trials, net checks closed after audit");
+        println!("   net  closed  added  Δconditional  Δunknown  proposed annotation");
+        for t in trials {
+            println!(
+                "{:+6}  {:6}  {:5}  {:+12}  {:+8}  {}",
+                t.net(),
+                t.closed,
+                t.added,
+                t.conditional,
+                t.unknown,
+                t.note
+            );
+        }
+    }
     if args.timings {
         eprintln!(
             "{} functions, {:.3}s proving, {:.3}s total",

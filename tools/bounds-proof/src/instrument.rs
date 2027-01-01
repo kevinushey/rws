@@ -1,6 +1,8 @@
 //! Annotate unoptimized LLVM with bounds checks before asking Clang and
 //! the prover to remove the checks that cannot fail.
 mod body;
+mod discovery;
+pub use discovery::Origin;
 mod expression;
 mod metadata;
 
@@ -16,7 +18,21 @@ const MOST: u64 = 1 << 60;
 type Notes = BTreeSet<String>;
 type Bounds = [String; 2];
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Pass<'a> {
+    #[default]
+    Normal,
+    Reach,
+    Audit(&'a Set<usize>),
+}
+
+impl Pass<'_> {
+    fn skip(self, i: usize) -> bool {
+        matches!(self, Self::Audit(ids) if ids.contains(&i))
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct Library {
     functions: Map<String, Notes>,
     fields: Map<String, Notes>,
@@ -28,6 +44,9 @@ pub(crate) struct Output {
     pub text: String,
     pub checks: Vec<Check>,
     pub sizeless: Set<usize>,
+    pub origins: Map<usize, Origin>,
+    pub indices: Map<usize, &'static str>,
+    trace: bool,
     passed: BTreeSet<String>,
     tables: BTreeSet<String>,
 }
@@ -206,13 +225,16 @@ impl<'a> Module<'a> {
         }
     }
 
-    pub fn instrument(&self, lib: &Library, reach: bool) -> Result<Output> {
-        let mut out = Output::default();
+    pub fn instrument(&self, lib: &Library, pass: Pass, trace: bool) -> Result<Output> {
+        let mut out = Output {
+            trace,
+            ..Output::default()
+        };
         let mut lines = self.lines.iter().copied();
         while let Some(line) = lines.next() {
             if line.starts_with("define ") {
                 let body: Vec<_> = lines.by_ref().take_while(|s| *s != "}").collect();
-                body::Body::write(self, lib, &mut out, reach, line, &body)
+                body::Body::write(self, lib, &mut out, pass, line, &body)
                     .with_context(|| format!("{}: {}", self.file, line))?;
             } else if !line.starts_with('!') {
                 out.text.push_str(&clean(line));
