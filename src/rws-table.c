@@ -4,47 +4,49 @@
 
 #define RWS_TABLE_INITIAL_BITS 10
 
-static void resize_table(rws_table* table, int bits)
+RWS_ENSURES(table->capacity > 0)
+static void resize_table(rws_table* table, unsigned shift)
 {
-  size_t capacity = (size_t) 1 << bits;
+  size_t capacity = rws_slot_capacity(shift, sizeof(SEXP) + sizeof(uint32_t));
 
   SEXP* keys = calloc(capacity, sizeof(SEXP) + sizeof(uint32_t));
   if (keys == NULL)
     rws_no_memory("rws: cannot allocate a table of %.0f entries", (double) capacity);
 
   uint32_t* ids = (uint32_t*) (keys + capacity);
-  rws_table grown;
-  grown.capacity = capacity;
-  grown.keys = keys;
-  grown.ids = ids;
-  grown.count = table->count;
-  grown.shift = 64 - bits;
+  size_t previous = table->capacity;
+  SEXP* old_keys = table->keys;
+  uint32_t* old_ids = table->ids;
+  table->capacity = capacity;
+  table->shift = shift;
+  table->keys = keys;
+  table->ids = ids;
 
-  for (size_t i = 0; i < table->capacity; i++) {
-    SEXP key = table->keys[i];
+  for (size_t i = 0; i < previous; i++) {
+    SEXP key = old_keys[i];
     if (key != NULL) {
-      size_t index = rws_table_find(&grown, key);
+      size_t index = rws_table_find(table, key);
       keys[index] = key;
-      ids[index] = table->ids[i];
+      ids[index] = old_ids[i];
     }
   }
 
-  free(table->keys);
-  *table = grown;
+  free(old_keys);
 }
 
 void rws_table_grow(rws_table* table)
 {
-  int bits = table->capacity == 0 ? RWS_TABLE_INITIAL_BITS : (64 - table->shift) + 1;
-  resize_table(table, bits);
+  unsigned shift = table->capacity == 0 ? 64 - RWS_TABLE_INITIAL_BITS : table->shift - 1;
+  resize_table(table, shift);
 }
 
 /* Start with an empty table of at least 2^bits slots. */
 void rws_table_reset(rws_table* table, int bits)
 {
-  if (table->capacity < (size_t) 1 << bits) {
+  unsigned shift = 64 - (unsigned) bits;
+  if (table->capacity < rws_slot_capacity(shift, sizeof(SEXP) + sizeof(uint32_t))) {
     rws_table_free(table);
-    resize_table(table, bits);
+    resize_table(table, shift);
   } else {
     memset(table->keys, 0, table->capacity * sizeof(SEXP));
     table->count = 0;

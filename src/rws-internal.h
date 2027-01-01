@@ -158,8 +158,18 @@ typedef struct rws_table {
   uint32_t* ids RWS_POINTS_INTO(keys) RWS_HAS(capacity);
   size_t capacity; /* a power of two, or zero before the first insertion */
   size_t count;
-  int shift;
+  unsigned shift
+    RWS_WHERE(shift < 64 && (capacity == 0 || capacity - 1 == (0xffffffffffffffffULL >> shift)));
 } rws_table;
+
+/* For a table indexed by the high bits of a 64-bit hash, shifting a
+   word of all ones gives the last slot. Check the allocation too. */
+static inline size_t rws_slot_capacity(unsigned shift, size_t size)
+{
+  if (shift >= 64 || (UINT64_MAX >> shift) >= SIZE_MAX / size)
+    rws_no_memory("rws: cannot allocate a table");
+  return (UINT64_MAX >> shift) + 1;
+}
 
 /* The index of the slot that a lookup of 'key' looks at first. */
 static inline size_t rws_table_index(const rws_table* table, SEXP key)
@@ -192,12 +202,15 @@ static inline const SEXP* rws_table_first_slot(const rws_table* table, SEXP key)
  * The index of 'key' or the empty slot it would go in. The table has
  * slots, and one of them is empty: see rws_table_insert().
  */
+RWS_REQUIRES(table->capacity > 0) RWS_RETURNS_AT_MOST(table->capacity - 1)
 static inline size_t rws_table_find(const rws_table* table, SEXP key)
 {
   size_t mask = table->capacity - 1;
   size_t index = rws_table_index(table, key);
+  RWS_BOUND(index <= mask);
 
   for (;;) {
+    RWS_BOUND(index < table->capacity);
     SEXP stored = table->keys[index];
     if (stored == key || stored == NULL)
       return index;
@@ -207,8 +220,8 @@ static inline size_t rws_table_find(const rws_table* table, SEXP key)
 }
 
 void rws_table_free(rws_table* table);
-void rws_table_reset(rws_table* table, int bits);
-void rws_table_grow(rws_table* table);
+RWS_ENSURES(table->capacity > 0) void rws_table_reset(rws_table* table, int bits);
+RWS_ENSURES(table->capacity > 0) void rws_table_grow(rws_table* table);
 bool rws_table_get(const rws_table* table, SEXP key, uint32_t* value);
 
 /* The slots from which a table is let fill further: 12 MiB of them. */
@@ -229,8 +242,9 @@ static inline uint32_t* rws_table_insert(rws_table* table, SEXP key, bool* inser
      While a table grows, its old and new slots take 36 bytes for each old
      one, which for a large table is worth a few longer lookups to put off. */
   size_t eighths = table->capacity >= RWS_TABLE_LARGE ? 6 : 5;
-  if (RWS_UNLIKELY((table->count + 1) * 8 > table->capacity * eighths))
+  if (RWS_UNLIKELY(table->capacity == 0 || (table->count + 1) * 8 > table->capacity * eighths))
     rws_table_grow(table);
+  RWS_BOUND(table->capacity > 0);
 
   /* The slot that is looked at first, on its own: a key that is in the
      table is mostly there, and is then found without going into a loop. */

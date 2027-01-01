@@ -527,21 +527,12 @@ static slot* probe(const table64* t, uint64_t key)
   return &t->slots[i];
 }
 
-/* Both tables use the high bits of a 64-bit hash. The largest slot
-   is the result of shifting a word of all ones by the same amount. */
-static size_t table_capacity(unsigned shift)
-{
-  if (shift >= 64 || (UINT64_MAX >> shift) >= SIZE_MAX / sizeof(slot))
-    rws_no_memory("rws: cannot allocate a context model");
-  return (UINT64_MAX >> shift) + 1;
-}
-
 RWS_ENSURES(t->capacity > 0)
 static void grow_table(table64* t)
 {
   /* Ten bits for the first 1024 slots, then one more on each doubling. */
   unsigned shift = t->capacity ? t->shift - 1 : 64 - 10;
-  size_t capacity = table_capacity(shift);
+  size_t capacity = rws_slot_capacity(shift, sizeof(slot));
   slot* slots = calloc(capacity, sizeof(slot));
   if (slots == NULL)
     rws_no_memory("rws: cannot allocate a context model");
@@ -1508,9 +1499,9 @@ static size_t number_column(rws_writer* w, rws_contexts* h, const uint8_t* data,
                             unsigned width, size_t limit)
 {
   unsigned shift = 63;
-  size_t capacity = table_capacity(shift);
+  size_t capacity = rws_slot_capacity(shift, sizeof(uint32_t));
   while (limit * 4 > capacity * 3)
-    capacity = table_capacity(--shift);
+    capacity = rws_slot_capacity(--shift, sizeof(uint32_t));
   size_t small = (capacity / 16 > 32768 ? capacity / 16 : 32768) - 1;
   if (limit <= small)
     return number_values(w, h, data, n, width, limit);
