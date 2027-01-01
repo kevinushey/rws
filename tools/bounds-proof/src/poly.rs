@@ -63,6 +63,11 @@ impl Poly {
     pub fn value(&self) -> Option<&Int> {
         self.terms.is_empty().then_some(&self.at)
     }
+    // Every atom denotes an unsigned value or a loop count.
+    pub fn nonnegative_coefficients(&self) -> bool {
+        self.at >= Int::ZERO && self.terms.iter().all(|(_, k)| *k >= Int::ZERO)
+    }
+
     pub fn is_zero(&self) -> bool {
         self.value() == Some(&Int::ZERO)
     }

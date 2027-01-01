@@ -121,10 +121,14 @@ def main():
     failed += found != {3, 4}
     print(f"{'ok' if found == {3, 4} else 'FAILED'}: conditional decrement")
     counter = (FIXTURES / "counter.ll").read_text(encoding="utf-8")
-    valid = not prove((counter, {1, 2}, float("inf")))
-    for changed in (counter.replace("add i32 %count, 1", "add i32 %count, 2"),
-                    counter.replace("i32 %seen, i32 %count", "i32 %seen, i32 65537")):
-        valid &= prove((changed, {1, 2}, float("inf"))) == {1, 2}
+    guarded = counter.replace("  br label %head\ndone:",
+                              "  %again = icmp ule i64 %next, %n\n  br i1 %again, label %head, label %finish\ndone:")
+    valid = True
+    for example in (counter, guarded):
+        valid &= not prove((example, {1, 2}, float("inf")))
+        for changed in (example.replace("add i32 %count, 1", "add i32 %count, 2"),
+                        example.replace("i32 %seen, i32 %count", "i32 %seen, i32 65537")):
+            valid &= prove((changed, {1, 2}, float("inf"))) == {1, 2}
     failed += not valid
     print(f"{'ok' if valid else 'FAILED'}: nested counter")
     capacity = (FIXTURES / "capacity.ll").read_text(encoding="utf-8")
@@ -144,6 +148,24 @@ def main():
         valid &= prove((changed, {1}, float("inf"))) == {1}
     failed += not valid
     print(f"{'ok' if valid else 'FAILED'}: bounded advance after reserve")
+    countdown = (FIXTURES / "countdown.ll").read_text(encoding="utf-8")
+    valid = not prove((countdown, {1}, float("inf")))
+    valid &= not prove((countdown.replace("add i64 %j, -1", "sub i64 %j, 1"), {1}, float("inf")))
+    for changed in (countdown.replace("%j, -1", "%j, -2"),
+                    countdown.replace("br i1 %more", "br i1 %repeat"),
+                    countdown.replace("%column, %last", "%column, %rows"),
+                    countdown.replace("mul nuw", "mul")):
+        valid &= prove((changed, {1}, float("inf"))) == {1}
+    failed += not valid
+    print(f"{'ok' if valid else 'FAILED'}: last row of descending columns")
+    proof = bounds_proof.Proof(countdown.replace("icmp ne", "icmp ugt"))
+    proof.left_to_do = 0
+    positive = {("%j",): 1, (): -1}
+    valid = proof.reaches(positive, "step", "loop")
+    valid &= not proof.reaches(positive, "step", "done")
+    valid &= not proof.reaches({("%j",): 1, (): -2}, "step", "loop")
+    failed += not valid
+    print(f"{'ok' if valid else 'FAILED'}: direct guard without solver budget")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}

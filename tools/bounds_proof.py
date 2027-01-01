@@ -70,6 +70,10 @@ def number(c):
     return {(): c} if c else {}
 
 
+def nonnegative_coefficients(p):
+    return all(c >= 0 for c in p.values())
+
+
 def constant(p):
     """The number that a polynomial is, or None."""
     return p.get((), 0) if all(m == () for m in p) else None
@@ -942,7 +946,7 @@ class Proof:
         value = constant(goal)
         if value is not None:
             return value >= 0
-        if all(c >= 0 for c in goal.values()):
+        if nonnegative_coefficients(goal):
             return True
         if depth > DEPTH:
             return False
@@ -1179,9 +1183,23 @@ class Proof:
         # how many times the loop was gone through, which is no register
         turns = "#" + head
 
+        def incoming(r, bits, before):
+            # A countdown can wrap on exit. It is enough that the
+            # decrement fits on every path back to the loop header.
+            value = self.value(r, bits, 1)
+            if before in back and value == {(r,): 1}:
+                op, _, _, args = self.read(self.code.defs.get(r, ""))
+                if (op == "sub" or op == "add" and args[1].startswith("-")) and (n := whole(args[1], bits)) is not None:
+                    step = n if op == "sub" else (1 << bits) - n
+                    difference = plus(self.value(args[0], bits, 1), number(-step))
+                    wraps = plus(number(-1), difference, -1)
+                    if all(self.answer([*path, wraps]) for path in self.edge(before, head, 1)):
+                        return difference
+            return value
+
         def after(p, before, suppose):
             """A constraint on the registers as they are once 'before' has gone on to the head."""
-            values = {r: self.value(edges[before], bits, 1) for r, bits, edges in phis}
+            values = {r: incoming(edges[before], bits, before) for r, bits, edges in phis}
             values[turns] = {(turns,): 1, (): 1} if suppose else {}
             return replace(p, values)
 
@@ -1203,10 +1221,12 @@ class Proof:
         # If one guess used up the loop's whole budget, try again
         # limiting how much each individual guess can spend.
         guesses = tries
+        proved = []
         for allowance in (WORK, 16):
             if allowance != WORK:
-                if self.left_to_do or tries:
+                if self.left_to_do:
                     break
+                proved = tries
                 self.left_to_do = WORK
                 self.suppose(head, [], under)
             tries = [p for p in guesses if check(p, enter, False, allowance)]
@@ -1217,6 +1237,7 @@ class Proof:
                 if len(kept) == len(tries):
                     break
                 tries = kept
+        tries.extend(p for p in proved if p not in tries)
         tries.extend(limit)
         tries.extend(self.doubling(head, enter, back))
         del self.layers[under:]
@@ -1279,7 +1300,12 @@ class Proof:
         value = constant(goal)
         if value is not None:
             return value >= 0
-        asked = [[[plus(number(-1), goal, -1)]], self.edge(before, head, 1)]
+        edge = self.edge(before, head, 1)
+        # A rotated loop may test the next index directly. This needs
+        # no solver budget, even after trying other invariants.
+        if all(any(nonnegative_coefficients(plus(goal, row, -1)) for row in path) for path in edge):
+            return True
+        asked = [[[plus(number(-1), goal, -1)]], edge]
         return self.impossible(asked, self.facts(before, 1), before, 2)
 
     def shift_limit(self, head, back, phis, turns):
@@ -1424,7 +1450,7 @@ class Proof:
                     continue
                 for b, start in group:
                     offset = plus(start, base, -1)
-                    if a != b and all(k >= 0 for k in offset.values()):
+                    if a != b and nonnegative_coefficients(offset):
                         result.append([[plus(plus(offset, {(b,): 1}), {(a,): 1}, -1)]])
         return result
 

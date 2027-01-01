@@ -1328,6 +1328,8 @@ typedef struct rws_glm {
 #define RWS_QR_LEVELS 256
 /* The most levels that contr.poly() takes. */
 #define RWS_POLY_LEVELS 95
+RWS_REQUIRES(n <= RWS_POLY_LEVELS)
+RWS_TAKES(out, n * n) RWS_TAKES(space, 2 * n * (n + 2))
 void rws_polynomial_contrasts(size_t n, double* out, double* space);
 typedef struct rws_model {
   /* The pass over the fit's elements that this is for. A wrapper around

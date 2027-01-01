@@ -83,13 +83,21 @@ fn nested_counter() {
     // branch again, including the two invalid updates below.
     let asked = FxHashSet::from_iter(1..=2);
     let body = include_str!("fixtures/counter.ll");
-    assert!(bounds_proof::unproved(body, &asked, f64::INFINITY).is_empty());
-    for changed in [
-        body.replace("add i32 %count, 1", "add i32 %count, 2"),
-        body.replace("i32 %seen, i32 %count", "i32 %seen, i32 65537"),
-    ] {
-        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
-        assert_eq!(left, BTreeSet::from([1, 2]));
+    // A direct bound on the back edge can survive the first pass.
+    // It must not prevent the retry for the separate counter.
+    let guarded = body.replace(
+        "  br label %head\ndone:",
+        "  %again = icmp ule i64 %next, %n\n  br i1 %again, label %head, label %finish\ndone:",
+    );
+    for example in [body, &guarded] {
+        assert!(bounds_proof::unproved(example, &asked, f64::INFINITY).is_empty());
+        for changed in [
+            example.replace("add i32 %count, 1", "add i32 %count, 2"),
+            example.replace("i32 %seen, i32 %count", "i32 %seen, i32 65537"),
+        ] {
+            let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+            assert_eq!(left, BTreeSet::from([1, 2]));
+        }
     }
 }
 
@@ -121,6 +129,27 @@ fn bounded_advance_after_reserve() {
         body.replace("%advance, 10", "%advance, 11"),
         body.replace("ule i64 %newused", "uge i64 %newused"),
         body.replace("add nuw i64 %base", "sub nuw i64 %base"),
+    ] {
+        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1]));
+    }
+}
+
+#[test]
+fn last_row_of_descending_columns() {
+    let asked = FxHashSet::from_iter([1]);
+    let body = include_str!("fixtures/countdown.ll");
+    for valid in [
+        body.to_owned(),
+        body.replace("add i64 %j, -1", "sub i64 %j, 1"),
+    ] {
+        assert!(bounds_proof::unproved(&valid, &asked, f64::INFINITY).is_empty());
+    }
+    for changed in [
+        body.replace("%j, -1", "%j, -2"),
+        body.replace("br i1 %more", "br i1 %repeat"),
+        body.replace("%column, %last", "%column, %rows"),
+        body.replace("mul nuw", "mul"),
     ] {
         let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
         assert_eq!(left, BTreeSet::from([1]));

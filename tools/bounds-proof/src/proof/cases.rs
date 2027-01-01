@@ -252,10 +252,7 @@ impl<'a> Proof<'a> {
                 }
                 for (b, start) in group {
                     let offset = start.minus(base);
-                    if a != b
-                        && offset.at >= Int::ZERO
-                        && offset.terms.iter().all(|(_, k)| *k >= Int::ZERO)
-                    {
+                    if a != b && offset.nonnegative_coefficients() {
                         result.push(vec![vec![offset.plus(&var(*b)).minus(&var(*a))]]);
                     }
                 }

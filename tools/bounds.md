@@ -189,9 +189,17 @@ nested branches. The prover follows each incoming value back to the
 same loop counter. If all paths keep its value or add one, the result
 is at most the old counter plus one, even for wrapping arithmetic.
 The induction step can then compare the number of assigned IDs with
-the number of rows visited. If the loop proof runs out of work without
-keeping any invariants, it retries once with a small allowance per
-candidate. It checks the entry and every back edge again.
+the number of rows visited. When the loop proof runs out of work, it
+keeps any established invariants and retries once with a small allowance
+per candidate. The retry checks the entry and every back edge again.
+A branch that directly establishes the next index bound needs no solver
+budget.
+
+When visiting matrix columns in reverse, a loop can compute the next
+column by unsigned subtraction before deciding whether to continue.
+The prover checks that the decrement fits on every path back to the
+loop header. That lets it bound the column index times the row count
+while allowing the decrement to wrap on exit.
 
 The matrix dictionary starts with two slots and doubles the capacity
 until it reaches twice the row count. The checker proves the initial
@@ -376,48 +384,53 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-16,638 of the library's 18,752 checks. Either integer prover settles
-another 1,055, leaving 1,059 open. With Homebrew clang 23.1.8 the
-corresponding counts are 16,697, 986 and 1,069. Both leave 106 open
+16,685 of the library's 18,794 checks. Either integer prover settles
+another 1,087, leaving 1,022 open. With Homebrew clang 23.1.8 the
+corresponding counts are 16,750, 1,009 and 1,035. Both leave 108 open
 checks on memory of unknown size.
 
-With `--audit` another 336 checks open on Apple clang and 317 on
-Homebrew clang. That leaves 1,395 and 1,386 open, respectively, or
-92.56% and 92.61% proved. The last two columns include both ordinary
+With `--audit` another 327 checks open on Apple clang and 313 on
+Homebrew clang. That leaves 1,349 and 1,348 open, respectively, or
+92.82% and 92.83% proved. The last two columns include both ordinary
 open checks and conditional checks.
+
+For example, the loops in `rws_polynomial_contrasts()` are checked
+against the level count and the sizes of its output and workspace.
+The checker still needs to verify all three at the call in
+`find_polynomial()`, where the buffers come from the QR workspace.
 
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
 |---|---:|---:|---:|---:|---:|
 | `rws-api.c` | 292 | 10 | 10 | 11 | 11 |
 | `rws-columns.c` | 394 | 34 | 33 | 38 | 37 |
 | `rws-compat.c` | 294 | 14 | 14 | 21 | 20 |
-| `rws-compress.c` | 1,861 | 55 | 54 | 62 | 60 |
-| `rws-contexts.c` | 1,722 | 122 | 123 | 157 | 153 |
+| `rws-compress.c` | 1,862 | 55 | 54 | 62 | 60 |
+| `rws-contexts.c` | 1,723 | 120 | 121 | 154 | 151 |
 | `rws-decompress.c` | 429 | 0 | 1 | 0 | 1 |
-| `rws-derived.c` | 803 | 60 | 58 | 76 | 73 |
+| `rws-derived.c` | 804 | 59 | 57 | 75 | 72 |
 | `rws-digits.c` | 46 | 16 | 16 | 20 | 20 |
 | `rws-errors.c` | 54 | 2 | 2 | 4 | 4 |
 | `rws-exp.c` | 25 | 4 | 4 | 4 | 4 |
-| `rws-filter.c` | 1,078 | 81 | 92 | 109 | 117 |
+| `rws-filter.c` | 1,078 | 77 | 88 | 105 | 113 |
 | `rws-format.c` | 305 | 0 | 0 | 0 | 0 |
-| `rws-glm.c` | 215 | 11 | 11 | 11 | 11 |
+| `rws-glm.c` | 216 | 10 | 10 | 10 | 10 |
 | `rws-history.c` | 143 | 8 | 8 | 11 | 11 |
 | `rws-io.c` | 971 | 0 | 0 | 0 | 0 |
 | `rws-log.c` | 90 | 8 | 8 | 11 | 11 |
-| `rws-masks.c` | 126 | 12 | 12 | 12 | 12 |
-| `rws-matrix.c` | 379 | 43 | 42 | 44 | 44 |
+| `rws-masks.c` | 127 | 11 | 11 | 11 | 11 |
+| `rws-matrix.c` | 380 | 42 | 41 | 43 | 43 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
-| `rws-predict.c` | 533 | 34 | 33 | 41 | 38 |
-| `rws-predictions.c` | 495 | 28 | 28 | 45 | 43 |
-| `rws-product.c` | 241 | 14 | 14 | 16 | 16 |
-| `rws-qr.c` | 2,219 | 165 | 161 | 254 | 246 |
+| `rws-predict.c` | 533 | 34 | 33 | 40 | 38 |
+| `rws-predictions.c` | 499 | 27 | 27 | 44 | 42 |
+| `rws-product.c` | 242 | 12 | 12 | 15 | 15 |
+| `rws-qr.c` | 2,223 | 148 | 148 | 229 | 228 |
 | `rws-read.c` | 1,540 | 65 | 70 | 98 | 103 |
-| `rws-rows.c` | 522 | 44 | 45 | 55 | 56 |
+| `rws-rows.c` | 536 | 39 | 39 | 50 | 50 |
 | `rws-table.c` | 43 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 82 | 7 | 7 | 7 | 7 |
 | `rws-timestamps.c` | 55 | 11 | 11 | 13 | 13 |
 | `rws-wrappers.c` | 187 | 2 | 2 | 4 | 4 |
-| `rws-write.c` | 3,526 | 209 | 210 | 271 | 271 |
+| `rws-write.c` | 3,539 | 207 | 208 | 269 | 269 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count

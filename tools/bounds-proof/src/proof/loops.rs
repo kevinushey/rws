@@ -96,10 +96,14 @@ impl<'a> Proof<'a> {
             let mut values = Values::default();
             for &r in &phis {
                 let op = &c.defs[r];
-                values.insert(
-                    c.atom(r),
-                    proof.value(op.incoming_value(before), op.bits, 1),
-                );
+                let incoming = op.incoming_value(before);
+                let value = proof.value(incoming, op.bits, 1);
+                let value = if step {
+                    proof.countdown(incoming, value, before, head)
+                } else {
+                    value
+                };
+                values.insert(c.atom(r), value);
             }
             values.insert(turns, if step { var(turns).offset(1) } else { num(0) });
             proof.reaches(&p.replace(&values), before, head)
@@ -111,14 +115,17 @@ impl<'a> Proof<'a> {
         // before we even try the induction variable. If that happens,
         // start over with a small allowance for each candidate.
         let guesses = candidates.clone();
+        let mut proved = vec![];
         for allowance in [WORK, 16] {
             if allowance != WORK {
-                if self.work != 0 || self.late || !candidates.is_empty() {
+                if self.work != 0 || self.late {
                     break;
                 }
                 self.work = WORK;
                 self.suppose(head, &[], under);
-                candidates.clone_from(&guesses);
+                // The first pass may have retained just the direct
+                // guards. Keep them if a retry finds different bounds.
+                proved = std::mem::replace(&mut candidates, guesses.clone());
             }
             let check = |proof: &mut Self, p: &Poly, edges: &[&'a str], step| {
                 let reserved = proof.work.saturating_sub(allowance);
@@ -142,6 +149,11 @@ impl<'a> Proof<'a> {
             }
         }
 
+        for row in proved {
+            if !candidates.contains(&row) {
+                candidates.push(row);
+            }
+        }
         candidates.extend(limit);
         if let Some(rows) = self.doubling(head, &enter) {
             candidates.extend(rows);
@@ -224,14 +236,51 @@ impl<'a> Proof<'a> {
         self.supposed.insert(head, candidates.to_vec());
     }
 
+    // A decrement can wrap on exit while remaining exact on the
+    // back edge. Use the edge guard just for this incoming value.
+    fn countdown(&mut self, r: &'a str, value: Poly, before: &'a str, head: &'a str) -> Poly {
+        let Some(op) = self.code.defs.get(r) else {
+            return value;
+        };
+        if !(op.op == "sub" || op.op == "add" && op.args[1].starts_with('-'))
+            || value != var(self.code.atom(r))
+        {
+            return value;
+        }
+        let Some(n) = Int::unsigned(op.args[1], op.bits) else {
+            return value;
+        };
+        let step = if op.op == "sub" {
+            n
+        } else {
+            &Int::pow2(op.bits) - &n
+        };
+        let old = self.value(op.args[0], op.bits, 1);
+        let difference = old.minus(&Poly::constant(step));
+        let wraps = difference.neg().offset(-1);
+        for mut path in self.edge(before, head, 1) {
+            path.push(wraps.clone());
+            if !self.answer(&path, false) {
+                return value;
+            }
+        }
+        difference
+    }
+
     fn reaches(&mut self, goal: &Poly, before: &'a str, head: &'a str) -> bool {
         if let Some(v) = goal.value() {
             return *v >= Int::ZERO;
         }
-        let asked = [
-            vec![vec![goal.neg().offset(-1)]],
-            self.edge(before, head, 1),
-        ];
+        let edge = self.edge(before, head, 1);
+        // A rotated loop often tests the next index directly. Keep
+        // this bound even if other candidates spent the search budget.
+        if edge.iter().all(|path| {
+            path.iter()
+                .any(|row| goal.minus(row).nonnegative_coefficients())
+        }) {
+            return true;
+        }
+        let asked = [vec![vec![goal.neg().offset(-1)]], edge];
         let facts = self.facts(before, 1);
         self.impossible(&asked, &facts, before, 2)
     }
@@ -408,5 +457,22 @@ impl<'a> Proof<'a> {
             add(p);
         }
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_guard_without_solver_budget() {
+        let body = include_str!("../../tests/fixtures/countdown.ll").replace("icmp ne", "icmp ugt");
+        let code = Code::new(&body, "entry");
+        let mut proof = Proof::new(&code);
+        proof.work = 0;
+        let positive = var(code.atom("%j")).offset(-1);
+        assert!(proof.reaches(&positive, "step", "loop"));
+        assert!(!proof.reaches(&positive, "step", "done"));
+        assert!(!proof.reaches(&positive.offset(-1), "step", "loop"));
     }
 }

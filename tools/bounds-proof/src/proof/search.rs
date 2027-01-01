@@ -21,7 +21,7 @@ impl<'a> Proof<'a> {
         if let Some(n) = goal.value() {
             return *n >= Int::ZERO;
         }
-        if goal.at >= Int::ZERO && goal.terms.iter().all(|(_, c)| *c >= Int::ZERO) {
+        if goal.nonnegative_coefficients() {
             return true;
         }
         if depth > DEPTH || self.late {
