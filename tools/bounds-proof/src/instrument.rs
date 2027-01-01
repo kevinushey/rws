@@ -217,6 +217,23 @@ impl<'a> Module<'a> {
                     }
                 }
             } else if line.contains("@llvm.ptr.annotation.") {
+                // a field of a global struct, which has no register for its address
+                if let Some(c) = rx!(
+                    r#"@llvm\.ptr\.annotation\.[^(]*\(ptr getelementptr inbounds (?:nuw )?\(%("?[-\w.]+"?), ptr @[-\w.$]+, i32 0, i32 (\d+)\), ptr (@(?:"[^"]*"|[-\w.$?]+))"#
+                )
+                .captures(line)
+                {
+                    let (_, [structure, index, symbol]) = c.extract();
+                    let listed = self.info.fields(structure);
+                    if let (Some((name, _)), Some(note)) =
+                        (listed.get(index.parse::<usize>().unwrap()), strings.get(symbol))
+                    {
+                        lib.fields
+                            .entry(format!("{}.{name}", tag(structure)))
+                            .or_default()
+                            .insert(note.clone());
+                    }
+                }
                 if let Some(c) = annotation.captures(line) {
                     let (_, [r, base, symbol]) = c.extract();
                     if let Some(field) = fields.get(base).cloned() {

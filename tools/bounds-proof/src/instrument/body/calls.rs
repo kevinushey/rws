@@ -188,6 +188,9 @@ impl Body<'_> {
             return Ok(());
         }
         if name.starts_with("llvm.var.annotation") || name.starts_with("llvm.lifetime.") {
+            if name.starts_with("llvm.lifetime.start") {
+                self.begin(pointers[0].1);
+            }
             return Ok(());
         }
         if name.starts_with("llvm.") {
@@ -196,7 +199,7 @@ impl Body<'_> {
                 .any(|s| name.starts_with(s))
             {
                 let size = last(args[2]);
-                for (i, p) in pointers {
+                for &(i, p) in &pointers {
                     if size != "0" && !self.one(p, size) {
                         self.trace_pointer(p);
                         let at = self.bounds(p);
@@ -214,6 +217,13 @@ impl Body<'_> {
                 }
             }
             self.out.push(line.into());
+            if !name.starts_with("llvm.mem") {
+                return Ok(());
+            }
+            self.written(pointers[0].1);
+            if let Some(&(_, from)) = pointers.get(1) {
+                self.copied(from);
+            }
             return Ok(());
         }
         match name {
@@ -328,6 +338,11 @@ impl Body<'_> {
                 .last()
                 .context("unknown length type")?
                 .as_str();
+            if ty != "i64" {
+                // R raises an error and does not return an int for a
+                // vector that has more elements than an int can hold.
+                self.at_most(&n, i32::MAX as u64);
+            }
             self.out.push(if ty == "i64" {
                 format!("  {r} = add i64 {n}, 0")
             } else {
@@ -343,6 +358,14 @@ impl Body<'_> {
                         read.insert(j);
                     }
                 }
+            }
+        }
+        for &(i, ptr) in &pointers {
+            if read.contains(&i) {
+                self.whole(
+                    ptr,
+                    &format!("gives {name}() a struct before its fields are set, and so reaches"),
+                );
             }
         }
         let writable: Vec<_> = pointers
@@ -372,6 +395,7 @@ impl Body<'_> {
             self.out.push(line.replacen(text, &marked, 1));
         }
         self.out.extend(saved);
+        self.given(&writable);
         if let Some(sig) = sig {
             let lookup = Lookup::Call(sig, &args);
             for note in notes {
@@ -385,7 +409,18 @@ impl Body<'_> {
                         self.assume(ok);
                     }
                     "ensures" | "iftrue" => {
+                        let structure = &sig.result.structure;
+                        if rx!(r"\bresult\b").is_match(text)
+                            && !structure.is_empty()
+                            && prefix.trim_end().ends_with("ptr")
+                        {
+                            // the callee showed that it returns one
+                            let there = self.emit(format!("icmp ne ptr {r}, null"));
+                            self.assume(there);
+                            self.result = Some((r.to_owned(), structure.clone(), false));
+                        }
                         let mut ok = self.expression(text, lookup, true)?;
+                        self.result = None;
                         if kind == "iftrue" {
                             ok = self.emit(format!("select i1 {r}, i1 {ok}, i1 true"));
                         }
@@ -465,6 +500,10 @@ impl Body<'_> {
         let at = if let Some(bytes) = elements(name) {
             let n = self.length(args[0]);
             range(self.times(n, bytes, false))
+        } else if name == "R_CHAR" && args.len() == 1 {
+            // A string of R's ends with a zero byte after its LENGTH() bytes.
+            let n = self.length(args[0]);
+            range(self.emit(format!("add nuw i64 {n}, 1")))
         } else if matches!(name, "__error" | "__errno_location" | "_errno") && args.is_empty() {
             // errno is a single C int on the supported targets.
             range("4")
@@ -523,7 +562,9 @@ impl Body<'_> {
             .collect();
         let mut saved = vec![];
         for (base, structure) in self.here.clone() {
-            if returned.contains(&base) {
+            if returned.contains(&base)
+                || self.reached.get(&base).is_some_and(|&at| at >= self.index)
+            {
                 continue;
             }
             // For a writable argument infer just the fields that size
@@ -561,7 +602,9 @@ impl Body<'_> {
                         ));
                         // Saving a field cannot make an optional parameter
                         // non-null on a path that never dereferences it.
-                        if self.names.contains_key(base.as_str()) && !self.accessed.contains(&base)
+                        if (self.names.contains_key(base.as_str())
+                            || self.reached.contains_key(&base))
+                            && !self.accessed.contains(&base)
                         {
                             ensure!(
                                 kind == "ptr" || kind[1..].parse::<u32>()? <= 64,

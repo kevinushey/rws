@@ -70,6 +70,18 @@ impl<'a> Body<'a> {
     }
 
     pub(super) fn read_field(&mut self, base: &str, structure: &str, name: &str) -> Result<String> {
+        self.read_member(base, structure, name, false)
+    }
+
+    // With 'optional', a field of what may be a null pointer: what is
+    // read then is of no use, and whoever reads it leaves it unused.
+    fn read_member(
+        &mut self,
+        base: &str,
+        structure: &str,
+        name: &str,
+        optional: bool,
+    ) -> Result<String> {
         let (i, (_, ty)) = self
             .module
             .info
@@ -85,9 +97,21 @@ impl<'a> Body<'a> {
             return Ok(value.clone());
         }
         let kind = self.member(structure, i)?;
-        let address = self.emit(format!(
+        let mut address = self.emit(format!(
             "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
         ));
+        if optional {
+            ensure!(
+                kind == "ptr"
+                    || kind
+                        .strip_prefix('i')
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .is_some_and(|n| n <= 64),
+                "a note reads {name} of a result, which is not a number"
+            );
+            let null = self.emit(format!("icmp eq ptr {base}, null"));
+            address = self.emit(format!("select i1 {null}, ptr @rws.absent, ptr {address}"));
+        }
         let value = self.emit(format!("load {kind}, ptr {address}"));
         Ok(if kind == "ptr" {
             self.emit(format!("ptrtoint ptr {value} to i64"))
@@ -108,6 +132,22 @@ impl<'a> Body<'a> {
                 "missing bounds constant {name}"
             );
             return Ok(self.emit(format!("load i64, ptr @{name}")));
+        }
+        let named = match scope {
+            Lookup::Parameters => self.names.values().any(|p| p.0 == name),
+            Lookup::Call(sig, _) => sig.params.iter().any(|p| p.0 == name),
+            _ => true,
+        };
+        if !named && name == "result" {
+            ensure!(
+                path.len() == 2,
+                "a note names result, and not a field of it"
+            );
+            let (ptr, structure, optional) = self
+                .result
+                .clone()
+                .context("a note names result where no pointer to a struct is returned")?;
+            return self.read_member(&ptr, &structure, &path[1], optional);
         }
         match scope {
             Lookup::Constant => bail!("the bound on an array field must be constant"),
@@ -193,6 +233,14 @@ impl<'a> Body<'a> {
                         } else {
                             ""
                         };
+                        // Dividing by zero is undefined, which would let clang
+                        // take the divisor of a note to be nonzero from there on.
+                        let b = if *op == "udiv" && b.parse::<u128>().is_err() {
+                            let zero = self.emit(format!("icmp eq i64 {b}, 0"));
+                            self.emit(format!("select i1 {zero}, i64 1, i64 {b}"))
+                        } else {
+                            b
+                        };
                         self.emit(format!("{op}{flags} i64 {a}, {b}"))
                     }
                 })
@@ -225,7 +273,13 @@ impl<'a> Body<'a> {
                 return Ok(range(self.emit(format!("sub nuw i64 {end}, {start}"))));
             }
             if let Some(text) = note.strip_prefix("has:") {
-                let n = self.expression(text, scope, true)?;
+                let mut n = self.expression(text, scope, true)?;
+                if let Lookup::Field { base, field, .. } = scope {
+                    if let Some(local) = self.local(base) {
+                        let unset = self.unset(&local, text, field, "");
+                        n = self.emit(format!("select i1 {unset}, i64 0, i64 {n}"));
+                    }
+                }
                 let width = ty.bytes.unwrap_or(1);
                 self.at_most(&n, MOST / width);
                 return Ok(range(self.times(n, width, true)));
@@ -376,6 +430,13 @@ impl<'a> Body<'a> {
         }
     }
 
+    // The struct that this function returns a pointer to, for its notes.
+    fn returned(&self, rest: &str) -> Option<(String, String, bool)> {
+        let ptr = rest.strip_prefix("ptr ")?;
+        let structure = &self.signature(self.name)?.result.structure;
+        (!structure.is_empty()).then(|| (ptr.to_owned(), structure.clone(), true))
+    }
+
     pub(super) fn ret(&mut self, line: &str, rest: &str) -> Result<()> {
         for note in self.notes(self.name) {
             let Some((kind, text)) = note.split_once(':') else {
@@ -420,7 +481,14 @@ impl<'a> Body<'a> {
             if !matches!(kind, "returns" | "iftrue" | "ensures") {
                 continue;
             }
+            // A note on a field of the result says that there is a result.
+            let named = rx!(r"\bresult\b").is_match(text) && kind != "returns";
+            self.result = self.returned(rest).filter(|_| named);
             let mut said = self.expression(text, Lookup::Parameters, true)?;
+            if let Some((ptr, _, _)) = self.result.take() {
+                let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+                said = self.emit(format!("select i1 {null}, i1 false, i1 {said}"));
+            }
             if kind == "returns" {
                 let ptr = rest
                     .strip_prefix("ptr ")

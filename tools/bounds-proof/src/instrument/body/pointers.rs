@@ -37,7 +37,9 @@ impl<'a> Body<'a> {
     pub(super) fn inspect(&mut self) -> Result<()> {
         let mut saved = Map::default();
         let mut extended = Map::default();
-        for &line in self.lines {
+        let mut first = true;
+        for (at, &line) in self.lines.iter().enumerate() {
+            first &= label(line).is_none();
             // Clang spills a Boolean parameter to an i8 local. Its
             // declaration still names the original i1 argument.
             if let Some(c) = rx!(r"^\s+(%[-\w.]+) = zext i1 (%[-\w.]+) to i8\b").captures(line) {
@@ -71,6 +73,9 @@ impl<'a> Body<'a> {
             let rest = clean(rest);
             if !result.is_empty() {
                 self.defs.insert(result, (op, rest.to_string()));
+                if first && matches!(op, "call" | "load") {
+                    self.early.insert(result.to_owned(), at);
+                }
             }
             if op == "store" {
                 let (ty, value, to) = store_parts(&rest)?;
@@ -80,14 +85,22 @@ impl<'a> Body<'a> {
                         .or_default()
                         .push(value.to_owned());
                     if let Some(root) = self.root(value).map(str::to_owned) {
+                        self.loose.insert(root.clone());
                         self.escapes.insert(root);
                     }
+                }
+            } else if op == "call" && rest.contains("@llvm.lifetime.start") {
+                if let Some(c) = rx!(r"\((?:i64 \d+, )?ptr (%[-\w.]+)\)").captures(&rest) {
+                    self.scoped.insert(c[1].to_owned());
                 }
             } else if matches!(op, "call" | "tail" | "ret" | "phi" | "select")
                 && !rest.contains("@llvm.")
             {
                 for c in rx!(r"ptr [^%@,()]*(%[-\w.]+)").captures_iter(&rest) {
                     if let Some(root) = self.root(&c[1]).map(str::to_owned) {
+                        if !matches!(op, "call" | "tail") {
+                            self.loose.insert(root.clone());
+                        }
                         self.escapes.insert(root);
                     }
                 }
@@ -265,7 +278,9 @@ impl<'a> Body<'a> {
                 "phi" | "select" => rx!(r"%[-\w.]+")
                     .find_iter(rest)
                     .map(|m| m.as_str().to_owned())
-                    .filter(|v| self.defs.contains_key(v.as_str()) || self.names.contains_key(v.as_str()))
+                    .filter(|v| {
+                        self.defs.contains_key(v.as_str()) || self.names.contains_key(v.as_str())
+                    })
                     .collect(),
                 _ => vec![],
             };
@@ -421,6 +436,12 @@ impl<'a> Body<'a> {
         self.out.push(line.into());
         let kind = first_type(rest);
         self.size.insert(r.into(), range(Self::bytes(kind)));
+        let noted = kind
+            .strip_prefix('%')
+            .filter(|s| self.here.iter().any(|(b, t)| b == r && t == s));
+        if let Some(structure) = noted {
+            self.follow(r, structure);
+        }
         if kind == "ptr" && !self.escapes.contains(r) || self.arrays.contains(r) {
             for part in ["o", "n"] {
                 self.out.push(format!(

@@ -249,7 +249,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
 | `RWS_ADVANCES_AT_MOST(p, n)` | the unsigned byte distance from `p` to the returned pointer is at most `n`. This gives no storage at the result |
 | `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
-| `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
+| `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned; `result->field` names a field of the struct that it returns a pointer to, and says that the pointer is not `NULL` |
 | `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |
 | `RWS_EACH_BELOW(p, n)` | each element accessed through a local array or a pointer set once is less than `n` |
 | `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n` |
@@ -353,11 +353,16 @@ this build, and what comes after a line that is reported.
 - A function that is not given a struct does not change it, and one that is
   given a pointer to `const` does not write through it. A local struct
   counts as given where the pointer passed may be to it: one set to its
-  address on some path, or one that comes through a `?:`.
+  address on some path, or one that comes through a `?:`. This holds for the
+  struct parameters of a function, its local structs, and a struct that a
+  local pointer is to, where the pointer is set once, at the start of the
+  function, from a call or a load.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
-- R's vectors are as long as `XLENGTH()` says each time. For ordinary
+- R's vectors are as long as `XLENGTH()` says each time, and `LENGTH()`
+  returns only for one with no more elements than an `int` holds. A string
+  from `CHAR()` has its `LENGTH()` bytes and a zero byte. For ordinary
   vector types `Rf_allocVector()` returns the requested length. This includes
   a choice between two ordinary types, such as integers and doubles.
   `PROTECT()` returns the same object. The checker recognizes R API calls
@@ -375,6 +380,17 @@ this build, and what comes after a line that is reported.
   sets a pointer and its number sets the number first. The checker also
   handles `{ pointer, count }` when the next store sets that pointer's
   count in the same object.
+- A local struct is different: the checker follows which of its fields have
+  been set, and looks at a note once every field that it names is set, in
+  whatever order an initializer or a run of assignments sets them. Until
+  then a pointer read from the struct has no room. A struct that is copied
+  as a whole, or given to a function through a pointer to `const`, has to
+  have the fields that its notes name. Once a function is given the struct
+  through another pointer, or the struct is copied over, its fields count
+  as set.
+- A note that divides by a variable divides by 1 where the variable is 0.
+- The runtime table `rws_r` is filled by offset, where no store names a
+  field. What a note says of one of its pointers is taken as given.
 - Each element with a bound is set before it is read. Writes go through
   the annotated field or local variable and the pointers derived from
   it. Unrelated aliases, including byte views of an enclosing object,

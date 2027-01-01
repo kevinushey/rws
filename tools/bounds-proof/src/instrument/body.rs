@@ -3,6 +3,7 @@
 mod calls;
 mod elements;
 mod fields;
+mod locals;
 mod notes;
 mod pointers;
 mod preserve;
@@ -26,6 +27,18 @@ pub(super) struct Body<'a> {
     defs: Definitions<'a>,
     stored: Map<String, Vec<String>>,
     escapes: Set<String>,
+    // Locals that a pointer to was stored, or went through a join.
+    loose: Set<String>,
+    followed: IndexMap<String, String>,
+    // Locals with a scope, which clang marks the start of.
+    scoped: Set<String>,
+    // Pointers that a call or a load in the first block gives, by the line.
+    early: Map<String, usize>,
+    // Those that a local pointer to a struct is set to, once.
+    reached: Map<String, usize>,
+    // What a note's 'result' is: the pointer returned and its struct, and
+    // whether it may be null, as it may where the function returns it.
+    result: Option<(String, String, bool)>,
     arrays: Set<String>,
     moving: Map<String, bool>,
     size: Map<String, Bounds>,
@@ -118,6 +131,12 @@ impl<'a> Body<'a> {
             defs: IndexMap::new(),
             stored: Map::default(),
             escapes: Set::default(),
+            loose: Set::default(),
+            followed: IndexMap::new(),
+            scoped: Set::default(),
+            early: Map::default(),
+            reached: Map::default(),
+            result: None,
             arrays: Set::default(),
             moving: Map::default(),
             size: Map::default(),

@@ -73,7 +73,8 @@
 # define RWS_RETURNS_ZERO_OR_AT_LEAST(n) RWS_BOUNDS_NOTE("minimum:" RWS_BOUNDS_TEXT(n))
 
 /* Of a function: this is so once it has returned, and only if it returned
-   true for the second. */
+   true for the second. Of one that returns a pointer to a struct, a claim
+   can name result->field, and then also says that the result is not NULL. */
 # define RWS_ENSURES(claim) RWS_BOUNDS_NOTE("ensures:" RWS_BOUNDS_TEXT(claim))
 # define RWS_ENSURES_IF_TRUE(claim) RWS_BOUNDS_NOTE("iftrue:" RWS_BOUNDS_TEXT(claim))
 

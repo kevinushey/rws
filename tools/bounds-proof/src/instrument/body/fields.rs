@@ -35,6 +35,7 @@ impl Body<'_> {
     fn limits(&mut self, base: &str, structure: &str, field: &str, value: String) -> Result<()> {
         let mut todo = vec![(field, value)];
         let mut seen = Set::default();
+        let local = self.local(base);
         while let Some((field, value)) = todo.pop() {
             if !seen.insert(field) {
                 continue;
@@ -47,7 +48,11 @@ impl Body<'_> {
                     change: Some(("i64", &value)),
                 };
                 if let Some(text) = note.strip_prefix("where:") {
-                    let holds = self.expression(text, scope, false)?;
+                    let mut holds = self.expression(text, scope, false)?;
+                    if let Some(local) = &local {
+                        let unset = self.unset(local, text, field, "");
+                        holds = self.emit(format!("or i1 {unset}, {holds}"));
+                    }
                     self.assume(holds);
                     continue;
                 }
@@ -55,7 +60,11 @@ impl Body<'_> {
                     continue;
                 };
                 let most = self.expression(text, scope, true)?;
-                let ok = self.emit(format!("icmp ule i64 {value}, {most}"));
+                let mut ok = self.emit(format!("icmp ule i64 {value}, {most}"));
+                if let Some(local) = &local {
+                    let unset = self.unset(local, text, field, "");
+                    ok = self.emit(format!("or i1 {unset}, {ok}"));
+                }
                 self.assume(ok);
                 if !self.field_notes(structure, text).is_empty() {
                     todo.push((text, most));
@@ -133,6 +142,23 @@ impl Body<'_> {
         if let Some(field) = field {
             self.runtime
                 .insert(r.into(), field.trim_start_matches("r_").into());
+            // The table is filled by offset, where no store names a field:
+            // what a note says of one of its pointers is taken as given.
+            let structure = "struct.rws_runtime";
+            let notes = self.field_notes(structure, field);
+            let listed = self.module.info.fields(structure);
+            if let Some((_, ty)) = listed.iter().find(|f| f.0 == field) {
+                if notes.iter().any(|n| n.starts_with("has:")) {
+                    let scope = Lookup::Field {
+                        base: "@rws_r",
+                        structure,
+                        field,
+                        change: None,
+                    };
+                    let at = self.sized(r, notes.iter().map(String::as_str), ty, scope)?;
+                    self.size.insert(r.into(), at);
+                }
+            }
             return Ok(());
         }
         if let Some((base, structure, i)) = self.field_of(address) {
@@ -160,6 +186,12 @@ impl Body<'_> {
         self.write_element(address, kind, value);
         if let Some((base, structure, index)) = self.field_of(address) {
             self.set_field(kind, value, &base, &structure, index)?;
+            if self.local(&base).is_none() {
+                self.written(&base);
+            }
+        } else if let Some(local) = self.root(&self.same(address)).and_then(|r| self.local(r)) {
+            // a struct that a call returns by value is stored as a whole
+            self.written(&local);
         }
         self.out.push(match self.steady.get(value) {
             Some(copy) => {
@@ -243,9 +275,19 @@ impl Body<'_> {
         None
     }
 
-    fn check_pointer(&mut self, field: &str, ptr: &str, n: String, ty: &Type) -> Result<()> {
+    fn check_pointer(
+        &mut self,
+        field: &str,
+        ptr: &str,
+        n: String,
+        ty: &Type,
+        unset: Option<String>,
+    ) -> Result<()> {
         let width = ty.bytes.context("has requires a pointer")?;
-        let null = self.emit(format!("icmp eq ptr {ptr}, null"));
+        let mut null = self.emit(format!("icmp eq ptr {ptr}, null"));
+        if let Some(unset) = unset {
+            null = self.emit(format!("or i1 {null}, {unset}"));
+        }
         self.trace_pointer(ptr);
         let at = self.bounds(ptr);
         let need = self.emit(format!("select i1 {null}, i64 0, i64 {n}"));
@@ -285,6 +327,7 @@ impl Body<'_> {
             change: Some((kind, value)),
         };
         let object = self.same(base);
+        let local = self.local(base);
         for note in self.field_notes(structure, field) {
             let (what, text) = note.split_once(':').unwrap_or((note, ""));
             match what {
@@ -303,7 +346,11 @@ impl Body<'_> {
                 "most" => {
                     let most = self.expression(text, read, true)?;
                     let n = self.wide(kind, value, false);
-                    let ok = self.emit(format!("icmp ule i64 {n}, {most}"));
+                    let mut ok = self.emit(format!("icmp ule i64 {n}, {most}"));
+                    if let Some(local) = &local {
+                        let unset = self.unset(local, text, "", field);
+                        ok = self.emit(format!("or i1 {unset}, {ok}"));
+                    }
                     self.claim(
                         &ok,
                         &format!("sets {field} to more than its note says, and so reaches"),
@@ -314,7 +361,8 @@ impl Body<'_> {
                         self.paired = Some((i, field.into(), value.into()));
                     } else {
                         let n = self.expression(text, read, true)?;
-                        self.check_pointer(field, value, n, ty)?;
+                        let unset = local.as_ref().map(|l| self.unset(l, text, "", field));
+                        self.check_pointer(field, value, n, ty, unset)?;
                     }
                 }
                 "until" => {
@@ -331,7 +379,7 @@ impl Body<'_> {
                 _ => (),
             }
         }
-        for (other, other_ty) in listed {
+        for (at, (other, other_ty)) in listed.iter().enumerate() {
             let other = *other;
             for note in self.field_notes(structure, other) {
                 let Some((what, text)) = note.split_once(':') else {
@@ -348,7 +396,11 @@ impl Body<'_> {
                             || mentions()
                                 && self.next_store(base, structure, other, true).is_none() =>
                     {
-                        let ok = self.expression(text, changed, false)?;
+                        let mut ok = self.expression(text, changed, false)?;
+                        if let Some(local) = &local {
+                            let unset = self.unset(local, text, other, field);
+                            ok = self.emit(format!("or i1 {unset}, {ok}"));
+                        }
                         self.claim(
                             &ok,
                             &format!(
@@ -365,7 +417,7 @@ impl Body<'_> {
                     {
                         let (_, _, ptr) = self.paired.take().unwrap();
                         let n = self.wide(kind, value, false);
-                        self.check_pointer(other, &ptr, n, other_ty)?;
+                        self.check_pointer(other, &ptr, n, other_ty, None)?;
                     }
                     "has" if mentions() && !self.later(base, structure, other) => {
                         let old = self.expression(text, read, true)?;
@@ -374,17 +426,31 @@ impl Body<'_> {
                         let empty = self.emit(format!("icmp eq i64 {addr}, 0"));
                         let fits = self.emit(format!("icmp ule i64 {new}, {old}"));
                         let ok = self.emit(format!("select i1 {empty}, i1 true, i1 {fits}"));
-                        self.claim(
-                            &ok,
-                            &format!("says that {other} has more than it had, and so reaches"),
-                        );
+                        let what =
+                            format!("says that {other} has more than it had, and so reaches");
+                        if let Some(local) = &local {
+                            // The pointer stored here a moment ago may have the room,
+                            // where the count that was there before says nothing.
+                            let unset = self.unset(local, text, other, field);
+                            let skip = self.emit(format!("or i1 {ok}, {unset}"));
+                            let need = self.emit(format!("select i1 {skip}, i64 0, i64 {new}"));
+                            let room = self.kept_room(local, at);
+                            let width = other_ty.bytes.context("has requires a pointer")?;
+                            self.test_elements(room, &need, width, &what, None);
+                        } else {
+                            self.claim(&ok, &what);
+                        }
                     }
                     "most"
                         if other != field && mentions() && !self.later(base, structure, other) =>
                     {
                         let n = self.expression(text, changed, true)?;
                         let x = self.read_field(base, structure, other)?;
-                        let ok = self.emit(format!("icmp ule i64 {x}, {n}"));
+                        let mut ok = self.emit(format!("icmp ule i64 {x}, {n}"));
+                        if let Some(local) = &local {
+                            let unset = self.unset(local, text, other, field);
+                            ok = self.emit(format!("or i1 {unset}, {ok}"));
+                        }
                         self.claim(&ok,&format!("sets {field} so that {other} is more than its note says, and so reaches"));
                     }
                     "until" if text == field => {
@@ -404,6 +470,17 @@ impl Body<'_> {
                     _ => (),
                 }
             }
+        }
+        if let Some(local) = &local {
+            if kind == "ptr"
+                && self
+                    .field_notes(structure, field)
+                    .iter()
+                    .any(|n| n.starts_with("has:"))
+            {
+                self.keep_room(local, index, value);
+            }
+            self.mark(local, index);
         }
         Ok(())
     }
@@ -460,6 +537,24 @@ impl Body<'_> {
                         }
                     }
                 }
+            }
+        }
+        // A struct that a local pointer is to, where the pointer is set once
+        // and before anything else: what qr_plan* plan = plan_at(..) gives.
+        for (op, rest) in self.defs.values() {
+            if *op != "getelementptr" {
+                continue;
+            }
+            let Some((base, structure, _)) = field(rest) else {
+                continue;
+            };
+            let to = self.same(base);
+            let Some(&at) = self.early.get(&to) else {
+                continue;
+            };
+            if !self.here.iter().any(|(r, s)| *r == to && s == structure) {
+                self.here.push((to.clone(), structure.into()));
+                self.reached.insert(to, at);
             }
         }
         self.here.retain(|(_, s)| {
