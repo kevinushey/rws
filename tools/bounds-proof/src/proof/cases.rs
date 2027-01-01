@@ -146,6 +146,33 @@ impl<'a> Proof<'a> {
             }
         }
         changed.push(vec![also]);
+        // A selected value may wrap at its definition but be exact on
+        // this arm. Consider both possible results until the guard
+        // rules out wraparound. Limit the extra split to selects so it
+        // does not crowd out facts about unrelated phi nodes.
+        for (&r, &v) in registers.iter().zip(given) {
+            if c.defs[r].op != "select" {
+                continue;
+            }
+            let Some(ins) = c.defs.get(v) else { continue };
+            if !matches!(ins.op, "add" | "sub") || values[&c.atom(r)] != var(c.atom(v)) {
+                continue;
+            }
+            let a = self.value(ins.args[0], ins.bits, depth);
+            let b = self.value(ins.args[1], ins.bits, depth);
+            let modulus = Poly::constant(Int::pow2(ins.bits));
+            let delta = var(c.atom(v)).minus(&a);
+            let (plain, wrapped) = if ins.op == "add" {
+                let plain = delta.minus(&b);
+                let wrapped = plain.plus(&modulus);
+                (plain, wrapped)
+            } else {
+                let plain = delta.plus(&b);
+                let wrapped = plain.minus(&modulus);
+                (plain, wrapped)
+            };
+            changed.push(vec![vec![plain.neg(), plain], vec![wrapped.neg(), wrapped]]);
+        }
         let again = given.iter().any(|g| {
             c.defs.get(g).is_some_and(|op| op.text.starts_with("phi "))
                 && !c.loops.contains_key(c.home[g])

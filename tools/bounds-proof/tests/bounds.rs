@@ -69,6 +69,32 @@ fn wrapping_matrix_offset() {
 }
 
 #[test]
+fn conditional_decrement() {
+    let asked = FxHashSet::from_iter(1..=4);
+    let body = include_str!("fixtures/selected.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([3, 4]));
+}
+
+#[test]
+fn doubling_table() {
+    let asked = FxHashSet::from_iter(1..=4);
+    let body = include_str!("fixtures/capacity.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([3, 4]));
+
+    // An oversized initial table and a quadrupling step can both
+    // exceed the byte budget. The hash still fits the chosen table.
+    for changed in [
+        body.replace("[ 1, %entry ]", "[ 3, %entry ]"),
+        body.replace("add i32 %e, 1", "add i32 %e, 2"),
+    ] {
+        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1, 3, 4]));
+    }
+}
+
+#[test]
 fn subtract_scaled_index() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/stride.ll");

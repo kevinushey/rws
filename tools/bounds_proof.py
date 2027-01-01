@@ -667,6 +667,25 @@ class Proof:
                 a, b = constant(of(1)), constant(of(2))
                 if a is not None and b is not None:
                     result += [plus(itself, number(-min(a, b))), plus(number(max(a, b)), itself, -1)]
+        # Reuse the loop's power of two in byte counts and hash slots.
+        if op in ("shl", "lshr") and parts[1].startswith("%"):
+            shift = self.unextended(parts[1])
+            for head in self.code.loops:
+                table = self.table_test(head)
+                if not table:
+                    continue
+                slots, exponent, _, width = table
+                if register == slots or width != bits or not self.code.leads(head, self.code.home[register]):
+                    continue
+                capacity = {(slots,): 1}
+                if op == "shl" and shift == exponent:
+                    by = whole(parts[0], bits)
+                    if by is not None:
+                        result.append(plus(times(capacity, number(by)), itself, -1))
+                elif op == "lshr":
+                    sub, _, _, args = self.read(self.code.defs.get(shift, ""))
+                    if sub == "sub" and args[0] == str(bits) and self.unextended(args[1]) == exponent:
+                        result.append(plus(plus(capacity, number(-1)), itself, -1))
         # Only a range before the callee describes the result. Arguments can have their own ranges.
         found = re.match(r"(?:tail |musttail |notail )?call (?:\w+ )*range\(i\d+ (-?\d+), (-?\d+)\)", text)
         if found and 0 <= int(found.group(1)) < int(found.group(2)):
@@ -1061,6 +1080,20 @@ class Proof:
                 ways = [g for g in ways if all((constant(p) or 0) >= 0 for p in g)]
             changed.append(ways)
         also = [[[p for r, v in values.items() for p in (plus({(r,): 1}, v, -1), plus(v, {(r,): 1}, -1))]]]
+        # The selected sum or difference may wrap at its definition.
+        # Only discard a possibility if the selected path rules it out.
+        for r, g in zip(registers, given):
+            if not self.code.defs[r].startswith("select "):
+                continue
+            op, _, kind, args = self.read(self.code.defs.get(g, ""))
+            if op not in ("add", "sub") or values[r] != {(g,): 1}:
+                continue
+            width = self.bits(kind)
+            sign = 1 if op == "add" else -1
+            delta = plus(values[r], self.value(args[0], width, depth), -1)
+            plain = plus(delta, self.value(args[1], width, depth), -sign)
+            wrapped = plus(plain, number(sign << width))
+            also.append([[plus({}, v, -1), v] for v in (plain, wrapped)])
         # what was chosen between before that is not a proof within this one
         again = any(self.code.defs.get(g, "").startswith("phi ") and self.code.home[g] not in self.code.loops for g in given)
         return self.one([replace(p, values) for p in asked], changed + also, block, depth + (not again))
@@ -1134,12 +1167,51 @@ class Proof:
                 break
             tries = kept
         tries.extend(limit)
+        tries.extend(self.doubling(head, enter, back))
         del self.layers[under:]
         self.left_to_do, self.busy, self.met = before_, busy, met
         del self.supposed[head]
         if not self.supposed:
             self.layers[0]["stays", head] = tries
         return self.note(("stays", head), tries)
+
+    def unextended(self, register):
+        op, _, _, parts = self.read(self.code.defs.get(register, ""))
+        return parts[0] if op == "zext" else register
+
+    def table_test(self, head):
+        end = self.code.ends.get(head)
+        if not end or end[0] != "if" or end[2] != head or end[3] == head:
+            return None
+        test, _, _, parts = self.read(self.code.defs.get(end[1], ""))
+        if test != "icmp" or parts[0] != "ult":
+            return None
+        slots, target = parts[1:]
+        op, _, kind, args = self.read(self.code.defs.get(slots, ""))
+        if op == "shl" and args[0] == "1" and self.code.home[slots] == head:
+            return slots, self.unextended(args[1]), target, self.bits(kind)
+        return None
+
+    def doubling(self, head, enter, back):
+        """The capacity starts within twice the target and only doubles while smaller."""
+        table = self.table_test(head)
+        if not table or not enter or back != [head]:
+            return []
+        slots, exponent, target, bits = table
+        op, _, _, args = self.read(self.code.defs.get(exponent, ""))
+        if op != "phi" or self.code.home[exponent] != head or self.code.home.get(target) == head:
+            return []
+        incoming = {block: v for v, block in args}
+        step, _, _, parts = self.read(self.code.defs.get(incoming[head], ""))
+        if step != "add" or parts != (exponent, "1"):
+            return []
+        bound = times(self.value(target, bits, 1), number(2))
+        for before in enter:
+            start = incoming[before]
+            if not start.isdigit() or int(start) >= bits or not self.reaches(plus(bound, number(-1 << int(start))), before, head):
+                return []
+        capacity = {(slots,): 1}
+        return [plus(capacity, number(-1)), plus(bound, capacity, -1)]
 
     def suppose(self, head, tries, under, differences=()):
         """Go on with what is supposed at the head of a loop, and without what came of anything else."""

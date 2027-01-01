@@ -116,6 +116,18 @@ def main():
     found = prove((scaled, set(range(1, 6)), float("inf")))
     failed += found != {4, 5}
     print(f"{'ok' if found == {4, 5} else 'FAILED'}: wrapping matrix offsets")
+    selected = (FIXTURES / "selected.ll").read_text(encoding="utf-8")
+    found = prove((selected, {1, 2, 3, 4}, float("inf")))
+    failed += found != {3, 4}
+    print(f"{'ok' if found == {3, 4} else 'FAILED'}: conditional decrement")
+    capacity = (FIXTURES / "capacity.ll").read_text(encoding="utf-8")
+    found = prove((capacity, {1, 2, 3, 4}, float("inf")))
+    valid = found == {3, 4}
+    for changed in (capacity.replace("[ 1, %entry ]", "[ 3, %entry ]"),
+                    capacity.replace("add i32 %e, 1", "add i32 %e, 2")):
+        valid &= prove((changed, {1, 2, 3, 4}, float("inf"))) == {1, 3, 4}
+    failed += not valid
+    print(f"{'ok' if valid else 'FAILED'}: doubling table")
     stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}

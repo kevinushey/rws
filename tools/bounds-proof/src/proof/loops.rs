@@ -122,6 +122,9 @@ impl<'a> Proof<'a> {
         }
 
         candidates.extend(limit);
+        if let Some(rows) = self.doubling(head, &enter) {
+            candidates.extend(rows);
+        }
         self.layers.truncate(under);
         self.work = work;
         self.busy = busy;
@@ -129,6 +132,69 @@ impl<'a> Proof<'a> {
         self.supposed.remove(head);
         self.layer().stays.insert(head, candidates.clone());
         candidates
+    }
+
+    // A table doubles until it reaches a fixed target. After any back
+    // edge its capacity is at most twice the target. Check the initial
+    // capacity separately, since the loop might exit on its first test.
+    fn doubling(&mut self, head: &'a str, enter: &[&'a str]) -> Option<Rows> {
+        let c = self.code;
+        let (slots, exp, target) = self.table_test(head)?;
+        let phi = c.defs.get(exp)?;
+        if phi.op != "phi"
+            || c.home[exp] != head
+            || enter.is_empty()
+            || c.loops[head].back != [head]
+            || c.home.get(target) == Some(&head)
+        {
+            return None;
+        }
+        let step = c.defs.get(phi.incoming_value(head))?;
+        if step.op != "add" || step.args != [exp, "1"] {
+            return None;
+        }
+        let bits = c.defs[slots].bits;
+        let bound = self.value(target, bits, 1).scale(&Int::Small(2));
+        for &before in enter {
+            let start = phi.incoming_value(before).parse::<u32>().ok()?;
+            if start >= bits
+                || !self.reaches(
+                    &bound.minus(&Poly::constant(Int::pow2(start))),
+                    before,
+                    head,
+                )
+            {
+                return None;
+            }
+        }
+        let capacity = var(c.atom(slots));
+        Some(vec![capacity.clone().offset(-1), bound.minus(&capacity)])
+    }
+
+    // The branch consumes the shift, so a defined execution uses an
+    // exponent smaller than the word width. Ignore unrelated shifts.
+    pub(super) fn table_test(&self, head: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
+        let c = self.code;
+        let End::If(test, yes, no) = c.blocks[head].end else {
+            return None;
+        };
+        let cmp = c.defs.get(test)?;
+        if yes != head || no == head || cmp.op != "icmp" || cmp.args[0] != "ult" {
+            return None;
+        }
+        let unit = c.defs.get(cmp.args[1])?;
+        if unit.op != "shl" || unit.args[0] != "1" || c.home[cmp.args[1]] != head {
+            return None;
+        }
+        Some((cmp.args[1], self.unextended(unit.args[1]), cmp.args[2]))
+    }
+
+    pub(super) fn unextended(&self, r: &'a str) -> &'a str {
+        self.code
+            .defs
+            .get(r)
+            .filter(|op| op.op == "zext")
+            .map_or(r, |op| op.args[0])
     }
 
     fn suppose(&mut self, head: &'a str, candidates: &[Poly], under: usize) {

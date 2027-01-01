@@ -318,6 +318,33 @@ impl<'a> Proof<'a> {
             }
             _ => (),
         }
+        // Reuse the capacity in a byte count or the high bits of a hash.
+        // Clang may widen the exponent after computing width - exponent.
+        if matches!(op, "shl" | "lshr") && p[1].starts_with('%') {
+            let shift = self.unextended(p[1]);
+            for &head in &c.order {
+                let Some((slots, exp, _)) = self.table_test(head) else {
+                    continue;
+                };
+                if r == slots || c.defs[slots].bits != bits || !c.leads(head, c.home[r]) {
+                    continue;
+                }
+                let capacity = var(c.atom(slots));
+                if op == "shl" && shift == exp {
+                    if let Some(by) = Int::unsigned(p[0], bits) {
+                        out.push(capacity.scale(&by).minus(&itself));
+                    }
+                } else if op == "lshr"
+                    && c.defs.get(shift).is_some_and(|sub| {
+                        sub.op == "sub"
+                            && sub.args[0].parse::<u32>() == Ok(bits)
+                            && self.unextended(sub.args[1]) == exp
+                    })
+                {
+                    out.push(capacity.offset(-1).minus(&itself));
+                }
+            }
+        }
         if let Some((l, h)) = ins.range {
             out.extend([itself.clone().offset(-l), num(h - 1).minus(&itself)]);
         }
