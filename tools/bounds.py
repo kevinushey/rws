@@ -15,6 +15,7 @@ import ast
 import atexit
 import functools
 import json
+import keyword
 import os
 import re
 import subprocess
@@ -472,7 +473,12 @@ class Body:
     def expression(self, text, lookup, there=True):
         """A note's expression as a number of 64 bits. If the memory is there, it does not wrap."""
         text = re.sub(r"\(\s*(?:size_t|unsigned|int|u?int\d+_t)\s*\)", "", text.replace("->", "."))
+        # C lets a parameter be called 'class', which Python's parser does not read as a name.
+        text = re.sub(r"\b(" + "|".join(keyword.kwlist) + r")\b", r"\1__", text)
         text = re.sub(r"\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b", r"\1", text).replace("&&", " and ").replace("||", " or ")
+
+        def plain(name):
+            return name[:-2] if name.endswith("__") and keyword.iskeyword(name[:-2]) else name
 
         def go(node):
             if isinstance(node, ast.Constant):
@@ -497,13 +503,13 @@ class Body:
                     if self.s.globals.get("@" + node.id) != "i64":
                         raise ValueError(f"missing bounds constant {node.id}")
                     return self.new(f"load i64, ptr @{node.id}")
-                return lookup([node.id])
+                return lookup([plain(node.id)])
             if isinstance(node, ast.Attribute):
-                path = [node.attr]
+                path = [plain(node.attr)]
                 while isinstance(node.value, ast.Attribute):
                     node = node.value
-                    path.insert(0, node.attr)
-                return lookup([node.value.id, *path])
+                    path.insert(0, plain(node.attr))
+                return lookup([plain(node.value.id), *path])
             raise SystemExit(f"cannot read the note '{text}'")
 
         return go(ast.parse(text.strip(), mode="eval").body)
@@ -999,7 +1005,11 @@ class Body:
         while True:
             op, rest = self.defs.get(address, ("", ""))
             if op == "call" and "@llvm.ptr.annotation" in rest:
-                address = re.search(r"\(ptr (" + LOCAL + ")", rest).group(1)
+                # A field of a global is annotated by a constant address.
+                found = re.search(r"\(ptr (" + LOCAL + ")", rest)
+                if not found:
+                    return None
+                address = found.group(1)
                 continue
             found = re.match(r" inbounds (?:nuw )?%([-\w.\"]+), ptr (" + LOCAL + r"), i32 0, i32 (\d+)", rest) if op == "getelementptr" else None
             return found and (found.group(2), found.group(1), int(found.group(3)))
@@ -1143,6 +1153,23 @@ class Body:
                 break
             register = self.stored[address][0]
         return register
+
+    def may_be(self, pointer):
+        """Every object a pointer may be to, where a local pointer was set more than once or the value comes through a join."""
+        found, seen, todo = [], set(), [pointer]
+        while todo:
+            register = self.same(todo.pop())
+            if len(seen) > 64 or register in seen:
+                continue
+            seen.add(register)
+            found.append(register)
+            op, rest = self.defs.get(register, ("", ""))
+            if op == "load":
+                address = re.search(r", ptr (.+?)(?:, align.*)?$", rest).group(1)
+                todo.extend(self.stored.get(address, ()))
+            elif op in ("phi", "select"):
+                todo.extend(v for v in re.findall(LOCAL, rest) if v in self.defs or v in self.arguments.values())
+        return found
 
     def later(self, base, struct, field):
         """Whether this field of the same object is set further down in the same block."""
@@ -1438,7 +1465,8 @@ class Body:
             return []
         given = defaultdict(list)
         for arg, p in pointers:
-            given[self.same(p)].append(arg)
+            for base in self.may_be(p):
+                given[base].append(arg)
         borrowed = set()
         for _, p in pointers:
             if place := self.field_of(self.same(p)):

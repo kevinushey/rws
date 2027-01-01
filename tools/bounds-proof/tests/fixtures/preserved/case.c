@@ -12,3 +12,5 @@ RWS_TAKES(p, 64) RWS_STEADY(h) void f6(room* r, const head* h, uint8_t* p) { cha
 RWS_TAKES(p, 64) void f7(room* r, const head* h, uint8_t* p) { change(r); memset(p, 1, h->size + 1); } //!
 int f8(size_t n) { room r; if (n < 4) return 0; r.n = n; r.at = malloc(n); other(r.at); return r.at ? r.at[3] : 0; }
 int f9(size_t n) { room r; r.used = 9; other(NULL); int a[4] = { 0 }; return n < 5 ? a[n] : (int) r.used; } //!
+RWS_TAKES(p, 8) int f10(uint8_t* p, int which) { room r, *q = NULL; r.n = 0; r.at = NULL; r.used = 0; if (which) q = &r; if (q) change(q); return p[r.used]; } //!
+RWS_TAKES(p, 8) int f11(uint8_t* p, int which) { room r, *q = NULL; r.n = 0; r.at = NULL; r.used = 0; if (which) q = &r; if (q) other(p); return p[r.used]; }

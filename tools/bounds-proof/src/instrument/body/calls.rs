@@ -504,7 +504,9 @@ impl Body<'_> {
         }
         let mut given: Map<_, Vec<_>> = Map::default();
         for &(arg, ptr) in pointers {
-            given.entry(self.same(ptr)).or_default().push(arg);
+            for base in self.may_be(ptr) {
+                given.entry(base).or_default().push(arg);
+            }
         }
         // grow(&w->buffer, &w->capacity, ...) can change those fields
         // even though it never receives w itself.

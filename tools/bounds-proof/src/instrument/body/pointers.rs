@@ -244,6 +244,37 @@ impl<'a> Body<'a> {
         r.to_owned()
     }
 
+    // Every object a pointer may be to, where a local pointer was set
+    // more than once or the value comes through a join. A call that is
+    // given `steps`, set to `&blocks` on one path, is given `blocks`.
+    pub(super) fn may_be(&self, pointer: &str) -> Set<String> {
+        let mut found = Set::default();
+        let mut seen = Set::default();
+        let mut todo = vec![pointer.to_owned()];
+        while let Some(r) = todo.pop() {
+            let r = self.same(&r);
+            if seen.len() > 64 || !seen.insert(r.clone()) {
+                continue;
+            }
+            let (op, rest) = self.def(&r);
+            let through: Vec<String> = match op {
+                "load" => loaded(rest)
+                    .and_then(|address| self.stored.get(address))
+                    .cloned()
+                    .unwrap_or_default(),
+                "phi" | "select" => rx!(r"%[-\w.]+")
+                    .find_iter(rest)
+                    .map(|m| m.as_str().to_owned())
+                    .filter(|v| self.defs.contains_key(v.as_str()) || self.names.contains_key(v.as_str()))
+                    .collect(),
+                _ => vec![],
+            };
+            found.insert(r);
+            todo.extend(through);
+        }
+        found
+    }
+
     pub(super) fn one(&self, pointer: &str, size: &str) -> bool {
         let mut r = pointer;
         for _ in 0..20 {

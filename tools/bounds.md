@@ -351,7 +351,9 @@ this build, and what comes after a line that is reported.
   that many bytes divided by the size of one element.
 - A pointer to anything but bytes that has no note is to one object.
 - A function that is not given a struct does not change it, and one that is
-  given a pointer to `const` does not write through it.
+  given a pointer to `const` does not write through it. A local struct
+  counts as given where the pointer passed may be to it: one set to its
+  address on some path, or one that comes through a `?:`.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
