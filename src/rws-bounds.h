@@ -59,6 +59,15 @@
 void rws_each_below(const void* p, size_t n);
 # define RWS_EACH_BELOW(p, n) rws_each_below(p, n)
 
+/* A statement: this is so. It is checked, and then used. In a loop, it is
+   what to look for as holding each time. */
+void rws_bound(_Bool claim);
+# define RWS_BOUND(claim) rws_bound(claim)
+
+/* In one of these two: how many bytes there are from where 'p' points on. */
+size_t rws_room(const void* p);
+# define RWS_ROOM(p) rws_room(p)
+
 /* A statement: this is so, for a reason that the checker cannot see. */
 void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_TRUSTED_BOUND(claim, why) rws_trusted_bound(claim, why)
@@ -77,6 +86,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_ENSURES_IF_TRUE(claim)
 # define RWS_GHOST(...)
 # define RWS_EACH_BELOW(p, n) ((void) 0)
+# define RWS_BOUND(claim) ((void) 0)
 # define RWS_TRUSTED_BOUND(claim, why) ((void) 0)
 
 #endif

@@ -239,7 +239,7 @@ class Body:
 
     def looks(self):
         """What can be said of a register without following the code."""
-        self.defs, self.stored, self.escapes = {}, defaultdict(list), set()
+        self.defs, self.stored, self.escapes, self.arrays = {}, defaultdict(list), set(), set()
         for line in self.lines:
             found = re.match(r"\s+(?:(" + LOCAL + r") = )?(\w+)(.*)", line)
             if not found or line.lstrip().startswith("#dbg"):
@@ -258,7 +258,16 @@ class Body:
                 found = re.search(r"@rws_each_below\(ptr (?:noundef )?(" + LOCAL + ")", rest)
                 if found:
                     self.each[self.variable(found.group(1))] = None
-        self.moving = {}
+        self.moving, self.rooms = {}, []
+        self.arrays = {r for r, (op, rest) in self.defs.items() if op == "alloca" and re.match(r" \[\d+ x ptr\]", rest)} - self.escapes
+        for line in self.lines:
+            # one that is written in any other way than a pointer at a time, or all of it with 0
+            found = re.search(r"@llvm\.mem\w+\.[\w.]+\(ptr [^%@,()]*(" + LOCAL + r"), (.*)\)", line) or re.match(r"\s+store (?!ptr )\S+ .+, ptr (" + LOCAL + ")()", line)
+            array = found and self.root(found.group(1))
+            if array in self.arrays:
+                count = int(re.match(r" \[(\d+)", self.defs[array][1]).group(1))
+                if found.group(1) != array or not found.group(2).startswith(f"i8 0, i64 {8 * count},"):
+                    self.arrays.discard(array)
 
     def root(self, register):
         """The local variable that a pointer is into, or None."""
@@ -668,11 +677,21 @@ class Body:
         if kind == "ptr" and result not in self.escapes:
             for part in "on":
                 self.out.append(f"  {beside(result, part)} = alloca i64")
+        if result in self.arrays:
+            for part in "on":
+                self.out.append(f"  {beside(result, part)} = alloca {kind.replace('ptr', 'i64')}")
 
     def kept(self, address):
         """Whether the size of what a local variable points to is kept along with it."""
         op, rest = self.defs.get(address, ("", ""))
-        return op == "alloca" and rest.strip().startswith("ptr") and address not in self.escapes
+        return op == "alloca" and rest.strip().startswith("ptr") and address not in self.escapes or self.root(address) in self.arrays
+
+    def keeps(self, address, part):
+        """Where that is kept."""
+        array = self.root(address)
+        if array not in self.arrays:
+            return beside(address, part)
+        return self.new(f"getelementptr i8, ptr {beside(array, part)}, i64 {self.where(address)[0]}")
 
     def reach(self, address, kind, what):
         """A test before a read or a write of a type."""
@@ -695,7 +714,7 @@ class Body:
                 self.assume(self.new(f"select i1 {unset}, i1 true, i1 {self.new(f'icmp ult i64 {self.wide(kind, result)}, {most}')}"))
             return
         if self.kept(address):
-            self.size[result] = tuple(self.new(f"load i64, ptr {beside(address, part)}") for part in "on")
+            self.size[result] = tuple(self.new(f"load i64, ptr {self.keeps(address, part)}") for part in "on")
             return
         name = re.search(r"@rws_r, i32 0, i32 (\d+)", address)
         if not name and address in self.defs:
@@ -749,7 +768,7 @@ class Body:
             self.out[-1] = self.out[-1].replace(f"ptr {value}, ptr", f"ptr {self.steady[value]}, ptr", 1)
         if kind == "ptr" and self.kept(address):
             for part, number in zip("on", self.where(value)):
-                self.out.append(f"  store i64 {number}, ptr {beside(address, part)}")
+                self.out.append(f"  store i64 {number}, ptr {self.keeps(address, part)}")
 
     def set_field(self, kind, value, base, struct, index):
         """That what the notes on the fields of a struct say still holds, once one is set."""
@@ -878,10 +897,26 @@ class Body:
                 for i, pointer in pointers:
                     if size != "0" and not self.one(pointer, size):
                         self.test(self.where(pointer), size, "writes" if i == 0 else "reads", self.line)
+                    if i == 0 and pointer in self.arrays:
+                        self.out += [line.replace(f"{pointer},", f"{beside(pointer, part)},", 1) for part in "on"]
             self.out.append(line)
             return
-        if name == "rws_trusted_bound":
-            self.assume(arguments[0].split(" ")[-1])
+        if name == "rws_room":
+            offset, extent = self.where(pointers[0][1])
+            self.out.append(f"  {result} = sub i64 {extent}, {offset}")
+            self.rooms.append((self.block, self.new(f"icmp ule i64 {offset}, {extent}")))
+            return
+        if name in ("rws_bound", "rws_trusted_bound"):
+            # that so much is left somewhere also says that it is not past the end
+            so, rooms, self.rooms = arguments[0].split(" ")[-1], self.rooms, []
+            for block, inside in rooms:
+                if block != self.block:
+                    raise ValueError(f"{self.file}:{self.line}: RWS_ROOM() with && or ||, which takes a note of its own")
+                so = self.new(f"and i1 {so}, {inside}")
+            if name == "rws_trusted_bound":
+                self.assume(so)
+                return
+            self.claim(so, "says what may not be so, and so reaches", self.line)
             return
         if name == "rws_each_below":
             # what was written before was below what it said then
@@ -948,9 +983,10 @@ class Body:
             self.size[result] = "0", self.unknown()
 
     def only_read(self, arguments, name):
-        """The numbers of the arguments that are pointers to const, which a call is taken not to write to."""
+        """The numbers of the arguments that are pointers to const, which a call is taken not to write to, and those to what it says is steady."""
         listed = self.s.signatures.get(name) or ()
-        return {len(arguments) - len(listed) + i for i, (_, kind) in enumerate(listed) if self.s.types.constant(kind)}
+        steady = {note[7:] for note in self.s.notes["function"].get(name, ()) if note.startswith("steady:")}
+        return {len(arguments) - len(listed) + i for i, (parameter, kind) in enumerate(listed) if self.s.types.constant(kind) or parameter in steady}
 
     def untouched(self, line, text, arguments, read):
         """A call that says of each argument that is a pointer to const that it is only read."""

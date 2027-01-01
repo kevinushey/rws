@@ -61,13 +61,22 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned |
 | `RWS_EACH_BELOW(p, n)` | each element that is set or read through the variable `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
+| `RWS_BOUND(claim)` | this is so; in a loop, each time that the code comes here |
+| `RWS_ROOM(p)` | within one of these claims: the bytes that there are at `p` |
 | `RWS_TRUSTED_BOUND(claim, why)` | this is so, for a reason the checker cannot see |
 
 All but the last and `RWS_STEADY()` are checked as well as used: what a
 function requires where it is called, what it ensures where it returns, and
-what a field or an element has where it is set. A reader of a block inside a block works in
-the output of the outer one, so that `work` has a size that no field says.
-`work_room` is a ghost for that.
+what a field or an element has where it is set. A reader of a block inside a
+block works in the output of the outer one, so that `work` has a size that no
+field says. `work_room` is a ghost for that.
+
+Notes are not a reason to write code in another way. Where a loop is not
+proved, say with `RWS_BOUND()` what holds each time around it. A ghost that
+counts down what is left is easier to prove than a product. Where that is not
+enough, `RWS_TRUSTED_BOUND()` says why it is so. Nothing looks at that reason
+again, so make the claim no wider than it has to be: if it takes a check that
+came before, have it hold only where that check passed.
 
 ## Whether a proof means anything
 
@@ -95,12 +104,13 @@ what a function of R's or of the C library is given is large enough.
 
 ## Where it stands
 
-In December 2026, of 16,720 tests in the library, clang proves 14,384 by
-itself, and `bounds_proof.py` 214 more. Of the 2,122 that are left, 561 are
+In December 2026, of 16,749 tests in the library, clang proves 14,419 by
+itself, and `bounds_proof.py` 209 more. Of the 2,121 that are left, 556 are
 of memory that nothing says the size of. Most of the others need notes as
 well.
 
 `rws-decompress.c`, which decodes the blocks of a file, is the first that
-has all of its notes: nothing is left of its 350 tests. That takes for
-granted what the notes say of functions in other files, which is checked
-there, and a few of those have no notes yet.
+has all of its notes: nothing is left of its 381 tests. That takes for
+granted 14 claims with `RWS_TRUSTED_BOUND()`, and what the notes say of
+functions in other files. The second is checked there, and a few of those have
+no notes yet.
