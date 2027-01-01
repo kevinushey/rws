@@ -21,7 +21,7 @@ bool rws_digits_value(const rws_digits* shape, SEXP string, unsigned* length, ui
   const char* s = CHAR(string);
   RWS_GHOST(unsigned whole = (unsigned) n + shape->prefix + shape->suffix;)
   RWS_BOUND(whole == (unsigned) LENGTH(string));
-  RWS_TRUSTED_BOUND(RWS_ROOM(s) > whole, "a string of R's ends with a zero byte after its LENGTH() bytes");
+  RWS_BOUND(RWS_ROOM(s) > whole);
   if (memcmp(s, shape->affix, shape->prefix) != 0 ||
       memcmp(s + shape->prefix + n, shape->affix + shape->prefix, shape->suffix) != 0)
     return false;
@@ -53,7 +53,7 @@ bool rws_digits_shape(const SEXP* strings, R_xlen_t n, rws_digits* shape, bool* 
 
     const char* s = CHAR(string);
     size_t length = (size_t) LENGTH(string);
-    RWS_TRUSTED_BOUND(RWS_ROOM(s) > length, "a string of R's ends with a zero byte after its LENGTH() bytes");
+    RWS_BOUND(RWS_ROOM(s) > length);
     if (length > 2 * RWS_DIGITS_AFFIX_MAX + RWS_DIGITS_MAX)
       return false;
     if (first == NULL) {

@@ -30,7 +30,7 @@ bool rws_timestamp(SEXP string, int* seconds)
   if (LENGTH(string) != 19 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
-  RWS_TRUSTED_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string), "a string of R's ends with a zero byte after its LENGTH() bytes");
+  RWS_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string));
   if (s[4] != '-' || s[7] != '-' || s[10] != ' ' || s[13] != ':' || s[16] != ':')
     return false;
 
@@ -73,7 +73,7 @@ bool rws_date(SEXP string, rws_day* day)
   if (LENGTH(string) != 10 || Rf_getCharCE(string) != CE_NATIVE)
     return false;
   const char* s = CHAR(string);
-  RWS_TRUSTED_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string), "a string of R's ends with a zero byte after its LENGTH() bytes");
+  RWS_BOUND(RWS_ROOM(s) > (unsigned) LENGTH(string));
   if (s[4] != '-' || s[7] != '-')
     return false;
 

@@ -1492,6 +1492,7 @@ RWS_GHOST(enum { QR_PLAN_BYTES = sizeof(qr_plan) };)
 RWS_CONSTANT(QR_PLAN_BYTES)
 RWS_TAKES(space, RWS_VALUE(QR_PLAN_BYTES) + PLAN_DOUBLES(rows, columns) * 8 + 3 * columns)
 RWS_REQUIRES(columns <= RWS_QR_MAX_COLUMNS && columns < rows)
+RWS_ENSURES(result->rows == rows && result->columns == columns)
 static qr_plan* plan_at(void* space, size_t rows, size_t columns)
 {
   qr_plan* plan = space;
