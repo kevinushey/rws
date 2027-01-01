@@ -112,11 +112,22 @@ The checker measures space for an array in whole elements. It divides
 the bytes left by the element size before comparing with a proposed count.
 Multiplying the count by the size first could let a wrapped product pass.
 This applies at calls, at pointer field assignments and at returns.
+On arm64, clang can pass a large struct by value as a pointer to a copy.
+When the parameter is a struct and the debug information says to follow
+the pointer (`DW_OP_deref`), the checker uses the size of that struct.
 
 Clang can test for either of two adjacent filter tags by masking off the
 low bit. It can also subtract the end of a range and compare unsigned.
 The prover relates both tests to the original tag, so that a minimum
 length for a range of tags applies to the corresponding metadata reads.
+For a block length, clang can instead subtract the minimum and compare
+the unsigned difference with the number of allowed lengths. The prover
+accounts for wraparound in both forms.
+
+A function such as `hex_key()` can return zero in many places. When
+clang combines these returns, the prover considers up to twelve paths
+into the same block. At a call, only a `range` attribute on the return
+value bounds the result. An argument can have a range of its own.
 
 Each function that other sources can call, or that has a note, is looked at
 by itself. Other functions are looked at where they are called, and need no
@@ -219,9 +230,9 @@ this build, and what comes after a line that is reported.
   bytes or returns −1. A string passed to `strlen()` includes its
   terminating byte. The checker uses that fact for an otherwise unknown
   extent, leaving explicit bounds on a prefix alone.
-- Zstandard keeps to its notes, including the bound on the number of
-  bytes written by `rws_zstd_compress()`. The checker skips the wrapper
-  and Zstandard itself.
+- The checker skips Zstandard and its wrappers. It takes for granted
+  that `rws_zstd_compress()`, `rws_zstd_text()`, `rws_zstd_raw_frame()`
+  and `rws_zstd_match()` return at most the destination capacity.
 - What a field with a note is set to is looked at where that is done. Whoever
   sets a pointer and its number sets the number first. The checker also
   handles `{ pointer, count }` when the next store sets that pointer's
@@ -235,19 +246,18 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, the checker and Apple
-clang 21 settle 14,699 of the library's 17,060 checks before the
-integer prover runs. Either prover proves 348 more. Of the 2,013
-left, 441 are on memory of unknown size. Homebrew clang 23.1.8 leaves
-2,015 open across the library, including 441 of unknown size.
+clang 21 settle 14,903 of the library's 17,207 checks before the
+integer prover runs. Either prover proves 407 more. Of the 1,897
+left, 400 are on memory of unknown size. Homebrew clang 23.1.8 leaves
+the same totals across the library. All checks left in the four files
+below are on memory of known size.
 
-The per-file counts below use Apple clang 21.
-
-| Source | Checks | Unproved | Of unknown size |
+| Source | Checks | Unproved with Apple clang 21 | Unproved with clang 23.1.8 |
 |---|---:|---:|---:|
 | `rws-io.c` | 970 | 0 | 0 |
 | `rws-format.c` | 302 | 0 | 0 |
-| `rws-compress.c` | 1,565 | 139 | 17 |
-| `rws-decompress.c` | 390 | 0 | 0 |
+| `rws-compress.c` | 1,691 | 46 | 45 |
+| `rws-decompress.c` | 390 | 0 | 1 |
 
 The writer counts bytes sent to a file separately from bytes in memory.
 When filling borrowed spans from the end, it checks their offsets and
@@ -264,6 +274,15 @@ flush. The compression proof follows the writer through `process_block()`
 and the local `block_search`. The interrupt test hook only receives
 its own counters.
 
+The checker follows the allocation of the compression workspace through
+its three buffers, including the extra room for frames. It checks the
+copies of compressed planes, the run-length encoder and the growth of
+the buffers that keep measured blocks. The remaining checks in
+`rws-compress.c` include sample offsets, gathering records by stream,
+sparse encodings and the sizes of split blocks. In `rws-write.c`,
+`trial_flush()` still has to show that the length passed to
+`rws_string_planes()` fits in a block.
+
 Apple clang 21 and Homebrew clang 23.1.8 both leave zero open checks
 in `rws-format.c`. The checker verifies that every filter's version
 fits in the feature bitmap and that every packed entry has an element
@@ -276,8 +295,9 @@ The checker verifies these lengths when choosing a candidate. A trial
 can return zero to decline, and a constant packed block can still be
 chosen with zero bytes.
 
-`rws-decompress.c`, which decodes the blocks of a file, is the first that
-has all of its notes. Nothing is left of its 390 tests. That takes for
-granted 14 claims with `RWS_TRUSTED_BOUND()`, and what the notes say of
-functions in other files. The second is checked there, and a few of those have
-no notes yet.
+Apple clang 21 and the prover settle all 390 checks in
+`rws-decompress.c`. This relies on 14 claims with
+`RWS_TRUSTED_BOUND()` and the notes of functions in other files.
+The checker verifies those notes where the functions are defined.
+With Homebrew clang 23.1.8, one precondition of the call to
+`rws_read_block_data()` in `read_records()` remains open.

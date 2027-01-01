@@ -275,6 +275,8 @@ impl<'a> Body<'a> {
                 .collect();
             let at = if let Some(c) = rx!(r"\b(?:sret|byval)\((.+?)\)(?: |$)").captures(param) {
                 range(Self::bytes(&c[1]))
+            } else if let Some(bytes) = ty.indirect {
+                range(bytes.to_string())
             } else {
                 let size =
                     self.sized(r, sizes.iter().map(String::as_str), &ty, Lookup::Parameters)?;

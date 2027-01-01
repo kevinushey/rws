@@ -3054,10 +3054,11 @@ void rws_write_contexts(rws_writer* w, const uint8_t* data, unsigned width)
   rws_category(w, RWS_STAT_numeric);
   rws_writer_flush(w, 1);
 
-  uint8_t* values = rws_writer_scratch(w, p->distinct * width);
+  size_t bytes = p->distinct * width;
+  uint8_t* values = rws_writer_scratch(w, bytes);
   rws_gather(values, p->transform != VALUES ? h->transformed : data, h->firsts, p->distinct, width);
   rws_prediction saved = rws_suspend_prediction(w);
-  rws_write_kept(w, &w->coded_values[p->transform != VALUES], values, p->distinct * width, width);
+  rws_write_kept(w, &w->coded_values[p->transform != VALUES], values, bytes, width);
   w->prediction = saved;
   write_coded(w);
   if (w->stats != NULL && p->transform != VALUES)

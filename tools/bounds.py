@@ -249,6 +249,7 @@ class Body:
         self.size, self.count = {}, 0  # pointer -> (bytes from the start of its object, bytes of that)
         self.names = {}  # register of a function of R's -> its name
         self.unknowns = set()
+        self.indirect = {}  # sizes of struct arguments supplied as pointers to copies
         self.here, self.used = None, {}  # the structs that the function can reach, and their fields that it uses
         self.steady = {}  # a parameter whose struct stays as it is -> a copy of it
         self.incoming = {}  # entry value, or None if the field is proved untouched
@@ -610,6 +611,8 @@ class Body:
             notes = ["has:" + text for n, text in self.takes(self.name) if n == name]
             if by:
                 self.size[register] = "0", self.bytes_of(by.group(1))
+            elif register in self.indirect:
+                self.size[register] = "0", self.indirect[register]
             elif notes:
                 self.size[register] = self.sized(register, notes, number, lambda path: self.parameter(path, names))
             elif self.name in self.s.internal:
@@ -672,7 +675,12 @@ class Body:
             if found and self.s.info.number(found.group(2), "arg"):
                 variable = self.s.info
                 register = kept.get(found.group(1), found.group(1))
-                result[register] = variable.text(found.group(2), "name"), variable.ref(found.group(2), "type")
+                number = variable.ref(found.group(2), "type")
+                result[register] = variable.text(found.group(2), "name"), number
+                if "!DIExpression(DW_OP_deref)" in line:
+                    obj = self.s.types.strip(number)
+                    if variable.nodes.get(obj, "").startswith("!DICompositeType(tag: DW_TAG_structure_type,"):
+                        self.indirect[register] = str(variable.number(obj, "size") // 8)
         return result
 
     def parameter(self, path, names):

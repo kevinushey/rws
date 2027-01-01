@@ -87,3 +87,18 @@ void optional(buffer* b, size_t* n)
     b->data[0] = 0;
   }
 }
+
+typedef struct packet {
+  uint64_t words[6];
+} packet;
+
+void argument_copy(packet p)
+{
+  RWS_BOUND(RWS_ROOM(&p) >= sizeof(packet));
+  RWS_BOUND(RWS_ROOM(&p) > sizeof(packet)); //!
+}
+
+void pointer_argument(packet* p)
+{
+  RWS_BOUND(RWS_ROOM(p) > sizeof(packet)); //!
+}

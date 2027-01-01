@@ -24,14 +24,14 @@ static void consider(rws_encoding* best, const rws_encoding* candidate, size_t n
    trial reuses the original packing scratch. */
 typedef struct block_search {
   rws_writer* writer;
-  const uint8_t* data;
-  size_t n;
+  size_t n RWS_AT_MOST(RWS_BLOCK_SIZE);
+  const uint8_t* data RWS_HAS(n);
   unsigned width RWS_FIXED;
   struct block_trial* trial;
   rws_diagnostics* stats;
   rws_encoding best;
   uint8_t header[RWS_BLOCK_HEADER_MAX];
-  size_t length;
+  size_t length RWS_AT_MOST(RWS_BLOCK_HEADER_MAX);
   const rws_packing* plan;
   rws_packing alternative;
   bool have_alternative;
@@ -52,11 +52,13 @@ static void choose_block(block_search* search, rws_encoding best, const rws_pack
 
 /* A trial may need both a block and a frame. Keep the winner intact
    and use the middle buffer only for the one that needs it. */
+RWS_RETURNS(RWS_BLOCK_SIZE)
 static uint8_t* spare_block(const rws_block_workspace* space, const rws_encoding* best)
 {
   return best->data == space->first ? space->second : space->first;
 }
 
+RWS_RETURNS(RWS_BLOCK_SIZE)
 static uint8_t* candidate_buffer(const block_search* search)
 {
   const rws_block_workspace* space = &search->writer->workspace;
@@ -64,8 +66,8 @@ static uint8_t* candidate_buffer(const block_search* search)
 }
 
 typedef struct trial_buffers {
-  uint8_t* block;
-  uint8_t* frame;
+  uint8_t* block RWS_HAS(RWS_BLOCK_SIZE);
+  uint8_t* frame RWS_HAS(RWS_BLOCK_SIZE);
 } trial_buffers;
 
 static trial_buffers spare_buffers(const block_search* search)
@@ -175,6 +177,8 @@ static bool matching_planes(const uint8_t* source, size_t plane)
  * compress while the first and the last of the planes that did not are
  * still noise, until the next block that has every plane compressed.
  */
+RWS_TAKES(dest, bound) RWS_TAKES(spare, bound) RWS_RETURNS_AT_MOST(bound)
+RWS_REQUIRES(planes > 0 && planes <= RWS_MAX_PLANES)
 static size_t compress_planes(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -204,6 +208,7 @@ static size_t compress_planes(
     if ((around & 1u << k) == 0)
       continue;
 
+    RWS_BOUND(held <= bound);
     frames[k] = rws_zstd_compress(w->workspace.encoder, source + k * plane, plane, spare + held, bound - held);
     if (frames[k] == 0)
       return 0;
@@ -218,18 +223,23 @@ static size_t compress_planes(
   size_t taken = 0;
   unsigned raw = 0;
   for (unsigned k = 0; k < planes; k++) {
+    RWS_BOUND(size <= bound);
+    RWS_BOUND(taken <= size);
+    size_t room = bound - size;
     const uint8_t* from = source + k * plane;
     uint8_t* to = dest + size;
 
     size_t frame;
     if (between & 1u << k) {
-      frame = rws_zstd_raw_frame(from, plane, to, bound - size);
+      frame = rws_zstd_raw_frame(from, plane, to, room);
     } else if (around & 1u << k) {
-      frame = frames[k] <= bound - size ? frames[k] : 0;
+      if (frames[k] > room)
+        return 0;
+      frame = frames[k];
       memcpy(to, spare + taken, frame);
-      taken += frames[k];
+      taken += frame;
     } else {
-      frame = rws_zstd_compress(w->workspace.encoder, from, plane, to, bound - size);
+      frame = rws_zstd_compress(w->workspace.encoder, from, plane, to, room);
     }
 
     if (frame == 0)
@@ -237,6 +247,7 @@ static size_t compress_planes(
 
     if (frame >= plane)
       raw |= 1u << k;
+    RWS_BOUND(frame <= room);
     size += frame;
 
     /* Below the threshold we still need to try a single frame. Never
@@ -250,6 +261,7 @@ static size_t compress_planes(
     }
   }
 
+  RWS_BOUND(size <= bound);
   if (trial != NULL && between == 0) {
     trial->data = data;
     trial->raw = raw;
@@ -531,6 +543,7 @@ static bool may_lose_like_before(const pack_loss* lost, const uint8_t* data, siz
  * Only the last value at each hash is kept, so a collision can hide
  * a repeat. A zero can count once too often.
  */
+RWS_TAKES(data, RWS_PROBE_SIZE)
 static bool sample_repeats(const uint8_t* data, bool compact, unsigned distinct)
 {
   unsigned minimum = compact ? 24 : RWS_PROBE_SIZE / 16;
@@ -559,6 +572,7 @@ static bool sample_repeats(const uint8_t* data, bool compact, unsigned distinct)
 
 /* Fast and balanced look only at the start. A few missing values
    among otherwise distinct numbers seldom justify a second frame. */
+RWS_TAKES(data, n)
 static bool repeated_doubles(const uint8_t* data, size_t n)
 {
   return n >= RWS_PROBE_SIZE && sample_repeats(data, false, 8);
@@ -599,6 +613,7 @@ static bool try_unshuffled(const rws_writer* w, const uint8_t* data, size_t n, u
    concentration of repeats between the ends can qualify too. If the
    best encoding so far saves at most one byte per double, even a few
    repeated values can make the unshuffled frame smaller. */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 static bool try_plain_frame(const uint8_t* data, size_t n, unsigned width, size_t best)
 {
   if (width != 8 || n < RWS_FRAME_SAMPLE_MIN)
@@ -626,6 +641,8 @@ static bool try_plain_frame(const uint8_t* data, size_t n, unsigned width, size_
  * as any regular steps can fall in with a period of the block, or miss it.
  * Only the last place of each hash is kept, so some repeats go unnoticed.
  */
+RWS_TAKES(data, count * width) RWS_REQUIRES(count >= 2 && count <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
 static bool repeats_sequences(const uint8_t* data, size_t count, unsigned width)
 {
   uint32_t places[2048] = { 0 }; /* counted from one */
@@ -672,6 +689,8 @@ static bool repeats_sequences(const uint8_t* data, size_t count, unsigned width)
  * judged by it. Nor is one that comes to very little already: compressing
  * all of that takes hardly longer than the sample does.
  */
+RWS_TAKES(data, n) RWS_TAKES(scratch, RWS_BLOCK_SIZE) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
 static bool sample_loses(
   rws_zstd_encoder* encoder,
   const uint8_t* data,
@@ -731,16 +750,21 @@ static bool plain_like_trial(rws_writer* w, block_trial* trial, const uint8_t* d
 /* Recognize the bytes of one new 32-digit key, with or without UUID
    punctuation. The two-byte length and encoding are part of the match.
    Return its width including that header, or zero for a literal. */
+RWS_TAKES(p, left) RWS_TAKES(packed, 16) RWS_TAKES(style, 1)
+RWS_RETURNS_AT_MOST(left) RWS_RETURNS_ZERO_OR_AT_LEAST(34)
 static unsigned hex_key(const uint8_t* p, size_t left, uint8_t* packed, uint8_t* style)
 {
   if (left < 34 || (p[0] != 0x82 && p[0] != 0xa2) || p[1] != 2)
     return 0;
   bool dashed = p[0] == 0xa2;
+  unsigned width = dashed ? 38 : 34;
+  if (left < width)
+    return 0;
   p += 2;
 
   uint8_t digits[32];
   if (dashed) {
-    if (left < 38 || p[8] != '-' || p[13] != '-' || p[18] != '-' || p[23] != '-')
+    if (p[8] != '-' || p[13] != '-' || p[18] != '-' || p[23] != '-')
       return 0;
     memcpy(digits, p, 8);
     memcpy(digits + 8, p + 9, 4);
@@ -770,12 +794,14 @@ static unsigned hex_key(const uint8_t* p, size_t left, uint8_t* packed, uint8_t*
   if (!valid || (cases & 0x60) == 0x60)
     return 0;
   *style = (uint8_t) (dashed | ((cases & 0x40) >> 5));
-  return dashed ? 38 : 34;
+  return width;
 }
 
 /* The high-entropy digits stay raw. Compress just their styles and the
    intervening bytes, including references or parts of a split literal.
    A missed key costs space only in this trial. */
+RWS_TAKES(data, n) RWS_TAKES(dest, n) RWS_RETURNS_AT_MOST(n)
+RWS_REQUIRES(n >= 1024 && n <= RWS_BLOCK_SIZE)
 static size_t encode_hex(rws_block_workspace* space, const uint8_t* data, size_t n, uint8_t* dest)
 {
   /* A length alone would also match ordinary text of that width.
@@ -797,26 +823,29 @@ static size_t encode_hex(rws_block_workspace* space, const uint8_t* data, size_t
   /* With at least 34 bytes consumed per 16-byte key, the keys plus
      their eight-byte header always fit in a block of at least 4 KiB. */
   size_t packed = 8;
-  unsigned run = 0;
+  size_t run = 0; /* first byte of the literal run, just after its command */
   for (size_t i = 0; i < n;) {
     uint8_t style;
-    unsigned width = hex_key(data + i, n - i, dest + packed, &style);
-    if (used + 2 > n)
+    if (used > n - 2 || packed > n - 16)
       return 0;
+    unsigned width = hex_key(data + i, n - i, dest + packed, &style);
     if (width) {
       packed += 16;
       commands[used++] = style;
       i += width;
       run = 0;
     } else {
-      if (!run)
+      if (!run) {
         commands[used++] = 3;
-      commands[used - run - 1]++;
+        run = used;
+      }
+      commands[run - 1]++;
       commands[used++] = data[i++];
-      if (++run == 252)
+      if (used - run == 252)
         run = 0;
     }
   }
+  RWS_BOUND(packed <= n);
   if (packed == 8)
     return 0;
   uint32_t header[] = { (uint32_t) packed, (uint32_t) used };
@@ -880,24 +909,25 @@ static rws_encoding encode_block(
 
   /* Each candidate has room for the header in front of it, so that the
      two leave in one write. */
-  size_t bound = space->frame_bound;
+  size_t bound = RWS_BLOCK_SIZE + space->frame_extra;
   uint8_t* filtered = space->first;
   uint8_t* compressed = space->second;
   uint8_t* recompressed = space->third;
 
   rws_encoding best = { data, n, RWS_CODEC_STORED, RWS_FILTER_NONE };
-  rws_encoding shuffled = { compressed, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  size_t shuffled_size = 0;
   size_t packed_size = packing ? rws_packed_size(n / width, packing->bits) : n;
 
   if (!follow) {
     const uint8_t* source = data;
+    unsigned filter = RWS_FILTER_NONE;
     if (rws_is_element_width(width)) {
       /* When 'filtered' holds a plain frame there is no packing plan,
          so the block-sized code buffer is free for shuffling. */
       uint8_t* bytes = plain->size != 0 ? (uint8_t*) space->codes : filtered;
       rws_shuffle(data, bytes, n, width);
       source = bytes;
-      shuffled.filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
+      filter = width == 4 ? RWS_FILTER_SHUFFLE4 : RWS_FILTER_SHUFFLE8;
     }
 
     /* Allow for the entire packed header. Compact may try a single
@@ -908,12 +938,12 @@ static rws_encoding encode_block(
       budget = packed_size + RWS_BLOCK_HEADER_MAX;
 
     /* the room for packed and compressed bits is not in use yet */
-    shuffled.size = compress_planes(
+    shuffled_size = compress_planes(
       w,
       stats,
       source,
       n,
-      rws_filter_width(shuffled.filter),
+      rws_is_element_width(width) ? width : 1,
       compressed,
       recompressed,
       bound,
@@ -921,8 +951,10 @@ static rws_encoding encode_block(
       planes,
       budget
     );
-    if (shuffled.size != 0)
+    if (shuffled_size != 0) {
+      rws_encoding shuffled = { compressed, shuffled_size, RWS_CODEC_ZSTD, filter };
       consider(&best, &shuffled, n, NULL);
+    }
 
     if (plain->size != 0)
       consider(&best, plain, n, NULL);
@@ -945,7 +977,7 @@ static rws_encoding encode_block(
       worthwhile = packs_like_trial(w, trial, data, width, packed.size);
 
     size_t probe = 0;
-    if (worthwhile && lost != NULL && best.data == shuffled.data && may_lose_like_before(lost, data, shuffled.size)) {
+    if (worthwhile && lost != NULL && best.data == compressed && may_lose_like_before(lost, data, shuffled_size)) {
       probe = probe_packed(w, data, width, packing);
       worthwhile = trial_limit(probe) < lost->probe;
     }
@@ -959,8 +991,8 @@ static rws_encoding encode_block(
       rws_pack(data, n, width, packing, space->wholes, space->codes, filtered);
       consider(&best, &packed, n, packing);
 
-      rws_encoding repacked = { recompressed, 0, RWS_CODEC_ZSTD, packed.filter };
-      repacked.size = rws_zstd_compress(space->encoder, filtered, packed.size, recompressed, bound);
+      size_t size = rws_zstd_compress(space->encoder, filtered, packed.size, recompressed, bound);
+      rws_encoding repacked = { recompressed, size, RWS_CODEC_ZSTD, packed.filter };
       if (repacked.size != 0)
         consider(&best, &repacked, n, packing);
 
@@ -972,7 +1004,7 @@ static rws_encoding encode_block(
            into far less than that as well: there is nothing to sample
            for, as there is not where no block follows. A sample that was
            taken to get here is as good as new. */
-        bool lost_by_far = best.data == shuffled.data && shuffles_far_smaller(shuffled.size, lost->size);
+        bool lost_by_far = best.data == compressed && shuffles_far_smaller(shuffled_size, lost->size);
         bool sampled = lost_by_far && !lost->final;
         if (sampled && probe == 0)
           probe = probe_packed(w, data, width, packing);
@@ -990,7 +1022,7 @@ typedef struct rws_records {
   uint8_t encoded[RWS_BLOCK_SIZE];
   size_t size[RWS_RECORD_PARTS];
   size_t end;
-  size_t count;
+  size_t count RWS_AT_MOST(RWS_BLOCK_SIZE / 4);
   rws_diagnostics stats;
 } rws_records;
 
@@ -1013,6 +1045,8 @@ void rws_note_record(rws_writer* w, size_t n, unsigned kind)
   unsigned part = kind == RWS_REAL ? RWS_RECORD_DOUBLE : RWS_RECORD_LOGICAL;
   if (kind == RWS_INT)
     part = n == 4 ? RWS_RECORD_ID : RWS_RECORD_INTEGER;
+  if (records->count == RWS_BLOCK_SIZE / 4)
+    rws_error("rws: internal error: too many records in a block");
   size_t gap = w->size - n - records->end;
   records->map[records->count++] = (uint32_t) ((gap << 12) | n | (part - RWS_RECORD_LOGICAL));
   records->size[part] += n;
@@ -1143,6 +1177,8 @@ static bool try_adjacent(
  * behind the byte that says which there are. Returns what they take, or 0
  * if that is no less than the block. 'out' is NULL to measure them only.
  */
+RWS_TAKES(stream, RWS_VALUE(RWS_RECORD_PARTS)) RWS_TAKES(size, RWS_VALUE(RWS_RECORD_PARTS))
+RWS_TAKES(out, n) RWS_RETURNS_AT_MOST(n)
 static size_t encode_streams(
   rws_writer* w,
   uint8_t* const* stream,
@@ -1153,6 +1189,8 @@ static size_t encode_streams(
   rws_diagnostics* stats
 ) {
   uint8_t parts = 0;
+  if (n <= 1)
+    return 0;
   size_t used = 1;
   for (unsigned i = 0; i < RWS_RECORD_PARTS; i++) {
     if (!size[i])
@@ -1171,7 +1209,7 @@ static size_t encode_streams(
       account_plan(stats, &packing, packed, child.filter);
     uint8_t header[RWS_BLOCK_HEADER_MAX];
     size_t prefix = rws_encode_block_header(header, size[i], &child, plan);
-    if (used + prefix + child.size >= n)
+    if (used >= n || prefix >= n - used || child.size >= n - used - prefix)
       return 0;
     if (out != NULL) {
       memcpy(out + used, header, prefix);
@@ -1219,6 +1257,7 @@ size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* siz
   return block_size(n, &gathered, NULL);
 }
 
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE) RWS_RETURNS_AT_MOST(n)
 static size_t encode_records(rws_writer* w, size_t n, rws_diagnostics* stats)
 {
   rws_records* records = w->records;
@@ -1313,6 +1352,7 @@ static void account_block(
  * that either test stops lost, and those that won saved little: see
  * tools/subdivision.md.
  */
+RWS_RETURNS_ZERO_OR_AT_LEAST(MIN_SPLIT_STEP) RWS_RETURNS_AT_MOST(RWS_BLOCK_SIZE)
 static size_t subdivision(
   rws_writer* w,
   const uint8_t* data,
@@ -1345,15 +1385,17 @@ static size_t subdivision(
 
 /* The smallest step bounds the number of holes for borrowed spans. */
 typedef struct split_blocks {
-  uint8_t* children;
-  size_t size; /* of the children, without the spans */
-  size_t count;
+  uint8_t* children RWS_HAS(RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX);
+  size_t size RWS_AT_MOST(RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX); /* excluding spans */
+  size_t count RWS_AT_MOST(RWS_BLOCK_SIZE / MIN_SPLIT_STEP);
   bool unfiltered; /* whether any child has no filter */
   rws_borrowed spans[RWS_BLOCK_SIZE / MIN_SPLIT_STEP];
 } split_blocks;
 
 /* Preserve the whole block before reusing its buffers. Return the size
    of a strictly smaller layout or zero. Neither outcome emits bytes. */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(step >= MIN_SPLIT_STEP && step <= RWS_BLOCK_SIZE)
 static size_t stage_split(
   rws_writer* w,
   const uint8_t* data,
@@ -1372,13 +1414,16 @@ static size_t stage_split(
     if (space->split == NULL)
       rws_no_memory("rws: cannot allocate memory");
   }
+  /* The whole block could always have been stored as it was. */
+  if (length > RWS_BLOCK_HEADER_MAX || best->size > RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX - length)
+    rws_error("rws: internal error: oversized block");
   size_t limit = length + best->size;
   if (best->data != data) {
     memcpy(space->split + length, best->data, best->size);
     best->data = space->split + length;
   }
   split->count = 0;
-  split->size = 0;
+  size_t stored = 0;
   split->unfiltered = false;
   split->children = space->split + limit;
   rws_diagnostics staged;
@@ -1393,9 +1438,10 @@ static size_t stage_split(
     size_t size = n - offset < step ? n - offset : step;
     rws_packing packing;
     bool packed = rws_pack_plan(from, size, width, &packing, space->wholes);
-    rws_encoding plain = { space->first, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+    size_t plain_size = 0;
     if (w->policy.mode != RWS_COMPACT && !packed && width == 8 && repeated_doubles(from, size))
-      plain.size = rws_zstd_compress(space->encoder, from, size, space->first, size);
+      plain_size = rws_zstd_compress(space->encoder, from, size, space->first, size);
+    rws_encoding plain = { space->first, plain_size, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
 
     const rws_packing* plan = packed ? &packing : NULL;
     rws_encoding child = encode_block(w, stats, from, size, width, NULL, false, plan, &plain);
@@ -1408,32 +1454,42 @@ static size_t stage_split(
     }
     uint8_t prefix[RWS_BLOCK_HEADER_MAX];
     size_t bytes = rws_encode_block_header(prefix, size, &child, plan);
-    if (used + bytes + child.size >= limit)
+    if (used >= limit || bytes >= limit - used || child.size >= limit - used - bytes)
       return 0;
+    RWS_BOUND(stored <= used);
     if (stats != NULL) {
       account_block(w, stats, data, &child, bytes + child.size);
       account_plan(stats, &packing, packed, child.filter);
     }
-    memcpy(split->children + split->size, prefix, bytes);
+    memcpy(split->children + stored, prefix, bytes);
     if (child.filter == RWS_FILTER_NONE)
       split->unfiltered = true;
-    split->size += bytes;
+    stored += bytes;
     if (stable && child.data == from) {
-      rws_borrowed span = { split->size, from, size };
+      rws_borrowed span = { stored, from, size };
       split->spans[split->count++] = span;
     } else {
-      memcpy(split->children + split->size, child.data, child.size);
-      split->size += child.size;
+      memcpy(split->children + stored, child.data, child.size);
+      stored += child.size;
     }
     used += bytes + child.size;
   }
+  split->size = stored;
   if (totals != NULL)
     *totals = staged;
   return used;
 }
 
+/* A span starts after the bytes recorded for the spans before it. */
+static void check_span_offset(size_t start, size_t offset, size_t size)
+{
+  if (offset < start || offset > size)
+    rws_error("rws: internal error: inconsistent block span");
+}
+
 /* Write bytes that have the spans of a vector left out of them. Only a
    stable vector can lend the spans to the result. */
+RWS_TAKES(bytes, size) RWS_TAKES(spans, count)
 static void write_spans(
   rws_writer* w,
   const uint8_t* bytes,
@@ -1444,12 +1500,14 @@ static void write_spans(
   size_t start = 0;
   for (size_t i = 0; i < count; i++) {
     const rws_borrowed* span = &spans[i];
-    rws_writer_write(w, bytes + start, span->offset - start);
+    size_t offset = span->offset;
+    check_span_offset(start, offset, size);
+    rws_writer_write(w, bytes + start, offset - start);
     if (rws_writer_borrows(w, span->n))
       rws_writer_borrow(w, span->data, span->n);
     else
       rws_writer_write(w, span->data, span->n);
-    start = span->offset;
+    start = offset;
   }
   rws_writer_write(w, bytes + start, size - start);
 }
@@ -1457,6 +1515,7 @@ static void write_spans(
 /* Try one KiB of byte-aligned codes before committing to a second
    compression pass in balanced mode. Require an estimated saving of
    at least one sixteenth over the current winner, in bytes per value. */
+RWS_RETURNS_AT_MOST(best)
 static size_t compress_aligned(
   rws_writer* w,
   const uint8_t* data,
@@ -1498,6 +1557,8 @@ static void pass_prefix_run(rws_writer* w, bool unfiltered)
 
 /* Keep the smaller of an inner stream and its Zstandard frame,
    including both kinds of header. */
+RWS_TAKES(scratch, RWS_BLOCK_SIZE) RWS_REQUIRES(bytes <= RWS_BLOCK_SIZE / 2)
+RWS_REQUIRES(filter <= RWS_FILTER_PACK8)
 static void try_frame(
   rws_block_workspace* space,
   rws_encoding* best,
@@ -1523,6 +1584,9 @@ static void try_frame(
 
 /* An inner numeric block can use packing, shuffling and Zstandard,
    but never another pair of blocks. */
+RWS_TAKES(values, n) RWS_TAKES(dest, RWS_BLOCK_SIZE / 2) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE / 3) RWS_RETURNS_AT_MOST(n + RWS_BLOCK_HEADER_MAX)
 static size_t encode_numeric(
   rws_writer* w,
   const uint8_t* values,
@@ -1580,6 +1644,7 @@ static size_t encode_numeric(
     }
   }
 
+  RWS_BOUND(best.size <= n);
   size_t length = rws_encode_block_header(dest, n, &best, &packing);
   memcpy(dest + length, best.data, best.size);
   return length + best.size;
@@ -1602,8 +1667,9 @@ static const uint8_t* dominant_value(const uint8_t* data, size_t count, unsigned
 
 /* The default is either a single element or the corresponding element
    of an earlier vector. Only the header differs between the two. */
-RWS_REQUIRES(width == 4 || width == 8)
 RWS_RETURNS_ZERO_OR_AT_LEAST(6)
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 static size_t encode_sparse(
   rws_writer* w,
   const uint8_t* data,
@@ -1695,6 +1761,8 @@ static bool sample_runs(const uint8_t* data, size_t count, unsigned width)
   return varying >= 6 || changes == varying;
 }
 
+RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
 static size_t encode_runs(
   rws_writer* w,
   const uint8_t* data,
@@ -1745,6 +1813,7 @@ size_t rws_string_planes(
   uint8_t* dest
 ) {
   uint8_t* planes = (uint8_t*) space->codes;
+  RWS_BOUND(n > 0);
   size_t at = 0;
   for (size_t j = 0; j < stride; j++)
     for (size_t i = j; i < n; i += stride)
@@ -1838,7 +1907,8 @@ static rws_encoding try_text_encodings(
 
   /* Skip blocks already near 16 bytes per key. For string planes the
      first byte gives the stride, including the two literal header bytes. */
-  if (w->policy.try_hex && eligible && data == w->buffer && best.size > n * 2 / 5 &&
+  if (w->policy.try_hex && eligible && n >= RWS_FILTER_MIN_SIZE &&
+      data == w->buffer && best.size > n * 2 / 5 &&
       (best.codec != RWS_CODEC_STRING_PLANES || best.size * best.data[0] > n * 33 / 2)) {
     uint8_t* dest = spare_block(space, &best);
     size_t size = encode_hex(space, data, n, dest);
@@ -1896,9 +1966,10 @@ static bool try_ordinary_block(block_search* search, bool eligible, bool text)
   /* Keep this candidate for the full comparison if the trial fails.
      Only a frame smaller than the input can win. */
   uint8_t* buffer = space->first;
-  rws_encoding plain = { buffer, 0, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
+  size_t plain_size = 0;
   if (w->policy.mode != RWS_COMPACT && width == 8 && plan == NULL && repeated_doubles(data, n))
-    plain.size = rws_zstd_compress(space->encoder, data, n, buffer, n);
+    plain_size = rws_zstd_compress(space->encoder, data, n, buffer, n);
+  rws_encoding plain = { buffer, plain_size, RWS_CODEC_ZSTD, RWS_FILTER_NONE };
 
   bool use_plain = plain.size != 0 && recent && trial->plain && plain_like_trial(w, trial, data, &plain);
   prefix_trial prefix = { 0 };
@@ -2040,7 +2111,7 @@ static void try_alternative_packing(block_search* search)
   rws_pack(data, n, 8, alternative, space->wholes, space->codes, buffers.block);
   size_t size = rws_packed_size(n / 8, alternative->bits);
   rws_encoding candidate = { buffers.block, size, RWS_CODEC_STORED, RWS_FILTER_PACK8 };
-  size_t compressed = rws_zstd_compress(space->encoder, buffers.block, size, buffers.frame, space->frame_bound);
+  size_t compressed = rws_zstd_compress(space->encoder, buffers.block, size, buffers.frame, RWS_BLOCK_SIZE + space->frame_extra);
   if (compressed != 0) {
     rws_encoding smaller = { buffers.frame, compressed, RWS_CODEC_ZSTD, RWS_FILTER_PACK8 };
     consider(&candidate, &smaller, n, alternative);
@@ -2268,6 +2339,7 @@ static void try_palette(block_search* search)
     w->prediction.sample_savings->lattice += without - best_size(search);
 }
 
+RWS_REQUIRES(search->width == 4 || search->width == 8)
 static void try_sparse_filters(block_search* search, bool runs)
 {
   rws_writer* w = search->writer;
@@ -2368,6 +2440,7 @@ void rws_forget_measured(rws_writer* w)
   if (m->capacity > KEEP_MEASURED) {
     free(m->bytes);
     m->bytes = NULL;
+    m->size = 0;
     m->capacity = 0;
   }
 }
@@ -2391,36 +2464,41 @@ static bool start_recording(rws_writer* w, const void* data, size_t n, unsigned 
 
 /* The record only saves time. Without the memory for it, the literal is
    made again. */
+RWS_TAKES(data, n)
 static void record_bytes(rws_measured* m, const void* data, size_t n)
 {
   size_t limit = m->limit ? m->limit : MAX_MEASURED;
-  if (!m->recording || n > limit - m->size) {
+  if (!m->recording || m->size > limit || n > limit - m->size) {
     m->recording = false;
     return;
   }
 
-  if (n > m->capacity - m->size) {
+  RWS_BOUND(m->size <= RWS_ROOM(m->bytes));
+  size_t needed = m->size + n;
+  if (needed > m->capacity) {
     size_t capacity = m->capacity == 0 ? RWS_BLOCK_SIZE : m->capacity;
-    while (n > capacity - m->size)
+    while (capacity < needed)
       capacity *= 2;
     uint8_t* bytes = realloc(m->bytes, capacity);
     if (bytes == NULL) {
       m->recording = false;
       return;
     }
-    m->bytes = bytes;
     m->capacity = capacity;
+    m->bytes = bytes;
   }
   memcpy(m->bytes + m->size, data, n);
-  m->size += n;
+  m->size = needed;
 }
 
 /* The next 'n' bytes are those of the vector. */
+RWS_TAKES(data, n)
 static void record_span(rws_measured* m, const void* data, size_t n)
 {
   if (!m->recording)
     return;
 
+  RWS_BOUND(m->n_spans <= m->span_capacity);
   if (m->n_spans == m->span_capacity) {
     size_t capacity = m->span_capacity == 0 ? 16 : 2 * m->span_capacity;
     rws_borrowed* spans = realloc(m->spans, capacity * sizeof(*spans));
@@ -2428,8 +2506,8 @@ static void record_span(rws_measured* m, const void* data, size_t n)
       m->recording = false;
       return;
     }
-    m->spans = spans;
     m->span_capacity = capacity;
+    m->spans = spans;
   }
   m->spans[m->n_spans++] = (rws_borrowed) { m->size, data, n };
 }
@@ -2453,9 +2531,11 @@ static void record_split(rws_measured* m, const split_blocks* split)
   size_t start = 0;
   for (size_t i = 0; i < split->count; i++) {
     const rws_borrowed* span = &split->spans[i];
-    record_bytes(m, split->children + start, span->offset - start);
+    size_t offset = span->offset;
+    check_span_offset(start, offset, split->size);
+    record_bytes(m, split->children + start, offset - start);
     record_span(m, span->data, span->n);
-    start = span->offset;
+    start = offset;
   }
   record_bytes(m, split->children + start, split->size - start);
   m->unfiltered |= split->unfiltered;
@@ -2527,6 +2607,7 @@ void rws_forget_parts(rws_writer* w)
   if (kept->part.capacity > KEEP_MEASURED) {
     free(kept->part.bytes);
     kept->part.bytes = NULL;
+    kept->part.size = 0;
     kept->part.capacity = 0;
   }
 }
@@ -2545,23 +2626,26 @@ void rws_start_parts(rws_writer* w, const void* data, size_t n, size_t rows)
 }
 
 /* The record only saves time, as that of a literal does. */
+RWS_TAKES(data, n)
 static bool keep_part_bytes(rws_measured_parts* kept, const void* data, size_t n, size_t limit)
 {
-  if (n > limit - kept->size)
+  if (kept->size > limit || n > limit - kept->size)
     return false;
 
-  if (n > kept->capacity - kept->size) {
+  RWS_BOUND(kept->size <= RWS_ROOM(kept->bytes));
+  size_t needed = kept->size + n;
+  if (needed > kept->capacity) {
     size_t capacity = kept->capacity == 0 ? RWS_BLOCK_SIZE : kept->capacity;
-    while (n > capacity - kept->size)
+    while (capacity < needed)
       capacity *= 2;
     uint8_t* bytes = realloc(kept->bytes, capacity);
     if (bytes == NULL)
       return false;
-    kept->bytes = bytes;
     kept->capacity = capacity;
+    kept->bytes = bytes;
   }
   memcpy(kept->bytes + kept->size, data, n);
-  kept->size += n;
+  kept->size = needed;
   if (kept->size > kept->most)
     kept->most = kept->size;
   return true;
@@ -2596,14 +2680,18 @@ size_t rws_part_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned widt
   const rws_measured* m = &kept->part;
   size_t limit = w->measured.limit ? w->measured.limit : MAX_MEASURED;
   bool whole = m->complete;
+  size_t size = m->size;
+  const uint8_t* bytes = m->bytes;
   size_t start = 0;
-  for (size_t i = 0; whole && i < m->n_spans; i++) {
+  for (size_t i = 0; i < m->n_spans && whole; i++) {
     const rws_borrowed* span = &m->spans[i];
-    whole = keep_part_bytes(kept, m->bytes + start, span->offset - start, limit) &&
+    size_t offset = span->offset;
+    check_span_offset(start, offset, size);
+    whole = keep_part_bytes(kept, bytes + start, offset - start, limit) &&
       keep_part_bytes(kept, span->data, span->n, limit);
-    start = span->offset;
+    start = offset;
   }
-  whole = whole && keep_part_bytes(kept, m->bytes + start, m->size - start, limit);
+  whole = whole && keep_part_bytes(kept, bytes + start, size - start, limit);
   if (!whole) {
     kept->data = NULL;
     return cost;
@@ -2673,6 +2761,7 @@ bool rws_replay_parts(rws_writer* w, const void* data, size_t n, size_t rows, si
  * whatever they are. A change between the samples can leave blocks
  * larger than they need be until the next trial.
  */
+RWS_TAKES(data, n) RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
 static size_t process_block(
   rws_writer* w,
   const uint8_t* data,
@@ -2750,8 +2839,8 @@ static size_t process_block(
 
   block_search search = {
     .writer = w,
-    .data = data,
     .n = n,
+    .data = data,
     .width = width,
     .trial = trial,
     .stats = stats,
@@ -3027,9 +3116,15 @@ void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size
   size_t start = 0;
   for (size_t i = 0; i < kept->n_spans; i++) {
     const rws_borrowed* span = &kept->spans[i];
-    rws_writer_write(w, kept->bytes + start, span->offset - start);
-    rws_writer_write(w, data + ((uintptr_t) span->data - (uintptr_t) kept->data), span->n);
-    start = span->offset;
+    size_t offset = span->offset;
+    check_span_offset(start, offset, kept->size);
+    size_t at = (uintptr_t) span->data - (uintptr_t) kept->data;
+    size_t length = span->n;
+    if (at > n || length > n - at)
+      rws_error("rws: internal error: inconsistent literal span");
+    rws_writer_write(w, kept->bytes + start, offset - start);
+    rws_writer_write(w, data + at, length);
+    start = offset;
   }
   rws_writer_write(w, kept->bytes + start, kept->size - start);
 }

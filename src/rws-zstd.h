@@ -63,6 +63,7 @@ RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_compress(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
 /* Also try level 6 for text and metadata. */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, void* dest, size_t capacity);
 
 /* The fewest and the most bytes that rws_zstd_raw_frame() writes a frame for. */
@@ -76,6 +77,7 @@ size_t rws_zstd_text(rws_zstd_encoder* encoder, const void* source, size_t n, vo
  * which is the point of it. Returns the size of the frame, or zero if it
  * does not fit, or if 'n' is not a size that such a frame is written for.
  */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_raw_frame(const void* source, size_t n, void* dest, size_t capacity);
 
 /*
@@ -124,6 +126,7 @@ void rws_zstd_matcher_move(rws_zstd_matcher* matcher, size_t distance);
  * come after that of the last call in the same buffer. Blocks between the
  * two are taken in as part of the prefix.
  */
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_zstd_match(
   rws_zstd_matcher* matcher,
   const uint8_t* bytes,

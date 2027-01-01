@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone, Default, Debug)]
 pub(super) struct Type {
     pub bytes: Option<u64>,
+    pub indirect: Option<usize>,
     pub composite: bool,
     pub structure: String,
     pub signed: bool,
@@ -154,6 +155,21 @@ impl<'a> DebugInfo<'a> {
         ""
     }
 
+    pub fn parameter(&self, id: &str, line: &str) -> Type {
+        let mut ty = self.describe(id);
+        // On arm64 a large struct passed by value is an ordinary IR
+        // pointer to the argument copy, with no byval attribute.
+        let object = self.strip(id);
+        if line.contains("!DIExpression(DW_OP_deref)")
+            && self
+                .node(object)
+                .starts_with("!DICompositeType(tag: DW_TAG_structure_type,")
+        {
+            ty.indirect = Some(self.number(object, "size") / 8);
+        }
+        ty
+    }
+
     pub fn describe(&self, id: &str) -> Type {
         let node = self.node(self.strip(id));
         let pointer = node.contains("DW_TAG_pointer_type");
@@ -161,6 +177,7 @@ impl<'a> DebugInfo<'a> {
         let to = self.strip(base);
         let object = self.node(to);
         Type {
+            indirect: None,
             bytes: pointer.then(|| (self.number(to, "size") as u64 / 8).max(1)),
             composite: pointer
                 && object.starts_with("!DICompositeType(")

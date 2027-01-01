@@ -45,6 +45,14 @@ fn subtract_scaled_index() {
 }
 
 #[test]
+fn recognizer_size_and_early_returns() {
+    let asked = FxHashSet::from_iter([1, 2, 3, 4]);
+    let body = include_str!("fixtures/recognizer.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([1, 3]));
+}
+
+#[test]
 fn adjacent_tags() {
     let asked = FxHashSet::from_iter([1, 2, 3]);
     let body = include_str!("fixtures/tags.ll");

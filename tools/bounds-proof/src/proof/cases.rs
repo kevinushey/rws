@@ -24,7 +24,8 @@ impl<'a> Proof<'a> {
             if tried.contains(home)
                 || self.split.contains_key(home)
                 || c.loops.contains_key(home)
-                || join.incoming.len() > 6
+                // A recognizer can return zero from many separate tests.
+                || join.incoming.len() > 12
             {
                 continue;
             }

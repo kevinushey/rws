@@ -163,18 +163,24 @@ impl<'a> Proof<'a> {
                 _ => return symbolic(),
             }
         };
-        // Clang tests for a run of adjacent tags with (x - end) < -len.
-        // In unsigned arithmetic that is true outside [end - len, end).
+        // A rotated unsigned comparison tests one interval. For
+        // (x - start) < length, decide which side wraps at zero.
         if matches!(test, "ult" | "uge") {
             if let Some(add) = c.defs.get(p[1]).filter(|op| op.op == "add") {
                 if let (Some(offset), Some(limit)) =
                     (Int::unsigned(add.args[1], bits), Int::unsigned(p[2], bits))
                 {
-                    if offset >= Int::pow2(bits - 1) && limit >= offset {
+                    if offset >= Int::pow2(bits - 1) {
                         let value = self.value(add.args[0], bits, depth);
-                        let lo = Poly::constant(&limit - &offset);
-                        let hi = Poly::constant(&Int::pow2(bits) - &offset);
-                        return if test == "ult" {
+                        let start = &Int::pow2(bits) - &offset;
+                        let wraps = limit >= offset;
+                        let (lo, hi) = if wraps {
+                            (&limit - &offset, start)
+                        } else {
+                            (start.clone(), &start + &limit)
+                        };
+                        let (lo, hi) = (Poly::constant(lo), Poly::constant(hi));
+                        return if (test == "ult") == wraps {
                             vec![
                                 vec![compare("ult", &value, &lo)],
                                 vec![compare("uge", &value, &hi)],

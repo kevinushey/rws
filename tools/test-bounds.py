@@ -104,6 +104,10 @@ def main():
     found = prove((stride, {1, 2}, float("inf")))
     failed += found != {1}
     print(f"{'ok' if found == {1} else 'FAILED'}: subtracting a scaled index")
+    recognizer = (FIXTURES / "recognizer.ll").read_text(encoding="utf-8")
+    found = prove((recognizer, {1, 2, 3, 4}, float("inf")))
+    failed += found != {1, 3}
+    print(f"{'ok' if found == {1, 3} else 'FAILED'}: recognizer size and early returns")
     tags = (FIXTURES / "tags.ll").read_text(encoding="utf-8")
     found = prove((tags, {1, 2, 3}, float("inf")))
     failed += found != {1, 3}

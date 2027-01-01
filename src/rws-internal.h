@@ -375,7 +375,7 @@ enum {
 
 typedef struct rws_diagnostics {
   double values[RWS_STAT_COUNT];
-  unsigned category;
+  unsigned category RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1);
   unsigned mask;
   size_t start;
   size_t plain_trials;
@@ -925,6 +925,7 @@ bool rws_text_goes_on(const rws_text_history* text);
 bool rws_text_matches_as_before(const rws_text_history* text, size_t n, size_t size);
 bool rws_text_may_match(rws_text_history* text, size_t length, size_t n, size_t ordinary);
 void rws_text_compared(rws_text_history* text, size_t n, size_t size, bool won);
+RWS_RETURNS_AT_MOST(capacity)
 size_t rws_match_text(rws_text_history* text, size_t length, size_t n, uint8_t* dest, size_t capacity);
 void rws_free_text(rws_text_history* text);
 
@@ -1002,15 +1003,17 @@ typedef struct rws_decimals {
 
 /* Scratch shared by successive candidates. No predictor history lives here. */
 typedef struct rws_block_workspace {
-  uint8_t* work RWS_OWNED; /* owns the three buffers below, each preceded by room for a header */
-  uint8_t* first RWS_POINTS_INTO(work); /* one uncompressed block */
-  uint8_t* second RWS_POINTS_INTO(work); /* either of these can hold a full Zstandard frame */
-  uint8_t* third RWS_POINTS_INTO(work);
-  size_t frame_bound;
-  uint32_t* codes RWS_OWNED; /* for rws_pack() */
-  int64_t* wholes RWS_OWNED; /* for rws_pack_plan() */
+  /* Three blocks, each preceded by room for a header. The last two
+     each have 'frame_extra' more bytes for a full Zstandard frame. */
+  uint8_t* work RWS_OWNED RWS_HAS(3 * (RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX) + 2 * frame_extra);
+  uint8_t* first RWS_POINTS_INTO(work) RWS_HAS(RWS_BLOCK_SIZE);
+  uint8_t* second RWS_POINTS_INTO(work) RWS_HAS(RWS_BLOCK_SIZE + frame_extra);
+  uint8_t* third RWS_POINTS_INTO(work) RWS_HAS(RWS_BLOCK_SIZE + frame_extra);
+  size_t frame_extra;
+  uint32_t* codes RWS_OWNED RWS_HAS(RWS_BLOCK_SIZE / 4); /* for rws_pack() */
+  int64_t* wholes RWS_OWNED RWS_HAS(RWS_BLOCK_SIZE / 8); /* for rws_pack_plan() */
   rws_zstd_encoder* encoder RWS_OWNED;
-  uint8_t* split RWS_OWNED; /* whole block and possible subdivisions, allocated on demand */
+  uint8_t* split RWS_OWNED RWS_HAS(2 * (RWS_BLOCK_SIZE + RWS_BLOCK_HEADER_MAX));
   rws_decimals decimals;
 } rws_block_workspace;
 
@@ -1130,11 +1133,11 @@ typedef struct rws_measured {
   bool unfiltered;           /* whether any block has no filter */
   rws_features versions;     /* what the blocks need of a reader */
   rws_prediction prediction; /* what the blocks were made with */
-  uint8_t* bytes RWS_OWNED;
-  size_t size;
+  uint8_t* bytes RWS_OWNED RWS_HAS(capacity);
+  size_t size RWS_AT_MOST(capacity);
   size_t capacity;
-  rws_borrowed* spans RWS_OWNED;
-  size_t n_spans;
+  rws_borrowed* spans RWS_OWNED RWS_HAS(span_capacity);
+  size_t n_spans RWS_AT_MOST(span_capacity);
   size_t span_capacity;
   size_t replayed; /* for tests: the bytes of vectors written this way */
   size_t limit;    /* for tests: how many bytes to keep, or 0 for as many as ever */
@@ -1156,8 +1159,8 @@ typedef struct rws_measured_parts {
   size_t start;          /* the blocks are of the parts from this byte of them on */
   bool unfiltered;
   rws_features versions;
-  uint8_t* bytes RWS_OWNED;
-  size_t size;
+  uint8_t* bytes RWS_OWNED RWS_HAS(capacity);
+  size_t size RWS_AT_MOST(capacity);
   size_t capacity;
   size_t replayed; /* for tests: the bytes of matrices written this way */
   size_t most;     /* for tests: the most bytes of blocks kept at a time */
@@ -1740,6 +1743,8 @@ RWS_TAKES(data, n) void rws_put_bytes(rws_writer* w, const void* data, size_t n)
  */
 RWS_TAKES(data, n) void rws_put_payload(rws_writer* w, const void* data, size_t n, unsigned width, unsigned kind);
 
+RWS_TAKES(data, n) RWS_TAKES(dest, n)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_RETURNS_AT_MOST(n - 1)
 size_t rws_string_planes(
   rws_block_workspace* space,
   const uint8_t* data,
@@ -1875,6 +1880,8 @@ size_t rws_binary_cost(rws_writer* w, const uint8_t* data, size_t n, size_t limi
 /* What the record streams of a block of the buffer take, or 0 where the
    block is left as it is; 'stream' and 'size' by RWS_RECORD_MAP and the
    rest. Call it after another cost of this write, which readies the space. */
+RWS_CONSTANT(RWS_RECORD_PARTS)
+RWS_TAKES(stream, RWS_VALUE(RWS_RECORD_PARTS)) RWS_TAKES(size, RWS_VALUE(RWS_RECORD_PARTS))
 size_t rws_records_cost(rws_writer* w, uint8_t* const* stream, const size_t* size, size_t n);
 size_t rws_payload_cost(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t limit);
 
@@ -1893,10 +1900,13 @@ typedef struct rws_measure {
 
 /* Whether to run a trial that has lost before, and how it then went.
    'waited' and 'lost' are the statistics that count these. */
+RWS_REQUIRES(waited < RWS_VALUE(RWS_STAT_COUNT))
 bool rws_trial_due(rws_backoff* b, rws_diagnostics* stats, unsigned waited);
+RWS_REQUIRES(lost < RWS_VALUE(RWS_STAT_COUNT))
 void rws_trial_tried(rws_backoff* b, bool won, rws_diagnostics* stats, unsigned lost);
 
 size_t rws_keep_blocks(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width);
+RWS_TAKES(data, n)
 void rws_write_kept(rws_writer* w, rws_measured* kept, const uint8_t* data, size_t n, unsigned width);
 
 void rws_start_measure(rws_writer* w, rws_measure* m, const uint8_t* data, size_t n, unsigned width);

@@ -50,7 +50,10 @@ impl<'a> Body<'a> {
                     let r = saved.get(ptr).copied().unwrap_or(ptr);
                     self.names.insert(
                         r,
-                        (info.get(var, "name"), info.describe(info.get(var, "type"))),
+                        (
+                            info.get(var, "name"),
+                            info.parameter(info.get(var, "type"), line),
+                        ),
                     );
                 }
             }

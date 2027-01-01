@@ -715,13 +715,15 @@ class Proof:
         p, q = self.value(a, bits, depth), self.value(b, bits, depth)
         if not truth:
             test = {"eq": "ne", "ne": "eq", "ult": "uge", "uge": "ult", "ule": "ugt", "ugt": "ule", "slt": "sge", "sge": "slt", "sle": "sgt", "sgt": "sle"}[test]
-        # Unsigned (x - end) < -len tests for x outside [end - len, end).
+        # Unsigned (x - start) < length, with or without wrapping at zero.
         if test in ("ult", "uge") and (limit := whole(b, bits)) is not None:
             op, _, _, args = self.read(self.code.defs.get(a, ""))
-            if op == "add" and (offset := whole(args[1], bits)) is not None and 1 << (bits - 1) <= offset <= limit:
+            if op == "add" and (offset := whole(args[1], bits)) is not None and 1 << (bits - 1) <= offset:
                 value = self.value(args[0], bits, depth)
-                lo, hi = number(limit - offset), number((1 << bits) - offset)
-                if test == "ult":
+                start = (1 << bits) - offset
+                wraps = limit >= offset
+                lo, hi = (number(limit - offset), number(start)) if wraps else (number(start), number(start + limit))
+                if (test == "ult") == wraps:
                     return [[self.compare("ult", value, lo)], [self.compare("uge", value, hi)]]
                 return [[self.compare("uge", value, lo), self.compare("ult", value, hi)]]
         if test.startswith("s"):
@@ -981,7 +983,7 @@ class Proof:
             if not text.startswith(("phi i", "phi ptr")):
                 continue
             home = self.code.home[a]
-            if home in tried or home in self.split or home in self.code.loops or len(self.code.into[home]) > 6:
+            if home in tried or home in self.split or home in self.code.loops or len(self.code.into[home]) > 12:
                 continue
             if not any(self.code.leads(home, name) for name in (block, *self.split.values())):
                 continue

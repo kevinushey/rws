@@ -981,7 +981,7 @@ enum {
 
 /* How the elements of one block are packed; see rws-filter.c. */
 typedef struct rws_packing {
-  unsigned failure;  /* diagnostic counter for a rejected plan */
+  unsigned failure RWS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1); /* counter for a rejected plan */
   int64_t base;
   uint8_t bits;      /* per element, at most 32 */
   uint8_t exponent;  /* decimal exponent or grid scale */
