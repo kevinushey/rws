@@ -627,9 +627,9 @@ void rws_trim_contexts(rws_contexts* contexts);
 void rws_context_space(const rws_contexts* contexts, size_t* released, size_t* held, bool* counts);
 
 typedef struct rws_column_dictionary {
-  uint8_t* values RWS_OWNED;
+  uint8_t* values RWS_OWNED RWS_HAS(count * width);
   size_t count;
-  unsigned width;
+  unsigned width RWS_WHERE(width == 4 || width == 8 || (width == 0 && count == 0));
 } rws_column_dictionary;
 
 /* Each cache retains its own slot numbering, precision and bounds.
@@ -682,7 +682,7 @@ typedef struct rws_histories {
   bool sharing; /* between rws_share_copies() and rws_copies_made() */
   rws_payloads payloads;
   rws_column_dictionary dictionaries[RWS_DICTIONARY_SLOTS];
-  unsigned next_dictionary;
+  unsigned next_dictionary RWS_AT_MOST(RWS_DICTIONARY_SLOTS - 1);
   rws_key_history lookup;
   rws_columns* columns RWS_OWNED;
   rws_derived* derived RWS_OWNED;
@@ -1985,6 +1985,8 @@ static inline size_t rws_matrix_cost(rws_writer* w, const uint8_t* data, size_t 
   return rws_payload_cost(w, data, n, width, SIZE_MAX);
 }
 
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 bool rws_plan_wide(
   rws_writer* w,
   const uint8_t* data,
@@ -1994,6 +1996,8 @@ bool rws_plan_wide(
   size_t* cost,
   size_t rival
 );
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 void rws_write_wide(rws_writer* w, const uint8_t* data, size_t n, unsigned width, size_t rows);
 
 typedef struct rws_matrix_plan {
@@ -2016,6 +2020,7 @@ typedef struct rws_matrix_plan {
    still, or SIZE_MAX. 'lost' is whether the layouts of a matrix were
    tried or turned away first, which asks more of a single column. */
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
+RWS_REQUIRES(n == rows * (n / rows))
 bool rws_plan_matrix(
   rws_writer* w,
   const uint8_t* data,
@@ -2034,6 +2039,7 @@ void rws_write_matrix(rws_writer* w, const uint8_t* data, size_t n, unsigned wid
    for each column, as that of a fit to factors does. Says no of one that
    rws_plan_matrix() does not take. */
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
+RWS_REQUIRES(n == rows * (n / rows))
 bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width);
 
 #define RWS_QR_SHAPE \
@@ -2250,7 +2256,10 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n);
 RWS_TAKES(data, n)
 void rws_write_prediction(rws_writer* w, const double* data, size_t n);
 int rws_find_transpose(const rws_payloads* cache, uint8_t kind, const uint8_t* data, size_t size, size_t rows);
+RWS_TAKES(source, n * width) RWS_TAKES(out, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 void rws_read_transpose(const uint8_t* source, uint8_t* out, size_t n, size_t rows, unsigned width);
+RWS_TAKES(out, n * width) RWS_TAKES(index, n)
 void rws_gather(uint8_t* out, const uint8_t* source, const uint32_t* index, size_t n, unsigned width);
 /* The slot of a winning mask, or -1. Even a losing trial can add a mask.
    'literal' is what the blocks take, or zero if that is not known; or what
@@ -2535,9 +2544,12 @@ RWS_REQUIRES(method <= RWS_DECIMAL_PREDICTION)
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && n == rows * (n / rows))
 void rws_read_wide(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows);
 size_t rws_matrix_shape(rws_reader* r, size_t* rows, size_t* distinct, unsigned width);
 RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows > 0)
+RWS_REQUIRES(n == rows * (n / rows))
 void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, size_t rows, size_t distinct);
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
 RWS_TAKES(data, n) RWS_QR_SHAPE
