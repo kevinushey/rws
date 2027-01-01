@@ -71,7 +71,9 @@ static void limit_keys(rws_keys* keys, unsigned slots)
 {
   size_t left = RWS_KEY_EXTRA_BYTES / sizeof(uint16_t);
   bool whole = true;
+  RWS_GHOST(size_t length = keys[0].length; unsigned width = keys[0].width;)
   for (unsigned i = 0; i < slots; i++) {
+    RWS_BOUND(keys[0].length == length && keys[0].width == width);
     rws_keys* key = &keys[i];
     size_t extra = key->length > RWS_KEY_ROWS ? key->length - RWS_KEY_ROWS : 0;
     whole = whole && extra <= left;
@@ -125,6 +127,8 @@ static rws_keys* next_key(rws_histories* histories, size_t length)
 }
 
 /* Room for the codes of the rows that a key keeps. */
+RWS_PRESERVES(key, source) RWS_PRESERVES(key, width) RWS_PRESERVES(key, length) RWS_PRESERVES(key, kept)
+RWS_PRESERVES(key, source_room)
 static void reserve_keys(rws_histories* histories, rws_keys* key)
 {
   uint16_t* values = realloc(key->values, key->kept * sizeof(uint16_t));
@@ -249,6 +253,8 @@ void rws_remember_keys(
     return;
   }
   key->rows = rows;
+  RWS_BOUND(key->length == rows);
+  RWS_GHOST(key->source_room = rows * width;)
   key->source = data;
   key->width = width;
 
@@ -283,10 +289,13 @@ void rws_remember_indices(
   rws_keys* key = start == 0 ? next_key(histories, rows) : history->keys;
   if (start == 0 && history->sampled && rows < SAMPLE_ROWS)
     key->kept = 0;
+  RWS_GHOST(unsigned before = key->width;)
   size_t limit = key->kept;
   if (start >= limit)
     return;
   if (start == 0 && copy != NULL) {
+    RWS_BOUND(key->length == rows && before == 0);
+    RWS_GHOST(key->source_room = rows * sizeof(uint32_t);)
     free(key->values);
     key->values = NULL;
     key->shared = rws_hold_copy(copy);
@@ -369,9 +378,9 @@ static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
 
 /* The search of choose_keys() so far. */
 typedef struct key_score {
-  const uint32_t* ids;     /* the target of each sample, numbered from one */
-  const uint32_t* repeats; /* how many samples up to the end of each group repeat an earlier target */
-  size_t samples;
+  const uint32_t* ids RWS_HAS(FULL_SAMPLE); /* the target of each sample, numbered from one */
+  const uint32_t* repeats RWS_HAS(FULL_SAMPLE / SCORE_GROUP); /* how many samples up to the end of each group repeat an earlier target */
+  size_t samples RWS_AT_MOST(FULL_SAMPLE);
   uint32_t possible;       /* the same up to the last */
   size_t best;             /* hits to beat */
   uint32_t base;
@@ -434,6 +443,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
   memset(last, 0, SLOTS * sizeof(*last));
   uint32_t possible = 0;
   for (size_t j = 0; j < samples; j++) {
+    RWS_BOUND(j * count / samples < count);
     uint64_t value = word(data, j * count / samples, width);
     size_t at = ((value ^ (value >> 32)) * UINT64_C(0x9e3779b97f4a7c15)) >> (64 - RWS_LOOKUP_BITS);
     while (last[at] && values[last[at] - 1] != value)
@@ -475,6 +485,7 @@ static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsign
      has one. */
   key_score score = { ids, repeats, samples, possible, best, 0 };
   unsigned pair[2] = { 2, 1 };
+  RWS_EACH_BELOW(pair, RWS_KEY_COLUMNS + 1);
   size_t paired = 0;
   memset(last, 0, SLOTS * sizeof(*last));
   for (unsigned a = 1; a <= n; a++) {
@@ -581,6 +592,7 @@ static inline void lookup(
   uint8_t* dest,
   bool decode
 ) {
+  RWS_EACH_BELOW(last, count + 1);
   memset(last, 0, SLOTS * sizeof(*last));
   for (size_t i = 0; i < count; i++) {
     uint32_t at = slot(keys, i);
@@ -767,6 +779,7 @@ static size_t compress_prediction(
   uint8_t* dest,
   uint8_t* scratch
 ) {
+  RWS_BOUND(best <= RWS_BLOCK_SIZE);
   if (best <= HEADER_SIZE)
     return best;
   size_t room = rws_frame_room(best, HEADER_SIZE);
@@ -1173,7 +1186,7 @@ size_t rws_encode_ordered(
   return used < most ? used : 0;
 }
 
-RWS_TAKES(dest, n) RWS_REQUIRES(bytes > 0 && bytes <= n && n <= RWS_BLOCK_SIZE)
+RWS_TAKES(dest, n) RWS_REQUIRES(bytes > 0) RWS_REQUIRES(bytes <= n && n <= RWS_BLOCK_SIZE)
 RWS_REQUIRES(r->work_room >= bytes)
 static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width, uint8_t* dest)
 {
@@ -1265,6 +1278,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     rws_corrupt("invalid prediction method");
   if (bytes <= HEADER_SIZE)
     rws_corrupt("short prediction header");
+  RWS_BOUND(r->work_room >= HEADER_SIZE);
 
   prediction p;
   p.method = r->work[0];

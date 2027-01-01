@@ -521,20 +521,22 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
    Dictionary indices are in no vector: a key of those has the copy that
    the context keys keep of them, or else codes from the start. */
 typedef struct rws_keys {
-  uint16_t* values RWS_OWNED; /* the codes of the rows it keeps, or NULL while 'source' is set */
+  uint16_t* values RWS_OWNED RWS_HAS(kept); /* the codes of the rows it keeps, or NULL while 'source' is set */
   size_t rows;
   size_t length; /* the elements of the vector, also where 'rows' is still zero */
-  size_t kept;   /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
-  const uint8_t* source RWS_POINTS_INTO(shared); /* the elements, or NULL */
+  size_t kept RWS_AT_MOST(length); /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
+  RWS_GHOST(size_t source_room;)
+  const uint8_t* source RWS_POINTS_INTO(shared) RWS_HAS(source_room); /* the elements, or NULL */
   void* shared RWS_OWNED; /* the copy of a dictionary's indices that 'source' is, or NULL */
-  unsigned width;
+  unsigned width RWS_WHERE(source == 0 || width == 4 || width == 8)
+    RWS_WHERE(width != 4 || length <= source_room / 4) RWS_WHERE(width != 8 || length <= source_room / 8);
   unsigned lender; /* reader only: as in rws_source */
 } rws_keys;
 
 typedef struct rws_key_history {
   rws_keys keys[RWS_KEY_COLUMNS];
   bool sampled; /* writer only; readers retain the full history */
-  uint16_t* codes RWS_OWNED; /* of the block being coded, for each key it can name */
+  uint16_t* codes RWS_OWNED RWS_HAS(3 * (RWS_BLOCK_SIZE / 4)); /* of the block being coded, for each key it can name */
 } rws_key_history;
 
 void rws_forget_keys(rws_key_history* history);
@@ -754,6 +756,7 @@ RWS_GIVES void* rws_shrink_copy(void* copy, size_t bytes);
 /* The bytes that a copy takes, and zero for none. */
 size_t rws_copy_bytes(const void* copy);
 
+RWS_TAKES(data, rows * width) RWS_REQUIRES(width == 4 || width == 8)
 RWS_LENDS_TO(histories) void rws_remember_keys(
   rws_histories* histories,
   const void* data,
@@ -763,6 +766,7 @@ RWS_LENDS_TO(histories) void rws_remember_keys(
 );
 /* 'copy' is where the context keys have the same indices, or NULL if they
    keep none of them. */
+RWS_TAKES(data, count * 4)
 void rws_remember_indices(
   rws_histories* histories,
   const void* data,
@@ -2525,6 +2529,7 @@ RWS_REQUIRES(b->codec <= RWS_CODEC_ZSTD || r->work_room >= RWS_BLOCK_SIZE)
 RWS_REQUIRES(b->codec != RWS_CODEC_RECORDS || r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK)
 void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest);
 void rws_account_method(rws_diagnostics* stats, const rws_encoding* chosen, size_t size);
+RWS_REQUIRES(method <= RWS_DECIMAL_PREDICTION)
 RWS_RETURNS_AT_MOST(RWS_VALUE(RWS_STAT_COUNT) - 1) unsigned rws_prediction_stat(unsigned method);
 
 size_t rws_wide_shape(rws_reader* r, size_t* rows, unsigned width);
@@ -2909,7 +2914,7 @@ size_t rws_encode_decimal_prediction(
 );
 RWS_PRESERVES(w, capacity)
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE)
-RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE)
+RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(n / 8 * 8 == n)
 size_t rws_encode_ordered(
   rws_writer* w,
   rws_diagnostics* stats,
@@ -2921,6 +2926,7 @@ size_t rws_encode_ordered(
 RWS_PRESERVES(w, capacity)
 RWS_TAKES(data, n) RWS_TAKES(dest, RWS_BLOCK_SIZE) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
 RWS_REQUIRES(n >= RWS_FILTER_MIN_SIZE && n <= RWS_BLOCK_SIZE) RWS_REQUIRES(width == 4 || width == 8)
+RWS_TAKES(tried, 1)
 size_t rws_encode_prediction(
   rws_writer* w,
   rws_diagnostics* stats,
