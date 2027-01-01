@@ -339,6 +339,10 @@ impl Body<'_> {
                 };
                 let mentions = || rx!(r"\w+").find_iter(text).any(|m| m.as_str() == field);
                 match what {
+                    "ids" if text.split_once('=').is_some_and(|(b, _)| b == field) => {
+                        ensure!(ty.unsigned && kind == "i32", "expected a uint32_t ID base");
+                        self.change_base(base, structure, other, text, value)?;
+                    }
                     "where"
                         if other == field
                             || mentions()

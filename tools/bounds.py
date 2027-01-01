@@ -789,9 +789,45 @@ class Body:
     def below(self, name):
         return [n[6:].split("=", 1) for n in sorted(self.s.function_notes(name)) if n.startswith("below:")]
 
+    def id_span(self, text):
+        def constant(path):
+            raise SystemExit("expected a constant ID span")
+        span = self.expression(text, constant, False)
+        if not span.isdigit() or not 0 < int(span) < 1 << 32:
+            raise SystemExit("expected a positive constant ID span")
+        return span
+
+    def change_base(self, obj, struct, array, text, value):
+        """A decrease needs an immediately preceding clear of the entire ID array."""
+        base, span = text.split("=")
+        self.id_span(span)
+        _, fields = self.s.types.of(struct)
+        names = [n for n, _ in fields]
+        index = names.index(array)
+        types = members(self.s.bodies["%" + struct])
+        size = re.fullmatch(r"\[([1-9]\d*) x i32\]", types[index])
+        if not size or types[names.index(base)] != "i32" or self.s.types.signed(dict(fields)[base]):
+            raise SystemExit("expected a uint32_t base and inline array of uint32_t IDs")
+        old = self.read_field(obj, struct, base)
+        ok = self.new(f"icmp uge i64 {self.wide('i32', value)}, {old}")
+        for line in reversed(self.lines[:self.index]):
+            if re.match(r"\s+(?:" + LOCAL + r" = )?(?:load |getelementptr |call .*@llvm\.ptr\.annotation\.)", line):
+                continue
+            clear = re.match(r"\s+call void @llvm\.memset\.p0\.i64\(ptr [^%@,()]*(" + LOCAL + r"), i8 0, i64 (\d+),", line)
+            if clear and int(clear[2]) == 4 * int(size[1]):
+                addr = self.new(f"getelementptr %{struct}, ptr {obj}, i32 0, i32 {index}")
+                cleared = self.new(f"icmp eq ptr {addr}, {clear[1]}")
+                ok = self.new(f"select i1 {cleared}, i1 true, i1 {ok}")
+            break
+        self.claim(ok, f"lowers {base} past an ID in {array}, and so reaches", self.line)
+
     def element_limit(self, address, kind):
         element, bound, local = self.elements.get(address, (None, None, False))
         if element == kind and bound is not None:
+            if isinstance(bound, tuple):
+                ptr, span = bound
+                base = self.wide("i32", self.new(f"load i32, ptr {ptr}"))
+                return self.plus(base, span), False
             return (self.new(f"load i64, ptr {bound}") if local else bound), local
 
     def escape_element(self):
@@ -808,7 +844,7 @@ class Body:
             kind, bound, local = entry
             if op == "phi" and rest.startswith("ptr "):
                 incoming = re.findall(r"\[ (.+?), %", rest)
-                if (not local and bound and bound.startswith("%")) or any(self.elements.get(r) != entry for r in incoming if r != "null"):
+                if isinstance(bound, tuple) or (not local and bound and bound.startswith("%")) or any(self.elements.get(r) != entry for r in incoming if r != "null"):
                     entry = kind, None, False
                 self.elements[result] = entry
                 break
@@ -833,7 +869,7 @@ class Body:
         for base, struct in self.structs_here():
             if base == dest:
                 tag, fields = self.s.types.of(struct)
-                if any(note.startswith("elements:") for key, _ in fields for note in self.s.notes["field"].get(f"{tag}.{key}", ())):
+                if any(note.startswith(("elements:", "ids:")) for key, _ in fields for note in self.s.notes["field"].get(f"{tag}.{key}", ())):
                     self.escape_element()
 
     def pass_elements(self, name, arguments, pointers):
@@ -865,7 +901,7 @@ class Body:
                 continue
             _, bound, local = self.elements[ptr]
             if (name or "").startswith("llvm.memset.") and i == 0 and arguments[1].split()[-1] == "0" and bound is not None:
-                if not local:
+                if not local and not isinstance(bound, tuple):
                     ok = self.new(f"icmp ne i64 {bound}, 0")
                     self.claim(ok, "clears an array with a zero element bound, and so reaches", self.line)
                 continue
@@ -874,6 +910,15 @@ class Body:
                     and not self.s.types.pointee(result)):
                 continue
             self.escape_element()
+
+    def vector_type(self, value):
+        """Both alternatives must be ordinary vector types."""
+        ordinary = {"10", "13", "14", "15", "16", "19", "20", "24"}
+        if value in ordinary:
+            return True
+        op, rest = self.defs.get(value, ("", ""))
+        choice = op == "select" and re.fullmatch(r" i1 " + LOCAL + r", i32 (\d+), i32 (\d+)", rest)
+        return choice and set(choice.groups()) <= ordinary
 
     def on_alloca(self, line, result, rest):
         self.out.append(line)
@@ -1067,6 +1112,8 @@ class Body:
         for other, _ in listed:
             for note in sorted(self.s.notes["field"].get(f"{name}.{other}", ())):
                 what, _, text = note.partition(":")
+                if what == "ids" and text.startswith(field + "="):
+                    self.change_base(base, struct, other, text, value)
                 if what == "where" and (other == field or (re.search(rf"\b{field}\b", text) and self.next_store(base, struct, other, tag=True) is None)):
                     ok = self.expression(text, lambda path: self.wide(kind, value) if path[0] == field else read(path), False)
                     self.claim(ok, f"sets {field} contrary to the note on {other}, and so reaches", self.line)
@@ -1144,6 +1191,16 @@ class Body:
             obj, struct, index = place
             field, notes, _ = self.field_note(struct, index, kind, obj)
             for note in sorted(notes):
+                if note.startswith("ids:"):
+                    key, text = note[4:].split("=")
+                    span = self.id_span(text)
+                    _, fields = self.s.types.of(struct)
+                    i = [n for n, _ in fields].index(key)
+                    if (members(self.s.bodies["%" + struct])[i] != "i32" or self.s.types.signed(fields[i][1])
+                            or not re.fullmatch(r"\[[1-9]\d* x i32\]", kind) or result in self.elements):
+                        raise SystemExit("expected a uint32_t base and inline array of uint32_t IDs")
+                    ptr = self.new(f"getelementptr %{struct}, ptr {obj}, i32 0, i32 {i}")
+                    self.elements[result] = "i32", (ptr, span), False
                 if note.startswith("elements:"):
                     ty = self.integer_element(kind)
                     if not ty or result in self.elements:
@@ -1336,8 +1393,7 @@ class Body:
             return
         if not result or not re.search(r"\bptr\b", rest[: at.start()]):
             return
-        if name == "Rf_allocVector" and len(arguments) == 2 and arguments[1].startswith("i64 ") and (
-                arguments[0].split()[-1] in ("10", "13", "14", "15", "16", "19", "20", "24")):
+        if name == "Rf_allocVector" and len(arguments) == 2 and arguments[1].startswith("i64 ") and self.vector_type(arguments[0].split()[-1]):
             n = self.at_most(self.new(f"call i64 @rws.xlength(ptr {result})"), 1 << 52)
             self.assume(self.new(f"icmp eq i64 {n}, {arguments[1].split()[-1]}"))
         sizes = {"malloc": 0, "realloc": 1}

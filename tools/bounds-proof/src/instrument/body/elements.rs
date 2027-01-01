@@ -14,6 +14,8 @@ enum Limit {
     // A local note can be reached conditionally or repeatedly.
     Slot(String),
     Value(String),
+    // The base may have changed since the address was taken.
+    Ids { address: String, span: String },
     // The address might point into several arrays. No read assumption,
     // and any write through it needs a separate proof.
     Mixed,
@@ -112,14 +114,118 @@ impl Body<'_> {
         Ok(())
     }
 
+    fn id_span(&mut self, text: &str) -> Result<String> {
+        let span = self.expression(text, Lookup::Constant, false)?;
+        ensure!(
+            span.parse::<u32>().is_ok_and(|n| n > 0),
+            "expected a positive constant ID span"
+        );
+        Ok(span)
+    }
+
+    // A lower base would tighten the bound on every existing ID.
+    // Permit it only immediately after clearing this entire array.
+    pub(super) fn change_base(
+        &mut self,
+        object: &str,
+        structure: &str,
+        array: &str,
+        text: &str,
+        value: &str,
+    ) -> Result<()> {
+        let (base, span) = text.split_once('=').context("missing ID span")?;
+        self.id_span(span)?;
+        let index = self
+            .module
+            .info
+            .fields(structure)
+            .iter()
+            .position(|p| p.0 == array)
+            .unwrap();
+        let kind = self.member(structure, index)?;
+        let size = rx!(r"^\[([1-9]\d*) x i32\]$")
+            .captures(kind)
+            .context("expected an inline array of uint32_t IDs")?;
+        let bytes = size[1]
+            .parse::<u64>()?
+            .checked_mul(4)
+            .context("oversize array")?;
+        let old = self.read_field(object, structure, base)?;
+        let new = self.wide("i32", value, false);
+        let mut ok = self.emit(format!("icmp uge i64 {new}, {old}"));
+        for line in self.lines[..self.index].iter().rev() {
+            let Some((_, op, rest)) = parts(line) else {
+                break;
+            };
+            match op {
+                "load" | "getelementptr" => continue,
+                "call" if rest.contains("@llvm.ptr.annotation.") => continue,
+                "call" => {
+                    if let Some(m) = rx!(
+                        r"^void @llvm\.memset\.p0\.i64\(ptr [^%@,()]*(%[-\w.]+), i8 0, i64 (\d+),"
+                    )
+                    .captures(rest)
+                    {
+                        if m[2].parse::<u64>()? == bytes {
+                            let addr = self.emit(format!(
+                                "getelementptr %{structure}, ptr {object}, i32 0, i32 {index}"
+                            ));
+                            let cleared = self.emit(format!("icmp eq ptr {addr}, {}", &m[1]));
+                            ok = self.emit(format!("select i1 {cleared}, i1 true, i1 {ok}"));
+                        }
+                    }
+                }
+                _ => (),
+            }
+            break;
+        }
+        self.claim(
+            &ok,
+            &format!("lowers {base} past an ID in {array}, and so reaches"),
+        );
+        Ok(())
+    }
+
     pub(super) fn field_elements(&mut self, r: &str, kind: &str) -> Result<()> {
-        let Some((_, structure, index)) = self.field_of(r) else {
+        let Some((object, structure, index)) = self.field_of(r) else {
             return Ok(());
         };
         let Some(&(field, _)) = self.module.info.fields(&structure).get(index) else {
             return Ok(());
         };
         for note in self.field_notes(&structure, field) {
+            if let Some(text) = note.strip_prefix("ids:") {
+                let (base, text) = text.split_once('=').context("missing ID span")?;
+                let span = self.id_span(text)?;
+                let i = self
+                    .module
+                    .info
+                    .fields(&structure)
+                    .iter()
+                    .position(|p| p.0 == base && p.1.unsigned)
+                    .context("expected an unsigned ID base")?;
+                ensure!(
+                    self.member(&structure, i)? == "i32"
+                        && rx!(r"^\[[1-9]\d* x i32\]$").is_match(kind),
+                    "expected a uint32_t base and inline array of uint32_t IDs"
+                );
+                let address = self.emit(format!(
+                    "getelementptr %{structure}, ptr {object}, i32 0, i32 {i}"
+                ));
+                let limit = Limit::Ids { address, span };
+                ensure!(
+                    self.elements
+                        .insert(
+                            r.into(),
+                            Array {
+                                kind: "i32".into(),
+                                limit
+                            }
+                        )
+                        .is_none(),
+                    "duplicate element bound on {field}"
+                );
+            }
             if let Some(text) = note.strip_prefix("elements:") {
                 let kind = integer(kind)
                     .context("expected an inline integer array")?
@@ -167,6 +273,12 @@ impl Body<'_> {
         Some(match &array.limit {
             Limit::Slot(slot) => (self.emit(format!("load i64, ptr {slot}")), true),
             Limit::Value(value) => (value.clone(), false),
+            Limit::Ids { address, span } => {
+                let span = span.clone();
+                let base = self.emit(format!("load i32, ptr {address}"));
+                let n = self.wide("i32", &base, false);
+                (self.plus(n, span), false)
+            }
             Limit::Mixed => return None,
         })
     }
@@ -224,7 +336,8 @@ impl Body<'_> {
                     // A branch cannot be inserted in a block's phi list.
                     // Keep only bounds that dominate the join.
                     let mut merged = array;
-                    if matches!(&merged.limit, Limit::Value(v) if v.starts_with('%'))
+                    if matches!(merged.limit, Limit::Ids { .. })
+                        || matches!(&merged.limit, Limit::Value(v) if v.starts_with('%'))
                         || rx!(r"\[ (.+?), %")
                             .captures_iter(rest)
                             .any(|c| &c[1] != "null" && self.elements.get(&c[1]) != Some(&merged))
@@ -271,7 +384,7 @@ impl Body<'_> {
                 && self.module.info.fields(structure).iter().any(|(field, _)| {
                     self.field_notes(structure, field)
                         .iter()
-                        .any(|n| n.starts_with("elements:"))
+                        .any(|n| n.starts_with("elements:") || n.starts_with("ids:"))
                 })
         }) {
             self.escape();

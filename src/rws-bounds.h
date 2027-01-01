@@ -81,6 +81,10 @@
    this constant. Check assignments wherever the field is used. */
 # define RWS_ELEMENTS_BELOW(n) RWS_BOUNDS_NOTE("elements:" RWS_BOUNDS_TEXT(n))
 
+/* An inline array of uint32_t IDs below the current uint32_t base
+   plus a constant. Older IDs may be below the base itself. */
+# define RWS_IDS_BELOW(base, n) RWS_BOUNDS_NOTE("ids:" #base "=" RWS_BOUNDS_TEXT(n))
+
 /* A helper accepts an array with this element bound. A writable parameter
    must preserve the caller's bound. RWS_TAKES gives the length separately. */
 # define RWS_TAKES_BELOW(p, n) RWS_BOUNDS_NOTE("below:" #p "=" RWS_BOUNDS_TEXT(n))
@@ -128,6 +132,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_ENSURES_IF_TRUE(claim)
 # define RWS_GHOST(...)
 # define RWS_ELEMENTS_BELOW(n)
+# define RWS_IDS_BELOW(base, n)
 # define RWS_TAKES_BELOW(p, n)
 # define RWS_EACH_BELOW(p, n) ((void) 0)
 # define RWS_TABLE_BOUND(table, i, claim) ((void) 0)

@@ -39,6 +39,21 @@ pub(super) fn position(sig: &Signature, name: &str, count: usize) -> Result<(usi
 }
 
 impl Body<'_> {
+    // A conditional allocation has the requested length only if
+    // both arms are ordinary vector types.
+    fn vector_type(&self, value: &str) -> bool {
+        let ordinary = |v: &str| matches!(v, "10" | "13" | "14" | "15" | "16" | "19" | "20" | "24");
+        if ordinary(value) {
+            return true;
+        }
+        let ("select", rest) = self.def(value) else {
+            return false;
+        };
+        rx!(r"^i1 %[-\w.]+, i32 (\d+), i32 (\d+)$")
+            .captures(rest)
+            .is_some_and(|m| ordinary(&m[1]) && ordinary(&m[2]))
+    }
+
     fn hand(&mut self, name: &str, index: &str, part: &str) -> String {
         let key = format!("rws.hand.{name}.{index}.{part}");
         self.output.passed.insert(key.clone());
@@ -437,10 +452,7 @@ impl Body<'_> {
         if name == "Rf_allocVector"
             && args.len() == 2
             && args[1].starts_with("i64 ")
-            && matches!(
-                last(args[0]),
-                "10" | "13" | "14" | "15" | "16" | "19" | "20" | "24"
-            )
+            && self.vector_type(last(args[0]))
         {
             let n = self.length(&format!("ptr {r}"));
             let ok = self.emit(format!("icmp eq i64 {n}, {}", last(args[1])));
