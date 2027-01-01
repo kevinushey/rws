@@ -206,16 +206,17 @@ impl Body<'_> {
             for (param, text) in takes(notes) {
                 let (pos, i) = position(sig, param, args.len())?;
                 let n = self.expression(text, lookup, false)?;
-                let size = self.times(n, sig.params[pos].1.bytes.unwrap_or(1), false);
+                let width = sig.params[pos].1.bytes.unwrap_or(1);
                 let ptr = args[i]
                     .find("getelementptr")
                     .map_or_else(|| last(args[i]), |at| &args[i][at..]);
-                if size != "0" && ptr != "null" && !self.one(ptr, &size) {
+                if n != "0" && ptr != "null" && !(n == "1" && self.one(ptr, &width.to_string())) {
                     let null = self.emit(format!("icmp eq ptr {ptr}, null"));
                     let at = self.bounds(ptr);
-                    self.test(
+                    self.test_elements(
                         at,
-                        &size,
+                        &n,
+                        width,
                         &format!("gives {name}() less than it takes of '{param}', or"),
                         Some(&null),
                     );
@@ -293,8 +294,9 @@ impl Body<'_> {
                     }
                     "returns" => {
                         let n = self.expression(text, lookup, true)?;
-                        self.at_most(&n, MOST);
-                        let at = range(self.times(n, self.back(name), true));
+                        let width = self.back(name);
+                        self.at_most(&n, MOST / width);
+                        let at = range(self.times(n, width, true));
                         self.size.insert(r.into(), at);
                     }
                     _ => (),

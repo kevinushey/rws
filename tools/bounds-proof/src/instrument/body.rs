@@ -334,10 +334,28 @@ impl<'a> Body<'a> {
         r
     }
 
-    fn test(&mut self, [offset, extent]: Bounds, size: &str, what: &str, null: Option<&str>) {
+    fn test(&mut self, at: Bounds, size: &str, what: &str, null: Option<&str>) {
+        self.test_elements(at, size, 1, what, null);
+    }
+
+    fn test_elements(
+        &mut self,
+        [offset, extent]: Bounds,
+        count: &str,
+        width: u64,
+        what: &str,
+        null: Option<&str>,
+    ) {
         let inside = self.emit(format!("icmp ule i64 {offset}, {extent}"));
         let left = self.emit(format!("sub i64 {extent}, {offset}"));
-        let enough = self.emit(format!("icmp ule i64 {size}, {left}"));
+        // Compare in elements. Multiplying a proposed count by its
+        // stride could wrap before we checked the claim.
+        let room = if width == 1 {
+            left
+        } else {
+            self.emit(format!("udiv i64 {left}, {width}"))
+        };
+        let enough = self.emit(format!("icmp ule i64 {count}, {room}"));
         let mut both = self.emit(format!("select i1 {inside}, i1 {enough}, i1 false"));
         if let Some(null) = null {
             both = self.emit(format!("select i1 {null}, i1 true, i1 {both}"));

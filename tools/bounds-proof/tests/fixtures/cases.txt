@@ -12,3 +12,4 @@ blocks what a block within a block takes
 pointers what a statement says, and pointers in an array
 io buffer contracts, field updates and lengths returned by I/O and R calls
 shift loops consuming a fixed number of bits at a time
+writer whole elements, mode flags, method bytes and borrowed spans

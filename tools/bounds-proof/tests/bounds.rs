@@ -20,6 +20,14 @@ fn alternatives_and_range_attributes() {
     }
 }
 
+#[test]
+fn adjacent_tags() {
+    let asked = FxHashSet::from_iter([1, 2, 3]);
+    let body = include_str!("fixtures/tags.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([1, 3]));
+}
+
 fn check_lines(dir: &Path, normal: Report, reach: Report) -> Result<usize> {
     let mut count = 0;
     let mut errors = vec![];

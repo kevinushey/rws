@@ -92,6 +92,10 @@ def main():
         found = prove((body, {1}, float("inf")))
         failed += found != {1}
         print(f"{'ok' if found == {1} else 'FAILED'}: {name}")
+    tags = (FIXTURES / "tags.ll").read_text(encoding="utf-8")
+    found = prove((tags, {1, 2, 3}, float("inf")))
+    failed += found != {1, 3}
+    print(f"{'ok' if found == {1, 3} else 'FAILED'}: the two tags in a range and their neighbors")
     with ThreadPoolExecutor(4) as pool:
         for name, problems, wrong in pool.map(functools.partial(run, prove=prove), CASES.items()):
             failed += bool(problems)

@@ -373,11 +373,15 @@ class Body:
         self.unknowns.add(register)
         return register
 
-    def test(self, at, size, what, line, null=None):
-        """That so many bytes are there, from where a pointer is, unless that is nowhere."""
+    def test(self, at, size, what, line, null=None, width=1):
+        """That so many whole elements fit from this pointer unless it is null."""
         offset, extent = at
         inside = self.new(f"icmp ule i64 {offset}, {extent}")
         left = self.new(f"sub i64 {extent}, {offset}")
+        # Count the available elements so that a proposed count times
+        # its stride cannot wrap before the check.
+        if width != 1:
+            left = self.new(f"udiv i64 {left}, {width}")
         enough = self.new(f"icmp ule i64 {size}, {left}")
         both = self.new(f"select i1 {inside}, i1 {enough}, i1 false")
         if null:
@@ -475,6 +479,8 @@ class Body:
         value = self.new(f"load {kind}, ptr {address}")
         if kind == "ptr":
             return self.new(f"ptrtoint ptr {value} to i64")
+        if kind == "i8" and "DW_ATE_boolean" in self.s.info.nodes.get(self.s.types.strip(listed[index][1]), ""):
+            return self.wide("i1", self.new(f"trunc i8 {value} to i1"))
         return self.wide(kind, value, self.s.types.signed(listed[index][1]))
 
     def sized(self, register, notes, number, lookup):
@@ -489,8 +495,9 @@ class Body:
                 self.assume(self.new(f"icmp uge i64 {end}, {start}"))
                 return "0", self.new(f"sub nuw i64 {end}, {start}")
             if kind == "has":
-                elements = self.at_most(self.expression(text, lookup))
-                return "0", self.times(elements, pointee[0] if pointee else 1, "nuw ")
+                width = pointee[0] if pointee else 1
+                elements = self.at_most(self.expression(text, lookup), MOST // width)
+                return "0", self.times(elements, width, "nuw ")
         if pointee and pointee[0] > 1:
             self.single[register] = pointee[0]
         return "0", self.unknown()
@@ -839,9 +846,9 @@ class Body:
         return None
 
     def check_pointer(self, field, value, n, number):
-        size = self.times(n, self.s.types.pointee(number)[0])
+        width = self.s.types.pointee(number)[0]
         null = self.new(f"icmp eq ptr {value}, null")
-        self.test(self.where(value), self.new(f"select i1 {null}, i64 0, i64 {size}"), f"sets {field} to less than its note says, or", self.line)
+        self.test(self.where(value), self.new(f"select i1 {null}, i64 0, i64 {n}"), f"sets {field} to less than its note says, or", self.line, width=width)
 
     def set_field(self, kind, value, base, struct, index):
         """That what the notes on the fields of a struct say still holds, once one is set."""
@@ -1029,11 +1036,12 @@ class Body:
                 position = names.index(parameter)
                 index = position + len(arguments) - len(names)
                 pointee = self.s.types.pointee(listed[position][1])
-                size = self.times(self.expression(text, lookup, False), pointee[0] if pointee else 1)
+                width = pointee[0] if pointee else 1
+                size = self.expression(text, lookup, False)
                 pointer = arguments[index].split(" ")[-1] if "getelementptr" not in arguments[index] else re.search(r"getelementptr.*", arguments[index]).group(0)
-                if size != "0" and pointer != "null" and not self.one(pointer, size):
+                if size != "0" and pointer != "null" and not (size == "1" and self.one(pointer, str(width))):
                     null = self.new(f"icmp eq ptr {pointer}, null")
-                    self.test(self.where(pointer), size, f"gives {name}() less than it takes of '{parameter}', or", self.line, null)
+                    self.test(self.where(pointer), size, f"gives {name}() less than it takes of '{parameter}', or", self.line, null, width)
         if name in LENGTHS and result:
             # the same object has the same length each time
             length = self.at_most(self.new(f"call i64 @rws.xlength({arguments[0]})"), 1 << 52)
@@ -1059,7 +1067,8 @@ class Body:
             elif kind == "limit":
                 self.assume(self.result_limit(rest[:at.start()].split()[-1], result, text, lookup))
             elif kind == "returns":
-                self.size[result] = "0", self.times(self.at_most(self.expression(text, lookup)), self.back(name), "nuw ")
+                width = self.back(name)
+                self.size[result] = "0", self.times(self.at_most(self.expression(text, lookup), MOST // width), width, "nuw ")
         if result and name in ("fread", "readlinkat") and len(arguments) == 4 and rest[:at.start()].split()[-1] == "i64":
             limit = arguments[2 if name == "fread" else 3]
             if limit.startswith("i64 "):
@@ -1191,9 +1200,8 @@ class Body:
             names = self.parameter_names()
             said = self.expression(text, lambda path: self.parameter(path, names))
             if kind == "returns":
-                size = self.times(said, self.back(self.name))
                 null = self.new(f"icmp eq ptr {rest[4:]}, null")
-                self.test(self.where(rest[4:]), self.new(f"select i1 {null}, i64 0, i64 {size}"), "returns less than it says, or", self.line)
+                self.test(self.where(rest[4:]), self.new(f"select i1 {null}, i64 0, i64 {said}"), "returns less than it says, or", self.line, width=self.back(self.name))
             else:
                 if kind == "iftrue":
                     said = self.new(f"select i1 {rest.split(' ')[1]}, i1 {said}, i1 true")

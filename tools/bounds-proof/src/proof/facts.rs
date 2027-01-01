@@ -52,6 +52,26 @@ impl<'a> Proof<'a> {
             return symbolic();
         };
         let p = &ins.args;
+        // Clang may test a boolean with either trunc to i1 or a
+        // comparison of its low bit to zero. Reuse the truncation
+        // when both read the same register on this path.
+        if ins.op == "icmp" && matches!(p[0], "eq" | "ne") && p[2] == "0" {
+            if let Some(mask) = c
+                .defs
+                .get(p[1])
+                .filter(|m| m.op == "and" && m.args[1] == "1" && m.args[0].starts_with('%'))
+            {
+                for (&other, op) in &c.defs {
+                    if op.op == "trunc"
+                        && op.dest == 1
+                        && op.args[0] == mask.args[0]
+                        && c.leads(c.home[other], c.home[r])
+                    {
+                        return self.condition(other, truth == (p[0] == "ne"), depth);
+                    }
+                }
+            }
+        }
         if ins.bits == 1 {
             let both = match ins.op {
                 "select" if p[2] == "false" => Some((true, p[0], p[1])),
@@ -131,6 +151,32 @@ impl<'a> Proof<'a> {
                 _ => return symbolic(),
             }
         };
+        // Clang tests for a run of adjacent tags with (x - end) < -len.
+        // In unsigned arithmetic that is true outside [end - len, end).
+        if matches!(test, "ult" | "uge") {
+            if let Some(add) = c.defs.get(p[1]).filter(|op| op.op == "add") {
+                if let (Some(offset), Some(limit)) =
+                    (Int::unsigned(add.args[1], bits), Int::unsigned(p[2], bits))
+                {
+                    if offset >= Int::pow2(bits - 1) && limit >= offset {
+                        let value = self.value(add.args[0], bits, depth);
+                        let lo = Poly::constant(&limit - &offset);
+                        let hi = Poly::constant(&Int::pow2(bits) - &offset);
+                        return if test == "ult" {
+                            vec![
+                                vec![compare("ult", &value, &lo)],
+                                vec![compare("uge", &value, &hi)],
+                            ]
+                        } else {
+                            vec![vec![
+                                compare("uge", &value, &lo),
+                                compare("ult", &value, &hi),
+                            ]]
+                        };
+                    }
+                }
+            }
+        }
         if test.starts_with('s') {
             let half = Poly::constant(Int::pow2(bits - 1));
             let high = half.clone().offset(-1);
@@ -173,11 +219,27 @@ impl<'a> Proof<'a> {
             }
         }
         match test {
-            "eq" => vec![vec![x.minus(&y), y.minus(&x)]],
+            "eq" => vec![self.equal(p[1], &x, &y, depth)],
             "ne" => vec![vec![compare("ult", &x, &y)], vec![compare("ugt", &x, &y)]],
             "ult" | "ugt" | "ule" | "uge" => vec![vec![compare(test, &x, &y)]],
             _ => symbolic(),
         }
+    }
+
+    // Keep the connection to the original tag when an edge tests
+    // its masked value but a contract refers to the tag itself.
+    fn equal(&mut self, r: &'a str, x: &Poly, y: &Poly, depth: usize) -> Rows {
+        let mut rows = vec![x.minus(y), y.minus(x)];
+        if let Some(op) = self.code.defs.get(r).filter(|op| op.op == "and") {
+            if let Some(mask) = Int::unsigned(op.args[1], op.bits) {
+                // y <= original <= y + the bits the mask cleared.
+                let cleared = Poly::constant(&Int::pow2(op.bits) - &mask).offset(-1);
+                let original = self.value(op.args[0], op.bits, depth);
+                rows.push(original.minus(y));
+                rows.push(y.plus(&cleared).minus(&original));
+            }
+        }
+        rows
     }
 
     pub(super) fn edge(&mut self, name: &'a str, other: &'a str, depth: usize) -> Ways {
@@ -196,7 +258,7 @@ impl<'a> Proof<'a> {
                 for (n, to) in cases {
                     if *to == other {
                         let v = Poly::constant(n.clone());
-                        ways.push(vec![x.minus(&v), v.minus(&x)]);
+                        ways.push(self.equal(value, &x, &v, depth));
                     }
                 }
                 if other != *default {

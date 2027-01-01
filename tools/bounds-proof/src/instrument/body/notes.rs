@@ -84,6 +84,10 @@ impl<'a> Body<'a> {
         let value = self.emit(format!("load {kind}, ptr {address}"));
         Ok(if kind == "ptr" {
             self.emit(format!("ptrtoint ptr {value} to i64"))
+        } else if kind == "i8" && ty.boolean {
+            // Match the truncation Clang uses when reading a C _Bool.
+            let bit = self.emit(format!("trunc i8 {value} to i1"));
+            self.wide("i1", &bit, false)
         } else {
             self.wide(kind, &value, ty.signed)
         })
@@ -213,8 +217,9 @@ impl<'a> Body<'a> {
             }
             if let Some(text) = note.strip_prefix("has:") {
                 let n = self.expression(text, scope, true)?;
-                self.at_most(&n, MOST);
-                return Ok(range(self.times(n, ty.bytes.unwrap_or(1), true)));
+                let width = ty.bytes.unwrap_or(1);
+                self.at_most(&n, MOST / width);
+                return Ok(range(self.times(n, width, true)));
             }
         }
         if let Some(bytes) = ty.bytes.filter(|&n| n > 1) {
@@ -348,14 +353,19 @@ impl<'a> Body<'a> {
             }
             let mut said = self.expression(text, Lookup::Parameters, true)?;
             if kind == "returns" {
-                let size = self.times(said, self.back(self.name), false);
                 let ptr = rest
                     .strip_prefix("ptr ")
                     .context("expected pointer return")?;
                 let null = self.emit(format!("icmp eq ptr {ptr}, null"));
                 let at = self.bounds(ptr);
-                let need = self.emit(format!("select i1 {null}, i64 0, i64 {size}"));
-                self.test(at, &need, "returns less than it says, or", None);
+                let need = self.emit(format!("select i1 {null}, i64 0, i64 {said}"));
+                self.test_elements(
+                    at,
+                    &need,
+                    self.back(self.name),
+                    "returns less than it says, or",
+                    None,
+                );
             } else {
                 if kind == "iftrue" {
                     said = self.emit(format!("select i1 {}, i1 {said}, i1 true", last(rest)));

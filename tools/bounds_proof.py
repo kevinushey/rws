@@ -648,6 +648,14 @@ class Proof:
 
     def ways(self, register, truth, depth):
         text = self.code.defs.get(register, "")
+        # A test of the low bit can use an earlier truncation to i1.
+        if test := re.fullmatch(r"icmp (?:samesign )?(eq|ne) i\d+ (%\S+), 0", text):
+            mask = re.fullmatch(r"and i\d+ (%\S+), 1", self.code.defs.get(test[2], ""))
+            if mask:
+                for other, expr in self.code.defs.items():
+                    if (expr.startswith("trunc ") and expr.endswith(" " + mask[1] + " to i1")
+                            and self.code.leads(self.code.home[other], self.code.home[register])):
+                        return self.condition(other, truth == (test[1] == "ne"), depth)
         found = re.match(r"(and|or) i1 (\S+), (\S+)$", text) or re.match(r"select i1 (\S+), i1 (\S+), i1 (\S+)$", text)
         if found and text.startswith("select"):
             a, b, c = found.groups()
@@ -690,6 +698,15 @@ class Proof:
         p, q = self.value(a, bits, depth), self.value(b, bits, depth)
         if not truth:
             test = {"eq": "ne", "ne": "eq", "ult": "uge", "uge": "ult", "ule": "ugt", "ugt": "ule", "slt": "sge", "sge": "slt", "sle": "sgt", "sgt": "sle"}[test]
+        # Unsigned (x - end) < -len tests for x outside [end - len, end).
+        if test in ("ult", "uge") and (limit := whole(b, bits)) is not None:
+            op, _, _, args = self.read(self.code.defs.get(a, ""))
+            if op == "add" and (offset := whole(args[1], bits)) is not None and 1 << (bits - 1) <= offset <= limit:
+                value = self.value(args[0], bits, depth)
+                lo, hi = number(limit - offset), number((1 << bits) - offset)
+                if test == "ult":
+                    return [[self.compare("ult", value, lo)], [self.compare("uge", value, hi)]]
+                return [[self.compare("uge", value, lo), self.compare("ult", value, hi)]]
         if test.startswith("s"):
             half = 1 << (bits - 1)
             if constant(q) is not None and constant(q) >= half:  # a negative constant
@@ -713,7 +730,7 @@ class Proof:
                     return [[]]
             test = "u" + test[1:]
         if test == "eq":
-            return [[plus(p, q, -1), plus(q, p, -1)]]
+            return [self.equal(a, p, q, depth)]
         if test == "ne":
             return [[self.compare("ult", p, q)], [self.compare("ugt", p, q)]]
         return [[self.compare(test, p, q)]]
@@ -724,6 +741,17 @@ class Proof:
             p, q = q, p
         return plus(plus(q, p, -1), number(-1 if test in ("ult", "ugt") else 0))
 
+    def equal(self, register, p, q, depth):
+        # Carry the original tag into tests of its masked value.
+        rows = [plus(p, q, -1), plus(q, p, -1)]
+        op, _, kind, args = self.read(self.code.defs.get(register, ""))
+        if op == "and" and (mask := whole(args[1], self.bits(kind))) is not None:
+            bits = self.bits(kind)
+            original = self.value(args[0], bits, depth)
+            cleared = number((1 << bits) - 1 - mask)
+            rows += [plus(original, q, -1), plus(plus(q, cleared), original, -1)]
+        return rows
+
     def edge(self, name, other, depth=0):
         """The ways in which a block can go on to another."""
         end = self.code.ends[name]
@@ -732,7 +760,7 @@ class Proof:
         if end[0] == "switch":
             kind, operand = end[1].split(" ")
             value = self.value(operand, self.bits(kind), depth)
-            ways = [[plus(value, number(-(v % (1 << self.bits(kind))))), plus(number(v % (1 << self.bits(kind))), value, -1)] for v, to in end[3] if to == other]
+            ways = [self.equal(operand, value, number(v % (1 << self.bits(kind))), depth) for v, to in end[3] if to == other]
             if other != end[2]:
                 return ways
             if not ways and len(end[3]) <= CASES // 4:

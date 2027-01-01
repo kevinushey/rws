@@ -9,6 +9,7 @@ pub(super) struct Type {
     pub composite: bool,
     pub structure: String,
     pub signed: bool,
+    pub boolean: bool,
     pub constant: bool,
 }
 
@@ -156,6 +157,7 @@ impl<'a> DebugInfo<'a> {
                 && !object.contains("array_type"),
             structure: format!("struct.{}", self.pointee(id)),
             signed: node.contains("DW_ATE_signed"),
+            boolean: node.contains("DW_ATE_boolean"),
             constant: pointer && self.node(base).contains("DW_TAG_const_type"),
         }
     }

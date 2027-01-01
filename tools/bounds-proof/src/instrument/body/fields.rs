@@ -265,13 +265,14 @@ impl Body<'_> {
     }
 
     fn check_pointer(&mut self, field: &str, ptr: &str, n: String, ty: &Type) -> Result<()> {
-        let size = self.times(n, ty.bytes.context("has requires a pointer")?, false);
+        let width = ty.bytes.context("has requires a pointer")?;
         let null = self.emit(format!("icmp eq ptr {ptr}, null"));
         let at = self.bounds(ptr);
-        let need = self.emit(format!("select i1 {null}, i64 0, i64 {size}"));
-        self.test(
+        let need = self.emit(format!("select i1 {null}, i64 0, i64 {n}"));
+        self.test_elements(
             at,
             &need,
+            width,
             &format!("sets {field} to less than its note says, or"),
             None,
         );
