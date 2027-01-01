@@ -29,6 +29,14 @@ fn conditional_capacity() {
 }
 
 #[test]
+fn subtract_scaled_index() {
+    let asked = FxHashSet::from_iter([1, 2]);
+    let body = include_str!("fixtures/stride.ll");
+    let left = bounds_proof::unproved(body, &asked, f64::INFINITY);
+    assert_eq!(left, BTreeSet::from([1]));
+}
+
+#[test]
 fn adjacent_tags() {
     let asked = FxHashSet::from_iter([1, 2, 3]);
     let body = include_str!("fixtures/tags.ll");

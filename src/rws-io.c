@@ -206,19 +206,20 @@ const uint8_t* rws_prefix_suffix(rws_prefix* prefix, size_t n)
 #define RWS_TEMP_SUFFIX_MAX 32
 
 /* How much of 'path' comes before the name of the file. */
-static size_t directory_length(const char* path)
+RWS_TAKES(path, n) RWS_RETURNS_AT_MOST(n)
+static size_t directory_length(const char* path, size_t n)
 {
-  size_t length = 0;
-  for (size_t i = 0; path[i] != '\0'; i++) {
+  while (n != 0) {
+    char c = path[n - 1];
 #ifdef _WIN32
-    if (path[i] == '/' || path[i] == '\\' || path[i] == ':')
+    if (c == '/' || c == '\\' || c == ':')
 #else
-    if (path[i] == '/')
+    if (c == '/')
 #endif
-      length = i + 1;
+      break;
+    n--;
   }
-
-  return length;
+  return n;
 }
 
 #ifndef _WIN32
@@ -226,7 +227,9 @@ static size_t directory_length(const char* path)
    can change the working directory or redirect a directory symlink. */
 static void open_parent(rws_writer* w)
 {
-  size_t prefix = directory_length(w->path);
+  char* path = w->path;
+  size_t length = strlen(path);
+  size_t prefix = directory_length(path, length);
   if (prefix == 0 && w->directory != AT_FDCWD)
     return;
 
@@ -238,10 +241,10 @@ static void open_parent(rws_writer* w)
 # else
   int mode = O_RDONLY;
 # endif
-  char* name = w->path + prefix;
+  char* name = path + prefix;
   char first = *name;
   *name = '\0';
-  int fd = openat(w->directory, prefix ? w->path : ".", mode | O_DIRECTORY | O_CLOEXEC);
+  int fd = openat(w->directory, prefix ? path : ".", mode | O_DIRECTORY | O_CLOEXEC);
   *name = first;
   if (fd < 0)
     rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
@@ -249,7 +252,7 @@ static void open_parent(rws_writer* w)
   if (w->directory >= 0)
     close(w->directory);
   w->directory = fd;
-  memmove(w->path, name, strlen(name) + 1);
+  memmove(path, name, length - prefix + 1);
 }
 
 /*
@@ -321,10 +324,11 @@ static int destination_mode(rws_writer* w, bool resolve)
 
 /*
  * Create a file that does not exist yet, named by the first 'prefix'
- * bytes of 'w->path', then 'stem', this process and a count. Its name is
+ * bytes already in 'temp', then 'stem', this process and a count. Its name is
  * left in 'temp', which has 'size' bytes. Returns a descriptor for
  * writing, or -1 with errno set.
  */
+RWS_TAKES(temp, size) RWS_REQUIRES(prefix < size)
 static int create_temporary_file(
   const rws_writer* w,
   char* temp,
@@ -334,8 +338,6 @@ static int create_temporary_file(
   int mode
 )
 {
-  memcpy(temp, w->path, prefix);
-
   int pid = process_id();
   for (unsigned i = 0; i < 1024; i++) {
     int written = snprintf(temp + prefix, size - prefix, "%s.%d.%u.tmp", stem, pid, i);
@@ -369,11 +371,14 @@ static void open_temporary_file(rws_writer* w)
 #else
   int mode = destination_mode(w, true);
 #endif
-  size_t length = strlen(w->path);
+  const char* path = w->path;
+  size_t length = strlen(path);
   size_t size = length + RWS_TEMP_SUFFIX_MAX;
   char* temp = malloc(size);
   if (temp == NULL)
     rws_no_memory("rws: cannot allocate memory");
+
+  memcpy(temp, path, length);
 
   /* The destination's name with a suffix can be longer than a file
      name may be when the destination's own is not. Platforms report
@@ -381,7 +386,7 @@ static void open_temporary_file(rws_writer* w)
      in the same directory. */
   int fd = create_temporary_file(w, temp, size, length, "", mode);
   if (fd < 0)
-    fd = create_temporary_file(w, temp, size, directory_length(w->path), "rws", mode);
+    fd = create_temporary_file(w, temp, size, directory_length(path, length), "rws", mode);
 
   if (fd < 0) {
     int error = errno;
@@ -395,13 +400,20 @@ static void open_temporary_file(rws_writer* w)
     rws_io_error("rws: cannot open '%s' for writing: %s", w->requested_path, strerror(errno));
 }
 
-static void set_destination(rws_writer* w, const char* path)
+RWS_TAKES(path, size) RWS_RETURNS(size)
+static char* copy_path(const char* path, size_t size)
 {
-  size_t size = strlen(path) + 1;
-  w->requested_path = malloc(size);
-  if (w->requested_path == NULL)
+  char* copy = malloc(size);
+  if (copy == NULL)
     rws_no_memory("rws: cannot allocate memory");
-  memcpy(w->requested_path, path, size);
+  memcpy(copy, path, size);
+  return copy;
+}
+
+RWS_TAKES(path, size) RWS_REQUIRES(size > 0) RWS_PRESERVES(w, size)
+static void set_destination(rws_writer* w, const char* path, size_t size)
+{
+  w->requested_path = copy_path(path, size);
 
   /* It would be the current directory on Windows, and a new file elsewhere. */
   if (path[0] == '\0')
@@ -415,16 +427,13 @@ static void set_destination(rws_writer* w, const char* path)
     rws_io_error("rws: cannot open '%s' for writing: %s", path, strerror(errno));
 #else
   w->directory = AT_FDCWD;
-  w->path = malloc(size);
-  if (w->path == NULL)
-    rws_no_memory("rws: cannot allocate memory");
-  memcpy(w->path, path, size);
+  w->path = copy_path(path, size);
 #endif
 }
 
 void rws_writer_open_file(rws_writer* w, const char* path, bool compress)
 {
-  set_destination(w, path);
+  set_destination(w, path, strlen(path) + 1);
   w->capacity = compress ? RWS_BLOCK_SIZE : RWS_IO_BUFFER_SIZE;
   w->buffer = malloc(w->capacity);
   if (compress)
@@ -849,7 +858,10 @@ uint64_t rws_fit_hash(SEXP x)
    the writer holds it. */
 static void hash_fit_sources(rws_writer* w)
 {
-  for (; w->fit_hashed < w->fit_sources.count; w->fit_hashed++) {
+  size_t count = w->fit_sources.count;
+  if (count > w->fit_kept_capacity)
+    rws_error("rws: internal error: inconsistent fit source count");
+  for (; w->fit_hashed < count; w->fit_hashed++) {
     rws_fit_source* source = &w->fit_kept[w->fit_hashed];
     source->hash = rws_fit_hash(source->vector);
   }
@@ -1195,6 +1207,8 @@ SEXP rws_writer_commit_memory(rws_writer* w)
   size_t buffered = blocks ? w->output_size : w->size;
   uint8_t* data = blocks ? w->output : w->buffer;
   RWS_BOUND(buffered <= RWS_ROOM(data));
+  if (buffered < RWS_HEADER_SIZE)
+    rws_error("rws: internal error: missing stream header");
   rws_encode_header(data, w);
   check_result_size(w, (uint64_t) buffered + RWS_DIGEST_SIZE);
 
@@ -1793,7 +1807,8 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
     return;
   }
 
-  if (r->file == NULL && !r->blocks)
+  bool blocks = r->blocks;
+  if (r->file == NULL && !blocks)
     rws_corrupt("unexpected end of input");
 
   memcpy(data, r->cur, available);
@@ -1801,7 +1816,7 @@ void rws_get_bytes(rws_reader* r, void* data, size_t n)
   data = (uint8_t*) data + available;
   n -= available;
 
-  if (r->blocks) {
+  if (blocks) {
     RWS_BOUND(r->work_room >= RWS_BLOCK_SIZE + RWS_PACK_SLACK);
     read_from_blocks(r, data, n);
     return;

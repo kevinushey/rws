@@ -103,6 +103,11 @@ checks that every trip around the loop shifts out at least seven bits
 and that the value has enough bits left to go around again. This bounds
 the number of bytes written even when clang moves the loop test.
 
+When clang subtracts a byte offset by multiplying an index by a negative
+stride and adding the result to the buffer size, the intermediate value
+can wrap. The prover uses the ordinary difference only when it can show
+that the buffer has at least that many bytes.
+
 The checker measures space for an array in whole elements. It divides
 the bytes left by the element size before comparing with a proposed count.
 Multiplying the count by the size first could let a wrapped product pass.
@@ -206,10 +211,14 @@ this build, and what comes after a line that is reported.
   loaded from an unrelated member does not alias the enclosing struct.
 - R's vectors are as long as `XLENGTH()` says each time. For ordinary
   vector types `Rf_allocVector()` returns the requested length, and
-  `PROTECT()` returns the same object.
+  `PROTECT()` returns the same object. The checker recognizes R API calls
+  through the runtime table by member index or by the byte offsets in
+  clang's debug information.
 - `errno` is one C `int`. `fread()` returns at most the requested number
   of elements. `readlinkat()` returns at most the requested number of
-  bytes or returns −1.
+  bytes or returns −1. A string passed to `strlen()` includes its
+  terminating byte. The checker uses that fact for an otherwise unknown
+  extent, leaving explicit bounds on a prefix alone.
 - Zstandard keeps to its notes, including the bound on the number of
   bytes written by `rws_zstd_compress()`. The checker skips the wrapper
   and Zstandard itself.
@@ -226,16 +235,16 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, the checker and Apple
-clang 21 settle 14,689 of the library's 17,059 checks before the
-integer prover runs. Either prover proves 343 more. Of the 2,027
-left, 445 are on memory of unknown size. Homebrew clang 23.1.8 leaves
-2,101 open across the library, including 483 of unknown size.
+clang 21 settle 14,699 of the library's 17,060 checks before the
+integer prover runs. Either prover proves 348 more. Of the 2,013
+left, 441 are on memory of unknown size. Homebrew clang 23.1.8 leaves
+2,015 open across the library, including 441 of unknown size.
 
 The per-file counts below use Apple clang 21.
 
 | Source | Checks | Unproved | Of unknown size |
 |---|---:|---:|---:|
-| `rws-io.c` | 969 | 12 | 4 |
+| `rws-io.c` | 970 | 0 | 0 |
 | `rws-format.c` | 302 | 0 | 0 |
 | `rws-compress.c` | 1,565 | 139 | 17 |
 | `rws-decompress.c` | 390 | 0 | 0 |
@@ -243,9 +252,11 @@ The per-file counts below use Apple clang 21.
 The writer counts bytes sent to a file separately from bytes in memory.
 When filling borrowed spans from the end, it checks their offsets and
 remaining lengths. The checker proves that the copies fit, including
-when the writer shrinks the source buffer during commit. Ten open checks
-in `rws-io.c` concern paths. The others concern the fit source table
-and the space for the final header.
+when the writer shrinks the source buffer during commit. The writer
+checks the fit source count against the allocation before hashing
+and checks for a complete header before replacing it in memory.
+Both compilers also prove the path copies, including the short name
+used after a failed attempt to create a temporary file.
 
 Both `rws_writer_write()` and `rws_compress_buffer()` preserve the
 input buffer's capacity, so `rws_writer_reserve()` has room after a

@@ -22,6 +22,7 @@ pub(super) struct Signature {
 pub(super) struct DebugInfo<'a> {
     nodes: IndexMap<&'a str, &'a str>,
     fields: Map<&'a str, Vec<(&'a str, Type)>>,
+    pub runtime_offsets: Map<usize, &'a str>,
 }
 
 fn attr<'a>(node: &'a str, key: &str) -> &'a str {
@@ -61,6 +62,7 @@ impl<'a> DebugInfo<'a> {
         let mut info = Self {
             nodes,
             fields: Map::default(),
+            runtime_offsets: Map::default(),
         };
         for (&id, &node) in &info.nodes {
             let name = attr(node, "name");
@@ -79,6 +81,14 @@ impl<'a> DebugInfo<'a> {
                 continue;
             };
             let listed = info.node(info.get(target, "elements"));
+            if name == "rws_runtime" {
+                for m in ids(listed) {
+                    let bits = info.number(m, "offset");
+                    if bits % 8 == 0 {
+                        info.runtime_offsets.insert(bits / 8, info.get(m, "name"));
+                    }
+                }
+            }
             let fields = ids(listed)
                 .map(|m| (info.get(m, "name"), info.describe(info.get(m, "baseType"))))
                 .collect();

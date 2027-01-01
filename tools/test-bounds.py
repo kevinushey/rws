@@ -96,6 +96,10 @@ def main():
     found = prove((guards, {1, 2}, float("inf")))
     failed += found != {1}
     print(f"{'ok' if found == {1} else 'FAILED'}: conditional capacity and the low bit of a flag")
+    stride = (FIXTURES / "stride.ll").read_text(encoding="utf-8")
+    found = prove((stride, {1, 2}, float("inf")))
+    failed += found != {1}
+    print(f"{'ok' if found == {1} else 'FAILED'}: subtracting a scaled index")
     tags = (FIXTURES / "tags.ll").read_text(encoding="utf-8")
     found = prove((tags, {1, 2, 3}, float("inf")))
     failed += found != {1, 3}

@@ -384,6 +384,21 @@ impl Body<'_> {
                 }
             }
         }
+        // strlen stops at a byte in the same object. Only refine a
+        // fresh unknown extent. A note may describe just a prefix.
+        if name == "strlen" && !r.is_empty() && args.len() == 1 && last(prefix.trim_end()) == "i64"
+        {
+            self.at_most(r, MOST - 1);
+            if args[0].starts_with("ptr ") {
+                let ptr = last(args[0]);
+                if let Some([offset, extent]) = self.size.get(&self.same(ptr)) {
+                    if offset == "0" && self.unknowns.contains(extent) {
+                        let within = self.emit(format!("icmp ult i64 {r}, {extent}"));
+                        self.assume(within);
+                    }
+                }
+            }
+        }
         // fread counts complete elements, even when an element has more
         // than one byte. readlinkat counts bytes and can also return -1.
         if !r.is_empty() && args.len() == 4 && last(prefix.trim_end()) == "i64" {

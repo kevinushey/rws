@@ -64,6 +64,26 @@ impl<'a> Proof<'a> {
                     };
                     b = Poly::constant(Int::pow2(n));
                 } else if op == "add" {
+                    // Clang can subtract a byte offset as base + index * -stride.
+                    // Only the final difference has to fit, since both
+                    // operations are modulo the same power of two.
+                    for (factor, base) in [(p[0], &b), (p[1], &a)] {
+                        let Some(mul) = c.defs.get(factor) else {
+                            continue;
+                        };
+                        if mul.op != "mul" || mul.bits != bits {
+                            continue;
+                        }
+                        if let Some(n) =
+                            Int::unsigned(mul.args[1], bits).filter(|n| *n >= Int::pow2(bits - 1))
+                        {
+                            let index = self.value(mul.args[0], bits, depth);
+                            let difference = base.minus(&index.scale(&(&Int::pow2(bits) - &n)));
+                            if self.holds(&difference, home, depth + 1) {
+                                return difference;
+                            }
+                        }
+                    }
                     if let Some(n) = by.filter(|n| *n >= Int::pow2(bits - 1)) {
                         sub = true;
                         b = Poly::constant(&Int::pow2(bits) - &n);

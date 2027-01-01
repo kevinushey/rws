@@ -39,3 +39,23 @@ void link_error(int fd)
   ssize_t n = readlinkat(fd, "file", path, sizeof(path) - 1);
   path[n] = 0; //!
 }
+
+void path_bytes(const char* path)
+{
+  size_t n = strlen(path);
+  RWS_BOUND(n < RWS_ROOM(path));
+  RWS_BOUND(n + 1 < RWS_ROOM(path)); //!
+}
+
+void other_path(const char* path, const char* other)
+{
+  size_t n = strlen(path);
+  RWS_BOUND(n < RWS_ROOM(other)); //!
+}
+
+RWS_TAKES(p, 1)
+void prefix_only(const char* p)
+{
+  if (strlen(p) > 1)
+    RWS_BOUND(RWS_ROOM(p) > 4); //!
+}

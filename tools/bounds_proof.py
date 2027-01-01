@@ -526,6 +526,16 @@ class Proof:
                 op, b = "mul", number(1 << by)
             if op == "or":
                 return plus(a, b)
+            if op == "add":
+                # base + index * -stride, with both operations modulo 2^bits
+                for factor, base in ((parts[0], b), (parts[1], a)):
+                    mul, _, width, args = self.read(self.code.defs.get(factor, ""))
+                    if mul == "mul" and width == kind:
+                        n = whole(args[1], bits)
+                        if n is not None and n >= 1 << (bits - 1):
+                            difference = plus(base, times(self.value(args[0], bits, depth), number(n - (1 << bits))))
+                            if self.holds(difference, block, depth + 1):
+                                return difference
             if op == "add" and by is not None and by >= 1 << (bits - 1):
                 op, b = "sub", number((1 << bits) - by)
                 flags = flags.replace("nuw ", "")

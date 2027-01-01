@@ -142,6 +142,14 @@ class Source:
                 if text:
                     self.strings[name] = re.sub(r"\\([0-9A-F]{2})", lambda m: chr(int(m.group(1), 16)), text.group(1)).rstrip("\0")
         self.types = Types(self.info, self.bodies)
+        self.runtime_offsets = {}
+        runtime = self.info.structs.get("rws_runtime")
+        if runtime:
+            members = self.info.nodes.get(self.info.ref(runtime, "elements"), "")
+            for member in re.findall(r"!\d+", members):
+                bits = self.info.number(member, "offset")
+                if bits % 8 == 0:
+                    self.runtime_offsets[bits // 8] = self.info.text(member, "name")
         self.globals = {}  # symbol -> its type
         for line in self.lines:
             found = re.match("(" + SYMBOL + r") = .*?\b(?:global|constant) (.*)", line)
@@ -780,12 +788,19 @@ class Body:
         if self.kept(address):
             self.size[result] = tuple(self.new(f"load i64, ptr {self.keeps(address, part)}") for part in "on")
             return
-        name = re.search(r"@rws_r, i32 0, i32 (\d+)", address)
-        if not name and address in self.defs:
-            name = re.search(r"@rws_r, i32 0, i32 (\d+)", self.defs[address][1])
-        if name:
-            self.names[result] = self.s.types.of("struct.rws_runtime")[1][int(name.group(1))][0].removeprefix("r_")
-            return
+        for operand in (address, self.defs.get(address, ("", ""))[1]):
+            index = re.search(r"@rws_r, i32 0, i32 (\d+)", operand)
+            offset = re.search(r"i8, ptr @rws_r, i64 (\d+)\)?$", operand)
+            field = None
+            if index:
+                fields = self.s.types.of("struct.rws_runtime")[1]
+                if int(index[1]) < len(fields):
+                    field = fields[int(index[1])][0]
+            elif offset:
+                field = self.s.runtime_offsets.get(int(offset[1]))
+            if field:
+                self.names[result] = field.removeprefix("r_")
+                return
         self.size[result] = self.from_field(result, address) or ("0", self.unknown())
 
     def field_of(self, address):
@@ -1129,6 +1144,13 @@ class Body:
             elif kind == "returns":
                 width = self.back(name)
                 self.size[result] = "0", self.times(self.at_most(self.expression(text, lookup), MOST // width), width, "nuw ")
+        # A note can cover just a prefix. Refine only a fresh unknown extent.
+        if result and name == "strlen" and len(arguments) == 1 and rest[:at.start()].split()[-1] == "i64":
+            self.at_most(result, MOST - 1)
+            if arguments[0].startswith("ptr "):
+                offset, extent = self.size.get(self.same(arguments[0].split()[-1]), (None, None))
+                if offset == "0" and extent in self.unknowns:
+                    self.assume(self.new(f"icmp ult i64 {result}, {extent}"))
         if result and name in ("fread", "readlinkat") and len(arguments) == 4 and rest[:at.start()].split()[-1] == "i64":
             limit = arguments[2 if name == "fread" else 3]
             if limit.startswith("i64 "):

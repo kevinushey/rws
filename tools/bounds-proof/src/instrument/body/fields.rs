@@ -144,18 +144,30 @@ impl Body<'_> {
             self.size.insert(r.into(), at);
             return Ok(());
         }
-        let api = rx!(r"@rws_r, i32 0, i32 (\d+)");
-        if let Some(c) = api
-            .captures(address)
-            .or_else(|| api.captures(self.def(address).1))
-        {
-            let field = self
-                .module
-                .info
-                .fields("struct.rws_runtime")
-                .get(c[1].parse::<usize>()?)
-                .context("unknown R API field")?
-                .0;
+        // Clang can spell a constant GEP as a byte offset instead of
+        // a member index. Use the layout, including any padding.
+        let mut field = None;
+        for operand in [address, self.def(address).1] {
+            if let Some(c) = rx!(r"@rws_r, i32 0, i32 (\d+)").captures(operand) {
+                field = self
+                    .module
+                    .info
+                    .fields("struct.rws_runtime")
+                    .get(c[1].parse::<usize>()?)
+                    .map(|f| f.0);
+            } else if let Some(c) = rx!(r"i8, ptr @rws_r, i64 (\d+)\)?$").captures(operand) {
+                field = self
+                    .module
+                    .info
+                    .runtime_offsets
+                    .get(&c[1].parse::<usize>()?)
+                    .copied();
+            }
+            if field.is_some() {
+                break;
+            }
+        }
+        if let Some(field) = field {
             self.runtime
                 .insert(r.into(), field.trim_start_matches("r_").into());
             return Ok(());
