@@ -311,6 +311,7 @@ test_that("a list of row numbers requires its feature and the group of each row"
     tail <- stored(c(writeBin(group, raw(), endian = "little"), as.raw(31)))
     rws_unserialize(with_digest(c(header, prefix, rep(ones, 4L), tail)))
   }
+  expect_identical(last(1L), list(seq_len(n + 1L), integer()))
   expect_identical(last(2L), list(seq_len(n), as.integer(n + 1L)))
   expect_error(last(3L), "invalid group of a row")
 
