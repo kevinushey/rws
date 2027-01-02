@@ -39,7 +39,8 @@ enum {
 typedef struct term {
   unsigned kind;
   unsigned slot;
-  unsigned value;
+  unsigned value; /* a string row or a level indicator */
+  unsigned levels RWS_AT_MOST(MAX_LEVELS); /* only for a contrast */
   const rws_source* key;
   double contrast[MAX_LEVELS];
 } term;
@@ -71,43 +72,38 @@ static bool band(
       for (size_t i = 0; i < count; i++)
         x[i] = 1;
     } else if (t->kind == STRING || t->kind == SELECTED_STRING) {
-      RWS_GHOST(size_t rows = t->key->rows;)
-      RWS_TRUSTED_BOUND(
-        t->value < t->key->rows && t->key->rows <= RWS_STRING_KEY_ROWS &&
-          t->key->bytes == t->key->rows * sizeof(SEXP),
-        "read_term() and the writer name a row of a whole string key"
-      );
+      size_t rows = t->key->bytes / sizeof(SEXP);
+      if (t->value >= rows)
+        rws_corrupt("invalid prediction string row");
       const SEXP* strings = (const SEXP*) t->key->data;
-      for (size_t i = 0; i < count; i++) {
-        RWS_TRUSTED_BOUND(
-          t->kind == STRING || first + count <= h->map.rows,
-          "a prediction cannot change the row map"
-        );
-        size_t row = t->kind == STRING ? first + i : h->map.index[first + i];
-        RWS_TRUSTED_BOUND(row < rows, "read_map() checked every selected row against the source length");
-        x[i] = strings[row] == strings[t->value];
+      SEXP match = strings[t->value];
+      if (t->kind == STRING) {
+        if (first + count > rows)
+          rws_corrupt("invalid prediction string length");
+        for (size_t i = 0; i < count; i++)
+          x[i] = strings[first + i] == match;
+      } else {
+        if (first + count > h->map.rows || h->map.source_rows > rows)
+          rws_corrupt("invalid prediction string length");
+        for (size_t i = 0; i < count; i++)
+          x[i] = strings[h->map.index[first + i]] == match;
       }
     } else if (t->key->width == 4) {
-      RWS_TRUSTED_BOUND(
-        first + count <= t->key->bytes / 4,
-        "read_term() and the writer require a whole integer key as long as the prediction"
-      );
+      if (first + count > t->key->bytes / sizeof(int32_t))
+        rws_corrupt("invalid prediction source length");
       const int32_t* values = (const int32_t*) t->key->data + first;
       if (t->kind >= CONTRAST) {
-        RWS_TRUSTED_BOUND(t->value <= MAX_LEVELS, "read_term() and factor_term() give a contrast no more levels");
         for (size_t i = 0; i < count; i++) {
           unsigned code = (unsigned) values[i];
-          x[i] = code && code <= t->value ? t->contrast[code - 1] : 0;
+          x[i] = code && code <= t->levels ? t->contrast[code - 1] : 0;
         }
       } else {
         for (size_t i = 0; i < count; i++)
           x[i] = t->kind >= LEVEL ? values[i] == (int32_t) t->value : values[i];
       }
     } else {
-      RWS_TRUSTED_BOUND(
-        first + count <= t->key->bytes / 8,
-        "read_term() and the writer require a whole double key as long as the prediction"
-      );
+      if (first + count > t->key->bytes / sizeof(double))
+        rws_corrupt("invalid prediction source length");
       memcpy(x, (const double*) t->key->data + first, count * sizeof(double));
     }
   }
@@ -156,11 +152,13 @@ static void read_term(rws_reader* r, term* t, size_t n)
     uint64_t level = rws_get_varint(r);
     if (!level || level > INT32_MAX || t->key->width != 4)
       rws_corrupt("invalid prediction level");
-    t->value = (unsigned) level;
     if (t->kind >= CONTRAST) {
       if (level < 2 || level > MAX_LEVELS)
         rws_corrupt("invalid prediction contrast");
-      rws_get_bytes(r, t->contrast, t->value * sizeof(double));
+      t->levels = (unsigned) level;
+      rws_get_bytes(r, t->contrast, t->levels * sizeof(double));
+    } else {
+      t->value = (unsigned) level;
     }
   }
 }
@@ -480,7 +478,7 @@ static bool factor_term(search* s, term* t, SEXP levels, const char* suffix, siz
     poly->levels = n;
   }
   t->kind = CONTRAST;
-  t->value = n;
+  t->levels = n;
   memcpy(t->contrast, poly->values + d * n, n * sizeof(double));
   return true;
 }
@@ -654,7 +652,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     size_t cost = 32 + 15 * p->count;
     for (unsigned k = 0; k < p->count; k++) {
       if (p->terms[k].kind >= CONTRAST)
-        cost += p->terms[k].value * sizeof(double);
+        cost += p->terms[k].levels * sizeof(double);
     }
     /* A losing trial measured every ordinary block. Only a cheaper
        candidate could now win, whichever rounding matches. */
@@ -698,13 +696,13 @@ void rws_write_prediction(rws_writer* w, const double* data, size_t n)
       rws_add_feature(&w->versions, RWS_VERSION_STRING_ROWS);
     if (t->kind != INTERCEPT)
       rws_put_u8(w, (uint8_t) t->slot);
-    if (t->kind >= LEVEL)
-      rws_put_varint(w, t->value);
     if (t->kind >= CONTRAST) {
+      rws_put_varint(w, t->levels);
       rws_category(w, RWS_STAT_numeric);
-      RWS_TRUSTED_BOUND(t->value <= MAX_LEVELS, "factor_term() gave the contrast of the plan no more levels");
-      rws_put_bytes(w, t->contrast, t->value * sizeof(double));
+      rws_put_bytes(w, t->contrast, t->levels * sizeof(double));
       rws_category(w, RWS_STAT_metadata);
+    } else if (t->kind >= LEVEL) {
+      rws_put_varint(w, t->value);
     }
   }
   rws_category(w, RWS_STAT_numeric);
