@@ -292,6 +292,10 @@ it, and the address of the pointer or of a field that bounds it are
 reported as well. A helper that is given the array takes the bound as
 it is at the call, and the bound has to be the same when it returns.
 
+`memcpy()` and `memmove()` into an array with an element bound need a
+source whose bound is no more, and a count of whole elements. Copying
+out of such an array needs nothing.
+
 A Boolean or a pointer can select when a requirement applies. For
 example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
 only a full block can have a trial. A caller passing `NULL` can supply

@@ -488,6 +488,10 @@ impl Body<'_> {
                 &format!("gives {name}() an unproved element bound for '{param}', and so reaches"),
             );
         }
+        let copies = name.starts_with("llvm.memcpy.") || name.starts_with("llvm.memmove.");
+        if copies && pointers.len() == 2 && self.elements.contains_key(pointers[0].1) {
+            return self.copy_elements(pointers[0].1, pointers[1].1, last(args[2]));
+        }
         for &(i, ptr) in pointers {
             if checked.contains(&i) || !self.elements.contains_key(ptr) {
                 continue;
@@ -519,9 +523,10 @@ impl Body<'_> {
                 }
                 continue;
             }
-            // free() is done with the elements. What realloc() returns is
-            // looked at where it is put in a field.
-            if matches!(name, "free" | "realloc") && i == 0 {
+            // Reading the bytes of the elements changes none of them, and
+            // free() is done with them. What realloc() returns is looked at
+            // where it is put in a field.
+            if copies && i == 1 || matches!(name, "free" | "realloc") && i == 0 {
                 continue;
             }
             // As for the other field notes, a const input is read only.
@@ -535,6 +540,34 @@ impl Body<'_> {
             }
             self.escape();
         }
+        Ok(())
+    }
+
+    // A copy of whole elements from an array with a bound that is no
+    // more than the bound here. Part of an element over part of another
+    // could make a number that neither was.
+    fn copy_elements(&mut self, to: &str, from: &str, size: &str) -> Result<()> {
+        let kind = self.elements[to].kind.clone();
+        let width = u64::from(kind[1..].parse::<u32>()? / 8);
+        let (Some((most, _)), Some((given, unknown))) =
+            (self.limit(to, &kind), self.limit(from, &kind))
+        else {
+            self.escape();
+            return Ok(());
+        };
+        let mut ok = self.emit(format!("icmp ule i64 {given}, {most}"));
+        if let Some(unknown) = unknown {
+            ok = self.emit(format!("select i1 {unknown}, i1 false, i1 {ok}"));
+        }
+        if width > 1 {
+            let part = self.emit(format!("urem i64 {size}, {width}"));
+            let whole = self.emit(format!("icmp eq i64 {part}, 0"));
+            ok = self.emit(format!("and i1 {ok}, {whole}"));
+        }
+        self.claim(
+            &ok,
+            "copies over elements what the note on each may not hold for, and so reaches",
+        );
         Ok(())
     }
 }
