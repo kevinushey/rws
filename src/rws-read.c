@@ -2718,37 +2718,41 @@ static void restore_shadowed(SEXP env, SEXP names, SEXP cells, bool workspace)
   UNPROTECT(1);
 }
 
+typedef struct staged_bindings {
+  SEXP list;
+  SEXP flags;
+  R_xlen_t count RWS_WHERE(count <= XLENGTH(flags) && XLENGTH(flags) > 0);
+} staged_bindings;
+
 /*
- * Add the 'i'th visible binding of a workspace to 'staged', as what
+ * Add the next visible binding of a workspace to 'staged', as what
  * make_binding() makes it of: a cell tagged with its name, holding 'x',
  * and for a promise also its code and environment. Its flags go in a
  * list of their own. The lists start short and double, so a count that
  * corrupt input claims costs memory only as its bindings are read.
  */
-static void stage_binding(SEXP staged, R_xlen_t i, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
+static void stage_binding(staged_bindings* staged, SEXP sym, uint8_t flags, SEXP x, SEXP code, SEXP eval_env)
 {
-  SEXP cells = VECTOR_ELT(staged, 1);
-  SEXP vector = VECTOR_ELT(staged, 3);
-  R_xlen_t capacity = XLENGTH(vector);
-  Rbyte* held = RAW(vector);
-  RWS_TRUSTED_BOUND(
-    capacity > 0 && i >= 0 && i <= capacity,
-    "read_bindings() starts a nonempty workspace with room for the first binding and stages consecutive indices"
-  );
+  SEXP cells = VECTOR_ELT(staged->list, 1);
+  R_xlen_t i = staged->count;
+  R_xlen_t capacity = XLENGTH(staged->flags);
+  Rbyte* held = RAW(staged->flags);
   if (i == capacity) {
     SEXP grown = PROTECT(Rf_allocVector(VECSXP, 2 * capacity));
     for (R_xlen_t j = 0; j < capacity; j++)
       SET_VECTOR_ELT(grown, j, VECTOR_ELT(cells, j));
-    SET_VECTOR_ELT(staged, 1, grown);
+    SET_VECTOR_ELT(staged->list, 1, grown);
     UNPROTECT(1);
     cells = grown;
 
     SEXP grown_flags = Rf_allocVector(RAWSXP, 2 * capacity);
     Rbyte* dest = RAW(grown_flags);
     memcpy(dest, held, (size_t) capacity);
-    SET_VECTOR_ELT(staged, 3, grown_flags);
+    SET_VECTOR_ELT(staged->list, 3, grown_flags);
+    staged->flags = grown_flags;
     held = dest;
   }
+  staged->count = i + 1;
 
   unsigned type = flags & RWS_BINDING_TYPE_MASK;
   bool promise = type == RWS_BINDING_DELAYED || type == RWS_BINDING_FORCED;
@@ -2785,11 +2789,14 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
 
-  R_xlen_t staged_count = 0;
+  staged_bindings bindings;
   if (workspace) {
     SET_VECTOR_ELT(staged, 0, names);
     SET_VECTOR_ELT(staged, 1, Rf_allocVector(VECSXP, n < 64 ? n : 64));
-    SET_VECTOR_ELT(staged, 3, Rf_allocVector(RAWSXP, n < 64 ? n : 64));
+    SEXP flags = Rf_allocVector(RAWSXP, n < 64 ? n : 64);
+    SET_VECTOR_ELT(staged, 3, flags);
+    if (n > 0)
+      bindings = (staged_bindings) { staged, flags, 0 };
   }
 
   SEXP cells = R_NilValue;
@@ -2965,7 +2972,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
     release(r, kept);
 
     if (workspace && !hidden) {
-      stage_binding(staged, staged_count++, sym, flags, x, code, eval_env);
+      stage_binding(&bindings, sym, flags, x, code, eval_env);
     } else {
       if (type == RWS_BINDING_ACTIVE) {
         /* R refuses to turn an ordinary binding into an active one,
