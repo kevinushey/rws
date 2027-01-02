@@ -1881,23 +1881,22 @@ void rws_decode_derived(rws_reader* r, size_t bytes, size_t n, unsigned width, u
   p.second = h && pair ? resolve(h, p.parameter) : NULL;
   if (!key || (pair && !p.second))
     rws_corrupt("invalid derived column key");
+  if (p.method == CHANGES) {
+    if (key->width != width)
+      rws_corrupt("invalid change key width");
+    /* The exception decoder copies bytes directly from this key. */
+    uint64_t offset = (uint64_t) p.start * width;
+    if (offset + n > key->bytes)
+      rws_corrupt("invalid derived column offset");
+    const uint8_t* base = key->data + (size_t) offset;
+    rws_decode_exceptions(r, bytes, n, width, dest, base);
+    return;
+  }
   if (p.method == LOG_DIFFERENCE) {
     if (later_row(&p, (uint64_t) p.start + count - 1) >= key->bytes / key->width)
       rws_corrupt("invalid derived column offset");
   } else if (!covers(key, p.start, count) || (p.second && !covers(p.second, p.start, count)))
     rws_corrupt("invalid derived column offset");
-  if (p.method == CHANGES) {
-    if (key->width != width)
-      rws_corrupt("invalid change key width");
-    RWS_TRUSTED_BOUND(n == count * width, "the block header required a whole number of elements");
-    RWS_TRUSTED_BOUND(
-      (uint64_t) p.start + count <= key->bytes / width,
-      "covers() checked this range of the key and the widths agree"
-    );
-    const uint8_t* base = key->data + (size_t) p.start * width;
-    rws_decode_exceptions(r, bytes, n, width, dest, base);
-    return;
-  }
   size_t header = header_size(&p);
   if (header >= bytes)
     rws_corrupt("short derived column header");
