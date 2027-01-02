@@ -471,6 +471,10 @@ static SEXP read_body(void* data)
   r->tables = PROTECT(Rf_allocVector(VECSXP, RWS_READER_TABLES));
   rws_reader_init_tables(r);
 
+  RWS_TRUSTED_BOUND(
+    r->work_room == 0,
+    "read_from() zeroed the call that R hands on to this function, and only rws_reader_start_blocks() sets work_room, which the header calls"
+  );
   uint8_t content = rws_read_header(r);
   if ((content == RWS_CONTENT_WORKSPACE) != (call->env != NULL)) {
     /* as for memory: a changed content byte is damage, not the other kind */
