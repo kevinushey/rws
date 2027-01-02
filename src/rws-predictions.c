@@ -38,7 +38,7 @@ enum {
 
 typedef struct term {
   unsigned kind;
-  unsigned slot;
+  unsigned slot RWS_AT_MOST(RWS_STRING_KEYS - 1); /* writer only, strings have the most slots */
   unsigned value; /* a string row or a level indicator */
   unsigned levels RWS_AT_MOST(MAX_LEVELS); /* only for a contrast */
   const rws_source* key;
@@ -125,14 +125,14 @@ static void read_term(rws_reader* r, term* t, size_t n)
   if (t->kind == INTERCEPT)
     return;
 
-  t->slot = rws_get_u8(r);
+  unsigned slot = rws_get_u8(r);
   if (!h || t->kind > MAPPED_CONTRAST)
     rws_corrupt("invalid prediction term");
 
   if (t->kind == STRING || t->kind == SELECTED_STRING) {
-    if (t->slot >= h->strings_kept)
+    if (slot >= h->strings_kept)
       rws_corrupt("invalid prediction string source");
-    t->key = h->strings + t->slot;
+    t->key = h->strings + slot;
     if (t->kind == STRING ? t->key->rows != n : (h->map.rows != n || h->map.source_rows != t->key->rows))
       rws_corrupt("invalid prediction string length");
     uint64_t row = rws_get_varint(r);
@@ -143,9 +143,9 @@ static void read_term(rws_reader* r, term* t, size_t n)
   }
 
   bool mapped = t->kind == MAPPED_NUMBER || t->kind == MAPPED_LEVEL || t->kind == MAPPED_CONTRAST;
-  if (t->slot >= (mapped ? h->mapped_kept : h->kept))
+  if (slot >= (mapped ? h->mapped_kept : h->kept))
     rws_corrupt("invalid prediction source");
-  t->key = (mapped ? h->mapped : h->keys) + t->slot;
+  t->key = (mapped ? h->mapped : h->keys) + slot;
   if (t->key->rows != n || t->key->bytes != n * t->key->width)
     rws_corrupt("invalid prediction source length");
   if (t->kind >= LEVEL) {
@@ -254,8 +254,7 @@ void rws_note_coefficients(rws_writer* w, SEXP fit)
     return;
 
   R_xlen_t n = XLENGTH(values);
-  const double* data = DATAPTR_RO(values);
-  RWS_TRUSTED_BOUND(RWS_ROOM(data) >= (size_t) n * sizeof(double), "a vector of doubles has its length of them");
+  const double* data = REAL(values);
   if (!n || n > MAX_TERMS || XLENGTH(labels) != n || noted(w, data, labels, n))
     return;
 
@@ -540,10 +539,6 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
   bool direct[RWS_STRING_KEYS] = { false };
   for (unsigned j = 0; j < p->count; j++) {
     const term* t = p->terms + j;
-    RWS_TRUSTED_BOUND(
-      t->kind != STRING || t->slot < RWS_STRING_KEYS,
-      "string_term() took the slot from the strings of the history"
-    );
     if (t->kind == STRING)
       direct[t->slot] = true;
   }
@@ -552,10 +547,6 @@ static bool portable(rws_writer* w, const linear* p, size_t n)
   size_t budget = RWS_INTERRUPT_BYTES;
   for (unsigned j = 0; j < p->count; j++) {
     const term* t = p->terms + j;
-    RWS_TRUSTED_BOUND(
-      (t->kind != STRING && t->kind != SELECTED_STRING) || t->slot < RWS_STRING_KEYS,
-      "string_term() took the slot from the strings of the history"
-    );
     if ((t->kind != STRING && t->kind != SELECTED_STRING) || checked[t->slot])
       continue;
     checked[t->slot] = true;
@@ -627,11 +618,7 @@ bool rws_plan_prediction(rws_writer* w, const double* data, size_t n)
     bool source = false;
     polynomials* poly = rws_writer_scratch(w, sizeof(polynomials));
     poly->levels = 0;
-    const double* coefficients = DATAPTR_RO(values);
-    RWS_TRUSTED_BOUND(
-      RWS_ROOM(coefficients) >= (size_t) XLENGTH(values) * sizeof(double),
-      "a vector of doubles has its length of them"
-    );
+    const double* coefficients = REAL(values);
     for (R_xlen_t j = 0; j < XLENGTH(values); j++) {
       SEXP label = STRING_ELT(labels, j);
       if (label == NA_STRING || !isfinite(coefficients[j]))
