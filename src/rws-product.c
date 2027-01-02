@@ -70,13 +70,15 @@ static bool whole_key(const rws_source* key)
 
 /* ---- reader ---- */
 
-/* The key that the next byte names, or NULL. */
-static const rws_source* read_key(rws_reader* r)
+/* The complete key that the next byte names. */
+RWS_ENSURES(result->rows <= RWS_DERIVED_BUDGET / 4)
+RWS_ENSURES(result->bytes == result->rows * result->width)
+static const rws_source* read_key(rws_reader* r, const char* error)
 {
   const rws_derived* h = r->histories.derived;
   unsigned slot = rws_get_u8(r);
-  if (!h || slot >= h->kept || !whole_key(&h->keys[slot]))
-    return NULL;
+  if (!h || slot >= h->kept || h->keys[slot].rows > RWS_DERIVED_BUDGET / 4 || !whole_key(&h->keys[slot]))
+    rws_corrupt(error);
   return &h->keys[slot];
 }
 
@@ -88,33 +90,18 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
   if (flags & ~KNOWN_FLAGS)
     rws_corrupt("invalid matrix product flags");
 
-  const rws_source* source = read_key(r);
-  if (source == NULL)
-    rws_corrupt("invalid matrix product source");
-  if (rows == 0 || columns == 0 || columns > RWS_PRODUCT_MAX_COLUMNS || source->rows % rows != 0 ||
+  const rws_source* source = read_key(r, "invalid matrix product source");
+  if (rows == 0 || rows > source->rows || columns == 0 || columns > RWS_PRODUCT_MAX_COLUMNS ||
       rows > (uint64_t) R_XLEN_T_MAX / columns)
     rws_corrupt("invalid matrix product dimensions");
 
   /* as doubles in the input, or in a key that the input gave */
   uint64_t terms = source->rows / rows;
-  if (terms > r->input_size / 8 / columns)
+  if (terms * rows != source->rows || terms > r->input_size / 8 / columns)
     rws_corrupt("invalid matrix product dimensions");
 
-  const double* factor = NULL;
-  if (flags & RWS_PRODUCT_FACTOR_KEY) {
-    const rws_source* key = read_key(r);
-    if (key == NULL || key->width != 8 || key->rows != terms * columns)
-      rws_corrupt("invalid matrix product factor");
-    RWS_TRUSTED_BOUND(key->bytes == key->rows * 8 && key->rows <= RWS_DERIVED_BUDGET / 8,
-                      "read_key() required a whole double key");
-    factor = (const double*) key->data;
-  }
-
-  RWS_TRUSTED_BOUND(
-    rows <= RWS_DERIVED_BUDGET / 4 && terms <= RWS_DERIVED_BUDGET / 4 &&
-      source->rows == rows * terms && source->bytes == source->rows * source->width,
-    "read_key() required a whole vector, and reading the factor does not change the source"
-  );
+  RWS_BOUND(rows <= RWS_DERIVED_BUDGET / 4 && terms <= RWS_DERIVED_BUDGET / 4);
+  RWS_BOUND(source->rows == rows * terms);
   shape->flags = flags;
   shape->product = (rws_product) {
     .width = source->width,
@@ -124,6 +111,15 @@ size_t rws_product_shape_of(rws_reader* r, rws_product_shape* shape)
     .fused = (flags & RWS_PRODUCT_FUSED) != 0
   };
   shape->product.source = source->data;
+
+  const double* factor = NULL;
+  if (flags & RWS_PRODUCT_FACTOR_KEY) {
+    const rws_source* key = read_key(r, "invalid matrix product factor");
+    if (key->width != 8 || key->rows != terms * columns)
+      rws_corrupt("invalid matrix product factor");
+    factor = (const double*) key->data;
+  }
+
   RWS_GHOST(if (factor != NULL) { RWS_BOUND(RWS_ROOM(factor) / 8 >= terms * columns); })
   shape->product.factor = factor;
   return (size_t) (rows * columns);
