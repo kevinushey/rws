@@ -1603,7 +1603,7 @@ void rws_reader_close(rws_reader* r)
   free(r->work);
   free(r->codes);
   free(r->translated);
-  free(r->string_pages);
+  free(r->strings.directory);
   free(r->object_bits);
   free(r->unrestored);
   free(r->open_ids);

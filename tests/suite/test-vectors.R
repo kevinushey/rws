@@ -483,8 +483,9 @@ test_that("strings that are new and strings that repeat round-trip in any mix", 
 test_that("strings that repeat are written as references of any size, and NA as nothing", {
   scope_envvars(RWS_DIGITS = "0")
   # The 64th string is the last with a reference of one byte, and the
-  # 8192nd the last with one of two.
-  for (count in c(1L, 2L, 63L, 64L, 65L, 8192L, 8193L)) {
+  # 8192nd the last with one of two. A full page of 4096 strings still
+  # needs no directory. One more string switches lookups to the directory.
+  for (count in c(1L, 2L, 63L, 64L, 65L, 4096L, 4097L, 8192L, 8193L)) {
     distinct <- sprintf("label-%d", seq_len(count))
     repeats <- c(rev(distinct), NA, rep(c(distinct[[1]], distinct[[count]], NA), 5), distinct)
     x <- c(distinct, repeats)

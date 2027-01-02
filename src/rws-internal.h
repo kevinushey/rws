@@ -2348,13 +2348,26 @@ void rws_native_encoding(char* name, size_t size);
 
 /* ---- reader ---- */
 
+#define RWS_PAGE_SIZE 4096
+
+/* Once there is a directory, every page has its full size. */
+typedef struct rws_string_page {
+  const SEXP* strings RWS_HAS(RWS_PAGE_SIZE);
+} rws_string_page;
+
 /* The first page grows up to 4096 entries. After that only the directory
    of pages grows. Both the current page and the directory are R vectors. */
 typedef struct rws_id_table {
   SEXP page;        /* the page being filled */
   SEXP pages;       /* NULL until a second page is needed */
-  R_xlen_t count;
-  R_xlen_t capacity; /* entries across all pages */
+  R_xlen_t count RWS_AT_MOST(capacity);
+  R_xlen_t capacity RWS_AT_MOST(R_XLEN_T_MAX)
+    RWS_WHERE(capacity <= RWS_PAGE_SIZE || capacity <= room * RWS_PAGE_SIZE);
+  size_t room RWS_AT_MOST(2 * R_XLEN_T_MAX / RWS_PAGE_SIZE); /* pages in the directory */
+
+  /* The string table caches the pointers returned by STRING_PTR_RO(). */
+  const SEXP* first RWS_HAS(capacity < RWS_PAGE_SIZE ? capacity : RWS_PAGE_SIZE);
+  rws_string_page* directory RWS_OWNED RWS_HAS(room);
 } rws_id_table;
 
 /* A completed object that still reaches an unfinished one; see settle_reach(). */
@@ -2479,10 +2492,6 @@ typedef struct rws_reader {
                        target_names and histories.lenders */
   rws_id_table objects;
   rws_id_table strings;
-  RWS_GHOST(size_t first_strings_room;)
-  const SEXP* first_strings RWS_HAS(first_strings_room); /* STRING_PTR_RO() of the first page */
-  RWS_GHOST(size_t string_pages_room;)
-  const SEXP** string_pages RWS_OWNED RWS_HAS(string_pages_room); /* cached pointers for all pages once there are several */
   uint8_t* object_bits RWS_OWNED RWS_HAS(object_bits_size); /* two per object id: unfinished, and has a node; see open_object() */
   size_t object_bits_size; /* in bytes */
   R_xlen_t* open_ids RWS_OWNED RWS_HAS(open_capacity); /* the ids set there, in the order they were opened */

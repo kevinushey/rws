@@ -48,10 +48,11 @@ static void release(rws_reader* r, int n)
 
 /* ---- ids ---- */
 
-#define RWS_PAGE_SIZE 4096
-
 /* Make room for another page. Only the directory moves, so the entries
    on earlier pages keep their single reference from the table. */
+RWS_REQUIRES(n > 0 && n <= R_XLEN_T_MAX / RWS_PAGE_SIZE)
+RWS_REQUIRES(table->capacity >= RWS_PAGE_SIZE && table->room <= n)
+RWS_ENSURES(n < table->room) RWS_PRESERVES(table, count)
 static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
 {
   R_xlen_t capacity = n == 1 ? 4 : 2 * n;
@@ -63,21 +64,31 @@ static void grow_directory(rws_reader* r, rws_id_table* table, R_xlen_t n)
       SET_VECTOR_ELT(pages, i, VECTOR_ELT(table->pages, i));
   }
 
+  rws_string_page* pointers = NULL;
   if (table == &r->strings) {
-    const SEXP** pointers = realloc(r->string_pages, (size_t) capacity * sizeof(*pointers));
+    pointers = realloc(table->directory, (size_t) capacity * sizeof(*pointers));
     if (pointers == NULL)
       rws_no_memory("rws: cannot allocate memory");
 
-    RWS_GHOST(r->string_pages_room = (size_t) capacity;)
-    r->string_pages = pointers;
-    pointers[0] = r->first_strings;
+    pointers[0].strings = table->first;
   }
+  RWS_BOUND((size_t) table->capacity <= (size_t) capacity * RWS_PAGE_SIZE);
+  table->room = (size_t) capacity;
+  table->directory = pointers;
 
   SET_VECTOR_ELT(r->tables, table == &r->strings ? 1 : 0, pages);
   table->pages = pages;
   UNPROTECT(1);
 }
 
+RWS_TAKES(pages, index + 1) RWS_REQUIRES(index <= R_XLEN_T_MAX / RWS_PAGE_SIZE)
+RWS_REQUIRES(XLENGTH(page) == RWS_PAGE_SIZE)
+static inline void cache_string_page(rws_string_page* pages, size_t index, SEXP page)
+{
+  pages[index].strings = STRING_PTR_RO(page);
+}
+
+RWS_ENSURES(table->count < table->capacity)
 static void grow_table(rws_reader* r, rws_id_table* table)
 {
   SEXPTYPE type = table == &r->strings ? STRSXP : VECSXP;
@@ -85,16 +96,14 @@ static void grow_table(rws_reader* r, rws_id_table* table)
   if (n < RWS_PAGE_SIZE) {
     /* Small inputs need just one short vector and no directory. */
     R_xlen_t size = n == 0 ? 64 : 2 * n;
+    if (size > RWS_PAGE_SIZE)
+      size = RWS_PAGE_SIZE;
     SEXP page = PROTECT(Rf_allocVector(type, size));
+    const SEXP* first = NULL;
     if (type == STRSXP) {
-      RWS_TRUSTED_BOUND(
-        (size_t) n <= r->first_strings_room,
-        "while the table has one page, first_strings points to it, and it has as many strings as the capacity, which is no less than the count"
-      );
       for (R_xlen_t i = 0; i < n; i++)
-        SET_STRING_ELT(page, i, r->first_strings[i]);
-      r->first_strings = STRING_PTR_RO(page);
-      RWS_GHOST(r->first_strings_room = (size_t) size;)
+        SET_STRING_ELT(page, i, table->first[i]);
+      first = STRING_PTR_RO(page);
     } else {
       for (R_xlen_t i = 0; i < n; i++) {
         SET_VECTOR_ELT(page, i, VECTOR_ELT(table->page, i));
@@ -108,6 +117,7 @@ static void grow_table(rws_reader* r, rws_id_table* table)
     SET_VECTOR_ELT(r->tables, type == STRSXP ? 1 : 0, page);
     table->page = page;
     table->capacity = size;
+    table->first = first;
     UNPROTECT(1);
     return;
   }
@@ -116,20 +126,16 @@ static void grow_table(rws_reader* r, rws_id_table* table)
     rws_corrupt("too many table entries");
 
   R_xlen_t index = n / RWS_PAGE_SIZE;
-  if (table->pages == NULL || index == XLENGTH(table->pages))
+  if ((size_t) index >= table->room)
     grow_directory(r, table, index);
 
   SEXP page = PROTECT(Rf_allocVector(type, RWS_PAGE_SIZE));
   SET_VECTOR_ELT(table->pages, index, page);
-  RWS_TRUSTED_BOUND(
-    (size_t) index < r->string_pages_room || type != STRSXP,
-    "grow_directory() gives string_pages a pointer for each element of 'pages', and 'index' is short of that: the directory grows when the pages reach its length"
-  );
   if (type == STRSXP)
-    r->string_pages[index] = STRING_PTR_RO(page);
+    cache_string_page(table->directory, (size_t) index, page);
 
   table->page = page;
-  table->capacity += RWS_PAGE_SIZE;
+  table->capacity = (index + 1) * RWS_PAGE_SIZE;
   UNPROTECT(1);
 }
 
@@ -658,27 +664,19 @@ static SEXP read_native_string(rws_reader* r, const char* data, size_t n)
   return Rf_mkCharLenCE(data, (int) n, CE_NATIVE);
 }
 
-/* Even a single page can be indexed as a directory of one. No call into
-   R is needed for a string we have seen before. */
-static inline const SEXP* const* string_pages(const rws_reader* r)
-{
-  return r->string_pages == NULL ? &r->first_strings : r->string_pages;
-}
-
-RWS_REQUIRES(id < n)
-static inline SEXP string_at(const SEXP* const* pages, uint64_t id RWS_GHOST(, uint64_t n))
-{
-  RWS_TRUSTED_BOUND(
-    RWS_ROOM(pages) >= ((n - 1) / RWS_PAGE_SIZE + 1) * sizeof(*pages),
-    "grow_directory() keeps a pointer for every page, or string_pages() gives the address of the only one"
-  );
-  const SEXP* page = pages[id / RWS_PAGE_SIZE];
-  RWS_GHOST(size_t entries = n < RWS_PAGE_SIZE ? n : RWS_PAGE_SIZE;)
-  RWS_TRUSTED_BOUND(
-    RWS_ROOM(page) >= entries * sizeof(SEXP),
-    "grow_table() fills the first page before starting another and makes each later page full size"
-  );
-  return page[id % RWS_PAGE_SIZE];
+/* While there is just one page, there is no directory to consult. */
+RWS_REQUIRES(id < n && n <= R_XLEN_T_MAX)
+RWS_TAKES(first, n < RWS_PAGE_SIZE ? n : RWS_PAGE_SIZE)
+RWS_TAKES(pages, room) RWS_REQUIRES(n <= RWS_PAGE_SIZE || n <= room * RWS_PAGE_SIZE)
+static inline SEXP string_at(
+  const SEXP* first,
+  const rws_string_page* pages,
+  uint64_t id,
+  uint64_t n RWS_GHOST(, size_t room)
+) {
+  if (n <= RWS_PAGE_SIZE)
+    return first[id];
+  return pages[id / RWS_PAGE_SIZE].strings[id % RWS_PAGE_SIZE];
 }
 
 static void remember_string(rws_reader* r, SEXP string, uint32_t* previous)
@@ -709,10 +707,11 @@ static SEXP read_string_id(rws_reader* r, uint32_t* previous)
       *previous += (code >> 1) ^ (0u - (code & 1));
       id = *previous;
     }
-    if (id >= (uint64_t) r->strings.count)
+    const rws_id_table* table = &r->strings;
+    if (id >= (uint64_t) table->count)
       rws_corrupt("reference to an unknown string");
 
-    return string_at(string_pages(r), id RWS_GHOST(, (uint64_t) r->strings.count));
+    return string_at(table->first, table->directory, id, (uint64_t) table->count RWS_GHOST(, table->room));
   }
 
   value = (value >> 1) - 1;
@@ -1264,7 +1263,9 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
 
   const uint8_t* cur = r->cur;
   const uint8_t* end = r->end;
-  const SEXP* const* pages = string_pages(r);
+  const SEXP* first = r->strings.first;
+  const rws_string_page* pages = r->strings.directory;
+  RWS_GHOST(size_t room = r->strings.room;)
   const uint64_t n_strings = (uint64_t) r->strings.count;
   const SEXP na = NA_STRING;
 
@@ -1290,7 +1291,7 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
       if (value != 0 && (!(value & 1) || (value >> 1) >= n_strings))
         break;
 
-      SET_STRING_ELT(x, i, value == 0 ? na : string_at(pages, value >> 1 RWS_GHOST(, n_strings)));
+      SET_STRING_ELT(x, i, value == 0 ? na : string_at(first, pages, value >> 1, n_strings RWS_GHOST(, room)));
       cur += 1 + second + third;
     }
     r->cur = cur;
@@ -1315,7 +1316,7 @@ static R_xlen_t read_repeated_strings(rws_reader* r, SEXP x, R_xlen_t start, R_x
     if (value == 0)
       string = na;
     else if ((value & 1) != 0 && value >> 1 < n_strings)
-      string = string_at(pages, value >> 1 RWS_GHOST(, n_strings));
+      string = string_at(first, pages, value >> 1, n_strings RWS_GHOST(, room));
     else
       break;
 
