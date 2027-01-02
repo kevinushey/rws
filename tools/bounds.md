@@ -452,6 +452,16 @@ this build, and what comes after a line that is reported.
 - A note that reads a field through a pointer says that the pointer is not
   `NULL`. Nothing checks that, so a function that tests the pointer for
   `NULL` must have no such note.
+- The sums, products and shifts of a note do not wrap. Where a note is
+  taken as given (a requirement inside its function, what a function ensures
+  after a call, a field's note where the field is read) its arithmetic is
+  taken not to overflow 64 bits, and where the note is checked nothing
+  checks that. A caller whose `n * width` wraps passes a small size that the
+  function then takes for the whole of it, and a requirement such as
+  `p + 22 <= 44` is met at the call by a `p` below zero that the function
+  then takes never to come. `--reach` shows the second kind. With the
+  arithmetic taken to wrap on both sides, 203 more of the library's checks
+  are open.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.
@@ -516,33 +526,37 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-17,994 of the library's 20,104 checks. The prover settles
-another 1,381, leaving 729 open. With Homebrew clang 23.1.8 the
-corresponding counts are 18,065, 1,312 and 727. Both leave 85
+18,294 of the library's 20,435 checks. The prover settles
+another 1,466, leaving 675 open. With Homebrew clang 23.1.8 the
+corresponding counts are 18,359, 1,401 and 675. Both leave 60
 open checks on memory of unknown size.
 
-With `--audit` another 209 checks open on Apple clang and 200 on
-Homebrew clang. That leaves 938 and 927 open, respectively, or
-95.33% and 95.39% proved. The last two columns include both ordinary
+With `--audit` another 199 checks open on Apple clang and 200 on
+Homebrew clang. That leaves 874 and 875 open, respectively, or
+95.72% proved with each. The last two columns include both ordinary
 open checks and conditional checks.
 
 The sizes that reading works with come from a file, so the functions
-that reading can come to matter most. They have 6,363 of the checks:
+that reading can come to matter most. They have 6,612 of the checks:
 
 ```sh
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
 ```
 
-Of those, 248 are open after `--audit` with Apple clang and 249 with
-Homebrew clang, or 96.10% and 96.09% proved.
+Of those, 163 are open after `--audit` with Apple clang and 176 with
+Homebrew clang, or 97.53% and 97.34% proved.
 
-The library has 63 claims with `RWS_TRUSTED_BOUND()` in 12 sources,
-which the checker takes as given. Of these, 26 are about how much
+The library has 113 claims with `RWS_TRUSTED_BOUND()` in 16 sources,
+which the checker takes as given. Of these, 28 are about how much
 memory a pointer has: what R gives for a vector or a variable
 it looks up, what the caller of the C interface passes, and the streams
 of a block of records.
-The other 37 are about values, most of them the contents of an array
-that earlier code checked or built.
+The other 85 are about values. Some are the contents of an array that
+earlier code checked or built, or what a function of R's returns. About
+half say again, where it is used, what another function checked of the
+file: the checker loses a field after a store that it cannot tell from the
+struct, or after a call that was lent another field of it. The reader has
+39 of the claims, and they are where a mistake would matter most.
 
 For example, the loops in `rws_polynomial_contrasts()` are checked
 against the level count and the sizes of its output and workspace.
@@ -551,36 +565,36 @@ The checker still needs to verify all three at the call in
 
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
 |---|---:|---:|---:|---:|---:|
-| `rws-api.c` | 314 | 1 | 1 | 1 | 1 |
+| `rws-api.c` | 315 | 0 | 0 | 0 | 0 |
 | `rws-columns.c` | 425 | 14 | 14 | 14 | 14 |
 | `rws-compat.c` | 304 | 5 | 5 | 6 | 6 |
 | `rws-compress.c` | 2,008 | 44 | 43 | 52 | 50 |
-| `rws-contexts.c` | 1,784 | 115 | 114 | 140 | 137 |
-| `rws-decompress.c` | 439 | 0 | 0 | 0 | 0 |
-| `rws-derived.c` | 857 | 38 | 36 | 41 | 38 |
+| `rws-contexts.c` | 1,798 | 108 | 107 | 132 | 129 |
+| `rws-decompress.c` | 446 | 0 | 0 | 0 | 0 |
+| `rws-derived.c` | 927 | 36 | 34 | 39 | 36 |
 | `rws-digits.c` | 60 | 5 | 5 | 5 | 5 |
 | `rws-errors.c` | 58 | 0 | 0 | 0 | 0 |
 | `rws-exp.c` | 25 | 0 | 0 | 0 | 0 |
-| `rws-filter.c` | 1,133 | 39 | 38 | 59 | 57 |
+| `rws-filter.c` | 1,146 | 31 | 30 | 50 | 48 |
 | `rws-format.c` | 318 | 1 | 1 | 1 | 1 |
-| `rws-glm.c` | 221 | 8 | 8 | 8 | 8 |
-| `rws-history.c` | 169 | 7 | 7 | 8 | 8 |
+| `rws-glm.c` | 302 | 8 | 8 | 8 | 8 |
+| `rws-history.c` | 177 | 4 | 4 | 5 | 5 |
 | `rws-io.c` | 1,037 | 2 | 2 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
-| `rws-masks.c` | 144 | 9 | 9 | 9 | 9 |
-| `rws-matrix.c` | 502 | 35 | 34 | 39 | 38 |
+| `rws-masks.c` | 166 | 7 | 7 | 7 | 7 |
+| `rws-matrix.c` | 504 | 34 | 33 | 38 | 37 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
 | `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
 | `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
 | `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
-| `rws-qr.c` | 2,402 | 72 | 74 | 136 | 136 |
-| `rws-read.c` | 1,703 | 50 | 52 | 67 | 68 |
-| `rws-rows.c` | 556 | 52 | 52 | 61 | 61 |
+| `rws-qr.c` | 2,407 | 70 | 72 | 136 | 136 |
+| `rws-read.c` | 1,799 | 21 | 25 | 27 | 40 |
+| `rws-rows.c` | 560 | 50 | 50 | 59 | 59 |
 | `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 | 1 | 1 |
 | `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
 | `rws-wrappers.c` | 192 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,700 | 181 | 181 | 225 | 225 |
+| `rws-write.c` | 3,708 | 184 | 184 | 229 | 229 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
