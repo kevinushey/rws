@@ -32,6 +32,15 @@ void unknown_result(int type, size_t n)
   memset(RAW(x), 0, n); //!
 }
 
+void checked_result(int type, size_t n)
+{
+  void* x = Rf_allocVector(type, n);
+  if (type == 24) {
+    memset(RAW(x), 0, n);
+    RAW(x)[n] = 0; //!
+  }
+}
+
 extern int* INTEGER(void*);
 
 void numeric_result(bool real, size_t n)

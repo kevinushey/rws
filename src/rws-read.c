@@ -86,7 +86,6 @@ static void grow_table(rws_reader* r, rws_id_table* table)
     /* Small inputs need just one short vector and no directory. */
     R_xlen_t size = n == 0 ? 64 : 2 * n;
     SEXP page = PROTECT(Rf_allocVector(type, size));
-    RWS_TRUSTED_BOUND(XLENGTH(page) == size, "Rf_allocVector() gives a vector of the length asked for");
     if (type == STRSXP) {
       RWS_TRUSTED_BOUND(
         (size_t) n <= r->first_strings_room,
@@ -1121,6 +1120,7 @@ static void check_large(rws_reader* r, R_xlen_t n, size_t size)
     rws_reader_check_ahead(r);
 }
 
+RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || type == RAWSXP)
 RWS_REQUIRES(type != LGLSXP || width == 4) RWS_REQUIRES(type != INTSXP || width == 4)
 RWS_REQUIRES(type != REALSXP || width == 8) RWS_REQUIRES(type != CPLXSXP || width == 16)
 RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || width == 1)
@@ -1154,7 +1154,6 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
                                                     rws_check_count(r, length, width);
   check_large(r, n, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
-  RWS_TRUSTED_BOUND(XLENGTH(x) == n, "Rf_allocVector() gives a vector of the length asked for");
   R_xlen_t id = begin(r, x, tag);
 
   void* data;

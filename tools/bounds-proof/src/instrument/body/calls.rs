@@ -50,19 +50,13 @@ pub(super) fn position(sig: &Signature, name: &str, count: usize) -> Result<(usi
 }
 
 impl Body<'_> {
-    // A conditional allocation has the requested length only if
-    // both arms are ordinary vector types.
-    fn vector_type(&self, value: &str) -> bool {
-        let ordinary = |v: &str| matches!(v, "10" | "13" | "14" | "15" | "16" | "19" | "20" | "24");
-        if ordinary(value) {
-            return true;
+    fn one_of(&mut self, kind: &str, kinds: &[u32]) -> String {
+        let mut any = self.emit(format!("icmp eq i32 {kind}, {}", kinds[0]));
+        for k in &kinds[1..] {
+            let is = self.emit(format!("icmp eq i32 {kind}, {k}"));
+            any = self.emit(format!("or i1 {any}, {is}"));
         }
-        let ("select", rest) = self.def(value) else {
-            return false;
-        };
-        rx!(r"^i1 %[-\w.]+, i32 (\d+), i32 (\d+)$")
-            .captures(rest)
-            .is_some_and(|m| ordinary(&m[1]) && ordinary(&m[2]))
+        any
     }
 
     fn hand(&mut self, name: &str, index: &str, part: &str) -> String {
@@ -96,15 +90,7 @@ impl Body<'_> {
         let kind = self.kind(arg);
         let mut each = "1".to_owned();
         for (bytes, kinds) in [(4, &[10, 13][..]), (16, &[15]), (8, &[14, 16, 19, 20])] {
-            let mut any = String::new();
-            for k in kinds {
-                let is = self.emit(format!("icmp eq i32 {kind}, {k}"));
-                any = if any.is_empty() {
-                    is
-                } else {
-                    self.emit(format!("or i1 {any}, {is}"))
-                };
-            }
+            let any = self.one_of(&kind, kinds);
             each = self.emit(format!("select i1 {any}, i64 {bytes}, i64 {each}"));
         }
         each
@@ -666,16 +652,19 @@ impl Body<'_> {
         if r.is_empty() || self.size.contains_key(r) || !rx!(r"\bptr\b").is_match(prefix) {
             return Ok(());
         }
-        // R allocates these vector types with exactly the requested
-        // length. See rws-r.h.
+        // Only ordinary vector types have the requested length. Keep
+        // the condition in the IR so a caller or a checked requirement
+        // can establish it even for a type passed as a parameter.
         if name == "Rf_allocVector"
             && args.len() == 2
+            && args[0].starts_with("i32 ")
             && args[1].starts_with("i64 ")
-            && self.vector_type(last(args[0]))
         {
             let n = self.length(&format!("ptr {r}"));
             let ok = self.emit(format!("icmp eq i64 {n}, {}", last(args[1])));
-            self.assume(ok);
+            let ordinary = self.one_of(last(args[0]), &[10, 13, 14, 15, 16, 19, 20, 24]);
+            let claim = self.emit(format!("select i1 {ordinary}, i1 {ok}, i1 true"));
+            self.assume(claim);
         }
         let at = if let Some(bytes) = elements(name) {
             let n = self.length(args[0]);
