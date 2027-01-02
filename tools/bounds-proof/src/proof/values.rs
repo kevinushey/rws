@@ -3,7 +3,7 @@
 use super::*;
 use crate::ir::{field_name, field_of, low_bits};
 
-fn maximum(bits: u32) -> Poly {
+pub(super) fn maximum(bits: u32) -> Poly {
     Poly::constant(&Int::pow2(bits) - &Int::ONE)
 }
 
@@ -40,6 +40,22 @@ impl<'a> Proof<'a> {
             self.layer().values.insert(r, result.clone());
         }
         result
+    }
+
+    // The sum or product that llvm.uadd.with.overflow or
+    // llvm.umul.with.overflow works out, as it is before it wraps, and
+    // the bits that it has to fit.
+    pub(super) fn overflowing(&mut self, r: &'a str, depth: usize) -> Option<(Poly, u32)> {
+        let call = self.code.defs.get(r)?;
+        let product = match call.op {
+            "umul.ov" => true,
+            "uadd.ov" => false,
+            _ => return None,
+        };
+        let (x, y, bits) = (call.args[0], call.args[1], call.bits);
+        let a = self.value(x, bits, depth);
+        let b = self.value(y, bits, depth);
+        Some((if product { a.times(&b) } else { a.plus(&b) }, bits))
     }
 
     fn worked_out(&mut self, r: &'a str, depth: usize) -> Poly {
@@ -131,6 +147,13 @@ impl<'a> Proof<'a> {
                             && self.holds(&maximum(63).minus(&by), home, depth + 1)
                     {
                         return base.add_scaled(&by, &size);
+                    }
+                }
+            }
+            "part" if p[1] == "0" => {
+                if let Some((exact, _)) = self.overflowing(p[0], depth) {
+                    if self.holds(&maximum(bits).minus(&exact), home, depth + 1) {
+                        return exact;
                     }
                 }
             }

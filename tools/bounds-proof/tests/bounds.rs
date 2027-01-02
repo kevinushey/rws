@@ -419,6 +419,17 @@ fn single_bits() {
     assert_eq!(left, BTreeSet::from([2, 3, 5]));
 }
 
+// What clang makes of a test for a product or a sum that wraps: whether it
+// did, and the product or sum where it did not. The near misses have a
+// factor of any size, use the product where it may have wrapped, and add
+// two numbers that come to one more than 64 bits hold.
+#[test]
+fn sums_and_products_that_wrap() {
+    let asked = FxHashSet::from_iter(1..=7);
+    let left = left_in(include_str!("fixtures/overflow.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 4, 6]));
+}
+
 // Signed minimums and maximums are the unsigned ones of numbers that
 // are not negative, and a parameter is within its type and the range
 // that it must be in. The near misses have a range that poison may be

@@ -184,6 +184,12 @@ impl<'a> Op<'a> {
         let intrinsic = rx!(
             r"^(?:tail |musttail |notail )?call .*?(i\d+) @llvm\.(umin|umax|smin|smax|abs|usub\.sat|uadd\.sat)\.i\d+\((.*)\)"
         );
+        // What clang makes of a test such as a > SIZE_MAX / b: the sum or
+        // product, and whether it came to more than its bits hold.
+        let overflow = rx!(
+            r"^(?:tail |musttail |notail )?call \{ (i\d+), i1 \} @llvm\.(umul|uadd)\.with\.overflow\.i\d+\((.*)\)"
+        );
+        let part = rx!(r"^extractvalue \{ (i\d+), i1 \} (\S+), ([01])$");
         let comparison = rx!(r"^icmp (samesign )?(\w+) (\S+) (\S+), (\S+)$");
         let pointer = rx!(r"^ptrtoint ptr (\S+) to i64$");
         let other = rx!(r"\bto (i\d+)$|^load (?:volatile |atomic )*(i\d+)|call .*?\b(i\d+) [@%]");
@@ -240,6 +246,18 @@ impl<'a> Op<'a> {
             node.args = split_arguments(parts)
                 .map(|part| part.rsplit(' ').next().unwrap())
                 .collect();
+        } else if let Some(c) = overflow.captures(text) {
+            let (_, [ty, op, parts]) = c.extract();
+            node.op = if op == "umul" { "umul.ov" } else { "uadd.ov" };
+            node.bits = bits(ty);
+            node.args = split_arguments(parts)
+                .map(|part| part.rsplit(' ').next().unwrap())
+                .collect();
+        } else if let Some(c) = part.captures(text) {
+            let (_, [ty, of, which]) = c.extract();
+            node.op = "part";
+            node.bits = if which == "1" { 1 } else { bits(ty) };
+            node.args = vec![of, which];
         } else if let Some(c) = comparison.captures(text) {
             node.op = "icmp";
             node.flags = c.get(1).map_or("", |s| s.as_str());

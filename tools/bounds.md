@@ -191,6 +191,12 @@ operation may wrap where clang first evaluates it. The prover tries
 both results on the selected path. In `tally_levels()`, for example,
 the path that uses `levels - 1` requires at least one level.
 
+Clang turns a test such as `n > SIZE_MAX / width` into
+`llvm.umul.with.overflow`, and the test that a note's product did not wrap
+is one. The prover reads that and `llvm.uadd.with.overflow`: where the
+test says that nothing wrapped, the product or sum is within its bits and
+is the number that the arithmetic gives.
+
 For a matrix offset such as `column * rows + row`, the unsigned
 product cannot exceed the full mathematical product. With two unsigned
 operands of width `k`, a wrapping sum loses `2^k` and a wrapping
@@ -526,29 +532,29 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-18,282 of the library's 20,445 checks. The prover settles
-another 1,472, leaving 691 open. With Homebrew clang 23.1.8 the
-corresponding counts are 18,355, 1,400 and 690. Both leave 60
+18,283 of the library's 20,446 checks. The prover settles
+another 1,481, leaving 682 open. With Homebrew clang 23.1.8 the
+corresponding counts are 18,356, 1,409 and 681. Both leave 60
 open checks on memory of unknown size.
 
-With `--audit` another 212 checks open on Apple clang and 209 on
-Homebrew clang. That leaves 903 and 899 open, respectively, or
-95.58% and 95.60% proved. The last two columns include both ordinary
+With `--audit` another 207 checks open on Apple clang and 204 on
+Homebrew clang. That leaves 889 and 885 open, respectively, or
+95.65% and 95.67% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
 The sizes that reading works with come from a file, so the functions
-that reading can come to matter most. They have 6,622 of the checks:
+that reading can come to matter most. They have 6,623 of the checks:
 
 ```sh
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
 ```
 
-Of those, 172 are open after `--audit` with Apple clang and 180 with
-Homebrew clang, or 97.40% and 97.28% proved.
+Of those, 171 are open after `--audit` with Apple clang and 178 with
+Homebrew clang, or 97.42% and 97.31% proved.
 
-About 30 of the open checks are of a product in a note that nothing shows
-to stay within 64 bits: the layout of the QR workspace, `n * width` for a
-matrix and for the vector that `read_atomic()` fills, and what
+About ten of the open checks are of a product in a note that nothing shows
+to stay within 64 bits: part of the layout of the QR workspace, the
+`n * width` that `plan_literal()` and `write_planned()` pass on, and what
 `rws_packed_size()` returns. Each needs a bound on one of its factors.
 
 The library has 113 claims with `RWS_TRUSTED_BOUND()` in 16 sources,
@@ -587,13 +593,13 @@ The checker still needs to verify all three at the call in
 | `rws-io.c` | 1,037 | 2 | 2 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
 | `rws-masks.c` | 166 | 7 | 7 | 7 | 7 |
-| `rws-matrix.c` | 504 | 36 | 35 | 40 | 39 |
+| `rws-matrix.c` | 504 | 35 | 34 | 39 | 38 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
 | `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
 | `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
 | `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
-| `rws-qr.c` | 2,407 | 81 | 83 | 152 | 152 |
-| `rws-read.c` | 1,809 | 22 | 26 | 28 | 41 |
+| `rws-qr.c` | 2,407 | 74 | 76 | 140 | 140 |
+| `rws-read.c` | 1,810 | 21 | 25 | 27 | 40 |
 | `rws-rows.c` | 560 | 50 | 50 | 59 | 59 |
 | `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 | 1 | 1 |

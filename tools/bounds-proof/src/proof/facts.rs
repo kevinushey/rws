@@ -102,6 +102,16 @@ impl<'a> Proof<'a> {
                 }
             }
         }
+        if ins.op == "part" && p[1] == "1" {
+            if let Some((exact, bits)) = self.overflowing(p[0], depth) {
+                let most = values::maximum(bits);
+                return vec![vec![if truth {
+                    exact.minus(&most).offset(-1)
+                } else {
+                    most.minus(&exact)
+                }]];
+            }
+        }
         if ins.bits == 1 {
             let both = match ins.op {
                 "select" if p[2] == "false" => Some((true, p[0], p[1])),
