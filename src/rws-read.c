@@ -872,6 +872,7 @@ typedef struct atomic_shape {
   } as;
 } atomic_shape;
 
+RWS_CONSTANT(RWS_LAYOUT_TRANSPOSE)
 RWS_CONSTANT(RWS_LAYOUT_MATRIX)
 RWS_CONSTANT(RWS_LAYOUT_CONTEXT)
 RWS_CONSTANT(RWS_LAYOUT_QR)
@@ -982,6 +983,7 @@ static uint64_t read_atomic_shape(
 /* Row maps and payload references have their own history rules. Every
    other nonempty layout contributes one literal in original order. */
 RWS_TAKES(data, n * width) RWS_REQUIRES(n > 0)
+RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_TRANSPOSE) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_MATRIX) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout != RWS_VALUE(RWS_LAYOUT_CONTEXT) || width == 4 || width == 8)
 RWS_REQUIRES(shape->layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8)
@@ -1004,6 +1006,14 @@ static void read_atomic_data(
     return;
   case RWS_LAYOUT_REFERENCE:
   case RWS_LAYOUT_TRANSPOSE:
+    RWS_TRUSTED_BOUND(
+      size <= shape->as.source->size,
+      "read_atomic_shape() made the length the whole elements that the source has"
+    );
+    RWS_TRUSTED_BOUND(
+      shape->layout != RWS_LAYOUT_TRANSPOSE || (shape->rows > 0 && n == shape->rows * (n / shape->rows)),
+      "read_atomic_shape() takes two rows or more, and only as many as divide the length"
+    );
     if (shape->layout == RWS_LAYOUT_TRANSPOSE)
       rws_read_transpose(shape->as.source->data, data, n, shape->rows, width);
     else
@@ -1019,6 +1029,10 @@ static void read_atomic_data(
     rws_read_masked(r, data, shape->as.mask, width);
     break;
   case RWS_LAYOUT_QR:
+    RWS_TRUSTED_BOUND(
+      shape->rows > 0 && n / shape->rows >= 1 && n / shape->rows <= RWS_QR_MAX_COLUMNS && n / shape->rows < shape->rows,
+      "rws_qr_shape() took rows and columns that are so, and the length is their product"
+    );
     rws_read_qr(r, data, n, shape->rows);
     break;
   case RWS_LAYOUT_FIT:
@@ -1037,10 +1051,15 @@ static void read_atomic_data(
     rws_read_wide(r, data, n, width, shape->rows);
     break;
   case RWS_LAYOUT_MATRIX:
+    RWS_TRUSTED_BOUND(shape->rows > 0, "rws_matrix_shape() takes no fewer rows than RWS_MATRIX_MIN_ROWS");
     rws_read_matrix(r, data, n, width, shape->rows, shape->distinct);
     break;
   case RWS_LAYOUT_CONTEXT:
   case RWS_LAYOUT_LITERAL:
+    RWS_TRUSTED_BOUND(
+      shape->layout != RWS_LAYOUT_CONTEXT || shape->as.coded.rows == n,
+      "rws_context_shape() returned these rows, which are the length"
+    );
     if (shape->layout == RWS_LAYOUT_CONTEXT)
       rws_read_contexts(r, &shape->as.coded, data, width);
     else
@@ -1068,6 +1087,7 @@ static void check_large(rws_reader* r, R_xlen_t n, size_t size)
 RWS_REQUIRES(type != LGLSXP || width == 4) RWS_REQUIRES(type != INTSXP || width == 4)
 RWS_REQUIRES(type != REALSXP || width == 8) RWS_REQUIRES(type != CPLXSXP || width == 16)
 RWS_REQUIRES(type == LGLSXP || type == INTSXP || type == REALSXP || type == CPLXSXP || width == 1)
+RWS_REQUIRES(type == LGLSXP || type >= INTSXP) RWS_REQUIRES(type <= CPLXSXP || width == 1)
 RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_LGL) || width == 4)
 RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_INT) || width == 4)
 RWS_REQUIRES(tag - (tag >> 5 << 5) != RWS_VALUE(RWS_REAL) || width == 8)
@@ -1094,27 +1114,51 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
                                                     rws_check_count(r, length, width);
   check_large(r, n, width);
   SEXP x = PROTECT(Rf_allocVector(type, n));
+  RWS_TRUSTED_BOUND(XLENGTH(x) == n, "Rf_allocVector() gives a vector of the length asked for");
   R_xlen_t id = begin(r, x, tag);
 
   void* data;
   switch (type) {
   case LGLSXP:
     data = LOGICAL(x);
+    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   case INTSXP:
     data = INTEGER(x);
+    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   case REALSXP:
     data = REAL(x);
+    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   case CPLXSXP:
     data = COMPLEX(x);
+    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   default:
     data = RAW(x);
+    RWS_BOUND(type > CPLXSXP);
+    RWS_BOUND(width == 1);
+    RWS_BOUND(RWS_ROOM(data) >= (size_t) n * width);
     break;
   }
 
+  RWS_TRUSTED_BOUND(
+    shape.layout != RWS_VALUE(RWS_LAYOUT_TRANSPOSE) || width == 4 || width == 8,
+    "read_atomic_shape() gives this layout to integers and doubles only, which are 4 and 8 bytes here"
+  );
+  RWS_TRUSTED_BOUND(
+    shape.layout != RWS_VALUE(RWS_LAYOUT_MATRIX) || width == 4 || width == 8,
+    "read_atomic_shape() gives this layout to integers and doubles only, which are 4 and 8 bytes here"
+  );
+  RWS_TRUSTED_BOUND(
+    shape.layout != RWS_VALUE(RWS_LAYOUT_CONTEXT) || width == 4 || width == 8,
+    "read_atomic_shape() gives this layout to logicals, integers and doubles only, which are 4, 4 and 8 bytes here"
+  );
+  RWS_TRUSTED_BOUND(
+    shape.layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8,
+    "read_atomic_shape() gives these layouts to doubles only, which are 8 bytes here"
+  );
   if (n)
     read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
   rws_remember_context(&r->histories, kind, data, (size_t) n, false, x);
