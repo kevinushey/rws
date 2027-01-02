@@ -700,7 +700,6 @@ static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool em
 /* Only an independent dictionary that made it to the stream takes a slot.
    Both sides own a copy, including when the column holds QR scales. */
 RWS_TAKES(values, count * width) RWS_REQUIRES(width == 4 || width == 8)
-RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
 static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t count, unsigned width)
 {
   size_t bytes = count * width;
