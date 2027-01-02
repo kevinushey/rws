@@ -880,7 +880,10 @@ static void finish_strings(rws_reader* r, SEXP x, uint8_t tag, R_xlen_t id)
 /* ---- vectors ---- */
 
 typedef struct atomic_shape {
-  rws_layout layout;
+  RWS_GHOST(unsigned width RWS_FIXED;)
+  rws_layout layout
+    RWS_WHERE(layout < RWS_VALUE(RWS_LAYOUT_TRANSPOSE) || width == 4 || width == 8)
+    RWS_WHERE(layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8);
   size_t rows; /* wide matrices, QR replays and transposes */
   union {
     rws_matrix_dimensions matrix;
@@ -899,7 +902,11 @@ RWS_CONSTANT(RWS_LGL)
 RWS_CONSTANT(RWS_INT)
 RWS_CONSTANT(RWS_REAL)
 
-/* Resolve the length or layout marker before allocating the vector. */
+/* Resolve the length or layout marker before allocating the vector.
+   With no marker the layout stays literal. */
+RWS_REQUIRES(kind < RWS_VALUE(RWS_LGL) || kind > RWS_VALUE(RWS_REAL) || width == 4 || width == 8)
+RWS_REQUIRES(kind != RWS_VALUE(RWS_REAL) || width == 8)
+RWS_REQUIRES(shape->width == width)
 static uint64_t read_atomic_shape(
   rws_reader* r,
   uint64_t length,
@@ -910,7 +917,7 @@ static uint64_t read_atomic_shape(
   bool numeric = kind == RWS_INT || kind == RWS_REAL;
   switch (length) {
   case RWS_CONTEXT_MARKER:
-    if (!numeric && kind != RWS_LGL)
+    if (kind < RWS_LGL || kind > RWS_REAL)
       rws_corrupt("invalid coded column");
     shape->layout = RWS_LAYOUT_CONTEXT;
     return rws_context_shape(r, &shape->as.coded, kind);
@@ -925,8 +932,9 @@ static uint64_t read_atomic_shape(
     shape->layout = RWS_LAYOUT_ROW_MAP;
     return rws_row_shape(r, width, &shape->as.mapped);
   case RWS_MASK_MARKER:
+    length = rws_mask_shape(r, kind, &shape->as.mask);
     shape->layout = RWS_LAYOUT_MASK;
-    return rws_mask_shape(r, kind, &shape->as.mask);
+    return length;
   case RWS_WIDE_MARKER:
     if (!rws_has_feature(r->block_versions, RWS_VERSION_WIDE) || !numeric)
       rws_corrupt("invalid wide matrix");
@@ -978,12 +986,16 @@ static uint64_t read_atomic_shape(
     if (!cache->enabled)
       break;
     bool transposed = length == RWS_TRANSPOSE_MARKER;
-    if (transposed && (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric))
-      rws_corrupt("invalid transpose reference");
+    if (transposed) {
+      if (!rws_has_feature(r->block_versions, RWS_VERSION_TRANSPOSE) || !numeric)
+        rws_corrupt("invalid transpose reference");
+      shape->layout = RWS_LAYOUT_TRANSPOSE;
+    } else {
+      shape->layout = RWS_LAYOUT_REFERENCE;
+    }
     unsigned slot = rws_get_u8(r);
     if ((!transposed && cache->transposes_only) || !cache->slots || cache->slots[slot].kind != kind)
       rws_corrupt("invalid payload reference");
-    shape->layout = transposed ? RWS_LAYOUT_TRANSPOSE : RWS_LAYOUT_REFERENCE;
     shape->as.source = &cache->slots[slot];
     length = shape->as.source->size / width;
     if (transposed) {
@@ -995,7 +1007,6 @@ static uint64_t read_atomic_shape(
     return length;
   }
   }
-  shape->layout = RWS_LAYOUT_LITERAL;
   return length;
 }
 
@@ -1149,6 +1160,8 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
   RWS_GHOST(size_t context_width = 4 * (kind == RWS_LGL || kind == RWS_INT) + 8 * (kind == RWS_REAL);)
   RWS_BOUND(context_width <= width);
   atomic_shape shape;
+  shape.layout = RWS_LAYOUT_LITERAL;
+  RWS_GHOST(shape.width = width;)
   length = read_atomic_shape(r, length, kind, width, &shape);
   R_xlen_t n = shape.layout == RWS_LAYOUT_LITERAL ? rws_claim_count(r, length, width) :
                                                     rws_check_count(r, length, width);
@@ -1182,14 +1195,6 @@ static SEXP read_atomic(rws_reader* r, uint8_t tag, SEXPTYPE type, unsigned widt
     break;
   }
 
-  RWS_TRUSTED_BOUND(
-    shape.layout < RWS_LAYOUT_TRANSPOSE || width == 4 || width == 8,
-    "read_atomic_shape() checks for integers or doubles for these layouts, also allowing logicals for masks and contexts"
-  );
-  RWS_TRUSTED_BOUND(
-    shape.layout < RWS_VALUE(RWS_LAYOUT_QR) || width == 8,
-    "read_atomic_shape() gives these layouts to doubles only, which are 8 bytes here"
-  );
   if (n)
     read_atomic_data(r, &shape, x, tag, data, (size_t) n, width);
   RWS_BOUND((size_t) n * context_width <= (size_t) n * width);

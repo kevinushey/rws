@@ -315,6 +315,7 @@ void rws_remember_mask(rws_reader* r, const uint8_t* data, size_t n, uint8_t kin
   keep_mask(r->histories.masks);
 }
 
+RWS_ENSURES(kind >= RWS_VALUE(RWS_LGL) && kind <= RWS_VALUE(RWS_REAL))
 size_t rws_mask_shape(rws_reader* r, uint8_t kind, const rws_mask** mask)
 {
   const rws_masks* masks = r->histories.masks;
