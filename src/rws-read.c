@@ -1789,6 +1789,10 @@ static SEXP read_string_rows(rws_reader* r, uint8_t tag)
   SEXP x = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t) n));
   R_xlen_t id = begin(r, x, tag);
   const uint32_t* index = r->histories.derived->map.index;
+  RWS_TRUSTED_BOUND(
+    n <= r->histories.derived->map.index_room,
+    "rws_string_row_shape() returns the rows of the map, which read_map() allocated the index for"
+  );
   for (size_t i = 0; i < n; i++) {
     /* as RWS_STRING_BATCH does: the strings can be far apart in memory */
     if (i + 16 < n)
