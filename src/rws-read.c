@@ -1930,6 +1930,14 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
   return places;
 }
 
+/* The count made on the first pass becomes the capacity of a group.
+   On the second pass 'used' counts how many rows have been placed. */
+typedef struct row_slot {
+  int* data RWS_HAS(capacity);
+  uint32_t capacity;
+  uint32_t used;
+} row_slot;
+
 /*
  * Counting the rows of each group, and then giving each row its place in
  * its group, go a run at a time where the runs are long, as in a table
@@ -1938,12 +1946,12 @@ static RWS_NOINLINE SEXP read_list_order(rws_reader* r, uint64_t length)
  * short, a loop over each run would end unpredictably, and the rows go one
  * by one.
  */
-RWS_TAKES(group, end) RWS_TAKES_RANGE(group, 1, n) RWS_TAKES(count, n)
-static void count_rows(const int* group, size_t start, size_t end, bool by_run, int* count RWS_GHOST(, size_t n))
+RWS_TAKES(group, end) RWS_TAKES_RANGE(group, 1, n) RWS_TAKES(slots, n)
+static void count_rows(const int* group, size_t start, size_t end, bool by_run, row_slot* slots RWS_GHOST(, size_t n))
 {
   if (!by_run) {
     for (size_t i = start; i < end; i++)
-      count[(uint32_t) group[i] - 1]++;
+      slots[(uint32_t) group[i] - 1].used++;
     return;
   }
 
@@ -1952,40 +1960,36 @@ static void count_rows(const int* group, size_t start, size_t end, bool by_run, 
     size_t from = i++;
     while (i < end && group[i] == g)
       i++;
-    count[(uint32_t) g - 1] += (int) (i - from);
+    slots[(uint32_t) g - 1].used += (uint32_t) (i - from);
   }
 }
 
-/* 'next' has where the next row number of each group goes. */
-RWS_TAKES(group, end) RWS_TAKES_RANGE(group, 1, n) RWS_TAKES(next, n)
-static void place_rows(const int* group, size_t start, size_t end, bool by_run, int** next RWS_GHOST(, size_t n))
+RWS_TAKES(group, end) RWS_TAKES_RANGE(group, 1, n) RWS_TAKES(slots, n)
+static void place_rows(const int* group, size_t start, size_t end, bool by_run, row_slot* slots RWS_GHOST(, size_t n))
 {
   if (!by_run) {
     for (size_t i = start; i < end; i++) {
-      int row = (int) (i + 1);
-      int* at = next[(uint32_t) group[i] - 1]++;
-      RWS_TRUSTED_BOUND(
-        RWS_ROOM(at) >= sizeof(int),
-        "read_partition() gave this group a slot for each of its rows, and only earlier rows have used theirs"
-      );
-      *at = row;
+      row_slot* slot = &slots[(uint32_t) group[i] - 1];
+      if (RWS_UNLIKELY(slot->used >= slot->capacity))
+        rws_corrupt("invalid group of a row");
+      slot->data[slot->used++] = (int) (i + 1);
     }
     return;
   }
 
   for (size_t i = start; i < end;) {
     int g = group[i];
-    int* at = next[(uint32_t) g - 1];
-    RWS_GHOST(int* base = at; size_t first = i;)
+    row_slot* slot = &slots[(uint32_t) g - 1];
+    uint32_t used = slot->used;
+    if (RWS_UNLIKELY(used >= slot->capacity))
+      rws_corrupt("invalid group of a row");
+    size_t limit = i + (slot->capacity - used);
+    if (limit > end)
+      limit = end;
     do {
-      RWS_TRUSTED_BOUND(
-        RWS_ROOM(base) / sizeof(int) > i - first,
-        "count_rows() counted this run in full, and only earlier rows of the group have used their slots"
-      );
-      RWS_BOUND(RWS_ROOM(at) + (i - first) * sizeof(int) == RWS_ROOM(base));
-      *at++ = (int) ++i;
-    } while (i < end && group[i] == g);
-    next[(uint32_t) g - 1] = at;
+      slot->data[used++] = (int) ++i;
+    } while (i < limit && group[i] == g);
+    slot->used = used;
   }
 }
 
@@ -2017,13 +2021,13 @@ static SEXP partition(rws_reader* r, uint8_t tag, uint8_t flags, const int* grou
   }
   bool by_run = runs <= rows / 8;
 
-  SEXP counts = PROTECT(Rf_allocVector(INTSXP, n));
-  int* count = INTEGER(counts);
+  SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(row_slot)));
+  row_slot* slots = (row_slot*) RAW(places);
   if (n != 0)
-    memset(count, 0, (size_t) n * sizeof(int));
+    memset(slots, 0, (size_t) n * sizeof(row_slot));
   for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
     size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    count_rows(group, start, end, by_run, count RWS_GHOST(, (size_t) n));
+    count_rows(group, start, end, by_run, slots RWS_GHOST(, (size_t) n));
     r->unpolled += (end - start) * sizeof(int);
     rws_reader_poll(r);
   }
@@ -2032,17 +2036,20 @@ static SEXP partition(rws_reader* r, uint8_t tag, uint8_t flags, const int* grou
   keep(r, x);
   R_xlen_t id = begin(r, x, tag);
 
-  SEXP places = PROTECT(Rf_allocVector(RAWSXP, n * (R_xlen_t) sizeof(int*)));
-  int** next = (int**) RAW(places);
   bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
   for (R_xlen_t i = 0; i < n; i++) {
-    SEXP element = Rf_allocVector(INTSXP, count[i]);
+    row_slot* slot = &slots[i];
+    uint32_t count = slot->used;
+    SEXP element = Rf_allocVector(INTSXP, count);
     SET_VECTOR_ELT(x, i, element);
     if (flags & RWS_PARTITION_IDS)
       begin(r, element, RWS_INT | RWS_FLAG_SHARED);
     if (growable)
       rws_set_growable(element);
-    next[i] = INTEGER(element);
+    int* data = INTEGER(element);
+    slot->capacity = count;
+    slot->data = data;
+    slot->used = 0;
 
     /* an empty one has no rows to count, and takes as long to make */
     r->unpolled += sizeof(SEXP);
@@ -2051,11 +2058,11 @@ static SEXP partition(rws_reader* r, uint8_t tag, uint8_t flags, const int* grou
 
   for (size_t start = 0; start < rows; start += RWS_BLOCK_SIZE) {
     size_t end = rows - start < RWS_BLOCK_SIZE ? rows : start + RWS_BLOCK_SIZE;
-    place_rows(group, start, end, by_run, next RWS_GHOST(, (size_t) n));
+    place_rows(group, start, end, by_run, slots RWS_GHOST(, (size_t) n));
     r->unpolled += (end - start) * sizeof(int);
     rws_reader_poll(r);
   }
-  UNPROTECT(2);
+  UNPROTECT(1);
 
   size_t reach = r->reach.n_pending;
   finish(r, x, tag, id);
