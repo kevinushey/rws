@@ -711,18 +711,6 @@ static ALWAYS_INLINE void start_level(uint32_t* tree, size_t size, uint32_t step
   }
 }
 
-RWS_REQUIRES(at < room)
-static ALWAYS_INLINE void tree_add(const tree_space* space, size_t first, uint32_t room, uint32_t at)
-{
-  for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
-    uint32_t index = at >> shift;
-    node_add(tree_node(space, first + index / NODE), index);
-    if (shift == 0)
-      return;
-    first += level_nodes(room, shift);
-  }
-}
-
 RWS_TAKES(tree, nodes * NODE) RWS_REQUIRES(index / NODE < nodes)
 static ALWAYS_INLINE void node_add_many(uint32_t* tree, uint32_t index, uint32_t n RWS_GHOST(, size_t nodes))
 {
@@ -763,14 +751,23 @@ static size_t start_tree(
   return end;
 }
 
-/* What the counts of the numbers before 'at' add up to. */
-static ALWAYS_INLINE uint64_t tree_before(const tree_space* space, size_t first, uint32_t room, uint32_t at)
-{
+/* What the counts of the numbers before 'at' add up to. When encoding
+   a number without a context, add to its count on the same pass. */
+RWS_REQUIRES(at < room)
+static ALWAYS_INLINE uint64_t tree_before(
+  const tree_space* space,
+  size_t first,
+  uint32_t room,
+  uint32_t at,
+  bool add
+) {
   uint64_t sum = 0;
   for (unsigned shift = top_shift(room);; shift -= NODE_SHIFT) {
     uint32_t index = at >> shift;
-    const uint32_t* node = tree_node(space, first + index / NODE);
+    uint32_t* node = tree_node(space, first + index / NODE);
     sum += node[index % NODE];
+    if (add)
+      node_add(node, index);
     if (shift == 0)
       return sum;
     first += level_nodes(room, shift);
@@ -877,7 +874,7 @@ RWS_REQUIRES(c->at + c->kinds <= h->entries_room && j < c->kinds && c->kinds <= 
 static uint64_t before(const rws_contexts* h, const context* c, uint32_t j)
 {
   if (c->tree)
-    return tree_before(&h->trees, c->tree - 1, c->room, j);
+    return tree_before(&h->trees, c->tree - 1, c->room, j, false);
 
   const entry* e = h->entries + c->at;
   uint64_t sum = 0;
@@ -982,7 +979,7 @@ static ALWAYS_INLINE void count(rws_contexts* h, context* c, uint32_t j, uint32_
   h->entries[c->at + j].count++;
   c->n++;
   if (c->tree)
-    tree_add(&h->trees, c->tree - 1, c->room, j);
+    tree_before(&h->trees, c->tree - 1, c->room, j, true);
 }
 
 /* ---- the range coder ---- */
@@ -1398,7 +1395,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
           /* The most frequent number can be that of half the rows. Looking
              there first spares those the division and the nodes, each of
              which waits for the one before. */
-          uint64_t start = tree_before(&h->plain_tree, 0, alphabet, most);
+          uint64_t start = tree_before(&h->plain_tree, 0, alphabet, most, false);
           if (c->code - weight * start * unit < weight * plain[most] * unit)
             symbol = most;
           else
@@ -1411,7 +1408,7 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
         narrow(h, c, mode, counted, escape, total);
         level = -1;
       } else {
-        uint64_t start = mode == COUNT ? 0 : tree_before(&h->plain_tree, 0, alphabet, symbol);
+        uint64_t start = mode == COUNT ? 0 : tree_before(&h->plain_tree, 0, alphabet, symbol, true);
         narrow(h, c, mode, weight * start, weight * plain[symbol], total);
         level = 0;
       }
@@ -1448,8 +1445,9 @@ static ALWAYS_INLINE double run_levels(rws_contexts* h, const coding* k, uint32_
       plain_kinds += seen == 0;
       if (mode == DECODE && plain[symbol] > plain[most])
         last.most = symbol;
-      if (trees && seen != 0)
-        tree_add(&h->plain_tree, 0, alphabet, symbol);
+      /* The encoder counted a number coded at level zero as it looked it up. */
+      if (trees && seen != 0 && !(mode == ENCODE && level == 0))
+        tree_before(&h->plain_tree, 0, alphabet, symbol, true);
     }
 
     if (mode == DECODE)
