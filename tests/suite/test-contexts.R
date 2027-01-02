@@ -2002,6 +2002,13 @@ test_that("a reader takes a coded dictionary of more strings than any other dict
   payload <- dictionary_strings(strings)
   expect_identical(read_context_stream(symbols, strings, tag = 29L, payload = payload), labels)
 
+  # A valid coding with no use of the last label still has the wrong size.
+  extra <- c(strings, "unused")
+  expect_error(
+    read_context_stream(symbols, extra, tag = 29L, payload = dictionary_strings(extra)),
+    "invalid coded column"
+  )
+
   # 4,097 strings, in a stream long enough for as many rows
   expect_error(
     read_context_stream(

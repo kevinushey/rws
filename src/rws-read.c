@@ -1430,8 +1430,8 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
   r->unpolled += n * sizeof(uint32_t);
   rws_reader_poll(r);
 
-  rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   const SEXP* strings = STRING_PTR_RO(labels);
+  uint32_t highest = 0;
 
   /* A look as often as read_dictionary() has one, whose indices come a
      piece at a time: these were all counted above. */
@@ -1442,13 +1442,18 @@ static void read_coded_dictionary(rws_reader* r, SEXP x, const rws_context_plan*
 
     size_t end = n - start > piece ? start + piece : n;
     for (size_t i = start; i < end; i++) {
-      RWS_TRUSTED_BOUND(
-        ids[i] < shape->distinct,
-        "read_symbols() checked that the largest id is one less than the size of the dictionary"
-      );
-      SET_STRING_ELT(x, (R_xlen_t) i, strings[ids[i]]);
+      uint32_t id = ids[i];
+      if (id >= shape->distinct)
+        rws_corrupt("invalid coded column");
+      if (id > highest)
+        highest = id;
+      SET_STRING_ELT(x, (R_xlen_t) i, strings[id]);
     }
   }
+  /* A writer uses the last label. */
+  if (highest + 1 != shape->distinct)
+    rws_corrupt("invalid coded column");
+  rws_remember_dictionary_indices(&r->histories, ids, n, 0, n);
   UNPROTECT(1);
 }
 

@@ -3528,19 +3528,11 @@ static void read_symbols(rws_reader* r, const rws_context_plan* shape, uint32_t*
   /* encode() ends with all the digits of 'low', which leave nothing over */
   if (c.at != shape->coded || c.code != 0)
     rws_corrupt("invalid coded column");
-
-  /* a writer uses every distinct value */
-  uint32_t highest = 0;
-  for (size_t i = 0; i < shape->rows; i++) {
-    if (symbols[i] > highest)
-      highest = symbols[i];
-  }
-  if (highest + 1 != shape->distinct)
-    rws_corrupt("invalid coded column");
 }
 
 /* The numbers of a dictionary's rows, which are the reader's until the next
-   one. The vector of strings they are for has no room for numbers. */
+   one. The vector of strings they are for has no room for numbers.
+   read_coded_dictionary() checks each number as it looks it up. */
 const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* shape)
 {
   rws_contexts* h = contexts_of(&r->histories);
@@ -3629,6 +3621,15 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
 
   uint32_t* symbols = (uint32_t*) data + (width / sizeof(uint32_t) - 1) * shape->rows;
   read_symbols(r, shape, symbols);
+
+  /* a writer uses every distinct value */
+  uint32_t highest = 0;
+  for (size_t i = 0; i < shape->rows; i++) {
+    if (symbols[i] > highest)
+      highest = symbols[i];
+  }
+  if (highest + 1 != shape->distinct)
+    rws_corrupt("invalid coded column");
 
   /* The values can be as many as a quarter of the rows, and far apart. */
   for (size_t start = 0; start < shape->rows; start += LOOK_ROWS) {
