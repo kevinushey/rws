@@ -42,6 +42,9 @@ static uint64_t key(const uint8_t* p, unsigned width)
 
 /* A repeated leading column can make later columns compress better even
    when entire rows are unique. Skip constants in looking for that signal. */
+RWS_TAKES(data, rows * columns * width)
+RWS_REQUIRES(rows >= RWS_MATRIX_MIN_ROWS && rows <= RWS_MATRIX_MAX_ROWS)
+RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(rows * columns <= RWS_MATRIX_MAX_BYTES)
 static bool promising(const uint8_t* data, size_t rows, size_t columns, unsigned width)
 {
   for (size_t j = 0; j < columns && j < 4; j++, data += rows * width) {
@@ -768,6 +771,9 @@ static int find_dictionary(const rws_histories* h, const uint8_t* values, size_t
    the literal's decimal cache and for a losing trial. The sort's 24 bytes
    per row now hold the values (8), new index (4), map (4) and extension
    (8). Only the first eight can be reused by the decimal cache. */
+RWS_TAKES(values, 8 * count) RWS_TAKES(index, rows)
+RWS_TAKES(remapped, 2 * rows) RWS_TAKES(extra, 8 * rows)
+RWS_REQUIRES(count <= rows && rows <= RWS_MATRIX_MAX_ROWS) RWS_RETURNS_AT_MOST(count)
 static size_t extend_dictionary(
   const rws_column_dictionary* d,
   const uint8_t* values,
