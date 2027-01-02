@@ -18,3 +18,4 @@ held each element of an array that a pointer field holds
 calls what a call binds, a note on a definition alone, and what the C library reads and gives
 results what a note says of a result
 reading what a note can say, and one that cannot be read
+vectors the length of a vector of R's in a note

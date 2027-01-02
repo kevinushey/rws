@@ -256,6 +256,10 @@ exact size, `RWS_ENSURES(result >= n)` for the least it can be, and
 `RWS_ENSURES(result == 0 || w->size <= n)` for what holds unless it
 returned zero.
 
+`XLENGTH(x)` or `LENGTH(x)` in a note is the number of elements of the R
+vector `x`, a parameter or a field: `RWS_TAKES(p, XLENGTH(x))` says that
+`p` has one element for each of `x`, as `INTEGER(x)` does.
+
 A note that cannot be read where it applies stops the function that it is
 read in from being checked: one that names a `double`, or a field of a
 struct that the calling source knows nothing of. The checker reports that

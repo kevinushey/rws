@@ -340,9 +340,45 @@ impl<'a> Body<'a> {
     }
 
     // What R says of a vector that a note names: how long it is.
+    // It is the number that the function itself gets from the call, so
+    // that what a caller reads from the same vector is the same.
     fn vector(&mut self, name: &str, of: &Expr, scope: Lookup) -> Result<String> {
-        let _ = (of, scope);
-        bail!("{name}(), which a note cannot call")
+        ensure!(
+            matches!(name, "XLENGTH" | "LENGTH" | "Rf_xlength" | "Rf_length"),
+            "{name}(), which a note cannot call"
+        );
+        let Expr::Name(path) = of else {
+            bail!("{name}() of what is not a name");
+        };
+        let ptr = match scope {
+            Lookup::Parameters if path.len() == 1 => {
+                let (&r, _) = self
+                    .names
+                    .iter()
+                    .find(|(_, p)| p.0 == path[0])
+                    .with_context(|| format!("unknown parameter {}", path[0]))?;
+                let kind = self
+                    .params
+                    .iter()
+                    .find(|p| last(p) == r)
+                    .map(|p| first_type(p));
+                ensure!(kind == Some("ptr"), "{name}() of what is not a vector");
+                r.to_owned()
+            }
+            Lookup::Call(sig, args) if path.len() == 1 => {
+                let (_, i) = calls::position(sig, &path[0], args.len())?;
+                ensure!(
+                    first_type(args[i]) == "ptr",
+                    "{name}() of what is not a vector"
+                );
+                calls::argument_value(args[i]).to_owned()
+            }
+            _ => {
+                let at = self.lookup(scope, path)?;
+                self.emit(format!("inttoptr i64 {at} to ptr"))
+            }
+        };
+        Ok(self.length(&format!("ptr {ptr}")))
     }
 
     pub(super) fn sized<'b>(

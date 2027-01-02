@@ -85,7 +85,7 @@ impl Body<'_> {
         })
     }
 
-    fn length(&mut self, arg: &str) -> String {
+    pub(super) fn length(&mut self, arg: &str) -> String {
         let n = self.emit(format!("call i64 @rws.xlength({arg})"));
         self.at_most(&n, 1 << 52);
         n

@@ -11,7 +11,8 @@
  * made of whole numbers, of fields of the same struct or of parameters and
  * their fields, with + - * / % << >> & and ?:, and a claim of comparisons
  * of those with && || and !. NULL is zero, and sizeof takes the name of a
- * type. A number is taken not to overflow.
+ * type, and XLENGTH(x) or LENGTH(x) is the length of the vector 'x' of R's.
+ * A number is taken not to overflow.
  */
 #ifdef RWS_CHECK_BOUNDS
 
