@@ -229,7 +229,8 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
 | `RWS_ADVANCES_AT_MOST(p, n)` | the unsigned byte distance from `p` to the returned pointer is at most `n`. This gives no storage at the result |
 | `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
-| `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned; `result->field` names a field of the struct that it returns a pointer to, and says that the pointer is not `NULL` |
+| `RWS_RETURNS_GIVEN(p)` | what the function returns is `p`, and so has what that has |
+| `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned, for the second only where what it returned is neither zero nor `NULL`; `result` names what it returned, and `result->field` a field of the struct that it returns a pointer to, which also says that the pointer is not `NULL` |
 | `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |
 | `RWS_EACH_BELOW(p, n)` | each element accessed through a local array or a pointer set once is less than `n` |
 | `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n`; each element set in the array that a pointer field holds is less than `n`, a constant or made of other fields of the struct |
@@ -245,6 +246,23 @@ function requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
 field says. `work_room` is a ghost for that.
+
+A note is made of whole numbers, parameters and fields, with `+ - * / %`,
+`<< >>`, `&`, the comparisons, `&& || !` and `?:`. `NULL` is zero, and
+`sizeof` takes the name of a type. Everything in it is unsigned and 64 bits
+wide, and a cast in it changes nothing. A function that returns a number can
+say what the number is: `RWS_ENSURES(result == (n * bits + 7) / 8)` for an
+exact size, `RWS_ENSURES(result >= n)` for the least it can be, and
+`RWS_ENSURES(result == 0 || w->size <= n)` for what holds unless it
+returned zero.
+
+A note that cannot be read where it applies stops the function that it is
+read in from being checked: one that names a `double`, or a field of a
+struct that the calling source knows nothing of. The checker reports that
+function once, with the reason, and goes on with the rest of the source.
+
+A note on the definition of a function counts wherever the function is
+called, in every source, as one on a declaration does.
 
 For example, `keep_references()` takes `n` indices. The length note
 `RWS_TAKES(indices, n)` checks how many indices it may read. The
@@ -396,7 +414,11 @@ this build, and what comes after a line that is reported.
   have the fields that its notes name. Once a function is given the struct
   through another pointer, or the struct is copied over, its fields count
   as set.
-- A note that divides by a variable divides by 1 where the variable is 0.
+- A note that divides by a variable, or takes a remainder by one, divides
+  by 1 where the variable is 0.
+- `malloc()`, `calloc()` and `realloc()` return what was asked for or `NULL`,
+  and `NULL` for more than an object can have. `calloc()` returns `NULL`
+  where the product of what it is given does not fit.
 - The runtime table `rws_r` is filled by offset, where no store names a
   field. What a note says of one of its pointers is taken as given.
 - Each element with a bound is set before it is read. Writes go through

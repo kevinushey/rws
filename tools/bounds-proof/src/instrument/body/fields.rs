@@ -48,7 +48,7 @@ impl Body<'_> {
                     change: Some(("i64", &value)),
                 };
                 if let Some(text) = note.strip_prefix("where:") {
-                    let mut holds = self.expression(text, scope, false)?;
+                    let mut holds = self.condition(text, scope, false)?;
                     if let Some(local) = &local {
                         let unset = self.unset(local, text, field, "");
                         holds = self.emit(format!("or i1 {unset}, {holds}"));
@@ -408,7 +408,7 @@ impl Body<'_> {
                             || mentions()
                                 && self.next_store(base, structure, other, true).is_none() =>
                     {
-                        let mut ok = self.expression(text, changed, false)?;
+                        let mut ok = self.condition(text, changed, false)?;
                         if let Some(local) = &local {
                             let unset = self.unset(local, text, other, field);
                             ok = self.emit(format!("or i1 {unset}, {ok}"));

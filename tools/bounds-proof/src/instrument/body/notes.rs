@@ -31,6 +31,15 @@ pub(super) fn takes(notes: &Notes) -> impl Iterator<Item = (&str, &str)> {
         })
 }
 
+// What a note can name: a whole number of at most 64 bits, or a pointer.
+pub(super) fn whole(kind: &str) -> bool {
+    kind == "ptr"
+        || kind
+            .strip_prefix('i')
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| n <= 64)
+}
+
 static EMPTY: Notes = Notes::new();
 impl<'a> Body<'a> {
     pub(super) fn notes(&self, name: &str) -> &'a Notes {
@@ -97,18 +106,15 @@ impl<'a> Body<'a> {
             return Ok(value.clone());
         }
         let kind = self.member(structure, i)?;
+        ensure!(
+            whole(kind),
+            "a note reads {name} of {}, which is neither a whole number nor a pointer",
+            tag(structure)
+        );
         let mut address = self.emit(format!(
             "getelementptr %{structure}, ptr {base}, i32 0, i32 {i}"
         ));
         if optional {
-            ensure!(
-                kind == "ptr"
-                    || kind
-                        .strip_prefix('i')
-                        .and_then(|n| n.parse::<u32>().ok())
-                        .is_some_and(|n| n <= 64),
-                "a note reads {name} of a result, which is not a number"
-            );
             let null = self.emit(format!("icmp eq ptr {base}, null"));
             address = self.emit(format!("select i1 {null}, ptr @rws.absent, ptr {address}"));
         }
@@ -139,10 +145,18 @@ impl<'a> Body<'a> {
             _ => true,
         };
         if !named && name == "result" {
-            ensure!(
-                path.len() == 2,
-                "a note names result, and not a field of it"
-            );
+            ensure!(path.len() <= 2, "a note goes through more than one struct");
+            if path.len() == 1 {
+                let (kind, value, signed) = self
+                    .returned
+                    .clone()
+                    .context("a note names result where nothing is returned")?;
+                ensure!(
+                    whole(&kind),
+                    "a note names result, which is neither a whole number nor a pointer"
+                );
+                return Ok(self.wide(&kind, &value, signed));
+            }
             let (ptr, structure, optional) = self
                 .result
                 .clone()
@@ -166,6 +180,10 @@ impl<'a> Body<'a> {
                         .context("missing parameter type")?,
                 );
                 if path.len() == 1 {
+                    ensure!(
+                        whole(kind),
+                        "a note names {name}, which is neither a whole number nor a pointer"
+                    );
                     Ok(self.wide(kind, r, ty.signed))
                 } else {
                     self.read_field(r, &ty.structure, &path[1])
@@ -187,6 +205,10 @@ impl<'a> Body<'a> {
                 let ty = &sig.params[i].1;
                 let value = calls::argument_value(arg);
                 if path.len() == 1 {
+                    ensure!(
+                        whole(first_type(arg)),
+                        "a note names {name}, which is neither a whole number nor a pointer"
+                    );
                     Ok(self.wide(first_type(arg), value, ty.signed))
                 } else {
                     self.read_field(value, &ty.structure, path.last().unwrap())
@@ -199,6 +221,10 @@ impl<'a> Body<'a> {
                 change,
             } => {
                 if let Some((kind, value)) = change.filter(|_| field == name) {
+                    ensure!(
+                        whole(kind),
+                        "a note names {name}, which is neither a whole number nor a pointer"
+                    );
                     return Ok(self.wide(kind, value, false));
                 }
                 self.read_field(base, structure, name)
@@ -206,21 +232,81 @@ impl<'a> Body<'a> {
         }
     }
 
+    // The number that a note gives. With 'there', it is taken not to wrap.
     pub(super) fn expression(&mut self, text: &str, scope: Lookup, there: bool) -> Result<String> {
         let expr =
             expression::parse(text).with_context(|| format!("cannot read the note '{text}'"))?;
-        self.emit_expr(&expr, scope, there)
+        self.number(&expr, scope, there)
+            .with_context(|| format!("cannot read the note '{text}'"))
+    }
+
+    // Whether what a note claims is so.
+    pub(super) fn condition(&mut self, text: &str, scope: Lookup, there: bool) -> Result<String> {
+        let expr =
+            expression::parse(text).with_context(|| format!("cannot read the note '{text}'"))?;
+        self.truth(&expr, scope, there)
+            .with_context(|| format!("cannot read the note '{text}'"))
+    }
+
+    fn number(&mut self, expr: &Expr, scope: Lookup, there: bool) -> Result<String> {
+        let value = self.emit_expr(expr, scope, there)?;
+        Ok(if expr.truth() {
+            self.wide("i1", &value, false)
+        } else {
+            value
+        })
+    }
+
+    fn truth(&mut self, expr: &Expr, scope: Lookup, there: bool) -> Result<String> {
+        let value = self.emit_expr(expr, scope, there)?;
+        Ok(if expr.truth() {
+            value
+        } else if value.parse::<num_bigint::BigInt>().is_ok() {
+            (value != "0").to_string()
+        } else {
+            self.emit(format!("icmp ne i64 {value}, 0"))
+        })
     }
 
     fn emit_expr(&mut self, expr: &Expr, scope: Lookup, there: bool) -> Result<String> {
         match expr {
             Expr::Number(n) => Ok(n.clone()),
             Expr::Name(path) => self.lookup(scope, path),
+            Expr::Size(name) => {
+                let kind = format!("%struct.{name}");
+                ensure!(
+                    self.module.bodies.contains_key(kind.as_str()),
+                    "sizeof({name}), which is not a struct that this source uses"
+                );
+                Ok(Self::bytes(&kind))
+            }
+            Expr::Call(name, of) => self.vector(name, of, scope),
+            Expr::Index(..) => bail!("an element of an array, where only a size can name one"),
+            Expr::Not(x) => {
+                let x = self.truth(x, scope, there)?;
+                Ok(self.emit(format!("xor i1 {x}, true")))
+            }
+            Expr::Choice(which, x, y) => {
+                let which = self.truth(which, scope, there)?;
+                Ok(if expr.truth() {
+                    let x = self.truth(x, scope, there)?;
+                    let y = self.truth(y, scope, there)?;
+                    self.emit(format!("select i1 {which}, i1 {x}, i1 {y}"))
+                } else {
+                    let x = self.number(x, scope, there)?;
+                    let y = self.number(y, scope, there)?;
+                    self.emit(format!("select i1 {which}, i64 {x}, i64 {y}"))
+                })
+            }
             Expr::Binary(op, x, y) => {
-                let a = self.emit_expr(x, scope, there)?;
-                let b = self.emit_expr(y, scope, there)?;
+                if matches!(*op, "and" | "or") {
+                    let a = self.truth(x, scope, there)?;
+                    let b = self.truth(y, scope, there)?;
+                    return Ok(self.emit(format!("{op} i1 {a}, {b}")));
+                }
+                let a = self.number(x, scope, there)?;
+                let b = self.number(y, scope, there)?;
                 Ok(match *op {
-                    "and" | "or" => self.emit(format!("{op} i1 {a}, {b}")),
                     "eq" | "ne" | "ult" | "ule" | "ugt" | "uge" => {
                         self.emit(format!("icmp {op} i64 {a}, {b}"))
                     }
@@ -235,17 +321,28 @@ impl<'a> Body<'a> {
                         };
                         // Dividing by zero is undefined, which would let clang
                         // take the divisor of a note to be nonzero from there on.
-                        let b = if *op == "udiv" && b.parse::<u128>().is_err() {
+                        let b = if !matches!(*op, "udiv" | "urem") {
+                            b
+                        } else if b == "0" {
+                            "1".into()
+                        } else if b.parse::<u128>().is_err() {
                             let zero = self.emit(format!("icmp eq i64 {b}, 0"));
                             self.emit(format!("select i1 {zero}, i64 1, i64 {b}"))
                         } else {
                             b
                         };
+                        let op = if *op == "bitand" { "and" } else { op };
                         self.emit(format!("{op}{flags} i64 {a}, {b}"))
                     }
                 })
             }
         }
+    }
+
+    // What R says of a vector that a note names: how long it is.
+    fn vector(&mut self, name: &str, of: &Expr, scope: Lookup) -> Result<String> {
+        let _ = (of, scope);
+        bail!("{name}(), which a note cannot call")
     }
 
     pub(super) fn sized<'b>(
@@ -353,11 +450,40 @@ impl<'a> Body<'a> {
                 self.incoming.insert(text.to_owned(), before);
             }
             if let Some(text) = note.strip_prefix("requires:") {
-                let cond = self.expression(text, Lookup::Parameters, true)?;
+                let cond = self.condition(text, Lookup::Parameters, true)?;
                 self.assume(cond);
             }
         }
         Ok(())
+    }
+
+    // Whether what is returned is true, as C has it: not zero, and not NULL.
+    pub(super) fn nonzero(&mut self, kind: &str, value: &str) -> Result<String> {
+        ensure!(
+            whole(kind) && !value.is_empty(),
+            "RWS_ENSURES_IF_TRUE() of what returns neither a number nor a pointer"
+        );
+        Ok(match kind {
+            "i1" => value.to_owned(),
+            "ptr" => self.emit(format!("icmp ne ptr {value}, null")),
+            _ => self.emit(format!("icmp ne {kind} {value}, 0")),
+        })
+    }
+
+    // Whether a claim names a field of the result: it then also says that
+    // there is a result, and cannot name the result by itself as well.
+    pub(super) fn of_result(text: &str) -> Result<bool> {
+        let expr =
+            expression::parse(text).with_context(|| format!("cannot read the note '{text}'"))?;
+        let mut names = vec![];
+        expr.names(&mut names);
+        let results = || names.iter().filter(|path| path[0] == "result");
+        let field = results().any(|path| path.len() > 1);
+        ensure!(
+            !field || results().all(|path| path.len() > 1),
+            "the note '{text}' names result and a field of it: the second says that there is a result"
+        );
+        Ok(field)
     }
 
     // Copy members individually so padding cannot hide the fields from Clang.
@@ -431,7 +557,7 @@ impl<'a> Body<'a> {
     }
 
     // The struct that this function returns a pointer to, for its notes.
-    fn returned(&self, rest: &str) -> Option<(String, String, bool)> {
+    fn returned_struct(&self, rest: &str) -> Option<(String, String, bool)> {
         let ptr = rest.strip_prefix("ptr ")?;
         let structure = &self.signature(self.name)?.result.structure;
         (!structure.is_empty()).then(|| (ptr.to_owned(), structure.clone(), true))
@@ -478,14 +604,41 @@ impl<'a> Body<'a> {
                 self.claim(&ok, what);
                 continue;
             }
+            if kind == "given" {
+                let (&given, _) = self
+                    .names
+                    .iter()
+                    .find(|(_, p)| p.0 == text)
+                    .with_context(|| format!("unknown parameter {text}"))?;
+                let ptr = rest
+                    .strip_prefix("ptr ")
+                    .context("expected pointer return")?;
+                let same = self.emit(format!("icmp eq ptr {ptr}, {given}"));
+                self.claim(
+                    &same,
+                    &format!("returns what is not '{text}', and so reaches"),
+                );
+                continue;
+            }
             if !matches!(kind, "returns" | "iftrue" | "ensures") {
                 continue;
             }
+            let of = kind != "returns" && Self::of_result(text)?;
+            self.result = self.returned_struct(rest).filter(|_| of);
+            self.returned = (rest != "void").then(|| {
+                let signed = self.signature(self.name).is_some_and(|s| s.result.signed);
+                (first_type(rest).to_owned(), last(rest).to_owned(), signed)
+            });
+            let said = if kind == "returns" {
+                self.expression(text, Lookup::Parameters, true)
+            } else {
+                self.condition(text, Lookup::Parameters, true)
+            };
+            let result = self.result.take();
+            self.returned = None;
+            let mut said = said?;
             // A note on a field of the result says that there is a result.
-            let named = rx!(r"\bresult\b").is_match(text) && kind != "returns";
-            self.result = self.returned(rest).filter(|_| named);
-            let mut said = self.expression(text, Lookup::Parameters, true)?;
-            if let Some((ptr, _, _)) = self.result.take() {
+            if let Some((ptr, _, _)) = result.filter(|_| of) {
                 let null = self.emit(format!("icmp eq ptr {ptr}, null"));
                 said = self.emit(format!("select i1 {null}, i1 false, i1 {said}"));
             }
@@ -506,7 +659,8 @@ impl<'a> Body<'a> {
                 );
             } else {
                 if kind == "iftrue" {
-                    said = self.emit(format!("select i1 {}, i1 {said}, i1 true", last(rest)));
+                    let so = self.nonzero(first_type(rest), last(rest))?;
+                    said = self.emit(format!("select i1 {so}, i1 {said}, i1 true"));
                 }
                 self.claim(&said, "returns where what it ensures is not so, of");
             }

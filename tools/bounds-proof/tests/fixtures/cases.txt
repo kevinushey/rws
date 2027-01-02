@@ -15,3 +15,6 @@ shift loops consuming a fixed number of bits at a time
 writer whole elements, mode flags, method bytes and borrowed spans
 contracts table entries and field contracts
 held each element of an array that a pointer field holds
+calls what a call binds, a note on a definition alone, and what the C library reads and gives
+results what a note says of a result
+reading what a note can say, and one that cannot be read

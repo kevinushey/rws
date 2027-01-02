@@ -40,6 +40,9 @@ pub(super) struct Body<'a> {
     // What a note's 'result' is: the pointer returned and its struct, and
     // whether it may be null, as it may where the function returns it.
     result: Option<(String, String, bool)>,
+    // What a note's 'result' is by itself: the type and the value of what
+    // is returned, and whether it is signed.
+    returned: Option<(String, String, bool)>,
     arrays: Set<String>,
     moving: Map<String, bool>,
     size: Map<String, Bounds>,
@@ -144,6 +147,7 @@ impl<'a> Body<'a> {
             early: Map::default(),
             reached: Map::default(),
             result: None,
+            returned: None,
             arrays: Set::default(),
             moving: Map::default(),
             size: Map::default(),
@@ -173,27 +177,67 @@ impl<'a> Body<'a> {
             count: 0,
             out: vec![],
         };
-        b.inspect()?;
-        b.header(head)?;
-        let mut first = true;
-        for (i, &line) in lines.iter().enumerate() {
-            b.index = i;
-            if first && line.starts_with(char::is_whitespace) {
-                first = false;
-                b.enter()?;
-            }
-            b.instruction(line).with_context(|| {
-                format!(
-                    "{}:{}: {}(): cannot read '{}'",
-                    b.file,
-                    b.line,
-                    name,
-                    line.trim()
-                )
-            })?;
+        let before = b.output.checks.len();
+        if let Err(error) = b.annotate(head) {
+            b.blind(head, before, &error);
         }
         b.finish();
         Ok(())
+    }
+
+    fn annotate(&mut self, head: &'a str) -> Result<()> {
+        self.inspect()?;
+        self.header(head)?;
+        let mut first = true;
+        for (i, &line) in self.lines.iter().enumerate() {
+            self.index = i;
+            if first && line.starts_with(char::is_whitespace) {
+                first = false;
+                self.enter()?;
+            }
+            self.instruction(line)?;
+        }
+        Ok(())
+    }
+
+    // A function that cannot be instrumented, most often for a note that
+    // cannot be read where it applies, is left as clang wrote it, behind
+    // one test that always fails: nothing in it is checked, and the
+    // other functions of the source still are.
+    fn blind(&mut self, head: &str, before: usize, error: &anyhow::Error) {
+        self.output.checks.truncate(before);
+        self.output.sizeless.retain(|&i| i < before);
+        self.output.origins.retain(|&i, _| i < before);
+        self.output.indices.retain(|&i, _| i < before);
+        self.out.clear();
+        self.ends.clear();
+        self.block.clear();
+        if self.line == 0 {
+            self.line = self.module.info.line(head);
+        }
+        let why = error
+            .chain()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(": ");
+        let what = format!("cannot be checked ({why}), and so reaches");
+        self.out.push(clean(head).into_owned());
+        let mut first = true;
+        for &line in self.lines {
+            if line.trim().is_empty() || line.trim_start().starts_with("#dbg") {
+                continue;
+            }
+            if let Some(name) = label(line) {
+                self.block = name.to_owned();
+                self.out.push(line.to_owned());
+                continue;
+            }
+            if first {
+                first = false;
+                self.claim("false", &what);
+            }
+            self.out.push(clean(line).into_owned());
+        }
     }
 
     fn header(&mut self, head: &str) -> Result<()> {

@@ -9,7 +9,9 @@
  * All of these are empty in a build. Only the checker defines
  * RWS_CHECK_BOUNDS, and it only works with clang. A number in a note is
  * made of whole numbers, of fields of the same struct or of parameters and
- * their fields, with + - * / << and >>. It is taken not to overflow.
+ * their fields, with + - * / % << >> & and ?:, and a claim of comparisons
+ * of those with && || and !. NULL is zero, and sizeof takes the name of a
+ * type. A number is taken not to overflow.
  */
 #ifdef RWS_CHECK_BOUNDS
 
@@ -74,12 +76,18 @@
    nothing about how much memory remains at that address. */
 # define RWS_ADVANCES_AT_MOST(p, n) RWS_BOUNDS_NOTE("advance:" #p "=" RWS_BOUNDS_TEXT(n))
 
+/* Of a function: what it returns is 'p', the pointer that it was given, and
+   so has what that has. */
+# define RWS_RETURNS_GIVEN(p) RWS_BOUNDS_NOTE("given:" #p)
+
 /* A trial returns zero when declined. Any result it keeps has at least n. */
 # define RWS_RETURNS_ZERO_OR_AT_LEAST(n) RWS_BOUNDS_NOTE("minimum:" RWS_BOUNDS_TEXT(n))
 
-/* Of a function: this is so once it has returned, and only if it returned
-   true for the second. Of one that returns a pointer to a struct, a claim
-   can name result->field, and then also says that the result is not NULL. */
+/* Of a function: this is so once it has returned, and for the second only
+   if what it returned is neither zero nor NULL. A claim can name 'result',
+   which is what it returned. Of one that returns a pointer to a struct, a
+   claim can name result->field instead, and then also says that the result
+   is not NULL. */
 # define RWS_ENSURES(claim) RWS_BOUNDS_NOTE("ensures:" RWS_BOUNDS_TEXT(claim))
 # define RWS_ENSURES_IF_TRUE(claim) RWS_BOUNDS_NOTE("iftrue:" RWS_BOUNDS_TEXT(claim))
 
@@ -143,6 +151,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_RETURNS_NEW
 # define RWS_RETURNS_AT_MOST(n)
 # define RWS_ADVANCES_AT_MOST(p, n)
+# define RWS_RETURNS_GIVEN(p)
 # define RWS_RETURNS_ZERO_OR_AT_LEAST(n)
 # define RWS_ENSURES(claim)
 # define RWS_ENSURES_IF_TRUE(claim)

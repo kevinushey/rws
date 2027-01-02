@@ -534,7 +534,7 @@ impl Body<'_> {
             if self.signature(name).is_some_and(|sig| {
                 sig.result.bytes.is_none()
                     && sig.params.len() == args.len()
-                    && sig.params[i].1.constant
+                    && sig.params.get(i).is_some_and(|p| p.1.constant)
             }) {
                 continue;
             }

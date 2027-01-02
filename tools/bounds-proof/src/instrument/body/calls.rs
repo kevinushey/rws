@@ -24,6 +24,17 @@ pub(super) fn argument_value(arg: &str) -> &str {
     &arg[attrs.find(arg).map_or(0, |m| m.end())..]
 }
 
+// The arguments of a call that the parameters of the function name. A
+// variadic call has more, which no note can say anything of.
+fn named<'a, 'b>(prefix: &str, args: &'b [&'a str]) -> &'b [&'a str] {
+    let Some(types) = prefix.trim_end().strip_suffix("...)") else {
+        return args;
+    };
+    let types = &types[types.rfind('(').map_or(0, |at| at + 1)..];
+    let fixed = crate::ir::split_arguments(types).count();
+    &args[..fixed.min(args.len())]
+}
+
 pub(super) fn position(sig: &Signature, name: &str, count: usize) -> Result<(usize, usize)> {
     let i = sig
         .params
@@ -115,7 +126,7 @@ impl Body<'_> {
         let inside = self.emit(format!("icmp ult i64 {index}, {n}"));
         self.claim(&inside, "indexes past the end of a table, and so reaches");
         let relation = |s: &mut Self, base: &str| {
-            s.expression(
+            s.condition(
                 claim,
                 Lookup::Field {
                     base,
@@ -160,6 +171,7 @@ impl Body<'_> {
         let end = crate::ir::closing(rest, target.end()).context("unbalanced call")?;
         let text = &rest[target.end() + 1..end];
         let args: Vec<_> = crate::ir::split_arguments(text).collect();
+        let named = named(prefix, &args);
         let name = if target.as_str().starts_with('@') {
             bare(target.as_str()).to_owned()
         } else {
@@ -175,7 +187,7 @@ impl Body<'_> {
             .filter(|(_, a)| a.starts_with("ptr"))
             .map(|(i, a)| (i, argument_value(a)))
             .collect();
-        self.pass_elements(name, &args, &pointers)?;
+        self.pass_elements(name, named, &pointers)?;
         // What realloc() returns has what the array had, and may be the
         // same array: a store through it is looked at as one through that.
         if name == "realloc" {
@@ -290,9 +302,9 @@ impl Body<'_> {
             let sig = sig.with_context(|| {
                 format!("the parameters of {name}() are not known, which has a note")
             })?;
-            let lookup = Lookup::Call(sig, &args);
+            let lookup = Lookup::Call(sig, named);
             for (param, field) in initializers(notes) {
-                let (_, i) = position(sig, param, args.len())?;
+                let (_, i) = position(sig, param, named.len())?;
                 let ptr = pointers
                     .iter()
                     .find(|p| p.0 == i)
@@ -316,7 +328,7 @@ impl Body<'_> {
                     incoming.insert(text, self.expression(text, lookup, false)?);
                 }
                 if let Some(text) = note.strip_prefix("requires:") {
-                    let ok = self.expression(text, lookup, false)?;
+                    let ok = self.condition(text, lookup, false)?;
                     self.claim(
                         &ok,
                         &format!("calls {name}() where what it requires is not so, and so reaches"),
@@ -324,7 +336,7 @@ impl Body<'_> {
                 }
             }
             for (param, text) in takes(notes) {
-                let (pos, i) = position(sig, param, args.len())?;
+                let (pos, i) = position(sig, param, named.len())?;
                 let n = self.expression(text, lookup, false)?;
                 let width = sig.params[pos].1.bytes.unwrap_or(1);
                 let ptr = argument_value(args[i]);
@@ -365,7 +377,7 @@ impl Body<'_> {
         if let Some(sig) = sig {
             for (i, (param, ty)) in sig.params.iter().enumerate() {
                 if ty.constant || notes.contains(&format!("steady:{param}")) {
-                    if let Some(j) = (args.len() + i).checked_sub(sig.params.len()) {
+                    if let Some(j) = (named.len() + i).checked_sub(sig.params.len()) {
                         read.insert(j);
                     }
                 }
@@ -409,7 +421,7 @@ impl Body<'_> {
         self.given(&writable);
         self.taken_back()?;
         if let Some(sig) = sig {
-            let lookup = Lookup::Call(sig, &args);
+            let lookup = Lookup::Call(sig, named);
             for note in notes {
                 let Some((kind, text)) = note.split_once(':') else {
                     continue;
@@ -422,21 +434,39 @@ impl Body<'_> {
                     }
                     "ensures" | "iftrue" => {
                         let structure = &sig.result.structure;
-                        if rx!(r"\bresult\b").is_match(text)
-                            && !structure.is_empty()
-                            && prefix.trim_end().ends_with("ptr")
-                        {
+                        let kind_of = last(prefix.trim_end());
+                        if Self::of_result(text)? && !structure.is_empty() && kind_of == "ptr" {
                             // the callee showed that it returns one
                             let there = self.emit(format!("icmp ne ptr {r}, null"));
                             self.assume(there);
                             self.result = Some((r.to_owned(), structure.clone(), false));
                         }
-                        let mut ok = self.expression(text, lookup, true)?;
+                        if !r.is_empty() {
+                            self.returned = Some((kind_of.into(), r.into(), sig.result.signed));
+                        }
+                        let ok = self.condition(text, lookup, true);
                         self.result = None;
+                        self.returned = None;
+                        let mut ok = ok?;
                         if kind == "iftrue" {
-                            ok = self.emit(format!("select i1 {r}, i1 {ok}, i1 true"));
+                            let so = self.nonzero(kind_of, r)?;
+                            ok = self.emit(format!("select i1 {so}, i1 {ok}, i1 true"));
                         }
                         self.assume(ok);
+                    }
+                    "given" => {
+                        let (_, i) = position(sig, text, named.len())?;
+                        let given = argument_value(named[i]);
+                        ensure!(
+                            named[i].starts_with("ptr ") && last(prefix.trim_end()) == "ptr",
+                            "RWS_RETURNS_GIVEN() of what is not a pointer"
+                        );
+                        if !r.is_empty() {
+                            let same = self.emit(format!("icmp eq ptr {r}, {given}"));
+                            self.assume(same);
+                            let at = self.bounds(given);
+                            self.size.insert(r.into(), at);
+                        }
                     }
                     "advance" => {
                         let ok = self.advance_limit(last(prefix.trim_end()), r, text, lookup)?;
@@ -520,12 +550,26 @@ impl Body<'_> {
             // errno is a single C int on the supported targets.
             range("4")
         } else if matches!(name, "malloc" | "realloc" | "calloc") {
-            let n = if name == "calloc" {
-                self.emit(format!("mul i64 {}, {}", last(args[0]), last(args[1])))
+            // What is asked for is only known to be no more than an object
+            // can have where it was given: a request for more returns NULL.
+            let (n, fits) = if name == "calloc" {
+                let (count, each) = (last(args[0]), last(args[1]));
+                let n = self.emit(format!("mul i64 {count}, {each}"));
+                // calloc() returns NULL where the product does not fit, so
+                // that the product is what there is.
+                let none = self.emit(format!("icmp eq i64 {each}, 0"));
+                let by = self.emit(format!("select i1 {none}, i64 1, i64 {each}"));
+                let most = self.emit(format!("udiv i64 {MOST}, {by}"));
+                let few = self.emit(format!("icmp ule i64 {count}, {most}"));
+                (n, self.emit(format!("or i1 {none}, {few}")))
             } else {
-                last(args[usize::from(name == "realloc")]).to_owned()
+                let n = last(args[usize::from(name == "realloc")]).to_owned();
+                let fits = self.emit(format!("icmp ule i64 {n}, {MOST}"));
+                (n, fits)
             };
-            self.at_most(&n, MOST);
+            let null = self.emit(format!("icmp eq ptr {r}, null"));
+            let ok = self.emit(format!("select i1 {null}, i1 true, i1 {fits}"));
+            self.assume(ok);
             range(n)
         } else if self.module.internal.contains(name) {
             self.receive(name, "back")
