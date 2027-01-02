@@ -2063,7 +2063,7 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes);
 /* Whether this can be a QR matrix, which rules out most others within a
    few rows. The two below are for a matrix that passed, with no other
    matrix asked about in between. */
-RWS_TAKES(qr, n) RWS_REQUIRES(rows > 0)
+RWS_TAKES(qr, n) RWS_REQUIRES(rows > 0 && rows <= R_XLEN_T_MAX)
 RWS_ENSURES_IF_TRUE(n / rows >= 2 && n / rows <= RWS_QR_MAX_COLUMNS && n / rows < rows)
 bool rws_begin_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
@@ -2078,16 +2078,16 @@ size_t rws_least_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size
    they were measured in full. The search for the scalars, which can take
    seconds, ends once the replay is sure to take more than 'rival': a larger
    size than that may still be returned. */
-RWS_TAKES(qr, n) RWS_QR_SHAPE
+RWS_TAKES(qr, n) RWS_QR_SHAPE RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 size_t rws_plan_qr(rws_writer* w, const double* qr, size_t n, size_t rows, size_t rival, size_t* cost);
-RWS_TAKES(qr, n) RWS_QR_SHAPE
+RWS_TAKES(qr, n) RWS_QR_SHAPE RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 void rws_write_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 /* Keep for the glm() fit being written what the replay that rws_plan_qr()
    last found would keep, without writing it: rws_plan_glm() then answers
    for its vectors. The caller frees it again, as a reader has none of it
    yet, and puts back what 'kept_aside' then has. Returns false if there is
    nothing to keep, and has then left that and the scratch space alone. */
-RWS_TAKES(qr, n) RWS_QR_SHAPE
+RWS_TAKES(qr, n) RWS_QR_SHAPE RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 bool rws_keep_planned_qr(rws_writer* w, const double* qr, size_t n, size_t rows);
 
 /*
