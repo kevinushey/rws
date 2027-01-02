@@ -2558,7 +2558,7 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
 size_t rws_qr_shape(rws_reader* r, size_t* rows);
 RWS_TAKES(data, n) RWS_QR_SHAPE
 void rws_read_qr(rws_reader* r, double* data, size_t n, size_t rows);
-RWS_TAKES(data, n)
+RWS_TAKES(data, n) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 void rws_read_fit(rws_reader* r, double* data, size_t n);
 /* The element of the list being read that a place leads to. */
 SEXP rws_fit_part(rws_reader* r);
