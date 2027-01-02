@@ -1478,7 +1478,7 @@ typedef struct qr_plan {
                          the trial counts its votes, the least that gives each
                          row below: see row_scales(). */
   double* values RWS_POINTS_INSIDE RWS_HAS(columns * RWS_QR_LEVELS); /* what each code means in a lookup */
-  uint8_t* source RWS_POINTS_INSIDE RWS_HAS(columns); /* per column: which of the factors of rws_model it is looked up in */
+  uint8_t* source RWS_POINTS_INSIDE RWS_HAS(columns) RWS_ELEMENTS_BELOW(RWS_QR_FACTORS); /* per column: which of the factors of rws_model it is looked up in */
 } qr_plan;
 
 #define PLAN_DOUBLES(rows, columns) ((columns) * (2 + 2 * (columns) + RWS_QR_LEVELS) + (rows))
@@ -1901,7 +1901,7 @@ typedef struct qr_work {
   /* sampled rows, whose scales are certain */
   size_t sample_room;   /* rows to spread and room for one heavy row per column */
   size_t n_sample RWS_AT_MOST(sample_room);
-  size_t* sample RWS_HAS(sample_room);
+  size_t* sample RWS_HAS(sample_room) RWS_ELEMENTS_BELOW(below);
   double* sampled RWS_HAS(sample_room * columns); /* n_sample by columns: the QR matrix at those rows */
   double* z RWS_HAS(sample_room);                 /* the column of the model matrix */
   double* b RWS_HAS(sample_room);
@@ -1956,7 +1956,7 @@ static void* scratch_slice(const qr_layout* layout, size_t used, size_t bytes)
   return layout->base + used;
 }
 
-RWS_RETURNS(count * size)
+RWS_RETURNS(count * size) RWS_RETURNS_NEW
 static void* carve(qr_layout* layout, size_t count, size_t size)
 {
   size_t used = layout->used;
