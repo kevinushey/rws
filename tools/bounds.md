@@ -344,6 +344,13 @@ says of a parameter whose field it names. The fields are read again each
 time the note is looked at, so a caller that has changed one of them since
 is reported. A note of a field names fields of its own struct only.
 
+Do not write a note through a pointer on a function that tests that pointer
+for `NULL`, or that can be called with it `NULL`. The note would tell clang
+that the pointer is never `NULL` there, and the checks on the path where it
+is could go as if they were proved. `--reach` reports such a check as one
+that looks unreachable, so compare its report after adding a note of this
+kind.
+
 Where a note of a function reads a field, the field has what its own
 `RWS_AT_MOST()` and `RWS_WHERE()` say, as it has where the code reads it.
 So `RWS_REQUIRES(i < s->k)` is enough to read `s->stored[i]` where `k` has
@@ -443,7 +450,8 @@ this build, and what comes after a line that is reported.
   what it is handed in that call: a finalizer or a callback that R runs
   leaves alone the structs that are in use.
 - A note that reads a field through a pointer says that the pointer is not
-  `NULL`. Nothing checks that.
+  `NULL`. Nothing checks that, so a function that tests the pointer for
+  `NULL` must have no such note.
 - A struct that a function is given lies in no buffer that it writes to.
   Typed accesses to a nested struct stay within that member. A pointer
   loaded from an unrelated member does not alias the enclosing struct.

@@ -62,7 +62,9 @@
 # define RWS_INITIALIZES(p, field) RWS_REQUIRES(p->field == 0) RWS_BOUNDS_NOTE("initializes:" #p "." #field)
 
 /* The given field has its incoming value on every normal return. The field
-   can be one of a struct further on: RWS_PRESERVES(w, plan->rows). */
+   can be one of a struct further on: RWS_PRESERVES(w, plan->rows). A note
+   through a pointer says that the pointer is not NULL, and nothing checks
+   that: do not write one on a function that tests the pointer for NULL. */
 # define RWS_PRESERVES(p, field) RWS_BOUNDS_NOTE("preserves:" #p "." #field)
 
 /* Of a function: nothing changes the struct that 'p', a parameter, is to while
