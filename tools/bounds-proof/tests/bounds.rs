@@ -450,3 +450,14 @@ fn shifted_constants() {
     let left = left_in(include_str!("fixtures/shifted-constants.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 4, 5, 7]));
 }
+
+// A choice of a constant or a value that is not the constant was made
+// where the condition chose the value. The near misses are a choice
+// that is the constant, which the value may be too, and a constant
+// other than the one that the choice is tested for.
+#[test]
+fn selected_constants() {
+    let asked = FxHashSet::from_iter(1..=4);
+    let left = left_in(include_str!("fixtures/selected.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 4]));
+}

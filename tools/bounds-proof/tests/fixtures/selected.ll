@@ -1,36 +1,68 @@
-define void @selected(i32 %levels, ptr %parts, i8 %i, i1 %take) {
+; A choice of a constant or a value, compared with a constant.
+
+; a pointer that is null where a flag is set, and is not null
+define void @through(ptr noundef %p, i1 noundef %c, i64 noundef %n) {
 entry:
-  %empty = icmp eq ptr %parts, null
-  %positive = icmp ne i32 %levels, 0
-  %valid = or i1 %empty, %positive
-  call void @llvm.assume(i1 %valid)
-  %previous = add i32 %levels, -1
-  %known = select i1 %empty, i32 %levels, i32 %previous
-  %above = icmp ugt i32 %known, %levels
-  br i1 %above, label %bad1, label %step
-step:
-  %nonzero = icmp ugt i8 %i, 0
-  %less = sub i8 %i, 1
-  %bounded = select i1 %nonzero, i8 %less, i8 %i
-  %more = icmp ugt i8 %bounded, %i
-  br i1 %more, label %bad2, label %unsafe
-unsafe:
-  %unbounded = select i1 %take, i8 %less, i8 %i
-  %wrap = icmp ugt i8 %unbounded, %i
-  br i1 %wrap, label %bad3, label %other
-other:
-  %different = select i1 %take, i32 %levels, i32 %previous
-  %over = icmp ugt i32 %different, %levels
-  br i1 %over, label %bad4, label %done
+  %q = select i1 %c, ptr null, ptr %p
+  %size = select i1 %c, i64 0, i64 %n
+  %some = icmp ne ptr %q, null
+  br i1 %some, label %use, label %done
+use:
+  %in = icmp eq i64 %size, %n
+  br i1 %in, label %done, label %bad1
 bad1:
   call void @rws.unproved.1()
   unreachable
+done:
+  ret void
+}
+
+; it is null where the flag is not set, too, if the other pointer is
+define void @either(ptr noundef %p, i1 noundef %c, i64 noundef %n) {
+entry:
+  %q = select i1 %c, ptr null, ptr %p
+  %size = select i1 %c, i64 0, i64 %n
+  %none = icmp eq ptr %q, null
+  br i1 %none, label %use, label %done
+use:
+  %in = icmp eq i64 %size, 0
+  br i1 %in, label %done, label %bad2
 bad2:
   call void @rws.unproved.2()
   unreachable
+done:
+  ret void
+}
+
+; a count that is 0 where the flag is set, or was 0
+define void @counted(i32 noundef %count, i1 noundef %c, i64 noundef %n) {
+entry:
+  %kept = select i1 %c, i32 0, i32 %count
+  %size = select i1 %c, i64 0, i64 %n
+  %none = icmp eq i32 %kept, 0
+  br i1 %none, label %done, label %use
+use:
+  %in = icmp eq i64 %size, %n
+  %some = icmp ne i32 %count, 0
+  %both = and i1 %in, %some
+  br i1 %both, label %done, label %bad3
 bad3:
   call void @rws.unproved.3()
   unreachable
+done:
+  ret void
+}
+
+; 7 where the flag is set says nothing of a test for 0
+define void @seven(i32 noundef %count, i1 noundef %c, i64 noundef %n) {
+entry:
+  %kept = select i1 %c, i32 7, i32 %count
+  %size = select i1 %c, i64 0, i64 %n
+  %none = icmp eq i32 %kept, 0
+  br i1 %none, label %done, label %use
+use:
+  %in = icmp eq i64 %size, %n
+  br i1 %in, label %done, label %bad4
 bad4:
   call void @rws.unproved.4()
   unreachable

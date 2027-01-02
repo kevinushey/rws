@@ -181,6 +181,39 @@ impl<'a> Proof<'a> {
                 _ => return symbolic(),
             }
         };
+        // A choice of two values, one of them a constant, that is or
+        // is not a constant: the condition of the choice says which
+        // value was compared. A pointer that is null where a flag is
+        // set is tested in place of the flag.
+        let chosen = c
+            .defs
+            .get(p[1])
+            .filter(|s| s.op == "select" && s.bits == bits && matches!(test, "eq" | "ne"));
+        if let (Some(select), Some(k)) = (chosen, y.value()) {
+            let arms = [
+                (true, self.value(select.args[1], bits, depth)),
+                (false, self.value(select.args[2], bits, depth)),
+            ];
+            if arms.iter().any(|(_, v)| v.value().is_some()) {
+                let mut out = vec![];
+                for (taken, v) in arms {
+                    let same = v.value().map(|n| n == k);
+                    let rows: Ways = match (same, test) {
+                        (Some(same), _) if same == (test == "eq") => vec![vec![]],
+                        (Some(_), _) => vec![],
+                        (None, "eq") => {
+                            vec![vec![v.minus(&y), y.minus(&v), x.minus(&y), y.minus(&x)]]
+                        }
+                        (None, _) if y.is_zero() => vec![vec![v.offset(-1), x.clone().offset(-1)]],
+                        (None, _) => {
+                            vec![vec![compare("ult", &v, &y)], vec![compare("ugt", &v, &y)]]
+                        }
+                    };
+                    out.extend(cross(&self.condition(select.args[0], taken, depth), &rows));
+                }
+                return out;
+            }
+        }
         // A rotated unsigned comparison tests one interval. For
         // (x - start) < length, decide which side wraps at zero.
         if matches!(test, "ult" | "uge") {
