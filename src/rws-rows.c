@@ -675,6 +675,7 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
     rws_get_bytes(r, bits, bytes);
     size_t count = 0;
     for (size_t i = 0; i < bytes * 8; i++) {
+      RWS_TRUSTED_BOUND(map->rows <= map->index_room, "allocate_index() made room for these, and neither reading bytes nor a number put in the index changes the map");
       if (bits[i / 8] & (1u << (i % 8))) {
         if (i >= rows || count >= map->rows)
           rws_corrupt("invalid row map bitmap");
@@ -686,6 +687,7 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
     UNPROTECT(1);
   } else {
     rws_get_bytes(r, map->index, map->rows * 4);
+    RWS_TRUSTED_BOUND(map->rows <= map->index_room, "allocate_index() made room for these, and reading bytes changes no row map");
     for (size_t i = 0; i < map->rows; i++)
       if (map->index[i] >= rows)
         rws_corrupt("invalid row map index");
