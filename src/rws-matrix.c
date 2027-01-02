@@ -1165,6 +1165,10 @@ void rws_read_matrix(rws_reader* r, uint8_t* data, size_t n, unsigned width, siz
 
   SEXP scratch = PROTECT(distinct ? Rf_allocVector(RAWSXP, (retained + distinct) * width) : R_NilValue);
   uint8_t* column = distinct ? RAW(scratch) : base->values;
+  RWS_TRUSTED_BOUND(
+    !base || (base->count == retained && base->width == width),
+    "reading bytes and making vectors leaves the dictionaries as they are"
+  );
   if (base && distinct)
     memcpy(column, base->values, retained * width);
   for (size_t j = 0; j < n; j += rows) {
