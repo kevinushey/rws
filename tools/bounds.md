@@ -516,18 +516,18 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-17,989 of the library's 20,098 checks. The prover settles
-another 1,381, leaving 728 open. With Homebrew clang 23.1.8 the
-corresponding counts are 18,060, 1,312 and 726. Both leave 85
+17,994 of the library's 20,104 checks. The prover settles
+another 1,381, leaving 729 open. With Homebrew clang 23.1.8 the
+corresponding counts are 18,065, 1,312 and 727. Both leave 85
 open checks on memory of unknown size.
 
 With `--audit` another 209 checks open on Apple clang and 200 on
-Homebrew clang. That leaves 937 and 926 open, respectively, or
-95.34% and 95.39% proved. The last two columns include both ordinary
+Homebrew clang. That leaves 938 and 927 open, respectively, or
+95.33% and 95.39% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
 The sizes that reading works with come from a file, so the functions
-that reading can come to matter most. They have 6,362 of the checks:
+that reading can come to matter most. They have 6,363 of the checks:
 
 ```sh
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
@@ -565,7 +565,7 @@ The checker still needs to verify all three at the call in
 | `rws-format.c` | 318 | 1 | 1 | 1 | 1 |
 | `rws-glm.c` | 221 | 8 | 8 | 8 | 8 |
 | `rws-history.c` | 169 | 7 | 7 | 8 | 8 |
-| `rws-io.c` | 1,036 | 2 | 2 | 2 | 2 |
+| `rws-io.c` | 1,037 | 2 | 2 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
 | `rws-masks.c` | 144 | 9 | 9 | 9 | 9 |
 | `rws-matrix.c` | 502 | 35 | 34 | 39 | 38 |
@@ -573,14 +573,14 @@ The checker still needs to verify all three at the call in
 | `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
 | `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
 | `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
-| `rws-qr.c` | 2,398 | 72 | 74 | 136 | 136 |
+| `rws-qr.c` | 2,402 | 72 | 74 | 136 | 136 |
 | `rws-read.c` | 1,703 | 50 | 52 | 67 | 68 |
 | `rws-rows.c` | 556 | 52 | 52 | 61 | 61 |
 | `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 | 1 | 1 |
 | `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
 | `rws-wrappers.c` | 192 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,699 | 180 | 180 | 224 | 224 |
+| `rws-write.c` | 3,700 | 181 | 181 | 225 | 225 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
