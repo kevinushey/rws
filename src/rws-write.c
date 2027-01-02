@@ -1850,7 +1850,7 @@ static bool periodic_strings(const SEXP* strings, R_xlen_t n)
  * The block buffers are idle. Predict new ids in first-use order without
  * inserting anything into the writer's global table.
  */
-RWS_TAKES(strings, n)
+RWS_TAKES(strings, n) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEXP labels)
 {
   rws_block_workspace* space = &w->workspace;
@@ -1858,6 +1858,7 @@ static bool dictionary_saves(rws_writer* w, const SEXP* strings, R_xlen_t n, SEX
   unsigned bits = 0;
   while (((size_t) 1 << bits) < count)
     bits++;
+  RWS_TRUSTED_BOUND(bits <= 64, "the loop goes on only after a shift by 'bits', which is by less than 64");
   size_t cost = 32 + rws_packed_size((size_t) n, bits);
 
   uint32_t next = w->n_strings;
@@ -2041,7 +2042,7 @@ static bool coded_labels(
  * '*chunks_save' is for write_chunks(), which comes next: see
  * coded_labels().
  */
-RWS_TAKES(strings, n) RWS_TAKES(chunks_save, 1)
+RWS_TAKES(strings, n) RWS_TAKES(chunks_save, 1) RWS_REQUIRES(n <= R_XLEN_T_MAX)
 static bool write_dictionary(
   rws_writer* w,
   const SEXP* strings,
@@ -2501,6 +2502,7 @@ static unsigned range_bits(const int range[2], bool missing)
   unsigned bits = 0;
   while ((1u << bits) < codes)
     bits++;
+  RWS_TRUSTED_BOUND(bits <= 32, "the loop goes on only after a shift by 'bits', which is by less than 32");
   return bits;
 }
 
