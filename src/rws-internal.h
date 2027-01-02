@@ -523,8 +523,7 @@ static inline bool rws_tracks_payload(const rws_payloads* cache, size_t size)
    Dictionary indices are in no vector: a key of those has the copy that
    the context keys keep of them, or else codes from the start. */
 typedef struct rws_keys {
-  RWS_GHOST(size_t values_room;)
-  uint16_t* values RWS_OWNED RWS_HAS(values_room); /* codes of the rows kept, or NULL while 'source' is set */
+  uint16_t* values RWS_OWNED RWS_HAS(kept); /* codes of the rows kept, or NULL while 'source' is set */
   size_t rows;
   size_t length RWS_AT_MOST(SIZE_MAX / 16); /* the elements of the vector, also where 'rows' is still zero */
   size_t kept RWS_AT_MOST(length); /* the first rows that blocks can name: see RWS_KEY_EXTRA_BYTES */
