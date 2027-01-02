@@ -12,6 +12,7 @@
 /* Integer keys must be reproducible by a reader on a different machine.
    Compare the bytes on conversion back, including for subnormals and -0.
    INT32_MIN is reserved for a single pattern stored verbatim. */
+RWS_TAKES(bytes, 8)
 static inline int32_t whole_number(const uint8_t* bytes)
 {
   double x;
@@ -382,24 +383,28 @@ typedef struct prediction {
   uint64_t special;
 } prediction;
 
+/* Each key that was present supplies a code for every row of the block. */
+typedef struct block_keys {
+  RWS_GHOST(size_t count;)
+  const uint16_t* first RWS_HAS(count);
+  const uint16_t* second RWS_HAS(count);
+  const uint16_t* third RWS_HAS(count);
+} block_keys;
+
 /* Each slot predicts the last value that used it. Collisions need no
    special treatment: the reader makes exactly the same prediction. */
-static inline uint32_t slot(const uint16_t* const* keys, size_t i RWS_GHOST(, size_t count))
+RWS_REQUIRES(i < keys->count)
+static inline uint32_t slot(const block_keys* keys, size_t i)
 {
-  const uint16_t *a = keys[0], *b = keys[1], *c = keys[2];
-  RWS_TRUSTED_BOUND(RWS_ROOM(a) / sizeof(uint16_t) >= count, "resolve() gave the first key codes for the whole block");
-  uint32_t value = a[i];
-  if (b != NULL) {
-    RWS_TRUSTED_BOUND(RWS_ROOM(b) / sizeof(uint16_t) >= count, "resolve() required the same of the second key");
-    value = value * KEY_FACTOR + b[i];
-  }
-  if (c != NULL) {
-    RWS_TRUSTED_BOUND(RWS_ROOM(c) / sizeof(uint16_t) >= count, "resolve() required the same of the third key");
-    value = value * KEY_FACTOR + c[i];
-  }
+  uint32_t value = keys->first[i];
+  if (keys->second != NULL)
+    value = value * KEY_FACTOR + keys->second[i];
+  if (keys->third != NULL)
+    value = value * KEY_FACTOR + keys->third[i];
   return (value * SLOT_FACTOR) >> (32 - RWS_LOOKUP_BITS);
 }
 
+RWS_TAKES(data, (i + 1) * width) RWS_REQUIRES(width == 4 || width == 8)
 static inline uint64_t word(const uint8_t* data, size_t i, unsigned width)
 {
   uint64_t value = 0;
@@ -450,6 +455,7 @@ static bool score_keys(rws_writer* w, key_score* s, const uint32_t* prefix, uint
 
 /* Sample the first eligible nonconstant block of a vector. Compare keys
    without building a table proportional to the number of tuples. */
+RWS_TAKES(data, count * width) RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 4 && (width == 4 || width == 8))
 static void choose_keys(rws_writer* w, const uint8_t* data, size_t count, unsigned width)
 {
   bool sampled = w->histories.lookup.sampled;
@@ -597,33 +603,44 @@ static const uint16_t* block_codes(rws_key_history* history, const rws_keys* key
   return codes;
 }
 
-/* Resolve all indices and bounds before using any column. */
-RWS_TAKES(keys, BLOCK_KEYS) RWS_REQUIRES(count <= BLOCK_ROWS)
-static void resolve(rws_histories* histories, const prediction* p, size_t count, const uint16_t** keys)
-{
+RWS_REQUIRES(count <= BLOCK_ROWS && j < BLOCK_KEYS) RWS_RETURNS(count)
+static const uint16_t* resolve_key(
+  rws_histories* histories,
+  const prediction* p,
+  size_t count,
+  unsigned j,
+  size_t* rows
+) {
+  unsigned id = p->keys[j];
+  if (!id)
+    return NULL;
+  if (id > RWS_KEY_COLUMNS)
+    rws_corrupt("invalid prediction key");
   size_t start = p->parameter;
+  rws_keys* column = &histories->lookup.keys[id - 1];
+  /* the indices of a dictionary are no key before the last of them */
+  if (!column->rows || !keeps(column, column->rows, start + count) || (*rows && column->rows != *rows))
+    rws_corrupt("unavailable prediction key");
+  *rows = column->rows;
+  return block_codes(&histories->lookup, column, j, start, count);
+}
+
+/* Resolve all indices and bounds before using any column. */
+RWS_REQUIRES(count <= BLOCK_ROWS && keys->count == count) RWS_PRESERVES(keys, count)
+static void resolve(rws_histories* histories, const prediction* p, size_t count, block_keys* keys)
+{
   size_t rows = 0;
-  for (unsigned j = 0; j < BLOCK_KEYS; j++) {
-    unsigned id = p->keys[j];
-    if (!id) {
-      keys[j] = NULL;
-      continue;
-    }
-    if (id > RWS_KEY_COLUMNS)
-      rws_corrupt("invalid prediction key");
-    rws_keys* column = &histories->lookup.keys[id - 1];
-    /* the indices of a dictionary are no key before the last of them */
-    if (!column->rows || !keeps(column, column->rows, start + count) || (rows && column->rows != rows))
-      rws_corrupt("unavailable prediction key");
-    rows = column->rows;
-    keys[j] = block_codes(&histories->lookup, column, j, start, count);
-  }
+  keys->first = resolve_key(histories, p, count, 0, &rows);
+  keys->second = resolve_key(histories, p, count, 1, &rows);
+  keys->third = resolve_key(histories, p, count, 2, &rows);
 }
 
 /* On write, the previous value is in the input. On read it has just
    been restored in the output. XOR preserves every bit, even on misses. */
+RWS_TAKES(data, count * width) RWS_TAKES(dest, count * width) RWS_TAKES(last, SLOTS)
+RWS_REQUIRES(count == keys->count && count <= BLOCK_ROWS) RWS_REQUIRES(width == 4 || width == 8)
 static inline void lookup(
-  const uint16_t* const* keys,
+  const block_keys* keys,
   const uint8_t* data,
   size_t count,
   unsigned width,
@@ -634,7 +651,7 @@ static inline void lookup(
   RWS_EACH_BELOW(last, count + 1);
   memset(last, 0, SLOTS * sizeof(*last));
   for (size_t i = 0; i < count; i++) {
-    uint32_t at = slot(keys, i RWS_GHOST(, count));
+    uint32_t at = slot(keys, i);
     uint32_t prev = last[at];
     uint64_t value = word(data, i, width);
     if (prev)
@@ -659,6 +676,9 @@ static uint32_t gcd(uint32_t a, uint32_t b)
 
 /* For arithmetic use signed 32-bit integers, reserving INT32_MIN for
    integer NA or one exact double pattern, often NA_real_. */
+RWS_TAKES(data, count * width) RWS_TAKES(values, count)
+RWS_TAKES(stride, 1) RWS_TAKES(special, 1) RWS_TAKES(missing, 1)
+RWS_REQUIRES(count <= BLOCK_ROWS && (width == 4 || width == 8))
 static bool integers(
   const uint8_t* data,
   size_t count,
@@ -810,6 +830,8 @@ static bool arithmetic(
   return true;
 }
 
+RWS_REQUIRES(best <= RWS_BLOCK_SIZE && bytes <= RWS_BLOCK_SIZE) RWS_RETURNS_AT_MOST(best)
+RWS_TAKES(dest, best) RWS_TAKES(scratch, RWS_BLOCK_SIZE)
 static size_t compress_prediction(
   rws_writer* w,
   const prediction* p,
@@ -818,7 +840,6 @@ static size_t compress_prediction(
   uint8_t* dest,
   uint8_t* scratch
 ) {
-  RWS_BOUND(best <= RWS_BLOCK_SIZE);
   if (best <= HEADER_SIZE)
     return best;
   size_t room = rws_frame_room(best, HEADER_SIZE);
@@ -835,6 +856,8 @@ static size_t compress_prediction(
 }
 
 /* Returns 'best' if the lookup does not take less. */
+RWS_TAKES(data, n) RWS_TAKES(indices, 3) RWS_TAKES(dest, RWS_BLOCK_SIZE)
+RWS_REQUIRES(n <= RWS_BLOCK_SIZE && best <= n && (width == 4 || width == 8)) RWS_RETURNS_AT_MOST(best)
 static size_t encode_lookup(
   rws_writer* w,
   const uint8_t* data,
@@ -846,10 +869,10 @@ static size_t encode_lookup(
 ) {
   prediction p = { LOOKUP, { 0 }, (uint32_t) w->prediction.start, 0 };
   memcpy(p.keys, indices, 3);
-  const uint16_t* keys[3];
-  resolve(&w->histories, &p, n / width, keys);
+  block_keys keys = { RWS_GHOST(n / width,) NULL, NULL, NULL };
+  resolve(&w->histories, &p, n / width, &keys);
   uint8_t* codes = (uint8_t*) w->workspace.codes;
-  lookup(keys, data, n / width, width, (uint32_t*) w->workspace.wholes, codes, false);
+  lookup(&keys, data, n / width, width, (uint32_t*) w->workspace.wholes, codes, false);
   rws_shuffle(codes, (uint8_t*) w->workspace.wholes, n, width);
   return compress_prediction(w, &p, n, best, dest, codes);
 }
@@ -880,6 +903,8 @@ static inline uint32_t distance(uint32_t x, uint32_t y)
    between distant rows. Subtraction can pay off with fewer hits because
    its residuals are often exactly zero. A large common stride must also
    divide the sample. The full pass checks every value before encoding. */
+RWS_TAKES(data, count * width) RWS_TAKES(keys, 2)
+RWS_REQUIRES(count >= RWS_FILTER_MIN_SIZE / 8 && count <= BLOCK_ROWS && (width == 4 || width == 8))
 static arithmetic_trials sample_arithmetic(
   const uint8_t* data,
   size_t count,
@@ -1254,11 +1279,11 @@ static void decode_ordered(rws_reader* r, size_t bytes, size_t n, unsigned width
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((always_inline))
 #endif
-RWS_TAKES(keys, 2) RWS_TAKES(codes, count * 4) RWS_TAKES(dest, count * width)
+RWS_REQUIRES(keys->count == count) RWS_TAKES(codes, count * 4) RWS_TAKES(dest, count * width)
 RWS_REQUIRES(width == 4 || width == 8)
 static inline void decode_codes(
   const prediction* p,
-  const uint16_t* const* keys,
+  const block_keys* keys,
   const uint8_t* codes,
   size_t count,
   uint8_t* dest,
@@ -1277,10 +1302,7 @@ static inline void decode_codes(
     if (code != UINT32_MAX) {
       uint32_t scaled = (code >> 1) ^ (0u - (code & 1));
       if (method == DIFFERENCE) {
-        const uint16_t *a = keys[0], *b = keys[1];
-        RWS_TRUSTED_BOUND(RWS_ROOM(a) / sizeof(uint16_t) >= count, "resolve() required a whole block of codes for each key");
-        RWS_TRUSTED_BOUND(RWS_ROOM(b) / sizeof(uint16_t) >= count, "a difference requires the second key too");
-        scaled += (uint32_t) a[i] - b[i];
+        scaled += (uint32_t) keys->first[i] - keys->second[i];
       } else if (method == ADJACENT || method == RWS_DECIMAL_PREDICTION) {
         scaled += previous;
         previous = scaled;
@@ -1329,7 +1351,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
   memcpy(&p.special, r->work + 8, 8);
 
   size_t count = n / width;
-  const uint16_t* keys[3] = { NULL };
+  block_keys keys = { RWS_GHOST(count,) NULL, NULL, NULL };
   if ((width == 4 || p.method == LOOKUP) && p.special != 0)
     rws_corrupt("unexpected prediction special");
   if (decimal) {
@@ -1343,7 +1365,7 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
     if (!p.keys[0] || p.keys[0] <= p.keys[1] || (p.keys[2] && p.keys[1] <= p.keys[2]) ||
         (p.method == DIFFERENCE && (!p.keys[1] || p.keys[2])))
       rws_corrupt("invalid prediction keys");
-    resolve(&r->histories, &p, count, keys);
+    resolve(&r->histories, &p, count, &keys);
   } else {
     rws_corrupt("unknown prediction method");
   }
@@ -1354,25 +1376,25 @@ void rws_decode_prediction(rws_reader* r, size_t bytes, size_t n, unsigned width
   rws_unshuffle((uint8_t*) r->codes, r->work, count * size, size);
 
   if (p.method == LOOKUP) {
-    lookup(keys, r->work, count, width, r->codes, dest, true);
+    lookup(&keys, r->work, count, width, r->codes, dest, true);
     return;
   }
 
   if (width == 4) {
     if (p.method == DIFFERENCE)
-      decode_codes(&p, keys, r->work, count, dest, DIFFERENCE, 4);
+      decode_codes(&p, &keys, r->work, count, dest, DIFFERENCE, 4);
     else if (p.method == ADJACENT)
-      decode_codes(&p, keys, r->work, count, dest, ADJACENT, 4);
+      decode_codes(&p, &keys, r->work, count, dest, ADJACENT, 4);
     else
-      decode_codes(&p, keys, r->work, count, dest, STRIDE, 4);
+      decode_codes(&p, &keys, r->work, count, dest, STRIDE, 4);
   } else {
     if (p.method == DIFFERENCE)
-      decode_codes(&p, keys, r->work, count, dest, DIFFERENCE, 8);
+      decode_codes(&p, &keys, r->work, count, dest, DIFFERENCE, 8);
     else if (p.method == ADJACENT)
-      decode_codes(&p, keys, r->work, count, dest, ADJACENT, 8);
+      decode_codes(&p, &keys, r->work, count, dest, ADJACENT, 8);
     else if (decimal)
-      decode_codes(&p, keys, r->work, count, dest, RWS_DECIMAL_PREDICTION, 8);
+      decode_codes(&p, &keys, r->work, count, dest, RWS_DECIMAL_PREDICTION, 8);
     else
-      decode_codes(&p, keys, r->work, count, dest, STRIDE, 8);
+      decode_codes(&p, &keys, r->work, count, dest, STRIDE, 8);
   }
 }
