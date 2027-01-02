@@ -1773,6 +1773,10 @@ void rws_unpack(
     return;
   }
 
+  RWS_TRUSTED_BOUND(
+    RWS_ROOM(source) >= (count * bits + 7) / 8 + RWS_PACK_SLACK,
+    "this is what the function takes of 'source', with 'count' for n / width"
+  );
   unpack_codes(source, count, bits, codes);
 
   if (width == 4)

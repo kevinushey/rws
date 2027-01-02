@@ -361,6 +361,11 @@ void rws_read_block_data(rws_reader* r, const rws_block* b, uint8_t* dest)
     break;
   case RWS_FILTER_PACK4:
   case RWS_FILTER_PACK8:
+    RWS_TRUSTED_BOUND(
+      b->packing.bits <= 32 &&
+        b->filtered_size == (b->size / rws_filter_width(b->filter) * b->packing.bits + 7) / 8,
+      "rws_read_block_header() rejects more bits, and gives a packed block the size of its codes"
+    );
     pad_packed(r->work, b->filtered_size);
     rws_unpack(r->work, b->size, rws_filter_width(b->filter), &b->packing, r->codes, dest);
     break;

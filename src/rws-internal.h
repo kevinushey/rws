@@ -450,6 +450,7 @@ void rws_pack(
 /* Unpack 'n' bytes of elements into 'dest'. 'source' has RWS_PACK_SLACK readable bytes after it. */
 RWS_TAKES(dest, n) RWS_TAKES(codes, n / width) RWS_REQUIRES(width == 4 || width == 8)
 RWS_REQUIRES(n <= RWS_BLOCK_SIZE)
+RWS_TAKES(source, (n / width * packing->bits + 7) / 8 + RWS_PACK_SLACK) RWS_REQUIRES(packing->bits <= 32)
 void rws_unpack(
   const uint8_t* restrict source,
   size_t n,
