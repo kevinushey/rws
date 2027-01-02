@@ -167,6 +167,16 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   large <- with_digest(c(header, prefix, rep(zeros, 8L), stored(c(raw(4), item))))
   expect_error(rws_unserialize(large), "invalid row map reuse")
 
+  # The last row number is in a second block, after a full piece of
+  # 65,536 indices. Only the last source row is nonzero.
+  indexed <- function(last) {
+    start <- c(writeBin(1L, raw()), as.raw(12), marker, as.raw(c(0, 2)), varints(65537L))
+    end <- c(writeBin(last, raw()), as.raw(31))
+    with_digest(c(header, prefix, rep(zeros, 8L), stored(start), zeros, stored(end)))
+  }
+  expect_identical(rws_unserialize(indexed(524288L))[[2L]], c(integer(65536L), 1L))
+  expect_error(rws_unserialize(indexed(524289L)), "invalid row map index")
+
   mask <- as.raw(c(rep(255, 128), 0))
   stream <- function(slot = 0L, mode = 1L, n = 1024L, body = mask, tag = 12L) {
     data <- c(

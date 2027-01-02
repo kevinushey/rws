@@ -20,12 +20,16 @@ typedef struct pair {
   size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
 } pair;
 
-/* Keep the count with the allocation. A writer can decline a candidate
-   before allocating an index for it. */
+/* Do not keep any old row numbers when the new source is shorter. */
 RWS_REQUIRES(n <= R_XLEN_T_MAX)
-RWS_PRESERVES(map, source_rows) RWS_ENSURES(map->rows == n)
-static void allocate_index(rws_row_map* map, size_t n)
+RWS_ENSURES(map->rows == n && map->source_rows == rows)
+static void allocate_index(rws_row_map* map, size_t n, size_t rows)
 {
+  if (rows < map->source_rows) {
+    free(map->index);
+    map->index = NULL;
+  }
+  map->source_rows = rows;
   uint32_t* index = realloc(map->index, n * sizeof(uint32_t));
   if (!index)
     rws_no_memory("rws: cannot allocate row map");
@@ -62,28 +66,30 @@ static void combine(uint64_t* hashes, const uint8_t* data, size_t n, unsigned wi
 }
 
 /* A sparse subset can need fewer bytes as row numbers than as a bitmap. */
-static unsigned ordered_mode(const rws_row_map* map)
+static unsigned ordered_mode(size_t rows, size_t n)
 {
-  return (map->source_rows + 7) / 8 > map->rows * sizeof(uint32_t) ? INDEX : BITMAP;
+  return (rows + 7) / 8 > n * sizeof(uint32_t) ? INDEX : BITMAP;
 }
 
-RWS_TAKES(from, map->source_rows) RWS_TAKES(to, map->rows) RWS_TAKES(table, capacity)
+RWS_TAKES(from, rows) RWS_TAKES(to, n) RWS_TAKES(table, capacity)
+RWS_TAKES(index, n) RWS_TAKES_BELOW(index, rows)
 RWS_REQUIRES(capacity > 0)
 static unsigned find_rows(
-  rws_row_map* map,
+  uint32_t* index,
+  size_t rows,
+  size_t n,
   const uint64_t* from,
   const uint64_t* to,
   uint32_t* table,
   size_t capacity
 ) {
-  size_t rows = map->source_rows, n = map->rows;
   size_t j = 0;
   for (size_t i = 0; i < rows && j < n; i++) {
     if (from[i] == to[j])
-      map->index[j++] = (uint32_t) i;
+      index[j++] = (uint32_t) i;
   }
   if (j == n)
-    return ordered_mode(map);
+    return ordered_mode(rows, n);
 
   /* The first row is nowhere in the source, as for most unrelated data:
      no need for a table to find that out again. */
@@ -92,6 +98,7 @@ static unsigned find_rows(
 
   /* A permutation or repeated rows. Keep the last representative of
      a duplicate key and stop searching if a chain grows too long. */
+  RWS_EACH_BELOW(table, rows + 1);
   memset(table, 0, capacity * sizeof(uint32_t));
   for (size_t i = 0; i < rows + n; i++) {
     uint64_t key = i < rows ? from[i] : to[i - rows];
@@ -107,17 +114,23 @@ static unsigned find_rows(
     if (i < rows)
       table[slot] = (uint32_t) i + 1;
     else if (table[slot])
-      map->index[i - rows] = table[slot] - 1;
+      index[i - rows] = table[slot] - 1;
     else
       return 0;
   }
   return INDEX;
 }
 
-static inline bool selects_width(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
-{
-  for (size_t i = 0; i < map->rows; i++) {
-    if (memcmp(data + i * width, source + map->index[i] * width, width))
+RWS_TAKES(index, n)
+static inline bool selects_width(
+  const uint32_t* index,
+  size_t n,
+  const uint8_t* source,
+  const uint8_t* data,
+  unsigned width
+) {
+  for (size_t i = 0; i < n; i++) {
+    if (memcmp(data + i * width, source + index[i] * width, width))
       return false;
   }
   return true;
@@ -125,13 +138,14 @@ static inline bool selects_width(const rws_row_map* map, const uint8_t* source, 
 
 /* Whether 'data' holds the rows of 'source' that the map selects. One
    loop per width, as in rws_gather(). */
-static bool selects(const rws_row_map* map, const uint8_t* source, const uint8_t* data, unsigned width)
+RWS_TAKES(index, n)
+static bool selects(const uint32_t* index, size_t n, const uint8_t* source, const uint8_t* data, unsigned width)
 {
   if (width == 8)
-    return selects_width(map, source, data, 8);
+    return selects_width(index, n, source, data, 8);
   if (width == 4)
-    return selects_width(map, source, data, 4);
-  return selects_width(map, source, data, width);
+    return selects_width(index, n, source, data, 4);
+  return selects_width(index, n, source, data, width);
 }
 
 /* Only the most recent of 'kept' keys of each shape can supply a given
@@ -153,11 +167,14 @@ static unsigned newest_key(const rws_derived* h, uintptr_t name, size_t rows, un
 }
 
 /* The entries of a lookup table that 'lines' fill at most half of. */
+RWS_ENSURES(lines > RWS_SELECTION_MAX_LINES || (result >= 2 * lines && result <= 4 * RWS_SELECTION_MAX_LINES))
 static size_t table_capacity(size_t lines)
 {
   size_t capacity = 1;
-  while (capacity < 2 * lines)
+  while (capacity < 2 * lines) {
     capacity *= 2;
+    RWS_BOUND(lines > RWS_SELECTION_MAX_LINES || capacity <= 4 * RWS_SELECTION_MAX_LINES);
+  }
   return capacity;
 }
 
@@ -191,6 +208,7 @@ static unsigned ordered_rows(rws_writer* w, rws_row_map* map, const pair* pairs,
 {
   size_t j = 0;
   for (size_t i = 0; j < map->rows && map->source_rows - i >= map->rows - j; i++) {
+    RWS_BOUND(i < map->source_rows);
     if (i % 65536 == 0)
       rws_writer_poll(w);
     unsigned k = 0;
@@ -202,7 +220,7 @@ static unsigned ordered_rows(rws_writer* w, rws_row_map* map, const pair* pairs,
     if (k == count)
       map->index[j++] = (uint32_t) i;
   }
-  return j == map->rows ? ordered_mode(map) : 0;
+  return j == map->rows ? ordered_mode(map->source_rows, map->rows) : 0;
 }
 
 /* A writer policy. A reader has no search table. */
@@ -239,17 +257,16 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const candidate* c, bo
   size_t capacity = table_capacity(source_rows);
   size_t bytes = (source_rows + rows) * sizeof(uint64_t);
   size_t scratch = search_space(c);
-  map->source_rows = source_rows;
   if (c->absent)
     return 0;
   if (scratch > ROW_SEARCH_BUDGET) {
     if (partial)
       return 0;
-    allocate_index(map, rows);
+    allocate_index(map, rows, source_rows);
     return ordered_rows(w, map, pairs, count);
   }
 
-  allocate_index(map, rows);
+  allocate_index(map, rows, source_rows);
   uint64_t* from = rws_writer_scratch(w, scratch);
   uint64_t* to = from + source_rows;
   uint32_t* table = (uint32_t*) (to + rows);
@@ -261,7 +278,7 @@ static unsigned plan_map(rws_writer* w, rws_row_map* map, const candidate* c, bo
       combine(to, pairs[i].to, rows, pairs[i].key->width);
     }
     rws_writer_poll(w);
-    unsigned mode = find_rows(map, from, to, table, capacity);
+    unsigned mode = find_rows(map->index, source_rows, rows, from, to, table, capacity);
     if (mode)
       return mode;
   }
@@ -283,7 +300,7 @@ static unsigned unchanged_rows(rws_row_map* map, const candidate* c)
       continue;
     if (++unchanged < 2)
       continue;
-    allocate_index(map, c->rows);
+    allocate_index(map, c->rows, c->rows);
     for (size_t i = 0; i < map->rows; i++)
       map->index[i] = (uint32_t) i;
     return BITMAP;
@@ -454,7 +471,7 @@ static bool needs_source(rws_writer* w, const rws_source* key, const void* liter
   if (!shaped)
     return false;
 
-  return selects(map, key->data, DATAPTR_RO(x), key->width) &&
+  return selects(map->index, map->rows, key->data, DATAPTR_RO(x), key->width) &&
          !rws_written_before(w, map->items, key->column, literal, n, width);
 }
 
@@ -582,7 +599,7 @@ bool rws_write_rows(rws_writer* w, uintptr_t name, const uint8_t* data, size_t n
   unsigned slot = newest_key(h, name, map->source_rows, width);
   if (slot == h->sources_kept)
     return false;
-  if (!selects(map, h->sources[slot].data, data, width))
+  if (!selects(map->index, n, h->sources[slot].data, data, width))
     return false;
 
   /* Four full blocks cost at least sixteen header bytes, more than
@@ -609,7 +626,8 @@ bool rws_find_string_rows(const rws_writer* w, uintptr_t name, const SEXP* strin
 
   unsigned width = sizeof(SEXP);
   *slot = newest_of(h->strings, h->strings_kept, name, h->map.source_rows, width);
-  return *slot < h->strings_kept && selects(&h->map, h->strings[*slot].data, (const uint8_t*) strings, width);
+  return *slot < h->strings_kept &&
+    selects(h->map.index, h->map.rows, h->strings[*slot].data, (const uint8_t*) strings, width);
 }
 
 /* Whether a character column can have the current map at the price of a
@@ -653,23 +671,11 @@ void rws_write_string_rows(rws_writer* w, unsigned slot, size_t n)
   rws_writer_progress(w, n * sizeof(SEXP));
 }
 
-/* The length of a column that takes its elements from 'key', once the
-   index that it uses is in the reader's map. */
-static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
+/* Only checked row numbers go into the map. Read a packed index a
+   block at a time, as for the indices of a string dictionary. */
+static void read_index(rws_reader* r, unsigned mode, const rws_row_map* map)
 {
-  size_t rows = key->rows;
-  rws_row_map* map = &r->histories.derived->map;
-  if (mode == REUSE) {
-    if (map->source_rows != rows)
-      rws_corrupt("invalid row map reuse");
-    return map->rows;
-  }
-  uint64_t length = rws_get_varint(r);
-  if (mode > INDEX || length < RWS_KEY_MIN_ROWS || length > rows || length > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
-    rws_corrupt("invalid row map dimensions");
-  size_t n = (size_t) length;
-  map->source_rows = rows;
-  allocate_index(map, n);
+  size_t n = map->rows, rows = map->source_rows;
   uint32_t* index = map->index;
   if (mode == BITMAP) {
     size_t bytes = (rows + 7) / 8;
@@ -688,11 +694,38 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
       rws_corrupt("invalid row map bitmap");
     UNPROTECT(1);
   } else {
-    rws_get_bytes(r, index, n * 4);
-    for (size_t i = 0; i < n; i++)
-      if (index[i] >= rows)
-        rws_corrupt("invalid row map index");
+    for (size_t i = 0; i < n;) {
+      size_t take = n - i < RWS_INDEX_PIECE ? n - i : RWS_INDEX_PIECE;
+      const uint8_t* data = rws_get_span(r, take * sizeof(uint32_t));
+      for (size_t j = 0; j < take; j++) {
+        uint32_t row;
+        memcpy(&row, data + j * sizeof(row), sizeof(row));
+        if (row >= rows)
+          rws_corrupt("invalid row map index");
+        index[i + j] = row;
+      }
+      i += take;
+    }
   }
+}
+
+/* The length of a column that takes its elements from 'key', once the
+   index that it uses is in the reader's map. */
+static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
+{
+  size_t rows = key->rows;
+  rws_row_map* map = &r->histories.derived->map;
+  if (mode == REUSE) {
+    if (map->source_rows != rows)
+      rws_corrupt("invalid row map reuse");
+    return map->rows;
+  }
+  uint64_t length = rws_get_varint(r);
+  if (mode > INDEX || length < RWS_KEY_MIN_ROWS || length > rows || length > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
+    rws_corrupt("invalid row map dimensions");
+  size_t n = (size_t) length;
+  allocate_index(map, n, rows);
+  read_index(r, mode, map);
   return n;
 }
 
@@ -792,8 +825,11 @@ static void fingerprint(
 
 /* Whether 'data' holds the lines of 'source' that the map names, each
    'across' elements long. */
+RWS_TAKES(index, lines)
 static bool selected(
-  const rws_row_map* map,
+  const uint32_t* index,
+  size_t source_lines,
+  size_t lines,
   const uint8_t* source,
   const uint8_t* data,
   size_t across,
@@ -802,15 +838,15 @@ static bool selected(
 ) {
   if (by_columns) {
     size_t bytes = across * width;
-    for (size_t j = 0; j < map->rows; j++) {
-      if (memcmp(data + j * bytes, source + map->index[j] * bytes, bytes))
+    for (size_t j = 0; j < lines; j++) {
+      if (memcmp(data + j * bytes, source + index[j] * bytes, bytes))
         return false;
     }
     return true;
   }
 
   for (size_t j = 0; j < across; j++) {
-    if (!selects(map, source + j * map->source_rows * width, data + j * map->rows * width, width))
+    if (!selects(index, lines, source + j * source_lines * width, data + j * lines * width, width))
       return false;
   }
   return true;
@@ -819,23 +855,24 @@ static bool selected(
 /* How many lines 'key' has for a matrix of 'rows' by 'columns' to be
    a selection of: its rows, or its columns. Zero unless it is a whole
    matrix of the same type that agrees in the other extent, has at least
-   as many lines and no more than 'largest' elements. */
+   as many lines, at most 'limit' lines and no more than 'largest' elements. */
+RWS_ENSURES(result <= limit && (result == 0 || result >= (by_columns ? columns : rows)))
 static size_t lines_of(
   const rws_source* key,
   unsigned width,
   size_t rows,
   size_t columns,
   bool by_columns,
-  size_t largest
+  size_t largest,
+  size_t limit
 ) {
   if (!key->matrix_rows || key->width != width || key->bytes != key->rows * width || key->rows > largest)
     return 0;
 
   size_t key_rows = key->matrix_rows, key_columns = key->rows / key_rows;
-  size_t lines = by_columns ? key_columns : key_rows;
-  bool fits = by_columns ? key_rows == rows && key_columns >= columns :
-                           key_columns == columns && key_rows >= rows;
-  return fits && lines <= RWS_SELECTION_MAX_LINES ? lines : 0;
+  if (by_columns)
+    return key_rows == rows && key_columns >= columns && key_columns <= limit ? key_columns : 0;
+  return key_columns == columns && key_rows >= rows && key_rows <= limit ? key_rows : 0;
 }
 
 /* Look for the lines of the matrix among those of 'key', each 'across'
@@ -847,8 +884,11 @@ static size_t lines_of(
    last takes whole lines. Returns the mode of the map, or zero. 'from' has
    room for a hash of each line of the key, followed by one for each line
    of the matrix and a table of table_capacity() entries. */
+RWS_TAKES(index, lines) RWS_REQUIRES(source_lines > 0 && source_lines <= RWS_SELECTION_MAX_LINES)
 static unsigned find_lines(
-  rws_row_map* map,
+  uint32_t* index,
+  size_t source_lines,
+  size_t lines,
   const rws_source* key,
   const uint8_t* data,
   size_t across,
@@ -857,7 +897,7 @@ static unsigned find_lines(
   unsigned* tries
 ) {
   unsigned width = key->width;
-  size_t lines = map->rows, source_lines = map->source_rows;
+  RWS_EACH_BELOW(index, source_lines);
   uint64_t* to = from + source_lines;
   uint32_t* table = (uint32_t*) (to + lines);
   /* this key's own, as a failed lookup clears the whole table */
@@ -875,14 +915,14 @@ static unsigned find_lines(
   for (unsigned i = 0; i < looks; i++) {
     fingerprint(from, key->data, source_lines, across, width, by_columns, depths[i]);
     fingerprint(to, data, lines, across, width, by_columns, depths[i]);
-    mode = find_rows(map, from, to, table, capacity);
+    mode = find_rows(index, source_lines, lines, from, to, table, capacity);
     if (!mode)
       return 0;
     if (i == 0)
       (*tries)++;
   }
 
-  return selected(map, key->data, data, across, width, by_columns) ? mode : 0;
+  return selected(index, source_lines, lines, key->data, data, across, width, by_columns) ? mode : 0;
 }
 
 bool rws_plan_selection(
@@ -902,7 +942,7 @@ bool rws_plan_selection(
   size_t most = 0;
   for (unsigned k = 0; k < h->kept; k++) {
     for (unsigned by_columns = 0; by_columns < 2; by_columns++) {
-      size_t lines = lines_of(&h->keys[k], width, rows, columns, by_columns, largest);
+      size_t lines = lines_of(&h->keys[k], width, rows, columns, by_columns, largest, RWS_SELECTION_MAX_LINES);
       most = lines > most ? lines : most;
     }
   }
@@ -919,7 +959,7 @@ bool rws_plan_selection(
   size_t capacity = table_capacity(most);
   size_t hashes = (most + longest) * sizeof(uint64_t);
   uint64_t* from = rws_writer_scratch(w, hashes + (capacity + longest) * sizeof(uint32_t));
-  rws_row_map map = { 0 };
+  size_t lines = 0, source_lines = 0;
   uint32_t* index = (uint32_t*) from + hashes / sizeof(uint32_t) + capacity;
 
   /* The newest matrix that every row comes from, or else every column. */
@@ -929,30 +969,28 @@ bool rws_plan_selection(
     slot = k / 2;
     by_columns = k % 2;
     const rws_source* key = &h->keys[slot];
-    map.source_rows = lines_of(key, width, rows, columns, by_columns, largest);
-    if (!map.source_rows)
+    source_lines = lines_of(key, width, rows, columns, by_columns, largest, most);
+    if (!source_lines)
       continue;
-    map.rows = by_columns ? columns : rows;
-    map.index = index;
-    mode = find_lines(&map, key, data, n / map.rows, by_columns, from, &tries);
+    lines = by_columns ? columns : rows;
+    mode = find_lines(index, source_lines, lines, key, data, n / lines, by_columns, from, &tries);
   }
   if (!mode)
     return false;
 
   /* The hashes are done with, and a bitmap takes less room than they
      did. Neither it nor the line numbers use column predictors. */
-  size_t lines = map.rows;
   uint8_t* bits = (uint8_t*) from;
-  size_t bytes = (map.source_rows + 7) / 8;
+  size_t bytes = (source_lines + 7) / 8;
   rws_prediction saved = rws_suspend_prediction(w);
   size_t cost = 3 * RWS_VARINT_MAX + 2;
   if (mode == BITMAP) {
     memset(bits, 0, bytes);
     for (size_t i = 0; i < lines; i++)
-      bits[map.index[i] / 8] |= (uint8_t) (1u << (map.index[i] % 8));
+      bits[index[i] / 8] |= (uint8_t) (1u << (index[i] % 8));
     cost += rws_matrix_cost(w, bits, bytes, 1);
   } else {
-    cost += rws_matrix_cost(w, (const uint8_t*) map.index, lines * 4, 4);
+    cost += rws_matrix_cost(w, (const uint8_t*) index, lines * 4, 4);
   }
   w->prediction = saved;
 
@@ -964,7 +1002,7 @@ bool rws_plan_selection(
   plan->slot = slot;
   plan->mode = mode | (by_columns ? BY_COLUMNS : 0);
   plan->lines = lines;
-  plan->data = mode == BITMAP ? bits : (const uint8_t*) map.index;
+  plan->data = mode == BITMAP ? bits : (const uint8_t*) index;
   plan->size = mode == BITMAP ? bytes : lines * 4;
   return true;
 }

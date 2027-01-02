@@ -573,7 +573,7 @@ typedef struct rws_source {
 #define RWS_PREDICTION_FITS 16
 
 typedef struct rws_row_map {
-  uint32_t* index RWS_OWNED RWS_HAS(rows);
+  uint32_t* index RWS_OWNED RWS_HAS(rows) RWS_ELEMENTS_BELOW(source_rows);
   size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
   size_t source_rows;
   size_t cost; /* writer only, zero before the first measurement */

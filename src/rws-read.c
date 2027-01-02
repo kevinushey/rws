@@ -1824,11 +1824,8 @@ static SEXP read_string_rows(rws_reader* r, uint8_t tag)
   for (size_t i = 0; i < n; i++) {
     bool ahead = i + 16 < n;
     /* as RWS_STRING_BATCH does: the strings can be far apart in memory */
-    if (ahead) {
-      RWS_TRUSTED_BOUND(index[i + 16] < rows, "read_map() checked or built each index against the source rows");
+    if (ahead)
       RWS_PREFETCH(source[index[i + 16]]);
-    }
-    RWS_TRUSTED_BOUND(index[i] < rows, "read_map() checked or built each index against the source rows");
     SET_STRING_ELT(x, (R_xlen_t) i, source[index[i]]);
   }
   r->unpolled += n * sizeof(SEXP);
