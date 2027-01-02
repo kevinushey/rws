@@ -302,6 +302,18 @@ test_that("a list of row numbers requires its feature and the group of each row"
   truncated <- with_digest(c(header, stored(c(as.raw(17), marker, as.raw(0), varints(2), as.raw(12), varints(2^20)))))
   expect_error(rws_unserialize(truncated), "corrupt or truncated")
 
+  # The reader validates 2^18 group numbers at a time. The last group
+  # starts a new batch, even though only one row remains.
+  n <- 2^18
+  prefix <- stored(c(as.raw(17), marker, as.raw(c(0, 2, 12)), varints(n + 1L)))
+  ones <- stored(writeBin(rep(1L, n / 4L), raw(), endian = "little"))
+  last <- function(group) {
+    tail <- stored(c(writeBin(group, raw(), endian = "little"), as.raw(31)))
+    rws_unserialize(with_digest(c(header, prefix, rep(ones, 4L), tail)))
+  }
+  expect_identical(last(2L), list(seq_len(n), as.integer(n + 1L)))
+  expect_error(last(3L), "invalid group of a row")
+
   # Whatever one byte of the item becomes, the reader gives a value or
   # refuses the file.
   bytes <- object(c(1L, 3L, 1L, 2L), 3, flags = 1, before = as.raw(c(17, 2)), after = as.raw(c(1, 2)))

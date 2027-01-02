@@ -193,6 +193,19 @@ test_that("row maps check the key, prior map, counts and selected positions", {
   expect_error(rws_unserialize(stream(n = 1025)), "invalid row map bitmap")
   expect_error(rws_unserialize(stream(mode = 2, body = writeBin(2:1025, raw()))), "invalid row map index")
 
+  # Shrink an index to a bitmap and grow it again. Each reuse must
+  # take both the length and the positions of the most recent map.
+  mapped <- c(as.raw(12), marker, as.raw(0))
+  reuse <- c(mapped, as.raw(0))
+  reverse <- c(mapped, as.raw(2), varints(1025), writeBin(1024:0, raw(), endian = "little"))
+  first <- c(mapped, as.raw(1), varints(1024), as.raw(c(rep(255, 128), 0)))
+  data <- c(
+    as.raw(c(17, 6, 12)), varints(1025), writeBin(1:1025, raw(), endian = "little"),
+    reverse, first, reuse, reverse, reuse, as.raw(31)
+  )
+  out <- rws_unserialize(with_digest(c(header, stored(data))))
+  expect_identical(out, list(1:1025, 1025:1, 1:1024, 1:1024, 1025:1, 1025:1))
+
   # An existing map for 1,025 rows cannot index a shorter key.
   data <- c(
     as.raw(c(17, 4, 12)), varints(1025), writeBin(1:1025, raw()),
