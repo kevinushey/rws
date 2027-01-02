@@ -3583,6 +3583,7 @@ static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
 
+RWS_REQUIRES(power + RWS_SCALE_LIMIT <= 2 * RWS_SCALE_LIMIT)
 static double at_scale(int32_t digits, int power)
 {
   return power < 0 ? digits / scale_powers[-power] : digits * scale_powers[power];
@@ -3752,6 +3753,8 @@ void rws_decode_scales(rws_reader* r, size_t bytes, size_t n, uint8_t* dest)
 
   size_t used = 0;
   for (size_t i = 0; i < count; i++) {
+    RWS_BOUND(used <= exceptions);
+    RWS_TRUSTED_BOUND(r->work_room >= bytes, "the function requires it, and the bytes stored in 'dest' are none of the reader's");
     if (scales[i] == RWS_SCALE_EXCEPTION) {
       if (used == exceptions || r->codes[i] != 0)
         rws_corrupt("invalid scale exception");
