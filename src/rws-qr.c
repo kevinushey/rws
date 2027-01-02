@@ -121,7 +121,9 @@ static bool valid_shape(uint64_t rows, uint64_t columns)
 
 /* ---- columns of the model matrix that are looked up ---- */
 
-size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
+RWS_TAKES(strings, n) RWS_TAKES(integers, n) RWS_TAKES(codes, n)
+RWS_RETURNS_AT_MOST(RWS_QR_LEVELS)
+static size_t number_codes(const SEXP* strings, const int* integers, size_t n, uint8_t* codes)
 {
   /* at most a quarter full */
   enum { BITS = 10, SLOTS = 1 << BITS };
@@ -130,15 +132,7 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
   size_t count = 0;
 
   /* R has one string of each spelling and encoding. No key is zero. */
-  const SEXP* strings = TYPEOF(x) == STRSXP ? STRING_PTR_RO(x) : NULL;
-  const int* integers = TYPEOF(x) == STRSXP ? NULL : DATAPTR_RO(x);
   for (size_t i = 0; i < n; i++) {
-    RWS_GHOST(if (!strings) {)
-      RWS_TRUSTED_BOUND(
-        RWS_ROOM(integers) >= n * 4,
-        "the logicals and integers that read_codes() and code_factor() take are both four bytes"
-      );
-    RWS_GHOST(})
     uint64_t key = strings != NULL ? (uint64_t) (uintptr_t) strings[i] :
                                      UINT64_C(1) << 32 | (uint32_t) integers[i];
     size_t slot = (size_t) (key * UINT64_C(0x9E3779B97F4A7C15) >> (64 - BITS));
@@ -154,6 +148,14 @@ size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
     codes[i] = numbers[slot];
   }
   return count;
+}
+
+size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes)
+{
+  if (TYPEOF(x) == STRSXP)
+    return number_codes(STRING_PTR_RO(x), NULL, n, codes);
+  const int* integers = TYPEOF(x) == INTSXP ? INTEGER(x) : LOGICAL(x);
+  return number_codes(NULL, integers, n, codes);
 }
 
 /* The column that has the value in 'table' of each element's code. */

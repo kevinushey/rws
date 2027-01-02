@@ -258,18 +258,15 @@ uint64_t rws_glm_shape(rws_reader* r)
   return n;
 }
 
-/* An element that a place led to, as a vector of 'n' doubles or, if
-   'integers' allows, of integers. A writer computes from vectors that are
-   read as such, and asking another object for its data can run code. */
-static const void* vector_of(SEXP x, size_t n, bool* integers)
+/* A writer computes from plain vectors of 'n' elements. Asking another
+   object for its data can run code. */
+RWS_REQUIRES(type == REALSXP || type == INTSXP)
+RWS_ENSURES(XLENGTH(x) == n) RWS_ENSURES(TYPEOF(x) == type)
+static void vector_of(SEXP x, size_t n, int type)
 {
-  int type = TYPEOF(x);
-  bool known = type == REALSXP || (type == INTSXP && integers != NULL);
+  bool known = TYPEOF(x) == type;
   if (!known || ALTREP(x) || (uint64_t) XLENGTH(x) != n)
     rws_corrupt("invalid glm vector");
-  if (integers != NULL)
-    *integers = type == INTSXP;
-  return DATAPTR_RO(x);
 }
 
 void rws_read_glm(rws_reader* r, double* data, size_t n)
@@ -303,16 +300,17 @@ void rws_read_glm(rws_reader* r, double* data, size_t n)
     if (source.link >= RWS_LINKS)
       rws_corrupt("invalid glm vector");
     RWS_GHOST(source.rows = n;)
-    source.eta = vector_of(rws_fit_part(r), n, NULL);
+    SEXP eta = rws_fit_part(r);
+    vector_of(eta, n, REALSXP);
+    source.eta = DATAPTR_RO(eta);
     if (source.kind == RWS_GLM_RESIDUALS) {
-      bool integers;
-      const void* response = vector_of(rws_fit_part(r), n, &integers);
-      if (integers) {
-        RWS_TRUSTED_BOUND(RWS_ROOM(response) >= n * 4, "vector_of() checked the length and found an integer vector");
-        source.counts = response;
+      SEXP response = rws_fit_part(r);
+      if (TYPEOF(response) == INTSXP) {
+        vector_of(response, n, INTSXP);
+        source.counts = DATAPTR_RO(response);
       } else {
-        RWS_TRUSTED_BOUND(RWS_ROOM(response) >= n * 8, "vector_of() checked the length and found a real vector");
-        source.response = response;
+        vector_of(response, n, REALSXP);
+        source.response = DATAPTR_RO(response);
       }
     }
     break;
