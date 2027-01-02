@@ -102,8 +102,8 @@ instrumenting and optimizing the library and writing the report. Both
 are wall times and exclude the Cargo build.
 
 On an arm64 Mac with Apple clang 21 and Rust 1.89.0, three runs with
-ten workers gave a median proof time of 9.24 s and a median total of
-13.56 s. Clang left checks in 469 functions.
+ten workers gave a median proof time of 12.32 s and a median total of
+16.73 s. Clang left checks in 476 functions.
 
 ## How it works
 
@@ -500,25 +500,25 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-17,646 of the library's 19,724 checks. The prover settles
-another 1,301, leaving 777 open. With Homebrew clang 23.1.8 the
-corresponding counts are 17,711, 1,223 and 790. Both leave 86
+17,989 of the library's 20,098 checks. The prover settles
+another 1,381, leaving 728 open. With Homebrew clang 23.1.8 the
+corresponding counts are 18,060, 1,312 and 726. Both leave 85
 open checks on memory of unknown size.
 
-With `--audit` another 169 checks open on Apple clang and 156 on
-Homebrew clang. That leaves 946 open with each, or 95.20% proved.
-The last two columns include both ordinary open checks and
-conditional checks.
+With `--audit` another 209 checks open on Apple clang and 200 on
+Homebrew clang. That leaves 937 and 926 open, respectively, or
+95.34% and 95.39% proved. The last two columns include both ordinary
+open checks and conditional checks.
 
 The sizes that reading works with come from a file, so the functions
-that reading can come to matter most. They have 6,229 of the checks:
+that reading can come to matter most. They have 6,362 of the checks:
 
 ```sh
 cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
 ```
 
-Of those, 261 are open after `--audit` with Apple clang and 270 with
-Homebrew clang, or 95.81% and 95.67% proved.
+Of those, 248 are open after `--audit` with Apple clang and 249 with
+Homebrew clang, or 96.10% and 96.09% proved.
 
 The library has 63 claims with `RWS_TRUSTED_BOUND()` in 12 sources,
 which the checker takes as given. Of these, 26 are about how much
@@ -535,36 +535,36 @@ The checker still needs to verify all three at the call in
 
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
 |---|---:|---:|---:|---:|---:|
-| `rws-api.c` | 300 | 1 | 1 | 1 | 1 |
-| `rws-columns.c` | 421 | 15 | 15 | 16 | 16 |
-| `rws-compat.c` | 301 | 4 | 4 | 5 | 5 |
-| `rws-compress.c` | 1,984 | 45 | 44 | 50 | 48 |
-| `rws-contexts.c` | 1,768 | 119 | 120 | 144 | 143 |
-| `rws-decompress.c` | 438 | 0 | 0 | 0 | 0 |
-| `rws-derived.c` | 852 | 37 | 35 | 40 | 37 |
-| `rws-digits.c` | 56 | 4 | 4 | 4 | 4 |
-| `rws-errors.c` | 57 | 1 | 1 | 1 | 1 |
-| `rws-exp.c` | 25 | 4 | 4 | 4 | 4 |
-| `rws-filter.c` | 1,119 | 45 | 56 | 65 | 74 |
-| `rws-format.c` | 311 | 1 | 1 | 1 | 1 |
-| `rws-glm.c` | 217 | 8 | 8 | 8 | 8 |
-| `rws-history.c` | 164 | 7 | 7 | 9 | 9 |
-| `rws-io.c` | 978 | 1 | 1 | 1 | 1 |
-| `rws-log.c` | 92 | 0 | 0 | 0 | 0 |
-| `rws-masks.c` | 139 | 11 | 11 | 11 | 11 |
-| `rws-matrix.c` | 472 | 32 | 32 | 37 | 34 |
+| `rws-api.c` | 314 | 1 | 1 | 1 | 1 |
+| `rws-columns.c` | 425 | 14 | 14 | 14 | 14 |
+| `rws-compat.c` | 304 | 5 | 5 | 6 | 6 |
+| `rws-compress.c` | 2,008 | 44 | 43 | 52 | 50 |
+| `rws-contexts.c` | 1,784 | 115 | 114 | 140 | 137 |
+| `rws-decompress.c` | 439 | 0 | 0 | 0 | 0 |
+| `rws-derived.c` | 857 | 38 | 36 | 41 | 38 |
+| `rws-digits.c` | 60 | 5 | 5 | 5 | 5 |
+| `rws-errors.c` | 58 | 0 | 0 | 0 | 0 |
+| `rws-exp.c` | 25 | 0 | 0 | 0 | 0 |
+| `rws-filter.c` | 1,133 | 39 | 38 | 59 | 57 |
+| `rws-format.c` | 318 | 1 | 1 | 1 | 1 |
+| `rws-glm.c` | 221 | 8 | 8 | 8 | 8 |
+| `rws-history.c` | 169 | 7 | 7 | 8 | 8 |
+| `rws-io.c` | 1,036 | 2 | 2 | 2 | 2 |
+| `rws-log.c` | 94 | 0 | 0 | 0 | 0 |
+| `rws-masks.c` | 144 | 9 | 9 | 9 | 9 |
+| `rws-matrix.c` | 502 | 35 | 34 | 39 | 38 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
-| `rws-predict.c` | 585 | 18 | 17 | 25 | 23 |
-| `rws-predictions.c` | 516 | 15 | 15 | 17 | 17 |
-| `rws-product.c` | 245 | 13 | 13 | 16 | 16 |
-| `rws-qr.c` | 2,337 | 110 | 110 | 137 | 136 |
-| `rws-read.c` | 1,673 | 52 | 56 | 69 | 72 |
-| `rws-rows.c` | 543 | 43 | 43 | 54 | 54 |
-| `rws-table.c` | 43 | 0 | 0 | 0 | 0 |
-| `rws-text.c` | 101 | 1 | 1 | 1 | 1 |
+| `rws-predict.c` | 589 | 17 | 17 | 23 | 22 |
+| `rws-predictions.c` | 524 | 18 | 18 | 20 | 20 |
+| `rws-product.c` | 247 | 13 | 13 | 16 | 16 |
+| `rws-qr.c` | 2,398 | 72 | 74 | 136 | 136 |
+| `rws-read.c` | 1,703 | 50 | 52 | 67 | 68 |
+| `rws-rows.c` | 556 | 52 | 52 | 61 | 61 |
+| `rws-table.c` | 45 | 0 | 0 | 0 | 0 |
+| `rws-text.c` | 102 | 1 | 1 | 1 | 1 |
 | `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
-| `rws-wrappers.c` | 188 | 0 | 0 | 0 | 0 |
-| `rws-write.c` | 3,647 | 188 | 189 | 226 | 226 |
+| `rws-wrappers.c` | 192 | 0 | 0 | 0 | 0 |
+| `rws-write.c` | 3,699 | 180 | 180 | 224 | 224 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
