@@ -1142,6 +1142,7 @@ static ALWAYS_INLINE void find_ahead(rws_contexts* h, const coding* k, size_t fi
 {
   size_t rows = n - first < AHEAD_ROWS ? n - first : AHEAD_ROWS;
   for (size_t r = 0; r < rows; r++) {
+    RWS_BOUND(RWS_ROOM(ahead[r]) >= sizeof(ahead[r]));
     uint64_t hash = ROOT_HASH;
     for (unsigned j = 0; j < fixed; j++) {
       hash = extend(hash, UINT64_C(1) << 32 | k->ids[j][first + r]);
