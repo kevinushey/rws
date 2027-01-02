@@ -123,6 +123,13 @@ checks that every trip around the loop shifts out at least seven bits
 and that the value has enough bits left to go around again. This bounds
 the number of bytes written even when clang moves the loop test.
 
+The decimal formatter keeps going after the final significant digit
+when it has to pad a number with zeros. The prover checks the starting
+value against powers of the divisor and verifies that every path back
+to the loop divides the value or sets it to zero. For a number below
+`10^15`, after fourteen divisions by ten the value must be below ten.
+The width limit then bounds the padding separately.
+
 For an encoder that returns a pointer, the checker can also bound its
 advance in bytes. If the write starts at a nonnegative offset from the
 buffer base, the total unsigned distance is at most that offset plus

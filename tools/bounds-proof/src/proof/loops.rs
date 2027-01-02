@@ -126,9 +126,17 @@ impl<'a> Proof<'a> {
         };
         self.suppose(head, &[], &fixed, under);
         let limit = self.shift_limit(head, &phis, turns);
+        let divided = self.division_limit(head, &phis, &enter, turns);
         let moved = self.moved(head, &phis);
         let mut candidates: Facts = self
-            .tries(head, &enter, &phis, turns, !limit.is_empty(), &moved)
+            .tries(
+                head,
+                &enter,
+                &phis,
+                turns,
+                !limit.is_empty() || divided.is_some(),
+                &moved,
+            )
             .into_iter()
             .map(|p| vec![vec![p]])
             .collect();
@@ -180,6 +188,7 @@ impl<'a> Proof<'a> {
         if let Some(rows) = self.doubling(head, &enter) {
             candidates.extend(rows.into_iter().map(|p| vec![vec![p]]));
         }
+        candidates.extend(divided);
         candidates.extend(fixed);
         self.layers.truncate(under);
         self.work = work;
@@ -617,16 +626,15 @@ impl<'a> Proof<'a> {
         found
     }
 
-    // The least and the most that one turn adds to a phi whose next
-    // value is chosen among several, each the phi and a constant.
-    fn step_range(&self, head: &str, r: &str) -> Option<(Int, Int)> {
+    // Follow a choice of next values, but never through a phi from
+    // the previous iteration of this loop or one that encloses it.
+    fn next_values(&self, head: &str, r: &str) -> Option<Vec<&'a str>> {
         let c = self.code;
         let info = &c.loops[head];
         let ins = &c.defs[r];
-        let itself = var(c.atom(r));
+        let mut choices = vec![];
         let mut from: Vec<&str> = info.back.iter().map(|b| ins.incoming_value(b)).collect();
         let mut seen = Set::default();
-        let mut range: Option<(Int, Int)> = None;
         while let Some(v) = from.pop() {
             if !seen.insert(v) {
                 continue;
@@ -643,19 +651,96 @@ impl<'a> Proof<'a> {
             match chosen {
                 Some(op) if op.op == "phi" => from.extend(op.incoming().map(|(x, _)| x)),
                 Some(op) if op.op == "select" => from.extend([op.args[1], op.args[2]]),
-                _ => {
-                    let by = self
-                        .guess(v, ins.bits, &[], &Moved::default())
-                        .minus(&itself);
-                    let n = by.value()?.clone();
-                    range = Some(match range {
-                        None => (n.clone(), n),
-                        Some((low, high)) => (low.min(n.clone()), high.max(n)),
-                    });
-                }
+                _ => choices.push(v),
             }
         }
+        Some(choices)
+    }
+
+    // The least and the most that one turn adds to a phi whose next
+    // value is chosen among several, each the phi and a constant.
+    fn step_range(&self, head: &str, r: &str) -> Option<(Int, Int)> {
+        let c = self.code;
+        let itself = var(c.atom(r));
+        let mut range: Option<(Int, Int)> = None;
+        for v in self.next_values(head, r)? {
+            let by = self
+                .guess(v, c.defs[r].bits, &[], &Moved::default())
+                .minus(&itself);
+            let n = by.value()?.clone();
+            range = Some(match range {
+                None => (n.clone(), n),
+                Some((low, high)) => (low.min(n.clone()), high.max(n)),
+            });
+        }
         range.filter(|(low, high)| low != high)
+    }
+
+    // A loop extracting digits may keep going to pad with zeros. If the
+    // starting value is below d^n and every back edge divides it by at
+    // least d, then from turn n-1 on the value is below d. This bounds
+    // the number of significant digits without bounding the padding.
+    fn division_limit(
+        &mut self,
+        head: &'a str,
+        phis: &[&str],
+        enter: &[&'a str],
+        turns: Atom,
+    ) -> Option<Ways> {
+        let c = self.code;
+        for &r in phis {
+            let phi = &c.defs[r];
+            if phi.bits > 64 || enter.is_empty() {
+                continue;
+            }
+            let Some(choices) = self.next_values(head, r) else {
+                continue;
+            };
+            // A padding path may set the next value directly to zero.
+            // Any other alternative must be a quotient of this phi.
+            let by = choices.into_iter().filter(|v| *v != "0").map(|v| {
+                let op = c.defs.get(v)?;
+                if op.op != "udiv" || op.flags.contains("exact") {
+                    return None;
+                }
+                let x = op.args[0];
+                if x != r
+                    && !c
+                        .defs
+                        .get(x)
+                        .is_some_and(|f| f.op == "freeze" && f.args[0] == r)
+                {
+                    return None;
+                }
+                Int::unsigned(op.args[1], phi.bits)?.as_u64()
+            });
+            // None sorts first, so a single unknown step rules this out.
+            let Some(Some(d @ 2..)) = by.min() else {
+                continue;
+            };
+            // d^bits always suffices. Only lower the exponent after
+            // checking the tighter bound at every entry to the loop.
+            let (mut low, mut high) = (1, phi.bits);
+            while low < high {
+                let n = (low + high) / 2;
+                let bound = (d as u128).saturating_pow(n);
+                if bound >= 1u128 << phi.bits
+                    || enter.iter().all(|&b| {
+                        let start = self.value(phi.incoming_value(b), phi.bits, 1);
+                        self.reaches(&num(bound as i128 - 1).minus(&start), b, head)
+                    })
+                {
+                    high = n;
+                } else {
+                    low = n + 1;
+                }
+            }
+            return Some(vec![
+                vec![num(high as i128 - 2).minus(&var(turns))],
+                vec![num(d as i128 - 1).minus(&var(c.atom(r)))],
+            ]);
+        }
+        None
     }
 
     // A logical shift on every back edge loses at least 'step' bits

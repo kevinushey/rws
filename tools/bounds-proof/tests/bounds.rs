@@ -102,6 +102,23 @@ fn nested_counter() {
 }
 
 #[test]
+fn digit_count() {
+    let asked = FxHashSet::from_iter([1]);
+    let body = include_str!("fixtures/digits.ll");
+    assert!(bounds_proof::unproved(body, &asked, f64::INFINITY).is_empty());
+
+    for changed in [
+        body.replace("%start, 1000", "%start, 1001"),
+        body.replace("%i, 2", "%i, 1"),
+        body.replace("%digit, 10", "%digit, 9"),
+        body.replace("%pad, i64 0", "%pad, i64 %value"),
+    ] {
+        let left = bounds_proof::unproved(&changed, &asked, f64::INFINITY);
+        assert_eq!(left, BTreeSet::from([1]), "{changed}");
+    }
+}
+
+#[test]
 fn doubling_table() {
     let asked = FxHashSet::from_iter(1..=4);
     let body = include_str!("fixtures/capacity.ll");

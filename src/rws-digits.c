@@ -118,10 +118,7 @@ SEXP rws_digits_string(const rws_digits* shape, uint64_t value)
     value /= 10;
     RWS_GHOST(used++;)
     RWS_BOUND(end - start == (ptrdiff_t) used);
-    RWS_TRUSTED_BOUND(
-      used < RWS_DIGITS_MAX || value == 0,
-      "the value starts below 10^15 and each digit divides it by ten"
-    );
+    RWS_BOUND(used < RWS_DIGITS_MAX || value == 0);
   } while (value != 0 || end - start < (int) shape->width);
 
   start -= shape->prefix;
