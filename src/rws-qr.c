@@ -1320,6 +1320,7 @@ void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p)
   }
 
   const double* values = REAL(values_);
+  size_t value_at = 0, scalar_at = 0;
   uint64_t coded = UINT64_MAX; /* the column of the frame that 'codes_' is of */
   size_t distinct = 0;         /* and how many different values it has */
   for (size_t k = 0; k < p; k++) {
@@ -1334,7 +1335,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p)
     }
 
     if (kinds[k] == RWS_QR_LOOKED_UP) {
-      RWS_TRUSTED_BOUND(n_lookups > 0, "the loop over 'kinds' counted this column");
+      if (n_lookups == 0 || value_at > n_values || levels[k] > n_values - value_at)
+        rws_corrupt("invalid QR matrix lookup");
       if (coded != sources[k]) {
         distinct = read_codes(frame, sources[k], rows, RAW(codes_));
         coded = sources[k];
@@ -1342,12 +1344,8 @@ void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p)
       }
       if (distinct != levels[k])
         rws_corrupt("invalid QR matrix lookup");
-      RWS_TRUSTED_BOUND(
-        RWS_ROOM(values) >= levels[k] * sizeof(double),
-        "n_values is the sum of levels for the lookup columns and values passed only the earlier ones"
-      );
-      look_up(column, RAW(codes_), rows, values RWS_GHOST(, levels[k]));
-      values += levels[k];
+      look_up(column, RAW(codes_), rows, values + value_at RWS_GHOST(, levels[k]));
+      value_at += levels[k];
     } else {
       rws_get_bytes(r, column, rows * 8);
     }
@@ -1368,12 +1366,10 @@ void rws_read_qr(rws_reader* r, double* data, size_t rows, size_t p)
       for (size_t i = 0; i < below; i++)
         a[i] *= scale[i];
     }
-    RWS_TRUSTED_BOUND(
-      RWS_ROOM(scalars) >= k * sizeof(double),
-      "n_scalars includes k for every non-raw column and scalars passed only the earlier ones"
-    );
-    replay_column(a, below, data + p, rows, k, scalars, 1.0 / -column[k], loops);
-    scalars += k;
+    if (scalar_at > n_scalars || k > n_scalars - scalar_at)
+      rws_corrupt("invalid QR matrix scalars");
+    replay_column(a, below, data + p, rows, k, scalars + scalar_at, 1.0 / -column[k], loops);
+    scalar_at += k;
 
     uint64_t count = rws_get_varint(r);
     if (count > below)

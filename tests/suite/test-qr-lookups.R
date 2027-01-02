@@ -698,6 +698,16 @@ test_that("a reader looks the columns up as the stream says", {
   # other values of the same elements
   out <- rws_unserialize(lookup_stream(codes = c(NA, NA, 0L, -1L, 1L)))
   expect_true(same_bits(out[[2L]][[1L]], lookup_result()))
+
+  # The second lookup starts after the five values of the first and takes four.
+  frame <- c(as.raw(c(17, 2)), stored_codes(1:5), stored_codes(c(3L, 3L, 1L, 2L, 7L)))
+  stream <- lookup_stream(
+    frame = frame,
+    sources = c(0, 1),
+    levels = c(5, 4),
+    values = c(9, 9, 1 + 2^-52, 2, 4, 9, 2^-53, 0.5, -1)
+  )
+  expect_true(same_bits(rws_unserialize(stream)[[2L]][[1L]], lookup_result()))
 })
 
 test_that("the model frame, its columns and their values are checked", {
