@@ -15,11 +15,14 @@ use crate::solver::{self, Example};
 use crate::Limits;
 use rustc_hash::{FxHashMap as Map, FxHashSet as Set};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::time::Instant;
 
 type Rows = Vec<Poly>;
 type Ways = Vec<Rows>;
-type Facts = Vec<Ways>;
+// A split usually changes just a few groups. Share the rest even when
+// adding a fact to the list or replacing a register in another group.
+type Facts = Vec<Rc<Ways>>;
 type Atoms = BTreeSet<Atom>;
 type Values = Map<Atom, Poly>;
 type Moved<'a> = Map<&'a str, Atom>;
@@ -49,8 +52,23 @@ enum Key<'a> {
 #[derive(Clone)]
 enum Answer {
     Value(Poly),
-    Facts(Facts),
+    Facts(Rc<Facts>),
     Ways(Ways),
+}
+
+impl Answer {
+    // Charge every retained vector slot, even when another cache shares
+    // the same group. A large empty alternative still takes a slot.
+    fn slots(&self) -> usize {
+        fn ways(w: &Ways) -> usize {
+            w.capacity() + w.iter().map(Vec::capacity).sum::<usize>()
+        }
+        match self {
+            Self::Value(_) => 1,
+            Self::Ways(w) => ways(w),
+            Self::Facts(f) => f.capacity() + f.iter().map(|w| ways(w)).sum::<usize>(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -58,9 +76,11 @@ struct Layer<'a> {
     values: Map<&'a str, Poly>,
     beside: Map<&'a str, Rows>,
     around: Map<&'a str, Atoms>,
-    facts: Map<&'a str, Facts>,
+    facts: Map<&'a str, Rc<Facts>>,
     stays: Map<&'a str, Facts>,
     partial: Map<Key<'a>, Vec<(Set<Key<'a>>, usize, Answer)>>,
+    partial_entries: usize,
+    partial_slots: usize,
 }
 
 pub struct Proof<'a> {
@@ -79,6 +99,8 @@ pub struct Proof<'a> {
     work: usize,
     answers: Map<(bool, Rows), bool>,
     cache_rows: usize,
+    scratch: Rows,
+    pub profile: crate::Profile,
     examples: Vec<Example>,
     start: Instant,
     seconds: f64,
@@ -101,6 +123,8 @@ impl<'a> Proof<'a> {
             work: WORK,
             answers: Map::default(),
             cache_rows: 0,
+            scratch: Rows::new(),
+            profile: crate::Profile::default(),
             examples: vec![],
             start: Instant::now(),
             seconds: f64::INFINITY,
@@ -131,9 +155,23 @@ impl<'a> Proof<'a> {
         let outer = std::mem::take(&mut self.met);
         let result = find(self);
         self.met.remove(&key);
-        if !self.met.contains(&Key::Over) {
-            let entry = (self.met.clone(), depth, result.clone());
-            self.layer().partial.entry(key).or_default().push(entry);
+        // At top level value() and facts() cache the result themselves.
+        let complete = self.busy.is_empty() && matches!(key, Key::Value(_) | Key::Facts(_));
+        if !complete && !self.met.contains(&Key::Over) {
+            // Loop assumptions create temporary layers. Share one budget
+            // across all live layers and reclaim it when a layer is dropped.
+            let entries: usize = self.layers.iter().map(|l| l.partial_entries).sum();
+            let slots: usize = self.layers.iter().map(|l| l.partial_slots).sum();
+            let cost = self.met.capacity() + result.slots();
+            if entries >= CACHE_ENTRIES || cost > CACHE_ROWS - slots {
+                self.limits.hit("partial cache");
+            } else {
+                let entry = (self.met.clone(), depth, result.clone());
+                let layer = self.layer();
+                layer.partial.entry(key).or_default().push(entry);
+                layer.partial_entries += 1;
+                layer.partial_slots += cost;
+            }
         }
         self.met.extend(outer);
         result
@@ -155,13 +193,22 @@ impl<'a> Proof<'a> {
             self.late = true;
             return false;
         }
-        let mut key = constraints.to_vec();
-        key.sort_unstable();
-        key.dedup();
-        let key = (multiply, key);
+        // Reuse the lookup buffer on hits, without keeping any polynomials
+        // alive in it. A miss can move the allocation into the cache.
+        let mut rows = std::mem::take(&mut self.scratch);
+        rows.extend_from_slice(constraints);
+        rows.sort_unstable();
+        rows.dedup();
+        let mut key = (multiply, rows);
         if let Some(&answer) = self.answers.get(&key) {
+            self.profile.hits += 1;
+            key.1.clear();
+            if key.1.capacity() <= CACHE_ROWS {
+                self.scratch = key.1;
+            }
             return answer;
         }
+        self.profile.misses += 1;
         let mut extra;
         let rows = if multiply {
             extra = constraints.to_vec();
@@ -177,15 +224,20 @@ impl<'a> Proof<'a> {
             solver::contradicts(rows, &mut self.examples, self.limits)
         };
         self.examples.truncate(EXAMPLES);
-        // Deduplication can leave a large allocation behind. Charge its
-        // full capacity. Later checks often share queries with one another
-        // but not with the first checks of a large function.
+        // Compact only retained keys. Charge the actual allocation even
+        // if the allocator cannot shrink it to the deduplicated length.
+        if key.1.len() > CACHE_ROWS {
+            self.limits.hit("answer cache");
+            return answer;
+        }
+        key.1.shrink_to_fit();
         let cost = key.1.capacity();
         if self.answers.len() == CACHE_ENTRIES || cost > CACHE_ROWS - self.cache_rows {
             self.limits.hit("answer cache");
             if cost > CACHE_ROWS {
                 return answer;
             }
+            self.profile.resets += 1;
             self.answers.clear();
             self.cache_rows = 0;
         }
@@ -228,7 +280,10 @@ impl<'a> Proof<'a> {
             self.work = WORK;
             let ways = self.edge(before, name, 0);
             let mut facts = self.facts(before, 0);
-            facts.extend(self.differences(&ways, &facts, &[]));
+            let extra = self.differences(&ways, &facts, &[]);
+            if !extra.is_empty() {
+                Rc::make_mut(&mut facts).extend(extra);
+            }
             if !self.impossible(&[ways], &facts, before, 0) {
                 return false;
             }
@@ -248,7 +303,7 @@ mod tests {
         let body = include_str!("../tests/fixtures/power.ll");
         let limits = Limits::default();
         let asked = Set::from_iter([1, 2]);
-        let left = crate::prove(body, &asked, f64::INFINITY, &limits);
+        let (left, _) = crate::prove(body, &asked, f64::INFINITY, &limits);
         assert_eq!(left, BTreeSet::from([1, 2]));
         assert!(limits.0.borrow().contains("polynomial"));
     }
@@ -265,23 +320,68 @@ mod tests {
         assert!(!proof.answer(&[num(1)], false));
         assert_eq!(proof.answers.len(), 1);
         assert_eq!(proof.cache_rows, 1);
+        assert_eq!(proof.profile.resets, 1);
         assert!(limits.0.borrow().contains("answer cache"));
     }
 
     #[test]
-    fn cache_counts_allocated_rows() {
+    fn cache_compacts_keys_and_reuses_lookups() {
         let code = Code::default();
         let limits = Limits::default();
         let mut proof = Proof::new(&code, &limits);
-        assert!(proof.answer(&vec![num(-1); CACHE_ROWS], false));
-        assert_eq!(proof.cache_rows, CACHE_ROWS);
-        // An oversized key cannot be cached, even in an empty cache.
-        assert!(proof.answer(&vec![num(-2); CACHE_ROWS + 1], false));
-        assert_eq!(proof.cache_rows, CACHE_ROWS);
+        assert!(proof.answer(&vec![num(-1); CACHE_ROWS + 1], false));
+        assert_eq!(proof.cache_rows, 1);
+        assert!(proof.answer(&[num(-1), num(-1)], false));
+        let buffer = proof.scratch.as_ptr();
         assert!(proof.answer(&[num(-1)], false));
-        assert_eq!(proof.cache_rows, CACHE_ROWS);
-        assert!(proof.answer(&[num(-2), num(-2)], false));
+        assert!(proof.scratch.is_empty());
+        assert_eq!(proof.scratch.as_ptr(), buffer);
+        assert!(proof.answer(&[num(-1)], true));
+        assert_eq!(proof.profile.hits, 2);
+        assert_eq!(proof.profile.misses, 2);
         assert_eq!(proof.cache_rows, 2);
+        assert!(limits.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn oversized_key_does_not_evict_other_answers() {
+        let code = Code::default();
+        let limits = Limits::default();
+        let mut proof = Proof::new(&code, &limits);
+        assert!(proof.answer(&[num(-1)], false));
+        let large: Rows = (0..=CACHE_ROWS).map(|n| num(-1 - n as i128)).collect();
+        assert!(proof.answer(&large, false));
+        assert!(limits.0.borrow().contains("answer cache"));
+        assert_eq!(proof.cache_rows, 1);
+        assert_eq!(proof.profile.resets, 0);
+        assert!(proof.answer(&[num(-1)], false));
+        assert_eq!(proof.profile.hits, 1);
+
+        // A key that just fits has to displace all the old entries.
+        assert!(proof.answer(&large[..CACHE_ROWS], false));
         assert_eq!(proof.answers.len(), 1);
+        assert_eq!(proof.cache_rows, CACHE_ROWS);
+        assert_eq!(proof.profile.resets, 1);
+    }
+
+    #[test]
+    fn partial_budget_is_shared_across_layers() {
+        let code = Code::default();
+        let limits = Limits::default();
+        let mut proof = Proof::new(&code, &limits);
+        let key = Key::Condition("%x", true);
+        let large = |_: &mut Proof| Answer::Ways(vec![vec![num(0); CACHE_ROWS - 1]]);
+        proof.once(key, 0, large);
+        assert_eq!(proof.layer().partial_slots, CACHE_ROWS);
+        proof.layers.push(Layer::default());
+        let small = |_: &mut Proof| Answer::Ways(vec![vec![num(1)]]);
+        let Answer::Ways(result) = proof.once(key, 0, small) else {
+            unreachable!()
+        };
+        assert_eq!(result, vec![vec![num(1)]]);
+        assert!(proof.layer().partial.is_empty());
+        assert!(limits.0.borrow().contains("partial cache"));
+        proof.layers.pop();
+        proof.once(key, 0, |_| panic!("expected a cache hit"));
     }
 }

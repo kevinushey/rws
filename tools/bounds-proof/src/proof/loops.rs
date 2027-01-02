@@ -3,6 +3,9 @@
 //! induction proof with the actual wrapping semantics.
 use super::*;
 
+const CLAIMS: usize = 8;
+const TRIES: usize = 80;
+
 impl<'a> Proof<'a> {
     // With 'moved', a value that the loop continues with stands for the
     // phi that receives it.
@@ -144,7 +147,7 @@ impl<'a> Proof<'a> {
                 &moved,
             )
             .into_iter()
-            .map(|p| vec![vec![p]])
+            .map(|p| Rc::new(vec![vec![p]]))
             .collect();
         candidates.extend(self.claims(head, &phis, &moved));
         // A single speculative relationship can exhaust the budget
@@ -190,11 +193,11 @@ impl<'a> Proof<'a> {
                 candidates.push(ways);
             }
         }
-        candidates.extend(limit.into_iter().map(|p| vec![vec![p]]));
+        candidates.extend(limit.into_iter().map(|p| Rc::new(vec![vec![p]])));
         if let Some(rows) = self.doubling(head, &enter) {
-            candidates.extend(rows.into_iter().map(|p| vec![vec![p]]));
+            candidates.extend(rows.into_iter().map(|p| Rc::new(vec![vec![p]])));
         }
-        candidates.extend(divided);
+        candidates.extend(divided.map(Rc::new));
         candidates.extend(fixed);
         self.layers.truncate(under);
         self.work = work;
@@ -289,7 +292,13 @@ impl<'a> Proof<'a> {
         moved
     }
 
-    fn suppose(&mut self, head: &'a str, candidates: &[Ways], fixed: &[Ways], under: usize) {
+    fn suppose(
+        &mut self,
+        head: &'a str,
+        candidates: &[Rc<Ways>],
+        fixed: &[Rc<Ways>],
+        under: usize,
+    ) {
         self.layers.truncate(under);
         self.layers.push(Layer::default());
         self.supposed.insert(head, [candidates, fixed].concat());
@@ -406,7 +415,7 @@ impl<'a> Proof<'a> {
             }
             let quotient = var(c.atom(&format!("/{r}")));
             let exact = var(c.atom(r)).minus(&quotient.scale(&Int::pow2(k)));
-            found.push(vec![vec![exact.neg(), exact]]);
+            found.push(Rc::new(vec![vec![exact.neg(), exact]]));
         }
         self.multiples.insert(head, found.clone());
         found
@@ -621,14 +630,16 @@ impl<'a> Proof<'a> {
                     || ways.iter().any(Vec::is_empty)
                     || names.is_disjoint(&about)
                     || about.iter().copied().any(varies)
-                    || found.contains(&ways)
+                    || found.iter().any(|w| **w == ways)
                 {
                     continue;
                 }
-                found.push(ways);
+                found.push(Rc::new(ways));
+                if found.len() == CLAIMS {
+                    return found;
+                }
             }
         }
-        found.truncate(8);
         found
     }
 
@@ -813,15 +824,15 @@ impl<'a> Proof<'a> {
         let varies = |a| !names.contains(&a) && inside(a);
         let mut found = Rows::new();
         let mut seen = Set::default();
+        // Stop the search as soon as the first TRIES distinct candidates
+        // are known. In particular, skip any remaining pairs of phis.
         let mut add = |p: Poly| {
-            if found.len() == 80 {
-                return;
-            }
             if let Some(p) = p.tight() {
                 if p.len() < 8 && p.atoms().any(|a| names.contains(&a)) && seen.insert(p.clone()) {
                     found.push(p);
                 }
             }
+            found.len() == TRIES
         };
         let none = Moved::default();
         let mut starts = Values::default();
@@ -835,8 +846,9 @@ impl<'a> Proof<'a> {
             let guess = |b: &str| self.guess(ins.incoming_value(b), ins.bits, &[], &none);
             for b in enter {
                 let start = guess(b);
-                add(itself.minus(&start));
-                add(start.minus(&itself));
+                if add(itself.minus(&start)) || add(start.minus(&itself)) {
+                    return found;
+                }
                 starts.insert(a, start);
             }
             let by: Vec<_> = info.back.iter().map(|b| guess(b).minus(&itself)).collect();
@@ -864,8 +876,9 @@ impl<'a> Proof<'a> {
                     };
                     let value = starts[&a].plus(&change);
                     let line = var(a).minus(&value);
-                    add(line.clone());
-                    add(line.neg());
+                    if add(line.clone()) || add(line.neg()) {
+                        return found;
+                    }
                     by_turns.insert(a, value);
                 }
             }
@@ -907,8 +920,9 @@ impl<'a> Proof<'a> {
                             exact.extend([q.clone(), q.clone().offset(-1)]);
                         }
                         q.at = Int::ZERO;
-                        add(q.clone());
-                        add(q.offset(-1));
+                        if add(q.clone()) || add(q.offset(-1)) {
+                            return found;
+                        }
                     }
                 }
             }
@@ -919,8 +933,9 @@ impl<'a> Proof<'a> {
         if enter.len() == 1 {
             for (a, (low, high)) in ranges {
                 let gone = var(a).minus(&starts[&a]);
-                add(gone.minus(&counts.scale(&low)));
-                add(counts.scale(&high).minus(&gone));
+                if add(gone.minus(&counts.scale(&low))) || add(counts.scale(&high).minus(&gone)) {
+                    return found;
+                }
             }
         }
         // The loop's own tests come before the pairs. Their number grows
@@ -946,13 +961,16 @@ impl<'a> Proof<'a> {
                         }
                         _ => x.minus(&y),
                     };
-                    add(line.clone());
-                    add(line.neg());
+                    if add(line.clone()) || add(line.neg()) {
+                        return found;
+                    }
                 }
             }
         }
         for p in exact {
-            add(p);
+            if add(p) {
+                break;
+            }
         }
         found
     }
@@ -961,6 +979,54 @@ impl<'a> Proof<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_the_first_loop_candidates() {
+        use std::fmt::Write;
+
+        let mut body = String::from(
+            r#"define void @many() {
+entry:
+  br label %loop
+loop:
+"#,
+        );
+        for i in 0..=TRIES / 2 {
+            writeln!(body, "  %p{i} = phi i64 [ 1, %entry ], [ %p{i}, %back ]").unwrap();
+        }
+        for i in 1..=CLAIMS + 1 {
+            writeln!(body, "  %test{i} = icmp ne i64 %p0, %p{i}").unwrap();
+            writeln!(body, "  br i1 %test{i}, label %ok{i}, label %bad").unwrap();
+            writeln!(body, "ok{i}:").unwrap();
+        }
+        body.push_str(
+            r#"  br label %back
+back:
+  br label %loop
+bad:
+  call void @rws.unproved.1()
+  unreachable
+}"#,
+        );
+        let code = Code::new(&body, "entry");
+        let limits = Limits::default();
+        let proof = Proof::new(&code, &limits);
+        let phis = &code.blocks["loop"].defs[..=TRIES / 2];
+        let turns = code.atom("#loop");
+        let moved = Moved::default();
+        let tries = proof.tries("loop", &["entry"], phis, turns, false, &moved);
+        assert_eq!(tries.len(), TRIES);
+        for (pair, r) in tries.chunks_exact(2).zip(phis) {
+            let p = var(code.atom(r)).offset(-1);
+            assert_eq!(pair, [p.clone(), p.neg()]);
+        }
+        let claims = proof.claims("loop", phis, &moved);
+        assert_eq!(claims.len(), CLAIMS);
+        for (i, claim) in claims.iter().enumerate() {
+            let r = format!("%test{}", i + 1);
+            assert_eq!(**claim, proof.says(&r, true, &moved, 0).unwrap());
+        }
+    }
 
     #[test]
     fn direct_guard_without_solver_budget() {

@@ -160,10 +160,10 @@ impl<'a> Proof<'a> {
                         let facts = self.since(Some(c.above[home]), before, depth + 1);
                         let more = self.settled(facts);
                         let here: Rows = more
-                            .into_iter()
+                            .iter()
                             .filter(|w| w.len() == 1)
-                            .flatten()
-                            .flatten()
+                            .flat_map(|w| &w[0])
+                            .cloned()
                             .collect();
                         let ways = cross(
                             limits,
@@ -427,10 +427,10 @@ impl<'a> Proof<'a> {
         while Some(name) != above {
             let block = &c.blocks[name];
             for cond in &block.assumed {
-                result.push(self.condition(cond, true, depth));
+                result.push(Rc::new(self.condition(cond, true, depth)));
             }
             for &(bits, by) in &block.nonzero {
-                result.push(vec![vec![self.value(by, bits, depth).offset(-1)]]);
+                result.push(Rc::new(vec![vec![self.value(by, bits, depth).offset(-1)]]));
             }
             let info = c.loops.get(name);
             if info.is_some() {
@@ -460,7 +460,7 @@ impl<'a> Proof<'a> {
                         });
                     }
                 }
-                result.push(ways);
+                result.push(Rc::new(ways));
             }
             name = c.above[name];
         }
@@ -468,21 +468,21 @@ impl<'a> Proof<'a> {
         result
     }
 
-    pub(super) fn facts(&mut self, block: &'a str, depth: usize) -> Facts {
+    pub(super) fn facts(&mut self, block: &'a str, depth: usize) -> Rc<Facts> {
         if let Some(v) = self.layers.iter().rev().find_map(|l| l.facts.get(block)) {
             return v.clone();
         }
         let key = Key::Facts(block);
         if self.busy.contains(&key) {
             self.met.insert(key);
-            return vec![];
+            return Rc::default();
         }
         let Answer::Facts(result) = self.once(key, depth, |s| {
             s.busy.insert(key);
             let facts = s.since(None, block, depth);
             let result = s.settled(facts);
             s.busy.remove(&key);
-            Answer::Facts(result)
+            Answer::Facts(Rc::new(result))
         }) else {
             unreachable!()
         };
@@ -497,9 +497,9 @@ impl<'a> Proof<'a> {
     fn settled(&mut self, facts: Facts) -> Facts {
         let mut certain = Vec::new();
         let mut open = Vec::new();
-        for mut ways in facts {
+        for ways in facts {
             if ways.len() == 1 {
-                certain.push(ways.pop().unwrap());
+                certain.push(ways);
             } else if !ways.is_empty() {
                 open.push(ways);
             }
@@ -538,9 +538,10 @@ impl<'a> Proof<'a> {
                     });
                 }
                 for a in common.keys().copied().collect::<Atoms>() {
-                    certain.push(vec![var(a)
+                    let bound = var(a)
                         .scale(&Int::Small(sign))
-                        .plus(&Poly::constant(-&common[&a]))]);
+                        .plus(&Poly::constant(-&common[&a]));
+                    certain.push(Rc::new(vec![vec![bound]]));
                 }
             }
         }
@@ -550,7 +551,7 @@ impl<'a> Proof<'a> {
                 let about: Atoms = ways.iter().flatten().flat_map(Poly::atoms).collect();
                 let mut near: Rows = certain
                     .iter()
-                    .flatten()
+                    .flat_map(|w| &w[0])
                     .filter(|p| p.atoms().any(|a| about.contains(&a)))
                     .cloned()
                     .collect();
@@ -561,7 +562,7 @@ impl<'a> Proof<'a> {
                     }
                 }
                 let mut remaining = vec![];
-                for way in ways {
+                for way in ways.iter() {
                     let size = near.len();
                     near.extend_from_slice(way);
                     let keep = !self.answer(&near, false);
@@ -570,13 +571,17 @@ impl<'a> Proof<'a> {
                         return vec![];
                     }
                     if keep {
-                        remaining.push(way.clone());
+                        remaining.push(way);
                     }
                 }
                 if remaining.len() == 1 {
-                    certain.push(remaining.pop().unwrap());
+                    certain.push(Rc::new(vec![remaining[0].clone()]));
                 } else if remaining.iter().all(|w| !w.is_empty()) {
-                    left.push(remaining);
+                    if remaining.len() == ways.len() {
+                        left.push(ways.clone());
+                    } else {
+                        left.push(Rc::new(remaining.into_iter().cloned().collect()));
+                    }
                 }
             }
             // A pass counts only if it settles a group. Even if some
@@ -587,13 +592,29 @@ impl<'a> Proof<'a> {
             }
             open = left;
         }
-        certain.into_iter().map(|v| vec![v]).chain(open).collect()
+        certain.extend(open);
+        certain
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_facts_leave_the_cached_groups_intact() {
+        let body = include_str!("../../tests/fixtures/countdown.ll");
+        let code = Code::new(body, "entry");
+        let limits = Limits::default();
+        let mut proof = Proof::new(&code, &limits);
+        let cached = proof.facts("entry", 0);
+        let mut branch = proof.facts("entry", 0);
+        assert!(Rc::ptr_eq(&cached, &branch));
+        let groups = Rc::make_mut(&mut branch);
+        assert!(Rc::ptr_eq(&groups[0], &cached[0]));
+        Rc::make_mut(&mut groups[0]).clear();
+        assert!(!proof.facts("entry", 0)[0].is_empty());
+    }
 
     #[test]
     fn large_branch_product() {

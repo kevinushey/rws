@@ -30,6 +30,11 @@ package build and CI.
 - `--limits` lists each function and the limits it reached on standard
   error, once across all passes. A limit can apply to just one attempt
   at a proof. The checker may still settle the check another way.
+- `--timings` reports total proof and command wall times on standard error.
+  `--profile` also lists the time spent on each function, slowest first,
+  with its run count and solver cache hits, misses and resets. The rows
+  combine repeated audit and suggestion passes. Function times overlap
+  when multiple workers run at once.
 - `--quick` stops after clang. Otherwise the Rust prover takes up the
   remaining checks, with up to 30 seconds per function. Use `--seconds`
   to change the limit or `--seconds inf` to remove it. Checks that time
@@ -64,11 +69,18 @@ and upper bounds, the solver stops the attempt as soon as the result
 exceeds 120 distinct rows. An incomplete expansion or solver query cannot
 establish a proof.
 
-Each function caches up to 16,384 answers, with room for 262,144 row
-references across the keys. When a new answer would exceed either limit,
-the prover clears the cache to make room for later queries. It skips
-caching a key that is too large on its own. These limits bound individual
-operations. Total memory use also depends on the inputs and worker count.
+Each function caches up to 16,384 solver answers, with room for 262,144
+row references across the keys. The prover compacts the keys after
+removing duplicates. When a new answer would exceed either limit, the
+prover clears the cache to make room for later queries. It skips caching
+a key that is too large on its own.
+
+The partial answers to recursive queries have a separate budget of
+16,384 entries and 262,144 slots for dependencies, groups, alternatives
+and rows across all active loop assumptions. If a result does not fit,
+the prover uses it for the current query and recomputes it if needed.
+These limits bound individual operations. Total memory use also depends
+on the inputs and worker count.
 
 ### Choosing the next checks to work on
 

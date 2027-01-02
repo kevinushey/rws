@@ -147,8 +147,8 @@ impl<'a> Proof<'a> {
             .iter()
             .map(|r| c.defs[r].incoming_value(before))
             .collect();
-        let mut more = self.facts(before, depth + 1);
-        more.push(self.edge(before, home, depth + 1));
+        let mut more = Rc::unwrap_or_clone(self.facts(before, depth + 1));
+        more.push(Rc::new(self.edge(before, home, depth + 1)));
         // The size and capacity after a reserve can both be
         // phis. Use the postcondition on their incoming edge.
         if given.len() > 1 {
@@ -199,9 +199,9 @@ impl<'a> Proof<'a> {
             if (2..=JOINS).contains(&into.len()) && !c.loops.contains_key(name) {
                 let mut told = false;
                 for &before in &into {
-                    let mut more = self.facts(before, depth + 1);
-                    more.push(self.edge(before, name, depth + 1));
-                    told = more.iter().any(|w| {
+                    let more = self.facts(before, depth + 1);
+                    let edge = Rc::new(self.edge(before, name, depth + 1));
+                    told = more.iter().chain([&edge]).any(|w| {
                         !facts.contains(w)
                             && w.iter()
                                 .flatten()
@@ -262,6 +262,7 @@ impl<'a> Proof<'a> {
                 .flat_map(Poly::atoms)
                 .any(|a| values.contains_key(&a))
             {
+                let ways = Rc::make_mut(ways);
                 for g in ways.iter_mut() {
                     for p in g {
                         let Some(replaced) = p.replace(&values, self.limits) else {
@@ -276,7 +277,7 @@ impl<'a> Proof<'a> {
                 ways.retain(|g| !g.iter().any(|p| p.value().is_some_and(|n| *n < Int::ZERO)));
             }
         }
-        changed.push(vec![also]);
+        changed.push(Rc::new(vec![also]));
         // A selected value may wrap at its definition but be exact on
         // this arm. Consider both possible results until the guard
         // rules out wraparound. Limit the extra split to selects so it
@@ -302,7 +303,10 @@ impl<'a> Proof<'a> {
                 let wrapped = plain.minus(&modulus);
                 (plain, wrapped)
             };
-            changed.push(vec![vec![plain.neg(), plain], vec![wrapped.neg(), wrapped]]);
+            changed.push(Rc::new(vec![
+                vec![plain.neg(), plain],
+                vec![wrapped.neg(), wrapped],
+            ]));
         }
         let again = given.iter().any(|g| {
             c.defs.get(g).is_some_and(|op| op.text.starts_with("phi "))
@@ -325,8 +329,7 @@ impl<'a> Proof<'a> {
         let certain: Vec<_> = facts
             .iter()
             .filter(|w| w.len() == 1)
-            .flatten()
-            .flatten()
+            .flat_map(|w| &w[0])
             .collect();
         let names: Atoms = asked
             .iter()
@@ -371,7 +374,7 @@ impl<'a> Proof<'a> {
             near.push(exact.neg().offset(-1));
             if self.answer(&near, false) {
                 let diff = var(a).minus(&exact);
-                result.push(vec![vec![diff.clone(), diff.neg()]]);
+                result.push(Rc::new(vec![vec![diff.clone(), diff.neg()]]));
             }
         }
         // For unsigned byte distances to the same end, the total
@@ -385,7 +388,7 @@ impl<'a> Proof<'a> {
                 for (b, start) in group {
                     let offset = start.minus(base);
                     if a != b && offset.nonnegative_coefficients() {
-                        result.push(vec![vec![offset.plus(&var(*b)).minus(&var(*a))]]);
+                        result.push(Rc::new(vec![vec![offset.plus(&var(*b)).minus(&var(*a))]]));
                     }
                 }
             }

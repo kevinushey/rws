@@ -38,11 +38,18 @@ fn discovery_and_audit() -> Result<()> {
         &sources,
         &Options {
             only: "buffers",
+            profile: true,
             ..options
         },
         10,
     )?;
     assert_eq!(fs::read(ir)?, original);
+    assert!(ordinary.profile.is_empty());
+    assert_eq!(
+        base.profile.values().map(|p| p.runs).sum::<usize>(),
+        base.functions
+    );
+    assert!(base.profile.values().any(|p| p.runs > 1));
     assert_eq!(base.files.len(), 2);
     assert_eq!(base.files[0].left, ordinary.files[0].left);
     assert!(base

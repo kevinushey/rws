@@ -63,7 +63,7 @@ impl<'a> Proof<'a> {
             match ways.as_slice() {
                 [] => return true,
                 [group] => certain.push(group),
-                _ => open.push(ways),
+                _ => open.push(ways.as_ref()),
             }
         }
         let mut selected = Selection {

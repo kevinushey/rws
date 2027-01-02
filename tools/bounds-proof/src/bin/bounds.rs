@@ -29,6 +29,9 @@ struct Args {
     /// Write proof and total wall times to stderr
     #[arg(long)]
     timings: bool,
+    /// Show per-function proof times and solver cache statistics on stderr
+    #[arg(long)]
+    profile: bool,
     /// List the limits reached by each function on stderr
     #[arg(long)]
     limits: bool,
@@ -179,6 +182,7 @@ fn run(args: Args) -> Result<ExitCode> {
         seconds: args.seconds,
         audit: args.audit,
         groups: args.groups,
+        profile: args.profile,
     };
     let (mut results, trials) = match args.suggest {
         Some(limit) => compiler.suggest(&sources, &options, limit)?,
@@ -208,7 +212,22 @@ fn run(args: Args) -> Result<ExitCode> {
             eprintln!("{file}: {function}() reached the {limit} limit");
         }
     }
-    if args.timings {
+    if args.profile {
+        let mut rows: Vec<_> = results.profile.iter().collect();
+        rows.sort_by_key(|(key, stats)| (std::cmp::Reverse(stats.elapsed), *key));
+        eprintln!("  seconds  runs      hits    misses  resets  source and function");
+        for ((file, name), stats) in rows {
+            eprintln!(
+                "{:9.4} {:5} {:9} {:9} {:7}  {file} {name}",
+                stats.elapsed.as_secs_f64(),
+                stats.runs,
+                stats.hits,
+                stats.misses,
+                stats.resets,
+            );
+        }
+    }
+    if args.timings || args.profile {
         eprintln!(
             "{} functions, {:.3}s proving, {:.3}s total",
             results.functions,

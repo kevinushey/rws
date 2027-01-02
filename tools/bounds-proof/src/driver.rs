@@ -77,6 +77,19 @@ pub struct Report {
     pub proof_time: Duration,
     /// Source, LLVM function and limit, once across all passes.
     pub limits: BTreeSet<(String, String, &'static str)>,
+    /// Per source and LLVM function, only when requested.
+    pub profile: Map<(String, String), crate::Profile>,
+}
+
+impl Report {
+    fn add_work(&mut self, other: &mut Self) {
+        self.proof_time += other.proof_time;
+        self.functions += other.functions;
+        self.limits.append(&mut other.limits);
+        for (key, stats) in other.profile.drain() {
+            *self.profile.entry(key).or_default() += stats;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -86,6 +99,7 @@ pub struct Options<'a> {
     pub quick: bool,
     pub audit: bool,
     pub groups: bool,
+    pub profile: bool,
     pub seconds: f64,
 }
 
@@ -97,6 +111,7 @@ impl Default for Options<'_> {
             quick: false,
             audit: false,
             groups: false,
+            profile: false,
             seconds: 30.0,
         }
     }
@@ -264,10 +279,8 @@ impl<'a> Study<'a> {
                 .map(|f| (f.name.clone(), f.left.clone()))
                 .collect();
             while !pending.is_empty() {
-                let more = self.pass(library, options, None, Some(&pending))?;
-                report.proof_time += more.proof_time;
-                report.functions += more.functions;
-                report.limits.extend(more.limits);
+                let mut more = self.pass(library, options, None, Some(&pending))?;
+                report.add_work(&mut more);
                 let mut next = Map::default();
                 for check in more.files {
                     let file = report
@@ -377,38 +390,59 @@ impl<'a> Study<'a> {
             .collect::<Result<Vec<_>>>()?;
         let (mut files, bodies): (Vec<_>, Vec<_>) = tested.into_iter().unzip();
         let mut jobs: Vec<_> = bodies
-            .iter()
+            .into_iter()
             .enumerate()
-            .flat_map(|(i, list)| list.iter().map(move |body| (i, body)))
+            .flat_map(|(i, list)| list.into_iter().map(move |body| (i, body)))
             .collect();
         jobs.sort_by_key(|(_, body)| std::cmp::Reverse(body.len()));
         let start = Instant::now();
         // Let the next available worker take the largest remaining
         // function. Splitting a sorted slice gives one worker a batch of
         // the most expensive proofs, leaving the others idle.
-        let results: Vec<_> = jobs
-            .iter()
+        // Own each body only until the worker has proved it. Returning
+        // a reference to the IR would keep every body alive until the end.
+        let functions = jobs.len();
+        let results = jobs
+            .into_iter()
             .par_bridge()
-            .map(|&(i, body)| {
+            .map(|(i, body)| {
                 let limits = crate::Limits::default();
-                let left = crate::prove(body, &files[i].clang, options.seconds, &limits);
-                (i, body, left, limits.0.into_inner())
+                let started = options.profile.then(Instant::now);
+                let (left, mut stats) =
+                    crate::prove(&body, &files[i].clang, options.seconds, &limits);
+                if let Some(started) = started {
+                    stats.elapsed = started.elapsed();
+                    stats.runs = 1;
+                }
+                let hit = limits.0.into_inner();
+                let name = if options.profile || !hit.is_empty() {
+                    let line = body.lines().next().unwrap();
+                    let (name, _) = reached::defines(line).context("missing function name")?;
+                    Some(name.to_owned())
+                } else {
+                    None
+                };
+                Ok((i, left, name, hit, stats))
             })
-            .collect();
+            .collect::<Result<Vec<_>>>()?;
         let mut limits = BTreeSet::new();
-        for (i, body, ids, hit) in results {
-            files[i].left.extend(ids);
-            if !hit.is_empty() {
-                let line = body.lines().next().unwrap();
-                let (name, _) = reached::defines(line).context("missing function name")?;
+        let mut profile = Map::default();
+        for (i, ids, name, hit, stats) in results {
+            let file = &mut files[i];
+            file.left.extend(ids);
+            if let Some(name) = name {
                 for limit in hit {
-                    limits.insert((files[i].name.clone(), name.to_owned(), limit));
+                    limits.insert((file.name.clone(), name.clone(), limit));
+                }
+                if options.profile {
+                    profile.insert((file.name.clone(), name), stats);
                 }
             }
         }
         Ok(Report {
             files,
-            functions: jobs.len(),
+            functions,
+            profile,
             proof_time: start.elapsed(),
             limits,
         })

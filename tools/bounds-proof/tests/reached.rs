@@ -56,6 +56,7 @@ fn only_what_a_function_can_come_to() -> Result<()> {
         &sources,
         &Options {
             seconds: 0.0,
+            profile: true,
             ..options
         },
     )?;
@@ -68,6 +69,8 @@ fn only_what_a_function_can_come_to() -> Result<()> {
         .iter()
         .any(|(_, name, why)| name == "other" && *why == "time"));
     report.only_from(&sources, &["start".into()])?;
+    assert!(report.profile.keys().any(|(_, name)| name == "start"));
+    assert!(report.profile.keys().all(|(_, name)| name != "other"));
     assert!(report.limits.iter().any(|(_, name, _)| name == "start"));
     assert!(report.limits.iter().all(|(_, name, _)| name != "other"));
     Ok(())

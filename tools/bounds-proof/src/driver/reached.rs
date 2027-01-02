@@ -108,6 +108,8 @@ impl Report {
             reached.insert(symbol);
         }
 
+        self.profile
+            .retain(|(file, name), _| reached.contains(&key(file, name)));
         self.limits
             .retain(|(file, name, _)| reached.contains(&key(file, name)));
         for f in &mut self.files {

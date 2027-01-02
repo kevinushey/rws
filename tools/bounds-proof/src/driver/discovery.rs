@@ -168,13 +168,11 @@ impl Compiler {
         for ((_, candidate), _) in ranked.into_iter().take(limit) {
             let mut library = study.library.clone();
             candidate.apply(&mut library);
-            let trial = study
+            let mut trial = study
                 .check(&library, &all, Some(&base))
                 .with_context(|| format!("trying {candidate}"))?;
-            base.proof_time += trial.proof_time;
-            base.functions += trial.functions;
             trials.push(Trial::compare(candidate.to_string(), &base, &trial));
-            base.limits.extend(trial.limits);
+            base.add_work(&mut trial);
         }
         trials.sort_by_key(|t| (Reverse(t.net()), t.unknown, t.note.clone()));
         Ok((base, trials))
