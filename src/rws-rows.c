@@ -662,12 +662,14 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
       rws_corrupt("invalid row map reuse");
     return map->rows;
   }
-  uint64_t n = rws_get_varint(r);
-  if (mode > INDEX || n < RWS_KEY_MIN_ROWS || n > rows || n > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
+  uint64_t length = rws_get_varint(r);
+  if (mode > INDEX || length < RWS_KEY_MIN_ROWS || length > rows || length > RWS_ROW_INDEX_BUDGET / sizeof(uint32_t))
     rws_corrupt("invalid row map dimensions");
-  map->rows = (size_t) n;
+  size_t n = (size_t) length;
+  map->rows = n;
   map->source_rows = rows;
-  allocate_index(map, map->rows);
+  allocate_index(map, n);
+  uint32_t* index = map->index;
   if (mode == BITMAP) {
     size_t bytes = (rows + 7) / 8;
     SEXP mask = PROTECT(Rf_allocVector(RAWSXP, bytes));
@@ -675,24 +677,22 @@ static size_t read_map(rws_reader* r, const rws_source* key, unsigned mode)
     rws_get_bytes(r, bits, bytes);
     size_t count = 0;
     for (size_t i = 0; i < bytes * 8; i++) {
-      RWS_TRUSTED_BOUND(map->rows <= map->index_room, "allocate_index() made room for these, and neither reading bytes nor a number put in the index changes the map");
       if (bits[i / 8] & (1u << (i % 8))) {
-        if (i >= rows || count >= map->rows)
+        if (i >= rows || count >= n)
           rws_corrupt("invalid row map bitmap");
-        map->index[count++] = (uint32_t) i;
+        index[count++] = (uint32_t) i;
       }
     }
-    if (count != map->rows)
+    if (count != n)
       rws_corrupt("invalid row map bitmap");
     UNPROTECT(1);
   } else {
-    rws_get_bytes(r, map->index, map->rows * 4);
-    RWS_TRUSTED_BOUND(map->rows <= map->index_room, "allocate_index() made room for these, and reading bytes changes no row map");
-    for (size_t i = 0; i < map->rows; i++)
-      if (map->index[i] >= rows)
+    rws_get_bytes(r, index, n * 4);
+    for (size_t i = 0; i < n; i++)
+      if (index[i] >= rows)
         rws_corrupt("invalid row map index");
   }
-  return map->rows;
+  return n;
 }
 
 size_t rws_row_shape(rws_reader* r, unsigned width, const uint8_t** source)
