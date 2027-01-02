@@ -2203,38 +2203,42 @@ static inline uint32_t lattice_pattern(uint32_t k, double offset, double scale)
   return pattern;
 }
 
-/* The first element that takes 'terms' of the strides, or 'count'. */
-RWS_RETURNS_AT_MOST(count) RWS_REQUIRES(terms <= LATTICE_MAX_STRIDES)
-static inline size_t lattice_reach(const lattice_strides* strides, unsigned terms, size_t count)
+/* A band uses the same neighbours throughout. Each new stride becomes
+   usable at the sum of the strides up to and including it. */
+typedef struct lattice_band {
+  uint32_t a, b, c;
+  size_t end;
+} lattice_band;
+
+RWS_ENSURES(result == count || result == band->a + band->b + band->c)
+RWS_ENSURES(band->end <= count)
+static inline size_t lattice_start(const lattice_strides* strides, unsigned terms, size_t count, lattice_band* band)
 {
-  uint64_t sum = 0;
-  for (unsigned j = 0; j < terms; j++)
-    sum += strides->strides[j];
+  band->a = terms > 0 ? strides->strides[0] : 0;
+  band->b = terms > 1 ? strides->strides[1] : 0;
+  band->c = terms > 2 ? strides->strides[2] : 0;
+  uint64_t sum = (uint64_t) band->a + band->b + band->c;
+  uint64_t end = terms < strides->count && terms < LATTICE_MAX_STRIDES ? sum + strides->strides[terms] : count;
+  band->end = end < count ? (size_t) end : count;
   return sum < count ? (size_t) sum : count;
 }
 
-/* 'i' is at least the sum of the first 'terms' strides. */
-RWS_TAKES(k, (i + 1) * 4) RWS_TAKES(strides, terms) RWS_REQUIRES(terms <= LATTICE_MAX_STRIDES)
-RWS_REQUIRES(i < RWS_BLOCK_SIZE / 8)
-static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const uint32_t* strides, unsigned terms)
+RWS_TAKES(k, (i + 1) * 4) RWS_REQUIRES(i < RWS_BLOCK_SIZE / 8)
+RWS_REQUIRES(i >= band->a + band->b + band->c)
+static inline uint32_t lattice_prediction(const uint8_t* k, size_t i, const lattice_band* band, unsigned terms)
 {
   const uint8_t* at = k + 4 * i;
   if (terms == 0)
     return i ? load32(at - 4) : 0;
 
-  size_t a = strides[0];
-  RWS_TRUSTED_BOUND(a <= i, "lattice_reach() counts the first stride before the prediction takes it");
+  size_t a = band->a, b = band->b, c = band->c;
   if (terms == 1)
     return load32(at - 4 * a);
 
-  size_t b = strides[1];
-  RWS_TRUSTED_BOUND(a + b <= i, "lattice_reach() counts both strides before the prediction takes them");
   uint32_t face = load32(at - 4 * a) + load32(at - 4 * b) - load32(at - 4 * (a + b));
   if (terms == 2)
     return face;
 
-  size_t c = strides[2];
-  RWS_TRUSTED_BOUND(a + b + c <= i, "lattice_reach() counts all three strides before the prediction takes them");
   return face + load32(at - 4 * c) - load32(at - 4 * (a + c)) - load32(at - 4 * (b + c)) +
          load32(at - 4 * (a + b + c));
 }
@@ -2404,12 +2408,13 @@ static inline void lattice_sample_bits(
   uint64_t* chosen_base
 ) {
   uint64_t bits = 0, base = 0;
-  for (size_t i = lattice_reach(strides, strides->count, count); i < count; i += 16) {
+  lattice_band band;
+  for (size_t i = lattice_start(strides, strides->count, count, &band); i < count; i += 16) {
     if (keys[i] == UINT32_MAX)
       continue;
     uint32_t value = load32(k + 4 * i);
-    bits += code_bits(zigzag32(value - lattice_prediction(k, i, strides->strides, strides->count)));
-    base += code_bits(zigzag32(value - lattice_prediction(k, i, NULL, 0)));
+    bits += code_bits(zigzag32(value - lattice_prediction(k, i, &band, strides->count)));
+    base += code_bits(zigzag32(value - lattice_prediction(k, i, &band, 0)));
   }
   if (bits * *chosen_base < *chosen_bits * base) {
     *chosen = *strides;
@@ -2456,11 +2461,11 @@ static void lattice_codes(
   const lattice_strides* strides,
   uint8_t* codes
 ) {
-  size_t i = 0;
   for (unsigned terms = 0; terms <= strides->count; terms++) {
-    size_t end = terms < strides->count ? lattice_reach(strides, terms + 1, count) : count;
-    for (; i < end; i++) {
-      uint32_t code = zigzag32(load32(k + 4 * i) - lattice_prediction(k, i, strides->strides, terms));
+    lattice_band band;
+    size_t start = lattice_start(strides, terms, count, &band);
+    for (size_t i = start; i < band.end; i++) {
+      uint32_t code = zigzag32(load32(k + 4 * i) - lattice_prediction(k, i, &band, terms));
       if (keys[i] == UINT32_MAX)
         code = UINT32_MAX;
       memcpy(codes + 4 * i, &code, 4);
@@ -2779,10 +2784,12 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
 {
   size_t a = strides->count > 1 ? strides->strides[1] : 0;
   size_t b = strides->count > 2 ? strides->strides[2] : 0;
-  size_t face = strides->count > 1 ? lattice_reach(strides, 2, count) : count;
-  size_t cell = strides->count > 2 ? lattice_reach(strides, 3, count) : count;
-  RWS_TRUSTED_BOUND(face == count || face >= a, "lattice_reach() includes the second stride in a face");
-  RWS_TRUSTED_BOUND(cell == count || cell >= a + b, "lattice_reach() includes the second and third strides in a cell");
+  uint64_t first = (uint64_t) strides->strides[0] + a;
+  uint64_t second = first + b;
+  size_t face = strides->count > 1 && first < count ? (size_t) first : count;
+  size_t cell = strides->count > 2 && second < count ? (size_t) second : count;
+  RWS_BOUND(face == count || face >= a);
+  RWS_BOUND(cell == count || cell >= a + b);
 
   uint32_t reserved = 0;
   size_t i = 0;
@@ -2822,17 +2829,17 @@ RWS_REQUIRES(count <= RWS_BLOCK_SIZE / 8)
 static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
 {
   bool reserved = false;
-  size_t i = 0;
   for (unsigned terms = 0; terms <= strides->count; terms++) {
-    size_t end = terms < strides->count ? lattice_reach(strides, terms + 1, count) : count;
-    for (; i < end; i++) {
+    lattice_band band;
+    size_t start = lattice_start(strides, terms, count, &band);
+    for (size_t i = start; i < band.end; i++) {
       uint32_t code = load32(codes + 4 * i);
       uint32_t value;
       if (code == UINT32_MAX) {
         reserved = true;
         value = i ? load32(k + 4 * (i - 1)) : 0;
       } else {
-        value = lattice_prediction(k, i, strides->strides, terms) + lattice_difference(code);
+        value = lattice_prediction(k, i, &band, terms) + lattice_difference(code);
       }
       memcpy(k + 4 * i, &value, 4);
     }
