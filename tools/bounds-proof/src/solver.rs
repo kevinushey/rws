@@ -133,6 +133,9 @@ fn narrow(lines: &mut Lines) -> bool {
         }
     }
 
+    // A bound is worth a row of its own only where it was rounded, or
+    // came of one that was: pairing rows finds the others.
+    let mut rounded = rustc_hash::FxHashSet::<(&Mono, bool)>::default();
     let mut changed = Vec::<&Mono>::new();
     for _ in 0..ROUNDS {
         let before = changed.len();
@@ -142,7 +145,9 @@ fn narrow(lines: &mut Lines) -> bool {
             let mut open = None;
             let mut several = false;
             let mut each = vec![];
+            let mut sharp = false;
             for ((m, _), &c) in terms.iter().zip(numbers) {
+                sharp |= rounded.contains(&(m, c < 0));
                 let bound = if c > 0 {
                     high.get(m).copied()
                 } else {
@@ -169,17 +174,24 @@ fn narrow(lines: &mut Lines) -> bool {
                 }
                 // The row with every other term at its most.
                 let rest = most - term.unwrap_or(0);
+                let gained = sharp || rest.rem_euclid(c.abs()) != 0;
                 if c > 0 {
                     let least = -rest.div_euclid(c);
                     if least > low.get(m).copied().unwrap_or(0) {
                         low.insert(m, least);
                         changed.push(m);
+                        if gained {
+                            rounded.insert((m, true));
+                        }
                     }
                 } else {
                     let bound = rest.div_euclid(-c);
                     if high.get(m).is_none_or(|&h| bound < h) {
                         high.insert(m, bound);
                         changed.push(m);
+                        if gained {
+                            rounded.insert((m, false));
+                        }
                     }
                 }
                 if high
@@ -201,10 +213,10 @@ fn narrow(lines: &mut Lines) -> bool {
         if !seen.insert(m) {
             continue;
         }
-        if let Some(&least) = low.get(m) {
+        if let Some(&least) = low.get(m).filter(|_| rounded.contains(&(m, true))) {
             found.push(Poly::term(m.clone(), Int::ONE).minus(&Poly::constant(Int::Small(least))));
         }
-        if let Some(&bound) = high.get(m) {
+        if let Some(&bound) = high.get(m).filter(|_| rounded.contains(&(m, false))) {
             found.push(Poly::constant(Int::Small(bound)).minus(&Poly::term(m.clone(), Int::ONE)));
         }
     }
