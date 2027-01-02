@@ -43,6 +43,14 @@ struct Args {
     /// Group checks by pointer origin instead of listing individual sites
     #[arg(long, conflicts_with = "reach")]
     groups: bool,
+    /// Report only the checks of functions that these, separated by commas, can come to
+    #[arg(
+        long,
+        value_name = "FUNCTIONS",
+        value_delimiter = ',',
+        conflicts_with = "suggest"
+    )]
+    from: Vec<String>,
     /// Try N inferred contracts independently and audit their library-wide effects
     #[arg(long, value_name = "N", conflicts_with_all = ["reach", "quick"])]
     suggest: Option<usize>,
@@ -56,7 +64,7 @@ fn report(args: &Args, report: &Report) -> bool {
     for f in &report.files {
         if args.reach {
             for (i, c) in f.checks.iter().enumerate() {
-                if !f.left.contains(&i) {
+                if !f.left.contains(&i) && !f.outside.contains(&i) {
                     println!(
                         "{}:{}: {}() has what is taken to be never come to: {}",
                         c.file, c.line, c.function, c.what
@@ -66,7 +74,7 @@ fn report(args: &Args, report: &Report) -> bool {
             continue;
         }
         let counts = [
-            f.checks.len(),
+            f.checks.len() - f.outside.len(),
             f.clang.len(),
             f.left.len(),
             f.left.intersection(&f.sizeless).count(),
@@ -165,10 +173,13 @@ fn run(args: Args) -> Result<ExitCode> {
         audit: args.audit,
         groups: args.groups,
     };
-    let (results, trials) = match args.suggest {
+    let (mut results, trials) = match args.suggest {
         Some(limit) => compiler.suggest(&sources, &options, limit)?,
         None => (compiler.check(&sources, &options)?, vec![]),
     };
+    if !args.from.is_empty() {
+        results.only_from(&sources, &args.from)?;
+    }
     let failed = report(&args, &results);
     if args.suggest.is_some() {
         println!("Independent trials, net checks closed after audit");

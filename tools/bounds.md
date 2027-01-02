@@ -28,6 +28,11 @@ package build and CI.
   remaining checks, with up to 30 seconds per function. Use `--seconds`
   to change the limit or `--seconds inf` to remove it. Checks that time
   runs out on count as unproved.
+- `--from` takes function names separated by commas and reports only
+  the checks of functions that those can come to. A function counts as
+  called by whatever names it, in its code or in a table, so that one
+  handed on to be called later is included. The totals and the exit
+  status then cover those functions alone.
 - `--reach` looks for [unreachable checks](#whether-a-proof-means-anything).
 - `--keep DIR` keeps the original, instrumented and optimized LLVM IR.
 - Set `CLANG` or pass `--clang` to select the compiler. Pass additional
@@ -385,6 +390,16 @@ With `--audit` another 169 checks open on Apple clang and 156 on
 Homebrew clang. That leaves 946 and 952 open, respectively, or
 95.20% and 95.17% proved. The last two columns include both ordinary
 open checks and conditional checks.
+
+The sizes that reading works with come from a file, so the functions
+that reading can come to matter most. They have 6,229 of the checks:
+
+```sh
+cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
+```
+
+Of those, 261 are open after `--audit` with Apple clang and 270 with
+Homebrew clang, or 95.81% and 95.67% proved.
 
 The library has 63 claims with `RWS_TRUSTED_BOUND()` in 12 sources,
 which the checker takes as given. Of these, 26 are about how much

@@ -2,6 +2,7 @@
 //! each translation unit. Both the CLI and the regression tests use this
 //! pipeline. Only Clang runs outside the current process.
 mod discovery;
+mod reached;
 pub use crate::instrument::{Check, Origin};
 use crate::instrument::{Library, Module, Pass};
 use anyhow::{ensure, Context, Result};
@@ -65,6 +66,8 @@ pub struct FileReport {
     pub conditional: Set<usize>,
     reused: bool,
     pub left: Set<usize>,
+    // In functions that the report was asked to leave out.
+    pub outside: Set<usize>,
 }
 
 pub struct Report {
@@ -363,6 +366,7 @@ impl<'a> Study<'a> {
                     indices: instrumented.indices,
                     conditional: Set::default(),
                     reused: false,
+                    outside: Set::default(),
                 };
                 Ok((report, bodies))
             })
