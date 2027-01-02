@@ -581,17 +581,17 @@ static void predict(const plan* p, const source* key, size_t from, size_t n, dou
   load(key, at, n, y);
 
   if (p->method == AFFINE) {
-    const segment* s = p->pieces;
-    while (from >= s->end) {
-      RWS_TRUSTED_BOUND(s + 1 < p->pieces + RWS_DERIVED_SEGMENTS, "the last segment ends after 'from'");
-      s++;
-    }
-    for (size_t i = 0; i < n; i++) {
-      RWS_TRUSTED_BOUND(RWS_ROOM(s) >= sizeof(segment), "the last segment ends at the count, past this row");
-      if (from + i == s->end) {
-        s++;
-      }
-      y[i] = affine(y[i], s);
+    /* Work one segment at a time, clipping it to this part of the block. */
+    size_t i = 0;
+    for (unsigned j = 0; j < RWS_DERIVED_SEGMENTS && i < n; j++) {
+      const segment* s = &p->pieces[j];
+      if (s->end <= from)
+        continue;
+      size_t end = s->end - from;
+      if (end > n)
+        end = n;
+      for (; i < end; i++)
+        y[i] = affine(y[i], s);
     }
   } else if (paired(p->method)) {
     double z[RUN];
