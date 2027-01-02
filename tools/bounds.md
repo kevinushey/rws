@@ -225,13 +225,14 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_PRESERVES(p, field)` | on every normal return, `p->field` has the value it had at entry |
 | `RWS_STEADY(p)` | nothing changes the struct at `p` while the function runs |
 | `RWS_RETURNS(n)` | what the function returns has `n` elements, or is `NULL` |
+| `RWS_RETURNS_NEW` | what the function returns is memory that nothing has been put in, as an allocator's is |
 | `RWS_RETURNS_AT_MOST(n)` | the unsigned result is at most `n` |
 | `RWS_ADVANCES_AT_MOST(p, n)` | the unsigned byte distance from `p` to the returned pointer is at most `n`. This gives no storage at the result |
 | `RWS_RETURNS_ZERO_OR_AT_LEAST(n)` | the unsigned result is zero or at least `n` |
 | `RWS_ENSURES(claim)`, `RWS_ENSURES_IF_TRUE(claim)` | this is so once it has returned; `result->field` names a field of the struct that it returns a pointer to, and says that the pointer is not `NULL` |
 | `RWS_TABLE_BOUND(table, i, claim)` | `i` is in range and the claim holds for every row of this constant array of structs |
 | `RWS_EACH_BELOW(p, n)` | each element accessed through a local array or a pointer set once is less than `n` |
-| `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n` |
+| `RWS_ELEMENTS_BELOW(n)` | each element of an inline array field is less than the positive constant `n`; each element set in the array that a pointer field holds is less than `n`, a constant or made of other fields of the struct |
 | `RWS_IDS_BELOW(base, n)` | each ID in an inline array of `uint32_t` is below `base + n`, with a positive constant span |
 | `RWS_TAKES_BELOW(p, n)` | each element the helper reads or writes through `p` is less than `n` |
 | `RWS_GHOST(...)` | code that only the checker has |
@@ -239,7 +240,7 @@ They are in `src/rws-bounds.h` and empty in every build.
 | `RWS_ROOM(p)` | within one of these claims: the bytes that there are at `p` |
 | `RWS_TRUSTED_BOUND(claim, why)` | this is so, for a reason the checker cannot see |
 
-All but the last and `RWS_STEADY()` are checked as well as used: what a
+All but the last, `RWS_STEADY()` and `RWS_RETURNS_NEW` are checked as well as used: what a
 function requires where it is called, what it ensures where it returns, and
 what a field or an element has where it is set. A reader of a block inside a
 block works in the output of the outer one, so that `work` has a size that no
@@ -266,6 +267,30 @@ the checker loads the current base at each access, including accesses
 through a saved pointer. Raising the base preserves the upper bound.
 Lowering it requires an immediately preceding zero fill of the whole
 array. The checker compares both the destination and the byte count.
+
+`RWS_ELEMENTS_BELOW(n)` on a pointer field is about the elements that
+were set in the array, not about all that `RWS_HAS()` gives it: new
+memory has none yet. Where `n` names other fields of the struct, the
+bound is what they give at each access. So a store to one of them has
+to leave the bound no lower, unless the pointer is `NULL`: what was set
+under the bound of before is then under the one of now. A local pointer
+read from the field has the bound for as long as the field still holds
+that array. Through it a read uses the bound of now, and a store is
+checked against it.
+
+What is put in such a field is `NULL`, or the result of `malloc()`,
+`calloc()`, `realloc()` or a function with `RWS_RETURNS_NEW` that went
+nowhere but to one such field, to a local pointer that is only compared
+and put there, and to `free()`. `calloc()` needs a bound that is not
+zero, and `realloc()` has to be of what the field held. It can also be a
+local array, or a local pointer to new memory, that was filled under
+`RWS_EACH_BELOW()` with a bound that is no more. The local's note ends
+there. Anything else is reported, and so is any other use of the array:
+given to a function that could write it and has no `RWS_TAKES_BELOW()`,
+returned, stored elsewhere, written as bytes. A copy of the struct, zeros over part of
+it, and the address of the pointer or of a field that bounds it are
+reported as well. A helper that is given the array takes the bound as
+it is at the call, and the bound has to be the same when it returns.
 
 A Boolean or a pointer can select when a requirement applies. For
 example, `RWS_REQUIRES(trial == 0 || n == RWS_BLOCK_SIZE)` says that
@@ -374,6 +399,10 @@ this build, and what comes after a line that is reported.
   the annotated field or local variable and the pointers derived from
   it. Unrelated aliases, including byte views of an enclosing object,
   do not change those elements.
+- An array that a pointer field with an element bound holds is reached
+  through that field alone. What `RWS_RETURNS_NEW` says of a function is
+  taken as given. Zeros or a copy over an object that such a struct is
+  only a member of are not looked at.
 
 It does not look at null pointers, memory that was never set, or whether
 what a function of R's or of the C library is given is large enough.

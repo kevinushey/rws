@@ -176,6 +176,17 @@ impl Body<'_> {
             .map(|(i, a)| (i, argument_value(a)))
             .collect();
         self.pass_elements(name, &args, &pointers)?;
+        // What realloc() returns has what the array had, and may be the
+        // same array: a store through it is looked at as one through that.
+        if name == "realloc" {
+            if let Some(array) = pointers
+                .first()
+                .and_then(|p| self.elements.get(p.1))
+                .cloned()
+            {
+                self.elements.insert(r.into(), array);
+            }
+        }
         if name.starts_with("llvm.ptr.annotation") {
             let ptr = pointers[0].1;
             if let Some(array) = self.elements.get(ptr).cloned() {
@@ -396,6 +407,7 @@ impl Body<'_> {
         }
         self.out.extend(saved);
         self.given(&writable);
+        self.taken_back()?;
         if let Some(sig) = sig {
             let lookup = Lookup::Call(sig, &args);
             for note in notes {

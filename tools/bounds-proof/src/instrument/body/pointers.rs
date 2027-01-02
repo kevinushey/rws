@@ -504,6 +504,7 @@ impl<'a> Body<'a> {
         if kind.starts_with('[') {
             self.field_elements(r, kind)?;
         }
+        self.held_address(r, kind);
         self.size.insert(r.into(), [offset, extent]);
         Ok(())
     }

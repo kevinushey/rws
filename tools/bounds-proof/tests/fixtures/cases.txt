@@ -14,3 +14,4 @@ io buffer contracts, field updates and lengths returned by I/O and R calls
 shift loops consuming a fixed number of bits at a time
 writer whole elements, mode flags, method bytes and borrowed spans
 contracts table entries and field contracts
+held each element of an array that a pointer field holds

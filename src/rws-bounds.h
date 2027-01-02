@@ -62,6 +62,10 @@
 /* Of a function: what it returns is to this many, or is NULL. */
 # define RWS_RETURNS(n) RWS_BOUNDS_NOTE("returns:" RWS_BOUNDS_TEXT(n))
 
+/* Of a function: what it returns is memory that nothing has been put in
+   yet, as an allocator's is. Nothing checks this. */
+# define RWS_RETURNS_NEW RWS_BOUNDS_NOTE("new")
+
 /* Of a function returning an unsigned count, including a byte length. */
 # define RWS_RETURNS_AT_MOST(n) RWS_BOUNDS_NOTE("limit:" RWS_BOUNDS_TEXT(n))
 
@@ -83,7 +87,11 @@
 # define RWS_GHOST(...) __VA_ARGS__
 
 /* An inline array field, possibly nested. Every unsigned element is below
-   this constant. Check assignments wherever the field is used. */
+   this constant. Check assignments wherever the field is used.
+   Or a pointer field: every element that was set in the array it holds
+   is below this, a constant or made of other fields of the struct. Those
+   may only go up while it holds an array, and it is set to new memory or
+   to what was filled under RWS_EACH_BELOW with no greater bound. */
 # define RWS_ELEMENTS_BELOW(n) RWS_BOUNDS_NOTE("elements:" RWS_BOUNDS_TEXT(n))
 
 /* An inline array of uint32_t IDs below the current uint32_t base
@@ -131,6 +139,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_PRESERVES(p, field)
 # define RWS_STEADY(p)
 # define RWS_RETURNS(n)
+# define RWS_RETURNS_NEW
 # define RWS_RETURNS_AT_MOST(n)
 # define RWS_ADVANCES_AT_MOST(p, n)
 # define RWS_RETURNS_ZERO_OR_AT_LEAST(n)

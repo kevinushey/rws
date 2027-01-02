@@ -5,23 +5,35 @@ use notes::Lookup;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Array {
-    kind: String,
-    limit: Limit,
+    pub(super) kind: String,
+    pub(super) limit: Limit,
 }
 
 #[derive(Clone, PartialEq)]
-enum Limit {
+pub(super) enum Limit {
     // A local note can be reached conditionally or repeatedly.
     Slot(String),
     Value(String),
     // The base may have changed since the address was taken.
-    Ids { address: String, span: String },
+    Ids {
+        address: String,
+        span: String,
+    },
+    // What a pointer field held when 'pointer' was read from it, with a
+    // bound that names other fields. The bound may have grown since, and
+    // the field may hold another array by now: see held.rs.
+    Held {
+        base: String,
+        structure: String,
+        field: String,
+        pointer: String,
+    },
     // The address might point into several arrays. No read assumption,
     // and any write through it needs a separate proof.
     Mixed,
 }
 
-fn integer(kind: &str) -> Option<&str> {
+pub(super) fn integer(kind: &str) -> Option<&str> {
     rx!(r"^(?:\[\d+ x )*(i(?:8|16|32|64))\]*$")
         .captures(kind)?
         .get(1)
@@ -34,7 +46,7 @@ fn below(notes: &Notes) -> impl Iterator<Item = (&str, &str)> {
         .filter_map(|s| s.strip_prefix("below:")?.split_once('='))
 }
 
-fn element_type(width: u64) -> Result<String> {
+pub(super) fn element_type(width: u64) -> Result<String> {
     ensure!(
         matches!(width, 1 | 2 | 4 | 8),
         "unsupported integer element width"
@@ -265,33 +277,48 @@ impl Body<'_> {
         }
     }
 
-    fn limit(&mut self, address: &str, kind: &str) -> Option<(String, bool)> {
+    // The bound, and whether it says nothing here: a local note that has
+    // not been come to, or a field that holds another array by now.
+    pub(super) fn limit(&mut self, address: &str, kind: &str) -> Option<(String, Option<String>)> {
         let array = self.elements.get(address)?;
         if array.kind != kind {
             return None;
         }
-        Some(match &array.limit {
-            Limit::Slot(slot) => (self.emit(format!("load i64, ptr {slot}")), true),
-            Limit::Value(value) => (value.clone(), false),
+        Some(match array.limit.clone() {
+            Limit::Slot(slot) => {
+                let most = self.emit(format!("load i64, ptr {slot}"));
+                let unset = self.emit(format!("icmp eq i64 {most}, 0"));
+                (most, Some(unset))
+            }
+            Limit::Value(value) => (value, None),
             Limit::Ids { address, span } => {
-                let span = span.clone();
                 let base = self.emit(format!("load i32, ptr {address}"));
                 let n = self.wide("i32", &base, false);
-                (self.plus(n, span), false)
+                (self.plus(n, span), None)
+            }
+            Limit::Held {
+                base,
+                structure,
+                field,
+                pointer,
+            } => {
+                let most = self.held_bound(&base, &structure, &field, None).ok()?;
+                let moved = self
+                    .held_elsewhere(&base, &structure, &field, &pointer)
+                    .ok()?;
+                (most, Some(moved))
             }
             Limit::Mixed => return None,
         })
     }
 
     pub(super) fn read_element(&mut self, address: &str, kind: &str, value: &str) {
-        if let Some((most, local)) = self.limit(address, kind) {
+        if let Some((most, unknown)) = self.limit(address, kind) {
             let n = self.wide(kind, value, false);
             let under = self.emit(format!("icmp ult i64 {n}, {most}"));
-            let ok = if local {
-                let unset = self.emit(format!("icmp eq i64 {most}, 0"));
-                self.emit(format!("select i1 {unset}, i1 true, i1 {under}"))
-            } else {
-                under
+            let ok = match unknown {
+                Some(unknown) => self.emit(format!("select i1 {unknown}, i1 true, i1 {under}")),
+                None => under,
             };
             self.assume(ok);
         }
@@ -314,7 +341,7 @@ impl Body<'_> {
         }
     }
 
-    fn escape(&mut self) {
+    pub(super) fn escape(&mut self) {
         self.claim(
             "false",
             "uses what has a note on each element other than by element, and so reaches",
@@ -336,7 +363,7 @@ impl Body<'_> {
                     // A branch cannot be inserted in a block's phi list.
                     // Keep only bounds that dominate the join.
                     let mut merged = array;
-                    if matches!(merged.limit, Limit::Ids { .. })
+                    if matches!(merged.limit, Limit::Ids { .. } | Limit::Held { .. })
                         || matches!(&merged.limit, Limit::Value(v) if v.starts_with('%'))
                         || rx!(r"\[ (.+?), %")
                             .captures_iter(rest)
@@ -369,6 +396,11 @@ impl Body<'_> {
                     {
                         continue;
                     }
+                    // What a field with a bound of its own is set to is
+                    // looked at where the field is set.
+                    if kind == "ptr" && value == r && self.holds(to) {
+                        continue;
+                    }
                 }
                 _ => (),
             }
@@ -379,14 +411,19 @@ impl Body<'_> {
 
     pub(super) fn check_container(&mut self, address: &str) {
         let dest = self.same(address);
-        if self.here.iter().any(|(r, structure)| {
-            *r == dest
-                && self.module.info.fields(structure).iter().any(|(field, _)| {
-                    self.field_notes(structure, field)
-                        .iter()
-                        .any(|n| n.starts_with("elements:") || n.starts_with("ids:"))
-                })
-        }) {
+        let noted = |structure: &str| {
+            self.module.info.fields(structure).iter().any(|(field, _)| {
+                self.field_notes(structure, field)
+                    .iter()
+                    .any(|n| n.starts_with("elements:") || n.starts_with("ids:"))
+            })
+        };
+        if self
+            .here
+            .iter()
+            .any(|(r, structure)| *r == dest && noted(structure))
+            || self.typed.get(&dest).is_some_and(|s| noted(s))
+        {
             self.escape();
         }
     }
@@ -404,6 +441,11 @@ impl Body<'_> {
             && !(name.starts_with("llvm.memset.") && last(args[1]) == "0")
         {
             self.check_container(pointers[0].1);
+            if let Some(&(_, from)) = pointers.get(1) {
+                self.copied_out(from);
+            }
+        } else if name.starts_with("llvm.memset.") {
+            self.zeroed(pointers[0].1, last(args[2]));
         }
         let notes = self.notes(name);
         if self.elements.is_empty() && below(notes).next().is_none() {
@@ -428,16 +470,15 @@ impl Body<'_> {
             if ptr == "null" {
                 continue;
             }
-            let ok = if let Some((actual, local)) = self.limit(ptr, &kind) {
+            let ok = if let Some((actual, unknown)) = self.limit(ptr, &kind) {
                 let expected = self.expression(text, Lookup::Call(sig, args), false)?;
                 // A writer can both rely on the bound and write up to it.
                 let cmp = if ty.constant { "ule" } else { "eq" };
                 let fits = self.emit(format!("icmp {cmp} i64 {actual}, {expected}"));
-                if local {
-                    let set = self.emit(format!("icmp ne i64 {actual}, 0"));
-                    self.emit(format!("and i1 {set}, {fits}"))
-                } else {
-                    fits
+                self.lend(name, ptr, &actual);
+                match unknown {
+                    Some(unknown) => self.emit(format!("select i1 {unknown}, i1 false, i1 {fits}")),
+                    None => fits,
                 }
             } else {
                 "false".into()
@@ -459,13 +500,28 @@ impl Body<'_> {
                 && last(args[1]) == "0"
                 && !matches!(self.elements[ptr].limit, Limit::Mixed)
             {
-                if let Limit::Value(bound) = &self.elements[ptr].limit {
+                let bound = match self.elements[ptr].limit.clone() {
+                    Limit::Value(bound) => Some(bound),
+                    Limit::Held {
+                        base,
+                        structure,
+                        field,
+                        ..
+                    } => Some(self.held_bound(&base, &structure, &field, None)?),
+                    _ => None,
+                };
+                if let Some(bound) = bound {
                     let ok = self.emit(format!("icmp ne i64 {bound}, 0"));
                     self.claim(
                         &ok,
                         "clears an array with a zero element bound, and so reaches",
                     );
                 }
+                continue;
+            }
+            // free() is done with the elements. What realloc() returns is
+            // looked at where it is put in a field.
+            if matches!(name, "free" | "realloc") && i == 0 {
                 continue;
             }
             // As for the other field notes, a const input is read only.

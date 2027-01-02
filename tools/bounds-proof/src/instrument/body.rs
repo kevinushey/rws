@@ -3,6 +3,7 @@
 mod calls;
 mod elements;
 mod fields;
+mod held;
 mod locals;
 mod notes;
 mod pointers;
@@ -47,6 +48,12 @@ pub(super) struct Body<'a> {
     single: Map<String, u64>,
     each: IndexMap<String, String>,
     elements: Map<String, elements::Array>,
+    // Where each register is used, once something asks.
+    uses: Option<Map<String, Vec<usize>>>,
+    // The struct that the address of a member is to.
+    typed: Map<String, String>,
+    // Arrays of a field that a call is given, with the bound at the call.
+    lent: Vec<(String, String, String, String, String)>,
     steady: Map<String, String>,
     initializes: Set<FieldKey>,
     // None when tracing uses has already proved the field untouched.
@@ -145,6 +152,9 @@ impl<'a> Body<'a> {
             single: Map::default(),
             each: IndexMap::new(),
             elements: Map::default(),
+            uses: None,
+            typed: Map::default(),
+            lent: vec![],
             steady: Map::default(),
             initializes: Set::default(),
             incoming: Map::default(),

@@ -81,6 +81,9 @@ impl Body<'_> {
                 .context("unsupported load")?
                 .extract();
         self.access(address, kind, "reads");
+        if kind.starts_with(['[', '{', '<', '%']) {
+            self.copied_out(address);
+        }
         self.out.push(line.into());
         if kind != "ptr" {
             if rx!(r"^i\d+$").is_match(kind) {
@@ -108,6 +111,7 @@ impl Body<'_> {
             return Ok(());
         }
         self.load_elements(address, r);
+        self.held_elements(address, r)?;
         if self.kept(address) {
             let at = ["o", "n"].map(|part| {
                 let slot = self.keeps(address, part);
@@ -365,6 +369,9 @@ impl Body<'_> {
                         self.check_pointer(field, value, n, ty, unset)?;
                     }
                 }
+                "elements" if kind == "ptr" && self.member(structure, index)? == "ptr" => {
+                    self.hold(base, structure, field, value)?;
+                }
                 "until" => {
                     let at = self.bounds(value);
                     self.started.insert(
@@ -390,6 +397,11 @@ impl Body<'_> {
                     "ids" if text.split_once('=').is_some_and(|(b, _)| b == field) => {
                         ensure!(ty.unsigned && kind == "i32", "expected a uint32_t ID base");
                         self.change_base(base, structure, other, text, value)?;
+                    }
+                    "elements"
+                        if other != field && mentions() && self.member(structure, at)? == "ptr" =>
+                    {
+                        self.raise(base, structure, other, (field, kind, value), local.as_ref())?;
                     }
                     "where"
                         if other == field
