@@ -1737,6 +1737,7 @@ static inline void rws_pins_add(rws_pins* pins, SEXP key)
 }
 
 /* Note a new string, once the writer's table has its id. */
+RWS_ENSURES(w->pinned_strings.pins.n_added < w->pinned_strings.pins.capacity)
 void rws_string_pins_grow(rws_writer* w);
 RWS_LENDS_TO(w) static inline void rws_writer_track_string(rws_writer* w, SEXP string)
 {
