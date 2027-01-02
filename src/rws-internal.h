@@ -416,6 +416,7 @@ typedef struct rws_diagnostics {
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
+RWS_REQUIRES(count <= R_XLEN_T_MAX && bits <= 64)
 RWS_ENSURES(result == (count * bits + 7) / 8) size_t rws_packed_size(size_t count, unsigned bits);
 
 /* Check the compiled decoder once, before marking the library initialized. */
