@@ -237,6 +237,8 @@ fn claim_of_one_thing_or_another() {
     ] {
         assert_eq!(unproved(&body.replace(claim, to)), BTreeSet::from([2]));
     }
+}
+
 // A constant mask keeps whole fields of a register: bits below an index
 // bound are clear, two masks of one flag byte share its bits, and a
 // shifted or truncated copy has the fields of what it was made from.
