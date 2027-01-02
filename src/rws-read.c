@@ -1673,6 +1673,8 @@ double rws_digits_steps(const uint8_t* data, size_t n, bool real)
 }
 
 /* The string of a number with the bits that digits_bits() gives. */
+RWS_REQUIRES(shape->width <= RWS_DIGITS_MAX)
+RWS_REQUIRES(shape->prefix <= RWS_DIGITS_AFFIX_MAX && shape->suffix <= RWS_DIGITS_AFFIX_MAX)
 static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
 {
   if (bits == (real ? RWS_DIGITS_NA : (uint32_t) NA_INTEGER))
@@ -1688,6 +1690,10 @@ static SEXP make_digits(const rws_digits* shape, uint64_t bits, bool real)
      minus zero has the sign bit. */
   if (!(value >= 0 && value < 1e15) || value != (double) (uint64_t) value || bits >> 63)
     rws_corrupt("invalid number for a string of digits");
+  RWS_TRUSTED_BOUND(
+    (uint64_t) value < 1000000000000000,
+    "the double is a whole number that is at least 0 and less than 1e15, which the checker does not follow"
+  );
   return rws_digits_string(shape, (uint64_t) value);
 }
 
@@ -1706,7 +1712,12 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
   if (shape.width < 1 || shape.width > RWS_DIGITS_MAX || shape.prefix > RWS_DIGITS_AFFIX_MAX ||
       shape.suffix > RWS_DIGITS_AFFIX_MAX)
     rws_corrupt("invalid shape for strings of digits");
+  RWS_GHOST(unsigned width = shape.width; unsigned prefix = shape.prefix; unsigned suffix = shape.suffix;)
   rws_get_bytes(r, shape.affix, shape.prefix + shape.suffix);
+  RWS_TRUSTED_BOUND(
+    shape.prefix == prefix && shape.suffix == suffix,
+    "rws_get_bytes() was given 'affix', and sets no more than its bytes"
+  );
   for (unsigned i = 0; i < shape.prefix + shape.suffix; i++) {
     if (shape.affix[i] == 0 || (unsigned char) shape.affix[i] > 127)
       rws_corrupt("invalid text around digits");
@@ -1717,6 +1728,14 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
     rws_corrupt("invalid numbers for strings of digits");
   bool real = kind == RWS_REAL;
   SEXP numbers = PROTECT(read_atomic(r, kind, real ? REALSXP : INTSXP, real ? sizeof(double) : sizeof(int)));
+  RWS_TRUSTED_BOUND(
+    !real || TYPEOF(numbers) == REALSXP,
+    "read_atomic() returns a vector of the type that it was asked for"
+  );
+  RWS_TRUSTED_BOUND(
+    real || TYPEOF(numbers) == INTSXP,
+    "read_atomic() returns a vector of the type that it was asked for"
+  );
   R_xlen_t n = XLENGTH(numbers);
   if (n > RWS_DIGITS_ROWS)
     rws_corrupt("too many strings of digits");
@@ -1743,6 +1762,10 @@ static RWS_NOINLINE SEXP read_digits(rws_reader* r, uint8_t tag)
       }
     }
 
+    RWS_TRUSTED_BOUND(
+      shape.width == width && shape.prefix == prefix && shape.suffix == suffix,
+      "nothing sets the shape once it is read: rws_get_bytes() was given 'affix' alone, and make_digits() only reads it"
+    );
     SEXP string = make_digits(&shape, bits, real);
     SET_STRING_ELT(x, i, string);
     if (string != NA_STRING)
