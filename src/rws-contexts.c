@@ -363,10 +363,7 @@ static context_key* push_key(rws_histories* histories, size_t rows)
   rws_contexts* h = contexts_of(histories);
   size_t bytes = rows * sizeof(uint32_t);
   while (h->kept >= RWS_CONTEXT_KEYS || h->used + bytes > RWS_CONTEXT_BUDGET)
-  RWS_GHOST({
-    RWS_TRUSTED_BOUND(h->kept > 0, "'used' is what the kept keys count, and 'bytes' alone is within the budget");)
     drop_oldest(histories, h);
-  RWS_GHOST(})
 
   unsigned kept = h->kept;
   memmove(h->keys + 1, h->keys, kept * sizeof(context_key));
