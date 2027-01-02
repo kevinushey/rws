@@ -249,6 +249,17 @@ impl Body<'_> {
             }
             return Ok(());
         }
+        // memcmp() may read all of both, wherever they first differ.
+        if name == "memcmp" && args.len() == 3 && pointers.len() == 2 {
+            let size = last(args[2]);
+            for &(_, p) in &pointers {
+                if size != "0" && !self.one(p, size) {
+                    self.trace_pointer(p);
+                    let at = self.bounds(p);
+                    self.test(at, size, "reads", None);
+                }
+            }
+        }
         match name {
             "rws_table_bound" => return self.table_bound(pointers[0].1, pointers[1].1),
             "rws_room" => {

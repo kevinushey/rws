@@ -431,7 +431,10 @@ this build, and what comes after a line that is reported.
   only a member of are not looked at.
 
 It does not look at null pointers, memory that was never set, or whether
-what a function of R's or of the C library is given is large enough.
+what a function of R's or of the C library is given is large enough. The
+exceptions are `memcpy()`, `memmove()`, `memset()` and `memcmp()`: what they
+read and write is checked, for `memcmp()` the whole of both, wherever they
+first differ.
 
 ## Where it stands
 
