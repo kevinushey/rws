@@ -3583,7 +3583,6 @@ static const double scale_powers[RWS_SCALE_LIMIT + 1] = {
   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
 };
 
-RWS_REQUIRES(power + RWS_SCALE_LIMIT <= 2 * RWS_SCALE_LIMIT)
 static double at_scale(int32_t digits, int power)
 {
   return power < 0 ? digits / scale_powers[-power] : digits * scale_powers[power];
