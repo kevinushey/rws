@@ -2203,7 +2203,7 @@ static inline uint32_t lattice_pattern(uint32_t k, double offset, double scale)
 }
 
 /* The first element that takes 'terms' of the strides, or 'count'. */
-RWS_RETURNS_AT_MOST(count)
+RWS_RETURNS_AT_MOST(count) RWS_REQUIRES(terms <= LATTICE_MAX_STRIDES)
 static inline size_t lattice_reach(const lattice_strides* strides, unsigned terms, size_t count)
 {
   uint64_t sum = 0;
@@ -2806,7 +2806,7 @@ static bool lattice_steps(const uint8_t* codes, size_t count, const lattice_stri
 }
 
 /* The numbers of a block with any other strides. */
-RWS_TAKES(codes, 4 * count) RWS_TAKES(k, 4 * count)
+RWS_TAKES(codes, 4 * count) RWS_TAKES(k, 4 * count) RWS_REQUIRES(strides->count <= LATTICE_MAX_STRIDES)
 static bool lattice_replay(const uint8_t* codes, size_t count, const lattice_strides* strides, uint8_t* k)
 {
   bool reserved = false;
@@ -2842,6 +2842,7 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   size_t left = bytes - FLOAT32_HEADER;
   if (left < 2)
     rws_corrupt("invalid float32 lattice");
+  RWS_TRUSTED_BOUND(bytes >= FLOAT32_HEADER + 2, "the function requires FLOAT32_HEADER of them, and 'left' is what is past those");
   unsigned places = at[0];
   lattice_strides strides = { { 0 }, at[1] };
   at += 2;
@@ -2850,17 +2851,20 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
       left < 4 * (size_t) strides.count + 1)
     rws_corrupt("invalid float32 lattice");
 
+  RWS_GHOST(unsigned n_strides = strides.count;)
   for (unsigned j = 0; j < strides.count; j++) {
     uint32_t stride = load32(at + 4 * j);
     if (stride < 1 || stride >= count || (j && stride <= strides.strides[j - 1]))
       rws_corrupt("invalid float32 lattice");
     strides.strides[j] = stride;
+    RWS_TRUSTED_BOUND(strides.count == n_strides, "a stride is stored in its own place, which is before the count");
   }
   /* Those are the differences that no strides give. */
   if (strides.count == 1 && strides.strides[0] == 1)
     rws_corrupt("invalid float32 lattice");
   at += 4 * strides.count;
   left -= 4 * strides.count;
+  RWS_BOUND(RWS_ROOM(at) >= left);
 
   unsigned n_runs = *at++;
   left--;
@@ -2871,6 +2875,8 @@ static void decode_lattice(rws_reader* r, size_t bytes, size_t count, uint64_t s
   lattice_run runs[LATTICE_MAX_RUNS];
   size_t covered = 0;
   for (unsigned j = 0; j < n_runs; j++) {
+    RWS_BOUND(left > LATTICE_RUN_BYTES * (size_t) (n_runs - j));
+    RWS_BOUND(RWS_ROOM(at) >= left);
     runs[j].length = load32(at);
     memcpy(&runs[j].offset, at + 4, 8);
     if (runs[j].length < 1 || runs[j].length > count - covered || !lattice_offset_allowed(at + 4))
