@@ -29,6 +29,35 @@ fn call_result_and_argument_ranges() {
 }
 
 #[test]
+fn reloaded_field() {
+    let asked = FxHashSet::from_iter([1]);
+    let body = include_str!("fixtures/reload.ll");
+    let left = |s: &str| bounds_proof::unproved(s, &asked, f64::INFINITY);
+    assert!(left(body).is_empty());
+
+    // Clang can leave the pointer equality before either of the reads.
+    let saved = body.find("  %saved =").unwrap();
+    let after = body.find("  %after =").unwrap();
+    let value = body.find("  %value =").unwrap();
+    let swapped = format!("{}{}", &body[after..value], &body[saved..after]);
+    assert!(left(&body.replace(&body[saved..value], &swapped)).is_empty());
+
+    for changed in [
+        body.replace("@llvm.assume(i1 %same)", "@llvm.assume(i1 %kept)"),
+        body.replace("eq ptr %after", "ne ptr %after"),
+        body.replace("ptr %after, %before", "ptr %after, %other"),
+        body.replace("  %value =", "  store i64 8, ptr %before\n  %value ="),
+        body.replace("  %value =", "  call void @change(ptr %where)\n  %value ="),
+        body.replace("load i64, ptr %after", "load volatile i64, ptr %after"),
+        body.replace("load i64, ptr %before", "load i32, ptr %before")
+            .replace("i64 %n", "i32 %n")
+            .replace("i64 %saved", "i32 %saved"),
+    ] {
+        assert_eq!(left(&changed), BTreeSet::from([1]), "{changed}");
+    }
+}
+
+#[test]
 fn conditional_capacity() {
     let asked = FxHashSet::from_iter([1, 2]);
     let body = include_str!("fixtures/guards.ll");

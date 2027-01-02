@@ -295,6 +295,55 @@ impl<'a> Op<'a> {
     }
 }
 
+// Clang can keep both reads of a field after a call even though the
+// equality of the old pointer and the reloaded one is explicit. Remember
+// one ordinary integer load within this block, across only comparisons,
+// pointer reads and llvm.assume. In particular no store or other call
+// may come between the reads.
+#[derive(Default)]
+struct LastRead<'a> {
+    value: &'a str,
+    address: &'a str,
+    width: u32,
+    equal: (&'a str, &'a str),
+}
+
+impl<'a> LastRead<'a> {
+    fn definition(&mut self, reg: &'a str, op: &mut Op<'a>) {
+        if op.op == "icmp" || op.text.starts_with("load ptr, ptr ") {
+            return;
+        }
+        let load = rx!(r"^load i(?:8|16|32|64), ptr (%[-\w.$]+)(?:,|$)");
+        let Some(c) = load.captures(op.text) else {
+            *self = Self::default();
+            return;
+        };
+        let address = c.get(1).unwrap().as_str();
+        if self.width == op.bits
+            && (self.equal == (address, self.address) || self.equal == (self.address, address))
+        {
+            op.op = "reload";
+            op.args.push(self.value);
+        }
+        self.value = reg;
+        self.address = address;
+        self.width = op.bits;
+    }
+
+    fn statement(&mut self, line: &str, defs: &IndexMap<&'a str, Op<'a>>) {
+        let assume = rx!(r"^(?:tail )?call void @llvm\.assume\(i1 (?:noundef )?(%[-\w.$]+)\)");
+        let Some(c) = assume.captures(line) else {
+            *self = Self::default();
+            return;
+        };
+        if let Some(test) = defs.get(&c[1]) {
+            if test.text.starts_with("icmp eq ptr ") && test.op == "icmp" {
+                self.equal = (test.args[1], test.args[2]);
+            }
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub enum End<'a> {
     #[default]
@@ -352,6 +401,7 @@ impl<'a> Code<'a> {
 
     pub fn new(text: &'a str, entry: &'a str) -> Self {
         let mut code = Self::default();
+        let mut read = LastRead::default();
         let mut name = entry;
         let mut ended = true;
         let mut waiting = false;
@@ -387,7 +437,8 @@ impl<'a> Code<'a> {
             let rest = if let Some((reg, rest)) =
                 line.split_once(" = ").filter(|(r, _)| r.starts_with('%'))
             {
-                let op = Op::read(rest);
+                let mut op = Op::read(rest);
+                read.definition(reg, &mut op);
                 if matches!(op.op, "udiv" | "urem") && op.args[1].starts_with('%') {
                     block.nonzero.push((op.bits, op.args[1]));
                     if op.op == "udiv" {
@@ -407,6 +458,7 @@ impl<'a> Code<'a> {
                 block.defs.push(reg);
                 rest
             } else {
+                read.statement(line, &code.defs);
                 line
             };
             ended = true;

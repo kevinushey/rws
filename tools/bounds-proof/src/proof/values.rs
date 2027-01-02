@@ -201,7 +201,7 @@ impl<'a> Proof<'a> {
                     }
                 }
             }
-            "zext" | "freeze" => return self.value(p[0], bits, depth),
+            "zext" | "freeze" | "reload" => return self.value(p[0], bits, depth),
             // Clang can leave a second test of divisibility in the same block.
             // Use the first remainder only for exactly the same SSA operands.
             "urem" if p.iter().all(|s| s.starts_with('%')) => {
