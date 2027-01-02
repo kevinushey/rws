@@ -2047,11 +2047,11 @@ static SEXP partition(rws_reader* r, uint8_t tag, uint8_t flags, const int* grou
   R_xlen_t id = begin(r, x, tag);
 
   bool growable = (flags & RWS_PARTITION_GROWABLE) && rws_serializes_growable();
-  for (R_xlen_t i = 0; i < n; i++) {
-    row_slot* slot = &slots[i];
+  for (R_xlen_t g = 0; g < n; g++) {
+    row_slot* slot = &slots[g];
     uint32_t count = slot->used;
     SEXP element = Rf_allocVector(INTSXP, count);
-    SET_VECTOR_ELT(x, i, element);
+    SET_VECTOR_ELT(x, g, element);
     if (flags & RWS_PARTITION_IDS)
       begin(r, element, RWS_INT | RWS_FLAG_SHARED);
     if (growable)
@@ -2782,7 +2782,7 @@ static SEXP read_bindings(rws_reader* r, SEXP env, R_xlen_t n, const hash_layout
   SEXP names = Rf_allocVector(STRSXP, n);
   keep(r, names);
 
-  staged_bindings bindings;
+  staged_bindings bindings = { 0 };
   if (workspace) {
     SET_VECTOR_ELT(staged, 0, names);
     SET_VECTOR_ELT(staged, 1, Rf_allocVector(VECSXP, n < 64 ? n : 64));
