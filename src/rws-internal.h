@@ -2056,6 +2056,7 @@ bool rws_qr_fits(size_t rows, size_t columns);
    'codes'. Returns how many there are, or zero for more than
    RWS_QR_LEVELS. */
 RWS_TAKES(codes, n) RWS_RETURNS_AT_MOST(RWS_QR_LEVELS)
+RWS_REQUIRES(n <= XLENGTH(x))
 size_t rws_code_vector(SEXP x, size_t n, uint8_t* codes);
 
 /* Whether this can be a QR matrix, which rules out most others within a
