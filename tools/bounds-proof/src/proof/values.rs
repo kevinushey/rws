@@ -182,10 +182,13 @@ impl<'a> Proof<'a> {
         if !(2..=64).contains(&bits) {
             return None;
         }
+        // Bits that `or disjoint` sets are not bits of its operand, or
+        // the result is poison, so the mask keeps a sum of the two.
+        let (operand, set) = c.apart(operand, bits);
         let (register, shift, length) = c.view(operand, bits);
         let at = c.fields.get(register)?;
+        let mut result = num((set & mask.as_u64()?) as i128);
         let mask = (mask.as_u64()? & low_bits(length)) << shift;
-        let mut result = num(0);
         for f in at.windows(2) {
             let field = low_bits(f[1]) & !low_bits(f[0]);
             if mask & field == field {

@@ -494,6 +494,22 @@ impl<'a> Code<'a> {
         view
     }
 
+    // An operand that sets constant bits of a register that has none of
+    // them, as the register and the bits. A mask of it keeps what it
+    // keeps of each, so the register needs no fields but its own.
+    pub fn apart(&self, operand: &'a str, bits: u32) -> (&'a str, u64) {
+        let Some(op) = self.defs.get(operand) else {
+            return (operand, 0);
+        };
+        if op.op != "or" || !op.flags.contains("disjoint") || op.bits != bits || bits > 64 {
+            return (operand, 0);
+        }
+        match Int::unsigned(op.args[1], bits).and_then(|n| n.as_u64()) {
+            Some(set) if op.args[0].starts_with('%') => (op.args[0], set),
+            _ => (operand, 0),
+        }
+    }
+
     pub fn view(&self, operand: &'a str, bits: u32) -> (&'a str, u32, u32) {
         let (register, shift, length, _) = self.trace(operand, bits);
         (register, shift, length)
@@ -515,7 +531,8 @@ impl<'a> Code<'a> {
             let Some(mask) = Int::unsigned(op.args[1], op.bits).and_then(|n| n.as_u64()) else {
                 continue;
             };
-            let (register, shift, length, wide) = self.trace(op.args[0], op.bits);
+            let (operand, _) = self.apart(op.args[0], op.bits);
+            let (register, shift, length, wide) = self.trace(operand, op.bits);
             let entry = masks.entry(register).or_insert((wide, vec![]));
             entry.1.push((mask & low_bits(length)) << shift);
         }

@@ -461,3 +461,14 @@ fn selected_constants() {
     let left = left_in(include_str!("fixtures/chosen-constants.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 4]));
 }
+
+// A mask of a register with constant bits set beside its own keeps
+// fields of the register and the constant bits that it covers. The
+// near misses are a constant bit that the mask drops, bits set that
+// the register may have too, and a difference that is there.
+#[test]
+fn disjoint_masks() {
+    let asked = FxHashSet::from_iter(1..=5);
+    let left = left_in(include_str!("fixtures/disjoint-masks.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 3, 5]));
+}
