@@ -256,6 +256,7 @@ void rws_remember_literal(
     return;
   unsigned width = kind == RWS_INT ? 4 : 8;
   size_t rows = size / width;
+  RWS_TRUSTED_BOUND(rows * width <= size, "a quotient times what it was divided by is no more than what was divided");
   if (histories->predict)
     rws_remember_keys(histories, data, rows, width, vector);
   if (histories->transform)
