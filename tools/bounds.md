@@ -586,7 +586,7 @@ memory than the ordinary audit.
   from `CHAR()` has its `LENGTH()` bytes and a zero byte. For ordinary
   vector types `Rf_allocVector()` returns the requested length. The
   condition on the type stays in the IR so a function such as
-  `read_atomic()` can establish it for a type passed by its caller.
+  `allocate_atomic()` can establish it for a type passed by its caller.
   `PROTECT()` returns the same object. The checker recognizes R API calls
   through the runtime table by member index or by the byte offsets in
   clang's debug information.
@@ -641,13 +641,13 @@ first differ.
 ## Where it stands
 
 In January 2027, with `--jobs 1 --seconds 10 --stats`, Apple clang 21
-settles 18,799 of the library's 21,082 checks. The prover settles another
-1,751, leaving 532 open. Of those, 39 concern memory of unknown size.
-With `--audit` another 215 checks open, leaving 747 open in all
-(96.46% proved).
+settles 18,843 of the library's 21,120 checks. The prover settles another
+1,746, leaving 531 open. Of those, 39 concern memory of unknown size.
+With `--audit` another 213 checks open, leaving 744 open in all
+(96.48% proved).
 
-The reader and decoders account for **7,200 checks**. Apple clang 21
-leaves 796 of them to the prover and Homebrew clang 23.1.8 leaves 782.
+The reader and decoders account for **7,225 checks**. Apple clang 21
+leaves 785 of them to the prover and Homebrew clang 23.1.8 leaves 770.
 Both runs finish with **zero open checks and zero conditional checks**
 under the assumptions below. To repeat the audit from `tools/bounds-proof`,
 start at all four reader entry points.
@@ -681,45 +681,53 @@ at the calls to the decoders. For example, the caller of the matrix
 decoder must supply enough bytes for the declared element count and
 width. The decoder in turn checks its offsets within that buffer.
 
-The library has 148 uses of `RWS_TRUSTED_BOUND()` in 19 C sources.
-Of these, 38 describe the space available through a pointer and 110
-describe values. There are 40 in `rws-read.c`. These counts include each
+The library has 103 uses of `RWS_TRUSTED_BOUND()` in 15 C sources.
+Of these, 33 describe the space available through a pointer and 70
+describe values. There are 23 in `rws-read.c`. These counts include each
 macro definition once. The copy header also has the shared
 `RWS_TRUSTED_PREFIX()` note. The audit takes these claims as given.
 
 The first reader audit with no open checks used 215 trusted bounds.
 Of the 109 added or changed in that work, three were redundant. The
-table tracks the other 106 by the main fact each needs. Eight older
-assumptions have also been removed.
+table tracks the other 106 by the main fact each needs. Another 21
+assumptions predate that audit and have also been removed.
 
 | What needs proving | Initially | Removed | Remaining |
 |---|---:|---:|---:|
-| Function contracts and state across calls | 39 | 14 | 25 |
-| Pointer extents | 18 | 14 | 4 |
-| Loop invariants, indices and arithmetic | 26 | 16 | 10 |
+| Function contracts and state across calls | 39 | 39 | 0 |
+| Pointer extents | 18 | 15 | 3 |
+| Loop invariants, indices and arithmetic | 26 | 22 | 4 |
 | Context model and trees | 23 | 12 | 11 |
-| Total | 106 | 56 | 50 |
+| Total | 106 | 88 | 18 |
 
-For example, `block_codes()` returns enough codes for a block.
-Each pointer in `block_keys` now has that block length, checked where
-`resolve()` stores the pointer. The matrix reader checks the space
-available in both a shared dictionary and a newly allocated column.
-The row map records its row count when allocating the index. Both
-numeric and string columns check that the cached source has enough
-bytes for the rows. The string reader still relies on the range of
-the indices in a saved map, including the one it prefetches.
+In `read_atomic()` each layout now reads its dimensions, allocates its
+vector and calls its decoder in the same branch. For example,
+`rws_matrix_shape()` checks that the length it returns is the product
+of the two dimensions. The caller gives `rws_read_matrix()` those same
+dimensions and a buffer large enough for that many elements. A retained
+column key carries the number of rows available even while a dictionary
+is being filled in pieces.
 
-The context decoder checks the allocation and initialization of each
-tree level in `start_tree()`. Traversals count in nodes. Before forming
-a pointer, `tree_node()` checks that the whole node fits in the backing
-allocation. Which symbol a search can return still depends on the
-model's counts.
+A saved row map has one bound on its length and another on the values
+of its indices. The reader checks each index before storing it. Both
+the string lookup and its prefetch use that bound. For a partition,
+the reader counts rows by group, allocates the groups, then checks the
+space left in each one as it fills it. A run of rows can use one check
+for the whole run.
 
-For a partition, the checker verifies that every group number is
-in range when counting and placing rows. It still needs to relate
-each group's writes to the number of slots allocated from the first
-pass. The QR decoder needs a similar proof for the scalars and
-lookup values of successive columns.
+The annotations in `rws-bounds.h` compile away in a package build.
+The audit also uses ordinary C checks. These include the space in a
+partition, the key lengths for a prediction band and the capacity of
+the context tree. In particular, `tree_node()` checks the backing
+allocation before forming the pointer. Omitting a check like this
+would require a separate proof for the build that omits it.
+
+The remaining three pointer extents concern the string table directory,
+its pages and the end pointer returned by `strtoull()`. The four loop
+assumptions concern the dense prefix of a missingness mask, the indices
+in `gather_width()` and the scalars and lookup values of successive QR
+columns. The context model still relies on the counts that determine
+which symbols a search can return and where each context has entries.
 
 The table covers the whole library with Apple clang 21. The last
 column includes conditional checks. All remaining open checks are
@@ -731,12 +739,12 @@ call in `find_polynomial()` on the writer side.
 | Source | Checks | Open | Open with `--audit` |
 |---|---:|---:|---:|
 | `rws-api.c` | 315 | 0 | 0 |
-| `rws-columns.c` | 493 | 9 | 9 |
+| `rws-columns.c` | 488 | 9 | 9 |
 | `rws-compat.c` | 304 | 5 | 6 |
 | `rws-compress.c` | 2,019 | 43 | 50 |
-| `rws-contexts.c` | 1,905 | 71 | 91 |
+| `rws-contexts.c` | 1,906 | 71 | 91 |
 | `rws-decompress.c` | 446 | 0 | 0 |
-| `rws-derived.c` | 953 | 37 | 40 |
+| `rws-derived.c` | 952 | 37 | 40 |
 | `rws-digits.c` | 64 | 3 | 3 |
 | `rws-errors.c` | 58 | 0 | 0 |
 | `rws-exp.c` | 25 | 0 | 0 |
@@ -746,15 +754,15 @@ call in `find_polynomial()` on the writer side.
 | `rws-history.c` | 202 | 0 | 0 |
 | `rws-io.c` | 1,037 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 |
-| `rws-masks.c` | 174 | 3 | 3 |
-| `rws-matrix.c` | 581 | 34 | 39 |
+| `rws-masks.c` | 183 | 3 | 3 |
+| `rws-matrix.c` | 596 | 34 | 39 |
 | `rws-policy.c` | 82 | 0 | 0 |
-| `rws-predict.c` | 729 | 12 | 21 |
-| `rws-predictions.c` | 555 | 10 | 12 |
-| `rws-product.c` | 286 | 14 | 16 |
-| `rws-qr.c` | 2,460 | 58 | 124 |
-| `rws-read.c` | 1,923 | 0 | 0 |
-| `rws-rows.c` | 555 | 41 | 49 |
+| `rws-predict.c` | 713 | 12 | 21 |
+| `rws-predictions.c` | 531 | 10 | 12 |
+| `rws-product.c` | 311 | 14 | 16 |
+| `rws-qr.c` | 2,465 | 58 | 124 |
+| `rws-read.c` | 1,929 | 0 | 0 |
+| `rws-rows.c` | 578 | 40 | 46 |
 | `rws-table.c` | 45 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 |
 | `rws-timestamps.c` | 73 | 0 | 0 |
