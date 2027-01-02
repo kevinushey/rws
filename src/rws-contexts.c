@@ -3569,22 +3569,54 @@ const uint32_t* rws_read_context_symbols(rws_reader* r, const rws_context_plan* 
   return symbols;
 }
 
+/* Check each batch before indexing. A writer uses every value in
+   the dictionary, so one of the batches must use the last one. */
+RWS_TAKES(data, n * width) RWS_TAKES(values, distinct * width)
+RWS_TAKES(numbers, n) RWS_CHECKS_RANGE(numbers, 0, distinct)
+RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(n <= 256 && distinct <= RWS_CONTEXT_MAX_ROWS)
+static bool gather_values(
+  uint8_t* data,
+  const uint8_t* values,
+  const uint32_t* numbers,
+  size_t n,
+  unsigned width,
+  size_t distinct
+) {
+  bool valid = true, last = false;
+  for (size_t i = 0; i < n; i++) {
+    valid &= numbers[i] < distinct;
+    last |= numbers[i] == distinct - 1;
+    RWS_CHECKED_AT(numbers, i, valid);
+  }
+  if (!valid)
+    rws_corrupt("invalid coded column");
+  rws_gather(data, values, numbers, n, width RWS_GHOST(, distinct));
+  return last;
+}
+
 /* Put the 'n' values that 'symbols' numbers into 'data', of which 'symbols'
    can be the last four bytes for each row: a row's value ends no later
    than the number of the row after it starts. */
 RWS_TAKES(data, n * width) RWS_TAKES(symbols, n)
 RWS_REQUIRES(width == 4 || width == 8) RWS_REQUIRES(n <= LOOK_ROWS)
 RWS_TAKES(values, distinct * width) RWS_REQUIRES(distinct <= RWS_CONTEXT_MAX_ROWS)
-static void place_values(uint8_t* data, const uint8_t* values, const uint32_t* symbols, size_t n, unsigned width
-                         RWS_GHOST(, size_t distinct))
-{
+static bool place_values(
+  uint8_t* data,
+  const uint8_t* values,
+  const uint32_t* symbols,
+  size_t n,
+  unsigned width,
+  size_t distinct
+) {
   uint32_t numbers[256];
   const size_t most = sizeof(numbers) / sizeof(numbers[0]);
+  bool last = false;
   for (size_t start = 0; start < n; start += most) {
     size_t count = n - start < most ? n - start : most;
     memcpy(numbers, symbols + start, count * sizeof(uint32_t));
-    rws_gather(data + start * width, values, numbers, count, width RWS_GHOST(, distinct));
+    last |= gather_values(data + start * width, values, numbers, count, width, distinct);
   }
+  return last;
 }
 
 /* The 'n' elements of 'data' from its steps, or its differences from
@@ -3649,23 +3681,17 @@ void rws_read_contexts(rws_reader* r, const rws_context_plan* shape, uint8_t* da
   uint32_t* symbols = (uint32_t*) data + (width / sizeof(uint32_t) - 1) * shape->rows;
   read_symbols(r, shape, symbols);
 
-  /* a writer uses every distinct value */
-  uint32_t highest = 0;
-  for (size_t i = 0; i < shape->rows; i++) {
-    if (symbols[i] > highest)
-      highest = symbols[i];
-  }
-  if (highest + 1 != shape->distinct)
-    rws_corrupt("invalid coded column");
-
   /* The values can be as many as a quarter of the rows, and far apart. */
+  bool last = false;
   for (size_t start = 0; start < shape->rows; start += LOOK_ROWS) {
     if (start != 0)
       R_CheckUserInterrupt();
 
     size_t count = shape->rows - start > LOOK_ROWS ? LOOK_ROWS : shape->rows - start;
-    place_values(data + start * width, h->values, symbols + start, count, width RWS_GHOST(, shape->distinct));
+    last |= place_values(data + start * width, h->values, symbols + start, count, width, shape->distinct);
   }
+  if (!last)
+    rws_corrupt("invalid coded column");
   unsigned transform = (shape->model & MODEL_TRANSFORM) >> TRANSFORM_SHIFT;
   if (transform != VALUES)
     undo_transform(data, shape->rows, width, transform, shape->key);

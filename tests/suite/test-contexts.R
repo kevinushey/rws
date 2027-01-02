@@ -1252,6 +1252,12 @@ test_that("a reader decodes a coded vector as its stream says", {
   key <- c(0L, symbols[-length(symbols)] + 1L)
   stream <- context_stream(symbols, values, picks = 2L, before = list(plain_item(key), plain_item(1:2048)))
   expect_identical(rws_unserialize(stream), list(key, 1:2048, expected))
+
+  # Only the first batch or only the last one uses the last value.
+  for (at in c(2L, 1025L)) {
+    symbols <- replace(integer(1025), at, 1L)
+    expect_identical(read_context_stream(symbols, c(5L, 9L)), 5L + 4L * symbols)
+  }
 })
 
 # Every number once, and then 60,000 rows of which a third have one number,
