@@ -97,8 +97,8 @@ instrumenting and optimizing the library and writing the report. Both
 are wall times and exclude the Cargo build.
 
 On an arm64 Mac with Apple clang 21 and Rust 1.89.0, three runs with
-ten workers gave a median proof time of 4.36 s and a median total of
-7.89 s. Clang left checks in 345 functions.
+ten workers gave a median proof time of 9.24 s and a median total of
+13.56 s. Clang left checks in 469 functions.
 
 ## How it works
 
@@ -376,19 +376,19 @@ what a function of R's or of the C library is given is large enough.
 ## Where it stands
 
 In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-17,452 of the library's 19,542 checks. The prover settles
-another 1,280, leaving 810 open. With Homebrew clang 23.1.8 the
-corresponding counts are 17,515, 1,203 and 824. Both leave 97 open
-checks on memory of unknown size.
+17,646 of the library's 19,724 checks. The prover settles
+another 1,301, leaving 777 open. With Homebrew clang 23.1.8 the
+corresponding counts are 17,705, 1,223 and 796. They leave 86 and 92
+open checks on memory of unknown size.
 
-With `--audit` another 175 checks open on Apple clang and 166 on
-Homebrew clang. That leaves 985 and 990 open, respectively, or
-94.96% and 94.93% proved. The last two columns include both ordinary
+With `--audit` another 169 checks open on Apple clang and 156 on
+Homebrew clang. That leaves 946 and 952 open, respectively, or
+95.20% and 95.17% proved. The last two columns include both ordinary
 open checks and conditional checks.
 
-The library has 67 claims with `RWS_TRUSTED_BOUND()` in 14 sources,
-which the checker takes as given. Of these, 30 are about how much
-memory a pointer has: what R gives for a vector, a string or a variable
+The library has 63 claims with `RWS_TRUSTED_BOUND()` in 12 sources,
+which the checker takes as given. Of these, 26 are about how much
+memory a pointer has: what R gives for a vector or a variable
 it looks up, what the caller of the C interface passes, and the streams
 of a block of records.
 The other 37 are about values, most of them the contents of an array
@@ -402,35 +402,35 @@ The checker still needs to verify all three at the call in
 | Source | Checks | Open (Apple 21) | Open (23.1.8) | Audited open (Apple 21) | Audited open (23.1.8) |
 |---|---:|---:|---:|---:|---:|
 | `rws-api.c` | 300 | 1 | 1 | 1 | 1 |
-| `rws-columns.c` | 414 | 15 | 15 | 16 | 16 |
-| `rws-compat.c` | 301 | 9 | 9 | 10 | 10 |
-| `rws-compress.c` | 1,898 | 44 | 43 | 51 | 49 |
-| `rws-contexts.c` | 1,745 | 120 | 121 | 145 | 144 |
-| `rws-decompress.c` | 430 | 0 | 0 | 0 | 0 |
-| `rws-derived.c` | 849 | 37 | 35 | 40 | 37 |
-| `rws-digits.c` | 54 | 4 | 4 | 4 | 4 |
+| `rws-columns.c` | 421 | 15 | 15 | 16 | 16 |
+| `rws-compat.c` | 301 | 4 | 9 | 5 | 10 |
+| `rws-compress.c` | 1,984 | 45 | 44 | 50 | 48 |
+| `rws-contexts.c` | 1,768 | 119 | 120 | 144 | 143 |
+| `rws-decompress.c` | 438 | 0 | 0 | 0 | 0 |
+| `rws-derived.c` | 852 | 37 | 35 | 40 | 37 |
+| `rws-digits.c` | 56 | 4 | 4 | 4 | 4 |
 | `rws-errors.c` | 57 | 1 | 1 | 1 | 1 |
 | `rws-exp.c` | 25 | 4 | 4 | 4 | 4 |
-| `rws-filter.c` | 1,113 | 45 | 56 | 66 | 75 |
-| `rws-format.c` | 306 | 1 | 1 | 1 | 1 |
+| `rws-filter.c` | 1,119 | 45 | 56 | 65 | 74 |
+| `rws-format.c` | 311 | 1 | 1 | 1 | 1 |
 | `rws-glm.c` | 217 | 8 | 8 | 8 | 8 |
-| `rws-history.c` | 161 | 7 | 7 | 9 | 9 |
-| `rws-io.c` | 974 | 1 | 1 | 1 | 1 |
+| `rws-history.c` | 164 | 7 | 7 | 9 | 9 |
+| `rws-io.c` | 978 | 1 | 1 | 1 | 1 |
 | `rws-log.c` | 92 | 0 | 0 | 0 | 0 |
-| `rws-masks.c` | 138 | 14 | 14 | 14 | 14 |
-| `rws-matrix.c` | 471 | 34 | 33 | 34 | 34 |
+| `rws-masks.c` | 139 | 11 | 11 | 11 | 11 |
+| `rws-matrix.c` | 472 | 32 | 32 | 37 | 34 |
 | `rws-policy.c` | 82 | 0 | 0 | 0 | 0 |
-| `rws-predict.c` | 584 | 18 | 17 | 25 | 23 |
+| `rws-predict.c` | 585 | 18 | 17 | 25 | 23 |
 | `rws-predictions.c` | 516 | 15 | 15 | 17 | 17 |
-| `rws-product.c` | 245 | 15 | 15 | 18 | 18 |
-| `rws-qr.c` | 2,329 | 122 | 122 | 148 | 147 |
-| `rws-read.c` | 1,672 | 53 | 58 | 70 | 75 |
-| `rws-rows.c` | 542 | 43 | 43 | 54 | 54 |
+| `rws-product.c` | 245 | 13 | 13 | 16 | 16 |
+| `rws-qr.c` | 2,337 | 110 | 110 | 137 | 136 |
+| `rws-read.c` | 1,673 | 52 | 56 | 69 | 72 |
+| `rws-rows.c` | 543 | 43 | 43 | 54 | 54 |
 | `rws-table.c` | 43 | 0 | 0 | 0 | 0 |
 | `rws-text.c` | 101 | 1 | 1 | 1 | 1 |
-| `rws-timestamps.c` | 68 | 2 | 2 | 4 | 4 |
-| `rws-wrappers.c` | 188 | 2 | 2 | 4 | 4 |
-| `rws-write.c` | 3,627 | 194 | 196 | 239 | 239 |
+| `rws-timestamps.c` | 70 | 2 | 2 | 4 | 4 |
+| `rws-wrappers.c` | 188 | 0 | 0 | 0 | 0 |
+| `rws-write.c` | 3,647 | 188 | 190 | 226 | 227 |
 
 The pointer and context tables use `rws_slot_capacity()` to derive
 the allocation from the hash shift and check that its byte count
