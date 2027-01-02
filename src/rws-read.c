@@ -94,8 +94,8 @@ static void grow_table(rws_reader* r, rws_id_table* table)
       );
       for (R_xlen_t i = 0; i < n; i++)
         SET_STRING_ELT(page, i, r->first_strings[i]);
-      RWS_GHOST(r->first_strings_room = (size_t) size;)
       r->first_strings = STRING_PTR_RO(page);
+      RWS_GHOST(r->first_strings_room = (size_t) size;)
     } else {
       for (R_xlen_t i = 0; i < n; i++) {
         SET_VECTOR_ELT(page, i, VECTOR_ELT(table->page, i));
