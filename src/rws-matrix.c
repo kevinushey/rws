@@ -455,6 +455,8 @@ bool rws_few_rows(const uint8_t* data, size_t n, size_t rows, unsigned width)
    have about (m - 1) s^2 / 2r repeats among 's' of 'r' rows. That can be
    as few as one or two of the most rows, so one more than were seen
    count. */
+RWS_TAKES(data, n * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(rows > 0 && rows <= RWS_MATRIX_MAX_ROWS && n == rows * (n / rows))
 static bool rows_repeat(const uint8_t* data, size_t n, size_t rows, unsigned width)
 {
   int at[SAMPLE_ROWS];
@@ -698,6 +700,7 @@ static size_t index_blocks(rws_writer* w, const int* index, size_t rows, bool em
 /* Only an independent dictionary that made it to the stream takes a slot.
    Both sides own a copy, including when the column holds QR scales. */
 RWS_TAKES(values, count * width) RWS_REQUIRES(width == 4 || width == 8)
+RWS_REQUIRES(count <= RWS_MATRIX_MAX_ROWS)
 static void remember_dictionary(rws_histories* h, const uint8_t* values, size_t count, unsigned width)
 {
   size_t bytes = count * width;
