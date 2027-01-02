@@ -29,7 +29,6 @@ static SEXP strings(const char* const* values, int n)
   return result;
 }
 
-RWS_CONSTANT(RWS_MEMORY_ERROR)
 RWS_REQUIRES(class <= RWS_VALUE(RWS_MEMORY_ERROR))
 static SEXP classes_of(rws_error_class class)
 {

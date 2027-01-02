@@ -416,7 +416,7 @@ typedef struct rws_diagnostics {
 } rws_diagnostics;
 
 /* The number of bytes that 'count' elements of 'bits' bits each pack into. */
-RWS_RETURNS_AT_MOST((count * bits + 7) / 8) size_t rws_packed_size(size_t count, unsigned bits);
+RWS_ENSURES(result == (count * bits + 7) / 8) size_t rws_packed_size(size_t count, unsigned bits);
 
 /* Check the compiled decoder once, before marking the library initialized. */
 void rws_check_decimal_decoder(void);
@@ -743,7 +743,7 @@ RWS_GIVES void* rws_copy_lent(rws_histories* histories, const void* lent, size_t
 /* Room for 'bytes' that a history fills in itself, to drop the same way. */
 RWS_GIVES RWS_RETURNS(bytes) void* rws_own_copy(size_t bytes);
 /* Another holder of a copy. Returns the copy. */
-RWS_GIVES void* rws_hold_copy(void* copy);
+RWS_GIVES RWS_RETURNS_GIVEN(copy) void* rws_hold_copy(void* copy);
 void rws_drop_copy(void* copy);
 /* The same for a copy of all of a vector, which a predictor key can share
    while it refers to less: once the row map source and the context key

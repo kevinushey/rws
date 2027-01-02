@@ -198,6 +198,8 @@ typedef enum rws_error_class {
  * makes one, for the call that Rf_error() would report. The library
  * signals its errors in no other way once it is initialized.
  */
+RWS_CONSTANT(RWS_MEMORY_ERROR)
+RWS_REQUIRES(class <= RWS_VALUE(RWS_MEMORY_ERROR))
 RWS_NORETURN void rws_raise(rws_error_class class, const char* format, ...) RWS_PRINTF(2, 3);
 
 #define rws_error(...) rws_raise(RWS_ERROR, __VA_ARGS__)
