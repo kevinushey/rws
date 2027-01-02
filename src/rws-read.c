@@ -2171,6 +2171,10 @@ static SEXP read_cells(rws_reader* r, uint8_t tag, SEXP* last)
       read_attributes(r, cell, -1);
     *last = cell;
     if (i + 1 < n) {
+      RWS_TRUSTED_BOUND(
+        types == R_NilValue || XLENGTH(types) == n,
+        "'types' is still R_NilValue, which is one object for as long as R runs, or the vector of 'n' bytes made above"
+      );
       uint8_t type = types != R_NilValue ? RAW(types)[i + 1] : RWS_SHAPE_LIST;
       SEXP next = new_cell(type);
       SETCDR(cell, next);
