@@ -433,8 +433,14 @@ fn library_regressions() -> Result<()> {
             .into(),
     )?;
     let cases: Vec<_> = include_str!("fixtures/cases.txt").lines().collect();
+    // Each worker can run a separate clang process. Keep the usual
+    // cap of four, but respect a smaller worker budget for the tests.
+    let workers = std::env::var("RAYON_NUM_THREADS")
+        .ok()
+        .and_then(|n| n.parse::<std::num::NonZeroUsize>().ok())
+        .map_or(4, |n| n.get().min(4));
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
+        .num_threads(workers)
         .stack_size(16 << 20)
         .build()?;
     let outcomes: Vec<_> = pool.install(|| {

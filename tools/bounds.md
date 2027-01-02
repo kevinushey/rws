@@ -132,6 +132,13 @@ Mark each line that should be reported with `//!` at the end. The tests
 also run every case in reachability mode. The direct LLVM cases cover
 instructions that clang could simplify away in the C tests.
 
+The C cases use up to four workers. To run one build job, one Rust
+test and one C case at a time, use
+
+```sh
+RAYON_NUM_THREADS=1 RUST_TEST_THREADS=1 cargo test --release --locked --jobs 1
+```
+
 ### Timing the checker
 
 Run this from the repository root.
