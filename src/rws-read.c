@@ -1997,6 +1997,7 @@ static RWS_NOINLINE SEXP read_partition(rws_reader* r, uint8_t tag, SEXPTYPE typ
      together are as long: no more of them than rows, or the empty ones
      would take memory that nothing in the input stands for. */
   SEXP groups = PROTECT(read_atomic(r, RWS_INT, INTSXP, sizeof(int)));
+  RWS_TRUSTED_BOUND(TYPEOF(groups) == INTSXP, "read_atomic() returns a vector of the type that it was asked for");
   size_t rows = (size_t) XLENGTH(groups);
   if (rows > INT_MAX || length > rows)
     rws_corrupt("invalid length of a list of row numbers");
