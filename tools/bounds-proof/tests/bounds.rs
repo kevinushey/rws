@@ -428,3 +428,13 @@ fn signed_least() {
     let left = left_in(include_str!("fixtures/signed-least.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 3, 4, 7, 9, 11]));
 }
+
+// A signed division or shift of a number that is not negative is the
+// unsigned one. The near misses divide and shift what may be negative,
+// and divide by a negative number.
+#[test]
+fn signed_halves() {
+    let asked = FxHashSet::from_iter(1..=5);
+    let left = left_in(include_str!("fixtures/signed-halves.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 3, 5]));
+}

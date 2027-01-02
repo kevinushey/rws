@@ -339,8 +339,8 @@ impl<'a> Proof<'a> {
                     out.push(of(0).scale(&Int::pow2(n)).minus(&itself));
                 }
             }
-            "udiv" | "lshr" => {
-                let by = if op == "udiv" {
+            "udiv" | "lshr" | "sdiv" | "ashr" => {
+                let by = if matches!(op, "udiv" | "sdiv") {
                     Some(of(1))
                 } else {
                     Int::unsigned(p[1], bits)
@@ -348,9 +348,20 @@ impl<'a> Proof<'a> {
                         .filter(|&s| s < bits)
                         .map(|shift| Poly::constant(Int::pow2(shift)))
                 };
-                if let Some(by) = by {
+                let divided = of(0);
+                // A signed division and shift are the unsigned ones of
+                // a number that is not negative as signed, by a
+                // constant that is not either. Of a negative number
+                // nothing is said.
+                let half = maximum(bits - 1);
+                let plain = matches!(op, "udiv" | "lshr")
+                    || by
+                        .as_ref()
+                        .is_some_and(|by| by.value().is_some_and(|n| *n <= half.at))
+                        && self.bounded(&half.minus(&divided), c.home[r]);
+                if !plain {
+                } else if let Some(by) = by {
                     let whole = itself.times(&by);
-                    let divided = of(0);
                     out.push(divided.minus(&whole));
                     out.push(whole.plus(&by).offset(-1).minus(&divided));
                     // A product of x and y divided by a constant c. The
@@ -377,7 +388,7 @@ impl<'a> Proof<'a> {
                         }
                     }
                 } else {
-                    out.push(of(0).minus(&itself));
+                    out.push(divided.minus(&itself));
                     // With a variable shift, shifting all ones by the
                     // same amount gives the largest possible result.
                     if p[1].starts_with('%') && p[0] != "-1" {
