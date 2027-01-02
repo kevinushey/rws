@@ -438,3 +438,15 @@ fn signed_halves() {
     let left = left_in(include_str!("fixtures/signed-halves.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 3, 5]));
 }
+
+// A constant shifted by a register that is at most s is at most the
+// constant shifted by s, and a number below two to the j has all but
+// j leading zeros. The near misses have one more entry than a mask
+// covers, a shift that loses the constant, a shift that nothing
+// bounds, and one leading zero more than there may be.
+#[test]
+fn shifted_constants() {
+    let asked = FxHashSet::from_iter(1..=7);
+    let left = left_in(include_str!("fixtures/shifted-constants.ll"), &asked);
+    assert_eq!(left, BTreeSet::from([2, 4, 5, 7]));
+}

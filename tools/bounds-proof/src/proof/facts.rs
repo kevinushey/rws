@@ -20,6 +20,16 @@ fn origin(name: &str) -> &str {
     }
 }
 
+// The width and the register that a call of a bit count such as
+// "@llvm.cttz.i" is of.
+pub(super) fn counted<'a>(text: &'a str, name: &str) -> Option<(u32, &'a str)> {
+    let rest = &text[text.find(name)? + name.len()..];
+    let (bits, rest) = rest.split_once('(')?;
+    let first = crate::ir::split_arguments(&rest[..rest.rfind(')')?]).next()?;
+    let operand = first.rsplit(' ').next().filter(|x| x.starts_with('%'))?;
+    Some((bits.parse().ok()?, operand))
+}
+
 fn compare(test: &str, p: &Poly, q: &Poly) -> Poly {
     let diff = if matches!(test, "ugt" | "uge") {
         p.minus(q)
@@ -283,13 +293,6 @@ impl<'a> Proof<'a> {
     // same number wherever the zeros are counted, being made before.
     fn single_bit(&mut self, r: &'a str, y: &Poly, depth: usize) -> Option<Ways> {
         let c = self.code;
-        let counted = |text: &'a str, name: &str| -> Option<(u32, &'a str)> {
-            let rest = &text[text.find(name)? + name.len()..];
-            let (bits, rest) = rest.split_once('(')?;
-            let first = crate::ir::split_arguments(&rest[..rest.rfind(')')?]).next()?;
-            let operand = first.rsplit(' ').next().filter(|x| x.starts_with('%'))?;
-            Some((bits.parse().ok()?, operand))
-        };
         let (bits, x) = counted(c.defs.get(r)?.text, "@llvm.cttz.i")?;
         let k = y.value()?.as_u32().filter(|k| *k < bits)?;
         let home = c.home[r];

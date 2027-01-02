@@ -337,6 +337,20 @@ impl<'a> Proof<'a> {
                     .filter(|n| *n < bits)
                 {
                     out.push(of(0).scale(&Int::pow2(n)).minus(&itself));
+                } else if let Some(n) = Int::unsigned(p[0], bits) {
+                    // A constant shifted by at most s places is at
+                    // most the constant shifted by s, and at least
+                    // the constant, where that loses no bits.
+                    let by = of(1);
+                    let home = c.home[r];
+                    let most = self.least(bits - 1, home, |s| num(s.into()).minus(&by));
+                    let shifted = most.map(|s| &n * &Int::pow2(s));
+                    if let Some(shifted) = shifted.filter(|m| *m < Int::pow2(bits)) {
+                        out.extend([
+                            Poly::constant(shifted).minus(&itself),
+                            itself.minus(&Poly::constant(n)),
+                        ]);
+                    }
                 }
             }
             "udiv" | "lshr" | "sdiv" | "ashr" => {
@@ -526,9 +540,36 @@ impl<'a> Proof<'a> {
                 }
             }
         }
+        // A number below two to the j has all but its low j bits 0.
+        if let Some((width, x)) = super::facts::counted(ins.text, "@llvm.ctlz.i") {
+            let x = self.value(x, width, 0);
+            let home = c.home[r];
+            let low = self.least(width, home, |j| maximum(j).minus(&x));
+            if let Some(j) = low.filter(|j| *j < width) {
+                out.push(itself.clone().offset(i128::from(j) - i128::from(width)));
+            }
+        }
         if let Some((l, h)) = ins.range {
             out.extend([itself.clone().offset(-l), num(h - 1).minus(&itself)]);
         }
         out
+    }
+
+    // The least n up to 'most' at which what 'goal' gives is shown not
+    // to be negative, for a goal that holds from some n on.
+    fn least(&mut self, most: u32, home: &'a str, goal: impl Fn(u32) -> Poly) -> Option<u32> {
+        if !self.bounded(&goal(most), home) {
+            return None;
+        }
+        let (mut low, mut high) = (0, most);
+        while low < high {
+            let middle = (low + high) / 2;
+            if self.bounded(&goal(middle), home) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        Some(high)
     }
 }
