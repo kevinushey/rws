@@ -458,6 +458,6 @@ fn shifted_constants() {
 #[test]
 fn selected_constants() {
     let asked = FxHashSet::from_iter(1..=4);
-    let left = left_in(include_str!("fixtures/selected.ll"), &asked);
+    let left = left_in(include_str!("fixtures/chosen-constants.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 4]));
 }
