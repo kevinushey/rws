@@ -234,6 +234,21 @@ impl<'a> Module<'a> {
                             .insert(note.clone());
                     }
                 }
+                // Clang can spell the same address as a byte offset.
+                if let Some(c) = rx!(
+                    r#"@llvm\.ptr\.annotation\.[^(]*\(ptr getelementptr inbounds (?:nuw )?\(i8, ptr @rws_r, i64 (\d+)\), ptr (@(?:"[^"]*"|[-\w.$?]+))"#
+                )
+                .captures(line)
+                {
+                    let (_, [offset, symbol]) = c.extract();
+                    let name = self.info.runtime_offsets.get(&offset.parse::<usize>().unwrap());
+                    if let (Some(name), Some(note)) = (name, strings.get(symbol)) {
+                        lib.fields
+                            .entry(format!("rws_runtime.{name}"))
+                            .or_default()
+                            .insert(note.clone());
+                    }
+                }
                 if let Some(c) = annotation.captures(line) {
                     let (_, [r, base, symbol]) = c.extract();
                     if let Some(field) = fields.get(base).cloned() {

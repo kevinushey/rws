@@ -127,7 +127,7 @@ impl Body<'_> {
                     .fields("struct.rws_runtime")
                     .get(c[1].parse::<usize>()?)
                     .map(|f| f.0);
-            } else if let Some(c) = rx!(r"i8, ptr @rws_r, i64 (\d+)\)?$").captures(operand) {
+            } else if let Some(c) = rx!(r"i8, ptr @rws_r, i64 (\d+)(?:\)|$)").captures(operand) {
                 field = self
                     .module
                     .info

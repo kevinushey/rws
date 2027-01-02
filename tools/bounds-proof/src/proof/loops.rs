@@ -277,8 +277,7 @@ impl<'a> Proof<'a> {
     fn suppose(&mut self, head: &'a str, candidates: &[Ways], fixed: &[Ways], under: usize) {
         self.layers.truncate(under);
         self.layers.push(Layer::default());
-        self.supposed
-            .insert(head, [candidates, fixed].concat());
+        self.supposed.insert(head, [candidates, fixed].concat());
     }
 
     // The power of two that a value is certainly a multiple of, as a
@@ -590,7 +589,10 @@ impl<'a> Proof<'a> {
             }
             // As tested, and then as a test of the next values.
             let none = Moved::default();
-            for given in [&none, moved].into_iter().take(1 + usize::from(!moved.is_empty())) {
+            for given in [&none, moved]
+                .into_iter()
+                .take(1 + usize::from(!moved.is_empty()))
+            {
                 let mut ways = Ways::new();
                 for way in self.says(test, fails[1], given, 0).unwrap_or_default() {
                     let rows: Vec<_> = way.iter().map(|p| p.clone().tight()).collect();
@@ -633,13 +635,18 @@ impl<'a> Proof<'a> {
                 return None;
             }
             let chosen = c.defs.get(v).filter(|_| {
-                v != r && c.home.get(v).is_some_and(|b| info.inside.contains(b) && *b != head)
+                v != r
+                    && c.home
+                        .get(v)
+                        .is_some_and(|b| info.inside.contains(b) && *b != head)
             });
             match chosen {
                 Some(op) if op.op == "phi" => from.extend(op.incoming().map(|(x, _)| x)),
                 Some(op) if op.op == "select" => from.extend([op.args[1], op.args[2]]),
                 _ => {
-                    let by = self.guess(v, ins.bits, &[], &Moved::default()).minus(&itself);
+                    let by = self
+                        .guess(v, ins.bits, &[], &Moved::default())
+                        .minus(&itself);
                     let n = by.value()?.clone();
                     range = Some(match range {
                         None => (n.clone(), n),
@@ -781,12 +788,8 @@ impl<'a> Proof<'a> {
                     continue;
                 }
                 let diff = |moved| {
-                    self.guess(op.args[2], op.bits, &[], moved).minus(&self.guess(
-                        op.args[1],
-                        op.bits,
-                        &[],
-                        moved,
-                    ))
+                    self.guess(op.args[2], op.bits, &[], moved)
+                        .minus(&self.guess(op.args[1], op.bits, &[], moved))
                 };
                 let (diff, next) = (diff(&none), diff(moved));
                 let mut kept = diff.clone();
