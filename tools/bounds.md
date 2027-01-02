@@ -584,21 +584,28 @@ first differ.
 
 ## Where it stands
 
-In January 2027, with `--stats --seconds inf`, Apple clang 21 settles
-18,705 of the library's 20,967 checks. The prover settles another
-1,720, leaving 542 open. Of those, 39 concern memory of unknown size.
-With `--audit` another 215 checks open, leaving 757 open in all
-(96.39% proved).
+In January 2027, with `--jobs 1 --seconds 10 --stats`, Apple clang 21
+settles 18,793 of the library's 21,070 checks. The prover settles another
+1,736, leaving 541 open. Of those, 39 concern memory of unknown size.
+With `--audit` another 215 checks open, leaving 756 open in all
+(96.41% proved).
 
-The reader and decoders account for **7,144 checks**. Apple clang 21
-leaves 779 of them to the prover and Homebrew clang 23.1.8 leaves 767.
+The reader and decoders account for **7,188 checks**. Apple clang 21
+leaves 783 of them to the prover and Homebrew clang 23.1.8 leaves 770.
 Both runs finish with **zero open checks and zero conditional checks**
 under the assumptions below. To repeat the audit from `tools/bounds-proof`,
 start at all four reader entry points.
 
 ```sh
-cargo run --release --locked -- --audit --stats --seconds inf --from rws_load,rws_read,rws_unserialize,rws_info
+cargo run --release --locked -- --jobs 1 --seconds 10 --audit --stats --from rws_load,rws_read,rws_unserialize,rws_info
 ```
+
+With the same entry points, `--reach --jobs 1 --seconds 2 --limits`
+flags nine checks as potentially unreachable on both compilers. Four
+are in `add_digits()`, four in `rws_decode_derived()` and one in
+`grow_array()`. Apple clang reported the same nine checks before the
+reductions in trusted bounds. Some proof attempts hit solver limits,
+so this comparison can miss other unreachable checks.
 
 The earlier audit covered 6,634 checks and left 164 open on Apple
 clang and 176 on Homebrew clang. The new checks include obligations
@@ -606,20 +613,40 @@ at the calls to the decoders. For example, the caller of the matrix
 decoder must supply enough bytes for the declared element count and
 width. The decoder in turn checks its offsets within that buffer.
 
-The library has 215 uses of `RWS_TRUSTED_BOUND()` in 22 C sources,
-up from 115 before closing the reader checks. Of these, 54 describe
-the space available through a pointer. The other 161 describe values.
-There are 58 in `rws-read.c`. These counts include each macro definition
-once. The copy header also has the shared `RWS_TRUSTED_PREFIX()` note.
+The library has 167 uses of `RWS_TRUSTED_BOUND()` in 19 C sources.
+Of these, 41 describe the space available through a pointer and 126
+describe values. There are 51 in `rws-read.c`. These counts include each
+macro definition once. The copy header also has the shared
+`RWS_TRUSTED_PREFIX()` note. The audit takes these claims as given.
 
-For example, the checker verifies that `block_codes()` returns enough
-codes for a block. Once the pointers have been stored in an array,
-the lookup and difference decoders rely on trusted notes to recover
-those lengths. The context decoder trusts that each level has the
-space included for it in `tree_size()`. The checker then verifies the
-node offsets within the level. Other assumptions include the contents
-of previously validated index arrays, facts about R's vectors, and
-fields that have kept their values across calls.
+The first reader audit with no open checks used 215 trusted bounds.
+Of the 109 added or changed in that work, three were redundant. The
+table tracks the other 106 by the main fact each needs. One older
+pairlist assumption was removed as well.
+
+| What needs proving | Initially | Removed | Remaining |
+|---|---:|---:|---:|
+| Function contracts and state across calls | 39 | 11 | 28 |
+| Pointer extents | 18 | 12 | 6 |
+| Loop invariants, indices and arithmetic | 26 | 12 | 14 |
+| Context model and trees | 23 | 9 | 14 |
+| Total | 106 | 44 | 62 |
+
+For example, `block_codes()` returns enough codes for a block.
+Each pointer in `block_keys` now has that block length, checked where
+`resolve()` stores the pointer. The matrix reader checks the space
+available in both a shared dictionary and a newly allocated column.
+The context decoder checks the allocation and initialization of each
+tree level in `start_tree()`. Three subsequent traversals still rely
+on `TREE_LEVEL()` for the remaining space.
+
+Other assumptions include the lengths of the pages of the string
+table, the range of previously validated indices and the dimensions
+of a decoded shape. For a partition the reader counts the rows of
+each group, allocates that many slots, then fills them. The checker
+still needs to relate each group's writes to the count from the
+first pass. The QR decoder needs a similar proof for the scalars
+and lookup values of successive columns.
 
 The table covers the whole library with Apple clang 21. The last
 column includes conditional checks. All remaining open checks are
@@ -634,30 +661,30 @@ call in `find_polynomial()` on the writer side.
 | `rws-columns.c` | 493 | 9 | 9 |
 | `rws-compat.c` | 304 | 5 | 6 |
 | `rws-compress.c` | 2,019 | 43 | 50 |
-| `rws-contexts.c` | 1,895 | 73 | 93 |
+| `rws-contexts.c` | 1,919 | 71 | 91 |
 | `rws-decompress.c` | 446 | 0 | 0 |
-| `rws-derived.c` | 961 | 37 | 40 |
-| `rws-digits.c` | 63 | 3 | 3 |
+| `rws-derived.c` | 953 | 37 | 40 |
+| `rws-digits.c` | 64 | 3 | 3 |
 | `rws-errors.c` | 58 | 0 | 0 |
 | `rws-exp.c` | 25 | 0 | 0 |
-| `rws-filter.c` | 1,212 | 31 | 49 |
+| `rws-filter.c` | 1,219 | 29 | 46 |
 | `rws-format.c` | 322 | 1 | 1 |
-| `rws-glm.c` | 302 | 6 | 6 |
+| `rws-glm.c` | 309 | 6 | 6 |
 | `rws-history.c` | 202 | 0 | 0 |
 | `rws-io.c` | 1,037 | 2 | 2 |
 | `rws-log.c` | 94 | 0 | 0 |
 | `rws-masks.c` | 173 | 3 | 3 |
-| `rws-matrix.c` | 580 | 34 | 39 |
+| `rws-matrix.c` | 581 | 34 | 39 |
 | `rws-policy.c` | 82 | 0 | 0 |
-| `rws-predict.c` | 641 | 12 | 18 |
-| `rws-predictions.c` | 571 | 10 | 12 |
-| `rws-product.c` | 286 | 13 | 16 |
-| `rws-qr.c` | 2,452 | 58 | 124 |
-| `rws-read.c` | 1,876 | 0 | 0 |
+| `rws-predict.c` | 729 | 12 | 21 |
+| `rws-predictions.c` | 555 | 10 | 12 |
+| `rws-product.c` | 286 | 16 | 17 |
+| `rws-qr.c` | 2,460 | 58 | 124 |
+| `rws-read.c` | 1,880 | 0 | 0 |
 | `rws-rows.c` | 573 | 48 | 57 |
 | `rws-table.c` | 45 | 0 | 0 |
 | `rws-text.c` | 102 | 1 | 1 |
-| `rws-timestamps.c` | 86 | 0 | 0 |
+| `rws-timestamps.c` | 73 | 0 | 0 |
 | `rws-wrappers.c` | 192 | 0 | 0 |
 | `rws-write.c` | 3,560 | 153 | 228 |
 
