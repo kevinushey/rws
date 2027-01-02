@@ -1463,7 +1463,7 @@ static bool decisive(size_t fewer, size_t more, size_t n)
 /* What the plan keeps from the trial to the write: other trials run in
    between, in the writer's scratch space. */
 typedef struct qr_plan {
-  size_t rows;
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
   size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows) RWS_WHERE(columns < rows);
   bool fused, scaled;
   uint8_t* kinds RWS_POINTS_INSIDE RWS_HAS(columns); /* per column */
@@ -1491,7 +1491,7 @@ static size_t plan_size(size_t rows, size_t columns)
 RWS_GHOST(enum { QR_PLAN_BYTES = sizeof(qr_plan) };)
 RWS_CONSTANT(QR_PLAN_BYTES)
 RWS_TAKES(space, RWS_VALUE(QR_PLAN_BYTES) + PLAN_DOUBLES(rows, columns) * 8 + 3 * columns)
-RWS_REQUIRES(columns <= RWS_QR_MAX_COLUMNS && columns < rows)
+RWS_REQUIRES(columns <= RWS_QR_MAX_COLUMNS && columns < rows && rows <= R_XLEN_T_MAX)
 RWS_ENSURES(result->rows == rows && result->columns == columns)
 static qr_plan* plan_at(void* space, size_t rows, size_t columns)
 {
@@ -1862,7 +1862,7 @@ typedef struct qr_diagonals {
 /* The working space of a trial or a write: in the writer's scratch space,
    so not held across another trial. */
 typedef struct qr_work {
-  size_t rows;
+  size_t rows RWS_AT_MOST(R_XLEN_T_MAX);
   size_t columns RWS_AT_MOST(RWS_QR_MAX_COLUMNS) RWS_AT_MOST(rows) RWS_WHERE(columns < rows);
   size_t below RWS_WHERE(below == rows - columns);
   const double* qr RWS_HAS(rows * columns);
@@ -1899,7 +1899,7 @@ typedef struct qr_work {
   double* tried_last RWS_HAS(columns);
 
   /* sampled rows, whose scales are certain */
-  size_t sample_room;   /* rows to spread and room for one heavy row per column */
+  size_t sample_room RWS_AT_MOST(SAMPLE_ROWS + RWS_QR_MAX_COLUMNS); /* rows to spread and room for one heavy row per column */
   size_t n_sample RWS_AT_MOST(sample_room);
   size_t* sample RWS_HAS(sample_room) RWS_ELEMENTS_BELOW(below);
   double* sampled RWS_HAS(sample_room * columns); /* n_sample by columns: the QR matrix at those rows */
@@ -2044,6 +2044,7 @@ static const rws_model* model_factors(const rws_writer* w, size_t rows, size_t c
 }
 
 RWS_TAKES(qr, rows * columns) RWS_REQUIRES(columns >= 1 && columns <= RWS_QR_MAX_COLUMNS && columns < rows)
+RWS_REQUIRES(rows <= R_XLEN_T_MAX)
 RWS_ENSURES(work->columns == columns && work->rows == rows && work->below == rows - columns)
 RWS_ENSURES(search == 0 || work->replay_room == rows)
 static void work_at(
