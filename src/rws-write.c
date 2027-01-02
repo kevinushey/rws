@@ -471,7 +471,7 @@ typedef struct atomic_vector {
   size_t n RWS_AT_MOST(R_XLEN_T_MAX);
   size_t size; /* bytes, including both halves of complex elements */
   const void* data RWS_HAS(size);
-  unsigned width RWS_WHERE(n * width <= size); /* for block compression */
+  unsigned width RWS_AT_MOST(16) RWS_WHERE(n * width <= size); /* for block compression */
   uint8_t kind;
   uint32_t rows;
   const rws_fit* fit; /* the list that this is the effects or the residuals of, or NULL */
