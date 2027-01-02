@@ -323,6 +323,27 @@ test_that("bindings keep their kind in a workspace", {
   expect_error(target$delayed, "forced")
 })
 
+test_that("workspace values and binding flags stay together through two doublings", {
+  workspace <- new.env(parent = globalenv())
+  keys <- sprintf("item%03d", 1:129)
+  for (i in seq_along(keys))
+    workspace[[keys[i]]] <- i
+  for (key in keys[c(1, 64, 65, 128, 129)])
+    lockBinding(key, workspace)
+
+  file <- tempfile()
+  on.exit(unlink(file))
+  rws_save(file, workspace)
+  target <- new.env(parent = globalenv())
+  rws_load(file, target)
+
+  expect_identical(mget(keys, target), mget(keys, workspace))
+  expect_identical(
+    vapply(keys, bindingIsLocked, NA, env = target),
+    vapply(keys, bindingIsLocked, NA, env = workspace)
+  )
+})
+
 test_that("a workspace with a locked binding can be loaded twice", {
   workspace <- list2env(list(a = 1, b = 2))
   lockBinding("b", workspace)
