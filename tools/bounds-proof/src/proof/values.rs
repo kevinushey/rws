@@ -77,6 +77,40 @@ impl<'a> Proof<'a> {
                 let mut exact = nuw;
                 if op == "shl" {
                     let Some(n) = by.and_then(|x| x.as_u32()).filter(|n| *n < bits) else {
+                        if c.defs
+                            .get(p[0])
+                            .is_some_and(|v| v.op == "lshr" && v.args[1] == p[1])
+                        {
+                            return itself();
+                        }
+                        // When the selected shifts are k and k + 1, the
+                        // multiplier is 2^k times (1 + shift - k).
+                        if let Some(choice) = c.defs.get(p[1]).filter(|s| s.op == "select") {
+                            if let (Ok(x), Ok(y)) =
+                                (choice.args[1].parse::<u32>(), choice.args[2].parse::<u32>())
+                            {
+                                if nuw && x.max(y) < bits && x.abs_diff(y) == 1 {
+                                    let k = x.min(y);
+                                    return a
+                                        .times(&b.offset(1 - i128::from(k)))
+                                        .scale(&Int::pow2(k));
+                                }
+                            }
+                        }
+                        // A table with 1 << k entries of w bytes takes w << k
+                        // bytes, provided that the latter shift loses no bits.
+                        if nuw && p[1].starts_with('%') && a.value().is_some() {
+                            for &earlier in &c.blocks[home].defs {
+                                if earlier == r {
+                                    break;
+                                }
+                                let unit = &c.defs[earlier];
+                                if unit.op == "shl" && unit.bits == bits && unit.args == ["1", p[1]]
+                                {
+                                    return a.times(&var(c.atom(earlier)));
+                                }
+                            }
+                        }
                         return itself();
                     };
                     b = Poly::constant(Int::pow2(n));
@@ -158,9 +192,32 @@ impl<'a> Proof<'a> {
                 }
             }
             "zext" | "freeze" => return self.value(p[0], bits, depth),
+            // Clang can leave a second test of divisibility in the same block.
+            // Use the first remainder only for exactly the same SSA operands.
+            "urem" if p.iter().all(|s| s.starts_with('%')) => {
+                for &earlier in &c.blocks[home].defs {
+                    if earlier == r {
+                        break;
+                    }
+                    let other = &c.defs[earlier];
+                    if other.op == "urem" && other.bits == bits && other.args == *p {
+                        return var(c.atom(earlier));
+                    }
+                }
+            }
             "and" => {
                 if let Some(by) = Int::unsigned(p[1], bits) {
-                    if let Some(shift) = (&Int::pow2(bits) - &by).power_of_two() {
+                    // Clang can also clear high bits it knows are zero.
+                    let alignment = (&Int::pow2(bits) - &by).power_of_two().or_else(|| {
+                        let low = by.as_u64()?.trailing_zeros();
+                        if low == 0 || low >= bits {
+                            return None;
+                        }
+                        let high = (&by + &Int::pow2(low)).power_of_two()?;
+                        let x = self.value(p[0], bits, depth);
+                        self.bounded(&maximum(high).minus(&x), home).then_some(low)
+                    });
+                    if let Some(shift) = alignment {
                         // An aligned value is the corresponding shifted quotient times its alignment.
                         for (&other, t) in &c.defs {
                             if t.op == "lshr"
@@ -378,6 +435,12 @@ impl<'a> Proof<'a> {
                         ]);
                     }
                 }
+                // Shifting right then left by the same amount clears low bits.
+                if let Some(right) = c.defs.get(p[0]).filter(|s| {
+                    s.op == "lshr" && s.bits == bits && s.args[1] == p[1] && p[1].starts_with('%')
+                }) {
+                    out.push(self.value(right.args[0], bits, 0).minus(&itself));
+                }
             }
             "udiv" | "lshr" | "sdiv" | "ashr" => {
                 let by = if matches!(op, "udiv" | "sdiv") {
@@ -537,6 +600,33 @@ impl<'a> Proof<'a> {
         if matches!(op, "phi" | "select") {
             if let Some(base) = self.counter(r) {
                 out.push(var(c.atom(base)).offset(1).minus(&itself));
+            }
+        }
+        // Unsigned division by the same power of two preserves order.
+        // Use only shifts already evaluated on every path here.
+        if op == "lshr" && p[1].starts_with('%') {
+            let x = self.value(p[0], bits, 0);
+            let home = c.home[r];
+            out.push(x.minus(&itself));
+            for (&earlier, other) in &c.defs {
+                if earlier == r {
+                    break;
+                }
+                if other.op != "lshr"
+                    || other.bits != bits
+                    || other.args[1] != p[1]
+                    || !c.leads(c.home[earlier], home)
+                {
+                    continue;
+                }
+                let y = self.value(other.args[0], bits, 0);
+                let shifted = var(c.atom(earlier));
+                if self.bounded(&x.minus(&y), home) {
+                    out.push(itself.minus(&shifted));
+                }
+                if self.bounded(&y.minus(&x), home) {
+                    out.push(shifted.minus(&itself));
+                }
             }
         }
         // Reuse the capacity in a byte count or the high bits of a hash.

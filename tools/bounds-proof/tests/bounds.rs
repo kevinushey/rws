@@ -485,3 +485,23 @@ fn disjoint_masks() {
     let left = left_in(include_str!("fixtures/disjoint-masks.ll"), &asked);
     assert_eq!(left, BTreeSet::from([2, 3, 5]));
 }
+
+#[test]
+fn reader_checks() {
+    let asked = FxHashSet::from_iter(1..=12);
+    let body = include_str!("fixtures/reader.ll");
+    let left = BTreeSet::from([2, 4, 6, 10, 11]);
+    assert_eq!(left_in(body, &asked), left);
+
+    // A shift may lose the high bits, nonadjacent widths need a different
+    // multiplier, and an alignment mask may clear a significant high bit.
+    for (before, after, open) in [
+        ("shl nuw i64 16", "shl i64 16", 5),
+        ("i64 3, i64 2", "i64 4, i64 2", 7),
+        ("2097152", "2097153", 12),
+    ] {
+        let mut expected = left.clone();
+        expected.insert(open);
+        assert_eq!(left_in(&body.replace(before, after), &asked), expected);
+    }
+}

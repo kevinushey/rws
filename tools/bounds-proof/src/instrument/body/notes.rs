@@ -744,7 +744,7 @@ impl<'a> Body<'a> {
                 .filter(|&(p, _)| p == name)
                 .map(|(_, s)| format!("has:{s}"))
                 .collect();
-            let at = if let Some(c) = rx!(r"\b(?:sret|byval)\((.+?)\)(?: |$)").captures(param) {
+            let mut at = if let Some(c) = rx!(r"\b(?:sret|byval)\((.+?)\)(?: |$)").captures(param) {
                 range(Self::bytes(&c[1]))
             } else if let Some(bytes) = ty.indirect {
                 range(bytes.to_string())
@@ -757,6 +757,23 @@ impl<'a> Body<'a> {
                     size
                 }
             };
+            let prefix = format!("prefix:{name}=");
+            for note in notes {
+                if let Some(bytes) = note.strip_prefix(&prefix) {
+                    // An allocation header precedes the supplied payload.
+                    // Moving its base back must not increase room ahead of it.
+                    ensure!(at[0] == "0", "a prefix requires a pointer at offset zero");
+                    let n = self.expression(bytes, Lookup::Constant, true)?;
+                    ensure!(
+                        n.starts_with('%') || n.parse::<u64>().is_ok_and(|v| v <= MOST),
+                        "the prefix exceeds the maximum object size"
+                    );
+                    self.at_most(&n, MOST);
+                    self.at_most(&at[1], MOST);
+                    let extent = self.emit(format!("add nuw i64 {n}, {}", at[1]));
+                    at = [n, extent];
+                }
+            }
             self.size.insert(r.into(), at);
         }
         for note in notes {

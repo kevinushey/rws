@@ -314,7 +314,7 @@ pub struct Block<'a> {
     pub defs: Vec<&'a str>,
     pub tests: Vec<usize>,
     pub assumed: Vec<&'a str>,
-    pub divisors: Vec<(u32, &'a str)>,
+    pub nonzero: Vec<(u32, &'a str)>,
     pub end: End<'a>,
     pub incoming: Vec<&'a str>,
     pub out: Vec<&'a str>,
@@ -389,7 +389,7 @@ impl<'a> Code<'a> {
             {
                 let op = Op::read(rest);
                 if matches!(op.op, "udiv" | "urem") && op.args[1].starts_with('%') {
-                    block.divisors.push((op.bits, op.args[1]));
+                    block.nonzero.push((op.bits, op.args[1]));
                     if op.op == "udiv" {
                         code.quotients
                             .entry((op.bits, op.args[0], op.args[1]))
@@ -433,6 +433,12 @@ impl<'a> Code<'a> {
                     let r = c.get(1).unwrap().as_str();
                     names.insert(r.to_owned());
                     block.assumed.push(r);
+                    // Clang can move a pointer comparison into an operand bundle.
+                    for c in rx!(r#""nonnull"\(ptr (%[-\w.$]+)\)"#).captures_iter(rest) {
+                        let pointer = c.get(1).unwrap().as_str();
+                        names.insert(pointer.to_owned());
+                        block.nonzero.push((64, pointer));
+                    }
                 }
                 if let Some(c) = rx!(r"@rws\.unproved\.(\d+)\(\)").captures(rest) {
                     block.tests.push(c[1].parse().unwrap());

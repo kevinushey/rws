@@ -406,7 +406,7 @@ impl<'a> Proof<'a> {
             for cond in &block.assumed {
                 result.push(self.condition(cond, true, depth));
             }
-            for &(bits, by) in &block.divisors {
+            for &(bits, by) in &block.nonzero {
                 result.push(vec![vec![self.value(by, bits, depth).offset(-1)]]);
             }
             let info = c.loops.get(name);

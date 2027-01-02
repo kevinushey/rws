@@ -49,6 +49,10 @@
    does not say, or is NULL. Whoever calls it sees to that. */
 # define RWS_TAKES(p, n) RWS_BOUNDS_NOTE("takes:" #p "=" RWS_BOUNDS_TEXT(n))
 
+/* The argument points just past a header of n bytes. Only the code
+   that made the allocation can know this. */
+# define RWS_TRUSTED_PREFIX(p, n, why) RWS_BOUNDS_NOTE("prefix:" #p "=" RWS_BOUNDS_TEXT(n))
+
 /* Of a function: this is so when it is called. Whoever calls it sees to that.
    A note of a function can name a field of a parameter, and a field further
    on through a struct or a pointer to one: w->regions.capacity,
@@ -154,6 +158,7 @@ void rws_trusted_bound(_Bool claim, const char* why);
 # define RWS_FIXED
 # define RWS_INITIALIZES(p, field)
 # define RWS_TAKES(p, n)
+# define RWS_TRUSTED_PREFIX(p, n, why)
 # define RWS_REQUIRES(claim)
 # define RWS_PRESERVES(p, field)
 # define RWS_STEADY(p)
